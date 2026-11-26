@@ -43,6 +43,7 @@ check-android-package:
 	mkdir -p artifacts
 	cp src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk artifacts/ummka-android-arm64-debug.apk
 	"$(ANDROID_HOME)/build-tools/36.0.0/apksigner" verify artifacts/ummka-android-arm64-debug.apk
+	sh scripts/check-pdfium-apk.sh artifacts/ummka-android-arm64-debug.apk arm64-v8a
 
 check-android-http:
 	TAURI_ENV_PLATFORM=android npm exec -- vitest run --environment jsdom src/entry/EntryWindow.test.tsx src/channels/ChannelsFrame.test.tsx src/channels/ChannelsWorkspace.thread.test.tsx src/channels/search-result-navigation.test.tsx

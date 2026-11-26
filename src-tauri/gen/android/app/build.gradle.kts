@@ -99,6 +99,56 @@ if (httpCheck) {
     }
 }
 
+val pdfiumSupply = layout.projectDirectory.dir("../../../../vendor/pdfium-android")
+val pdfiumLock = Properties().apply {
+    providers.fileContents(pdfiumSupply.file("release.properties")).asText.get().reader().use { load(it) }
+}
+val verifierHost = System.getProperty("os.name").lowercase().let { name ->
+    when {
+        name.startsWith("mac") -> "macOS"
+        name.startsWith("windows") -> "windows"
+        name == "linux" -> "linux"
+        else -> error("Unsupported PDFium verifier host: $name")
+    }
+}
+val verifierArch = when (val arch = System.getProperty("os.arch")) {
+    "aarch64", "arm64" -> "arm64"
+    "x86_64", "amd64" -> "amd64"
+    else -> error("Unsupported PDFium verifier architecture: $arch")
+}
+val verifierPlatform = "${verifierHost}_$verifierArch"
+val verifierVersion = pdfiumLock.getProperty("verifier")
+val verifierExtension = if (verifierHost == "linux") "tar.gz" else "zip"
+val verifierName = if (verifierHost == "windows") "gh.exe" else "gh"
+val verifierPackage = configurations.detachedConfiguration(
+    dependencies.create("github.cli:gh:$verifierVersion:$verifierPlatform@$verifierExtension")
+).apply { isTransitive = false }
+val prepareVerifier = tasks.register<PreparePdfiumVerifier>("preparePdfiumVerifier") {
+    archive.from(verifierPackage)
+    digest.set(requireNotNull(pdfiumLock.getProperty("verifier.$verifierPlatform")))
+    executable.set(layout.buildDirectory.file("pdfium-verifier/$verifierName"))
+}
+androidComponents.onVariants { variant ->
+    val flavor = variant.productFlavors.single { it.first == "abi" }.second
+    val abis = android.productFlavors.getByName(flavor).ndk.abiFilters.sorted()
+    val artifacts = abis.map { abi ->
+        val module = requireNotNull(pdfiumLock.getProperty("$abi.module")) { "Unsupported Android ABI $abi" }
+        dependencies.create("bblanchon.pdfium:$module:${pdfiumLock.getProperty("version")}@tgz")
+    }
+    val resolved = configurations.detachedConfiguration(*artifacts.toTypedArray()).apply {
+        isTransitive = false
+    }
+    val prepare = tasks.register<PreparePdfium>("prepare${variant.name.replaceFirstChar { it.uppercase() }}Pdfium") {
+        this.abis.set(abis)
+        supply.set(pdfiumSupply)
+        packages.from(resolved)
+        verifier.set(prepareVerifier.flatMap { it.executable })
+        headers.set(layout.buildDirectory.dir("generated/pdfium/${variant.name}/include"))
+    }
+    variant.sources.jniLibs!!.addGeneratedSourceDirectory(prepare, PreparePdfium::jniLibs)
+    variant.sources.assets!!.addGeneratedSourceDirectory(prepare, PreparePdfium::assets)
+}
+
 // AGP resolves Lint and device-test utilities on their own JVM classpaths.
 val androidToolVersions = configurations.dependencyScope("androidToolVersions")
 configurations.matching { it.name == "androidLintTool" || it.name.startsWith("unified-test-platform-") }

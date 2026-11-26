@@ -1,0 +1,9 @@
+ummka for Android includes PDFium, built by bblanchon/pdfium-binaries.
+The source revisions and archive digests are listed in release.properties
+in the ummka source distribution.
+
+This software is based in part on the work of the Independent JPEG Group.
+This software is based in part on the work of the FreeType Team.
+
+The accompanying LICENSE and licenses directory contain the original
+copyright notices, license terms and disclaimers for this distribution.

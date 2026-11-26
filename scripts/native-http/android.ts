@@ -186,6 +186,9 @@ export async function checkAndroid(
     const revision = /^Pkg\.Revision\s*=\s*(.+)$/mu.exec(info)?.[1]?.trim();
     console.log(`Android HTTP check SDK ${sdkPackage} revision=${revision}`);
   }
+  execFileSync("sh", ["scripts/check-pdfium-apk.sh", apk, abi], {
+    stdio: "inherit",
+  });
   const env = { ...process.env, ANDROID_AVD_HOME: join(dir, "avd") };
   await mkdir(env.ANDROID_AVD_HOME);
   const name = `ummka_http_${process.pid}`;
@@ -366,6 +369,44 @@ export async function checkAndroid(
       onAndroidInputReady,
       webviewPorts[0],
       webviewProgress,
+    );
+
+    // A fresh instrumentation process must load PDFium with neither a fixture
+    // port nor a default network. Android can keep Wi-Fi on in airplane mode.
+    await adb("reverse", "--remove-all");
+    await adb("shell", "svc", "wifi", "disable");
+    await adb("shell", "cmd", "connectivity", "airplane-mode", "enable");
+    const offlineDeadline = Date.now() + 15_000;
+    for (;;) {
+      const state = await adb("shell", "dumpsys", "connectivity");
+      const network = /^Active default network: (.+)\r?$/mu
+        .exec(state)?.[1]
+        ?.trim();
+      if (network === "none") break;
+      assert(
+        Date.now() < offlineDeadline,
+        `The disposable emulator kept a default network: ${network ?? "unknown"}`,
+      );
+      await delay(250);
+    }
+    const offlinePdfium = await adb(
+      "shell",
+      "am",
+      "instrument",
+      "-w",
+      "-r",
+      "-e",
+      "checkpoint",
+      "pdfium-offline",
+      `${component}HttpCheckInstrumentation`,
+    );
+    assert.match(
+      offlinePdfium,
+      /^INSTRUMENTATION_RESULT: pdfium=loaded-offline\r?$/m,
+    );
+    assert.match(offlinePdfium, /^INSTRUMENTATION_CODE: -1\r?$/m);
+    console.log(
+      `The installed ${abi} APK loaded PDFium with no active network.`,
     );
   } catch (error) {
     if (!(error instanceof NativeInstrumentationError))

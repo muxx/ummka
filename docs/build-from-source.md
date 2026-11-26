@@ -31,12 +31,15 @@ make check-android-package
 "$ANDROID_HOME/platform-tools/adb" install -r artifacts/ummka-android-arm64-debug.apk
 ```
 
+Gradle downloads the pinned GitHub CLI verifier and the selected PDFium archives into its dependency cache during the first Android build. Signature verification uses the checked-in evidence and works without a GitHub account. A warmed cache supports offline verification. [Android PDFium supply](../vendor/pdfium-android/README.md)
+
 The APK uses Gradle's local debug signing key. Open **ummka** from the launcher on an ARM64 device or emulator.
 
-`make check-android` builds the APK and verifies the native HTTP client on a disposable Android API 36 emulator. The network tests use the system OpenSSL CLI to generate temporary certificates. Install the emulator and its system image, replacing `arm64-v8a` with `x86_64` on an x86_64 host. On x86_64, also run `rustup target add x86_64-linux-android`.
+`make check-android` builds the APK and verifies the native HTTP client on a disposable Android API 36 emulator. The network tests use the system OpenSSL CLI to generate temporary certificates. Install the emulator and its system image, replacing `arm64-v8a` with `x86_64` on an x86_64 host. The check packages all four Android ABIs in one release APK and verifies its PDFium libraries and licenses before installing it on the selected emulator.
 
 ```sh
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'emulator' 'system-images;android-36;default;arm64-v8a'
+rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
 make check-android
 ```
 

@@ -5,6 +5,7 @@ import android.app.Instrumentation
 import android.app.admin.DeviceAdminReceiver
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
+import android.net.ConnectivityManager
 import android.os.Bundle
 import android.util.Base64
 import android.util.Log
@@ -44,6 +45,15 @@ class HttpCheckInstrumentation : Instrumentation() {
                 return
             }
             val app = targetContext
+            if (arguments.getString("checkpoint") == "pdfium-offline") {
+                check(app.getSystemService(ConnectivityManager::class.java).activeNetwork == null) {
+                    "The PDFium test requires a disconnected device"
+                }
+                System.loadLibrary("pdfium")
+                result.putString("pdfium", "loaded-offline")
+                finish(Activity.RESULT_OK, result)
+                return
+            }
             if (phase != null) {
                 val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
                 val alias = "${app.packageName}.mattermost.sessions.v1"

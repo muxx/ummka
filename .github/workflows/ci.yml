@@ -130,7 +130,7 @@ jobs:
             ~/.gradle/caches/modules-2
             !~/.gradle/caches/modules-2/**/*.lock
             !~/.gradle/caches/modules-2/gc.properties
-          key: android-maven-${{ runner.os }}-${{ matrix.task }}-${{ hashFiles('src-tauri/gen/android/**/*.gradle', 'src-tauri/gen/android/**/*.gradle.kts', 'src-tauri/gen/android/**/gradle.lockfile', 'src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties') }}
+          key: android-maven-${{ runner.os }}-${{ matrix.task }}-${{ hashFiles('src-tauri/gen/android/**/*.gradle', 'src-tauri/gen/android/**/*.gradle.kts', 'src-tauri/gen/android/**/gradle.lockfile', 'src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties', 'vendor/pdfium-android/release.properties') }}
           restore-keys: |
             android-maven-${{ runner.os }}-${{ matrix.task }}-
       - name: Cache verified contract inputs
