@@ -8,6 +8,48 @@ export async function respondToChannelMembers(
   channelId: string,
   userId: string,
 ) {
+  const group = "j".repeat(26);
+  const peers = ["p".repeat(26), "q".repeat(26)];
+  const groupMembers =
+    url.pathname === `/team/chat/api/v4/channels/${group}/members`;
+  const profileBatch =
+    url.pathname === "/team/chat/api/v4/users/ids" && !url.search;
+  if (groupMembers || profileBatch) {
+    assert.equal(
+      request.headers.authorization,
+      "Bearer fixture-prefixed-session",
+    );
+    assert.equal(request.headers.cookie, undefined);
+    if (groupMembers) {
+      assert.equal(request.method, "GET");
+      assert.equal(url.search, "?page=0&per_page=9");
+      const rows = [userId, ...peers].map((id) => ({
+        channel_id: group,
+        user_id: id,
+      }));
+      response
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify(rows));
+      return "private-roster-members";
+    }
+    assert.equal(request.method, "POST");
+    assert.equal(request.headers["content-type"], "application/json");
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk);
+    assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString("utf8")), peers);
+    response.writeHead(200, { "Content-Type": "application/json" }).end(
+      JSON.stringify([
+        { id: peers[1], username: "retired", delete_at: 12 },
+        {
+          id: peers[0],
+          username: "remote-peer",
+          remote_id: "r".repeat(26),
+          props: { RemoteUsername: "remote.user" },
+        },
+      ]),
+    );
+    return "private-roster-profiles";
+  }
   const route = `/api/v4/channels/${channelId}/members`;
   if (url.pathname === `/team/chat${route}/me/notify_props`) {
     assert.equal(request.method, "PUT");

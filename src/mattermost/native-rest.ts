@@ -115,6 +115,7 @@ import { readPostFiles } from "./post-attachments.ts";
 import { accountCollectionActions } from "./post-collection-actions.ts";
 import { readPostDestination } from "./post-destination.ts";
 import { readPostEditHistory } from "./post-edit-history.ts";
+import { readPrivateConversationRoster } from "./private-conversation-roster.ts";
 import { openRecentMentions } from "./recent-mentions.ts";
 import { openRecipientConversation } from "./recipient-conversation.ts";
 import { createRestTransport } from "./rest-transport.ts";
@@ -578,6 +579,13 @@ export async function openAccountRestConnection(
     readProfileImage(profile: ProfileImageIdentity, signal?: AbortSignal) {
       return readWhileOpen(
         () => readProfileImage(config, profile, signal),
+        signal,
+      );
+    },
+    readPrivateConversationRoster(channelId: string, signal?: AbortSignal) {
+      return withAccountLifetime(
+        (active) =>
+          readPrivateConversationRoster(config, userId, channelId, active),
         signal,
       );
     },
