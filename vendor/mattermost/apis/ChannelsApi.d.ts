@@ -5,8 +5,10 @@ import { type ChannelMember } from '../models/ChannelMember.js';
 import { type ChannelMemberCountByGroup } from '../models/ChannelMemberCountByGroup.js';
 import { type ChannelNotifyProps } from '../models/ChannelNotifyProps.js';
 import { type ChannelStats } from '../models/ChannelStats.js';
+import { type CreateChannelRequest } from '../models/CreateChannelRequest.js';
 import { type MarkChannelsReadForUser200Response } from '../models/MarkChannelsReadForUser200Response.js';
 import { type OrderedSidebarCategories } from '../models/OrderedSidebarCategories.js';
+import { type PatchChannelRequest } from '../models/PatchChannelRequest.js';
 import { type PostList } from '../models/PostList.js';
 import { type SidebarCategoryWithChannels } from '../models/SidebarCategoryWithChannels.js';
 import { type StatusOK } from '../models/StatusOK.js';
@@ -19,6 +21,9 @@ export interface AddChannelMemberOperationRequest {
 export interface AutocompleteChannelsForTeamRequest {
     teamId: string;
     name: string;
+}
+export interface CreateChannelOperationRequest {
+    createChannelRequest: CreateChannelRequest;
 }
 export interface CreateDirectChannelRequest {
     requestBody: Array<string>;
@@ -97,6 +102,10 @@ export interface MarkChannelsReadForUserRequest {
     userId: string;
     requestBody: Array<string>;
 }
+export interface PatchChannelOperationRequest {
+    channelId: string;
+    patchChannelRequest: PatchChannelRequest;
+}
 export interface RemoveSidebarCategoryForTeamForUserRequest {
     teamId: string;
     userId: string;
@@ -138,6 +147,9 @@ export declare class ChannelsApi extends runtime.BaseAPI {
     autocompleteChannelsForTeamRequestOpts(requestParameters: AutocompleteChannelsForTeamRequest): Promise<runtime.RequestOpts>;
     autocompleteChannelsForTeamRaw(requestParameters: AutocompleteChannelsForTeamRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Array<Channel>>>;
     autocompleteChannelsForTeam(requestParameters: AutocompleteChannelsForTeamRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<Channel>>;
+    createChannelRequestOpts(requestParameters: CreateChannelOperationRequest): Promise<runtime.RequestOpts>;
+    createChannelRaw(requestParameters: CreateChannelOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Channel>>;
+    createChannel(requestParameters: CreateChannelOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Channel>;
     createDirectChannelRequestOpts(requestParameters: CreateDirectChannelRequest): Promise<runtime.RequestOpts>;
     createDirectChannelRaw(requestParameters: CreateDirectChannelRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Channel>>;
     createDirectChannel(requestParameters: CreateDirectChannelRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Channel>;
@@ -199,6 +211,9 @@ export declare class ChannelsApi extends runtime.BaseAPI {
     markChannelsReadForUserRequestOpts(requestParameters: MarkChannelsReadForUserRequest): Promise<runtime.RequestOpts>;
     markChannelsReadForUserRaw(requestParameters: MarkChannelsReadForUserRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<MarkChannelsReadForUser200Response>>;
     markChannelsReadForUser(requestParameters: MarkChannelsReadForUserRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<MarkChannelsReadForUser200Response>;
+    patchChannelRequestOpts(requestParameters: PatchChannelOperationRequest): Promise<runtime.RequestOpts>;
+    patchChannelRaw(requestParameters: PatchChannelOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Channel>>;
+    patchChannel(requestParameters: PatchChannelOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Channel>;
     removeSidebarCategoryForTeamForUserRequestOpts(requestParameters: RemoveSidebarCategoryForTeamForUserRequest): Promise<runtime.RequestOpts>;
     removeSidebarCategoryForTeamForUserRaw(requestParameters: RemoveSidebarCategoryForTeamForUserRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<StatusOK>>;
     removeSidebarCategoryForTeamForUser(requestParameters: RemoveSidebarCategoryForTeamForUserRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<StatusOK>;

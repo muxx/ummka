@@ -369,6 +369,38 @@ export async function checkTeamReads(
     throw Error("generated channel read timestamps");
   if (open.items[0].header !== "Current systems")
     throw Error("signed public channel directory topic");
+  const created = await api.createChannelRaw({
+    createChannelRequest: {
+      teamId,
+      name: "release-calendar",
+      displayName: "Release Calendar",
+      type: "P",
+      purpose: "Upcoming releases",
+      header: "This week",
+    },
+  });
+  const room = await created.value();
+  if (
+    created.raw.status !== 201 ||
+    room.id !== "teamchannelcontract".padEnd(26, "0") ||
+    room.teamId !== teamId ||
+    room.creatorId !== "Abc01234567890123456789012" ||
+    room.type !== "P"
+  )
+    throw Error("signed team channel creation");
+  const updated = await api.patchChannelRaw({
+    channelId: room.id,
+    patchChannelRequest: { header: "" },
+  });
+  const patched = await updated.value();
+  if (
+    updated.raw.status !== 200 ||
+    patched.id !== room.id ||
+    patched.name !== "release-calendar" ||
+    patched.header !== "" ||
+    patched.purpose !== room.purpose
+  )
+    throw Error("signed channel property update");
   const userId = "Abc01234567890123456789012";
   const notification = await api.updateChannelNotifyProps({
     channelId,

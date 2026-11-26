@@ -5,8 +5,10 @@ import { ChannelMemberFromJSON, } from '../models/ChannelMember.js';
 import { ChannelMemberCountByGroupFromJSON, } from '../models/ChannelMemberCountByGroup.js';
 import { ChannelNotifyPropsToJSON, } from '../models/ChannelNotifyProps.js';
 import { ChannelStatsFromJSON, } from '../models/ChannelStats.js';
+import { CreateChannelRequestToJSON, } from '../models/CreateChannelRequest.js';
 import { MarkChannelsReadForUser200ResponseFromJSON, } from '../models/MarkChannelsReadForUser200Response.js';
 import { OrderedSidebarCategoriesFromJSON, } from '../models/OrderedSidebarCategories.js';
+import { PatchChannelRequestToJSON, } from '../models/PatchChannelRequest.js';
 import { PostListFromJSON, } from '../models/PostList.js';
 import { SidebarCategoryWithChannelsFromJSON, SidebarCategoryWithChannelsToJSON, } from '../models/SidebarCategoryWithChannels.js';
 import { StatusOKFromJSON, } from '../models/StatusOK.js';
@@ -84,6 +86,38 @@ export class ChannelsApi extends runtime.BaseAPI {
     }
     async autocompleteChannelsForTeam(requestParameters, initOverrides) {
         const response = await this.autocompleteChannelsForTeamRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+    async createChannelRequestOpts(requestParameters) {
+        if (requestParameters['createChannelRequest'] == null) {
+            throw new runtime.RequiredError('createChannelRequest', 'Required parameter "createChannelRequest" was null or undefined when calling createChannel().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        headerParameters['Content-Type'] = 'application/json';
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/channels`;
+        return {
+            path: urlPath,
+            method: 'POST',
+            headers: headerParameters,
+            query: queryParameters,
+            body: CreateChannelRequestToJSON(requestParameters['createChannelRequest']),
+        };
+    }
+    async createChannelRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.createChannelRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => ChannelFromJSON(jsonValue));
+    }
+    async createChannel(requestParameters, initOverrides) {
+        const response = await this.createChannelRaw(requestParameters, initOverrides);
         return await response.value();
     }
     async createDirectChannelRequestOpts(requestParameters) {
@@ -747,6 +781,42 @@ export class ChannelsApi extends runtime.BaseAPI {
     }
     async markChannelsReadForUser(requestParameters, initOverrides) {
         const response = await this.markChannelsReadForUserRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+    async patchChannelRequestOpts(requestParameters) {
+        if (requestParameters['channelId'] == null) {
+            throw new runtime.RequiredError('channelId', 'Required parameter "channelId" was null or undefined when calling patchChannel().');
+        }
+        if (requestParameters['patchChannelRequest'] == null) {
+            throw new runtime.RequiredError('patchChannelRequest', 'Required parameter "patchChannelRequest" was null or undefined when calling patchChannel().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        headerParameters['Content-Type'] = 'application/json';
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/channels/{channel_id}/patch`;
+        urlPath = urlPath.replace('{channel_id}', encodeURIComponent(String(requestParameters['channelId'])));
+        return {
+            path: urlPath,
+            method: 'PUT',
+            headers: headerParameters,
+            query: queryParameters,
+            body: PatchChannelRequestToJSON(requestParameters['patchChannelRequest']),
+        };
+    }
+    async patchChannelRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.patchChannelRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => ChannelFromJSON(jsonValue));
+    }
+    async patchChannel(requestParameters, initOverrides) {
+        const response = await this.patchChannelRaw(requestParameters, initOverrides);
         return await response.value();
     }
     async removeSidebarCategoryForTeamForUserRequestOpts(requestParameters) {

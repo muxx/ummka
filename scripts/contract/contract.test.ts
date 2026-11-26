@@ -3172,3 +3172,55 @@ test("requires the shared-DM decision published only by the newer server", () =>
     /Review the pinned DM capability/,
   );
 });
+
+test("channel create and patch retain their shared fields, required inputs and response across both server versions", () => {
+  const operations = [
+    {
+      path: "/api/v4/channels",
+      method: "post",
+      id: "CreateChannel",
+      code: "201",
+      required: ["display_name", "name", "team_id", "type"],
+      fields: ["team_id", "name", "display_name", "type", "header", "purpose"],
+    },
+    {
+      path: "/api/v4/channels/{channel_id}/patch",
+      method: "put",
+      id: "PatchChannel",
+      code: "200",
+      required: [],
+      fields: ["name", "display_name", "header", "purpose"],
+    },
+  ];
+  for (const entry of operations) {
+    for (const root of [
+      read("channels.yaml"),
+      read("channels-12.1.0.yaml"),
+      at(contract, ["paths"]),
+    ]) {
+      const op = at(root, [entry.path, entry.method]);
+      assert.equal(at(op, ["operationId"]), entry.id);
+      const schema = object(
+        at(op, ["requestBody", "content", "application/json", "schema"]),
+        entry.id,
+      );
+      assert.deepEqual(
+        [...((schema.required as string[]) ?? [])].sort(),
+        entry.required,
+      );
+      for (const field of entry.fields)
+        assert.equal(at(schema, ["properties", field, "type"]), "string");
+      assert.equal(
+        at(op, [
+          "responses",
+          entry.code,
+          "content",
+          "application/json",
+          "schema",
+          "$ref",
+        ]),
+        "#/components/schemas/Channel",
+      );
+    }
+  }
+});

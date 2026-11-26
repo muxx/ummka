@@ -185,6 +185,12 @@ const badCursor: GetPostThreadRequest = { postId: "a-post-id", fromCreateAt: "12
 declare const page: PostList;
 import type { ChannelsApi, Preference, PreferencesApi } from "./compiled/index.js";
 declare const channels: ChannelsApi;
+(await channels.createChannel({ createChannelRequest: { teamId: "team", name: "release", displayName: "Release", type: "P" } })).teamId satisfies string | undefined;
+(await channels.patchChannel({ channelId: "channel", patchChannelRequest: { header: "" } })).header satisfies string | undefined;
+// @ts-expect-error A team channel requires a team ID.
+channels.createChannel({ createChannelRequest: { name: "release", displayName: "Release", type: "P" } });
+// @ts-expect-error A partial property update cannot change the team.
+channels.patchChannel({ channelId: "channel", patchChannelRequest: { teamId: "team" } });
 (await channels.createDirectChannel({ requestBody: ["self"] })).id satisfies string | undefined;
 (await channels.createGroupChannel({ requestBody: ["first", "second"] })).type satisfies string | undefined;
 // @ts-expect-error A conversation request contains user IDs.
