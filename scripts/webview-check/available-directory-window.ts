@@ -42,12 +42,16 @@ export async function checkAvailableDirectoryWindow(
     if (response.status !== 204)
       throw Error(`The native driver did not accept ${step}`);
   }
-  async function chooseResult() {
+  function point(element: HTMLElement) {
+    const { left, top, width, height } = element.getBoundingClientRect();
+    const x = Math.round((left + width / 2) * devicePixelRatio);
+    const y = Math.round((top + height / 2) * devicePixelRatio);
+    return `${x},${y}`;
+  }
+  async function chooseResult(rapid = false) {
     if (isAndroid) {
-      const { left, top, width, height } = result.getBoundingClientRect();
-      const x = Math.round((left + width / 2) * devicePixelRatio);
-      const y = Math.round((top + height / 2) * devicePixelRatio);
-      await press(`directory-tap-result&case=${x},${y}`);
+      const step = rapid ? "directory-rapid-tap" : "directory-tap-result";
+      await press(`${step}&case=${point(result)}`);
     } else click(result);
     const dialog = await catalog.findByRole<HTMLDialogElement>("dialog", {
       name: "Join channel?",
@@ -72,10 +76,7 @@ export async function checkAvailableDirectoryWindow(
     if (isAndroid) {
       const viewport = window.visualViewport;
       const restingHeight = viewport?.height;
-      const { left, top, width, height } = filter.getBoundingClientRect();
-      const x = Math.round((left + width / 2) * devicePixelRatio);
-      const y = Math.round((top + height / 2) * devicePixelRatio);
-      await press(`directory-show-ime&case=${x},${y}`);
+      await press(`directory-show-ime&case=${point(filter)}`);
       const dialog = await chooseResult();
       const focused = document.activeElement;
       await press("directory-ime-back");
@@ -99,6 +100,12 @@ export async function checkAvailableDirectoryWindow(
     await chooseResult();
     await press("back-directory-dialog");
     await restored();
+    if (isAndroid) {
+      await press(`directory-rapid-show&case=${point(filter)}`);
+      await chooseResult(true);
+      await press("directory-rapid-back");
+      await restored();
+    }
   } finally {
     await control.close();
   }

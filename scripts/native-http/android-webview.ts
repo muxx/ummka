@@ -38,7 +38,10 @@ export type RotateAndroid = (
   orientation: "landscape" | "portrait",
 ) => Promise<void>;
 export type TapAndroid = (x: number, y: number) => Promise<void>;
-export type AndroidIme = { show: TapAndroid; back: () => Promise<void> };
+export type AndroidIme = {
+  show: TapAndroid;
+  back: (presses?: 1 | 2) => Promise<void>;
+};
 export type OnAndroidInputReady = (
   send: SendAndroidKey,
   swipe: SwipeAndroid,
@@ -196,9 +199,17 @@ export async function launchWebview(
         await tap(x, y);
         await waitForIme(true, "after tapping the search field");
       },
-      async back() {
+      async back(presses = 1) {
         await waitForIme(true, "before keyboard Back");
-        await keyevent("KEYCODE_BACK");
+        if (presses === 2)
+          await adb(
+            "shell",
+            "input",
+            "keyevent",
+            "KEYCODE_BACK",
+            "KEYCODE_BACK",
+          );
+        else await keyevent("KEYCODE_BACK");
         await waitForIme(false, "after the keyboard's Back");
       },
     },

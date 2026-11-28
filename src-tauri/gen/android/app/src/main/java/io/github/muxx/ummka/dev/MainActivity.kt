@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.webkit.WebView
+import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.Keep
@@ -11,6 +12,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 
 class MainActivity : TauriActivity() {
   private var content: WebView? = null
@@ -81,20 +84,37 @@ class MainActivity : TauriActivity() {
     val ime = WindowInsetsCompat.Type.ime()
     // Moving focus off an editor can send Back to the Activity while the IME
     // is still on screen. Insets report target visibility before it animates out.
-    val keyboard = object : OnBackPressedCallback(true) {
-      override fun handleOnBackPressed() {
-        WindowCompat.getInsetsController(window, root).hide(ime)
-      }
-    }
     var registered = false
     var visible = false
+    var gesture = false
+    var dismissed = false
     val transitions = mutableSetOf<WindowInsetsAnimationCompat>()
+    lateinit var keyboard: OnBackPressedCallback
     fun updateKeyboardBack() {
-      val active = visible || transitions.isNotEmpty()
+      val active = gesture || (!dismissed && (visible || transitions.isNotEmpty()))
       if (active == registered) return
       registered = active
       if (active) onBackPressedDispatcher.addCallback(this, keyboard)
       else keyboard.remove()
+    }
+    keyboard = object : OnBackPressedCallback(true) {
+      override fun handleOnBackStarted(backEvent: BackEventCompat) {
+        // Predictive Back keeps its first owner even if the IME finishes hiding mid-swipe.
+        gesture = true
+      }
+
+      override fun handleOnBackCancelled() {
+        gesture = false
+        updateKeyboardBack()
+      }
+
+      override fun handleOnBackPressed() {
+        gesture = false
+        // A separate Back can continue navigating while this dismissal animates.
+        dismissed = true
+        updateKeyboardBack()
+        WindowCompat.getInsetsController(window, root).hide(ime)
+      }
     }
     ViewCompat.setWindowInsetsAnimationCallback(root, object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
       override fun onPrepare(animation: WindowInsetsAnimationCompat) {
@@ -113,10 +133,24 @@ class MainActivity : TauriActivity() {
       }
     })
     ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-      visible = insets.isVisible(ime)
+      val showing = insets.isVisible(ime)
+      if (showing && !visible) dismissed = false
+      visible = showing
       updateKeyboardBack()
       ViewCompat.onApplyWindowInsets(view, insets)
     }
-    ViewCompat.requestApplyInsets(root)
+    lifecycle.addObserver(object : DefaultLifecycleObserver {
+      override fun onStart(owner: LifecycleOwner) {
+        ViewCompat.requestApplyInsets(root)
+      }
+
+      override fun onStop(owner: LifecycleOwner) {
+        transitions.clear()
+        visible = false
+        gesture = false
+        dismissed = false
+        updateKeyboardBack()
+      }
+    })
   }
 }

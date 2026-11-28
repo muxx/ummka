@@ -218,6 +218,12 @@ export function webviewServers(
     "directory-tap-result",
   ];
   let directoryImeStep = 0;
+  let directoryRapidStep = 0;
+  const directoryRapidSteps = [
+    "directory-rapid-show",
+    "directory-rapid-tap",
+    "directory-rapid-back",
+  ];
   let searchImeClosed = false;
   let composerImeClosed = false;
   let clipboard: ClipboardPolicyStep | undefined;
@@ -2137,6 +2143,7 @@ export function webviewServers(
       step &&
       (collectionBackSteps.includes(step) ||
         directoryImeSteps.includes(step) ||
+        directoryRapidSteps.includes(step) ||
         backSteps.some((label) => step === `back-${label}`) ||
         [
           "format-right",
@@ -2280,6 +2287,29 @@ export function webviewServers(
       if (step === "search-ime-back") searchImeClosed = true;
       if (step === "composer-ime-back") composerImeClosed = true;
       if (step === "directory-show-ime") directoryImeStep++;
+    } else if (
+      step === "directory-rapid-show" ||
+      step === "directory-rapid-tap" ||
+      step === "directory-rapid-back"
+    ) {
+      const ime = androidIme,
+        tap = tapAndroid;
+      assert(ime && tap && directoryRapidSteps[directoryRapidStep] === step);
+      if (
+        !(await press(async () => {
+          if (step === "directory-rapid-back") await ime.back(2);
+          else {
+            const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
+            assert(point);
+            await (step === "directory-rapid-show" ? ime.show : tap)(
+              Number(point[1]),
+              Number(point[2]),
+            );
+          }
+        }))
+      )
+        return;
+      directoryRapidStep++;
     } else if (step === "directory-tap-result") {
       const tap = tapAndroid;
       const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
@@ -2517,6 +2547,7 @@ export function webviewServers(
         assert(searchImeClosed, "Missing Android search keyboard Back");
         assert(composerImeClosed, "Missing Android composer keyboard Back");
         assert.equal(directoryImeStep, directoryImeSteps.length);
+        assert.equal(directoryRapidStep, directoryRapidSteps.length);
         console.log(
           "Android Directory checked Back with the IME shown and hidden.",
         );
