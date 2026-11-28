@@ -10,7 +10,10 @@ type DraftStorage = Pick<
 >;
 export type SubmitDraftFiles = (
   revision: string | null,
-) => ReturnType<DraftStorage["submitDraft"]>;
+  isCurrent: () => boolean,
+) => Promise<
+  Awaited<ReturnType<DraftStorage["submitDraft"]>> | { kind: "unchanged" }
+>;
 
 type EditorState = {
   message: string;
@@ -222,21 +225,22 @@ export async function openDraftEditor(
       revision,
       isCurrent,
       location: key,
-      submitPost: () => submit(isCurrent, submitFiles),
+      submitPost: () => submit({ isCurrent, submitFiles }),
     };
   }
 
-  async function submit(
-    isCurrent?: () => boolean,
-    submitFiles?: SubmitDraftFiles,
-  ) {
+  async function submit(prepared?: {
+    isCurrent: () => boolean;
+    submitFiles?: SubmitDraftFiles;
+  }) {
+    const submitFiles = prepared?.submitFiles;
     const intended = state.message;
     const unchanged = { kind: "unchanged" } as const;
     if (
       state.submitting ||
       state.conflict ||
       (!intended.trim() && !submitFiles) ||
-      isCurrent?.() === false
+      prepared?.isCurrent() === false
     )
       return unchanged;
     unschedule();
@@ -252,7 +256,7 @@ export async function openDraftEditor(
       if (
         state.conflict ||
         state.message !== intended ||
-        isCurrent?.() === false
+        prepared?.isCurrent() === false
       )
         return unchanged;
       return await start("submit", async () => {
@@ -263,11 +267,11 @@ export async function openDraftEditor(
           state.conflict ||
           state.message !== intended ||
           state.stored.message !== intended ||
-          isCurrent?.() === false
+          prepared?.isCurrent() === false
         )
           return unchanged;
-        const result = submitFiles
-          ? await submitFiles(revision)
+        const result = prepared?.submitFiles
+          ? await prepared.submitFiles(revision, prepared.isCurrent)
           : revision === null
             ? unchanged
             : await storage.submitDraft({ ...key, revision });

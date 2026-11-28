@@ -3,6 +3,7 @@ import {
   createComposerFileWorkspace,
   type DraftFile,
 } from "./composer-file-workspace.ts";
+import { openDraftEditor } from "./draft-editor.ts";
 
 type Native = Awaited<
   ReturnType<Parameters<typeof createComposerFileWorkspace>[0]>
@@ -106,13 +107,88 @@ test("passes the selected native IDs and preserves them when the text revision i
   } as const;
   native.submit.mockResolvedValue(result);
   await draft.choose(allowed);
-  await expect(draft.prepareSubmission()?.("1")).resolves.toEqual(result);
+  await expect(draft.prepareSubmission()?.("1", () => true)).resolves.toEqual(
+    result,
+  );
   expect(native.submit).toHaveBeenCalledExactlyOnceWith(thread, "1", [
     selected.id,
   ]);
   expect(draft.snapshot().files).toEqual([ready]);
   space.close();
 });
+
+test.each(["deleted", "forbidden", "queued"] as const)(
+  "attachment submission follows the native handoff boundary (%s)",
+  async (when) => {
+    const { space, native } = fixture();
+    const files = space.draft(thread);
+    const original = { message: "  My reply 🐻\n", revision: "1" };
+    const storage = {
+      readDraft: vi.fn().mockResolvedValue(original),
+      saveDraft: vi.fn(),
+      submitDraft: vi.fn(),
+    };
+    const owner = new AbortController();
+    const enteredQueue = deferred<void>();
+    const receipt = deferred<Awaited<ReturnType<Native["submit"]>>>();
+    native.read.mockResolvedValue({ files: [ready], channelDenial: null });
+    native.submit.mockImplementation(() => {
+      enteredQueue.resolve();
+      return receipt.promise;
+    });
+    await files.choose(allowed);
+    const editor = await openDraftEditor(storage, thread);
+    const prepared = await editor.prepareSubmission(
+      owner.signal,
+      files.prepareSubmission(),
+    );
+    if (!prepared) throw Error("The reply with files did not prepare");
+    const submitting = prepared.submitPost();
+    if (when === "queued") await enteredQueue.promise;
+    owner.abort(when);
+    const published = { id: "accepted-post", message: original.message };
+    const completion = Promise.resolve({
+      kind: "accepted" as const,
+      post: published,
+      matched: true,
+    });
+    const confirmed = {
+      kind: "sending" as const,
+      draft: { message: "", revision: "2", clearedBySubmission: true },
+      post: {
+        ...thread,
+        pendingId: "queued",
+        sequence: 1,
+        message: original.message,
+        createdAt: 1,
+        previousLogin: false,
+        confirmedPostId: null,
+        attempt: 1,
+        files: [{ id: "file-on-server", name: ready.document.name, size: 100 }],
+        refusal: null,
+      },
+      completion,
+    };
+    receipt.resolve(confirmed);
+    if (when === "queued") {
+      const sent = await submitting;
+      expect(sent).toBe(confirmed);
+      await expect(completion).resolves.toMatchObject({ post: published });
+      expect(native.submit).toHaveBeenCalledExactlyOnceWith(thread, "1", [
+        selected.id,
+      ]);
+      expect(editor.getSnapshot().message).toBe("");
+      expect(files.snapshot().files).toEqual([]);
+    } else {
+      await expect(submitting).resolves.toEqual({ kind: "unchanged" });
+      expect(native.submit).not.toHaveBeenCalled();
+      expect(storage.submitDraft).not.toHaveBeenCalled();
+      expect(editor.getSnapshot().message).toBe(original.message);
+      expect(files.snapshot().files).toEqual([ready]);
+    }
+    space.close();
+  },
+);
 
 test("closing a team discards a late chooser result without starting a transfer", async () => {
   const { space, native } = fixture();
