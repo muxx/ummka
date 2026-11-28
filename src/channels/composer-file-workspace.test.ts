@@ -183,13 +183,13 @@ test("a failed snapshot read pauses polling until a supported resync", async () 
   await vi.advanceTimersByTimeAsync(150);
   expect(draft.snapshot()).toMatchObject({
     files: [reading],
-    syncFailed: true,
+    syncFailed: "syncFailed",
   });
   await vi.advanceTimersByTimeAsync(1500);
   expect(native.read).toHaveBeenCalledTimes(2);
   native.read.mockResolvedValue({ files: [ready], channelDenial: null });
   await draft.resync();
-  expect(draft.snapshot()).toMatchObject({ files: [ready], syncFailed: false });
+  expect(draft.snapshot()).toMatchObject({ files: [ready], syncFailed: null });
   expect(draft.prepareSubmission()).toBeTypeOf("function");
   expect(native.startUpload).toHaveBeenCalledExactlyOnceWith(
     channel,
@@ -199,24 +199,64 @@ test("a failed snapshot read pauses polling until a supported resync", async () 
   space.close();
 });
 
-test("keeps the acknowledged start if the first snapshot read fails", async () => {
-  vi.useFakeTimers();
-  const { space, native } = fixture();
-  native.read.mockRejectedValueOnce("ipc_interrupted");
-  const draft = space.draft(channel);
-  expect(await draft.choose(allowed)).toBe(false);
-  expect(draft.snapshot()).toMatchObject({
-    files: [reading],
-    syncFailed: true,
-  });
-  await vi.advanceTimersByTimeAsync(1500);
-  expect(native.read).toHaveBeenCalledOnce();
-  native.read.mockResolvedValue({ files: [ready], channelDenial: null });
-  await draft.resync();
-  expect(draft.snapshot()).toMatchObject({ files: [ready], syncFailed: false });
-  expect(native.startUpload).toHaveBeenCalledOnce();
-  space.close();
-});
+test.each(["acknowledged", "lost"])(
+  "recovers a %s start after its first snapshot read failed",
+  async (start) => {
+    vi.useFakeTimers();
+    const { space, native } = fixture();
+    if (start === "lost")
+      native.startUpload.mockRejectedValueOnce("ipc_interrupted");
+    native.read.mockRejectedValueOnce("ipc_interrupted");
+    const draft = space.draft(channel);
+    const notice = vi.fn();
+    draft.observe("Design", { visible: () => true, notify: notice });
+    expect(await draft.choose(allowed)).toBe(false);
+    expect(draft.snapshot()).toMatchObject({
+      files: [],
+      syncFailed: "syncFirstFailed",
+    });
+    expect(draft.prepareSubmission()).toBeUndefined();
+    await expect(draft.choose(allowed)).resolves.toBe(false);
+    await expect(draft.retry(selected, allowed)).resolves.toBe(false);
+    await expect(draft.remove(selected)).resolves.toBe(false);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(native.read).toHaveBeenCalledOnce();
+    expect(native.choose).toHaveBeenCalledOnce();
+    expect(native.remove).not.toHaveBeenCalled();
+    expect(notice).toHaveBeenCalledExactlyOnceWith({ kind: "syncFirstFailed" });
+
+    native.read.mockRejectedValueOnce("ipc_interrupted");
+    const beforePublish = vi.fn(() => {
+      expect(draft.snapshot()).toMatchObject({
+        busy: true,
+        files: [],
+        syncFailed: "syncFirstFailed",
+      });
+    });
+    await draft.resync(beforePublish);
+    expect(beforePublish).not.toHaveBeenCalled();
+    expect(notice).toHaveBeenCalledTimes(2);
+    expect(draft.prepareSubmission()).toBeUndefined();
+
+    native.read.mockResolvedValue({ files: [ready], channelDenial: null });
+    await draft.resync(beforePublish);
+    expect(beforePublish).toHaveBeenCalledOnce();
+    expect(draft.snapshot()).toMatchObject({
+      files: [ready],
+      busy: false,
+      syncFailed: null,
+    });
+    expect(draft.prepareSubmission()).toBeTypeOf("function");
+    expect(native.read).toHaveBeenCalledTimes(3);
+    expect(native.startUpload).toHaveBeenCalledExactlyOnceWith(
+      channel,
+      selected.id,
+      allowed,
+    );
+    expect(native.submit).not.toHaveBeenCalled();
+    space.close();
+  },
+);
 
 test("a native 403 reaches both editors of the affected channel", async () => {
   const { space, native } = fixture();

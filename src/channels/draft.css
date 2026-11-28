@@ -175,7 +175,8 @@
   color: var(--on-accent);
   cursor: pointer;
 }
-.draft-send:disabled {
+.draft-send:disabled,
+.draft-send[aria-disabled="true"] {
   background: var(--surface);
   color: var(--muted);
   cursor: default;

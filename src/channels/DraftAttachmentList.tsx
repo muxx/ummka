@@ -78,7 +78,10 @@ function stateText(file: DraftFile, language: EntryLanguage, online: boolean) {
   );
 }
 
-type TileActions = Pick<Props, "online" | "language" | "disabled"> & {
+type TileActions = Pick<
+  Props,
+  "online" | "language" | "disabled" | "holdId"
+> & {
   file: DraftFile;
   open(button: HTMLButtonElement): void;
   remove(restore: boolean): Promise<void>;
@@ -90,6 +93,7 @@ function AttachmentTile({
   language,
   online,
   disabled,
+  holdId,
   open,
   remove,
   retry,
@@ -134,6 +138,7 @@ function AttachmentTile({
         className="draft-attachment__remove"
         type="button"
         aria-disabled={disabled || undefined}
+        aria-describedby={holdId}
         aria-label={active ? label.cancel(name) : label.remove(name)}
         onClick={(event) => {
           if (!disabled)
@@ -168,7 +173,7 @@ function AttachmentTile({
           className="draft-attachment__retry"
           type="button"
           aria-label={label.retryName(name)}
-          aria-describedby={status}
+          aria-describedby={holdId ? `${status} ${holdId}` : status}
           aria-disabled={!online || disabled || undefined}
           onClick={() => {
             if (!online || disabled) return;
@@ -268,6 +273,7 @@ type Props = {
   thread: boolean;
   online: boolean;
   disabled: boolean;
+  holdId?: string;
   files: DraftFile[];
   notice: DraftNotice | null;
   field: RefObject<HTMLTextAreaElement | null>;
@@ -280,6 +286,7 @@ export function DraftAttachmentList({
   thread,
   online,
   disabled,
+  holdId,
   files,
   notice,
   field,
@@ -297,7 +304,8 @@ export function DraftAttachmentList({
     <>
       {notice && (
         <p className="draft-attachment-note">
-          {draftFileNotice(notice, language)}
+          {notice.kind === "refused" && <DraftFileIcon name="failure" />}
+          <span>{draftFileNotice(notice, language)}</span>
         </p>
       )}
       {files.length > 0 && (
@@ -313,6 +321,7 @@ export function DraftAttachmentList({
               language={language}
               online={online}
               disabled={disabled}
+              holdId={holdId}
               open={(button) => setDetail({ id: file.id, button })}
               remove={async (restore) => {
                 const adjacent = files[index + 1]?.id ?? files[index - 1]?.id;

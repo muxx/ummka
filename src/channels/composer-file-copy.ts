@@ -18,7 +18,10 @@ export const composerFileCopy = {
     failed: "Файл не загрузился",
     notStarted: "Загрузка не началась",
     syncFailed: "Не удалось прочитать состояние файлов",
-    refresh: "Обновить состояние файлов",
+    syncFirstFailed: "Файлы выбраны, состояние не прочитано",
+    check: "Проверить",
+    checking: "Проверяем…",
+    checkName: "Проверить состояние файлов, без повторной загрузки",
     waitAnnouncement: "Отправка — когда файлы загрузятся.",
     failureAnnouncement: "Файл не загрузился. Повторите его или уберите.",
     retry: "Повторить",
@@ -36,7 +39,7 @@ export const composerFileCopy = {
     emptySource: "Исходный файл пуст",
     empty: (name: string) => `Файл «${name}» пуст. Он не прикреплён.`,
     tooLarge: (name: string, limit: string) =>
-      `Файл «${name}» больше ${limit}. Он не прикреплён.`,
+      `Файл «${name}» больше ${limit}: столько принимает сервер. Он не прикреплён.`,
     tooMany: (name: string) =>
       `Файл «${name}» не прикреплён. В сообщение помещается 10 файлов.`,
     unavailable: "Не удалось открыть вложения.",
@@ -61,8 +64,11 @@ export const composerFileCopy = {
     waiting: "Waiting for files to upload",
     failed: "A file didn’t upload",
     notStarted: "Upload didn’t start",
-    syncFailed: "Couldn’t read the file status",
-    refresh: "Refresh file status",
+    syncFailed: "Couldn’t read attachment status",
+    syncFirstFailed: "Files selected, status not read",
+    check: "Check",
+    checking: "Checking…",
+    checkName: "Check attachment status, without uploading again",
     waitAnnouncement:
       "You can send the message once the files finish uploading.",
     failureAnnouncement: "A file didn’t upload. Retry or remove it.",
@@ -81,7 +87,7 @@ export const composerFileCopy = {
     emptySource: "The original file is empty",
     empty: (name: string) => `“${name}” is empty. It wasn’t attached.`,
     tooLarge: (name: string, limit: string) =>
-      `“${name}” exceeds the ${limit} limit. It wasn’t attached.`,
+      `“${name}” exceeds the server’s ${limit} limit. It wasn’t attached.`,
     tooMany: (name: string) =>
       `“${name}” wasn’t attached. Each message can have up to 10 files.`,
     unavailable: "Couldn’t open the attachments.",

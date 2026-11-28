@@ -12,9 +12,10 @@ type Allowed = Extract<Parameters<Native["choose"]>[1], { kind: "allowed" }>;
 export type DraftNotice =
   | { kind: "refused"; files: Refused[]; limit: string }
   | { kind: "unavailable" };
+type ReadFailure = "syncFailed" | "syncFirstFailed";
 export type DraftFileAnnouncement =
   | { kind: "failed" | "ready" | "removed" | "cancelled"; files: DraftFile[] }
-  | { kind: "refused" | "unavailable" | "syncFailed" };
+  | { kind: "refused" | "unavailable" | ReadFailure };
 type Observer = {
   visible: () => boolean;
   notify: (notice: DraftFileAnnouncement) => void;
@@ -23,7 +24,7 @@ type View = {
   files: DraftFile[];
   denied: boolean;
   busy: boolean;
-  syncFailed: boolean;
+  syncFailed: ReadFailure | null;
   notice: DraftNotice | null;
 };
 
@@ -82,7 +83,7 @@ export function createComposerFileWorkspace(
     let view: View = {
       files: [],
       busy: false,
-      syncFailed: false,
+      syncFailed: null,
       denied: denied.has(place.channelId),
       notice: null,
     };
@@ -90,6 +91,8 @@ export function createComposerFileWorkspace(
     const announcements = new Set<Observer>();
     const ready: DraftFile[] = [];
     let revision = 0;
+    let hasSnapshot = false;
+    let hasSelection = false;
 
     function publish(change: Partial<View>) {
       if (closed) return;
@@ -121,7 +124,8 @@ export function createComposerFileWorkspace(
         if (file.upload.kind === "ready") receiver.push(file);
       }
       if (snapshot.channelDenial) forbid(place);
-      publish({ files: snapshot.files, syncFailed: false });
+      hasSnapshot = true;
+      publish({ files: snapshot.files, syncFailed: null });
       if (failed.length) announce({ kind: "failed", files: failed });
       if ([...announcements].some((listener) => listener.visible()))
         ready.push(...receiver);
@@ -135,21 +139,25 @@ export function createComposerFileWorkspace(
       schedule();
     }
 
-    async function read() {
+    async function read(beforePublish?: () => void) {
       const ticket = ++revision;
+      let snapshot: Snapshot;
       try {
-        const snapshot = await (await resource()).read(place);
-        if (closed || ticket !== revision) return false;
-        apply(snapshot);
-        return true;
+        snapshot = await (await resource()).read(place);
       } catch {
         if (!closed && ticket === revision) {
           transferring.delete(draft);
-          publish({ syncFailed: true });
-          announce({ kind: "syncFailed" });
+          const failure =
+            !hasSnapshot && hasSelection ? "syncFirstFailed" : "syncFailed";
+          publish({ syncFailed: failure });
+          announce({ kind: failure });
         }
         return false;
       }
+      if (closed || ticket !== revision) return false;
+      beforePublish?.();
+      apply(snapshot);
+      return true;
     }
 
     function unavailable() {
@@ -158,7 +166,7 @@ export function createComposerFileWorkspace(
     }
 
     async function change(run: (workspace: Native) => Promise<void>) {
-      if (closed || view.busy) return false;
+      if (closed || view.busy || view.syncFailed) return false;
       revision++;
       publish({ busy: true, notice: null });
       let workspace: Native | undefined;
@@ -201,11 +209,11 @@ export function createComposerFileWorkspace(
       async poll() {
         if (!closed && !view.busy) await read();
       },
-      async resync() {
+      async resync(beforePublish?: () => void) {
         if (closed || view.busy || !view.syncFailed) return;
         publish({ busy: true });
         try {
-          await read();
+          await read(beforePublish);
         } finally {
           publish({ busy: false });
         }
@@ -231,29 +239,16 @@ export function createComposerFileWorkspace(
             announce({ kind: "refused" });
           }
           if (!added.length) return;
-          const starts = await Promise.allSettled(
+          hasSelection = true;
+          // Even a lost start response is reconciled by reading the native snapshot.
+          await Promise.allSettled(
             added.map(({ id }) => workspace.startUpload(place, id, policy)),
           );
-          if (closed) return;
-          const known = starts.flatMap((start) =>
-            start.status === "fulfilled" ? [start.value] : [],
-          );
-          apply({
-            files: view.files.concat(known),
-            channelDenial: null,
-          });
         });
       },
       retry(file: DraftFile, policy: Allowed) {
         return change(async (workspace) => {
-          const current = await workspace.startUpload(place, file.id, policy);
-          if (closed) return;
-          apply({
-            files: view.files.map((entry) =>
-              entry.id === current.id ? current : entry,
-            ),
-            channelDenial: null,
-          });
+          await workspace.startUpload(place, file.id, policy);
         });
       },
       async remove(file: DraftFile) {
