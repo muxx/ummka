@@ -115,6 +115,7 @@ export function webviewServers(
     ]),
   );
   const visits: string[] = [];
+  let composerReply: "awaiting-follow-source" | "following" | undefined;
   const guestTagValues = [undefined, "false", "true", "TRUE", "false"];
   let workspaceConfigReads = 0;
   const systemPostReads = new Set<string>();
@@ -1580,15 +1581,18 @@ export function webviewServers(
         joinedPublicRoom: visits.includes("directory-join"),
         acceptedThreadReply:
           visits.includes("live-window-send-reply") ||
-          visits.includes("composer-send-reply"),
+          composerReply !== undefined,
         visible: liveVisibility,
       },
     );
     if (workspace) {
+      if (workspace === "composer-send-reply")
+        composerReply = "awaiting-follow-source";
       if (
         workspace === "live-window-follow-source" &&
-        visits.includes("composer-send-reply")
+        composerReply === "awaiting-follow-source"
       ) {
+        composerReply = "following";
         const reply = "composer-reply-follow-source";
         visits.push(reply);
         events.emit(`${reply}-received`);
