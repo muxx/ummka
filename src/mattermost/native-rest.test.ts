@@ -420,6 +420,57 @@ test.each(["abort", "close"])(
   },
 );
 
+test.each(["close", "abort"])(
+  "discards category creation after %s while decoding the reply",
+  async (reason) => {
+    ipc.mockResolvedValueOnce(51);
+    const userId = "u".repeat(26),
+      teamId = "t".repeat(26);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      userId,
+    );
+    const controller = new AbortController();
+    let release!: () => void;
+    const paused = new Promise<void>((done) => {
+      release = done;
+    });
+    const raw = new Response();
+    const write = vi
+      .spyOn(ChannelsApi.prototype, "createSidebarCategoryForTeamForUserRaw")
+      .mockResolvedValue({
+        raw,
+        async value() {
+          await paused;
+          return {
+            id: "n".repeat(26),
+            userId,
+            teamId,
+            type: "custom",
+            displayName: "Winter",
+            channelIds: [],
+          };
+        },
+      });
+    try {
+      const pending = account.createCustomCategory(
+        teamId,
+        "Winter",
+        [],
+        controller.signal,
+      );
+      await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
+      if (reason === "close") await account.close();
+      else controller.abort();
+      release();
+      if (reason === "close") await expect(pending).rejects.toBe("cancelled");
+      else await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    } finally {
+      write.mockRestore();
+    }
+  },
+);
+
 test("does not deliver an already received profile batch to a replaced connection", async () => {
   ipc.mockResolvedValueOnce(41);
   const account = await openAccountRestConnection(
@@ -665,6 +716,7 @@ test("opens a native account by installation and user ID", async () => {
     "close",
     "confirmPostDelivery",
     "createChannelBookmark",
+    "createCustomCategory",
     "deleteChannelBookmark",
     "deleteOwnPost",
     "dismissPendingPost",
@@ -744,6 +796,7 @@ test("opens a native account by installation and user ID", async () => {
     "refreshTeamSidebar",
     "refreshWorkspaceServerPolicy",
     "rememberTeamSearch",
+    "removeCustomCategory",
     "removeOwnReaction",
     "reopenKnownConversation",
     "resendPost",

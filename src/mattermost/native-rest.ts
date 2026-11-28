@@ -15,6 +15,7 @@ import {
   type ChannelPostChange,
 } from "./account-channel-events.ts";
 import { accountChannelReadState } from "./account-channel-read-state.ts";
+import { accountCustomCategories } from "./account-custom-categories.ts";
 import { readCustomEmoji } from "./account-custom-emoji.ts";
 import { accountDelivery } from "./account-delivery.ts";
 import { atDirectoryStep } from "./account-directory-error.ts";
@@ -295,6 +296,7 @@ export async function openAccountRestConnection(
     isSavedPostPending: savedPosts.isPending,
     subscribeToSavedPostState: savedPosts.subscribe,
     ...accountBookmarkChanges(config, userId, withAccountLifetime),
+    ...accountCustomCategories(config, userId, readWhileOpen),
     ...accountPostReactions(config, userId, readWhileOpen),
     ...search,
     openRecentMentions(includeDeletedChannels: boolean, signal?: AbortSignal) {

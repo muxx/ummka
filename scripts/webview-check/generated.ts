@@ -1442,11 +1442,14 @@ export async function checkGeneratedRequests(ports: string[]) {
         collapsedCategory.channelIds?.[0] === channelId,
       "signed sidebar category with channels",
     );
-    const deletion = await categoryApi.removeSidebarCategoryForTeamForUser({
-      ...categoryScope,
-      categoryId: "m".repeat(26),
-    });
-    check(deletion.status === "OK", "signed sidebar category removal");
+    const created = await accountPrefix.createCustomCategory(teamId, "Launch", [
+      channelId,
+    ]);
+    check(
+      created.id === "m".repeat(26) && created.channelIds[0] === channelId,
+      "signed personal category creation",
+    );
+    await accountPrefix.removeCustomCategory(teamId, created.id);
     for (const request of [
       () => guestThreads.getUserThreads({ userId: "me", teamId }),
       () => threads.getUserThreads({ userId: "b".repeat(26), teamId }),

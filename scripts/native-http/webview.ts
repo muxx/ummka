@@ -1379,6 +1379,26 @@ export function webviewServers(
     const customCategory = "m".repeat(26);
     const builtin = `direct_messages_${userId.toLowerCase()}_${teamId.toLowerCase()}`;
     const categoryRoute = `/team/chat/api/v4/users/me/teams/${teamId}/channels/categories`;
+    if (url.pathname === categoryRoute && req.method === "POST") {
+      assert.equal(
+        req.headers.authorization,
+        "Bearer fixture-prefixed-session",
+      );
+      assert.equal(req.headers.cookie, undefined);
+      assert.equal(req.headers["content-type"], "application/json");
+      const body = {
+        user_id: userId,
+        team_id: teamId,
+        display_name: "Launch",
+        channel_ids: [channelId],
+      };
+      assert.deepEqual(await json(req), body);
+      visits.push("create-custom-category");
+      res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ ...body, id: customCategory, type: "custom" }));
+      return;
+    }
     if (
       url.pathname === `${categoryRoute}/${builtin}` ||
       url.pathname === `${categoryRoute}/${customCategory}`
@@ -2779,6 +2799,7 @@ export function webviewServers(
         "follow-thread",
         "unfollow-thread",
         "collapse-sidebar-category",
+        "create-custom-category",
         "remove-sidebar-category",
         "thread-list-page",
         "thread-list-totals",

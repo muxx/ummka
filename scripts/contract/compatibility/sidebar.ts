@@ -3,6 +3,7 @@ import {
   openingChannel,
   workspaceProfileQuery,
 } from "../../../src/channels/workspace-data.ts";
+import { accountCustomCategories } from "../../../src/mattermost/account-custom-categories.ts";
 import { indexChannelProfiles } from "../../../src/mattermost/channel-profiles.ts";
 import { prepareKnownConversationSearch } from "../../../src/mattermost/known-conversation-search.ts";
 import {
@@ -456,6 +457,41 @@ export async function checkSidebarReads(
   assert.equal(
     afterDelete.categories?.some((c) => c.id === custom.id),
     false,
+  );
+  const actions = accountCustomCategories(config, userId, (operation) =>
+    operation(),
+  );
+  const empty = await actions.createCustomCategory(teamId, "Empty case", []);
+  assert.deepEqual(empty.channelIds, []);
+  const filled = await actions.createCustomCategory(teamId, "One room", [
+    channelId,
+    channelId,
+  ]);
+  assert.deepEqual(filled.channelIds, [channelId]);
+  const beforeRemoval =
+    await channels.getSidebarCategoriesForTeamForUser(scope);
+  assert.deepEqual(beforeRemoval.order?.slice(0, 2), [filled.id, empty.id]);
+  assert.deepEqual(
+    beforeRemoval.categories?.find((c) => c.id === empty.id)?.channelIds,
+    [],
+  );
+  assert.deepEqual(
+    beforeRemoval.categories?.find((c) => c.id === filled.id)?.channelIds,
+    [channelId],
+  );
+  await actions.removeCustomCategory(teamId, filled.id);
+  await actions.removeCustomCategory(teamId, empty.id);
+  const restoredSidebar =
+    await channels.getSidebarCategoriesForTeamForUser(scope);
+  assert.ok(
+    !restoredSidebar.order?.includes(empty.id) &&
+      !restoredSidebar.order?.includes(filled.id),
+  );
+  assert.deepEqual(
+    restoredSidebar.categories
+      ?.filter((c) => c.channelIds?.includes(channelId))
+      .map((c) => c.id),
+    [channelsId],
   );
   assert.deepEqual(
     await observer.getSidebarCategoriesForTeamForUser(scope),
