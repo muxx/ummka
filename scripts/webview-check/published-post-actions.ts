@@ -21,6 +21,11 @@ export function openThreadFromMessageMenu(origin: HTMLElement) {
   const menu = within(document.body).getByRole("dialog", {
     name: "Message actions",
   });
+  for (const item of menu.querySelectorAll(".post-actions-options > button")) {
+    const label = item.querySelector("strong") ?? item;
+    if (getComputedStyle(label).fontWeight !== "510")
+      throw Error(`Wrong message action weight: ${item.textContent}`);
+  }
   const reply = within(menu).getByRole("button", { name: "Reply in thread" });
   if (document.activeElement !== reply)
     throw Error("The message menu did not focus its first action");

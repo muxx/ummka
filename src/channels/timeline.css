@@ -448,6 +448,7 @@
   padding: 7px 10px;
   font: inherit;
   font-size: 0.85rem;
+  font-weight: 510;
   text-align: start;
 }
 .post-actions-options svg {
@@ -464,13 +465,14 @@
   cursor: default;
 }
 .post-actions-save strong {
-  font-weight: 510;
+  font-weight: inherit;
 }
 .post-actions-save small {
   display: block;
   margin-block-start: 2px;
   color: var(--muted);
   font-size: 0.76rem;
+  font-weight: normal;
   overflow-wrap: anywhere;
 }
 .post-action-announcement {
