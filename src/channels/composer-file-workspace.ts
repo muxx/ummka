@@ -14,7 +14,7 @@ export type DraftNotice =
   | { kind: "unavailable" };
 export type DraftFileAnnouncement =
   | { kind: "failed" | "ready" | "removed" | "cancelled"; files: DraftFile[] }
-  | { kind: "refused" | "unavailable" };
+  | { kind: "refused" | "unavailable" | "syncFailed" };
 type Observer = {
   visible: () => boolean;
   notify: (notice: DraftFileAnnouncement) => void;
@@ -23,15 +23,12 @@ type View = {
   files: DraftFile[];
   denied: boolean;
   busy: boolean;
+  syncFailed: boolean;
   notice: DraftNotice | null;
 };
 
 export function isFileTransferring({ upload }: DraftFile) {
-  return (
-    upload.kind === "reading" ||
-    upload.kind === "processing" ||
-    upload.kind === "selected"
-  );
+  return upload.kind === "reading" || upload.kind === "processing";
 }
 
 const pollMs = 150;
@@ -85,6 +82,7 @@ export function createComposerFileWorkspace(
     let view: View = {
       files: [],
       busy: false,
+      syncFailed: false,
       denied: denied.has(place.channelId),
       notice: null,
     };
@@ -118,26 +116,40 @@ export function createComposerFileWorkspace(
       for (const file of snapshot.files) {
         const last = previous.get(file.id);
         if (last === file.upload.kind) continue;
-        if (file.upload.kind === "failed") failed.push(file);
+        if (file.upload.kind === "failed" || file.upload.kind === "selected")
+          failed.push(file);
         if (file.upload.kind === "ready") receiver.push(file);
       }
       if (snapshot.channelDenial) forbid(place);
-      publish({ files: snapshot.files });
+      publish({ files: snapshot.files, syncFailed: false });
       if (failed.length) announce({ kind: "failed", files: failed });
       if ([...announcements].some((listener) => listener.visible()))
         ready.push(...receiver);
       if (snapshot.files.some(isFileTransferring)) transferring.add(draft);
       else {
         transferring.delete(draft);
-        if (ready.length) announce({ kind: "ready", files: ready.splice(0) });
+        const finished = ready.splice(0);
+        if (finished.length && !failed.length)
+          announce({ kind: "ready", files: finished });
       }
       schedule();
     }
 
     async function read() {
       const ticket = ++revision;
-      const snapshot = await (await resource()).read(place);
-      if (!closed && ticket === revision) apply(snapshot);
+      try {
+        const snapshot = await (await resource()).read(place);
+        if (closed || ticket !== revision) return false;
+        apply(snapshot);
+        return true;
+      } catch {
+        if (!closed && ticket === revision) {
+          transferring.delete(draft);
+          publish({ syncFailed: true });
+          announce({ kind: "syncFailed" });
+        }
+        return false;
+      }
     }
 
     function unavailable() {
@@ -149,17 +161,18 @@ export function createComposerFileWorkspace(
       if (closed || view.busy) return false;
       revision++;
       publish({ busy: true, notice: null });
+      let workspace: Native | undefined;
       try {
-        const workspace = await resource();
+        workspace = await resource();
         if (closed) return false;
         await run(workspace);
         if (closed) return false;
-        await read();
-        return !closed;
+        return await read();
       } catch (error) {
         if (!closed && error !== "cancelled") {
           if (error === "permission_denied") forbid(place);
           else unavailable();
+          if (workspace) await read();
         }
         return false;
       } finally {
@@ -179,18 +192,22 @@ export function createComposerFileWorkspace(
       observe(label: string, listener: Observer) {
         name = label;
         announcements.add(listener);
+        void draft.resync();
         return () => {
           announcements.delete(listener);
         };
       },
       forbid: () => publish({ denied: true }),
       async poll() {
-        if (closed || view.busy) return;
+        if (!closed && !view.busy) await read();
+      },
+      async resync() {
+        if (closed || view.busy || !view.syncFailed) return;
+        publish({ busy: true });
         try {
           await read();
-        } catch {
-          transferring.delete(draft);
-          unavailable();
+        } finally {
+          publish({ busy: false });
         }
       },
       choose(policy: Allowed) {
@@ -214,19 +231,28 @@ export function createComposerFileWorkspace(
             announce({ kind: "refused" });
           }
           if (!added.length) return;
-          publish({ files: view.files.concat(added) });
-          await Promise.all(
+          const starts = await Promise.allSettled(
             added.map(({ id }) => workspace.startUpload(place, id, policy)),
           );
+          if (closed) return;
+          const known = starts.flatMap((start) =>
+            start.status === "fulfilled" ? [start.value] : [],
+          );
+          apply({
+            files: view.files.concat(known),
+            channelDenial: null,
+          });
         });
       },
       retry(file: DraftFile, policy: Allowed) {
         return change(async (workspace) => {
           const current = await workspace.startUpload(place, file.id, policy);
-          publish({
+          if (closed) return;
+          apply({
             files: view.files.map((entry) =>
               entry.id === current.id ? current : entry,
             ),
+            channelDenial: null,
           });
         });
       },
@@ -245,6 +271,7 @@ export function createComposerFileWorkspace(
         if (
           !view.files.length ||
           view.busy ||
+          view.syncFailed ||
           view.files.some((file) => file.upload.kind !== "ready")
         )
           return undefined;

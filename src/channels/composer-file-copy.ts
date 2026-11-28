@@ -16,6 +16,9 @@ export const composerFileCopy = {
     ready: "Загружен",
     waiting: "Ждём загрузку файлов",
     failed: "Файл не загрузился",
+    notStarted: "Загрузка не началась",
+    syncFailed: "Не удалось прочитать состояние файлов",
+    refresh: "Обновить состояние файлов",
     waitAnnouncement: "Отправка — когда файлы загрузятся.",
     failureAnnouncement: "Файл не загрузился. Повторите его или уберите.",
     retry: "Повторить",
@@ -30,6 +33,7 @@ export const composerFileCopy = {
     denied: "Нет права загружать файлы в этот канал",
     policy: "Не удалось проверить разрешение на загрузку",
     missing: "Исходный файл больше не читается. Прикрепите его снова",
+    emptySource: "Исходный файл пуст",
     empty: (name: string) => `Файл «${name}» пуст. Он не прикреплён.`,
     tooLarge: (name: string, limit: string) =>
       `Файл «${name}» больше ${limit}. Он не прикреплён.`,
@@ -56,6 +60,9 @@ export const composerFileCopy = {
     ready: "Uploaded",
     waiting: "Waiting for files to upload",
     failed: "A file didn’t upload",
+    notStarted: "Upload didn’t start",
+    syncFailed: "Couldn’t read the file status",
+    refresh: "Refresh file status",
     waitAnnouncement:
       "You can send the message once the files finish uploading.",
     failureAnnouncement: "A file didn’t upload. Retry or remove it.",
@@ -71,6 +78,7 @@ export const composerFileCopy = {
     denied: "You can’t upload files to this channel",
     policy: "Couldn’t check permission to upload",
     missing: "The original file can’t be read. Attach it again",
+    emptySource: "The original file is empty",
     empty: (name: string) => `“${name}” is empty. It wasn’t attached.`,
     tooLarge: (name: string, limit: string) =>
       `“${name}” exceeds the ${limit} limit. It wasn’t attached.`,
@@ -103,6 +111,7 @@ export function draftFileName(file: DraftFile) {
 
 export function draftFileFailure(file: DraftFile, language: EntryLanguage) {
   const copy = composerFileCopy[language];
+  if (file.upload.kind === "selected") return copy.notStarted;
   if (file.upload.kind !== "failed") return copy.failure;
   switch (file.upload.failure.kind) {
     case "transport":
@@ -112,7 +121,7 @@ export function draftFileFailure(file: DraftFile, language: EntryLanguage) {
     case "policyUnavailable":
       return copy.policy;
     case "empty":
-      return copy.empty(draftFileName(file));
+      return copy.emptySource;
     case "sourceUnavailable":
       return copy.missing;
     default:

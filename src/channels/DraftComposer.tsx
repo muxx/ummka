@@ -241,16 +241,17 @@ function DraftField({
   const labelSend = state.message.startsWith("/") ? copy.command : copy.send;
   const fileCopy = composerFileCopy[language];
   const blockedByFiles = fileSendBlock(files);
-  const blockReason =
-    blockedByFiles === "waiting" ? fileCopy.waiting : fileCopy.failed;
+  const blockReason = blockedByFiles && fileCopy[blockedByFiles];
   function submit(amended?: string, textRevision?: string) {
     setSendError("");
     const block = fileSendBlock(attachments?.snapshot());
     if (block) {
       setFileAnnouncement(
-        block === "waiting"
-          ? fileCopy.waitAnnouncement
-          : fileCopy.failureAnnouncement,
+        block === "syncFailed"
+          ? fileCopy.syncFailed
+          : block === "waiting"
+            ? fileCopy.waitAnnouncement
+            : fileCopy.failureAnnouncement,
       );
       return;
     }
@@ -310,6 +311,7 @@ function DraftField({
   useEffect(() => {
     let visible = true;
     const refresh = async () => {
+      void attachments?.resync();
       const before = editor.getSnapshot();
       try {
         await editor.refresh();
@@ -345,7 +347,7 @@ function DraftField({
       window.removeEventListener("pagehide", save);
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [editor, copy]);
+  }, [editor, copy, attachments]);
   useEffect(() => {
     if (state.conflict) setAnnouncement(conflictTitle + ". " + copy.unsaved);
   }, [state.conflict, conflictTitle, copy.unsaved]);
@@ -535,7 +537,7 @@ function DraftField({
             language={language}
             thread={Boolean(editor.location.rootId)}
             online={online && upload?.kind === "allowed" && !files.denied}
-            disabled={files.busy || sending.busy}
+            disabled={files.busy || files.syncFailed || sending.busy}
             files={files.files}
             notice={files.notice}
             field={fieldRef}
@@ -557,12 +559,20 @@ function DraftField({
               aria-disabled={
                 !online ||
                 files?.busy ||
+                files?.syncFailed ||
                 sending.busy ||
                 Boolean(pending) ||
                 undefined
               }
               onClick={() => {
-                if (!online || files?.busy || sending.busy || pending) return;
+                if (
+                  !online ||
+                  files?.busy ||
+                  files?.syncFailed ||
+                  sending.busy ||
+                  pending
+                )
+                  return;
                 setFileAnnouncement("");
                 void attachments.choose(upload);
               }}
@@ -572,6 +582,16 @@ function DraftField({
           )}
           {blockedByFiles && (
             <small id={`${id}-file-state`}>{blockReason}</small>
+          )}
+          {attachments && files?.syncFailed && (
+            <button
+              className="draft-refresh-files"
+              type="button"
+              disabled={files.busy}
+              onClick={() => void attachments.resync()}
+            >
+              {fileCopy.refresh}
+            </button>
           )}
           {!online && <small>{copy.offline}</small>}
           <button
@@ -639,8 +659,11 @@ const ignoreFileUpdates = () => () => {};
 function fileSendBlock(
   files?: ReturnType<ComposerDraftFiles["snapshot"]> | null,
 ) {
+  if (files?.syncFailed) return "syncFailed";
   if (files?.busy || files?.files.some(isFileTransferring)) return "waiting";
-  return files?.files.some((file) => file.upload.kind === "failed")
+  return files?.files.some(
+    (file) => file.upload.kind === "failed" || file.upload.kind === "selected",
+  )
     ? "failed"
     : null;
 }

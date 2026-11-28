@@ -139,6 +139,24 @@
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
+.draft-send-row:has(.draft-refresh-files) {
+  flex-wrap: wrap;
+}
+.draft-box .draft-refresh-files {
+  min-height: 32px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+.draft-refresh-files:disabled {
+  color: var(--muted);
+  cursor: default;
+}
 .draft-attachment__name:hover span,
 .draft-attachment__retry:hover:not([aria-disabled="true"]) {
   text-decoration: underline;
@@ -169,7 +187,8 @@
     content: "";
   }
   .draft-box .draft-attachment__name,
-  .draft-box .draft-attachment__retry {
+  .draft-box .draft-attachment__retry,
+  .draft-box .draft-refresh-files {
     min-height: 44px;
   }
   .draft-box .draft-attachment__retry {

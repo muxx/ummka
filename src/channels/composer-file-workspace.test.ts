@@ -131,3 +131,123 @@ test("closing a team discards a late chooser result without starting a transfer"
   expect(native.startUpload).not.toHaveBeenCalled();
   expect(native.read).not.toHaveBeenCalled();
 });
+
+test("observes a started file when another selected file fails to start", async () => {
+  vi.useFakeTimers();
+  const { space, native } = fixture();
+  const second = { ...selected, id: "second-file" };
+  const ongoing = { ...reading, id: second.id };
+  const delivered = { ...ready, id: second.id };
+  native.choose.mockResolvedValue([
+    { kind: "added", file: selected },
+    { kind: "added", file: second },
+  ]);
+  native.startUpload.mockRejectedValueOnce("ipc_interrupted");
+  native.startUpload.mockResolvedValueOnce(ongoing);
+  native.read.mockResolvedValue({
+    files: [selected, ongoing],
+    channelDenial: null,
+  });
+  const draft = space.draft(channel);
+  await draft.choose(allowed);
+  expect(draft.snapshot().files).toEqual([selected, ongoing]);
+  native.read.mockResolvedValue({
+    files: [selected, delivered],
+    channelDenial: null,
+  });
+  await vi.advanceTimersByTimeAsync(150);
+  expect(draft.snapshot().files).toEqual([selected, delivered]);
+  expect(native.startUpload).toHaveBeenCalledTimes(2);
+  expect(draft.prepareSubmission()).toBeUndefined();
+  native.read.mockResolvedValue({
+    files: [ready, delivered],
+    channelDenial: null,
+  });
+  await draft.retry(selected, allowed);
+  expect(native.startUpload).toHaveBeenNthCalledWith(
+    3,
+    channel,
+    selected.id,
+    allowed,
+  );
+  expect(draft.prepareSubmission()).toBeTypeOf("function");
+  space.close();
+});
+
+test("a failed snapshot read pauses polling until a supported resync", async () => {
+  vi.useFakeTimers();
+  const { space, native } = fixture();
+  const draft = space.draft(channel);
+  await draft.choose(allowed);
+  native.read.mockRejectedValueOnce("ipc_interrupted");
+  await vi.advanceTimersByTimeAsync(150);
+  expect(draft.snapshot()).toMatchObject({
+    files: [reading],
+    syncFailed: true,
+  });
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(native.read).toHaveBeenCalledTimes(2);
+  native.read.mockResolvedValue({ files: [ready], channelDenial: null });
+  await draft.resync();
+  expect(draft.snapshot()).toMatchObject({ files: [ready], syncFailed: false });
+  expect(draft.prepareSubmission()).toBeTypeOf("function");
+  expect(native.startUpload).toHaveBeenCalledExactlyOnceWith(
+    channel,
+    selected.id,
+    allowed,
+  );
+  space.close();
+});
+
+test("keeps the acknowledged start if the first snapshot read fails", async () => {
+  vi.useFakeTimers();
+  const { space, native } = fixture();
+  native.read.mockRejectedValueOnce("ipc_interrupted");
+  const draft = space.draft(channel);
+  expect(await draft.choose(allowed)).toBe(false);
+  expect(draft.snapshot()).toMatchObject({
+    files: [reading],
+    syncFailed: true,
+  });
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(native.read).toHaveBeenCalledOnce();
+  native.read.mockResolvedValue({ files: [ready], channelDenial: null });
+  await draft.resync();
+  expect(draft.snapshot()).toMatchObject({ files: [ready], syncFailed: false });
+  expect(native.startUpload).toHaveBeenCalledOnce();
+  space.close();
+});
+
+test("a native 403 reaches both editors of the affected channel", async () => {
+  const { space, native } = fixture();
+  const post = space.draft(channel);
+  const reply = space.draft(thread);
+  const peer = space.draft(other);
+  const denied: DraftFile = {
+    ...selected,
+    upload: {
+      kind: "failed",
+      failure: { kind: "permissionDenied", canRetry: false, status: 403 },
+    },
+  };
+  native.read.mockResolvedValue({
+    files: [denied],
+    channelDenial: { revision: "observed", status: 403 },
+  });
+  await reply.choose(allowed);
+  expect(post.snapshot().denied).toBe(true);
+  expect(reply.snapshot()).toMatchObject({ denied: true, files: [denied] });
+  expect(peer.snapshot().denied).toBe(false);
+  expect(reply.prepareSubmission()).toBeUndefined();
+  space.close();
+});
+
+test("closing a team releases its active native workspace and stops polling", async () => {
+  vi.useFakeTimers();
+  const { space, native } = fixture();
+  await space.draft(channel).choose(allowed);
+  space.close();
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(native.close).toHaveBeenCalledOnce();
+  expect(native.read).toHaveBeenCalledOnce();
+});

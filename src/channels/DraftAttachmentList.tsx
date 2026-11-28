@@ -51,7 +51,6 @@ export function DraftFileIcon({ name }: { name: keyof typeof icons }) {
 
 function transferPercent({ upload }: DraftFile) {
   if (upload.kind === "processing") return 100;
-  if (upload.kind === "selected") return 0;
   if (upload.kind !== "reading") return undefined;
   const total = upload.length && BigInt(upload.length);
   return total
@@ -64,9 +63,10 @@ function stateText(file: DraftFile, language: EntryLanguage, online: boolean) {
   const { upload } = file;
   const size = upload.kind === "ready" ? upload.size : file.document.size;
   const prefix = size === null ? "" : `${draftFileSize(size, language)} · `;
-  if (upload.kind === "failed") {
+  if (upload.kind === "failed" || upload.kind === "selected") {
     const failure = prefix + draftFileFailure(file, language);
-    return !online && upload.failure.canRetry
+    const canRetry = upload.kind === "selected" || upload.failure.canRetry;
+    return !online && canRetry
       ? `${failure}. ${copy.retryOffline}`
       : `${failure}.`;
   }
@@ -97,7 +97,8 @@ function AttachmentTile({
   const label = composerFileCopy[language];
   const name = draftFileName(file);
   const active = isFileTransferring(file);
-  const failed = file.upload.kind === "failed";
+  const failed =
+    file.upload.kind === "failed" || file.upload.kind === "selected";
   const percent = transferPercent(file);
   const status = useId();
   const close = useRef<HTMLButtonElement>(null);
@@ -113,7 +114,7 @@ function AttachmentTile({
     <li
       className="draft-attachment"
       data-draft-file={file.id}
-      data-state={active ? "uploading" : file.upload.kind}
+      data-state={active ? "uploading" : failed ? "failed" : "ready"}
     >
       <button
         className="draft-attachment__name"
@@ -160,7 +161,8 @@ function AttachmentTile({
           <span style={{ inlineSize: `${percent ?? 0}%` }} />
         </div>
       )}
-      {file.upload.kind === "failed" && file.upload.failure.canRetry && (
+      {(file.upload.kind === "selected" ||
+        (file.upload.kind === "failed" && file.upload.failure.canRetry)) && (
         <button
           ref={retryButton}
           className="draft-attachment__retry"

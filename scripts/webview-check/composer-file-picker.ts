@@ -110,23 +110,7 @@ export async function checkChannelFilePicker(
       send.disabled && send.getAttribute("aria-describedby"),
       "Sending must wait for all files",
     );
-    if (!isMobile) {
-      // The synthetic picker returns before the normal channel-change Enter guard expires.
-      await new Promise<void>((resolve) => setTimeout(resolve, 550));
-      fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
-      await waitFor(() =>
-        check(
-          ui.queryByText(
-            "You can send the message once the files finish uploading.",
-          ),
-          "Enter didn’t announce the upload block",
-        ),
-      );
-    }
-    check(
-      field.value === sentText,
-      "Enter discarded a draft with a pending upload",
-    );
+    check(field.value === sentText, "A pending upload changed the draft text");
     const cancel = list.getByRole("button", {
       name: "Cancel uploading composer-slow.txt",
     });
@@ -185,6 +169,16 @@ export async function checkThreadFilePicker(
     send.disabled && field.value === "",
     "The file-only reply must wait on failure",
   );
+  if (!isMobile) {
+    // A visible reply with its native failure has no channel-change Enter guard.
+    fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+    await waitFor(() =>
+      check(
+        ui.queryByText("A file didn’t upload. Retry or remove it."),
+        "Enter didn’t announce the upload block",
+      ),
+    );
+  }
   retry.focus();
   retry.click();
   await files.findByText(/Uploaded/);
