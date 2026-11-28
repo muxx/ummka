@@ -1,0 +1,191 @@
+.draft-attach {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 28px;
+  block-size: 26px;
+  margin-inline-end: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.draft-attach:hover:not([aria-disabled="true"]),
+.draft-attachment__remove:hover:not([aria-disabled="true"]) {
+  background: var(--surface);
+  color: var(--text);
+}
+.draft-attach[aria-disabled="true"],
+.draft-attachment button[aria-disabled="true"] {
+  cursor: default;
+  color: var(--muted);
+}
+.draft-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 8px 2px;
+  list-style: none;
+}
+.draft-attachment {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  flex: 1 1 196px;
+  min-width: 0;
+  max-width: 272px;
+  padding: 2px 2px 6px 9px;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.draft-attachment[data-state="failed"] {
+  border-color: color-mix(in srgb, var(--error) 55%, var(--divider));
+}
+.draft-attachment button {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.draft-box .draft-attachment__name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0;
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 560;
+  text-align: start;
+}
+.draft-attachment__name svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+}
+.draft-attachment__name span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.draft-attachment__remove {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.draft-attachment__remove svg {
+  width: 14px;
+  height: 14px;
+}
+.draft-attachment__status {
+  grid-column: 1 / -1;
+  padding-inline-end: 8px;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.draft-attachment[data-state="failed"] .draft-attachment__status {
+  color: var(--text);
+}
+.draft-attachment__status svg {
+  width: 13px;
+  height: 13px;
+  margin-inline-end: 4px;
+  vertical-align: -2px;
+  color: var(--error);
+}
+.draft-attachment__progress {
+  grid-column: 1 / -1;
+  height: 3px;
+  margin: 5px 8px 0 0;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--field-border);
+}
+.draft-attachment__progress span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.draft-box .draft-attachment__retry {
+  grid-column: 1 / -1;
+  justify-self: start;
+  min-height: 21px;
+  margin-top: 1px;
+  padding: 3px 0;
+  border-radius: 3px;
+  color: var(--accent);
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+.draft-attachment-note {
+  margin: 6px 8px 2px;
+  color: var(--text);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.draft-attachment__name:hover span,
+.draft-attachment__retry:hover:not([aria-disabled="true"]) {
+  text-decoration: underline;
+}
+.draft-file-details .attachment-body {
+  padding-block-start: 14px;
+}
+.draft-wrap[data-thread-attachments] {
+  padding-inline: 12px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .draft-attachment__progress span {
+    transition: inline-size 180ms ease-out;
+  }
+}
+@media (max-width: 740px), (pointer: coarse) {
+  .draft-attachment {
+    flex-basis: 100%;
+    max-width: none;
+  }
+  .draft-attach {
+    inline-size: 34px;
+    block-size: 34px;
+  }
+  .draft-attach::after {
+    position: absolute;
+    inset: -5px;
+    content: "";
+  }
+  .draft-box .draft-attachment__name,
+  .draft-box .draft-attachment__retry {
+    min-height: 44px;
+  }
+  .draft-box .draft-attachment__retry {
+    padding-inline: 2px;
+  }
+  .draft-attachment__remove {
+    width: 44px;
+    height: 44px;
+  }
+}
+@media (max-width: 740px) {
+  .draft-wrap:has(.draft-attach, .draft-attachments) {
+    padding-inline: 8px;
+    padding-block-end: max(6px, env(safe-area-inset-bottom));
+  }
+  .draft-box:has(.draft-attach, .draft-attachments) .draft-send-row {
+    padding-block-start: 2px;
+  }
+}

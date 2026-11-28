@@ -5,6 +5,7 @@ import {
   systemReply as townReply,
   systemRoot as townRoot,
 } from "../webview-check/link-examples.ts";
+import { composerFileIds } from "./composer-file-picker.ts";
 
 const team = "Team0123456789012345678901";
 const town = "c".repeat(26);
@@ -488,6 +489,8 @@ export async function respondToWorkspace(
             CollapsedThreads: "always_on",
             TeammateNameDisplay: "username",
             EnableFileAttachments: "true",
+            EnableMobileFileUpload: "true",
+            MaxFileSize: "104857600",
             EnableFileSearch: "true",
           }
         : {},
@@ -681,6 +684,35 @@ export async function respondToWorkspace(
       const pending = body.pending_post_id;
       assert.equal(typeof pending, "string");
       assert.ok(pending.startsWith(member + ":"));
+      if (body.file_ids) {
+        const reply = body.root_id === townRoot;
+        const file = reply ? "composer-reply" : "composer-ready";
+        const id = composerFileIds[file];
+        assert.deepEqual(body, {
+          channel_id: town,
+          message: reply ? "" : "Sent with a file from the editor",
+          ...(reply && { root_id: townRoot }),
+          pending_post_id: pending,
+          file_ids: [id],
+        });
+        return json(
+          {
+            id: (reply ? "composerwindowreply" : "composerwindowpost").padEnd(
+              26,
+              "0",
+            ),
+            user_id: member,
+            ...body,
+            root_id: reply ? townRoot : "",
+            delete_at: 0,
+            metadata: {
+              files: [{ id, name: `${file}.txt`, size: file.length }],
+            },
+          },
+          reply ? "composer-send-reply" : "composer-send-post",
+          201,
+        );
+      }
       const reply = body.message === "Posted from the thread window";
       assert.deepEqual(body, {
         channel_id: town,
@@ -718,7 +750,7 @@ export async function respondToWorkspace(
               ? ["list_team_channels", "join_public_channels"]
               : name === "channel_user" ||
                   (name === "fixture_reader" && restoredPosting)
-                ? ["create_post"]
+                ? ["create_post", "upload_file"]
                 : [],
         })),
         "live-roles",

@@ -6,6 +6,10 @@ import { openNativeRestConnection } from "../../src/mattermost/native-rest.ts";
 import { checkFirstTeamChoice } from "./account-team-window.tsx";
 import { checkAvailableDirectoryWindow } from "./available-directory-window.ts";
 import { checkChannelNotificationsWindow } from "./channel-notifications-window.ts";
+import {
+  checkChannelFilePicker,
+  checkThreadFilePicker,
+} from "./composer-file-picker.ts";
 import { fixtureStep } from "./fixture-step.ts";
 import { systemReply, systemRoot } from "./link-examples.ts";
 import {
@@ -506,6 +510,9 @@ export async function checkDesktopBack(port: string, server: string) {
       name: "Message #Town Square…",
     }),
   );
+  await fixtureStep("channel-file-picker", () =>
+    checkChannelFilePicker(channel, server, port),
+  );
   const opener = within(town).getByRole("button", { name: "Message actions" });
   await fixtureStep("open-desktop-thread", () => {
     flushSync(() =>
@@ -516,7 +523,7 @@ export async function checkDesktopBack(port: string, server: string) {
     openThreadFromMessageMenu(opener);
   });
   await fixtureStep("copy-desktop-reply-permalink", async () => {
-    const { thread } = await findThreadDraft(host);
+    const { thread, field } = await findThreadDraft(host);
     const reply = thread
       .getByText("Reply visible only inside Town’s thread")
       .closest("article");
@@ -525,6 +532,9 @@ export async function checkDesktopBack(port: string, server: string) {
     within(reply).getByText("Thread release status");
     within(reply).getByText("Reply build passed");
     await checkRowPermalink(reply, `${server}/browser/pl/${systemReply}`, true);
+    await fixtureStep("thread-file-picker", () =>
+      checkThreadFilePicker(field, server),
+    );
   });
   await verifyWorkspaceBack(host, port, opener, channel);
   flushSync(() => fireEvent.click(ui.getByRole("button", { name: "Search" })));

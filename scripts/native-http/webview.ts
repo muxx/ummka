@@ -22,6 +22,7 @@ import {
 import { respondToChannelMembers } from "./channel-members.ts";
 import { respondToChannelView } from "./channel-view.ts";
 import { collectionWindowFixture } from "./collection-window.ts";
+import { composerFilePickerFixture } from "./composer-file-picker.ts";
 import { draftWorkspaceFixture } from "./draft-workspace.ts";
 import { respondToGroupAssociations } from "./group-associations.ts";
 import { respondToGroupAudience } from "./group-audience.ts";
@@ -93,6 +94,7 @@ export function webviewServers(
     "bridge-slow-1",
     "bridge-hold-1",
     "bridge-hold-2",
+    "composer-slow-1",
     "recipient-hold",
     "remote-recipient",
     "remote-recipient-cancel",
@@ -273,6 +275,9 @@ export function webviewServers(
     events.emit(`${name}-${step}`),
   );
   const draftWorkspace = draftWorkspaceFixture(userId, (name, step) =>
+    events.emit(`${name}-${step}`),
+  );
+  const composerUploads = composerFilePickerFixture((name, step) =>
     events.emit(`${name}-${step}`),
   );
   const refresh = historyRefreshFixture(userId, () =>
@@ -1504,6 +1509,11 @@ export function webviewServers(
       visits.push(draftUpload);
       return;
     }
+    const composerUpload = await composerUploads(req, res, url);
+    if (composerUpload) {
+      visits.push(composerUpload);
+      return;
+    }
     const mutation = await respondToPostMutation(
       req,
       res,
@@ -1567,7 +1577,9 @@ export function webviewServers(
       visits.includes("allow-design-posts"),
       {
         joinedPublicRoom: visits.includes("directory-join"),
-        acceptedThreadReply: visits.includes("live-window-send-reply"),
+        acceptedThreadReply:
+          visits.includes("live-window-send-reply") ||
+          visits.includes("composer-send-reply"),
         visible: liveVisibility,
       },
     );
@@ -2663,6 +2675,12 @@ export function webviewServers(
         "bridge-denied-1",
         "bridge-hold-1",
         "bridge-hold-2",
+        "composer-slow-1",
+        "composer-ready-1",
+        "composer-reply-1",
+        "composer-reply-2",
+        "composer-send-post",
+        "composer-send-reply",
         "create-post-reply",
         "save-post-reaction",
         "delete-post-reaction",

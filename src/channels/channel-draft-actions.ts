@@ -39,9 +39,9 @@ export function channelDraftActions(
         revision,
         action,
       ),
-    route: (message, signal) =>
+    route: (message, signal, hasAttachments) =>
       resolveComposerSubmission(
-        { message, hasAttachments: false, scheduled: false },
+        { message, hasAttachments, scheduled: false },
         connection,
         signal,
       ),
