@@ -60,6 +60,7 @@ export async function launchWebview(
   onAndroidInputReady?: OnAndroidInputReady,
   webviewProgress?: () => string,
 ) {
+  let rapidBackStart: number | undefined;
   async function waitForIme(shown: boolean, phase: string) {
     const deadline = Date.now() + 5_000;
     for (;;) {
@@ -200,6 +201,16 @@ export async function launchWebview(
         await waitForIme(true, "after tapping the search field");
       },
       async back(presses = 1) {
+        if (presses === 2) {
+          rapidBackStart = Date.now();
+          await adb(
+            "shell",
+            "log",
+            "-t",
+            "UmmkaDirectoryBack",
+            `directory-rapid-back-${rapidBackStart}`,
+          );
+        }
         await waitForIme(true, "before keyboard Back");
         if (presses === 2)
           await adb(
@@ -264,6 +275,42 @@ export async function launchWebview(
     }
     const result = /UMMKA_WEBVIEW_CHECK ([\w-]+)/u.exec(output);
     if (result) {
+      if (
+        result[1] !== expected &&
+        rapidBackStart !== undefined &&
+        webviewProgress?.().includes("directory-rapid-back")
+      ) {
+        const marker = `directory-rapid-back-${rapidBackStart}`;
+        const [ime, input] = await Promise.allSettled([
+          adb(
+            "logcat",
+            "-d",
+            "-v",
+            "threadtime",
+            "-s",
+            "UmmkaDirectoryBack:I",
+            "ImeTracker:I",
+          ),
+          adb("shell", "dumpsys", "input"),
+        ]);
+        if (ime.status === "fulfilled") {
+          const lines = ime.value.split("\n");
+          const start = lines.findIndex((line) => line.includes(marker));
+          if (start >= 0)
+            console.log(lines.slice(start, start + 24).join("\n"));
+        }
+        if (input.status === "fulfilled") {
+          const elapsed = Date.now() - rapidBackStart;
+          const backKeys = input.value.split("\n").filter((line) => {
+            const match =
+              /\b(?:KeyEvent|KeyEntry)\b.*\b(?:KEYCODE_BACK|keyCode=4)\b.*\bage=(\d+)ms/u.exec(
+                line,
+              );
+            return match && Number(match[1]) <= elapsed;
+          });
+          if (backKeys.length) console.log(backKeys.slice(-4).join("\n"));
+        }
+      }
       assert.equal(result[1], expected, `${progress()}\n${output}`);
       console.log(`Android WebView process ${pid} verified ${expected}.`);
       return pid;

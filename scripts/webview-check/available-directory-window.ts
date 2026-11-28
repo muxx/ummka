@@ -96,13 +96,18 @@ export async function checkAvailableDirectoryWindow(
     if (isAndroid) {
       await press(`directory-rapid-back&case=${point(filter)}`);
       await waitFor(() => {
+        const directoryOpen = Boolean(
+          ui.queryByRole("main", { name: "Directory" }),
+        );
+        const launcherFocused = document.activeElement === directory;
+        const viewportHeight = viewport?.height;
         if (
-          ui.queryByRole("main", { name: "Directory" }) ||
-          document.activeElement !== directory ||
-          viewport?.height !== restingHeight
+          directoryOpen ||
+          !launcherFocused ||
+          viewportHeight !== restingHeight
         )
           throw Error(
-            "Two Back presses did not hide the IME and exit Directory",
+            `Two Back presses did not hide the IME and exit Directory (open=${directoryOpen}, launcherFocused=${launcherFocused}, filterFocused=${document.activeElement === filter}, viewport=${viewportHeight}, resting=${restingHeight})`,
           );
       });
       click(directory);
