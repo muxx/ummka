@@ -30,7 +30,7 @@ mod reclamation;
 pub use lifecycle::AccountHistory;
 pub(crate) use posts::{
     CachedPostObservation, CachedPostRead, OwnPostLoad, OwnPostTarget, OwnPostWrite,
-    PostObservation,
+    PostEventWrite, PostObservation,
 };
 pub use posts::{ChannelPostLoad, PageWrite, PostChange, StoredPost};
 mod schema;

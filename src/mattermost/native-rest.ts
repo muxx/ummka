@@ -53,7 +53,10 @@ import {
   fetchTeamRoleSnapshot,
   type TeamRoleSnapshot,
 } from "./channel-permissions.ts";
-import { applyPostEventHistory } from "./channel-post-event-history.ts";
+import {
+  applyPostEventHistory,
+  type PostEventWrite,
+} from "./channel-post-event-history.ts";
 import { channelPostChange } from "./channel-post-records.ts";
 import type { ChannelProfile } from "./channel-profiles.ts";
 import type { ChannelsTarget } from "./channels-link.ts";
@@ -279,7 +282,8 @@ export async function openAccountRestConnection(
     ) => Promise<ReturnType<typeof channelPostChange>>,
     signal?: AbortSignal,
   ) {
-    const address = { ...target };
+    const { id, userId: authorId, channelId, rootId } = target;
+    const address = { id, userId: authorId, channelId, rootId };
     return withAccountLifetime(async (active) => {
       active.throwIfAborted();
       assertOwnPostTarget(userId, address);
@@ -295,30 +299,37 @@ export async function openAccountRestConnection(
         await historyWriter.cancel(load).catch(() => {});
         throw error;
       }
-      type OwnPostCommit =
-        | { kind: "current"; post: LocalPost }
-        | { kind: "removed" | "unavailable" };
-      const commit = await invoke<OwnPostCommit>(
-        "store_own_post_history_change",
-        {
-          rid,
-          load,
-          change,
-        },
-      ).catch((error: unknown) => {
+      return historyChanges.publishAfterCommit(channelId, async () => {
+        type OwnPostCommit =
+          | { kind: "current"; post: LocalPost }
+          | { kind: "removed" | "unavailable" };
+        let commit: OwnPostCommit;
+        try {
+          active.throwIfAborted();
+          commit = await invoke<OwnPostCommit>(
+            "store_own_post_history_change",
+            {
+              rid,
+              load,
+              change,
+            },
+          );
+        } catch (error) {
+          await historyWriter.cancel(load).catch(() => {});
+          active.throwIfAborted();
+          throw new ConfirmedPostHistoryError(error);
+        }
         active.throwIfAborted();
-        throw new ConfirmedPostHistoryError(error);
+        const saved =
+          commit.kind === "current" && change.kind === "save"
+            ? { ...commit.post, kind: "save" as const }
+            : commit.kind === "removed" && change.kind === "remove"
+              ? change
+              : null;
+        if (!saved) throw new ConfirmedPostHistoryError("unavailable");
+        historyChanges.notify(channelId, active, [saved]);
+        return saved;
       });
-      active.throwIfAborted();
-      const saved =
-        commit.kind === "current" && change.kind === "save"
-          ? { ...commit.post, kind: "save" as const }
-          : commit.kind === "removed" && change.kind === "remove"
-            ? change
-            : null;
-      if (!saved) throw new ConfirmedPostHistoryError("unavailable");
-      historyChanges.notify(address.channelId, active, [saved]);
-      return saved;
     }, signal);
   }
 
@@ -981,28 +992,35 @@ export async function openAccountRestConnection(
       addresses: readonly ChannelPostChange[],
       signal: AbortSignal,
     ) {
-      return withAccountLifetime(async (active) => {
-        const applied = await applyPostEventHistory(
-          posts,
-          {
-            begin: historyWriter.begin,
-            cancel: historyWriter.cancel,
-            store: (load, changes) =>
-              invoke<ChannelRefreshResult>("store_channel_history_changes", {
-                rid,
-                load,
-                changes,
-              }),
-          },
-          channelId,
-          addresses,
-          active,
-        );
-        active.throwIfAborted();
-        if (applied.result.kind === "applied" && applied.changes.length)
-          historyChanges.notify(channelId, active, applied.changes);
-        return applied;
-      }, signal);
+      return withAccountLifetime(
+        (active) =>
+          applyPostEventHistory(
+            posts,
+            {
+              begin: historyWriter.begin,
+              cancel: historyWriter.cancel,
+              store: (load, changes) =>
+                historyChanges.publishAfterCommit(channelId, async () => {
+                  if (active.aborted) {
+                    await historyWriter.cancel(load).catch(() => {});
+                    active.throwIfAborted();
+                  }
+                  const stored = await invoke<PostEventWrite>(
+                    "store_channel_history_changes",
+                    { rid, load, changes },
+                  );
+                  active.throwIfAborted();
+                  if (stored.kind === "applied" && stored.changes.length)
+                    historyChanges.notify(channelId, active, stored.changes);
+                  return stored;
+                }),
+            },
+            channelId,
+            addresses,
+            active,
+          ),
+        signal,
+      );
     },
     subscribeToChannelHistory: historyChanges.subscribe,
     notifyChannelHistoryChanged(channelId: string) {

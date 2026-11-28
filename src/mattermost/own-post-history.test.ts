@@ -56,7 +56,10 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-async function fixture(failCommit = false) {
+async function fixture(
+  failCommit = false,
+  afterOwnCommit?: () => Promise<void>,
+) {
   let saved: LocalPost | null = local("cached", 1);
   let deleted = false;
   ipc.mockImplementation(async (command, args) => {
@@ -75,9 +78,18 @@ async function fixture(failCommit = false) {
         const [row] = (
           args as { changes: ReturnType<typeof channelPostChange>[] }
         ).changes;
-        deleted = row.kind === "remove";
-        saved = row.kind === "save" ? row : null;
-        return { kind: "applied" };
+        if (row.channelId !== channelId)
+          return { kind: "applied", changes: [row] };
+        if (row.kind === "remove") {
+          deleted = true;
+          saved = null;
+          return { kind: "applied", changes: [row] };
+        }
+        if (!deleted && (!saved || row.updateAt > saved.updateAt)) saved = row;
+        return {
+          kind: "applied",
+          changes: saved ? [{ ...saved, kind: "save" }] : [],
+        };
       }
       case "store_own_post_history_change": {
         if (failCommit) throw "history_storage_unavailable";
@@ -86,9 +98,11 @@ async function fixture(failCommit = false) {
         if (row.kind === "save") {
           if (!deleted && (!saved || row.updateAt > saved.updateAt))
             saved = row;
-          return saved
+          const result = saved
             ? { kind: "current", post: saved }
             : { kind: "unavailable" };
+          await afterOwnCommit?.();
+          return result;
         }
         saved = null;
         return { kind: "removed" };
@@ -109,6 +123,62 @@ async function fixture(failCommit = false) {
   return { account, updates };
 }
 
+test.each(["edited", "deleted"] as const)(
+  "a delayed HTTP commit callback cannot publish after a newer %s event",
+  async (kind) => {
+    const committed = deferred<void>();
+    const deliver = deferred<void>();
+    const { account, updates } = await fixture(false, () => {
+      committed.resolve();
+      return deliver.promise;
+    });
+    const write = vi
+      .spyOn(PostsApi.prototype, "patchPostRaw")
+      .mockResolvedValue(confirm(post("first client", 2)));
+    vi.spyOn(PostsApi.prototype, "getPost").mockResolvedValue(
+      post("other client", 3),
+    );
+    const pending = account.editOwnPostMessage(target, "first client");
+    await committed.promise;
+    await expect(
+      account.readSavedPost(channelId, target.id),
+    ).resolves.toMatchObject({
+      message: "first client",
+    });
+    const observed = account.applyChannelPostEvents(
+      channelId,
+      [{ kind, channelId, postId: target.id, rootId: null }],
+      new AbortController().signal,
+    );
+    // This independent channel must commit while the first HTTP callback is held.
+    const other = "h".repeat(26);
+    const otherPost = "o".repeat(26);
+    expect(
+      await account.applyChannelPostEvents(
+        other,
+        [
+          {
+            kind: "deleted",
+            channelId: other,
+            postId: otherPost,
+            rootId: null,
+          },
+        ],
+        new AbortController().signal,
+      ),
+    ).toMatchObject({ result: { kind: "applied" } });
+    deliver.resolve();
+    await Promise.all([pending, observed]);
+    expect(updates.flatMap(({ changes }) => changes)).toEqual([
+      expect.objectContaining({ kind: "save", message: "first client" }),
+      kind === "edited"
+        ? expect.objectContaining({ kind: "save", message: "other client" })
+        : { kind: "remove", id: target.id, channelId },
+    ]);
+    expect(write).toHaveBeenCalledOnce();
+  },
+);
+
 test("an edit and a deletion are stored before observers reread without any WebSocket event", async () => {
   const { account, updates } = await fixture();
   const put = vi
@@ -128,6 +198,63 @@ test("an edit and a deletion are stored before observers reread without any WebS
   await expect(updates[1].saved).resolves.toBeNull();
   expect(put).toHaveBeenCalledOnce();
   expect(remove).toHaveBeenCalledOnce();
+});
+
+test.each([1, 2])(
+  "a WebSocket read with updateAt %s publishes the persisted HTTP version",
+  async (updateAt) => {
+    const { account, updates } = await fixture();
+    vi.spyOn(PostsApi.prototype, "patchPostRaw").mockResolvedValue(
+      confirm(post("first client", 2)),
+    );
+    vi.spyOn(PostsApi.prototype, "getPost").mockResolvedValue(
+      post("stale event body", updateAt),
+    );
+    await account.editOwnPostMessage(target, "first client");
+    const result = await account.applyChannelPostEvents(
+      channelId,
+      [{ kind: "edited", channelId, postId: target.id, rootId: null }],
+      new AbortController().signal,
+    );
+    expect(result.changes).toEqual([
+      expect.objectContaining({
+        kind: "save",
+        message: "first client",
+        updateAt: 2,
+      }),
+    ]);
+    expect(updates.flatMap(({ changes }) => changes)).toEqual([
+      expect.objectContaining({ message: "first client" }),
+      expect.objectContaining({ message: "first client" }),
+    ]);
+  },
+);
+
+test("only the typed address goes to native when a full LocalPost is supplied", async () => {
+  const { account } = await fixture();
+  const write = vi
+    .spyOn(PostsApi.prototype, "patchPostRaw")
+    .mockResolvedValue(confirm(post("confirmed", 2)));
+  await account.editOwnPostMessage(local("cached", 1), "confirmed");
+  expect(ipc).toHaveBeenCalledWith("begin_own_post_history_change", {
+    rid: 17,
+    target,
+  });
+  await expect(
+    account.editOwnPostMessage({ ...target, rootId: "" }, "invalid root"),
+  ).rejects.toThrow(TypeError);
+  await expect(
+    account.editOwnPostMessage(
+      { ...target, rootId: target.id },
+      "invalid root",
+    ),
+  ).rejects.toThrow(TypeError);
+  expect(write).toHaveBeenCalledOnce();
+  expect(
+    ipc.mock.calls.filter(
+      ([method]) => method === "begin_own_post_history_change",
+    ),
+  ).toHaveLength(1);
 });
 
 test.each(["newer", "equal", "deleted"] as const)(
@@ -209,7 +336,7 @@ test("a confirmed edit that cannot be saved can be distinguished from loss of th
     ipc.mock.calls.filter(
       ([method]) => method === "cancel_channel_history_load",
     ),
-  ).toHaveLength(1);
+  ).toHaveLength(2);
   await expect(
     account.readSavedPost(channelId, target.id),
   ).resolves.toMatchObject({ message: "cached" });

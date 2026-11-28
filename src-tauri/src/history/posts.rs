@@ -101,7 +101,7 @@ impl AiAttribution {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -110,6 +110,13 @@ impl AiAttribution {
 pub enum PostChange {
     Save(Box<StoredPost>),
     Remove { id: String, channel_id: String },
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum PostEventWrite {
+    Applied { changes: Vec<PostChange> },
+    Superseded,
 }
 
 /// Obtained before dispatching a read. Carries no open SQLite transaction.
@@ -619,6 +626,39 @@ impl AccountHistory {
         changes: &[PostChange],
     ) -> Result<PageWrite, HistoryError> {
         self.store_page(load, changes, None)
+    }
+
+    /// Return the rows that survived the transaction, including a newer saved version.
+    pub(crate) fn apply_channel_events(
+        &mut self,
+        load: ChannelPostLoad,
+        changes: Vec<PostChange>,
+    ) -> Result<PostEventWrite, HistoryError> {
+        if load.owner != self.owner {
+            return Err(HistoryError::StaleOwner);
+        }
+        self.database
+            .access(&self.owner, TransactionBehavior::Immediate, |tx| {
+                if !load.is_current(tx)? {
+                    return Ok(PostEventWrite::Superseded);
+                }
+                write_changes(tx, &load, &changes, false)?;
+                let mut read = tx.prepare_cached(READ)?;
+                let mut committed = Vec::with_capacity(changes.len());
+                for change in changes {
+                    match change {
+                        PostChange::Save(post) => {
+                            if let Some(current) =
+                                read.query_row([post.id], StoredPost::from_row).optional()?
+                            {
+                                committed.push(PostChange::Save(Box::new(current)));
+                            }
+                        }
+                        change @ PostChange::Remove { .. } => committed.push(change),
+                    }
+                }
+                Ok(PostEventWrite::Applied { changes: committed })
+            })
     }
 
     pub fn apply_channel_window(

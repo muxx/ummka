@@ -132,7 +132,7 @@ fn confirmed_own_changes_are_durable_and_do_not_claim_a_surrounding_page()
 
 #[test]
 fn confirmed_own_edit_returns_the_stored_winner_or_respects_deletion() -> Result<(), HistoryError> {
-    use crate::history::OwnPostWrite;
+    use crate::history::{OwnPostWrite, PostEventWrite};
 
     let root = tempfile::tempdir().unwrap();
     let alice = account(URL, ALICE);
@@ -180,17 +180,22 @@ fn confirmed_own_edit_returns_the_stored_winner_or_respects_deletion() -> Result
     assert!(
         matches!(writer.store_own_post_change(edit, &save(REPLY, CHANNEL, Some(ROOT), version, "valid after unrelated removal"))?, OwnPostWrite::Current { post } if post.message == "valid after unrelated removal")
     );
-    apply(
-        &mut events,
-        CHANNEL,
-        &[save(
-            REPLY,
-            CHANNEL,
-            Some(ROOT),
-            version,
-            "later equal event",
-        )],
-    )?;
+    for update_at in [version - 1, version] {
+        let event = events.begin_channel_load(CHANNEL)?;
+        let result = events.apply_channel_events(
+            event,
+            vec![save(
+                REPLY,
+                CHANNEL,
+                Some(ROOT),
+                update_at,
+                "stale event body",
+            )],
+        )?;
+        assert!(matches!(result, PostEventWrite::Applied { changes }
+            if matches!(changes.as_slice(), [PostChange::Save(post)]
+                if post.message == "valid after unrelated removal" && post.update_at == version)));
+    }
     assert_eq!(
         events.read_post(REPLY)?.unwrap().message,
         "valid after unrelated removal"
@@ -323,6 +328,24 @@ fn own_post_ticket_preserves_cutoff_membership_and_login_scope() -> Result<(), H
         OwnPostWrite::Unavailable
     );
     assert!(observer.read_post(ROOT)?.is_none());
+
+    let empty = writer.begin_own_post_change(own_target(UNSEEN, None))?;
+    let departure = observer
+        .begin_channel_membership_update(&team, CHANNEL)?
+        .unwrap();
+    assert!(observer.finish_channel_membership_update(&departure, false)?);
+    let rejoin = observer
+        .begin_channel_membership_update(&team, CHANNEL)?
+        .unwrap();
+    assert!(observer.finish_channel_membership_update(&rejoin, true)?);
+    assert_eq!(
+        writer.store_own_post_change(
+            empty,
+            &save(UNSEEN, CHANNEL, None, 53, "during empty history")
+        )?,
+        OwnPostWrite::Unavailable
+    );
+    assert!(observer.read_post(UNSEEN)?.is_none());
 
     let edit = writer.begin_own_post_change(own_target(ROOT, None))?;
     let mut database = HistoryDatabase::open(root.path(), URL)?;

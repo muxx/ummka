@@ -28,7 +28,10 @@ function setup() {
     cancel: vi.fn(async () => {}),
     store: vi
       .fn<Parameters<typeof applyPostEventHistory>[1]["store"]>()
-      .mockResolvedValue({ kind: "applied" }),
+      .mockImplementation(async (_load, changes) => ({
+        kind: "applied",
+        changes,
+      })),
   };
   const owner = new AbortController();
   return {

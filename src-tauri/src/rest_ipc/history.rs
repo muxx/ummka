@@ -3,7 +3,7 @@ use crate::{
     history::{
         AccountHistory, CachedPostObservation, CachedPostRead, ChannelHistoryPage, ChannelPostLoad,
         HistoryError, OwnPostLoad, OwnPostTarget, OwnPostWrite, PageWrite, PostChange,
-        PostObservation, StoredPost, WindowSlice,
+        PostEventWrite, PostObservation, StoredPost, WindowSlice,
     },
     rest::TransportError,
     sessions::AccountSessions,
@@ -290,7 +290,7 @@ pub(crate) async fn store_channel_history_changes<R: Runtime>(
     rid: ResourceId,
     load: ResourceId,
     changes: serde_json::Value,
-) -> Result<PageWrite, ExchangeError> {
+) -> Result<PostEventWrite, ExchangeError> {
     let session = super::session(&webview, rid)?;
     let ticket = session.take_history_load(load)?;
     session
@@ -301,7 +301,7 @@ pub(crate) async fn store_channel_history_changes<R: Runtime>(
             }
             let changes: Vec<PostChange> =
                 serde_json::from_value(changes).map_err(|_| HistoryError::InvalidPost)?;
-            view.apply_channel_page(ticket, &changes)
+            view.apply_channel_events(ticket, changes)
         })
         .await
 }

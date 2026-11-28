@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { PostEventWrite } from "../../src/mattermost/channel-post-event-history.ts";
 import { channelPostChange } from "../../src/mattermost/channel-post-records.ts";
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 import { type Configuration, PostsApi } from "../../vendor/mattermost/index.js";
@@ -18,7 +19,7 @@ export async function checkPostMutations(
     },
   });
   if (
-    post.id !== "v".repeat(26) ||
+    post.id !== "ownpostroot".padEnd(26, "0") ||
     post.channelId !== channelId ||
     post.pendingPostId !== "fixture:root"
   )
@@ -35,12 +36,11 @@ export async function checkPostMutations(
   });
   if (
     reply.rootId !== post.id ||
-    reply.id === post.id ||
+    reply.id !== "ownpostreply".padEnd(26, "0") ||
     reply.message !== message ||
     reply.pendingPostId !== "fixture:reply"
   )
     throw Error("reply creation lost its root or message");
-  if (!reply.id) throw Error("reply has no identity");
   const siblingId = "ownpostsibling".padEnd(26, "0");
   const savedPost = {
     userId,
@@ -53,34 +53,41 @@ export async function checkPostMutations(
     hashtags: "",
     isPinned: false,
   };
-  const load = await invoke<number>("begin_channel_history_load", {
-    rid: account.rid,
-    channelId,
-  });
-  await invoke("store_channel_history_changes", {
-    rid: account.rid,
-    load,
-    changes: [
-      channelPostChange(channelId, post.id, {
-        ...savedPost,
-        id: post.id,
-        rootId: "",
-        message: "Root **text**",
-      }),
-      channelPostChange(channelId, reply.id, {
-        ...savedPost,
-        id: reply.id,
-        rootId: post.id,
-        message,
-      }),
-      channelPostChange(channelId, siblingId, {
-        ...savedPost,
-        id: siblingId,
-        rootId: post.id,
-        message: "Sibling",
-      }),
-    ],
-  });
+  async function observeHistory(
+    changes: ReturnType<typeof channelPostChange>[],
+  ) {
+    const load = await invoke<number>("begin_channel_history_load", {
+      rid: account.rid,
+      channelId,
+    });
+    return invoke<PostEventWrite>("store_channel_history_changes", {
+      rid: account.rid,
+      load,
+      changes,
+    });
+  }
+  const seed = await observeHistory([
+    channelPostChange(channelId, post.id, {
+      ...savedPost,
+      id: post.id,
+      rootId: "",
+      message: "Root **text**",
+    }),
+    channelPostChange(channelId, reply.id, {
+      ...savedPost,
+      id: reply.id,
+      rootId: post.id,
+      message,
+    }),
+    channelPostChange(channelId, siblingId, {
+      ...savedPost,
+      id: siblingId,
+      rootId: post.id,
+      message: "Sibling",
+    }),
+  ]);
+  if (seed.kind !== "applied" || seed.changes.length !== 3)
+    throw Error("Could not seed the signed post mutation fixture");
   const api = new PostsApi(prefixed);
   const edited = await api.patchPost({
     postId: reply.id,
@@ -157,6 +164,18 @@ export async function checkPostMutations(
       throw Error(
         "The signed account did not store the canonical edit before notifying",
       );
+    const event = await observeHistory([
+      channelPostChange(channelId, reply.id, {
+        ...savedPost,
+        id: reply.id,
+        rootId: post.id,
+        updateAt: changed.updateAt,
+        message: "Different text with the same server timestamp",
+      }),
+    ]);
+    const last = event.kind === "applied" ? event.changes[0] : undefined;
+    if (last?.kind !== "save" || last.message !== changed.message)
+      throw Error("The channel event receipt replaced the confirmed text");
     await account.deleteOwnPost(target);
     if (
       (await savedAtNotification[1]) !== null ||
