@@ -126,6 +126,7 @@ export function webviewServers(
   );
   let emptyBrowserTeams = false;
   let offlineHistoryRequests = 0;
+  let launchCategoryExists = false;
   let connections = 0;
   let before = false;
   const formattingTimes: { width: number; first: number; unchanged: number }[] =
@@ -1379,6 +1380,34 @@ export function webviewServers(
     const customCategory = "m".repeat(26);
     const builtin = `direct_messages_${userId.toLowerCase()}_${teamId.toLowerCase()}`;
     const categoryRoute = `/team/chat/api/v4/users/me/teams/${teamId}/channels/categories`;
+    const launch = {
+      id: customCategory,
+      type: "custom",
+      user_id: userId,
+      team_id: teamId,
+      display_name: "Launch",
+      channel_ids: [channelId, "z".repeat(26)],
+      sort_order: 10,
+      sorting: "",
+      collapsed: false,
+      muted: true,
+    };
+    if (
+      launchCategoryExists &&
+      url.pathname === categoryRoute &&
+      req.method === "GET"
+    ) {
+      assert.equal(
+        req.headers.authorization,
+        "Bearer fixture-prefixed-session",
+      );
+      assert.equal(req.headers.cookie, undefined);
+      visits.push("full-personal-categories");
+      res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ order: [customCategory], categories: [launch] }));
+      return;
+    }
     if (url.pathname === categoryRoute && req.method === "POST") {
       assert.equal(
         req.headers.authorization,
@@ -1393,6 +1422,7 @@ export function webviewServers(
         channel_ids: [channelId],
       };
       assert.deepEqual(await json(req), body);
+      launchCategoryExists = true;
       visits.push("create-custom-category");
       res
         .writeHead(200, { "Content-Type": "application/json" })
@@ -1423,9 +1453,16 @@ export function webviewServers(
         };
         assert.deepEqual(await json(req), result);
         visits.push("collapse-sidebar-category");
+      } else if (req.method === "PUT") {
+        assert.equal(launchCategoryExists, true);
+        assert.equal(req.headers["content-type"], "application/json");
+        result = { ...launch, display_name: "Updated launch" };
+        assert.deepEqual(await json(req), result);
+        visits.push("edit-personal-category");
       } else {
         assert.equal(req.method, "DELETE");
         assert.equal(await text(req), "");
+        launchCategoryExists = false;
         result = { status: "OK" };
         visits.push("remove-sidebar-category");
       }
@@ -2800,6 +2837,8 @@ export function webviewServers(
         "unfollow-thread",
         "collapse-sidebar-category",
         "create-custom-category",
+        "full-personal-categories",
+        "edit-personal-category",
         "remove-sidebar-category",
         "thread-list-page",
         "thread-list-totals",

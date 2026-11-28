@@ -471,6 +471,72 @@ test.each(["close", "abort"])(
   },
 );
 
+test.each(["close", "abort"])(
+  "does not write a sidebar edit if the full catalog arrives after %s",
+  async (reason) => {
+    const userId = "u".repeat(26),
+      teamId = "t".repeat(26),
+      id = "k".repeat(26);
+    ipc.mockResolvedValueOnce(53);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      userId,
+    );
+    const controller = new AbortController();
+    let release!: () => void;
+    const read = vi
+      .spyOn(ChannelsApi.prototype, "getSidebarCategoriesForTeamForUserRaw")
+      .mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            release = () =>
+              resolve({
+                raw: new Response(),
+                value: async () => ({
+                  order: [id],
+                  categories: [
+                    {
+                      id,
+                      userId,
+                      teamId,
+                      type: "custom",
+                      collapsed: false,
+                      muted: false,
+                      displayName: "Row",
+                      sorting: "",
+                      sortOrder: 0,
+                      channelIds: [],
+                    },
+                  ],
+                }),
+              });
+          }),
+      );
+    const write = vi.spyOn(
+      ChannelsApi.prototype,
+      "updateSidebarCategoryForTeamForUserRaw",
+    );
+    try {
+      const pending = account.updateSidebarCategory(
+        teamId,
+        id,
+        { field: "collapsed", value: true },
+        controller.signal,
+      );
+      await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+      if (reason === "close") await account.close();
+      else controller.abort();
+      release();
+      if (reason === "close") await expect(pending).rejects.toBe("cancelled");
+      else await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+      expect(write).not.toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+      write.mockRestore();
+    }
+  },
+);
+
 test("does not deliver an already received profile batch to a replaced connection", async () => {
   ipc.mockResolvedValueOnce(41);
   const account = await openAccountRestConnection(
@@ -736,6 +802,8 @@ test("opens a native account by installation and user ID", async () => {
     "markTeamThreadsRead",
     "markThreadUnreadFromPost",
     "moveChannelBookmark",
+    "moveSidebarCategory",
+    "moveSidebarChannels",
     "notifyChannelHistoryChanged",
     "observeChannelEvents",
     "openDraftFileWorkspace",
@@ -824,6 +892,7 @@ test("opens a native account by installation and user ID", async () => {
     "transitionDraftCommand",
     "updateChannelBookmark",
     "updateChannelNotifications",
+    "updateSidebarCategory",
     "viewChannel",
   ]);
 });

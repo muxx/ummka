@@ -6,6 +6,7 @@ import {
   type OrderedSidebarCategories,
   PreferencesApi,
   ResponseError,
+  type SidebarCategoryWithChannels,
   type Team,
   type TeamMember,
   TeamsApi,
@@ -173,11 +174,33 @@ function joinedChannels(
   return joined;
 }
 
-function orderedCategories(
+export function checkedSidebarCategory(
+  userId: string,
+  teamId: string,
+  category: SidebarCategoryWithChannels,
+): Required<SidebarCategoryWithChannels> {
+  if (
+    typeof category?.id !== "string" ||
+    !category.id ||
+    category.userId !== userId ||
+    category.teamId !== teamId ||
+    typeof category.displayName !== "string" ||
+    typeof category.type !== "string" ||
+    typeof category.sorting !== "string" ||
+    !Number.isSafeInteger(category.sortOrder) ||
+    typeof category.muted !== "boolean" ||
+    typeof category.collapsed !== "boolean" ||
+    !Array.isArray(category.channelIds) ||
+    !category.channelIds.every(isMattermostId)
+  )
+    throw new TypeError("Invalid Mattermost sidebar category.");
+  return category as Required<SidebarCategoryWithChannels>;
+}
+
+export function orderedSidebarCategories(
   userId: string,
   teamId: string,
   sidebar: OrderedSidebarCategories,
-  channels: ReadonlyMap<string, unknown>,
 ) {
   if (
     !Array.isArray(sidebar?.order) ||
@@ -185,30 +208,12 @@ function orderedCategories(
     sidebar.categories.length !== sidebar.order.length
   )
     throw new TypeError("Invalid Mattermost sidebar order.");
-  const categories = new Map<string, (typeof sidebar.categories)[number]>();
-  for (const category of sidebar.categories) {
-    const id = category.id;
-    if (
-      typeof id !== "string" ||
-      !id ||
-      categories.has(id) ||
-      category.userId !== userId ||
-      category.teamId !== teamId ||
-      typeof category.displayName !== "string" ||
-      typeof category.type !== "string" ||
-      typeof category.sorting !== "string" ||
-      !Number.isSafeInteger(category.sortOrder) ||
-      typeof category.muted !== "boolean" ||
-      typeof category.collapsed !== "boolean" ||
-      !Array.isArray(category.channelIds)
-    )
-      throw new TypeError("Invalid Mattermost sidebar category.");
-    const channelIds = category.channelIds.filter((channelId) => {
-      if (!isMattermostId(channelId))
-        throw new TypeError("Invalid channel ID in Mattermost sidebar.");
-      return channels.has(channelId);
-    });
-    categories.set(id, { ...category, channelIds });
+  const categories = new Map<string, Required<SidebarCategoryWithChannels>>();
+  for (const row of sidebar.categories) {
+    const category = checkedSidebarCategory(userId, teamId, row);
+    if (categories.has(category.id))
+      throw new TypeError("Invalid Mattermost sidebar order.");
+    categories.set(category.id, category);
   }
   return sidebar.order.map((id) => {
     const category = categories.get(id);
@@ -261,7 +266,12 @@ export function loadTeamDirectory(
     return {
       teamId,
       channels: Array.from(joined.values()),
-      categories: orderedCategories(userId, teamId, sidebar, joined),
+      categories: orderedSidebarCategories(userId, teamId, sidebar).map(
+        (category) => ({
+          ...category,
+          channelIds: category.channelIds.filter((id) => joined.has(id)),
+        }),
+      ),
     };
   });
 }

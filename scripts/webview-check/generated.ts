@@ -1449,6 +1449,20 @@ export async function checkGeneratedRequests(ports: string[]) {
       created.id === "m".repeat(26) && created.channelIds[0] === channelId,
       "signed personal category creation",
     );
+    const changed = await accountPrefix.updateSidebarCategory(
+      teamId,
+      created.id,
+      {
+        field: "displayName",
+        value: "Updated launch",
+      },
+    );
+    check(
+      changed.displayName === "Updated launch" &&
+        changed.muted &&
+        changed.channelIds.join(",") === [channelId, "z".repeat(26)].join(","),
+      "signed category edit preserves a channel absent from the visible directory",
+    );
     await accountPrefix.removeCustomCategory(teamId, created.id);
     for (const request of [
       () => guestThreads.getUserThreads({ userId: "me", teamId }),

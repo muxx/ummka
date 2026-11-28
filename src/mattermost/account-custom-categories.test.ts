@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, test, vi } from "vitest";
 import { Configuration, ResponseError } from "../../vendor/mattermost/index.js";
-import { accountCustomCategories } from "./account-custom-categories.ts";
+import { accountSidebarCategories } from "./account-sidebar-categories.ts";
 
 const userId = "u".repeat(26),
   teamId = "t".repeat(26),
@@ -18,7 +18,7 @@ const wire = {
 };
 function fixture() {
   const fetchApi = vi.fn<typeof fetch>();
-  const account = accountCustomCategories(
+  const account = accountSidebarCategories(
     new Configuration({ basePath: "https://example.test/mm", fetchApi }),
     userId,
     (operation) => operation(),

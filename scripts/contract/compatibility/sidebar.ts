@@ -3,7 +3,7 @@ import {
   openingChannel,
   workspaceProfileQuery,
 } from "../../../src/channels/workspace-data.ts";
-import { accountCustomCategories } from "../../../src/mattermost/account-custom-categories.ts";
+import { accountSidebarCategories } from "../../../src/mattermost/account-sidebar-categories.ts";
 import { indexChannelProfiles } from "../../../src/mattermost/channel-profiles.ts";
 import { prepareKnownConversationSearch } from "../../../src/mattermost/known-conversation-search.ts";
 import {
@@ -458,7 +458,7 @@ export async function checkSidebarReads(
     afterDelete.categories?.some((c) => c.id === custom.id),
     false,
   );
-  const actions = accountCustomCategories(config, userId, (operation) =>
+  const actions = accountSidebarCategories(config, userId, (operation) =>
     operation(),
   );
   const empty = await actions.createCustomCategory(teamId, "Empty case", []);
@@ -493,6 +493,68 @@ export async function checkSidebarReads(
       .map((c) => c.id),
     [channelsId],
   );
+  assert.deepEqual(
+    await observer.getSidebarCategoriesForTeamForUser(scope),
+    observerBefore,
+  );
+  const edited = await actions.createCustomCategory(teamId, "Before edits", []);
+  await actions.updateSidebarCategory(teamId, edited.id, {
+    field: "displayName",
+    value: "Winter",
+  });
+  await actions.updateSidebarCategory(teamId, edited.id, {
+    field: "collapsed",
+    value: true,
+  });
+  await actions.updateSidebarCategory(teamId, edited.id, {
+    field: "sorting",
+    value: "recent",
+  });
+  await actions.updateSidebarCategory(teamId, edited.id, {
+    field: "muted",
+    value: true,
+  });
+  await actions.moveSidebarChannels(
+    teamId,
+    edited.id,
+    [channelId, directIdToRead],
+    "menu",
+  );
+  await actions.moveSidebarCategory(teamId, edited.id, favoritesId);
+  const personal = await channels.getSidebarCategoriesForTeamForUser(scope);
+  const winter = personal.categories?.find((row) => row.id === edited.id);
+  assert.ok(winter);
+  assert.deepEqual(winter.channelIds, [channelId, directIdToRead]);
+  assert.equal(winter.displayName, "Winter");
+  assert.equal(winter.muted, true);
+  assert.equal(winter.collapsed, true);
+  assert.equal(winter.sorting, "recent");
+  assert.ok(
+    personal.order &&
+      personal.order[personal.order.indexOf(favoritesId) + 1] === edited.id,
+  );
+  const membership = () =>
+    channels.getChannelMember({ userId: "me", channelId });
+  assert.equal((await membership()).notifyProps?.markUnread, "mention");
+  await actions.moveSidebarChannels(teamId, directId, [directIdToRead], "menu");
+  await actions.moveSidebarChannels(teamId, channelsId, [channelId], {
+    after: null,
+  });
+  assert.equal((await membership()).notifyProps?.markUnread, "all");
+  const returned = await channels.getSidebarCategoriesForTeamForUser(scope);
+  assert.ok(
+    returned.categories
+      ?.find((row) => row.id === directId)
+      ?.channelIds?.includes(directIdToRead),
+  );
+  const regular = returned.categories?.find((row) => row.id === channelsId);
+  assert.ok(regular?.channelIds?.includes(channelId));
+  assert.equal(regular?.sorting, "manual");
+  assert.deepEqual(
+    returned.categories?.find((row) => row.id === edited.id)?.channelIds,
+    [],
+  );
+  await actions.removeCustomCategory(teamId, edited.id);
   assert.deepEqual(
     await observer.getSidebarCategoriesForTeamForUser(scope),
     observerBefore,
