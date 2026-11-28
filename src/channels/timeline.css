@@ -527,3 +527,63 @@
     min-height: 44px;
   }
 }
+
+.timeline-frame:has(.timeline-unread-jump) {
+  position: relative;
+}
+
+.timeline-frame > .timeline-unread-jump {
+  position: absolute;
+  z-index: 2;
+  inset-inline-end: 20px;
+  inset-block-end: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 14px 0 11px;
+  border: 1px solid var(--accent);
+  border-radius: 17px;
+  background: var(--accent);
+  box-shadow: 0 2px 8px #06183924;
+  color: var(--canvas);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.timeline-unread-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 14px;
+  color: var(--accent);
+  font-size: 0.73rem;
+  font-weight: 650;
+}
+
+.timeline-unread-divider::after {
+  content: "";
+  flex: 1;
+  height: 2px;
+  border-radius: 1px;
+  background: linear-gradient(90deg, #388b84, #81c79d 45%, transparent);
+}
+
+.timeline-unread-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@media (max-width: 740px) {
+  .timeline-frame > .timeline-unread-jump {
+    min-height: 44px;
+    border-radius: 22px;
+  }
+}

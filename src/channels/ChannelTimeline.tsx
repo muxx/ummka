@@ -1,4 +1,13 @@
-import { Component, createRef, type ReactNode, useEffect, useRef } from "react";
+import {
+  Component,
+  createRef,
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
 import type {
   LocalChannelWindow,
@@ -6,6 +15,14 @@ import type {
 } from "../mattermost/local-history.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import { HistoryPageEdge, historyPageError } from "./HistoryPageEdge.tsx";
+import {
+  focusLiveUnread,
+  LiveUnreadDivider,
+  LiveUnreadJump,
+  LiveUnreadStatus,
+  useLiveUnread,
+} from "./LiveUnread.tsx";
+import type { LiveUnread } from "./live-unread.ts";
 import { showPostArrival } from "./post-arrival.ts";
 import { TimelineDays } from "./TimelineDays.tsx";
 import {
@@ -91,6 +108,8 @@ export type TimelineProps = {
   ownName?: string;
   localNotice?: ReactNode;
   waitingMessage?: string;
+  unread?: LiveUnread;
+  onOpenUnread?: (postId: string) => Promise<boolean>;
 };
 
 type ScrollProps = {
@@ -103,6 +122,8 @@ type ScrollProps = {
   edgeReads: TimelineEdgeReads;
   hasRows: boolean;
   restoredPosition?: TimelineProps["restoredPosition"];
+  unread?: LiveUnread;
+  jump?: ReactNode;
 };
 type ScrollSnapshot = {
   place: TimelinePlace | null;
@@ -135,6 +156,14 @@ class TimelineScroller extends Component<ScrollProps> {
       pane.getBoundingClientRect().top -
       (pane.clientHeight - bounds.height) / 2;
     this.clearArrival = showPostArrival(row);
+    return true;
+  }
+  focusUnread(id: string, loaded = false) {
+    const pane = this.pane.current;
+    if (!pane || !focusLiveUnread(pane, id, loaded)) return false;
+    this.cancelArrival();
+    this.lastCorrection = undefined;
+    this.followedEndAt = undefined;
     return true;
   }
   private restoredRequest?: number;
@@ -319,10 +348,20 @@ class TimelineScroller extends Component<ScrollProps> {
           // biome-ignore lint/a11y/noNoninteractiveTabindex: This scrollable region is a keyboard target for Page and arrow keys.
           tabIndex={0}
           ref={this.pane}
+          onScroll={() => {
+            const pane = this.pane.current;
+            if (
+              pane?.clientHeight &&
+              !this.props.historical &&
+              measureTimeline(pane, true).atBottom
+            )
+              this.props.unread?.readEnd();
+          }}
           aria-label={this.props.label}
         >
           {this.props.children}
         </section>
+        {this.props.jump}
       </div>
     );
   }
@@ -349,9 +388,25 @@ export function ChannelTimeline({
   ownName,
   localNotice,
   waitingMessage,
+  unread,
+  onOpenUnread,
 }: TimelineProps) {
   const scroller = useRef<TimelineScroller>(null);
   const positioned = useRef<number | null>(null);
+  const [unreadLanding, setUnreadLanding] = useState<{
+    id: string;
+    unread: LiveUnread;
+    fresh: ReturnType<LiveUnread["getSnapshot"]>["fresh"];
+  }>();
+  useLayoutEffect(() => {
+    if (!unreadLanding) return;
+    if (
+      unreadLanding.unread === unread &&
+      scroller.current?.focusUnread(unreadLanding.id, true)
+    )
+      unread.dismissJump(unreadLanding.fresh);
+    setUnreadLanding(undefined);
+  }, [unread, unreadLanding]);
   useEffect(() => {
     if (!address) {
       positioned.current = null;
@@ -403,6 +458,7 @@ export function ChannelTimeline({
   }
   const ordered: readonly TimelineMessage[] =
     messages ?? [...(page?.posts ?? [])].reverse();
+  const live = useLiveUnread(unread, ordered);
   const empty =
     page?.older.kind === "end" && page.newer.kind === "end" && !limited;
   return (
@@ -422,6 +478,26 @@ export function ChannelTimeline({
         edgeReads={edgeReads}
         hasRows={ordered.length > 0}
         historical={!!page && page.newer.kind !== "end"}
+        unread={unread}
+        jump={
+          <>
+            <LiveUnreadStatus language={locale} count={live.count} />
+            {live.first && (
+              <LiveUnreadJump
+                language={locale}
+                jump={async () => {
+                  if (!live.first || !unread) return;
+                  const { fresh } = unread.getSnapshot();
+                  if (scroller.current?.focusUnread(live.first)) {
+                    unread.dismissJump(fresh);
+                  } else if (await onOpenUnread?.(live.first)) {
+                    setUnreadLanding({ id: live.first, unread, fresh });
+                  }
+                }}
+              />
+            )}
+          </>
+        }
       >
         {limited && <div className="timeline-limit">{text.limited}</div>}
         {boundary("older")}
@@ -434,23 +510,27 @@ export function ChannelTimeline({
           unknownDate={text.unknownDate}
         >
           {(post, continuation) => (
-            <TimelinePost
-              key={post.localId ?? post.id}
-              post={post}
-              continuation={continuation}
-              addressed={address?.anchorId === post.id}
-              focusable
-              locale={locale}
-              author={author}
-              time={time.clock}
-              menuDate={time}
-              ownName={ownName}
-              onOpenThread={onOpenThread}
-              expanded={openThreadPostId === post.id}
-              collapsedThreads={collapsedThreads}
-            >
-              {post.outgoing && renderOutgoing?.(post.outgoing)}
-            </TimelinePost>
+            <Fragment key={post.localId ?? post.id}>
+              {post.id === live.marker && (
+                <LiveUnreadDivider language={locale} />
+              )}
+              <TimelinePost
+                post={post}
+                continuation={continuation && post.id !== live.marker}
+                addressed={address?.anchorId === post.id}
+                focusable
+                locale={locale}
+                author={author}
+                time={time.clock}
+                menuDate={time}
+                ownName={ownName}
+                onOpenThread={onOpenThread}
+                expanded={openThreadPostId === post.id}
+                collapsedThreads={collapsedThreads}
+              >
+                {post.outgoing && renderOutgoing?.(post.outgoing)}
+              </TimelinePost>
+            </Fragment>
           )}
         </TimelineDays>
         {!ordered.length && (page || !limited) && (

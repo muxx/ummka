@@ -1,0 +1,130 @@
+import { expect, test } from "vitest";
+import type { ChannelPostChange } from "../mattermost/account-channel-events.ts";
+import { createLiveUnread } from "./live-unread.ts";
+
+const post = (id: string, createAt = 20, userId = "peer") => ({
+  id,
+  createAt,
+  userId,
+  rootId: null,
+});
+const event = (
+  postId: string,
+  kind: ChannelPostChange["kind"] = "created",
+): ChannelPostChange => ({ kind, postId, channelId: "room", rootId: null });
+
+test("only new, committed foreign posts join the boundary of the visible visit", () => {
+  const unread = createLiveUnread();
+  const old = post("old", 10);
+  const own = post("mine", 20, "me");
+  const a = post("a", 20);
+  const b = post("b", 21);
+  unread.record(
+    [
+      event("old"),
+      event("mine"),
+      event("older"),
+      event("a"),
+      event("missing"),
+      event("edited", "edited"),
+    ],
+    [a, old, own, post("edited"), post("older", 3), b],
+    [old],
+    "me",
+    true,
+    true,
+  );
+  expect(unread.getSnapshot()).toEqual({
+    boundary: new Map([["a", { createAt: 20, rootId: null }]]),
+    fresh: new Map([["a", { createAt: 20, rootId: null }]]),
+  });
+  unread.record(
+    [event("b"), event("a", "deleted"), event("a")],
+    [a, b],
+    [],
+    "me",
+    true,
+    true,
+  );
+  expect(unread.getSnapshot()).toEqual({
+    boundary: new Map([["b", { createAt: 21, rootId: null }]]),
+    fresh: new Map([["b", { createAt: 21, rootId: null }]]),
+  });
+  unread.dismissJump();
+  unread.record([event("b")], [b], [], "me", true, true);
+  expect(unread.getSnapshot()).toEqual({
+    boundary: new Map([["b", { createAt: 21, rootId: null }]]),
+    fresh: new Map(),
+  });
+});
+
+test("jump keeps the divider until the reader reaches the end and a new episode begins", () => {
+  const unread = createLiveUnread();
+  const add = (id: string, readingAway = true) => {
+    unread.record([event(id)], [post(id)], [], "me", readingAway, true);
+  };
+  add("a");
+  unread.dismissJump();
+  add("b");
+  expect(unread.getSnapshot()).toEqual({
+    boundary: new Map([
+      ["a", { createAt: 20, rootId: null }],
+      ["b", { createAt: 20, rootId: null }],
+    ]),
+    fresh: new Map([["b", { createAt: 20, rootId: null }]]),
+  });
+  unread.readEnd();
+  add("c", false);
+  add("c");
+  expect(unread.getSnapshot()).toEqual({
+    boundary: new Map([
+      ["a", { createAt: 20, rootId: null }],
+      ["b", { createAt: 20, rootId: null }],
+    ]),
+    fresh: new Map(),
+  });
+  add("d");
+  expect(unread.getSnapshot()).toEqual({
+    boundary: new Map([["d", { createAt: 20, rootId: null }]]),
+    fresh: new Map([["d", { createAt: 20, rootId: null }]]),
+  });
+  expect(createLiveUnread().getSnapshot()).toEqual({
+    boundary: new Map(),
+    fresh: new Map(),
+  });
+});
+
+test("scope limits remove unseen destinations and reaching the end interrupts a pending delivery", () => {
+  const unread = createLiveUnread();
+  const pending = unread.afterReading(true);
+  unread.readEnd();
+  expect(pending()).toBe(false);
+  const replacement = unread.afterReading(true);
+  const a = { ...post("a"), rootId: "thread" };
+  const b = post("b", 22);
+  unread.record(
+    [event("a"), event("b")],
+    [a, b],
+    [],
+    "me",
+    replacement(),
+    true,
+  );
+  unread.restrict({ kind: "unavailable", postId: "thread" });
+  expect([...unread.getSnapshot().fresh.keys()]).toEqual(["b"]);
+  unread.restrict({ kind: "cutoff", time: 22 });
+  expect(unread.getSnapshot().fresh.size).toBe(0);
+});
+
+test("an unmounted destination keeps the signed page order for equal timestamps", () => {
+  const unread = createLiveUnread();
+  unread.record(
+    [event("a"), event("b")],
+    [post("b"), post("a")],
+    [],
+    "me",
+    true,
+    true,
+  );
+  expect([...unread.getSnapshot().fresh.keys()]).toEqual(["b", "a"]);
+});

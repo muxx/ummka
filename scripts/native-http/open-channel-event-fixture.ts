@@ -47,6 +47,8 @@ export function openChannelEventFixture() {
   let respond: (() => void) | undefined;
   let awaiting = false;
   let cancelled = false;
+  let separateLatest = false;
+  let scenario: "crt" | "flat" | "unread" = "crt";
   function emit(kind: string, post: ReturnType<typeof row>) {
     frames.push(
       eventTextFrame(
@@ -152,9 +154,12 @@ export function openChannelEventFixture() {
     async control(step: string | null) {
       if (!step?.startsWith("event-window-")) return false;
       const op = step.slice("event-window-".length);
-      if (op === "begin" || op === "flat") {
+      if (scenario === "unread" && op !== "end")
+        console.log(`Signed unread fixture: ${op}`);
+      if (op === "begin" || op === "flat" || op === "unread") {
         active = true;
         collapsed = op === "begin";
+        scenario = op === "begin" ? "crt" : op;
         rows.clear();
         removedAt.clear();
         reads = 0;
@@ -165,6 +170,7 @@ export function openChannelEventFixture() {
         resumed = 0;
         exactReads = 0;
         cancelled = false;
+        separateLatest = false;
       } else if (op === "ready") {
         const until = Date.now() + 4000;
         while (!socket || reads === 0 || lastMode !== collapsed) {
@@ -232,6 +238,48 @@ export function openChannelEventFixture() {
         post.update_at++;
         post.edit_at = post.update_at;
         emit("post_edited", post);
+      } else if (op === "unread-own") {
+        const post = {
+          ...row("w".repeat(26), "Own published message"),
+          user_id: member,
+          create_at: 180,
+          update_at: 180,
+        };
+        rows.set(post.id, post);
+        emit("posted", post);
+      } else if (op === "unread-replay") {
+        const existing = rows.get(`h${(32).toString(36).padStart(25, "0")}`);
+        assert(existing);
+        emit("posted", existing);
+      } else if (
+        op === "unread-batch" ||
+        op === "unread-deep" ||
+        op === "unread-gap"
+      ) {
+        const group =
+          op === "unread-batch"
+            ? { prefix: "n", text: "New", at: 200 }
+            : op === "unread-deep"
+              ? { prefix: "v", text: "Deep", at: 300 }
+              : { prefix: "g", text: "Across gap", at: 400 };
+        separateLatest = op === "unread-gap";
+        for (let n = 1; n <= 3; n++) {
+          const post = row(
+            `${group.prefix}${String(n).padStart(25, "0")}`,
+            `${group.text} published message ${n}`,
+          );
+          post.create_at = group.at + n;
+          post.update_at = post.create_at;
+          rows.set(post.id, post);
+          emit("posted", post);
+        }
+      } else if (op === "unread-delete-first") {
+        const id = `n${String(1).padStart(25, "0")}`;
+        const post = rows.get(id);
+        assert(post);
+        removedAt.set(id, post.create_at);
+        rows.delete(id);
+        emit("post_deleted", post);
       } else if (op === "navigate-begin") {
         const post = row(
           "x".repeat(26),
@@ -279,10 +327,10 @@ export function openChannelEventFixture() {
           }
         emit("post_deleted", post);
       } else if (op === "complete") {
-        completed.push(collapsed ? "crt" : "flat");
+        completed.push(scenario);
         console.log("Open channel event fixture verified", completed.at(-1));
       } else if (op === "end") {
-        if (completed.includes(collapsed ? "crt" : "flat"))
+        if (completed.includes(scenario))
           await until(() => !socket, "Closing the App left its observer open");
         active = false;
         socket?.end();
@@ -291,7 +339,7 @@ export function openChannelEventFixture() {
       return true;
     },
     verify() {
-      assert.deepEqual(completed, ["crt", "flat"]);
+      assert.deepEqual(completed, ["crt", "unread", "flat"]);
     },
     async handle(req: IncomingMessage, res: ServerResponse, url: URL) {
       if (!active || !url.pathname.startsWith(base)) return false;
@@ -415,6 +463,7 @@ export function openChannelEventFixture() {
         } else if (!q.has("since")) {
           reads++;
           lastMode = requestedMode;
+          if (separateLatest) ids = ids.filter((id) => id.startsWith("g"));
           if (awaiting) {
             awaiting = false;
             const captured = list(ids);
@@ -427,7 +476,10 @@ export function openChannelEventFixture() {
             return true;
           }
         }
-        return send(list(ids));
+        const page = list(ids);
+        if (separateLatest && !cursor && !q.has("since"))
+          page.prev_post_id = "m".repeat(26);
+        return send(page);
       }
       if (path === `posts/${one}/thread` && rows.has(one)) {
         const replies = [...rows.values()]

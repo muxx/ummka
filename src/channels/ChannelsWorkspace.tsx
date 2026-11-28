@@ -21,6 +21,7 @@ import { TeamSwitchDialog } from "../entry/TeamSwitchDialog.tsx";
 import { teamChoiceText } from "../entry/team-choice-text.ts";
 import type { SystemPostRequest } from "../entry/use-system-permalink.tsx";
 import { savedChannelPermissions } from "../mattermost/channel-permissions.ts";
+import type { ChannelPostChange } from "../mattermost/channel-post-records.ts";
 import {
   conversationName,
   directPartnerId,
@@ -65,6 +66,7 @@ import {
 } from "./DirectorySurface.tsx";
 import { DraftComposer, type DraftSelection } from "./DraftComposer.tsx";
 import { draftCopy } from "./draft-copy.ts";
+import { createLiveUnread } from "./live-unread.ts";
 import { MentionMark, MentionsPane, mentionCopy } from "./MentionsPane.tsx";
 import { applyOpenChannelEvents } from "./open-channel-events.ts";
 import { CollectionMark, PostCollectionPane } from "./PostCollectionPane.tsx";
@@ -1847,6 +1849,21 @@ export function ChannelsWorkspace({
           inbox.visible,
         ])
       : null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A new timeline reader or sidebar surface starts a different reading visit.
+  const channelUnread = useMemo(createLiveUnread, [
+    timeline.viewport,
+    eventChannel,
+    inbox.visible,
+  ]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Unread replies belong to this open thread visit.
+  const threadUnread = useMemo(createLiveUnread, [
+    connection,
+    team.id,
+    paneId,
+    eventRoot,
+    currentMode,
+    inbox.visible,
+  ]);
   const receive = useEffectEvent<OpenEventTarget["apply"]>(
     async (notice, signal) => {
       if (!eventChannel || !settings) return;
@@ -1857,55 +1874,125 @@ export function ChannelsWorkspace({
           : null;
       if (inbox.visible && !activeReader) return;
       const pane = inbox.visible ? null : timeline.viewport.current;
-      const visibleIds = pane
-        ? measureTimeline(pane)
-            .anchors.filter((row) => row.published)
-            .map((row) => row.id)
-        : [];
+      const place = pane ? measureTimeline(pane) : undefined;
+      const visibleIds =
+        place?.anchors.filter((row) => row.published).map((row) => row.id) ??
+        [];
       const replies = host.current?.querySelector<HTMLElement>(".thread-feed");
       const firstVisibleReply = replies
         ? measureTimeline(replies).anchors.find(
             (row) => row.published && row.id !== activeReader?.rootId,
           )?.id
         : undefined;
-      const outcome = await applyOpenChannelEvents(
-        connection,
-        {
-          channelId: eventChannel,
-          collapsedThreads: settings.collapsedThreads,
-          page: inbox.visible ? null : timeline.page,
-          visibleIds,
-          firstVisibleReply,
-          thread: activeReader,
-          threadOnly: inbox.visible,
-          onHistoryAccess(access) {
-            signal.throwIfAborted();
-            const previous = channelHistoryAccess.get(eventChannel);
-            channelHistoryAccess.set(eventChannel, {
-              revoked: previous?.revoked ?? false,
-              cutoff:
-                access.kind === "cutoff"
-                  ? Math.max(access.time, previous?.cutoff ?? 0)
-                  : (previous?.cutoff ?? 0),
-              unavailablePosts:
-                access.kind === "unavailable"
-                  ? new Set([
-                      ...(previous?.unavailablePosts ?? []),
-                      access.postId,
-                    ])
-                  : previous?.unavailablePosts,
-            });
-            if (eventChannel === chosen) timeline.restrictHistory(access);
-            activeReader?.restrictHistory(
-              access,
-              panePost?.rootId ? undefined : panePost?.createAt,
-            );
-          },
-        },
-        notice,
-        signal,
+      const channelBefore = inbox.visible ? null : timeline.page;
+      const threadBefore = activeReader?.getSnapshot();
+      const addresses = notice.kind === "posts" ? notice.changes : [];
+      const channelChanges = addresses.filter(
+        (row) =>
+          row.channelId === eventChannel &&
+          (!settings.collapsedThreads || !row.rootId),
       );
+      const threadChanges = addresses.filter(
+        (row) =>
+          row.channelId === eventChannel && row.rootId === activeReader?.rootId,
+      );
+      const channelAtEnd = channelBefore?.newer.kind === "end";
+      const channelAway = channelUnread.afterReading(
+        Boolean(pane?.clientHeight && (!channelAtEnd || !place?.atBottom)),
+      );
+      const threadAtEnd = threadBefore?.down.status === "end";
+      const threadAway = threadUnread.afterReading(
+        Boolean(
+          replies?.clientHeight &&
+            (!threadAtEnd ||
+              replies.scrollHeight - replies.clientHeight - replies.scrollTop >=
+                8),
+        ),
+      );
+      let committed: Extract<ChannelPostChange, { kind: "save" }>[] = [];
+      // The same history read that refreshes the open timeline provides the
+      // author and timestamp. Only use commits from this delivery attempt.
+      const unwatch =
+        channelBefore && channelChanges.some((row) => row.kind === "created")
+          ? connection.subscribeToChannelHistory(
+              eventChannel,
+              (source, rows, latestOrder) => {
+                if (source !== signal || !rows || !latestOrder) return;
+                const saved = new Map(
+                  rows
+                    .filter((row) => row.kind === "save")
+                    .map((row) => [row.id, row]),
+                );
+                committed = [...latestOrder].reverse().flatMap((id) => {
+                  const row = saved.get(id);
+                  return row ? [row] : [];
+                });
+              },
+            )
+          : undefined;
+      let outcome: Awaited<ReturnType<typeof applyOpenChannelEvents>>;
+      try {
+        outcome = await applyOpenChannelEvents(
+          connection,
+          {
+            channelId: eventChannel,
+            collapsedThreads: settings.collapsedThreads,
+            page: channelBefore,
+            visibleIds,
+            firstVisibleReply,
+            thread: activeReader,
+            threadOnly: inbox.visible,
+            onHistoryAccess(access) {
+              signal.throwIfAborted();
+              channelUnread.restrict(access);
+              threadUnread.restrict(access);
+              const previous = channelHistoryAccess.get(eventChannel);
+              channelHistoryAccess.set(eventChannel, {
+                revoked: previous?.revoked ?? false,
+                cutoff:
+                  access.kind === "cutoff"
+                    ? Math.max(access.time, previous?.cutoff ?? 0)
+                    : (previous?.cutoff ?? 0),
+                unavailablePosts:
+                  access.kind === "unavailable"
+                    ? new Set([
+                        ...(previous?.unavailablePosts ?? []),
+                        access.postId,
+                      ])
+                    : previous?.unavailablePosts,
+              });
+              if (eventChannel === chosen) timeline.restrictHistory(access);
+              activeReader?.restrictHistory(
+                access,
+                panePost?.rootId ? undefined : panePost?.createAt,
+              );
+            },
+          },
+          notice,
+          signal,
+        );
+      } finally {
+        unwatch?.();
+      }
       signal.throwIfAborted();
+      if (!outcome && channelBefore && channelChanges.length)
+        channelUnread.record(
+          channelChanges,
+          committed,
+          channelBefore.posts,
+          userId,
+          channelAway(),
+          channelAtEnd,
+        );
+      if (!outcome && threadBefore && activeReader && threadChanges.length)
+        threadUnread.record(
+          threadChanges,
+          activeReader.getSnapshot().replies,
+          threadBefore.replies,
+          userId,
+          threadAway(),
+          threadAtEnd,
+        );
       if (outcome === "forbidden") {
         if (inbox.visible) {
           const previous = channelHistoryAccess.get(eventChannel);
@@ -3244,6 +3331,7 @@ export function ChannelsWorkspace({
                     }
                     eventReader={eventThread}
                     historyAccess={channelHistoryAccess.get(panePost.channelId)}
+                    liveUnread={threadUnread}
                     renderComposer={composer}
                   />
                 ) : (
@@ -3373,6 +3461,8 @@ export function ChannelsWorkspace({
             timeline.status !== "positionLost" && (
               <ConversationTimeline
                 viewport={timeline.viewport}
+                unread={channelUnread}
+                onOpenUnread={timeline.loadUnread}
                 channelId={chosen}
                 connection={connection}
                 latest={timeline.latest}

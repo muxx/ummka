@@ -1,0 +1,143 @@
+import { useSyncExternalStore } from "react";
+import type { EntryLanguage } from "../entry/language.ts";
+import type { TimelineMessage } from "./conversation-rows.ts";
+import type { LiveUnread } from "./live-unread.ts";
+
+const labels = {
+  en: {
+    jump: "New messages",
+    channel: "Unread messages",
+    thread: "Unread replies",
+    newPost: "New message below.",
+    newPosts: "New messages below.",
+    newReply: "New reply below.",
+    newReplies: "New replies below.",
+  },
+  ru: {
+    jump: "Новые сообщения",
+    channel: "Непрочитанные сообщения",
+    thread: "Непрочитанные ответы",
+    newPost: "Новое сообщение ниже.",
+    newPosts: "Новые сообщения ниже.",
+    newReply: "Новый ответ ниже.",
+    newReplies: "Новые ответы ниже.",
+  },
+};
+const noSubscribe = () => () => {};
+const noSnapshot = () => null;
+
+export function useLiveUnread(
+  unread: LiveUnread | undefined,
+  rows: readonly TimelineMessage[],
+) {
+  const state = useSyncExternalStore(
+    unread?.subscribe ?? noSubscribe,
+    unread?.getSnapshot ?? noSnapshot,
+  );
+  const marker = state?.boundary.size
+    ? rows.find((row) => !row.outgoing && state.boundary.has(row.id))?.id
+    : undefined;
+  return {
+    marker,
+    first: state?.fresh.keys().next().value,
+    count: state?.fresh.size ?? 0,
+  };
+}
+
+export function LiveUnreadDivider({
+  language,
+  thread,
+}: {
+  language: EntryLanguage;
+  thread?: boolean;
+}) {
+  const label = labels[language][thread ? "thread" : "channel"];
+  return (
+    <div className="timeline-unread-divider" data-live-unread>
+      <hr className="timeline-unread-status" aria-label={label} />
+      <span aria-hidden="true">{label}</span>
+    </div>
+  );
+}
+
+export function LiveUnreadStatus({
+  language,
+  count,
+  thread,
+}: {
+  language: EntryLanguage;
+  count: number;
+  thread?: boolean;
+}) {
+  return (
+    <span
+      aria-live="polite"
+      aria-atomic="true"
+      className="timeline-unread-status"
+    >
+      {count
+        ? labels[language][
+            thread
+              ? count === 1
+                ? "newReply"
+                : "newReplies"
+              : count === 1
+                ? "newPost"
+                : "newPosts"
+          ]
+        : ""}
+    </span>
+  );
+}
+
+export function LiveUnreadJump({
+  language,
+  jump,
+}: {
+  language: EntryLanguage;
+  jump: () => void;
+}) {
+  return (
+    <button className="timeline-unread-jump" type="button" onClick={jump}>
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.65"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M12 5v14m6-6-6 6-6-6" />
+      </svg>
+      {labels[language].jump}
+    </button>
+  );
+}
+
+export function focusLiveUnread(
+  pane: HTMLElement,
+  first: string,
+  loaded = false,
+) {
+  const article = pane.querySelector<HTMLElement>(
+    `article[data-post-id="${CSS.escape(first)}"]`,
+  );
+  if (!article) return false;
+  const divider = pane.querySelector<HTMLElement>("[data-live-unread]");
+  const top = pane.getBoundingClientRect().top;
+  const jumpToDivider =
+    divider && (loaded || divider.getBoundingClientRect().top >= top);
+  const row = jumpToDivider ? divider.nextElementSibling : article;
+  if (!(row instanceof HTMLElement)) return false;
+  const offset = Math.min(95, pane.clientHeight * 0.17);
+  const target = jumpToDivider ? divider : row;
+  pane.scrollTop = Math.max(
+    loaded ? 0 : pane.scrollTop,
+    pane.scrollTop + target.getBoundingClientRect().top - top - offset,
+  );
+  row.focus({ preventScroll: true });
+  return true;
+}
