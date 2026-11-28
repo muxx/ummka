@@ -401,6 +401,30 @@ export async function checkTeamReads(
     patched.purpose !== room.purpose
   )
     throw Error("signed channel property update");
+  const archiveRoute = `${prefixedAccount.basePath}/api/v4/channels/${room.id}`;
+  for (const query of ["?", "?unexpected=1"]) {
+    const result = await prefixedAccount
+      .fetchApi(archiveRoute + query, { method: "DELETE" })
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+    if (!(result instanceof TypeError && result.cause === "operation_denied"))
+      throw Error("archive with a query reached the native transport");
+  }
+  const archived = await api.deleteChannelRaw({ channelId: room.id });
+  if (archived.raw.status !== 200 || (await archived.value()).status !== "OK")
+    throw Error("signed channel archive");
+  const restored = await api.restoreChannelRaw({ channelId: room.id });
+  const active = await restored.value();
+  if (
+    restored.raw.status !== 200 ||
+    active.id !== room.id ||
+    active.teamId !== teamId ||
+    active.type !== room.type ||
+    active.deleteAt !== 0
+  )
+    throw Error("signed channel restoration");
   const userId = "Abc01234567890123456789012";
   const notification = await api.updateChannelNotifyProps({
     channelId,

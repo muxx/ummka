@@ -191,6 +191,12 @@ declare const channels: ChannelsApi;
 channels.createChannel({ createChannelRequest: { name: "release", displayName: "Release", type: "P" } });
 // @ts-expect-error A partial property update cannot change the team.
 channels.patchChannel({ channelId: "channel", patchChannelRequest: { teamId: "team" } });
+(await channels.deleteChannel({ channelId: "channel" })).status satisfies string | undefined;
+(await channels.restoreChannel({ channelId: "channel" })).deleteAt satisfies number | undefined;
+// @ts-expect-error The ordinary archive operation accepts only the channel ID.
+channels.deleteChannel({ channelId: "channel", permanent: true });
+// @ts-expect-error Restoration uses an empty body and requires a channel ID.
+channels.restoreChannel({});
 (await channels.createDirectChannel({ requestBody: ["self"] })).id satisfies string | undefined;
 (await channels.createGroupChannel({ requestBody: ["first", "second"] })).type satisfies string | undefined;
 // @ts-expect-error A conversation request contains user IDs.

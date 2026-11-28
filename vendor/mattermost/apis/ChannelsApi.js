@@ -224,6 +224,37 @@ export class ChannelsApi extends runtime.BaseAPI {
         const response = await this.createSidebarCategoryForTeamForUserRaw(requestParameters, initOverrides);
         return await response.value();
     }
+    async deleteChannelRequestOpts(requestParameters) {
+        if (requestParameters['channelId'] == null) {
+            throw new runtime.RequiredError('channelId', 'Required parameter "channelId" was null or undefined when calling deleteChannel().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/channels/{channel_id}`;
+        urlPath = urlPath.replace('{channel_id}', encodeURIComponent(String(requestParameters['channelId'])));
+        return {
+            path: urlPath,
+            method: 'DELETE',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+    async deleteChannelRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.deleteChannelRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => StatusOKFromJSON(jsonValue));
+    }
+    async deleteChannel(requestParameters, initOverrides) {
+        const response = await this.deleteChannelRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
     async getChannelRequestOpts(requestParameters) {
         if (requestParameters['channelId'] == null) {
             throw new runtime.RequiredError('channelId', 'Required parameter "channelId" was null or undefined when calling getChannel().');
@@ -891,6 +922,37 @@ export class ChannelsApi extends runtime.BaseAPI {
     }
     async removeUserFromChannel(requestParameters, initOverrides) {
         const response = await this.removeUserFromChannelRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+    async restoreChannelRequestOpts(requestParameters) {
+        if (requestParameters['channelId'] == null) {
+            throw new runtime.RequiredError('channelId', 'Required parameter "channelId" was null or undefined when calling restoreChannel().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/channels/{channel_id}/restore`;
+        urlPath = urlPath.replace('{channel_id}', encodeURIComponent(String(requestParameters['channelId'])));
+        return {
+            path: urlPath,
+            method: 'POST',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+    async restoreChannelRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.restoreChannelRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => ChannelFromJSON(jsonValue));
+    }
+    async restoreChannel(requestParameters, initOverrides) {
+        const response = await this.restoreChannelRaw(requestParameters, initOverrides);
         return await response.value();
     }
     async updateChannelNotifyPropsRequestOpts(requestParameters) {

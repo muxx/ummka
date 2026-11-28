@@ -3224,3 +3224,52 @@ test("channel create and patch retain their shared fields, required inputs and r
     }
   }
 });
+
+test("channel archive and restore use only their channel ID and an empty body", () => {
+  const archive = "/api/v4/channels/{channel_id}";
+  assert.deepEqual(
+    catalog.filter(
+      ({ method, path }) => method === "DELETE" && path === archive,
+    ),
+    [
+      {
+        file: "channels.yaml",
+        method: "DELETE",
+        path: archive,
+        id: "DeleteChannel",
+        noQuery: true,
+      },
+    ],
+  );
+  for (const source of [
+    read("channels.yaml"),
+    read("channels-12.1.0.yaml"),
+    at(contract, ["paths"]),
+  ]) {
+    for (const [path, method, id, model] of [
+      [archive, "delete", "DeleteChannel", "StatusOK"],
+      [`${archive}/restore`, "post", "RestoreChannel", "Channel"],
+    ]) {
+      const operation = object(at(source, [path, method]), id);
+      assert.equal(operation.operationId, id);
+      assert.equal(Object.hasOwn(operation, "requestBody"), false);
+      assert.deepEqual(
+        (operation.parameters as Fields[]).map(
+          ({ name, in: scope, required }) => [name, scope, required],
+        ),
+        [["channel_id", "path", true]],
+      );
+      assert.equal(
+        at(operation, [
+          "responses",
+          "200",
+          "content",
+          "application/json",
+          "schema",
+          "$ref",
+        ]),
+        `#/components/schemas/${model}`,
+      );
+    }
+  }
+});

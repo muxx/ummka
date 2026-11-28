@@ -44,6 +44,7 @@ import {
   allowFixtureBrowserSignIn,
   checkBrowserSignIn,
 } from "./browser-sign-in.ts";
+import { checkChannelArchive } from "./channel-archive.ts";
 import { checkChannelAudience } from "./channel-audience.ts";
 import { checkChannelDirectoryPages } from "./channel-directory-pages.ts";
 import {
@@ -1942,6 +1943,13 @@ await checkTeamChannelChanges(
   new Configuration({ basePath: base, accessToken: otherSaverToken }),
   new Configuration({ basePath: base }),
   team.id,
+  version,
+);
+await checkChannelArchive(
+  base,
+  create,
+  { id: reader.id, token: readerToken },
+  { id: otherSaver.id, token: otherSaverToken },
   version,
 );
 await checkIntegrationCards(
