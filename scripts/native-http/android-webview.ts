@@ -303,7 +303,7 @@ export async function launchWebview(
           const elapsed = Date.now() - rapidBackStart;
           const backKeys = input.value.split("\n").filter((line) => {
             const match =
-              /\b(?:KeyEvent|KeyEntry)\b.*\b(?:KEYCODE_BACK|keyCode=4)\b.*\bage=(\d+)ms/u.exec(
+              /\b(?:KeyEvent|KeyEntry)\b.*\b(?:KEYCODE_BACK|keyCode=(?:4|BACK\(4\)))(?=[,\s]|$).*\bage=(\d+)ms/u.exec(
                 line,
               );
             return match && Number(match[1]) <= elapsed;
