@@ -265,6 +265,43 @@ test("reports ignored flags, missing moved channels, and incomplete or foreign w
   expect(fetchApi).toHaveBeenCalledTimes(18);
 });
 
+test("an update cannot confirm a lost hidden channel, including in computed direct messages", async () => {
+  const { account, fetchApi } = setup();
+  fetchApi
+    .mockResolvedValueOnce(response())
+    .mockResolvedValueOnce(
+      Response.json({ ...fixture[1], collapsed: true, channel_ids: [regular] }),
+    );
+  await expect(
+    account.updateSidebarCategory(teamId, custom, {
+      field: "collapsed",
+      value: true,
+    }),
+  ).rejects.toThrow(TypeError);
+
+  // The server computes the order of DMs. It must retain the existing DM too.
+  for (const keepExisting of [false, true]) {
+    fetchApi
+      .mockResolvedValueOnce(response())
+      .mockResolvedValueOnce(
+        Response.json([{ id: hidden, type: "D", team_id: "" }]),
+      )
+      .mockResolvedValueOnce(
+        Response.json([
+          { ...fixture[1], channel_ids: [regular] },
+          {
+            ...fixture[3],
+            channel_ids: keepExisting ? [dm, hidden] : [hidden],
+          },
+        ]),
+      );
+    const move = account.moveSidebarChannels(teamId, direct, [hidden], "menu");
+    if (keepExisting) await expect(move).resolves.toBeUndefined();
+    else await expect(move).rejects.toThrow(TypeError);
+  }
+  expect(fetchApi).toHaveBeenCalledTimes(8);
+});
+
 test("serializes local writes with create/delete per team, rereads, permits other teams and recovers after failure", async () => {
   const { account, fetchApi } = setup();
   let finish!: (r: Response) => void;

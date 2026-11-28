@@ -135,6 +135,7 @@ export function accountCategoryEdits(
     const category = checkedPersonal(
       checkedSidebarCategory(userId, expected.teamId, row),
     );
+    const acceptedIds = new Set(category.channelIds);
     if (
       category.id !== expected.id ||
       category.type !== expected.type ||
@@ -142,7 +143,8 @@ export function accountCategoryEdits(
       category.displayName !== expected.displayName ||
       category.muted !== expected.muted ||
       category.collapsed !== expected.collapsed ||
-      new Set(category.channelIds).size !== category.channelIds.length
+      acceptedIds.size !== category.channelIds.length ||
+      expected.channelIds.some((id) => !acceptedIds.has(id))
     )
       throw new TypeError("Mattermost did not confirm the sidebar category.");
     return category;
@@ -293,21 +295,14 @@ export function accountCategoryEdits(
           if (!row) throw new TypeError("Missing sidebar move confirmation.");
           const accepted = confirm(row, expected).channelIds;
           if (expected.id !== target.id) {
-            const remaining = new Set(accepted);
-            if (
-              accepted.some((id) => moving.has(id)) ||
-              expected.channelIds.some((id) => !remaining.has(id))
-            )
+            if (accepted.some((id) => moving.has(id)))
               throw new TypeError(
                 "Mattermost did not confirm the channels left in the source category.",
               );
-          } else if (target.type === "direct_messages") {
-            const direct = new Set(accepted);
-            if (!selected.every((id) => direct.has(id)))
-              throw new TypeError(
-                "Mattermost did not restore the direct conversation.",
-              );
-          } else if (!sameIds(accepted, order)) {
+          } else if (
+            target.type !== "direct_messages" &&
+            !sameIds(accepted, order)
+          ) {
             throw new TypeError(
               "Mattermost did not confirm the channel order.",
             );
