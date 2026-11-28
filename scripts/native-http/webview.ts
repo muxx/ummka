@@ -225,6 +225,8 @@ export function webviewServers(
   const settings = new Map<string, ServerResponse>();
   const entrySettings = new Map<string, ServerResponse>();
   const userId = "Abc01234567890123456789012";
+  const channelMutationId = "teamchannelcontract".padEnd(26, "0");
+  let teamChannelArchived = false;
   const remoteRecipient = "z".repeat(26);
   const recipientDmChecks = new Map(
     [
@@ -676,6 +678,72 @@ export function webviewServers(
   const eventWindow = openChannelEventFixture();
   const data = https.createServer(trusted, async (req, res) => {
     const url = new URL(req.url ?? "/", "https://localhost");
+    const roomPath = `/team/chat/api/v4/channels/${channelMutationId}`;
+    if (url.pathname === roomPath || url.pathname === `${roomPath}/restore`) {
+      const restoring = url.pathname !== roomPath;
+      assert.equal(req.method, restoring ? "POST" : "DELETE");
+      assert.equal(
+        req.headers.authorization,
+        "Bearer fixture-prefixed-session",
+      );
+      assert.equal(req.headers.cookie, undefined);
+      assert.equal(req.url, restoring ? `${roomPath}/restore` : roomPath);
+      assert.equal(await text(req), "");
+      assert.equal(teamChannelArchived, restoring);
+      teamChannelArchived = !restoring;
+      visits.push(restoring ? "restore-team-channel" : "archive-team-channel");
+      res.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify(
+          restoring
+            ? {
+                id: channelMutationId,
+                team_id: teamId,
+                type: "P",
+                delete_at: 0,
+              }
+            : { status: "OK" },
+        ),
+      );
+      return;
+    }
+    const createRoom = url.pathname === "/team/chat/api/v4/channels";
+    if (
+      createRoom ||
+      url.pathname === `/team/chat/api/v4/channels/${channelMutationId}/patch`
+    ) {
+      assert.equal(req.method, createRoom ? "POST" : "PUT");
+      assert.equal(
+        req.headers.authorization,
+        "Bearer fixture-prefixed-session",
+      );
+      assert.equal(req.headers.cookie, undefined);
+      assert.equal(req.headers["content-type"], "application/json");
+      assert.equal(url.search, "");
+      const room = {
+        team_id: teamId,
+        name: "release-calendar",
+        display_name: "Release Calendar",
+        type: "P",
+        purpose: "Upcoming releases",
+        header: "This week",
+      };
+      assert.deepEqual(await json(req), createRoom ? room : { header: "" });
+      visits.push(createRoom ? "create-team-channel" : "patch-team-channel");
+      res
+        .writeHead(createRoom ? 201 : 200, {
+          "Content-Type": "application/json",
+        })
+        .end(
+          JSON.stringify({
+            ...room,
+            id: channelMutationId,
+            creator_id: userId,
+            header: createRoom ? room.header : "",
+            delete_at: 0,
+          }),
+        );
+      return;
+    }
     if (await eventWindow.handle(req, res, url)) return;
     if (await inboxWindow(req, res, url)) return;
     const rosterChannel = "r".repeat(26);
@@ -2594,6 +2662,10 @@ export function webviewServers(
         "public-directory-denied",
         "archived-directory-denied",
         "managed-category-mappings",
+        "create-team-channel",
+        "patch-team-channel",
+        "archive-team-channel",
+        "restore-team-channel",
         "team-channel-search",
         "account-directory-search",
         "bytes",
