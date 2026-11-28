@@ -428,11 +428,11 @@ async function checkLiveUnread(
     new Promise<void>((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
     );
-  async function jumpFromOlder(
+  const jumpFromOlder = async (
     operation: "unread-deep" | "unread-gap",
     passage: number,
     message: string,
-  ) {
+  ) => {
     // WKWebView can bring the previously focused article back into view
     // after a scripted scroll. Start the next reading position in the viewport.
     pane.focus({ preventScroll: true });
@@ -481,7 +481,7 @@ async function checkLiveUnread(
           "The local jump did not focus the first published post and keep the draft",
         );
     }, options);
-  }
+  };
   await jumpFromOlder("unread-deep", 1, "Deep published message 1");
   await jumpFromOlder("unread-gap", 16, "Across gap published message 1");
   if (row(16))
