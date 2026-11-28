@@ -11,6 +11,7 @@ import type { SendMacKey } from "../webview-check/macos.ts";
 import { respondToAccount } from "./account.ts";
 import {
   type AndroidImeBack,
+  type AssertAndroidIme,
   type ClipboardPolicyStep,
   clipboardPolicySteps,
   type PreviewSwipeAndroid,
@@ -155,6 +156,8 @@ export function webviewServers(
   const selectionSteps = ["press", "deny", "press", "allow", "press"];
   let selectionStep = 0;
   let tapAndroid: TapAndroid | undefined;
+  let assertAndroidIme: AssertAndroidIme | undefined;
+  let attachmentSearch: "idle" | "typing" | "submitted" | "results" = "idle";
   const codeTaps = ["preview", "copy"];
   let codeTap = 0;
   let codeBack = false;
@@ -2244,6 +2247,9 @@ export function webviewServers(
           "disconnect",
           "external-handoff",
           "search-ime-back",
+          "attachment-search-input",
+          "attachment-search-submit",
+          "attachment-search-results",
           "recipient-picker-ime-back",
           "recipient-picker-back",
           "recipient-picker-confirm",
@@ -2344,6 +2350,39 @@ export function webviewServers(
     } else if (step === "recipient-picker-back") {
       assert(pressWorkspaceBack);
       if (!(await press(pressWorkspaceBack))) return;
+    } else if (
+      step === "attachment-search-input" ||
+      step === "attachment-search-submit"
+    ) {
+      const tap = tapAndroid;
+      const verify = assertAndroidIme;
+      const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
+      assert(tap && verify && point);
+      assert.equal(backSteps[stepIndex], "attachment-search");
+      const opening = step === "attachment-search-input";
+      assert.equal(attachmentSearch, opening ? "idle" : "typing");
+      if (
+        !(await press(async () => {
+          if (!opening)
+            await verify(true, "before submitting the attachment query");
+          await tap(Number(point[1]), Number(point[2]));
+          if (opening)
+            await verify(true, "after tapping the attachment search query");
+        }))
+      )
+        return;
+      attachmentSearch = opening ? "typing" : "submitted";
+    } else if (step === "attachment-search-results") {
+      const verify = assertAndroidIme;
+      assert(verify);
+      assert.equal(attachmentSearch, "submitted");
+      if (
+        !(await press(() =>
+          verify(false, "when attachment search results open"),
+        ))
+      )
+        return;
+      attachmentSearch = "results";
     } else if (step === "search-ime-back") {
       const dismiss = pressSearchImeBack;
       const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
@@ -2363,6 +2402,8 @@ export function webviewServers(
         pressWorkspaceBack,
         "expected the active platform's key input driver",
       );
+      if (step === "back-attachment-search" && assertAndroidIme)
+        assert.equal(attachmentSearch, "results");
       if (step === "back-dialog" && pressSearchImeBack)
         assert(
           searchImeClosed,
@@ -2555,12 +2596,14 @@ export function webviewServers(
       swipePreview: PreviewSwipeAndroid,
       tap: TapAndroid,
       imeBack: AndroidImeBack,
+      assertIme?: AssertAndroidIme,
     ) {
       clipboard = runClipboardStep;
       swipeAndroid = swipe;
       swipePreviewAndroid = swipePreview;
       rotateAndroid = rotate;
       tapAndroid = tap;
+      assertAndroidIme = assertIme;
       pressSearchImeBack = imeBack;
       prepareKeyboard = () => send("KEYCODE_TAB");
       pressWorkspaceBack = () => send("KEYCODE_BACK");
