@@ -19,6 +19,7 @@ export function createLiveUnread() {
   let endVisits = 0;
   let knownTail = 0;
   const observed = new Set<string>();
+  const waitingForAddress = new Map<string, PostStamp>();
   const unavailable = new Set<string>();
   let cutoff = 0;
   const listeners = new Set<() => void>();
@@ -56,6 +57,8 @@ export function createLiveUnread() {
     restrict(access: LiveHistoryAccess) {
       if (access.kind === "cutoff") cutoff = Math.max(cutoff, access.time);
       else unavailable.add(access.postId);
+      for (const [id, post] of waitingForAddress)
+        if (!readable(id, post)) waitingForAddress.delete(id);
       const boundary = new Map(
         [...state.boundary].filter(([id, post]) => readable(id, post)),
       );
@@ -92,21 +95,32 @@ export function createLiveUnread() {
         observed.add(row.id);
         if (latest) knownTail = Math.max(knownTail, row.createAt);
       }
-      const incoming: (typeof received)[number][] = [];
-      for (const row of received) {
-        if (
-          !created.has(row.id) ||
-          wasRemoved(row.id, row) ||
-          observed.has(row.id)
-        )
-          continue;
-        observed.add(row.id);
-        if (
-          row.createAt >= knownTail &&
-          row.userId !== userId &&
-          readable(row.id, row)
-        )
-          incoming.push(row);
+      if (removed.size)
+        for (const [id, post] of waitingForAddress)
+          if (wasRemoved(id, post)) waitingForAddress.delete(id);
+      type Received = (typeof received)[number];
+      const eligible = (row: Received) =>
+        readingAway &&
+        !wasRemoved(row.id, row) &&
+        readable(row.id, row) &&
+        (waitingForAddress.has(row.id) ||
+          (!observed.has(row.id) && row.createAt >= knownTail));
+      const firstAddress = received.findIndex(
+        (row) => created.has(row.id) && eligible(row),
+      );
+      const incoming: Received[] = [];
+      for (const [index, row] of received.entries()) {
+        const foreign = row.userId !== userId && eligible(row);
+        if (created.has(row.id)) {
+          waitingForAddress.delete(row.id);
+          observed.add(row.id);
+          if (foreign) incoming.push(row);
+        } else if (foreign && firstAddress >= 0 && index > firstAddress) {
+          // A latest page can commit later posts before their signed notices.
+          // Only the tail after a confirmed new address can supply them.
+          const { rootId, createAt } = row;
+          waitingForAddress.set(row.id, { rootId, createAt });
+        }
       }
       const boundary = new Map(state.boundary);
       const fresh = new Map(state.fresh);
@@ -144,6 +158,7 @@ export function createLiveUnread() {
     readEnd() {
       atEnd = true;
       endVisits++;
+      waitingForAddress.clear();
       dismissJump();
     },
     dismissJump,

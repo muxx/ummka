@@ -169,3 +169,60 @@ test("a reply and its root are ineligible when their packet deletes the root", (
   );
   expect([...unread.getSnapshot().fresh.keys()]).toEqual(["neighbor"]);
 });
+
+test("distinct signed deliveries remain unread when the first committed latest page already contains the whole burst", () => {
+  const unread = createLiveUnread();
+  const previous = [post("old", 10)];
+  const first = post("first", 20);
+  const second = post("second", 21);
+  const third = post("third", 22);
+  const burst = [first, second, third];
+  unread.record([event("first")], burst, previous, "me", true, true);
+  unread.record(
+    [event("second"), event("third")],
+    burst,
+    burst,
+    "me",
+    true,
+    true,
+  );
+  unread.record(
+    [event("first", "deleted")],
+    [],
+    [second, third],
+    "me",
+    true,
+    true,
+  );
+  expect([...unread.getSnapshot().fresh.keys()]).toEqual(["second", "third"]);
+});
+
+test("reaching the end retires rows still waiting for their signed address", () => {
+  const unread = createLiveUnread();
+  const first = post("first", 20);
+  const later = post("later", 21);
+  const tail = [first, later];
+  unread.record([event("first")], tail, [], "me", true, true);
+  unread.readEnd();
+  unread.record([event("later")], tail, tail, "me", true, true);
+  expect([...unread.getSnapshot().boundary.keys()]).toEqual(["first"]);
+  expect(unread.getSnapshot().fresh.size).toBe(0);
+});
+
+test("a latest page cannot make older cached rows eligible without a new address in that part of the page", () => {
+  const unread = createLiveUnread();
+  const cached = post("cached", 20);
+  const first = post("first", 30);
+  const later = post("later", 40);
+  const latest = [cached, first, later];
+  unread.record([event("first")], latest, [], "me", true, false);
+  unread.record(
+    [event("cached"), event("later")],
+    latest,
+    latest,
+    "me",
+    true,
+    true,
+  );
+  expect([...unread.getSnapshot().fresh.keys()]).toEqual(["first", "later"]);
+});
