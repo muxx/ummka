@@ -22,7 +22,7 @@ export async function checkOpenChannelEvents(
   await connectInstallation(base);
   try {
     await withVisibleTestWindow(async () => {
-      for (const mode of ["begin", "flat"]) {
+      for (const mode of ["begin", "unread", "flat"]) {
         await control(mode);
         const host = document.createElement("div");
         host.style.cssText =
@@ -66,6 +66,14 @@ export async function checkOpenChannelEvents(
           await control("ready");
           if (item("a") || item("z"))
             throw Error("Event fixture should start with an empty channel.");
+          if (mode === "unread") {
+            fireEvent.input(draft, {
+              target: { value: "Keep this channel draft" },
+            });
+            await checkLiveUnread(host, draft, control);
+            await control("complete");
+            continue;
+          }
           fireEvent.input(draft, {
             target: { value: "Keep this channel draft" },
           });
@@ -79,6 +87,10 @@ export async function checkOpenChannelEvents(
             )
               throw Error("Both events did not appear");
           }, options);
+          if (room.queryByRole("button", { name: "New messages" }))
+            throw Error(
+              "Arrivals at the live end should follow it without a jump",
+            );
           await control("counts");
           if (mode === "begin") {
             const original = Object.getOwnPropertyDescriptor(
@@ -289,8 +301,13 @@ export async function checkOpenChannelEvents(
             );
             await room.findByText("Independent channel position", {}, options);
             await control("navigate-cancelled");
-            if (item("x"))
-              throw Error("The old HTTP page reached the selected channel");
+            if (
+              item("x") ||
+              room.queryByRole("separator", { name: "Unread messages" })
+            )
+              throw Error(
+                "The old channel's signed update or unread episode reached the selected channel",
+              );
             if (import.meta.env.UMMKA_PLATFORM === "android")
               fireEvent.click(room.getByRole("button", { name: "Channels" }));
             fireEvent.click(
@@ -315,4 +332,158 @@ export async function checkOpenChannelEvents(
     await forgetInstallation(base);
     if (previous.selected) await selectInstallation(previous.selected);
   }
+}
+
+async function checkLiveUnread(
+  host: HTMLElement,
+  draft: HTMLTextAreaElement,
+  control: (step: string) => Promise<void>,
+) {
+  const room = within(host);
+  const options = { container: host, timeout: 5000, interval: 15 };
+  await control("history");
+  const row = (n: number) =>
+    host.querySelector<HTMLElement>(
+      `.channels-conversation [data-post-id="h${n.toString(36).padStart(25, "0")}"]`,
+    );
+  const pane = host.querySelector<HTMLElement>(
+    ".channels-conversation .timeline-scroll",
+  );
+  if (!pane) throw Error("Missing open channel timeline");
+  await waitFor(() => {
+    if (!row(32) || !row(16))
+      throw Error("The signed latest page did not reach the channel");
+  }, options);
+  const offset = () => {
+    const anchor = row(16);
+    if (!anchor) throw Error("Lost the visible reading anchor");
+    return (
+      anchor.getBoundingClientRect().top - pane.getBoundingClientRect().top
+    );
+  };
+  pane.scrollTop += offset() + 3;
+  pane.focus();
+  const initial = offset();
+  if (
+    Math.abs(initial + 3) > 1 ||
+    pane.scrollHeight - pane.clientHeight - pane.scrollTop < 20
+  )
+    throw Error("Could not establish an older reading position");
+  await control("unread-replay");
+  await control("unread-own");
+  await room.findByText("Own published message", {}, options);
+  if (
+    room.queryByRole("button", { name: "New messages" }) ||
+    room.queryByRole("separator", { name: "Unread messages" })
+  )
+    throw Error("An edit, replay, or own message started an unread episode");
+  await control("unread-batch");
+  await room.findByText("New published message 1", {}, options);
+  await room.findByText("New published message 3", {}, options);
+  const jump = await room.findByRole(
+    "button",
+    { name: "New messages" },
+    options,
+  );
+  if (
+    Math.abs(offset() - initial) > 1 ||
+    draft.value !== "Keep this channel draft"
+  )
+    throw Error("Incoming messages changed the reading line or draft");
+  if (jump.getBoundingClientRect().bottom > draft.getBoundingClientRect().top)
+    throw Error("The jump is not above the composer");
+  await control("unread-followup-addresses");
+  await control("unread-delete-first");
+  const { next, divider, action } = await waitFor(() => {
+    if (room.queryByText("New published message 1"))
+      throw Error("The deleted unread post remained in view");
+    const next = room.getByText("New published message 2").closest("article");
+    const divider = room.getByRole("separator", {
+      name: "Unread messages",
+    }).parentElement;
+    if (!next || !divider || divider.nextElementSibling !== next)
+      throw Error(
+        "The divider did not move to the next unread published message",
+      );
+    const action = room.getByRole("button", { name: "New messages" });
+    return { next, divider, action };
+  }, options);
+  action.focus();
+  fireEvent.click(action);
+  await waitFor(() => {
+    if (
+      document.activeElement !== next ||
+      divider.getBoundingClientRect().top < pane.getBoundingClientRect().top ||
+      divider.getBoundingClientRect().bottom >
+        pane.getBoundingClientRect().bottom ||
+      room.queryByRole("button", { name: "New messages" })
+    )
+      throw Error(
+        "The jump did not focus the first unread published message in view",
+      );
+  }, options);
+  const distanceToEnd = () =>
+    pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+  const painted = () =>
+    new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  const jumpFromOlder = async (
+    operation: "unread-deep" | "unread-gap",
+    passage: number,
+    message: string,
+  ) => {
+    // WKWebView can bring the previously focused article back into view
+    // after a scripted scroll. Start the next reading position in the viewport.
+    pane.focus({ preventScroll: true });
+    await painted();
+    if (document.activeElement !== pane)
+      throw Error(`Could not focus the reading viewport for ${operation}`);
+    pane.scrollTop = pane.scrollHeight;
+    await painted();
+    if (distanceToEnd() > 2)
+      throw Error("Could not reach the end of the previous unread episode");
+    fireEvent.scroll(pane);
+    const anchor = row(passage);
+    if (!anchor)
+      throw Error(`Missing reading passage ${passage} for ${operation}`);
+    const readOffset = () =>
+      anchor.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+    pane.scrollTop += readOffset() + 2;
+    await painted();
+    const before = readOffset();
+    const gap = distanceToEnd();
+    if (row(passage) !== anchor || Math.abs(before + 2) > 1 || gap < 20)
+      throw Error(
+        `Could not establish reading passage ${passage} for ${operation} (offset ${before}, distance to end ${gap}, mounted ${anchor.isConnected})`,
+      );
+    await control(operation);
+    const action = await room.findByRole(
+      "button",
+      { name: "New messages" },
+      options,
+    );
+    if (Math.abs(readOffset() - before) > 1 || !anchor.isConnected)
+      throw Error("The visible line changed before the explicit jump");
+    if (room.queryByText(message))
+      throw Error(
+        "A post outside the current local window appeared before the jump",
+      );
+    fireEvent.click(action);
+    const destination = await room.findByText(message, {}, options);
+    await waitFor(() => {
+      if (
+        destination.closest("article") !== document.activeElement ||
+        room.queryByRole("button", { name: "New messages" }) ||
+        draft.value !== "Keep this channel draft"
+      )
+        throw Error(
+          "The local jump did not focus the first published post and keep the draft",
+        );
+    }, options);
+  };
+  await jumpFromOlder("unread-deep", 1, "Deep published message 1");
+  await jumpFromOlder("unread-gap", 16, "Across gap published message 1");
+  if (row(16))
+    throw Error("The recent and older saved blocks were incorrectly combined");
 }

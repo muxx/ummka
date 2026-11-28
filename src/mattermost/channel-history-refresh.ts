@@ -112,7 +112,10 @@ export async function refreshChannelHistory(
   writer: ChannelHistoryWriter,
   input: ChannelRefreshRequest,
   signal?: AbortSignal,
-  committed?: (posts: readonly ChannelPostChange[]) => void,
+  committed?: (
+    posts: readonly ChannelPostChange[],
+    order: readonly string[],
+  ) => void,
 ): Promise<ChannelRefreshResult> {
   signal?.throwIfAborted();
   const request = { ...input };
@@ -136,7 +139,7 @@ export async function refreshChannelHistory(
   }
   // The host consumes a ticket before parsing the page and owns this transaction to completion.
   const result = await writer.store(load, page);
-  if (result.kind !== "superseded") committed?.(page.changes);
+  if (result.kind !== "superseded") committed?.(page.changes, page.order);
   // An entirely inaccessible recent page can leave a populated window in SQLite.
   return result.kind === "applied" && page.firstInaccessiblePostTime
     ? { ...result, firstInaccessiblePostTime: page.firstInaccessiblePostTime }

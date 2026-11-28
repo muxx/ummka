@@ -320,10 +320,13 @@ test("the submitted transaction returns its own result after HTTP cancellation",
   committed.resolve({ kind: "applied" });
   await expect(operation).resolves.toEqual({ kind: "applied" });
   expect(writer.cancel).not.toHaveBeenCalled();
-  expect(observe).toHaveBeenCalledExactlyOnceWith([
-    expect.objectContaining({ kind: "save", id, channelId }),
-    { kind: "remove", id: removed, channelId },
-  ]);
+  expect(observe).toHaveBeenCalledExactlyOnceWith(
+    [
+      expect.objectContaining({ kind: "save", id, channelId }),
+      { kind: "remove", id: removed, channelId },
+    ],
+    [id],
+  );
 });
 
 test("keeps a confirmed history cutoff even when an empty recent page leaves SQLite unchanged", async () => {

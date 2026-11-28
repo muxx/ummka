@@ -70,6 +70,7 @@ export function useChannelTimeline(
     restrictHistory: reader.restrictHistory,
     retry: reader.retry,
     loadEdge: reader.loadEdge,
+    loadUnread: reader.loadUnread,
     showLatest: reader.showLatest,
   };
 }

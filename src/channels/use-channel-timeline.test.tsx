@@ -1094,3 +1094,57 @@ test("a superseded refresh cannot restore a previously refused channel from SQLi
     page: page(root),
   });
 });
+
+test.each([1, 2])(
+  "switching accounts with the same channel ID replaces the viewport and aborts an unread jump (rid %i)",
+  async (rid) => {
+    const first = account();
+    const next = account(rid);
+    first.readChannelWindow.mockResolvedValue(page(old));
+    next.readChannelWindow.mockResolvedValue(page(root));
+    const view = open(first);
+    await waitFor(() => expect(view.result.current.page?.posts).toEqual([old]));
+    const viewport = view.result.current.viewport;
+    const localWindow = deferred<LocalChannelWindow | null>();
+    first.readChannelWindow.mockReturnValueOnce(localWindow.promise);
+    const jump = view.result.current.loadUnread(newer.id);
+
+    view.rerender({ account: next });
+    await waitFor(() =>
+      expect(view.result.current.page?.posts).toEqual([root]),
+    );
+    expect(view.result.current.viewport).not.toBe(viewport);
+    await act(async () => {
+      localWindow.resolve(page(newer));
+      await expect(jump).resolves.toBe(false);
+    });
+    expect(view.result.current.page?.posts).toEqual([root]);
+    expect(next.readChannelWindow).not.toHaveBeenCalledWith(
+      expect.objectContaining({ postId: newer.id }),
+    );
+  },
+);
+
+test("opening an unread destination reads one local window and leaves the current page on a miss", async () => {
+  const native = account();
+  const current = page(old);
+  native.readChannelWindow.mockResolvedValue(current);
+  const view = open(native);
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  native.readChannelWindow.mockClear();
+  native.refreshChannelHistory.mockClear();
+  native.readChannelWindow.mockResolvedValueOnce(null);
+  await act(async () => {
+    await expect(view.result.current.loadUnread(newer.id)).resolves.toBe(false);
+  });
+  expect(view.result.current.page).toBe(current);
+  expect(native.readChannelWindow).toHaveBeenCalledExactlyOnceWith({
+    kind: "around",
+    channelId,
+    collapsedThreads: true,
+    postId: newer.id,
+    newer: 30,
+    older: 30,
+  });
+  expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+});

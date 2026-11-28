@@ -22,6 +22,12 @@ import type { LocalPost } from "../mattermost/local-history.ts";
 import type { ThreadReadVisit } from "../mattermost/thread-read-coordination.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import { HistoryPageEdge, historyPageError } from "./HistoryPageEdge.tsx";
+import {
+  LiveUnreadDivider,
+  LiveUnreadStatus,
+  useLiveUnread,
+} from "./LiveUnread.tsx";
+import type { LiveUnread } from "./live-unread.ts";
 import { showPostArrival } from "./post-arrival.ts";
 import { ThreadFollowButton } from "./ThreadFollowButton.tsx";
 import { TimelineDays } from "./TimelineDays.tsx";
@@ -123,6 +129,7 @@ type Props = {
   sessionIssue: (issue: "session" | "unauthorized") => void;
   eventReader: RefObject<Reader | null>;
   historyAccess?: ChannelHistoryAccess;
+  liveUnread?: LiveUnread;
   onOpened?: () => void;
   onUnavailable?: (reason: "forbidden" | "limited" | "failed") => void;
   renderComposer: (
@@ -278,6 +285,7 @@ function ThreadContent({
   onUnavailable,
   inboxWindow,
   historyAccess,
+  liveUnread,
   feedRef,
   focusRef,
   composerRef,
@@ -296,11 +304,11 @@ function ThreadContent({
   const subscribe = useCallback(
     (changed: () => void) =>
       reader.subscribe(() => {
-        const id = reader.getSnapshot().newReplyId;
-        if (id && announcedBy.current !== reader) {
+        const incoming = reader.getSnapshot().newReply;
+        if (incoming?.source === "reopened" && announcedBy.current !== reader) {
           announcedBy.current = reader;
           if (feedRef.current?.getReadingPlace()?.atEnd === false)
-            setUnseenReply({ reader, id });
+            setUnseenReply({ reader, id: incoming.id });
         }
         changed();
       }),
@@ -562,6 +570,7 @@ function ThreadContent({
     );
   }
   const time = useTimelinePostFormat(locale);
+  const live = useLiveUnread(liveUnread, outgoing.messages);
   if (inaccessible)
     return (
       <p className="timeline-empty" role="alert">
@@ -591,9 +600,12 @@ function ThreadContent({
             <span aria-hidden="true">{threadInboxCopy[locale].marker}</span>
           </div>
         )}
+        {!firstUnread && row.id === live.marker && (
+          <LiveUnreadDivider language={locale} thread />
+        )}
         <TimelinePost
           post={row}
-          continuation={continuation}
+          continuation={continuation && row.id !== (firstUnread ?? live.marker)}
           addressed={row.id === post.id}
           focusable
           inThread
@@ -633,6 +645,7 @@ function ThreadContent({
         focusedId={post.rootId && !returningToLink ? post.id : undefined}
         arrivalRequest={arrivalRequest}
         firstUnread={firstUnread}
+        liveUnread={liveUnread}
         retainedPlace={inboxWindow?.retained?.place}
         state={state}
         label={text.replies}
@@ -715,6 +728,7 @@ function ThreadContent({
             <p className="timeline-empty">{text.empty}</p>
           )}
       </ThreadFeed>
+      <LiveUnreadStatus language={locale} count={live.count} thread />
       {(readFailed || review) && (
         <div className="thread-view-status">
           <span role={review ? "status" : "alert"}>
@@ -848,6 +862,7 @@ type FeedProps = {
   focusedId?: string;
   arrivalRequest?: number;
   firstUnread?: string;
+  liveUnread?: LiveUnread;
   retainedPlace?: ThreadReadingPlace;
   label: string;
   children: ReactNode;
@@ -1024,8 +1039,8 @@ class ThreadFeed extends Component<FeedProps> {
     if (!pane || !place) return;
     const { state } = this.props;
     if (
-      state.newReplyId &&
-      state.newReplyId !== previous.state.newReplyId &&
+      state.newReply &&
+      state.newReply.id !== previous.state.newReply?.id &&
       this.followsEnd(place)
     ) {
       this.lastCorrection = undefined;
@@ -1090,6 +1105,15 @@ class ThreadFeed extends Component<FeedProps> {
           onPointerDown={this.markUserScroll}
           onWheel={this.markUserScroll}
           onKeyDown={this.markUserScroll}
+          onScroll={() => {
+            const pane = this.pane.current;
+            if (
+              pane?.clientHeight &&
+              this.props.state.down.status === "end" &&
+              pane.scrollHeight - pane.clientHeight - pane.scrollTop < 8
+            )
+              this.props.liveUnread?.readEnd();
+          }}
           // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users can page through this independently scrollable thread.
           tabIndex={0}
           className="timeline-scroll thread-feed"

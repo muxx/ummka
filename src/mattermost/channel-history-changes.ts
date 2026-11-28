@@ -5,6 +5,7 @@ export function createChannelHistoryChanges() {
   type Listener = (
     source?: AbortSignal,
     posts?: readonly ChannelPostChange[],
+    latestOrder?: readonly string[],
   ) => void;
   const channels = new Map<string, Set<Listener>>();
   let closed = false;
@@ -24,9 +25,10 @@ export function createChannelHistoryChanges() {
       channelId: string,
       source?: AbortSignal,
       posts?: readonly ChannelPostChange[],
+      latestOrder?: readonly string[],
     ) {
       for (const listener of channels.get(channelId) ?? [])
-        listener(source, posts);
+        listener(source, posts, latestOrder);
     },
     close() {
       closed = true;
