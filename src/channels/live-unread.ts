@@ -81,6 +81,8 @@ export function createLiveUnread() {
           .filter((row) => row.kind === "deleted")
           .map((row) => row.postId),
       );
+      const wasRemoved = (id: string, { rootId }: PostStamp) =>
+        removed.has(id) || (rootId !== null && removed.has(rootId));
       const created = new Set(
         addresses
           .filter((row) => row.kind === "created")
@@ -92,7 +94,11 @@ export function createLiveUnread() {
       }
       const incoming: (typeof received)[number][] = [];
       for (const row of received) {
-        if (!created.has(row.id) || removed.has(row.id) || observed.has(row.id))
+        if (
+          !created.has(row.id) ||
+          wasRemoved(row.id, row) ||
+          observed.has(row.id)
+        )
           continue;
         observed.add(row.id);
         if (
@@ -105,10 +111,13 @@ export function createLiveUnread() {
       const boundary = new Map(state.boundary);
       const fresh = new Map(state.fresh);
       let changed = false;
-      for (const id of removed) {
-        if (boundary.delete(id)) changed = true;
-        if (fresh.delete(id)) changed = true;
-      }
+      if (removed.size)
+        for (const [id, post] of boundary) {
+          if (!wasRemoved(id, post)) continue;
+          boundary.delete(id);
+          fresh.delete(id);
+          changed = true;
+        }
       if (incoming.length && readingAway) {
         if (atEnd) boundary.clear();
         for (const { id, createAt, rootId } of incoming) {

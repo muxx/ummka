@@ -128,3 +128,44 @@ test("an unmounted destination keeps the signed page order for equal timestamps"
   );
   expect([...unread.getSnapshot().fresh.keys()]).toEqual(["b", "a"]);
 });
+
+test.each([true, false])(
+  "a deleted root retires its unread replies with another destination remaining: %s",
+  (survivor) => {
+    const unread = createLiveUnread();
+    const reply = { ...post("reply"), rootId: "root" };
+    const other = post("neighbor", 21);
+    unread.record(
+      [event("reply"), ...(survivor ? [event("neighbor")] : [])],
+      [reply, other],
+      [],
+      "me",
+      true,
+      true,
+    );
+    unread.record([event("root", "deleted")], [], [], "me", true, true);
+    const expected = survivor ? ["neighbor"] : [];
+    const { boundary, fresh } = unread.getSnapshot();
+    expect([...boundary.keys()]).toEqual(expected);
+    expect([...fresh.keys()]).toEqual(expected);
+  },
+);
+
+test("a reply and its root are ineligible when their packet deletes the root", () => {
+  const unread = createLiveUnread();
+  const reply = { ...post("reply"), rootId: "root" };
+  unread.record(
+    [
+      event("root"),
+      event("reply"),
+      event("neighbor"),
+      event("root", "deleted"),
+    ],
+    [post("root", 19), reply, post("neighbor", 21)],
+    [],
+    "me",
+    true,
+    true,
+  );
+  expect([...unread.getSnapshot().fresh.keys()]).toEqual(["neighbor"]);
+});

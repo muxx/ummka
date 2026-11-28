@@ -1894,7 +1894,10 @@ export function ChannelsWorkspace({
       );
       const threadChanges = addresses.filter(
         (row) =>
-          row.channelId === eventChannel && row.rootId === activeReader?.rootId,
+          activeReader &&
+          row.channelId === eventChannel &&
+          (row.rootId === activeReader.rootId ||
+            (row.kind === "deleted" && row.postId === activeReader.rootId)),
       );
       const channelAtEnd = channelBefore?.newer.kind === "end";
       const channelAway = channelUnread.afterReading(
