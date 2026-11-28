@@ -192,12 +192,20 @@ function DraftField({
     attachments?.subscribe ?? ignoreFileUpdates,
     attachments?.snapshot ?? noFiles,
   );
+  const checkButton = useRef<HTMLButtonElement>(null);
   useEffect(
     () =>
       attachments?.observe(conversation.name, {
         visible: () => Boolean(fieldRef.current?.getClientRects().length),
         notify: (notice) =>
           announceFile(draftFileAnnouncement(notice, language)),
+        beforeResyncPublish() {
+          if (
+            checkButton.current &&
+            document.activeElement === checkButton.current
+          )
+            fieldRef.current?.focus({ preventScroll: true });
+        },
       }),
     [attachments, conversation.name, fieldRef, language, announceFile],
   );
@@ -548,6 +556,7 @@ function DraftField({
           <p className="draft-attachment-hold">
             <span id={holdId}>{fileCopy[files.syncFailed]}</span>
             <button
+              ref={checkButton}
               className="draft-check-files"
               type="button"
               aria-label={fileCopy.checkName}
@@ -556,12 +565,8 @@ function DraftField({
               aria-disabled={files.busy || undefined}
               onClick={(event) => {
                 if (files.busy) return;
-                const check = event.currentTarget;
-                check.focus({ preventScroll: true });
-                void attachments.resync(() => {
-                  if (document.activeElement === check)
-                    fieldRef.current?.focus({ preventScroll: true });
-                });
+                event.currentTarget.focus({ preventScroll: true });
+                void attachments.resync();
               }}
             >
               {files.busy ? fileCopy.checking : fileCopy.check}

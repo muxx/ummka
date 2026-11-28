@@ -163,9 +163,8 @@ export function draftFileAnnouncement(
   place?: string,
 ) {
   const copy = composerFileCopy[language];
-  if (!("files" in notice)) return copy[notice.kind];
-  if (notice.kind === "failed")
-    return notice.files
+  const failures = (files: DraftFile[]) =>
+    files
       .map((file) =>
         copy.failedName(
           draftFileName(file),
@@ -174,9 +173,13 @@ export function draftFileAnnouncement(
         ),
       )
       .join(" ");
-  const names = notice.files
-    .map((file) => copy.quote(draftFileName(file)))
-    .join(", ");
-  if (notice.kind === "ready") return copy.finished(names, notice.files.length);
-  return copy[notice.kind](names);
+  const names = (files: DraftFile[]) =>
+    files.map((file) => copy.quote(draftFileName(file))).join(", ");
+  if (notice.kind === "mixed")
+    return `${copy.finished(names(notice.ready), notice.ready.length)} ${failures(notice.failed)}`;
+  if (!("files" in notice)) return copy[notice.kind];
+  if (notice.kind === "failed") return failures(notice.files);
+  if (notice.kind === "ready")
+    return copy.finished(names(notice.files), notice.files.length);
+  return copy[notice.kind](names(notice.files));
 }

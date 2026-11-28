@@ -15,10 +15,12 @@ export type DraftNotice =
 type ReadFailure = "syncFailed" | "syncFirstFailed";
 export type DraftFileAnnouncement =
   | { kind: "failed" | "ready" | "removed" | "cancelled"; files: DraftFile[] }
+  | { kind: "mixed"; ready: DraftFile[]; failed: DraftFile[] }
   | { kind: "refused" | "unavailable" | ReadFailure };
 type Observer = {
   visible: () => boolean;
   notify: (notice: DraftFileAnnouncement) => void;
+  beforeResyncPublish?: () => void;
 };
 type View = {
   files: DraftFile[];
@@ -93,6 +95,7 @@ export function createComposerFileWorkspace(
     let revision = 0;
     let hasSnapshot = false;
     let hasSelection = false;
+    let retried: string | undefined;
 
     function publish(change: Partial<View>) {
       if (closed) return;
@@ -106,8 +109,12 @@ export function createComposerFileWorkspace(
         listener.visible(),
       );
       for (const listener of visible) listener.notify(notice);
-      if (!visible.length && notice.kind === "failed")
-        backgroundFailure(place, name, notice.files);
+      if (!visible.length) {
+        if (notice.kind === "failed")
+          backgroundFailure(place, name, notice.files);
+        else if (notice.kind === "mixed")
+          backgroundFailure(place, name, notice.failed);
+      }
     }
 
     function apply(snapshot: Snapshot) {
@@ -117,25 +124,27 @@ export function createComposerFileWorkspace(
       const receiver: DraftFile[] = [];
       const failed: DraftFile[] = [];
       for (const file of snapshot.files) {
-        const last = previous.get(file.id);
-        if (last === file.upload.kind) continue;
-        if (file.upload.kind === "failed" || file.upload.kind === "selected")
-          failed.push(file);
+        const kind = file.upload.kind;
+        const failure = kind === "failed" || kind === "selected";
+        if (previous.get(file.id) === kind && !(failure && file.id === retried))
+          continue;
+        if (failure) failed.push(file);
         if (file.upload.kind === "ready") receiver.push(file);
       }
+      retried = undefined;
       if (snapshot.channelDenial) forbid(place);
       hasSnapshot = true;
       publish({ files: snapshot.files, syncFailed: null });
-      if (failed.length) announce({ kind: "failed", files: failed });
       if ([...announcements].some((listener) => listener.visible()))
         ready.push(...receiver);
-      if (snapshot.files.some(isFileTransferring)) transferring.add(draft);
-      else {
-        transferring.delete(draft);
-        const finished = ready.splice(0);
-        if (finished.length && !failed.length)
-          announce({ kind: "ready", files: finished });
-      }
+      const active = snapshot.files.some(isFileTransferring);
+      if (active) transferring.add(draft);
+      else transferring.delete(draft);
+      const finished = !active || failed.length ? ready.splice(0) : [];
+      if (finished.length && failed.length)
+        announce({ kind: "mixed", ready: finished, failed });
+      else if (failed.length) announce({ kind: "failed", files: failed });
+      else if (finished.length) announce({ kind: "ready", files: finished });
       schedule();
     }
 
@@ -209,11 +218,14 @@ export function createComposerFileWorkspace(
       async poll() {
         if (!closed && !view.busy) await read();
       },
-      async resync(beforePublish?: () => void) {
+      async resync() {
         if (closed || view.busy || !view.syncFailed) return;
         publish({ busy: true });
         try {
-          await read(beforePublish);
+          await read(() => {
+            for (const listener of announcements)
+              listener.beforeResyncPublish?.();
+          });
         } finally {
           publish({ busy: false });
         }
@@ -246,10 +258,18 @@ export function createComposerFileWorkspace(
           );
         });
       },
-      retry(file: DraftFile, policy: Allowed) {
-        return change(async (workspace) => {
+      async retry(file: DraftFile, policy: Allowed) {
+        const observed = await change(async (workspace) => {
           await workspace.startUpload(place, file.id, policy);
+          retried = file.id;
         });
+        const upload = view.files.find((entry) => entry.id === file.id)?.upload;
+        return (
+          observed &&
+          !!upload &&
+          upload.kind !== "failed" &&
+          upload.kind !== "selected"
+        );
       },
       async remove(file: DraftFile) {
         const removed = await change((workspace) =>

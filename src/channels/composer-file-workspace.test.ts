@@ -209,7 +209,18 @@ test.each(["acknowledged", "lost"])(
     native.read.mockRejectedValueOnce("ipc_interrupted");
     const draft = space.draft(channel);
     const notice = vi.fn();
-    draft.observe("Design", { visible: () => true, notify: notice });
+    const beforePublish = vi.fn(() => {
+      expect(draft.snapshot()).toMatchObject({
+        busy: true,
+        files: [],
+        syncFailed: "syncFirstFailed",
+      });
+    });
+    draft.observe("Design", {
+      visible: () => true,
+      notify: notice,
+      beforeResyncPublish: beforePublish,
+    });
     expect(await draft.choose(allowed)).toBe(false);
     expect(draft.snapshot()).toMatchObject({
       files: [],
@@ -226,20 +237,13 @@ test.each(["acknowledged", "lost"])(
     expect(notice).toHaveBeenCalledExactlyOnceWith({ kind: "syncFirstFailed" });
 
     native.read.mockRejectedValueOnce("ipc_interrupted");
-    const beforePublish = vi.fn(() => {
-      expect(draft.snapshot()).toMatchObject({
-        busy: true,
-        files: [],
-        syncFailed: "syncFirstFailed",
-      });
-    });
-    await draft.resync(beforePublish);
+    await draft.resync();
     expect(beforePublish).not.toHaveBeenCalled();
     expect(notice).toHaveBeenCalledTimes(2);
     expect(draft.prepareSubmission()).toBeUndefined();
 
     native.read.mockResolvedValue({ files: [ready], channelDenial: null });
-    await draft.resync(beforePublish);
+    await draft.resync();
     expect(beforePublish).toHaveBeenCalledOnce();
     expect(draft.snapshot()).toMatchObject({
       files: [ready],
@@ -279,6 +283,61 @@ test("a native 403 reaches both editors of the affected channel", async () => {
   expect(reply.snapshot()).toMatchObject({ denied: true, files: [denied] });
   expect(peer.snapshot().denied).toBe(false);
   expect(reply.prepareSubmission()).toBeUndefined();
+  space.close();
+});
+
+test("announces a repeated failure for the explicitly retried file once", async () => {
+  const { space, native } = fixture();
+  const draft = space.draft(channel);
+  const notice = vi.fn();
+  draft.observe("Design", { visible: () => true, notify: notice });
+  native.startUpload.mockResolvedValue(failed);
+  native.read.mockResolvedValue({ files: [failed], channelDenial: null });
+  await draft.choose(allowed);
+  notice.mockClear();
+
+  expect(await draft.retry(failed, allowed)).toBe(false);
+  await draft.poll();
+  expect(notice).toHaveBeenCalledExactlyOnceWith({
+    kind: "failed",
+    files: [failed],
+  });
+
+  native.read.mockRejectedValueOnce("ipc_interrupted");
+  expect(await draft.retry(failed, allowed)).toBe(false);
+  await draft.resync();
+  await draft.poll();
+  expect(notice.mock.calls.flat()).toEqual([
+    { kind: "failed", files: [failed] },
+    { kind: "syncFailed" },
+    { kind: "failed", files: [failed] },
+  ]);
+  expect(native.startUpload).toHaveBeenCalledTimes(3);
+  space.close();
+});
+
+test("announces a mixed snapshot as one outcome with both files", async () => {
+  const { space, native, background } = fixture();
+  const uploaded = { ...ready, id: "second-file" };
+  const draft = space.draft(channel);
+  const notice = vi.fn();
+  draft.observe("Design", { visible: () => true, notify: notice });
+  native.choose.mockResolvedValue([
+    { kind: "added", file: selected },
+    { kind: "added", file: { ...selected, id: uploaded.id } },
+  ]);
+  native.read.mockResolvedValue({
+    files: [failed, uploaded],
+    channelDenial: null,
+  });
+  await draft.choose(allowed);
+  await draft.poll();
+  expect(notice).toHaveBeenCalledExactlyOnceWith({
+    kind: "mixed",
+    ready: [uploaded],
+    failed: [failed],
+  });
+  expect(background).not.toHaveBeenCalled();
   space.close();
 });
 
