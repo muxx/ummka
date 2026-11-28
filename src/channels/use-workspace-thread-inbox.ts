@@ -14,11 +14,13 @@ import type {
   ThreadReadVisit,
 } from "../mattermost/thread-read-coordination.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
+import { readEventChannelHistory } from "./open-channel-events.ts";
 import {
   openThreadInbox,
   type ParkedThreadWindow,
   type ThreadInboxPlace,
 } from "./thread-inbox.ts";
+import type { RemovedThreadRoot } from "./thread-reply-window.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
@@ -37,6 +39,7 @@ type Selection = {
   refreshing?: boolean;
   restoreFocus?: boolean;
   retainedAccessRevoked?: boolean;
+  removedRoot?: RemovedThreadRoot;
   issue: ReturnType<typeof workspaceFailure> | "limited" | null;
 };
 type Denial = "limited" | "forbidden";
@@ -132,7 +135,10 @@ export function useWorkspaceThreadInbox(
     inbox?.subscribe ?? noSubscription,
     inbox?.getSnapshot ?? empty,
   );
-  const denied = selection && inbox?.isRootUnavailable(selection.id);
+  const denied =
+    selection &&
+    !inbox?.removedRoot(selection.id) &&
+    inbox?.isRootUnavailable(selection.id);
   const discardSelection = useCallback(
     (id?: string) => {
       if (opening.current && (id === undefined || opening.current.id === id)) {
@@ -158,13 +164,33 @@ export function useWorkspaceThreadInbox(
     },
     [discardSelection, inbox],
   );
+  function removeOpenedRoot(root: RemovedThreadRoot) {
+    discardSelection(root.id);
+    inbox?.removeRoot(root);
+    setSelection((prior) =>
+      prior?.id === root.id && !prior.removedRoot
+        ? {
+            id: root.id,
+            row: inbox
+              ?.getSnapshot()
+              .page.rows?.find(({ id }) => id === root.id),
+            removedRoot: root,
+            issue: null,
+          }
+        : prior,
+    );
+  }
+  const selectionChannel =
+    selection?.post?.channelId ?? selection?.removedRoot?.channelId;
+  const selectionId = selection?.id;
   const invalidateChannel = useCallback(
     (channelId: string) => {
       inbox?.discardChannelWindows(channelId);
-      if (selection?.post?.channelId === channelId)
-        hideRoot(selection.id, "forbidden");
+      inbox?.restrictRemovedRoots(channelId);
+      if (selectionId && selectionChannel === channelId)
+        hideRoot(selectionId, "forbidden");
     },
-    [inbox, selection?.post?.channelId, selection?.id, hideRoot],
+    [inbox, selectionId, selectionChannel, hideRoot],
   );
   useLayoutEffect(() => {
     if (
@@ -364,7 +390,10 @@ export function useWorkspaceThreadInbox(
     ],
   );
   function choose(row: ThreadInboxRow) {
-    if (!inbox || !row.post || inbox.isRootUnavailable(row.id)) return;
+    if (!inbox) return;
+    const removedRoot = row.removedRoot && inbox.removedRoot(row.id);
+    const address = removedRoot ?? row.post;
+    if (!address || (!removedRoot && inbox.isRootUnavailable(row.id))) return;
     if (selection?.id === row.id && selection.row && !selection.issue) return;
     parkCurrent.current?.capture();
     parkCurrent.current = null;
@@ -374,11 +403,59 @@ export function useWorkspaceThreadInbox(
     const { id, post } = row;
     const request = {
       id,
-      channelId: post.channelId,
+      channelId: address.channelId,
       controller: new AbortController(),
     };
     opening.current = request;
     inbox.select(id);
+    if (removedRoot) {
+      setSelection({ id, row, opening: true, issue: null });
+      if (!connected.current) {
+        opening.current = null;
+        setSelection({ id, row, issue: "network" });
+        return;
+      }
+      const { signal } = request.controller;
+      const current = () =>
+        !signal.aborted &&
+        opening.current === request &&
+        inbox.removedRoot(id) === removedRoot;
+      void readEventChannelHistory(
+        connection,
+        {
+          kind: "latest",
+          channelId: address.channelId,
+          collapsedThreads: true,
+        },
+        signal,
+      )
+        .then(
+          (page) => {
+            if (!current()) return;
+            if ((page.firstInaccessiblePostTime ?? 0) >= removedRoot.createAt) {
+              inbox.restrictRemovedRoots(
+                removedRoot.channelId,
+                page.firstInaccessiblePostTime,
+              );
+              hideRoot(id, "limited");
+            } else setSelection({ id, row, removedRoot, issue: null });
+          },
+          (error: unknown) => {
+            if (!current()) return;
+            const issue = workspaceFailure(error, "network");
+            if (issue === "session" || issue === "unauthorized")
+              sessionIssue(issue);
+            if (issue === "forbidden") {
+              inbox.restrictRemovedRoots(removedRoot.channelId);
+              hideRoot(id, issue);
+            } else setSelection({ id, row, issue });
+          },
+        )
+        .finally(() => {
+          if (opening.current === request) opening.current = null;
+        });
+      return;
+    }
     setSelection({
       id,
       row,
@@ -386,7 +463,7 @@ export function useWorkspaceThreadInbox(
       opening: true,
       issue: null,
       parked:
-        inbox.takeWindow(post.channelId, id) ??
+        inbox.takeWindow(address.channelId, id) ??
         (selection?.id === id ? selection.parked : undefined),
     });
     return readRoot(request);
@@ -526,6 +603,7 @@ export function useWorkspaceThreadInbox(
     registerWindow,
     confirmFollowing,
     hideRoot,
+    removeOpenedRoot,
     invalidateChannel,
   };
 }

@@ -33,6 +33,10 @@ type Scope = Pick<
   ThreadPageRequest,
   "channelId" | "rootId" | "collapsedThreads"
 >;
+export type RemovedThreadRoot = Pick<
+  LocalPost,
+  "id" | "channelId" | "createAt"
+> & { rootId: null; deleted: true };
 type Direction = ThreadPageRequest["direction"];
 type Cursor = NonNullable<ThreadPageRequest["cursor"]>;
 type Edge =
@@ -41,7 +45,12 @@ type Edge =
 
 interface ReplyWindow {
   isFollowing?: boolean;
-  unavailable?: "forbidden" | "unauthorized" | "session" | "limited";
+  unavailable?:
+    | "deleted"
+    | "forbidden"
+    | "unauthorized"
+    | "session"
+    | "limited";
   firstInaccessiblePostTime?: number;
   newReply?: { id: string; source: "reopened" | "event" };
   root: LocalPost | null;
@@ -99,6 +108,7 @@ export function openThreadReplyWindow(
   start?: LocalPost | { lastViewedAt: number; userId: string },
   initialRoot?: LocalPost,
   retained?: RetainedThreadReplies,
+  removedRoot?: RemovedThreadRoot,
 ) {
   const { channelId, rootId, collapsedThreads } = scope;
   const unread = start && "lastViewedAt" in start ? { ...start } : undefined;
@@ -107,6 +117,10 @@ export function openThreadReplyWindow(
     !isMattermostId(channelId) ||
     !isMattermostId(rootId) ||
     typeof collapsedThreads !== "boolean" ||
+    (removedRoot &&
+      (removedRoot.id !== rootId ||
+        removedRoot.channelId !== channelId ||
+        !isMattermostTime(removedRoot.createAt, 1))) ||
     (retained &&
       (retained.root.id !== rootId || retained.root.channelId !== channelId)) ||
     (unread &&
@@ -165,6 +179,7 @@ export function openThreadReplyWindow(
   const cardsByPost = new Map(retained?.cardRevisions);
   const deleted = new Set<string>();
   let cutoff = 0;
+  let deletedRootAt = removedRoot?.createAt;
   const canShow = (post: Pick<LocalPost, "id" | "createAt">) =>
     post.createAt > cutoff && !deleted.has(post.id);
   function publish(next: ReplyWindow) {
@@ -179,7 +194,12 @@ export function openThreadReplyWindow(
     unavailable?: ReplyWindow["unavailable"],
     firstInaccessiblePostTime?: number,
   ) {
-    if (lifetime.signal.aborted) return;
+    if (
+      lifetime.signal.aborted &&
+      (state.unavailable !== "deleted" || unavailable === "deleted")
+    )
+      return;
+    if (unavailable === "deleted") deletedRootAt ??= state.root?.createAt;
     lifetime.abort();
     seen.clear();
     priorityByPost.clear();
@@ -193,7 +213,18 @@ export function openThreadReplyWindow(
       up: { status: "end" },
       down: { status: "end" },
     });
-    listeners.clear();
+    if (unavailable !== "deleted") listeners.clear();
+  }
+  function deleteRoot(row: ChannelPostChange) {
+    if (
+      row.kind !== "deleted" ||
+      row.channelId !== channelId ||
+      row.postId !== rootId ||
+      row.rootId !== null
+    )
+      return false;
+    stop("deleted");
+    return state.unavailable === "deleted";
   }
   function merge(
     prior: LocalPost | null | undefined,
@@ -333,12 +364,7 @@ export function openThreadReplyWindow(
         row.channelId === channelId &&
         (row.postId === rootId || row.rootId === rootId),
     );
-    if (
-      relevant.some((row) => row.postId === rootId && row.kind === "deleted")
-    ) {
-      stop("forbidden");
-      return;
-    }
+    if (relevant.some(deleteRoot)) return;
     const changed = new Map(changes.map((row) => [row.id, row]));
     for (const row of relevant)
       if (row.kind === "deleted") deleted.add(row.postId);
@@ -470,17 +496,24 @@ export function openThreadReplyWindow(
         : state.down,
     });
   }
+  if (removedRoot) stop("deleted");
   return {
     channelId,
     rootId,
+    signal: lifetime.signal,
     refreshEvents,
+    deleteRoot,
     restrictHistory(access: LiveHistoryAccess, rootCreatedAt?: number) {
-      if (lifetime.signal.aborted) return;
+      if (lifetime.signal.aborted && state.unavailable !== "deleted") return;
       if (access.kind === "cutoff") {
         if (access.time <= cutoff) return;
         cutoff = access.time;
-        const stamp = state.root?.createAt ?? rootCreatedAt;
-        if (stamp !== undefined && stamp <= cutoff) {
+        const stamp = state.root?.createAt ?? deletedRootAt ?? rootCreatedAt;
+        if (
+          stamp === undefined
+            ? state.unavailable === "deleted"
+            : stamp <= cutoff
+        ) {
           stop("limited", cutoff);
           return;
         }
@@ -491,6 +524,7 @@ export function openThreadReplyWindow(
         }
         deleted.add(access.postId);
       }
+      if (lifetime.signal.aborted) return;
       const replies = state.replies.filter(canShow);
       if (access.kind === "cutoff" || replies.length !== state.replies.length)
         publish({ ...state, replies, firstInaccessiblePostTime: cutoff });
@@ -571,13 +605,14 @@ export function openThreadReplyWindow(
         : { kind: "pending" as const };
     },
     subscribe(listener: () => void) {
-      if (!lifetime.signal.aborted) listeners.add(listener);
+      if (!lifetime.signal.aborted || state.unavailable === "deleted")
+        listeners.add(listener);
       return () => {
         listeners.delete(listener);
       };
     },
     unavailable: (
-      reason: NonNullable<ReplyWindow["unavailable"]>,
+      reason: Exclude<ReplyWindow["unavailable"], "deleted" | undefined>,
       time?: number,
     ) => stop(reason, time),
     open() {

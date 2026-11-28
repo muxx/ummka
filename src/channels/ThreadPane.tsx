@@ -21,6 +21,7 @@ import {
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { ThreadReadVisit } from "../mattermost/thread-read-coordination.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
+import { draftCopy } from "./draft-copy.ts";
 import { HistoryPageEdge, historyPageError } from "./HistoryPageEdge.tsx";
 import {
   LiveUnreadDivider,
@@ -40,7 +41,10 @@ import {
 import { openThreadFollowControl } from "./thread-follow-control.ts";
 import type { ParkedThreadWindow, ThreadReadingPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
-import { openThreadReplyWindow } from "./thread-reply-window.ts";
+import {
+  openThreadReplyWindow,
+  type RemovedThreadRoot,
+} from "./thread-reply-window.ts";
 import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
 import {
@@ -113,7 +117,7 @@ type InboxWindow = {
 type Props = {
   connection: WorkspaceConnection;
   userId: string;
-  post: LocalPost;
+  post: LocalPost | RemovedThreadRoot;
   arrivalRequest?: number;
   prepared?: Reader;
   preparedRoot?: LocalPost;
@@ -136,6 +140,7 @@ type Props = {
     rootId: string,
     reader: Reader,
     acceptedReply?: () => void,
+    deletedRoot?: true,
   ) => ReactNode;
   lastViewedAt?: number;
   confirmView?: (signal: AbortSignal) => Promise<void>;
@@ -162,7 +167,9 @@ export function ThreadPane(props: Props) {
   const retained = props.inboxWindow?.retained;
   const registerWindow = props.inboxWindow?.register;
   const park = props.inboxWindow?.park;
-  const preview = props.inboxWindow ? post : undefined;
+  const removedRoot = "deleted" in post ? post : undefined;
+  const published = "deleted" in post ? undefined : post;
+  const preview = props.inboxWindow ? published : undefined;
   const feed = useRef<ThreadFeed>(null);
   const composer = useRef<HTMLDivElement>(null);
   const focus = useRef<ThreadReadingPlace["focus"]>(undefined);
@@ -181,13 +188,14 @@ export function ThreadPane(props: Props) {
           rootId,
           collapsedThreads,
         },
-        post.rootId
-          ? post
+        published?.rootId
+          ? published
           : lastViewedAt !== undefined
             ? { lastViewedAt, userId }
             : undefined,
         preview,
         retained?.replies,
+        removedRoot,
       );
     const following = collapsedThreads
       ? openThreadFollowControl(
@@ -232,6 +240,8 @@ export function ThreadPane(props: Props) {
     confirmFollowing,
     eventReader,
     preview,
+    published,
+    removedRoot,
     retained,
     registerWindow,
     park,
@@ -452,21 +462,27 @@ function ThreadContent({
       active = false;
     };
   }, [online, reader, confirmedRoot, mayOpen]);
-  const candidate = state.root ?? (post.rootId ? savedRoot : post);
+  const published = "deleted" in post ? undefined : post;
+  const candidate = state.root ?? (post.rootId ? savedRoot : published);
+  const rootCreatedAt = "deleted" in post ? post.createAt : candidate?.createAt;
   const historyCutoff = Math.max(
     historyAccess?.cutoff ?? 0,
     state.firstInaccessiblePostTime ?? 0,
   );
-  const inaccessible =
-    state.unavailable ??
-    (candidate && candidate.createAt <= historyCutoff
-      ? "limited"
-      : undefined) ??
-    (localFailure === "session" ||
+  const localDenial =
+    localFailure === "session" ||
     localFailure === "unauthorized" ||
     localFailure === "forbidden"
       ? localFailure
-      : undefined);
+      : undefined;
+  const inaccessible =
+    localDenial ??
+    (historyAccess?.revoked ? "forbidden" : undefined) ??
+    (rootCreatedAt !== undefined && rootCreatedAt <= historyCutoff
+      ? "limited"
+      : undefined) ??
+    state.unavailable;
+  const deletedRoot = inaccessible === "deleted";
   useEffect(() => {
     if (inaccessible === "session" || inaccessible === "unauthorized")
       sessionIssue(inaccessible);
@@ -571,23 +587,34 @@ function ThreadContent({
   }
   const time = useTimelinePostFormat(locale);
   const live = useLiveUnread(liveUnread, outgoing.messages);
-  if (inaccessible)
+  if (inaccessible && !deletedRoot)
     return (
       <p className="timeline-empty" role="alert">
         {inaccessible === "limited" ? text.limited : text.unavailable}
       </p>
     );
   const summary =
+    !deletedRoot &&
     collapsedThreads &&
     (root?.threadSummary ??
-      (post.rootId ? (savedRoot ?? preparedRoot) : post)?.threadSummary);
+      (post.rootId ? (savedRoot ?? preparedRoot) : published)?.threadSummary);
   const waitingForReplies =
+    !deletedRoot &&
     inboxWindow &&
     !inboxWindow.retained &&
     state.replies.length === 0 &&
     (inboxWindow.opening ||
       state.up.status === "loading" ||
       state.down.status === "loading");
+  const replyComposer =
+    canReply || deletedRoot
+      ? renderComposer(
+          reader.rootId,
+          reader,
+          following?.acceptedReply,
+          deletedRoot || undefined,
+        )
+      : null;
   function renderReply(row: TimelineMessage, continuation: boolean) {
     return (
       <div key={row.localId ?? row.id} className="thread-reply">
@@ -650,7 +677,14 @@ function ThreadContent({
         state={state}
         label={text.replies}
       >
-        {!online && (
+        {deletedRoot && (
+          <div className="thread-root thread-root-deleted">
+            <p className="panel-text--secondary" role="status">
+              {draftCopy[locale].deletedRoot}
+            </p>
+          </div>
+        )}
+        {!deletedRoot && !online && (
           <p className="timeline-status" role="status">
             {workspace.offlineEmpty}
           </p>
@@ -667,7 +701,7 @@ function ThreadContent({
             />
           </div>
         )}
-        {!root && !online && (
+        {!deletedRoot && !root && !online && (
           <p className="timeline-empty">
             {localFailure === "storage" ? workspace.storage : text.noRoot}
           </p>
@@ -728,8 +762,10 @@ function ThreadContent({
             <p className="timeline-empty">{text.empty}</p>
           )}
       </ThreadFeed>
-      <LiveUnreadStatus language={locale} count={live.count} thread />
-      {(readFailed || review) && (
+      {!deletedRoot && (
+        <LiveUnreadStatus language={locale} count={live.count} thread />
+      )}
+      {!deletedRoot && (readFailed || review) && (
         <div className="thread-view-status">
           <span role={review ? "status" : "alert"}>
             {review
@@ -764,7 +800,7 @@ function ThreadContent({
           online={online}
         />
       )}
-      {canReply &&
+      {(canReply || deletedRoot) &&
         (inboxWindow ? (
           <div
             className="thread-composer-frame"
@@ -777,10 +813,10 @@ function ThreadContent({
                 : undefined
             }
           >
-            {renderComposer(root.id, reader, following?.acceptedReply)}
+            {replyComposer}
           </div>
         ) : (
-          renderComposer(root.id, reader, following?.acceptedReply)
+          replyComposer
         ))}
     </div>
   );

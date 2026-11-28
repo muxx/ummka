@@ -19,11 +19,12 @@ export function channelDraftActions(
   permission: ReturnType<typeof savedChannelPermissions>,
   collapsedThreads: boolean | null,
   openSearch: OpenCommandSearch,
-  thread?: ReactionThread,
+  thread?: ReactionThread & { signal?: AbortSignal },
   acceptedReply?: () => void,
 ): DraftSendContext {
   return {
     acceptedReply,
+    signal: thread?.signal,
     post: {
       account: connection,
       channel,

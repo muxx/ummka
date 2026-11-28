@@ -204,27 +204,70 @@ export async function checkOpenChannelEvents(
                 "a".repeat(26)
             )
               throw Error("The flat reply was never saved in SQLite");
+            const message = " Keep this thread draft 🐻\nLast typed line  ";
+            restored.focus({ preventScroll: true });
+            fireEvent.input(restored, { target: { value: message } });
+            restored.setSelectionRange(6, 11, "backward");
             await control("delete-root");
-            await reopened.findByText(
-              "This thread is no longer available.",
-              {},
+            const locked = await reopened.findByRole<HTMLTextAreaElement>(
+              "textbox",
+              { name: "Reply in thread…", description: "Message deleted" },
               options,
             );
-            if (
-              reopened.queryByRole("textbox", { name: "Reply in thread…" }) ||
-              reopened.queryByText("Edited event reply")
-            )
-              throw Error("Deleted thread content is still visible");
-            if (
-              (await saved.readSavedPost(channelId, "a".repeat(26))) ||
-              (await saved.readSavedPost(channelId, "q".repeat(26)))
-            )
-              throw Error("SQLite kept the deleted root or its reply");
-            const close = reopened.getByRole("button", {
-              name: "Close thread",
+            const send = reopened.getByRole<HTMLButtonElement>("button", {
+              name: "Send message",
             });
-            flushSync(() => fireEvent.click(close));
-            if (mode === "flat")
+            if (
+              !locked.readOnly ||
+              locked.disabled ||
+              !send.disabled ||
+              reopened.queryByText("Edited event reply") ||
+              reopened.queryByText(/^First event message/)
+            )
+              throw Error(
+                "The deleted thread did not keep only its own readonly draft",
+              );
+            if (
+              document.activeElement !== locked ||
+              locked.selectionStart !== 6 ||
+              locked.selectionEnd !== 11
+            )
+              throw Error(
+                "The deleted reply field lost its focus or selection",
+              );
+            locked.select();
+            if (
+              document.activeElement !== locked ||
+              locked.value.slice(locked.selectionStart, locked.selectionEnd) !==
+                message
+            )
+              throw Error(
+                "Could not select the exact unsaved draft in the deleted thread",
+              );
+            fireEvent.keyDown(locked, { key: "Enter" });
+            fireEvent.keyDown(locked, { key: "Enter", metaKey: true });
+            fireEvent.keyDown(locked, { key: "Enter", ctrlKey: true });
+            send.click();
+            await waitFor(async () => {
+              if (
+                (await saved.readSavedPost(channelId, "a".repeat(26))) ||
+                (await saved.readSavedPost(channelId, "q".repeat(26)))
+              )
+                throw Error("SQLite kept the deleted root or its reply");
+            }, options);
+            if (mode === "begin") {
+              await control("revoke");
+              await waitFor(() => {
+                if (locked.isConnected || reopened.queryByDisplayValue(message))
+                  throw Error(
+                    "The revoked channel still shows the reply draft",
+                  );
+              }, options);
+            } else {
+              const close = reopened.getByRole("button", {
+                name: "Close thread",
+              });
+              flushSync(() => fireEvent.click(close));
               await new Promise<void>((resolve, reject) => {
                 requestAnimationFrame(() => {
                   const pane = host.querySelector<HTMLElement>(
@@ -241,6 +284,7 @@ export async function checkOpenChannelEvents(
                   else resolve();
                 });
               });
+            }
           } finally {
             await saved.close();
           }

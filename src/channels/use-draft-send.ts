@@ -23,6 +23,7 @@ type Route = Awaited<ReturnType<typeof resolveComposerSubmission>>;
 type OtherRoute = Exclude<Route, { kind: "post" }>;
 export type DraftSendContext = {
   acceptedReply?: () => void;
+  signal?: AbortSignal;
   post: VisiblePostContext;
   resolveAttempt: (
     place: VisibleDraft["location"],
@@ -85,6 +86,11 @@ export function useDraftSend(
   function focus() {
     field.current?.focus({ preventScroll: true });
   }
+  function ownedSignal(controller: AbortController) {
+    return context.signal
+      ? AbortSignal.any([controller.signal, context.signal])
+      : controller.signal;
+  }
   function finish(controller: AbortController) {
     if (active.current?.controller !== controller) return;
     active.current = null;
@@ -111,33 +117,30 @@ export function useDraftSend(
     }
   }
   async function begin(message?: string, textRevision?: string) {
-    if (active.current || !online) return;
+    if (active.current || !online || context.signal?.aborted) return;
     if (message !== undefined && message !== editor.getSnapshot().message)
       editor.edit(message);
     setFeedback(null);
     const controller = new AbortController();
+    const signal = ownedSignal(controller);
     const action: ActiveSend = { controller };
     active.current = action;
     setBusy(true);
     try {
-      const prepared = await editor.prepareSubmission(controller.signal);
-      if (!prepared?.isCurrent() || controller.signal.aborted) return;
+      const prepared = await editor.prepareSubmission(signal);
+      if (!prepared?.isCurrent() || signal.aborted) return;
       if (textRevision !== undefined && prepared.revision !== textRevision)
         return;
       const route =
         textRevision === undefined
-          ? await context.route(prepared.message, controller.signal)
+          ? await context.route(prepared.message, signal)
           : ({ kind: "post" } as const);
-      if (!prepared.isCurrent() || controller.signal.aborted) return;
+      if (!prepared.isCurrent() || signal.aborted) return;
       if (route.kind !== "post") {
         action.awaitingDraftWrite = route.kind === "command";
         setRunningCommand(route.kind === "command");
-        const answer = await context.performOther(
-          route,
-          prepared,
-          controller.signal,
-        );
-        if (!controller.signal.aborted) {
+        const answer = await context.performOther(route, prepared, signal);
+        if (!signal.aborted) {
           setFeedback(answer);
           await editor.refresh();
         }
@@ -146,9 +149,9 @@ export function useDraftSend(
       const decision = await prepareVisiblePost(
         context.post,
         prepared.message,
-        controller.signal,
+        signal,
       );
-      if (!prepared.isCurrent() || controller.signal.aborted) return;
+      if (!prepared.isCurrent() || signal.aborted) return;
       if (decision.kind !== "ready") {
         report("mention_policy_unavailable");
         return;
@@ -158,7 +161,7 @@ export function useDraftSend(
         setConfirmation(decision.confirmation);
       } else await post(prepared);
     } catch (error) {
-      if (!controller.signal.aborted) report(error);
+      if (!signal.aborted) report(error);
     } finally {
       if (!action.confirmPost) finish(controller);
     }
@@ -167,7 +170,12 @@ export function useDraftSend(
     action: PendingCommandAction,
     revision: string,
   ) {
-    if (active.current || (action === "repeat" && !online)) return;
+    if (
+      active.current ||
+      (action === "repeat" && !online) ||
+      context.signal?.aborted
+    )
+      return;
     const state = editor.getSnapshot();
     if (
       !state.stored.commandPending ||
@@ -177,6 +185,7 @@ export function useDraftSend(
     )
       return;
     const controller = new AbortController();
+    const signal = ownedSignal(controller);
     active.current = { controller, awaitingDraftWrite: true };
     setBusy(true);
     setRunningCommand(action === "repeat");
@@ -187,7 +196,7 @@ export function useDraftSend(
         revision,
         action,
       );
-      if (!controller.signal.aborted) {
+      if (!signal.aborted) {
         setFeedback(result);
         if (
           result.kind === "command" &&
@@ -197,9 +206,9 @@ export function useDraftSend(
           sessionIssue("unauthorized");
       }
       await editor.refresh();
-      if (!controller.signal.aborted) focus();
+      if (!signal.aborted) focus();
     } catch (error) {
-      if (!controller.signal.aborted) report(error);
+      if (!signal.aborted) report(error);
     } finally {
       finish(controller);
     }
@@ -209,14 +218,15 @@ export function useDraftSend(
     const prepared = action?.confirmPost;
     if (!action || !prepared) return;
     const { controller } = action;
+    const signal = ownedSignal(controller);
     delete action.confirmPost;
     setConfirmation(null);
     try {
       if (prepared.isCurrent() && online) await post(prepared);
     } catch (error) {
-      if (!controller.signal.aborted) report(error);
+      if (!signal.aborted) report(error);
     } finally {
-      if (!controller.signal.aborted) focus();
+      if (!signal.aborted) focus();
       finish(controller);
     }
   }
