@@ -3172,3 +3172,104 @@ test("requires the shared-DM decision published only by the newer server", () =>
     /Review the pinned DM capability/,
   );
 });
+
+test("channel create and patch retain their shared fields, required inputs and response across both server versions", () => {
+  const operations = [
+    {
+      path: "/api/v4/channels",
+      method: "post",
+      id: "CreateChannel",
+      code: "201",
+      required: ["display_name", "name", "team_id", "type"],
+      fields: ["team_id", "name", "display_name", "type", "header", "purpose"],
+    },
+    {
+      path: "/api/v4/channels/{channel_id}/patch",
+      method: "put",
+      id: "PatchChannel",
+      code: "200",
+      required: [],
+      fields: ["name", "display_name", "header", "purpose"],
+    },
+  ];
+  for (const entry of operations) {
+    for (const root of [
+      read("channels.yaml"),
+      read("channels-12.1.0.yaml"),
+      at(contract, ["paths"]),
+    ]) {
+      const op = at(root, [entry.path, entry.method]);
+      assert.equal(at(op, ["operationId"]), entry.id);
+      const schema = object(
+        at(op, ["requestBody", "content", "application/json", "schema"]),
+        entry.id,
+      );
+      assert.deepEqual(
+        [...((schema.required as string[]) ?? [])].sort(),
+        entry.required,
+      );
+      for (const field of entry.fields)
+        assert.equal(at(schema, ["properties", field, "type"]), "string");
+      assert.equal(
+        at(op, [
+          "responses",
+          entry.code,
+          "content",
+          "application/json",
+          "schema",
+          "$ref",
+        ]),
+        "#/components/schemas/Channel",
+      );
+    }
+  }
+});
+
+test("channel archive and restore use only their channel ID and an empty body", () => {
+  const archive = "/api/v4/channels/{channel_id}";
+  assert.deepEqual(
+    catalog.filter(
+      ({ method, path }) => method === "DELETE" && path === archive,
+    ),
+    [
+      {
+        file: "channels.yaml",
+        method: "DELETE",
+        path: archive,
+        id: "DeleteChannel",
+        noQuery: true,
+      },
+    ],
+  );
+  for (const source of [
+    read("channels.yaml"),
+    read("channels-12.1.0.yaml"),
+    at(contract, ["paths"]),
+  ]) {
+    for (const [path, method, id, model] of [
+      [archive, "delete", "DeleteChannel", "StatusOK"],
+      [`${archive}/restore`, "post", "RestoreChannel", "Channel"],
+    ]) {
+      const operation = object(at(source, [path, method]), id);
+      assert.equal(operation.operationId, id);
+      assert.equal(Object.hasOwn(operation, "requestBody"), false);
+      assert.deepEqual(
+        (operation.parameters as Fields[]).map(
+          ({ name, in: scope, required }) => [name, scope, required],
+        ),
+        [["channel_id", "path", true]],
+      );
+      assert.equal(
+        at(operation, [
+          "responses",
+          "200",
+          "content",
+          "application/json",
+          "schema",
+          "$ref",
+        ]),
+        `#/components/schemas/${model}`,
+      );
+    }
+  }
+});
