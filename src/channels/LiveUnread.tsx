@@ -125,12 +125,13 @@ export function focusLiveUnread(
   const article = pane.querySelector<HTMLElement>(
     `article[data-post-id="${CSS.escape(first)}"]`,
   );
-  if (!article) return false;
   const divider = pane.querySelector<HTMLElement>("[data-live-unread]");
+  const marked = divider?.nextElementSibling;
   const top = pane.getBoundingClientRect().top;
   const jumpToDivider =
-    divider && (loaded || divider.getBoundingClientRect().top >= top);
-  const row = jumpToDivider ? divider.nextElementSibling : article;
+    divider &&
+    (loaded ? marked === article : divider.getBoundingClientRect().top >= top);
+  const row = jumpToDivider ? marked : article;
   if (!(row instanceof HTMLElement)) return false;
   const offset = Math.min(95, pane.clientHeight * 0.17);
   const target = jumpToDivider ? divider : row;
