@@ -95,6 +95,7 @@ export function webviewServers(
     "bridge-hold-1",
     "bridge-hold-2",
     "composer-slow-1",
+    "composer-reply-follow-source",
     "recipient-hold",
     "remote-recipient",
     "remote-recipient-cancel",
@@ -1584,6 +1585,15 @@ export function webviewServers(
       },
     );
     if (workspace) {
+      if (
+        workspace === "live-window-follow-source" &&
+        visits.includes("composer-send-reply")
+      ) {
+        const reply = "composer-reply-follow-source";
+        visits.push(reply);
+        events.emit(`${reply}-received`);
+        return;
+      }
       // Viewing a wide channel also reads its count. Route checks apply to every request.
       if (
         workspace !== "background-thread-totals" &&
@@ -2681,6 +2691,7 @@ export function webviewServers(
         "composer-reply-2",
         "composer-send-post",
         "composer-send-reply",
+        "composer-reply-follow-source",
         "create-post-reply",
         "save-post-reaction",
         "delete-post-reaction",

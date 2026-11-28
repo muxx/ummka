@@ -533,7 +533,7 @@ export async function checkDesktopBack(port: string, server: string) {
     within(reply).getByText("Reply build passed");
     await checkRowPermalink(reply, `${server}/browser/pl/${systemReply}`, true);
     await fixtureStep("thread-file-picker", () =>
-      checkThreadFilePicker(field, server),
+      checkThreadFilePicker(field, server, port),
     );
   });
   await verifyWorkspaceBack(host, port, opener, channel);

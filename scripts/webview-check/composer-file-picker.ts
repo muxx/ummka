@@ -11,6 +11,17 @@ import { systemRoot } from "./link-examples.ts";
 const place = { channelId: "c".repeat(26) };
 const sentText = "Sent with a file from the editor";
 
+async function receipt(
+  control: Awaited<ReturnType<typeof openNativeRestConnection>>,
+  step: "received" | "closed",
+  name: string,
+) {
+  const response = await control.fetchApi(
+    `${control.basePath}/api/v4/system/ping?step=${step}&case=${name}`,
+  );
+  check(response.status === 204, `Fixture did not report ${step} for ${name}`);
+}
+
 function check(value: unknown, why: string): asserts value {
   if (!value) throw Error(why);
 }
@@ -77,16 +88,10 @@ export async function checkChannelFilePicker(
     );
   });
   const control = await openNativeRestConnection(`https://127.0.0.1:${port}`);
-  const stage = async (step: "received" | "closed") => {
-    const response = await control.fetchApi(
-      `${control.basePath}/api/v4/system/ping?step=${step}&case=composer-slow-1`,
-    );
-    check(response.status === 204, `Fixture did not report ${step}`);
-  };
   try {
     flushSync(() => fireEvent.input(field, { target: { value: sentText } }));
     await choose(ui, "composerPair");
-    await stage("received");
+    await receipt(control, "received", "composer-slow-1");
     const list = within(await ui.findByRole("list", { name: "Message files" }));
     await list.findByText(/Uploaded/);
     const progress = list.getByRole("progressbar", {
@@ -127,7 +132,7 @@ export async function checkChannelFilePicker(
     });
     cancel.focus();
     cancel.click();
-    await stage("closed");
+    await receipt(control, "closed", "composer-slow-1");
     const ready = list.getByRole("button", { name: "composer-ready.txt" });
     await waitFor(() => {
       check(
@@ -161,6 +166,7 @@ export async function checkChannelFilePicker(
 export async function checkThreadFilePicker(
   field: HTMLTextAreaElement,
   server: string,
+  port: string,
 ) {
   const ui = editor(field);
   await choose(ui, "composerReply");
@@ -192,4 +198,11 @@ export async function checkThreadFilePicker(
   });
   send.click();
   await sent(server, field, systemRoot);
+  // Keep the reply open until the ordinary acceptance handler reads the subscription.
+  const control = await openNativeRestConnection(`https://127.0.0.1:${port}`);
+  try {
+    await receipt(control, "received", "composer-reply-follow-source");
+  } finally {
+    await control.close();
+  }
 }

@@ -119,6 +119,7 @@ async function checkThreadReply(
   opener: HTMLElement,
   townDraft: HTMLTextAreaElement,
   server: string,
+  controlPort: string,
 ) {
   const ui = within(host);
   openThreadFromMessageMenu(opener);
@@ -158,7 +159,7 @@ async function checkThreadReply(
     { timeout: 10_000 },
   );
   await fixtureStep("thread-file-picker", () =>
-    checkThreadFilePicker(field, server),
+    checkThreadFilePicker(field, server, controlPort),
   );
   flushSync(() =>
     fireEvent.click(thread.getByRole("button", { name: "Close thread" })),
@@ -383,7 +384,7 @@ async function checkBrowserWorkspace(
   if (town.getClientRects().length || document.activeElement === townDraft)
     throw Error("The compact thread did not take over the conversation");
   await verifyWorkspaceBack(host, controlPort, townActions, townDraft);
-  await checkThreadReply(host, townActions, townDraft, server);
+  await checkThreadReply(host, townActions, townDraft, server, controlPort);
   return townDraft;
 }
 
