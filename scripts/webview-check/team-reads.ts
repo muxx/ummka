@@ -45,6 +45,22 @@ export async function checkTeamReads(
     });
     if (capability.canDm !== expected) throw Error("signed remote DM decision");
   }
+  const privateRoster = await prefixedAccount.readPrivateConversationRoster(
+    "j".repeat(26),
+  );
+  if (
+    privateRoster.kind !== "G" ||
+    privateRoster.profiles.length !== 2 ||
+    !privateRoster.profiles.some(
+      (profile) =>
+        profile.id === "p".repeat(26) &&
+        profile.remoteUsername === "remote.user",
+    ) ||
+    !privateRoster.profiles.some(
+      (profile) => profile.id === "q".repeat(26) && profile.deleteAt === 12,
+    )
+  )
+    throw Error("private conversation members and profiles");
   const entry = await new EmojiApi(prefixed).getEmojiByName({
     emojiName: "fixture+wave",
   });

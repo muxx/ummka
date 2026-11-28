@@ -95,6 +95,7 @@ import {
 import { checkPostSearch } from "./post-search.ts";
 import { checkPostWebhookOrigin } from "./post-webhook-origin.ts";
 import { checkPresencePolicy } from "./presence-policy.ts";
+import { checkPrivateRoster } from "./private-roster.ts";
 import { checkProfileImage } from "./profile-image.ts";
 import { checkProfileReads } from "./profile-reads.ts";
 import { checkPublishedPostDocument } from "./published-post-document.ts";
@@ -1853,6 +1854,17 @@ await checkSparseSavedPages(
   team.id,
   channelId,
   hiddenSaved.id,
+  version,
+);
+
+await checkPrivateRoster(
+  base,
+  create,
+  token,
+  { id: reader.id, token: readerToken },
+  user.id,
+  { id: otherSaver.id, token: otherSaverToken },
+  team.id,
   version,
 );
 
