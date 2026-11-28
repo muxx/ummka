@@ -26,6 +26,8 @@ struct Operation<'a> {
     body: Option<BodyKind>,
     #[serde(default, rename = "selfOnly")]
     self_only: bool,
+    #[serde(default, rename = "noQuery")]
+    no_query: bool,
 }
 
 impl Operation<'_> {
@@ -392,7 +394,10 @@ impl RestConnection {
             .iter()
             .find(|op| op.allows(request.method(), route))
             .ok_or(TransportError::OperationDenied)?;
-        if (operation.self_only && self.account.is_none()) || !operation.accepts_body(request) {
+        if (operation.self_only && self.account.is_none())
+            || (operation.no_query && url.query().is_some())
+            || !operation.accepts_body(request)
+        {
             return Err(TransportError::OperationDenied);
         }
         Ok(())
@@ -402,6 +407,44 @@ impl RestConnection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn channel_archiving_rejects_all_query_strings_and_requires_an_empty_request() {
+        let base = "https://chat.example.test/mattermost";
+        let connection = RestConnection::new(base).unwrap();
+        let channel = "a".repeat(26);
+        let path = format!("{base}/api/v4/channels/{channel}");
+        for (suffix, allowed) in [
+            ("", true),
+            ("?", false),
+            ("?permanent=false", false),
+            ("?permanent=true", false),
+            ("?extra=1", false),
+            ("/delete", false),
+        ] {
+            let request = Request::new(
+                reqwest::Method::DELETE,
+                Url::parse(&format!("{path}{suffix}")).unwrap(),
+            );
+            assert_eq!(
+                connection.check_request(&request).is_ok(),
+                allowed,
+                "{suffix}"
+            );
+        }
+        for (method, url) in [
+            (reqwest::Method::DELETE, path.clone()),
+            (reqwest::Method::POST, format!("{path}/restore")),
+        ] {
+            let mut request = Request::new(method, Url::parse(&url).unwrap());
+            connection.check_request(&request).unwrap();
+            *request.body_mut() = Some("{}".into());
+            assert!(matches!(
+                connection.check_request(&request),
+                Err(TransportError::OperationDenied)
+            ));
+        }
+    }
 
     #[test]
     fn exact_profile_routes_accept_one_readable_identifier() {
