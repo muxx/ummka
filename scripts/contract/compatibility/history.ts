@@ -1408,6 +1408,51 @@ for (const [source, expectedTeam, expectedName] of [
   assert.equal(found.teamId, expectedTeam);
   assert.equal(found.deleteAt, 0);
 }
+const ordinaryChannel = await closedReader.getChannel({
+  channelId: channel.id,
+});
+assert.equal(
+  ordinaryChannel.discoverable,
+  version === "12.1.0" ? false : undefined,
+);
+const requestable = await (
+  await create(
+    "channels",
+    {
+      team_id: team.id,
+      name: "accessible-by-request",
+      display_name: "Accessible by request",
+      type: "P",
+      discoverable: true,
+    },
+    token,
+  )
+).json();
+const ownerChannel = await new ChannelsApi(session).getChannel({
+  channelId: requestable.id,
+});
+assert.equal(
+  ownerChannel.discoverable,
+  version === "12.1.0" ? true : undefined,
+);
+if (version === "12.1.0") {
+  const visible = await closedReader.getChannel({ channelId: requestable.id });
+  assert.equal(visible.id, requestable.id);
+  assert.equal(visible.discoverable, true);
+} else {
+  await assert.rejects(
+    closedReader.getChannel({ channelId: requestable.id }),
+    (error: unknown) =>
+      error instanceof ResponseError && error.response.status === 403,
+  );
+}
+const membershipsAfterPreview = await closedReader.getChannelMembersForUser({
+  teamId: team.id,
+  userId: "me",
+});
+assert.ok(
+  !membershipsAfterPreview.some((row) => row.channelId === requestable.id),
+);
 console.log(
   `Mattermost ${version} verified signed metadata for one channel, DM and group, and the three expected HTTP errors.`,
 );

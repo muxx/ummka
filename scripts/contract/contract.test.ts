@@ -2406,6 +2406,35 @@ test("both group-constraint flags preserve all wire states and stop on upstream 
   }
 });
 
+test("preserves channel discoverability and rejects drift in either pinned schema", () => {
+  const path = ["components", "schemas", "Channel"];
+  assert.deepEqual(at(contract, [...path, "properties", "discoverable"]), {
+    type: "boolean",
+  });
+  for (const wire of [
+    { id: "sample" },
+    { id: "sample", discoverable: true },
+    { id: "sample", discoverable: false },
+  ]) {
+    const channel = ChannelFromJSON(wire);
+    assert.equal(
+      channel.discoverable,
+      "discoverable" in wire ? wire.discoverable : undefined,
+    );
+    assert.deepEqual(JSON.parse(JSON.stringify(ChannelToJSON(channel))), wire);
+  }
+  for (const version of ["10", "12"]) {
+    const baseline = structuredClone(object(at(definitions, path), "Channel")),
+      newer = structuredClone(read("definitions-12.1.0.yaml"));
+    const model =
+      version === "10" ? baseline : object(at(newer, path), "Channel");
+    object(model.properties, "Channel").discoverable = { type: "boolean" };
+    assert.throws(
+      () => correctDirectoryFlags("Channel", baseline, newer),
+      /discoverable/,
+    );
+  }
+});
 test("models the shared channel flag and detects its addition to either pinned source", () => {
   const path = ["components", "schemas", "Channel"];
   assert.deepEqual(at(contract, [...path, "properties", "shared"]), {
@@ -2480,6 +2509,7 @@ test("root-only and urgent counts survive generation, including zero and absent 
         ? {
             shared: { type: "boolean", nullable: true },
             group_constrained: { type: "boolean", nullable: true },
+            discoverable: { type: "boolean" },
           }
         : channelRoleFields),
     });

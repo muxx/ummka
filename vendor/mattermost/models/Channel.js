@@ -27,6 +27,7 @@ export function ChannelFromJSONTyped(json, ignoreDiscriminator) {
         'lastRootPostAt': json['last_root_post_at'] == null ? undefined : json['last_root_post_at'],
         'shared': json['shared'] === undefined ? undefined : json['shared'] === null ? null : json['shared'],
         'groupConstrained': json['group_constrained'] === undefined ? undefined : json['group_constrained'] === null ? null : json['group_constrained'],
+        'discoverable': json['discoverable'] == null ? undefined : json['discoverable'],
     };
 }
 export function ChannelToJSON(json) {
@@ -55,5 +56,6 @@ export function ChannelToJSONTyped(value, ignoreDiscriminator = false) {
         'last_root_post_at': value['lastRootPostAt'],
         'shared': value['shared'],
         'group_constrained': value['groupConstrained'],
+        'discoverable': value['discoverable'],
     };
 }

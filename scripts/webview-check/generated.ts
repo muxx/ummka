@@ -648,6 +648,15 @@ export async function checkGeneratedRequests(ports: string[]) {
         user.username === "fixture",
       "generated-user",
     );
+    await fixtureStep("signed-channel-discoverability", async () => {
+      const api = new ChannelsApi(signed);
+      const channelId = "j".repeat(26);
+      const channel = await api.getChannel({ channelId });
+      check(
+        channel.id === channelId && channel.discoverable === false,
+        "generated-discoverable-channel",
+      );
+    });
     const rootSession = new Configuration(accountRoot);
     await checkTeamLoadOwnership(accountPrefix.rid, accountRoot.rid);
     check(
