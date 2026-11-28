@@ -211,19 +211,11 @@ export function webviewServers(
   let pressWorkspaceBack: (() => Promise<void>) | undefined;
   let androidIme: AndroidIme | undefined;
   const directoryImeSteps = [
-    "directory-show-ime",
-    "directory-tap-result",
     "directory-ime-back",
-    "directory-dialog-after-ime",
     "directory-tap-result",
-  ];
-  let directoryImeStep = 0;
-  let directoryRapidStep = 0;
-  const directoryRapidSteps = [
-    "directory-rapid-show",
-    "directory-rapid-tap",
     "directory-rapid-back",
   ];
+  let directoryImeStep = 0;
   let searchImeClosed = false;
   let composerImeClosed = false;
   let clipboard: ClipboardPolicyStep | undefined;
@@ -2143,7 +2135,6 @@ export function webviewServers(
       step &&
       (collectionBackSteps.includes(step) ||
         directoryImeSteps.includes(step) ||
-        directoryRapidSteps.includes(step) ||
         backSteps.some((label) => step === `back-${label}`) ||
         [
           "format-right",
@@ -2263,7 +2254,8 @@ export function webviewServers(
       step === "recipient-picker-ime-back" ||
       step === "search-ime-back" ||
       step === "composer-ime-back" ||
-      step === "directory-show-ime"
+      step === "directory-ime-back" ||
+      step === "directory-rapid-back"
     ) {
       const ime = androidIme;
       const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
@@ -2272,44 +2264,23 @@ export function webviewServers(
         assert(backSteps[stepIndex] === "dialog" && !searchImeClosed);
       if (step === "composer-ime-back")
         assert(backSteps[stepIndex] === "post-actions" && !composerImeClosed);
-      if (step === "directory-show-ime")
+      const directory =
+        step === "directory-ime-back" || step === "directory-rapid-back";
+      if (directory)
         assert(
-          backSteps[stepIndex] === "directory-dialog" &&
-            directoryImeSteps[directoryImeStep] === step,
+          backSteps[stepIndex - (step === "directory-rapid-back" ? 1 : 0)] ===
+            "directory-dialog" && directoryImeSteps[directoryImeStep] === step,
         );
       if (
         !(await press(async () => {
           await ime.show(Number(point[1]), Number(point[2]));
-          if (step !== "directory-show-ime") await ime.back();
+          await ime.back(step === "directory-rapid-back" ? 2 : 1);
         }))
       )
         return;
       if (step === "search-ime-back") searchImeClosed = true;
       if (step === "composer-ime-back") composerImeClosed = true;
-      if (step === "directory-show-ime") directoryImeStep++;
-    } else if (
-      step === "directory-rapid-show" ||
-      step === "directory-rapid-tap" ||
-      step === "directory-rapid-back"
-    ) {
-      const ime = androidIme,
-        tap = tapAndroid;
-      assert(ime && tap && directoryRapidSteps[directoryRapidStep] === step);
-      if (
-        !(await press(async () => {
-          if (step === "directory-rapid-back") await ime.back(2);
-          else {
-            const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
-            assert(point);
-            await (step === "directory-rapid-show" ? ime.show : tap)(
-              Number(point[1]),
-              Number(point[2]),
-            );
-          }
-        }))
-      )
-        return;
-      directoryRapidStep++;
+      if (directory) directoryImeStep++;
     } else if (step === "directory-tap-result") {
       const tap = tapAndroid;
       const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
@@ -2319,16 +2290,6 @@ export function webviewServers(
     } else if (step === "recipient-picker-back") {
       assert(pressWorkspaceBack);
       if (!(await press(pressWorkspaceBack))) return;
-    } else if (
-      step === "directory-ime-back" ||
-      step === "directory-dialog-after-ime"
-    ) {
-      assert(androidIme && directoryImeSteps[directoryImeStep] === step);
-      const back =
-        step === "directory-ime-back" ? androidIme.back : pressWorkspaceBack;
-      assert(back);
-      if (!(await press(back))) return;
-      directoryImeStep++;
     } else if (step?.startsWith("back-")) {
       assert.equal(step, "back-" + backSteps[stepIndex]);
       assert(
@@ -2341,7 +2302,10 @@ export function webviewServers(
           "Close the Android IME before the search dialog",
         );
       if (step === "back-directory-dialog" && androidIme)
-        assert.equal(directoryImeStep, directoryImeSteps.length);
+        assert.equal(
+          directoryImeSteps[directoryImeStep],
+          "directory-rapid-back",
+        );
       if (!(await press(pressWorkspaceBack))) return;
       stepIndex++;
     } else if (step === "format-right" || step === "format-right-up") {
@@ -2547,7 +2511,6 @@ export function webviewServers(
         assert(searchImeClosed, "Missing Android search keyboard Back");
         assert(composerImeClosed, "Missing Android composer keyboard Back");
         assert.equal(directoryImeStep, directoryImeSteps.length);
-        assert.equal(directoryRapidStep, directoryRapidSteps.length);
         console.log(
           "Android Directory checked Back with the IME shown and hidden.",
         );
@@ -2937,6 +2900,7 @@ export function webviewServers(
       );
       if (platform === "android")
         expected.push(
+          "directory-query",
           "browser-action-confirmed",
           "browser-action-confirmed",
           "browser-action-confirmed",

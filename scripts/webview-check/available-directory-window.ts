@@ -11,8 +11,9 @@ export async function checkAvailableDirectoryWindow(
   const ui = within(host);
   const click = (el: HTMLElement) => flushSync(() => fireEvent.click(el));
   openChannelNavigation(host, "Channels");
-  click(await ui.findByRole("button", { name: "Directory" }));
-  const catalog = within(await ui.findByRole("main", { name: "Directory" }));
+  const directory = await ui.findByRole("button", { name: "Directory" });
+  click(directory);
+  let catalog = within(await ui.findByRole("main", { name: "Directory" }));
   catalog.getByText("Browser team", { exact: true });
   click(await catalog.findByRole("tab", { name: "Available" }));
   const potential = await catalog.findByRole("button", {
@@ -48,11 +49,9 @@ export async function checkAvailableDirectoryWindow(
     const y = Math.round((top + height / 2) * devicePixelRatio);
     return `${x},${y}`;
   }
-  async function chooseResult(rapid = false) {
-    if (isAndroid) {
-      const step = rapid ? "directory-rapid-tap" : "directory-tap-result";
-      await press(`${step}&case=${point(result)}`);
-    } else click(result);
+  async function chooseResult() {
+    if (isAndroid) await press(`directory-tap-result&case=${point(result)}`);
+    else click(result);
     const dialog = await catalog.findByRole<HTMLDialogElement>("dialog", {
       name: "Join channel?",
     });
@@ -60,7 +59,6 @@ export async function checkAvailableDirectoryWindow(
     details.getByText("Upcoming releases", { exact: false });
     details.getByText("Release announcements", { exact: false });
     if (!isAndroid) details.getByRole("button", { name: "Cancel" }).focus();
-    return dialog;
   }
   function restored() {
     return waitFor(() => {
@@ -73,43 +71,53 @@ export async function checkAvailableDirectoryWindow(
     });
   }
   try {
+    const viewport = window.visualViewport;
+    const restingHeight = viewport?.height;
     if (isAndroid) {
-      const viewport = window.visualViewport;
-      const restingHeight = viewport?.height;
-      await press(`directory-show-ime&case=${point(filter)}`);
-      const dialog = await chooseResult();
-      const focused = document.activeElement;
-      await press("directory-ime-back");
+      // Focus moves off the editor when the join dialog opens. Android may
+      // hide the IME at that point, so exercise its Back while editing.
+      await press(`directory-ime-back&case=${point(filter)}`);
       if (
-        !dialog.open ||
-        document.activeElement !== focused ||
+        !ui.queryByRole("main", { name: "Directory" }) ||
+        document.activeElement !== filter ||
         filter.value !== "#release"
       )
-        throw Error(
-          "Keyboard Back changed the Directory dialog, focus or search",
-        );
+        throw Error("Keyboard Back changed the Directory, focus or search");
       await waitFor(() => {
         if (viewport?.height !== restingHeight)
           throw Error(
             "The Directory viewport did not return after keyboard Back",
           );
       });
-      await press("directory-dialog-after-ime");
-      await restored();
     }
     await chooseResult();
     await press("back-directory-dialog");
     await restored();
     if (isAndroid) {
-      await press(`directory-rapid-show&case=${point(filter)}`);
-      await chooseResult(true);
-      await press("directory-rapid-back");
-      await restored();
+      await press(`directory-rapid-back&case=${point(filter)}`);
+      await waitFor(() => {
+        if (
+          ui.queryByRole("main", { name: "Directory" }) ||
+          document.activeElement !== directory ||
+          viewport?.height !== restingHeight
+        )
+          throw Error(
+            "Two Back presses did not hide the IME and exit Directory",
+          );
+      });
+      click(directory);
+      catalog = within(await ui.findByRole("main", { name: "Directory" }));
+      if (
+        catalog.getByRole<HTMLInputElement>("searchbox", {
+          name: "Find a channel",
+        }).value !== "#release"
+      )
+        throw Error("Reopening Directory lost its search");
     }
   } finally {
     await control.close();
   }
-  click(result);
+  click(await catalog.findByRole("button", { name: "Release Notes" }));
   click(
     within(await catalog.findByRole("dialog")).getByRole("button", {
       name: "Join",
