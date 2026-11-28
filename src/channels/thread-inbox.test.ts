@@ -44,6 +44,39 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
+
+test("two deleted roots keep their own positions in Followed and Unread after both lists reopen", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads.mockImplementation(async ({ unread }) =>
+    page(unread ? [b, c, d] : [a, b, c, d]),
+  );
+  await view.show("followed");
+  await view.show("unread");
+  for (const post of [d, b]) {
+    view.removeRoot({
+      id: post.id,
+      channelId: "h".repeat(26),
+      createAt: 1,
+      rootId: null,
+      deleted: true,
+    });
+  }
+  view.hide();
+  account.readFollowedThreads.mockImplementation(async ({ unread }) =>
+    page(unread ? [c] : [a, c]),
+  );
+  for (const filter of ["followed", "unread"] as const) {
+    await view.show(filter);
+    const rows = view.getSnapshot().page.rows;
+    const expected = filter === "followed" ? [a, b, c, d] : [b, c, d];
+    expect(rows?.map(({ id }) => id)).toEqual(expected.map(({ id }) => id));
+    expect(rows?.flatMap(({ removedRoot }) => removedRoot?.id ?? [])).toEqual([
+      b.id,
+      d.id,
+    ]);
+  }
+});
+
 test("filters own their pending first pages, independent cursors and accepted order", async () => {
   const { account, view } = setup();
   const first = deferred<Page>();
