@@ -271,6 +271,13 @@ export function openChannelEventFixture() {
           post.create_at = group.at + n;
           post.update_at = post.create_at;
           rows.set(post.id, post);
+          if (op !== "unread-batch" || n === 1) emit("posted", post);
+        }
+      } else if (op === "unread-followup-addresses") {
+        // The first latest read already returned all three rows.
+        for (const n of [2, 3]) {
+          const post = rows.get(`n${String(n).padStart(25, "0")}`);
+          assert(post);
           emit("posted", post);
         }
       } else if (op === "unread-delete-first") {

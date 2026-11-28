@@ -392,21 +392,24 @@ async function checkLiveUnread(
     throw Error("Incoming messages changed the reading line or draft");
   if (jump.getBoundingClientRect().bottom > draft.getBoundingClientRect().top)
     throw Error("The jump is not above the composer");
+  await control("unread-followup-addresses");
   await control("unread-delete-first");
-  await waitFor(() => {
+  const { next, divider, action } = await waitFor(() => {
     if (room.queryByText("New published message 1"))
       throw Error("The deleted unread post remained in view");
+    const next = room.getByText("New published message 2").closest("article");
+    const divider = room.getByRole("separator", {
+      name: "Unread messages",
+    }).parentElement;
+    if (!next || !divider || divider.nextElementSibling !== next)
+      throw Error(
+        "The divider did not move to the next unread published message",
+      );
+    const action = room.getByRole("button", { name: "New messages" });
+    return { next, divider, action };
   }, options);
-  const next = room.getByText("New published message 2").closest("article");
-  const divider = room.getByRole("separator", {
-    name: "Unread messages",
-  }).parentElement;
-  if (!next || !divider || divider.nextElementSibling !== next)
-    throw Error(
-      "The divider did not move to the next unread published message",
-    );
-  jump.focus();
-  fireEvent.click(jump);
+  action.focus();
+  fireEvent.click(action);
   await waitFor(() => {
     if (
       document.activeElement !== next ||
@@ -419,19 +422,41 @@ async function checkLiveUnread(
         "The jump did not focus the first unread published message in view",
       );
   }, options);
-  const timeline = pane;
+  const distanceToEnd = () =>
+    pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+  const painted = () =>
+    new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
   async function jumpFromOlder(
     operation: "unread-deep" | "unread-gap",
-    anchor: HTMLElement | null,
+    passage: number,
     message: string,
   ) {
-    if (!anchor) throw Error("Could not reach the older reading anchor");
-    timeline.scrollTop = timeline.scrollHeight;
-    fireEvent.scroll(timeline);
+    // WKWebView can bring the previously focused article back into view
+    // after a scripted scroll. Start the next reading position in the viewport.
+    pane.focus({ preventScroll: true });
+    await painted();
+    if (document.activeElement !== pane)
+      throw Error(`Could not focus the reading viewport for ${operation}`);
+    pane.scrollTop = pane.scrollHeight;
+    await painted();
+    if (distanceToEnd() > 2)
+      throw Error("Could not reach the end of the previous unread episode");
+    fireEvent.scroll(pane);
+    const anchor = row(passage);
+    if (!anchor)
+      throw Error(`Missing reading passage ${passage} for ${operation}`);
     const readOffset = () =>
-      anchor.getBoundingClientRect().top - timeline.getBoundingClientRect().top;
-    timeline.scrollTop += readOffset() + 2;
+      anchor.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+    pane.scrollTop += readOffset() + 2;
+    await painted();
     const before = readOffset();
+    const gap = distanceToEnd();
+    if (row(passage) !== anchor || Math.abs(before + 2) > 1 || gap < 20)
+      throw Error(
+        `Could not establish reading passage ${passage} for ${operation} (offset ${before}, distance to end ${gap}, mounted ${anchor.isConnected})`,
+      );
     await control(operation);
     const action = await room.findByRole(
       "button",
@@ -457,8 +482,8 @@ async function checkLiveUnread(
         );
     }, options);
   }
-  await jumpFromOlder("unread-deep", row(1), "Deep published message 1");
-  await jumpFromOlder("unread-gap", row(16), "Across gap published message 1");
+  await jumpFromOlder("unread-deep", 1, "Deep published message 1");
+  await jumpFromOlder("unread-gap", 16, "Across gap published message 1");
   if (row(16))
     throw Error("The recent and older saved blocks were incorrectly combined");
 }
