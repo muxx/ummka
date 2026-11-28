@@ -724,6 +724,47 @@ export function createTimelineReader(
       publish(empty("loading", true));
       return read();
     },
+    async loadUnread(postId: string) {
+      if (!channelId || collapsedThreads === null || !state.page || pending)
+        return false;
+      const operation = new AbortController();
+      pending = operation;
+      projection?.abort();
+      try {
+        const result = await readCommittedTimeline(
+          account,
+          { channelId, collapsedThreads },
+          [postId],
+          operation.signal,
+        );
+        if (operation.signal.aborted || !result.page) return false;
+        const page = restrictedPage(result.page, confirmedCutoff, hides);
+        if (!page.posts.some((row) => row.id === postId)) return false;
+        target = undefined;
+        restored = undefined;
+        returnPlace = undefined;
+        paged = true;
+        publish({
+          ...state,
+          page,
+          focus: null,
+          notice: null,
+          latest: page.newer.kind === "end",
+          firstInaccessiblePostTime: page.firstInaccessiblePostTime,
+        });
+        return true;
+      } catch (error) {
+        if (!operation.signal.aborted) {
+          const failure = workspaceFailure(error, "storage");
+          if (failure === "storage") publish({ ...state, notice: failure });
+          else clearPage(failure);
+        }
+        return false;
+      } finally {
+        if (pending === operation) pending = undefined;
+        if (changed) void readChanges();
+      }
+    },
     async loadEdge(direction: TimelineDirection, postId: string) {
       const boundary = state.page?.[direction];
       if (

@@ -43,7 +43,7 @@ interface ReplyWindow {
   isFollowing?: boolean;
   unavailable?: "forbidden" | "unauthorized" | "session" | "limited";
   firstInaccessiblePostTime?: number;
-  newReplyId?: string;
+  newReply?: { id: string; source: "reopened" | "event" };
   root: LocalPost | null;
   replies: readonly LocalPost[];
   up: Edge;
@@ -278,7 +278,7 @@ export function openThreadReplyWindow(
       cursors[direction] = page.next ?? undefined;
       finish(direction, {
         ...state,
-        ...(newReply && { newReplyId: newReply.id }),
+        ...(newReply && { newReply: { id: newReply.id, source: "reopened" } }),
         isFollowing: page.root.isFollowing,
         root: merge(state.root, root, "refresh", stamp),
         replies,
@@ -460,7 +460,7 @@ export function openThreadReplyWindow(
       ...state,
       root: newestRoot,
       replies: rows,
-      ...(newReply && { newReplyId: newReply.id }),
+      ...(newReply && { newReply: { id: newReply.id, source: "event" } }),
       up:
         !reconcile && !prior.length
           ? { status: page.next ? "ready" : "end" }
