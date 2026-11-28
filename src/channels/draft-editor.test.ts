@@ -26,7 +26,10 @@ test("a file-only draft with no text row reaches staging with a null revision", 
   const prepared = await editor.prepareSubmission(undefined, submitFiles);
   expect(prepared?.revision).toBeNull();
   await expect(prepared?.submitPost()).resolves.toBe(refused);
-  expect(submitFiles).toHaveBeenCalledExactlyOnceWith(null);
+  expect(submitFiles).toHaveBeenCalledExactlyOnceWith(
+    null,
+    prepared?.isCurrent,
+  );
   expect(store.saveDraft).not.toHaveBeenCalled();
   expect(store.submitDraft).not.toHaveBeenCalled();
 });

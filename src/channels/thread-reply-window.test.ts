@@ -763,10 +763,13 @@ test("a confirmed root deletion clears the thread and a delayed page cannot rest
   next.resolve(page([local("z", 110)]));
   await late;
   expect(view.getSnapshot()).toMatchObject({
-    unavailable: "forbidden",
+    unavailable: "deleted",
     root: null,
     replies: [],
   });
+  expect(view.signal.aborted).toBe(true);
+  view.unavailable("forbidden");
+  expect(view.getSnapshot().unavailable).toBe("forbidden");
 });
 
 test("reconciling a bounded reply interval removes vanished replies inside the interval and keeps both neighboring rows", async () => {

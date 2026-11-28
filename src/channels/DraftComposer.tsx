@@ -51,7 +51,7 @@ type FieldProps = {
   fieldRef: RefObject<HTMLTextAreaElement | null>;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 };
-type Props = FieldProps & {
+type DraftOwner = {
   connection: Pick<
     WorkspaceConnection,
     "readDraft" | "saveDraft" | "submitDraft" | "rid"
@@ -59,6 +59,15 @@ type Props = FieldProps & {
   channelId: string;
   rootId?: string;
 };
+
+type Props = DraftOwner &
+  (
+    | FieldProps
+    | (Pick<FieldProps, "language" | "sessionIssue"> & {
+        rootId: string;
+        deletedRoot: true;
+      })
+  );
 
 export function DraftComposer(props: Props) {
   return (
@@ -83,6 +92,7 @@ function DraftPlace({ connection, channelId, rootId, ...field }: Props) {
     value: VisibleDraft | "failed";
   } | null>(null);
   const result = loaded?.attempt === attempt ? loaded.value : null;
+  const replyFocus = useRef<DraftSelection | undefined>(undefined);
   const retryButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (
@@ -116,16 +126,26 @@ function DraftPlace({ connection, channelId, rootId, ...field }: Props) {
     };
   }, [connection, channelId, rootId, attempt, sessionIssue]);
   const copy = draftCopy[field.language];
-  if (result && result !== "failed")
+  if (result && result !== "failed") {
+    if ("deletedRoot" in field)
+      return (
+        <DeletedReplyField
+          editor={result}
+          language={field.language}
+          replyFocus={replyFocus}
+        />
+      );
     return (
       <DraftField
         editor={result}
         channelId={channelId}
         switchedAt={switchedAt}
         afterRetry={attempt > 0}
+        replyFocus={rootId ? replyFocus : undefined}
         {...field}
       />
     );
+  }
   return (
     <div
       className="workspace-notice"
@@ -163,11 +183,13 @@ function DraftField({
   conversation,
   keys,
   switchedAt,
+  replyFocus,
 }: FieldProps & {
   editor: VisibleDraft;
   channelId: string;
   afterRetry: boolean;
   switchedAt: number | undefined;
+  replyFocus?: RefObject<DraftSelection | undefined>;
 }) {
   const [state, setState] = useState(editor.getSnapshot);
   useLayoutEffect(() => {
@@ -313,6 +335,15 @@ function DraftField({
     if (!focusRequest && remembered) field.setSelectionRange(...remembered);
     else field.setSelectionRange(field.value.length, field.value.length);
     return () => {
+      if (replyFocus)
+        replyFocus.current =
+          document.activeElement === field
+            ? [
+                field.selectionStart,
+                field.selectionEnd,
+                field.selectionDirection,
+              ]
+            : undefined;
       if (
         field.selectionStart === field.value.length &&
         field.selectionEnd === field.value.length
@@ -326,7 +357,7 @@ function DraftField({
         ]);
       }
     };
-  }, [channelId, fieldRef, focusRequest, selections, editor]);
+  }, [channelId, fieldRef, focusRequest, selections, editor, replyFocus]);
 
   useEffect(() => {
     let visible = true;
@@ -645,19 +676,7 @@ function DraftField({
             }
             onClick={() => submit()}
           >
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 24 24"
-              width="16"
-              height="16"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinejoin="round"
-              strokeLinecap="round"
-            >
-              <path d="M3 4L21 12L3 20L6 12Z M6 12H20" />
-            </svg>
+            <SendIcon />
           </button>
         </div>
       </div>
@@ -687,6 +706,78 @@ function DraftField({
         </span>
       )}
     </div>
+  );
+}
+
+function DeletedReplyField({
+  editor,
+  language,
+  replyFocus,
+}: {
+  editor: VisibleDraft;
+  language: EntryLanguage;
+  replyFocus: RefObject<DraftSelection | undefined>;
+}) {
+  const [message] = useState(() => editor.getSnapshot().message);
+  const hint = useId();
+  const field = useRef<HTMLTextAreaElement>(null);
+  const copy = draftCopy[language];
+  useLayoutEffect(() => {
+    const selection = replyFocus.current;
+    replyFocus.current = undefined;
+    if (
+      !selection ||
+      !field.current ||
+      document.activeElement !== document.body
+    )
+      return;
+    field.current.focus({ preventScroll: true });
+    field.current.setSelectionRange(...selection);
+  }, [replyFocus]);
+  if (!message) return null;
+  return (
+    <div className="draft-wrap">
+      <div className="draft-box">
+        <textarea
+          ref={field}
+          rows={1}
+          aria-label={copy.reply}
+          aria-describedby={hint}
+          readOnly
+          value={message}
+        />
+        <div className="draft-send-row">
+          <small id={hint}>{copy.deletedRoot}</small>
+          <button
+            className="draft-send"
+            type="button"
+            aria-label={copy.send}
+            title={copy.deletedRoot}
+            disabled
+          >
+            <SendIcon />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SendIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinejoin="round"
+      strokeLinecap="round"
+    >
+      <path d="M3 4L21 12L3 20L6 12Z M6 12H20" />
+    </svg>
   );
 }
 
