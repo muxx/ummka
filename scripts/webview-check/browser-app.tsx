@@ -17,6 +17,10 @@ import {
   openChannelNavigation,
 } from "./account-team-window.tsx";
 import { checkAvailableDirectoryWindow } from "./available-directory-window.ts";
+import {
+  checkChannelFilePicker,
+  checkThreadFilePicker,
+} from "./composer-file-picker.ts";
 import { fixtureStep } from "./fixture-step.ts";
 import { systemReply, systemRoot } from "./link-examples.ts";
 import { checkModalScroll } from "./modal-scroll.ts";
@@ -114,6 +118,8 @@ async function checkThreadReply(
   host: HTMLElement,
   opener: HTMLElement,
   townDraft: HTMLTextAreaElement,
+  server: string,
+  controlPort: string,
 ) {
   const ui = within(host);
   openThreadFromMessageMenu(opener);
@@ -151,6 +157,9 @@ async function checkThreadReply(
     "button",
     { name: "Following", pressed: true },
     { timeout: 10_000 },
+  );
+  await fixtureStep("thread-file-picker", () =>
+    checkThreadFilePicker(field, server, controlPort),
   );
   flushSync(() =>
     fireEvent.click(thread.getByRole("button", { name: "Close thread" })),
@@ -291,6 +300,9 @@ async function checkBrowserWorkspace(
   } finally {
     await delivery.close();
   }
+  await fixtureStep("channel-file-picker", () =>
+    checkChannelFilePicker(townDraft, server, controlPort),
+  );
   flushSync(() =>
     fireEvent.input(townDraft, {
       target: { value: "Draft from the channel window" },
@@ -372,7 +384,7 @@ async function checkBrowserWorkspace(
   if (town.getClientRects().length || document.activeElement === townDraft)
     throw Error("The compact thread did not take over the conversation");
   await verifyWorkspaceBack(host, controlPort, townActions, townDraft);
-  await checkThreadReply(host, townActions, townDraft);
+  await checkThreadReply(host, townActions, townDraft, server, controlPort);
   return townDraft;
 }
 

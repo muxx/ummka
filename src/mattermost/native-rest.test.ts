@@ -721,6 +721,7 @@ test("opens a native account by installation and user ID", async () => {
     "readPostFiles",
     "readPostReactions",
     "readPostSearchPage",
+    "readPrivateConversationRoster",
     "readProfileImage",
     "readRecentTeamSearches",
     "readSavedPost",
@@ -2120,5 +2121,42 @@ test("a signed channel link cannot finish in a replacement account", async () =>
   } finally {
     finish();
     read.mockRestore();
+  }
+});
+
+test("closing an account aborts a pending private roster before the next request", async () => {
+  ipc.mockResolvedValueOnce(45);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "m".repeat(26),
+  );
+  const channelId = "c".repeat(26);
+  let finish!: () => void;
+  const block = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  let signal: AbortSignal | undefined;
+  const readChannel = vi
+    .spyOn(ChannelsApi.prototype, "getChannel")
+    .mockImplementation(async (_query, init) => {
+      if (typeof init === "object") signal = init.signal ?? undefined;
+      await block;
+      return { id: channelId, type: "G", teamId: "", deleteAt: 0 };
+    });
+  const members = vi.spyOn(ChannelsApi.prototype, "getChannelMembers");
+  try {
+    const started = account.readPrivateConversationRoster(channelId);
+    expect(readChannel).toHaveBeenCalledOnce();
+    await account.close();
+    expect(signal?.aborted).toBe(true);
+    finish();
+    await expect(started).rejects.toBe("cancelled");
+    expect(members).not.toHaveBeenCalled();
+    await expect(account.readPrivateConversationRoster(channelId)).rejects.toBe(
+      "unknown_connection",
+    );
+  } finally {
+    readChannel.mockRestore();
+    members.mockRestore();
   }
 });

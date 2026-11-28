@@ -115,6 +115,7 @@ import { readPostFiles } from "./post-attachments.ts";
 import { accountCollectionActions } from "./post-collection-actions.ts";
 import { readPostDestination } from "./post-destination.ts";
 import { readPostEditHistory } from "./post-edit-history.ts";
+import { readPrivateConversationRoster } from "./private-conversation-roster.ts";
 import { openRecentMentions } from "./recent-mentions.ts";
 import { openRecipientConversation } from "./recipient-conversation.ts";
 import { createRestTransport } from "./rest-transport.ts";
@@ -244,7 +245,13 @@ export async function openAccountRestConnection(
     invoke<TeamSidebar | null>("read_team_sidebar", { rid, teamId });
   const readWorkspaceSettings = () =>
     invoke<SavedWorkspaceSettings>("read_workspace_settings", { rid });
-  const delivery = accountDelivery(rid, readWhileOpen, posts, userId, activity);
+  const { submitStagedDraft, ...delivery } = accountDelivery(
+    rid,
+    readWhileOpen,
+    posts,
+    userId,
+    activity,
+  );
   const commands = new CommandsApi(config);
   const search = accountSearch(config, readWhileOpen);
   const historyWriter = {
@@ -581,6 +588,13 @@ export async function openAccountRestConnection(
         signal,
       );
     },
+    readPrivateConversationRoster(channelId: string, signal?: AbortSignal) {
+      return withAccountLifetime(
+        (active) =>
+          readPrivateConversationRoster(config, userId, channelId, active),
+        signal,
+      );
+    },
     readVisibleProfiles(query: VisibleProfileQuery, signal?: AbortSignal) {
       return readWhileOpen(() => loadVisibleProfiles(config, query, signal));
     },
@@ -728,8 +742,20 @@ export async function openAccountRestConnection(
       }
     },
     ...delivery,
-    openDraftFileWorkspace() {
-      return openDraftFileWorkspace(rid, readWhileOpen);
+    async openDraftFileWorkspace() {
+      const workspace = await openDraftFileWorkspace(rid, readWhileOpen);
+      return {
+        ...workspace,
+        submit(
+          draft: DraftLocation,
+          revision: string | null,
+          selected: readonly string[],
+        ) {
+          return submitStagedDraft(() =>
+            workspace.stage(draft, revision, selected),
+          );
+        },
+      };
     },
     submitDraftCommand(
       location: DraftLocation & { teamId: string },

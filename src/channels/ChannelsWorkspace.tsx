@@ -56,8 +56,13 @@ import {
   createListReadings,
   discardListReadings,
 } from "./channel-list-reading.ts";
+import { channelUploadCapability } from "./channel-upload-policy.ts";
 import { collectionCopy } from "./collection-copy.ts";
 import { channelComposerAccess } from "./composer-access.ts";
+import {
+  composerFileCopy,
+  draftFileAnnouncement,
+} from "./composer-file-copy.ts";
 import {
   DirectoryCompass,
   DirectoryHeading,
@@ -114,6 +119,7 @@ import {
   type OpenEventTarget,
 } from "./use-account-post-observer.ts";
 import { useChannelTimeline } from "./use-channel-timeline.ts";
+import { useComposerFileWorkspace } from "./use-composer-file-workspace.ts";
 import { useInfoRead } from "./use-info-read.ts";
 import { useReopenConversation } from "./use-reopen-conversation.ts";
 import { useResultChannelIdentities } from "./use-result-channel-identities.ts";
@@ -285,6 +291,20 @@ export function ChannelsWorkspace({
   const [recipientOpener, setRecipientOpener] =
     useState<HTMLButtonElement | null>(null);
   const draftSelections = useRef(new Map<string, DraftSelection>());
+  const [fileAnnouncement, setFileAnnouncement] = useState("");
+  const composerFiles = useComposerFileWorkspace(
+    connection,
+    team.id,
+    (place, name, files) => {
+      const label = composerFileCopy[language].place(
+        name,
+        Boolean(place.rootId),
+      );
+      setFileAnnouncement(
+        draftFileAnnouncement({ kind: "failed", files }, language, label),
+      );
+    },
+  );
   const [conversationFocus, focusConversation] = useState(0);
   const appearanceButton = useRef<HTMLButtonElement>(null);
   const savedButton = useRef<HTMLButtonElement>(null);
@@ -2608,6 +2628,12 @@ export function ChannelsWorkspace({
         connection={connection}
         channelId={target.id}
         rootId={rootId}
+        attachments={composerFiles?.draft({ channelId: target.id, rootId })}
+        upload={channelUploadCapability(
+          policy.server.value,
+          permission,
+          target,
+        )}
         conversation={{
           name:
             (target.id === chosen ? selectedLabel : knownRoomName(target)) ||
@@ -3686,6 +3712,11 @@ export function ChannelsWorkspace({
       <AttachmentWindow value={attachments}>
         <PublishedReaderWindow value={reader.value}>
           <PostActionScope value={actions}>{content}</PostActionScope>
+          {composerFiles && (
+            <span className="draft-announcement" role="status">
+              {fileAnnouncement}
+            </span>
+          )}
           <PublishedTableScreen reader={reader} />
           <PublishedCodeReader reader={reader} />
         </PublishedReaderWindow>

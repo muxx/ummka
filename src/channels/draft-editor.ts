@@ -8,6 +8,9 @@ type DraftStorage = Pick<
   Awaited<ReturnType<typeof openAccountRestConnection>>,
   "readDraft" | "saveDraft" | "submitDraft"
 >;
+export type SubmitDraftFiles = (
+  revision: string | null,
+) => ReturnType<DraftStorage["submitDraft"]>;
 
 type EditorState = {
   message: string;
@@ -185,14 +188,17 @@ export async function openDraftEditor(
   }
 
   // The native staging transaction checks the revision again if another window has written.
-  async function prepareSubmission(signal?: AbortSignal) {
+  async function prepareSubmission(
+    signal?: AbortSignal,
+    submitFiles?: SubmitDraftFiles,
+  ) {
     const { message, stored } = state;
     const generation = editGeneration;
     if (
       signal?.aborted ||
       state.submitting ||
       state.conflict ||
-      !message.trim()
+      (!message.trim() && !submitFiles)
     )
       return null;
     await flush();
@@ -205,7 +211,7 @@ export async function openDraftEditor(
       state.stored.message === message &&
       state.stored.revision === revision;
     if (
-      revision === null ||
+      (revision === null && !submitFiles) ||
       (message === stored.message && revision !== stored.revision) ||
       state.submitting ||
       !isCurrent()
@@ -216,17 +222,20 @@ export async function openDraftEditor(
       revision,
       isCurrent,
       location: key,
-      submitPost: () => submit(isCurrent),
+      submitPost: () => submit(isCurrent, submitFiles),
     };
   }
 
-  async function submit(isCurrent?: () => boolean) {
+  async function submit(
+    isCurrent?: () => boolean,
+    submitFiles?: SubmitDraftFiles,
+  ) {
     const intended = state.message;
     const unchanged = { kind: "unchanged" } as const;
     if (
       state.submitting ||
       state.conflict ||
-      !intended.trim() ||
+      (!intended.trim() && !submitFiles) ||
       isCurrent?.() === false
     )
       return unchanged;
@@ -254,11 +263,15 @@ export async function openDraftEditor(
           state.conflict ||
           state.message !== intended ||
           state.stored.message !== intended ||
-          revision === null ||
           isCurrent?.() === false
         )
           return unchanged;
-        const result = await storage.submitDraft({ ...key, revision });
+        const result = submitFiles
+          ? await submitFiles(revision)
+          : revision === null
+            ? unchanged
+            : await storage.submitDraft({ ...key, revision });
+        if (result.kind === "unchanged") return result;
         if (result.kind === "offline") return result;
         const typed = state.message !== intended;
         const conflict =
@@ -276,6 +289,7 @@ export async function openDraftEditor(
         return result;
       });
     } catch (error) {
+      if (error === "files_changed" || error === "files_not_ready") throw error;
       // A device retry may save or reread the text. Only a new submit action can send it.
       lastFailure = state.message === state.stored.message ? "read" : "write";
       publish({ ...state, error });

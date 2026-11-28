@@ -1,0 +1,356 @@
+import {
+  type RefObject,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import type { EntryLanguage } from "../entry/language.ts";
+import {
+  composerFileCopy,
+  draftFileFailure,
+  draftFileName,
+  draftFileNotice,
+  draftFileSize,
+} from "./composer-file-copy.ts";
+import {
+  type DraftFile,
+  type DraftNotice,
+  isFileTransferring,
+} from "./composer-file-workspace.ts";
+import { attachmentCopy } from "./post-attachment-cards.ts";
+import "./draft-attachments.css";
+
+const icons = {
+  attachment:
+    "M21.4 11.5 12 20.9a5 5 0 0 1-7.1-7.1l9.4-9.4a3.3 3.3 0 0 1 4.7 4.7l-9.4 9.4a1.7 1.7 0 0 1-2.4-2.4l8.7-8.7",
+  document:
+    "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm0 0v6h6M8 13h8m-8 4h8",
+  image: "M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 6M16 8h.01",
+  close: "M6 6l12 12M18 6 6 18",
+  failure: "M12 8v4m0 4h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z",
+} as const;
+
+export function DraftFileIcon({ name }: { name: keyof typeof icons }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={icons[name]} />
+    </svg>
+  );
+}
+
+function transferPercent({ upload }: DraftFile) {
+  if (upload.kind === "processing") return 100;
+  if (upload.kind !== "reading") return undefined;
+  const total = upload.length && BigInt(upload.length);
+  return total
+    ? Math.min(100, Number((BigInt(upload.bytesRead) * 100n) / total))
+    : undefined;
+}
+
+function stateText(file: DraftFile, language: EntryLanguage, online: boolean) {
+  const copy = composerFileCopy[language];
+  const { upload } = file;
+  const size = upload.kind === "ready" ? upload.size : file.document.size;
+  const prefix = size === null ? "" : `${draftFileSize(size, language)} · `;
+  if (upload.kind === "failed" || upload.kind === "selected") {
+    const failure = prefix + draftFileFailure(file, language);
+    const canRetry = upload.kind === "selected" || upload.failure.canRetry;
+    return !online && canRetry
+      ? `${failure}. ${copy.retryOffline}`
+      : `${failure}.`;
+  }
+  if (upload.kind === "ready") return prefix + copy.ready;
+  if (upload.kind === "processing") return prefix + copy.processing;
+  const percent = transferPercent(file);
+  return (
+    prefix + copy.uploading + (percent === undefined ? "" : ` · ${percent} %`)
+  );
+}
+
+type TileActions = Pick<
+  Props,
+  "online" | "language" | "disabled" | "holdId"
+> & {
+  file: DraftFile;
+  open(button: HTMLButtonElement): void;
+  remove(restore: boolean): Promise<void>;
+  retry(): Promise<boolean>;
+};
+
+function AttachmentTile({
+  file,
+  language,
+  online,
+  disabled,
+  holdId,
+  open,
+  remove,
+  retry,
+}: TileActions) {
+  const label = composerFileCopy[language];
+  const name = draftFileName(file);
+  const active = isFileTransferring(file);
+  const failed =
+    file.upload.kind === "failed" || file.upload.kind === "selected";
+  const percent = transferPercent(file);
+  const status = useId();
+  const close = useRef<HTMLButtonElement>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const restoreRetry = useRef(false);
+  useLayoutEffect(() => {
+    if (!failed && restoreRetry.current) {
+      restoreRetry.current = false;
+      close.current?.focus({ preventScroll: true });
+    }
+  }, [failed]);
+  return (
+    <li
+      className="draft-attachment"
+      data-draft-file={file.id}
+      data-state={active ? "uploading" : failed ? "failed" : "ready"}
+    >
+      <button
+        className="draft-attachment__name"
+        type="button"
+        aria-describedby={status}
+        onClick={(event) => open(event.currentTarget)}
+      >
+        <DraftFileIcon
+          name={
+            file.document.mimeType?.startsWith("image/") ? "image" : "document"
+          }
+        />
+        <span>{name}</span>
+      </button>
+      <button
+        ref={close}
+        className="draft-attachment__remove"
+        type="button"
+        aria-disabled={disabled || undefined}
+        aria-describedby={holdId}
+        aria-label={active ? label.cancel(name) : label.remove(name)}
+        onClick={(event) => {
+          if (!disabled)
+            void remove(document.activeElement === event.currentTarget);
+        }}
+      >
+        <DraftFileIcon name="close" />
+      </button>
+      <span className="draft-attachment__status" id={status}>
+        {failed && <DraftFileIcon name="failure" />}
+        {stateText(file, language, online)}
+      </span>
+      {active && (
+        <div
+          className="draft-attachment__progress"
+          role="progressbar"
+          aria-label={label.uploadLabel(name)}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent}
+          aria-valuetext={
+            file.upload.kind === "processing" ? label.processing : undefined
+          }
+        >
+          <span style={{ inlineSize: `${percent ?? 0}%` }} />
+        </div>
+      )}
+      {(file.upload.kind === "selected" ||
+        (file.upload.kind === "failed" && file.upload.failure.canRetry)) && (
+        <button
+          ref={retryButton}
+          className="draft-attachment__retry"
+          type="button"
+          aria-label={label.retryName(name)}
+          aria-describedby={holdId ? `${status} ${holdId}` : status}
+          aria-disabled={!online || disabled || undefined}
+          onClick={() => {
+            if (!online || disabled) return;
+            restoreRetry.current =
+              document.activeElement === retryButton.current;
+            void retry().then((started) => {
+              if (!started) restoreRetry.current = false;
+            });
+          }}
+        >
+          {label.retry}
+        </button>
+      )}
+    </li>
+  );
+}
+
+function DraftFileDetails({
+  file,
+  language,
+  from,
+  close,
+}: {
+  file: DraftFile;
+  language: EntryLanguage;
+  from: HTMLButtonElement;
+  close: () => void;
+}) {
+  const text = attachmentCopy[language];
+  const heading = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const modal = dialog.current;
+    if (!modal) return;
+    modal.showModal();
+    closeButton.current?.focus({ preventScroll: true });
+    return () => {
+      modal.close();
+      if (from.isConnected) from.focus({ preventScroll: true });
+    };
+  }, [from]);
+  const name = draftFileName(file);
+  const size =
+    file.upload.kind === "ready" ? file.upload.size : file.document.size;
+  const type =
+    /\.([a-z0-9]{1,8})$/i.exec(name)?.[1]?.toUpperCase() ??
+    file.document.mimeType;
+  return (
+    <dialog
+      className="attachment-details modal-layout draft-file-details"
+      ref={dialog}
+      aria-labelledby={heading}
+      onCancel={(event) => {
+        event.preventDefault();
+        close();
+      }}
+    >
+      <header>
+        <h2 id={heading}>{name}</h2>
+        <button
+          ref={closeButton}
+          type="button"
+          aria-label={text.close}
+          onClick={close}
+        >
+          <DraftFileIcon name="close" />
+        </button>
+      </header>
+      <section
+        className="modal-scroll attachment-body"
+        aria-label={text.details}
+      >
+        <dl>
+          <dt>{text.name}</dt>
+          <dd>{name}</dd>
+          {size !== null && (
+            <>
+              <dt>{text.size}</dt>
+              <dd>{draftFileSize(size, language)}</dd>
+            </>
+          )}
+          {type && (
+            <>
+              <dt>{text.type}</dt>
+              <dd>{type}</dd>
+            </>
+          )}
+        </dl>
+      </section>
+    </dialog>
+  );
+}
+
+type Props = {
+  language: EntryLanguage;
+  thread: boolean;
+  online: boolean;
+  disabled: boolean;
+  holdId?: string;
+  files: DraftFile[];
+  notice: DraftNotice | null;
+  field: RefObject<HTMLTextAreaElement | null>;
+  remove(file: DraftFile): Promise<boolean>;
+  retry(file: DraftFile): Promise<boolean>;
+};
+
+export function DraftAttachmentList({
+  language,
+  thread,
+  online,
+  disabled,
+  holdId,
+  files,
+  notice,
+  field,
+  remove,
+  retry,
+}: Props) {
+  const label = composerFileCopy[language];
+  const list = useRef<HTMLUListElement>(null);
+  const [detail, setDetail] = useState<{
+    id: string;
+    button: HTMLButtonElement;
+  } | null>(null);
+  const selected = detail && files.find(({ id }) => id === detail.id);
+  return (
+    <>
+      {notice && (
+        <p className="draft-attachment-note">
+          {notice.kind === "refused" && <DraftFileIcon name="failure" />}
+          <span>{draftFileNotice(notice, language)}</span>
+        </p>
+      )}
+      {files.length > 0 && (
+        <ul
+          ref={list}
+          className="draft-attachments"
+          aria-label={thread ? label.replyFiles : label.messageFiles}
+        >
+          {files.map((file, index) => (
+            <AttachmentTile
+              key={file.id}
+              file={file}
+              language={language}
+              online={online}
+              disabled={disabled}
+              holdId={holdId}
+              open={(button) => setDetail({ id: file.id, button })}
+              remove={async (restore) => {
+                const adjacent = files[index + 1]?.id ?? files[index - 1]?.id;
+                if (
+                  (await remove(file)) &&
+                  restore &&
+                  field.current?.isConnected
+                ) {
+                  const button =
+                    adjacent &&
+                    list.current?.querySelector<HTMLButtonElement>(
+                      `[data-draft-file="${adjacent}"] .draft-attachment__name`,
+                    );
+                  (button || field.current)?.focus({ preventScroll: true });
+                }
+              }}
+              retry={() => retry(file)}
+            />
+          ))}
+        </ul>
+      )}
+      {detail && selected && (
+        <DraftFileDetails
+          file={selected}
+          from={detail.button}
+          language={language}
+          close={() => setDetail(null)}
+        />
+      )}
+    </>
+  );
+}

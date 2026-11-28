@@ -44,6 +44,7 @@ import {
   allowFixtureBrowserSignIn,
   checkBrowserSignIn,
 } from "./browser-sign-in.ts";
+import { checkChannelArchive } from "./channel-archive.ts";
 import { checkChannelAudience } from "./channel-audience.ts";
 import { checkChannelDirectoryPages } from "./channel-directory-pages.ts";
 import {
@@ -95,6 +96,7 @@ import {
 import { checkPostSearch } from "./post-search.ts";
 import { checkPostWebhookOrigin } from "./post-webhook-origin.ts";
 import { checkPresencePolicy } from "./presence-policy.ts";
+import { checkPrivateRoster } from "./private-roster.ts";
 import { checkProfileImage } from "./profile-image.ts";
 import { checkProfileReads } from "./profile-reads.ts";
 import { checkPublishedPostDocument } from "./published-post-document.ts";
@@ -109,6 +111,7 @@ import { checkSearchScopePolicy } from "./search-scope.ts";
 import { expectedNavigationPost } from "./search-target.ts";
 import { checkSidebarReads } from "./sidebar.ts";
 import { checkSidebarCounters } from "./sidebar-counters.ts";
+import { checkTeamChannelChanges } from "./team-channel-changes.ts";
 import { checkTeamChannelSearch } from "./team-channel-search.ts";
 import { checkThreadFollow } from "./thread-follow.ts";
 import { checkThreadList } from "./thread-list.ts";
@@ -1856,6 +1859,17 @@ await checkSparseSavedPages(
   version,
 );
 
+await checkPrivateRoster(
+  base,
+  create,
+  token,
+  { id: reader.id, token: readerToken },
+  user.id,
+  { id: otherSaver.id, token: otherSaverToken },
+  team.id,
+  version,
+);
+
 const secondLogin = await create("users/login", {
   login_id: username,
   password,
@@ -1924,6 +1938,20 @@ console.log(
   `Mattermost ${version} verified attachment representations, ranges and channel access.`,
 );
 await checkPublishedPostDocument(readerPosts, base, channelId, version);
+await checkTeamChannelChanges(
+  new Configuration({ basePath: base, accessToken: readerToken }),
+  new Configuration({ basePath: base, accessToken: otherSaverToken }),
+  new Configuration({ basePath: base }),
+  team.id,
+  version,
+);
+await checkChannelArchive(
+  base,
+  create,
+  { id: reader.id, token: readerToken },
+  { id: otherSaver.id, token: otherSaverToken },
+  version,
+);
 await checkIntegrationCards(
   base,
   { ...reader, token: readerToken },

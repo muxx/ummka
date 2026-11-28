@@ -1,15 +1,26 @@
 import {
   type RefObject,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { SidebarPreferences } from "../mattermost/workspace-preferences.ts";
 import { composerEnter } from "./composer-enter.ts";
+import {
+  composerFileCopy,
+  draftFileAnnouncement,
+} from "./composer-file-copy.ts";
+import {
+  type ComposerDraftFiles,
+  isFileTransferring,
+} from "./composer-file-workspace.ts";
+import { DraftAttachmentList, DraftFileIcon } from "./DraftAttachmentList.tsx";
 import { DraftPostConfirmation } from "./DraftPostConfirmation.tsx";
 import {
   draftActionFeedback,
@@ -26,6 +37,10 @@ import "./draft.css";
 export type DraftSelection = [number, number, "forward" | "backward" | "none"];
 
 type FieldProps = {
+  attachments?: ComposerDraftFiles;
+  upload?: ReturnType<
+    typeof import("./channel-upload-policy.ts").channelUploadCapability
+  >;
   selections?: Map<string, DraftSelection>;
   language: EntryLanguage;
   sendContext: DraftSendContext;
@@ -154,6 +169,8 @@ function DraftPlace({ connection, channelId, rootId, ...field }: Props) {
 
 function DraftField({
   editor,
+  attachments,
+  upload,
   channelId,
   selections,
   afterRetry,
@@ -183,6 +200,37 @@ function DraftField({
     return unsubscribe;
   }, [editor]);
   const [announcement, setAnnouncement] = useState("");
+  const [fileAnnouncement, setFileAnnouncement] = useState<{
+    message: string;
+    turn: number;
+  } | null>(null);
+  const announceFile = useCallback((message: string) => {
+    setFileAnnouncement((previous) => ({
+      message,
+      turn: (previous?.turn ?? 0) + 1,
+    }));
+  }, []);
+  const files = useSyncExternalStore(
+    attachments?.subscribe ?? ignoreFileUpdates,
+    attachments?.snapshot ?? noFiles,
+  );
+  const checkButton = useRef<HTMLButtonElement>(null);
+  useEffect(
+    () =>
+      attachments?.observe(conversation.name, {
+        visible: () => Boolean(fieldRef.current?.getClientRects().length),
+        notify: (notice) =>
+          announceFile(draftFileAnnouncement(notice, language)),
+        beforeResyncPublish() {
+          if (
+            checkButton.current &&
+            document.activeElement === checkButton.current
+          )
+            fieldRef.current?.focus({ preventScroll: true });
+        },
+      }),
+    [attachments, conversation.name, fieldRef, language, announceFile],
+  );
   const [focusRequest, requestFocus] = useState(afterRetry ? 1 : 0);
   const retryButton = useRef<HTMLButtonElement>(null);
   const id = useId();
@@ -231,9 +279,26 @@ function DraftField({
       ? draftActionFeedback(feedback, language)
       : "";
   const labelSend = state.message.startsWith("/") ? copy.command : copy.send;
-  function submit(amended?: string) {
+  const fileCopy = composerFileCopy[language];
+  const blockedByFiles = fileSendBlock(files);
+  const blockReason = blockedByFiles && fileCopy[blockedByFiles];
+  const fileStateId = `${id}-file-state`;
+  const holdId = files?.syncFailed ? fileStateId : undefined;
+  function submit(amended?: string, textRevision?: string) {
     setSendError("");
-    void sending.begin(amended);
+    const block = fileSendBlock(attachments?.snapshot());
+    if (block) {
+      announceFile(
+        block === "waiting"
+          ? fileCopy.waitAnnouncement
+          : block === "failed"
+            ? fileCopy.failureAnnouncement
+            : fileCopy[block],
+      );
+      return;
+    }
+    const stageFiles = attachments?.prepareSubmission();
+    void sending.begin(amended, textRevision, stageFiles);
   }
   const empty = !state.stored.message;
   const conflictTitle = !empty
@@ -297,6 +362,7 @@ function DraftField({
   useEffect(() => {
     let visible = true;
     const refresh = async () => {
+      void attachments?.resync();
       const before = editor.getSnapshot();
       try {
         await editor.refresh();
@@ -332,7 +398,7 @@ function DraftField({
       window.removeEventListener("pagehide", save);
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [editor, copy]);
+  }, [editor, copy, attachments]);
   useEffect(() => {
     if (state.conflict) setAnnouncement(conflictTitle + ". " + copy.unsaved);
   }, [state.conflict, conflictTitle, copy.unsaved]);
@@ -379,7 +445,12 @@ function DraftField({
       requestFocus((n) => n + 1);
   }
   return (
-    <div className="draft-wrap">
+    <div
+      className="draft-wrap"
+      data-thread-attachments={
+        attachments && editor.location.rootId ? "" : undefined
+      }
+    >
       {state.conflict && (
         <fieldset className="draft-conflict">
           <legend>{conflictTitle}</legend>
@@ -455,7 +526,7 @@ function DraftField({
             <button
               type="button"
               disabled={!online || sending.busy}
-              onClick={() => void sending.begin(undefined, textRevision)}
+              onClick={() => submit(undefined, textRevision)}
             >
               {copy.asText}
             </button>
@@ -512,19 +583,96 @@ function DraftField({
             void editor.flush().catch(() => {});
           }}
         />
+        {attachments && files?.syncFailed && (
+          <p className="draft-attachment-hold">
+            <span id={holdId}>{fileCopy[files.syncFailed]}</span>
+            <button
+              ref={checkButton}
+              className="draft-check-files"
+              type="button"
+              aria-label={fileCopy.checkName}
+              aria-describedby={holdId}
+              aria-busy={files.busy || undefined}
+              aria-disabled={files.busy || undefined}
+              onClick={(event) => {
+                if (files.busy) return;
+                event.currentTarget.focus({ preventScroll: true });
+                void attachments.resync();
+              }}
+            >
+              {files.busy ? fileCopy.checking : fileCopy.check}
+            </button>
+          </p>
+        )}
+        {attachments && files && (
+          <DraftAttachmentList
+            language={language}
+            thread={Boolean(editor.location.rootId)}
+            online={online && upload?.kind === "allowed" && !files.denied}
+            disabled={files.busy || Boolean(holdId) || sending.busy}
+            holdId={holdId}
+            files={files.files}
+            notice={files.notice}
+            field={fieldRef}
+            remove={attachments.remove}
+            retry={(file) =>
+              upload?.kind === "allowed"
+                ? attachments.retry(file, upload)
+                : Promise.resolve(false)
+            }
+          />
+        )}
         <div className="draft-send-row">
+          {attachments && upload?.kind === "allowed" && !files?.denied && (
+            <button
+              className="draft-attach"
+              type="button"
+              aria-label={fileCopy.attach}
+              aria-describedby={holdId}
+              title={fileCopy.attach}
+              aria-disabled={
+                !online ||
+                files?.busy ||
+                Boolean(holdId) ||
+                sending.busy ||
+                Boolean(pending) ||
+                undefined
+              }
+              onClick={() => {
+                if (
+                  !online ||
+                  files?.busy ||
+                  files?.syncFailed ||
+                  sending.busy ||
+                  pending
+                )
+                  return;
+                setFileAnnouncement(null);
+                void attachments.choose(upload);
+              }}
+            >
+              <DraftFileIcon name="attachment" />
+            </button>
+          )}
+          {blockedByFiles && !holdId && (
+            <small id={fileStateId}>{blockReason}</small>
+          )}
           {!online && <small>{copy.offline}</small>}
           <button
             className="draft-send"
             type="button"
             aria-label={labelSend}
+            aria-describedby={blockedByFiles ? fileStateId : undefined}
+            aria-disabled={Boolean(holdId) || undefined}
             title={labelSend}
             disabled={
-              !online ||
-              sending.busy ||
-              pending ||
-              state.conflict ||
-              !state.message.trim()
+              !holdId &&
+              (!online ||
+                sending.busy ||
+                Boolean(pending) ||
+                state.conflict ||
+                Boolean(blockedByFiles) ||
+                (!state.message.trim() && !files?.files.length))
             }
             onClick={() => submit()}
           >
@@ -550,6 +698,13 @@ function DraftField({
       <span className="draft-announcement" role="status">
         {announcement}
       </span>
+      {attachments && (
+        <span className="draft-announcement" role="status">
+          {fileAnnouncement && (
+            <span key={fileAnnouncement.turn}>{fileAnnouncement.message}</span>
+          )}
+        </span>
+      )}
     </div>
   );
 }
@@ -624,4 +779,19 @@ function SendIcon() {
       <path d="M3 4L21 12L3 20L6 12Z M6 12H20" />
     </svg>
   );
+}
+
+const noFiles = () => null;
+const ignoreFileUpdates = () => () => {};
+
+function fileSendBlock(
+  files?: ReturnType<ComposerDraftFiles["snapshot"]> | null,
+) {
+  if (files?.syncFailed) return files.syncFailed;
+  if (files?.busy || files?.files.some(isFileTransferring)) return "waiting";
+  return files?.files.some(
+    (file) => file.upload.kind === "failed" || file.upload.kind === "selected",
+  )
+    ? "failed"
+    : null;
 }
