@@ -215,11 +215,17 @@ export async function checkOpenChannelEvents(
               reopened.queryByText("Edited event reply")
             )
               throw Error("Deleted thread content is still visible");
-            if (
-              (await saved.readSavedPost(channelId, "a".repeat(26))) ||
-              (await saved.readSavedPost(channelId, "q".repeat(26)))
-            )
-              throw Error("SQLite kept the deleted root or its reply");
+            // An exact thread read can report 404 before the event commits.
+            await waitFor(async () => {
+              const [root, reply] = await Promise.all([
+                saved.readSavedPost(channelId, "a".repeat(26)),
+                saved.readSavedPost(channelId, "q".repeat(26)),
+              ]);
+              if (root || reply)
+                throw Error(
+                  `SQLite kept deleted content (root=${Boolean(root)}, reply=${Boolean(reply)})`,
+                );
+            }, options);
             const close = reopened.getByRole("button", {
               name: "Close thread",
             });
