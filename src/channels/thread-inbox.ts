@@ -184,16 +184,18 @@ export function openThreadInbox(
       if (current === rows) current = rows.slice();
       current[index] = { ...row, post: root.post };
     }
-    for (const removed of removedRoots.values()) {
+    const missing = [...removedRoots.values()].flatMap((removed) => {
       const index = removed?.positions[filter];
-      if (
-        !removed ||
-        index === undefined ||
-        current.some(({ id }) => id === removed.row.id)
-      )
-        continue;
+      return removed &&
+        index !== undefined &&
+        !current.some(({ id }) => id === removed.row.id)
+        ? [{ index, row: removed.row }]
+        : [];
+    });
+    // Insert in list order so a later placeholder keeps its original index.
+    for (const { index, row } of missing.sort((a, b) => a.index - b.index)) {
       if (current === rows) current = rows.slice();
-      current.splice(index, 0, removed.row);
+      current.splice(index, 0, row);
     }
     return current;
   }

@@ -4208,3 +4208,112 @@ test("a deleted Inbox row stays redacted across selection and reentry and reopen
     screen.queryByRole("button", { name: /Review this build/ }),
   ).toBeNull();
 });
+
+test.each(["earlier", "later"] as const)(
+  "two deleted Inbox rows keep their places and own drafts when the %s row was removed first",
+  async (firstRemoved) => {
+    const { account, deliver } = liveWorkspace();
+    const sample = inboxRow(account);
+    const initial = await account.readFollowedThreads({
+      teamId: team.id,
+      unread: false,
+    });
+    const [listed] = initial.items;
+    const posts = [
+      { ...sample, message: "Inbox root A" },
+      { ...sample, id: "y".repeat(26), message: "Inbox root B" },
+      { ...sample, id: "n".repeat(26), message: "Inbox root C" },
+    ];
+    const page = posts.map((post) => ({ ...listed, id: post.id, post }));
+    account.readFollowedThreads.mockResolvedValue({ ...initial, items: page });
+    const destination = await account.readPostDestination(sample.id);
+    account.readPostDestination.mockImplementation(async (id) => ({
+      ...destination,
+      postId: id,
+    }));
+    account.readPostAnchor.mockImplementation(async (id) => {
+      const post = posts.find((candidate) => candidate.id === id);
+      if (!post) throw Error("Missing Inbox fixture");
+      return { postId: id, channelId: post.channelId, rootId: null, post };
+    });
+    account.readThreadPage.mockImplementation(async ({ rootId }) => {
+      const post = posts.find((candidate) => candidate.id === rootId);
+      if (!post) throw Error("Missing Inbox fixture");
+      return {
+        kind: "page",
+        root: { ...post, rootId: "", messageSource: undefined },
+        replies: [],
+        next: null,
+      };
+    });
+    const thread = () =>
+      within(screen.getByRole("complementary", { name: "Thread" }));
+    const label = "Reply in thread…";
+    const openInbox = () =>
+      fireEvent.click(screen.getByRole("button", { name: /^Threads/ }));
+    const rowOrder = () =>
+      Array.from(
+        screen
+          .getByRole("tabpanel")
+          .querySelectorAll<HTMLElement>("[data-inbox-id]"),
+      ).map((row) => row.dataset.inboxId);
+    const expected = posts.map(({ id }) => id);
+    const messages = ["  Reply to A 🐻\n", "Reply to B"];
+    const order = firstRemoved === "earlier" ? [0, 1] : [1, 0];
+    await screen.findByText(root.message);
+    openInbox();
+    await screen.findByRole("button", { name: /Inbox root C/ });
+    expect(rowOrder()).toEqual(expected);
+    for (const index of order) {
+      const post = posts[index];
+      fireEvent.click(
+        screen.getByRole("button", { name: new RegExp(post.message) }),
+      );
+      await thread().findByText(post.message);
+      fireEvent.change(await thread().findByRole("textbox", { name: label }), {
+        target: { value: messages[index] },
+      });
+      account.applyChannelPostEvents.mockResolvedValue({
+        result: { kind: "applied" },
+        changes: [{ kind: "remove", id: post.id, channelId: post.channelId }],
+      });
+      await deliver({
+        kind: "deleted",
+        postId: post.id,
+        channelId: post.channelId,
+        rootId: null,
+      });
+      const field = await thread().findByRole<HTMLTextAreaElement>("textbox", {
+        name: label,
+        description: "Message deleted",
+      });
+      expect(field.readOnly).toBe(true);
+      expect(field.value).toBe(messages[index]);
+      expect(rowOrder()).toEqual(expected);
+    }
+    account.readFollowedThreads.mockResolvedValue({
+      ...initial,
+      items: [page[2]],
+    });
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    fireEvent.click(screen.getByRole("button", { name: "Design" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("tablist", { name: "Threads" })).toBeNull(),
+    );
+    openInbox();
+    await screen.findByRole("button", { name: /Inbox root C/ });
+    expect(rowOrder()).toEqual(expected);
+    const removed = screen.getAllByRole("button", { name: "Message deleted" });
+    expect(removed).toHaveLength(2);
+    for (const [index, placeholder] of removed.entries()) {
+      fireEvent.click(placeholder);
+      const field = await thread().findByRole<HTMLTextAreaElement>("textbox", {
+        name: label,
+        description: "Message deleted",
+      });
+      expect(field.value).toBe(messages[index]);
+      expect(field.readOnly).toBe(true);
+    }
+    expect(account.submitDraft).not.toHaveBeenCalled();
+  },
+);
