@@ -604,6 +604,7 @@ test("passes the canonical installation and closes the exact native handle", asy
   expect("stagePost" in connection).toBe(false);
   for (const write of [
     "createChannelBookmark",
+    "changeTeamChannelArchive",
     "createTeamChannel",
     "patchTeamChannel",
     "updateChannelBookmark",
@@ -664,6 +665,7 @@ test("opens a native account by installation and user ID", async () => {
     "applyChannelPostEvents",
     "basePath",
     "changeOwnMembership",
+    "changeTeamChannelArchive",
     "close",
     "confirmPostDelivery",
     "createChannelBookmark",

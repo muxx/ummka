@@ -13,6 +13,7 @@ type ChannelDraft = Omit<CreateChannelRequest, "teamId" | "type"> & {
   type: ChannelKind;
 };
 type TeamChannelTarget = { teamId: string; channelId: string };
+type ChannelArchiveAction = "archive" | "restore";
 
 function checkTarget(teamId: string, channelId: string) {
   if (!isMattermostId(teamId) || !isMattermostId(channelId))
@@ -136,6 +137,36 @@ export function accountTeamChannelChanges(
           200,
           (channel) =>
             channel?.id === channelId && channel.teamId === teamId
+              ? channelId
+              : undefined,
+          active,
+        );
+      }, signal);
+    },
+    changeTeamChannelArchive(
+      target: TeamChannelTarget,
+      action: ChannelArchiveAction,
+      signal?: AbortSignal,
+    ) {
+      return whileOpen((active) => {
+        active.throwIfAborted();
+        const { teamId, channelId } = target;
+        checkTarget(teamId, channelId);
+        if (action === "archive") {
+          return confirmChannelChange(
+            () => api.deleteChannelRaw({ channelId }, { signal: active }),
+            200,
+            (reply) => (reply?.status === "OK" ? channelId : undefined),
+            active,
+          );
+        }
+        if (action !== "restore")
+          throw TypeError("Invalid Mattermost channel archive action.");
+        return confirmChannelChange(
+          () => api.restoreChannelRaw({ channelId }, { signal: active }),
+          200,
+          (channel) =>
+            activeTeamChannel(channel, teamId) && channel.id === channelId
               ? channelId
               : undefined,
           active,

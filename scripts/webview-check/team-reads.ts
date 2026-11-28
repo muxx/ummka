@@ -16,6 +16,7 @@ import {
 } from "../../vendor/mattermost/index.js";
 import { checkDirectoryQuery } from "../contract/compatibility/directory-query.ts";
 import { checkGroupAssociations } from "./group-associations.ts";
+import { checkTeamChannelChanges } from "./team-channel-changes.ts";
 
 export async function checkTeamReads(
   rootAccount: Awaited<ReturnType<typeof openAccountRestConnection>>,
@@ -369,49 +370,7 @@ export async function checkTeamReads(
     throw Error("generated channel read timestamps");
   if (open.items[0].header !== "Current systems")
     throw Error("signed public channel directory topic");
-  const created = await prefixedAccount.createTeamChannel(teamId, {
-    name: "release-calendar",
-    displayName: "Release Calendar",
-    type: "P",
-    purpose: "Upcoming releases",
-    header: "This week",
-  });
-  if (
-    created.kind !== "applied" ||
-    created.channelId !== "teamchannelcontract".padEnd(26, "0")
-  )
-    throw Error("signed team channel creation");
-  const roomId = created.channelId;
-  const updated = await prefixedAccount.patchTeamChannel(
-    { teamId, channelId: roomId },
-    { header: "" },
-  );
-  if (updated.kind !== "applied" || updated.channelId !== roomId)
-    throw Error("signed channel property update");
-  const archiveRoute = `${prefixedAccount.basePath}/api/v4/channels/${roomId}`;
-  for (const query of ["?", "?unexpected=1"]) {
-    const result = await prefixedAccount
-      .fetchApi(archiveRoute + query, { method: "DELETE" })
-      .then(
-        () => null,
-        (error: unknown) => error,
-      );
-    if (!(result instanceof TypeError && result.cause === "operation_denied"))
-      throw Error("archive with a query reached the native transport");
-  }
-  const archived = await api.deleteChannelRaw({ channelId: roomId });
-  if (archived.raw.status !== 200 || (await archived.value()).status !== "OK")
-    throw Error("signed channel archive");
-  const restored = await api.restoreChannelRaw({ channelId: roomId });
-  const active = await restored.value();
-  if (
-    restored.raw.status !== 200 ||
-    active.id !== roomId ||
-    active.teamId !== teamId ||
-    active.type !== "P" ||
-    active.deleteAt !== 0
-  )
-    throw Error("signed channel restoration");
+  await checkTeamChannelChanges(prefixedAccount, teamId);
   const userId = "Abc01234567890123456789012";
   const notification = await api.updateChannelNotifyProps({
     channelId,

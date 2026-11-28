@@ -306,3 +306,141 @@ test("closing an account cancels the exchange and the next account uses its own 
   });
   expect(writes.map(({ connection }) => connection)).toEqual([5, 9]);
 });
+
+test("archives and restores by the same channel ID with one bodyless request each", async () => {
+  const writes = fixture(({ method }) =>
+    Response.json(method === "DELETE" ? { status: "OK" } : channel),
+  );
+  const account = await openAccountRestConnection(server, user);
+  await expect(
+    account.changeTeamChannelArchive(target, "archive"),
+  ).resolves.toEqual(applied);
+  await expect(
+    account.changeTeamChannelArchive(target, "restore"),
+  ).resolves.toEqual(applied);
+  expect(writes).toEqual([
+    {
+      connection: 5,
+      exchange: 21,
+      headers: [],
+      method: "DELETE",
+      url: `${endpoint}/${channelId}`,
+    },
+    {
+      connection: 5,
+      exchange: 22,
+      headers: [],
+      method: "POST",
+      url: `${endpoint}/${channelId}/restore`,
+    },
+  ]);
+});
+
+test.each([
+  ["the wrong HTTP status", "archive", { status: "OK" }, 202],
+  ["an incomplete acknowledgement", "archive", { status: "pending" }, 200],
+  ["an empty receipt", "restore", null, 200],
+  ["another channel ID", "restore", { ...channel, id: otherId }, 200],
+  ["another team ID", "restore", { ...channel, team_id: otherId }, 200],
+  ["an archived channel", "restore", { ...channel, delete_at: 1 }, 200],
+  ["a missing deletion time", "restore", { ...channel, delete_at: null }, 200],
+  ["a direct channel", "restore", { ...channel, type: "D" }, 200],
+] as const)(
+  "returns unconfirmed on %s after exactly one attempt",
+  async (_case, action, body, status) => {
+    const writes = fixture(() => Response.json(body, { status }));
+    const account = await openAccountRestConnection(server, user);
+    await expect(
+      account.changeTeamChannelArchive(target, action),
+    ).resolves.toEqual({ kind: "unconfirmed" });
+    expect(writes).toHaveLength(1);
+  },
+);
+
+test.each(["archive", "restore"] as const)(
+  "a lost %s response never sends another request",
+  async (action) => {
+    const writes = fixture(() => {
+      throw "network";
+    });
+    const account = await openAccountRestConnection(server, user);
+    await expect(
+      account.changeTeamChannelArchive(target, action),
+    ).resolves.toEqual({ kind: "unconfirmed" });
+    expect(writes).toHaveLength(1);
+  },
+);
+
+test("reports a confirmed refusal to restore", async () => {
+  const writes = fixture(() =>
+    Response.json(
+      { status_code: 403, id: "api.context.permissions.app_error" },
+      { status: 403 },
+    ),
+  );
+  const account = await openAccountRestConnection(server, user);
+  await expect(
+    account.changeTeamChannelArchive(target, "restore"),
+  ).resolves.toEqual({
+    kind: "refused",
+    refusal: {
+      status: 403,
+      code: "api.context.permissions.app_error",
+      message: null,
+    },
+  });
+  expect(writes).toHaveLength(1);
+});
+
+test("cancels before sending and rejects an invalid archive action", async () => {
+  const writes = fixture(() => Response.json({ status: "OK" }));
+  expect(await openNativeRestConnection(server)).not.toHaveProperty(
+    "changeTeamChannelArchive",
+  );
+  const account = await openAccountRestConnection(server, user);
+  const stop = new Error("Window changed");
+  await expect(
+    account.changeTeamChannelArchive(
+      target,
+      "archive",
+      AbortSignal.abort(stop),
+    ),
+  ).rejects.toBe(stop);
+  await expect(
+    Reflect.apply(account.changeTeamChannelArchive, undefined, [
+      target,
+      "delete",
+    ]),
+  ).rejects.toThrow(TypeError);
+  expect(writes).toEqual([]);
+  expect(ipc).not.toHaveBeenCalledWith(
+    "prepare_rest_request",
+    expect.anything(),
+  );
+});
+
+test("a late restore receipt stays with the retired account", async () => {
+  const started = deferred<void>();
+  const held = deferred<Response>();
+  const writes = fixture(({ connection }) => {
+    if (connection !== 5) return Response.json({ ...channel, id: otherId });
+    started.resolve();
+    return held.promise;
+  });
+  const account = await openAccountRestConnection(server, user);
+  const abandoned = expect(
+    account.changeTeamChannelArchive(target, "restore"),
+  ).rejects.toBe("cancelled");
+  await started.promise;
+  await account.close();
+  const next = await openAccountRestConnection(server, peer);
+  await expect(
+    next.changeTeamChannelArchive({ ...target, channelId: otherId }, "restore"),
+  ).resolves.toEqual({ kind: "applied", channelId: otherId });
+  held.resolve(Response.json(channel));
+  await abandoned;
+  expect(writes.map(({ connection, url }) => [connection, url])).toEqual([
+    [5, `${endpoint}/${channelId}/restore`],
+    [9, `${endpoint}/${otherId}/restore`],
+  ]);
+});
