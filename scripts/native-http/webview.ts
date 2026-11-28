@@ -2726,6 +2726,7 @@ export function webviewServers(
         "post-edit-history",
         "signed-patch-post",
         "delete-post",
+        "delete-own-root",
         "bulk-channel-view",
         "single-channel-view",
         "clear-channel-view",

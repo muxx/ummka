@@ -122,6 +122,29 @@ pub struct ChannelPostLoad {
     observation_order: i64,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct OwnPostTarget {
+    pub(crate) id: String,
+    pub(crate) user_id: String,
+    pub(crate) channel_id: String,
+    pub(crate) root_id: Option<String>,
+}
+
+pub(crate) struct OwnPostLoad {
+    history: ChannelPostLoad,
+    target: OwnPostTarget,
+    membership_revision: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum OwnPostWrite {
+    Current { post: Box<StoredPost> },
+    Removed,
+    Unavailable,
+}
+
 pub(crate) struct CachedPostObservation {
     owner: HistoryOwner,
     post_id: String,
@@ -208,6 +231,8 @@ const ADVANCE_POST_OBSERVATION: &str =
     "INSERT INTO history_post_observation(owner,priority) VALUES(1,1)
      ON CONFLICT(owner) DO UPDATE SET priority=history_post_observation.priority+1
      RETURNING priority";
+pub(super) const KNOWN_CUTOFF: &str =
+    "SELECT COALESCE(MAX(inaccessible),0) FROM history_window WHERE channel_id=?1";
 
 struct PreviousPost {
     channel_id: String,
@@ -333,7 +358,128 @@ impl ChannelPostLoad {
     }
 }
 
+impl OwnPostTarget {
+    fn matches(&self, post: &StoredPost) -> bool {
+        self.id == post.id
+            && self.channel_id == post.channel_id
+            && self.user_id == post.user_id
+            && self.root_id == post.root_id
+    }
+}
+
+fn membership_revision(tx: &Transaction<'_>, channel: &str) -> rusqlite::Result<Option<String>> {
+    tx.prepare_cached("SELECT empty_revision FROM channel_membership_change WHERE channel_id=?1")?
+        .query_row([channel], |row| row.get(0))
+        .optional()
+        .map(Option::flatten)
+}
+
+fn confirmed_edit_is_visible(
+    tx: &Transaction<'_>,
+    post: &StoredPost,
+    prior: Option<&StoredPost>,
+) -> rusqlite::Result<bool> {
+    let cutoff: i64 = tx
+        .prepare_cached(KNOWN_CUTOFF)?
+        .query_row([&post.channel_id], |row| row.get(0))?;
+    if post.create_at <= cutoff || prior.is_some_and(|row| row.create_at <= cutoff) {
+        return Ok(false);
+    }
+    let Some(root) = &post.root_id else {
+        return Ok(true);
+    };
+    if cutoff == 0 {
+        return Ok(true);
+    }
+    // A limited thread needs a visible root. A previously observed flat page
+    // confirms a visible position for the reply independently of its root.
+    tx.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM history_post WHERE id=?1 AND channel_id=?2 AND create_at>?3)
+            OR EXISTS(SELECT 1 FROM history_window_post p JOIN history_window w ON w.id=p.window_id
+                       WHERE p.post_id=?4 AND p.collapsed=0 AND w.channel_id=?2)",
+    )?
+    .query_row(params![root, post.channel_id, cutoff, post.id], |row| {
+        row.get(0)
+    })
+}
+
 impl AccountHistory {
+    pub(crate) fn begin_own_post_change(
+        &mut self,
+        target: OwnPostTarget,
+    ) -> Result<OwnPostLoad, HistoryError> {
+        if target.user_id != self.owner.account.user_id()
+            || !is_mattermost_id(&target.id)
+            || !is_mattermost_id(&target.channel_id)
+            || target
+                .root_id
+                .as_deref()
+                .is_some_and(|root| !is_mattermost_id(root) || root == target.id)
+        {
+            return Err(HistoryError::InvalidPost);
+        }
+        let owner = self.owner.clone();
+        self.database
+            .access(&owner, TransactionBehavior::Immediate, |tx| {
+                if super::departure::is_departed(tx, &target.channel_id)? {
+                    return Err(HistoryError::InvalidPost);
+                }
+                Ok(OwnPostLoad {
+                    membership_revision: membership_revision(tx, &target.channel_id)?,
+                    history: ChannelPostLoad::begin(tx, owner.clone(), target.channel_id.clone())?,
+                    target,
+                })
+            })
+    }
+
+    pub(crate) fn store_own_post_change(
+        &mut self,
+        load: OwnPostLoad,
+        change: &PostChange,
+    ) -> Result<OwnPostWrite, HistoryError> {
+        if load.history.owner != self.owner {
+            return Err(HistoryError::StaleOwner);
+        }
+        let target = &load.target;
+        let channel = &target.channel_id;
+        if change.identity()? != (target.id.as_str(), channel.as_str())
+            || matches!(change, PostChange::Save(post) if !target.matches(post))
+        {
+            return Err(HistoryError::InvalidPost);
+        }
+        self.database
+            .access(&self.owner, TransactionBehavior::Immediate, |tx| {
+                if super::departure::is_departed(tx, channel)?
+                    || membership_revision(tx, channel)? != load.membership_revision
+                {
+                    return Ok(OwnPostWrite::Unavailable);
+                }
+                let mut read = tx.prepare_cached(READ)?;
+                let prior = read
+                    .query_row([&target.id], StoredPost::from_row)
+                    .optional()?;
+                if prior.as_ref().is_some_and(|post| !target.matches(post)) {
+                    return Err(HistoryError::InvalidPost);
+                }
+                if let PostChange::Save(post) = change {
+                    // A later deletion might have removed this post or its root.
+                    // A different post's deletion does not invalidate an existing row.
+                    if (prior.is_none() && deletion_revision(tx, channel)? != load.history.revision)
+                        || !confirmed_edit_is_visible(tx, post, prior.as_ref())?
+                    {
+                        return Ok(OwnPostWrite::Unavailable);
+                    }
+                }
+                write_changes(tx, &load.history, std::slice::from_ref(change), false)?;
+                match change {
+                    PostChange::Save(_) => Ok(OwnPostWrite::Current {
+                        post: Box::new(read.query_row([&target.id], StoredPost::from_row)?),
+                    }),
+                    PostChange::Remove { .. } => Ok(OwnPostWrite::Removed),
+                }
+            })
+    }
+
     pub fn begin_channel_load(
         &mut self,
         channel_id: &str,

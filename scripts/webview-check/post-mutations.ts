@@ -1,4 +1,6 @@
-import type { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
+import { invoke } from "@tauri-apps/api/core";
+import { channelPostChange } from "../../src/mattermost/channel-post-records.ts";
+import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 import { type Configuration, PostsApi } from "../../vendor/mattermost/index.js";
 
 export async function checkPostMutations(
@@ -39,6 +41,46 @@ export async function checkPostMutations(
   )
     throw Error("reply creation lost its root or message");
   if (!reply.id) throw Error("reply has no identity");
+  const siblingId = "ownpostsibling".padEnd(26, "0");
+  const savedPost = {
+    userId,
+    channelId,
+    createAt: 100,
+    updateAt: 100,
+    editAt: 0,
+    deleteAt: 0,
+    type: "",
+    hashtags: "",
+    isPinned: false,
+  };
+  const load = await invoke<number>("begin_channel_history_load", {
+    rid: account.rid,
+    channelId,
+  });
+  await invoke("store_channel_history_changes", {
+    rid: account.rid,
+    load,
+    changes: [
+      channelPostChange(channelId, post.id, {
+        ...savedPost,
+        id: post.id,
+        rootId: "",
+        message: "Root **text**",
+      }),
+      channelPostChange(channelId, reply.id, {
+        ...savedPost,
+        id: reply.id,
+        rootId: post.id,
+        message,
+      }),
+      channelPostChange(channelId, siblingId, {
+        ...savedPost,
+        id: siblingId,
+        rootId: post.id,
+        message: "Sibling",
+      }),
+    ],
+  });
   const api = new PostsApi(prefixed);
   const edited = await api.patchPost({
     postId: reply.id,
@@ -90,16 +132,60 @@ export async function checkPostMutations(
     throw Error(
       "The signed account lost a historical message or its timestamp",
     );
-  const changed = await account.editOwnPostMessage(
-    target,
-    "Правка **через аккаунт**\nСо второй строки",
+  const savedAtNotification: ReturnType<typeof account.readSavedPost>[] = [];
+  const stop = account.subscribeToChannelHistory(
+    channelId,
+    (_signal, changes) => {
+      const id = changes?.[0]?.id;
+      if (id) savedAtNotification.push(account.readSavedPost(channelId, id));
+    },
   );
-  if (
-    changed.id !== reply.id ||
-    changed.message !== "Rendered edit" ||
-    changed.messageSource !== "Правка **через аккаунт**\nСо второй строки" ||
-    changed.editAt !== 302
-  )
-    throw Error("The signed account lost the server's canonical post edit");
-  await account.deleteOwnPost(target);
+  try {
+    const changed = await account.editOwnPostMessage(
+      target,
+      "Правка **через аккаунт**\nСо второй строки",
+    );
+    const edited = await savedAtNotification[0];
+    if (
+      changed.id !== reply.id ||
+      changed.message !== "Rendered edit" ||
+      changed.messageSource !== "Правка **через аккаунт**\nСо второй строки" ||
+      changed.editAt !== 302 ||
+      edited?.message !== changed.message ||
+      edited.messageSource !== changed.messageSource
+    )
+      throw Error(
+        "The signed account did not store the canonical edit before notifying",
+      );
+    await account.deleteOwnPost(target);
+    if (
+      (await savedAtNotification[1]) !== null ||
+      (await account.readSavedPost(channelId, siblingId))?.message !==
+        "Sibling" ||
+      (await account.readSavedPost(channelId, post.id))?.rootId !== null
+    )
+      throw Error(
+        "The reply deletion changed the root or its neighboring reply",
+      );
+    await account.deleteOwnPost({
+      id: post.id,
+      userId,
+      channelId,
+      rootId: null,
+    });
+    if (savedAtNotification.length !== 3)
+      throw Error("Missing notification after root deletion");
+    if ((await savedAtNotification[2]) !== null)
+      throw Error("The root still existed when subscribers were notified");
+  } finally {
+    stop();
+  }
+  const restored = await openAccountRestConnection(account.basePath, userId);
+  try {
+    for (const id of [post.id, reply.id, siblingId])
+      if ((await restored.readSavedPost(channelId, id)) !== null)
+        throw Error("The deleted thread survived reopening native history");
+  } finally {
+    await restored.close();
+  }
 }

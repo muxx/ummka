@@ -106,6 +106,8 @@ import {
   type MembershipTarget,
 } from "./own-membership.ts";
 import {
+  assertOwnPostTarget,
+  ConfirmedPostHistoryError,
   deleteOwnPost,
   editOwnPostMessage,
   type OwnPostTarget,
@@ -269,6 +271,57 @@ export async function openAccountRestConnection(
   };
   let latestPolicyRead: symbol | undefined;
   let liveFileUpload: ServerPolicy["fileUpload"];
+  async function changeOwnPostHistory(
+    target: OwnPostTarget,
+    submit: (
+      target: OwnPostTarget,
+      active: AbortSignal,
+    ) => Promise<ReturnType<typeof channelPostChange>>,
+    signal?: AbortSignal,
+  ) {
+    const address = { ...target };
+    return withAccountLifetime(async (active) => {
+      active.throwIfAborted();
+      assertOwnPostTarget(userId, address);
+      const load = await invoke<number>("begin_own_post_history_change", {
+        rid,
+        target: address,
+      });
+      let change: ReturnType<typeof channelPostChange>;
+      try {
+        active.throwIfAborted();
+        change = await submit(address, active);
+      } catch (error) {
+        await historyWriter.cancel(load).catch(() => {});
+        throw error;
+      }
+      type OwnPostCommit =
+        | { kind: "current"; post: LocalPost }
+        | { kind: "removed" | "unavailable" };
+      const commit = await invoke<OwnPostCommit>(
+        "store_own_post_history_change",
+        {
+          rid,
+          load,
+          change,
+        },
+      ).catch((error: unknown) => {
+        active.throwIfAborted();
+        throw new ConfirmedPostHistoryError(error);
+      });
+      active.throwIfAborted();
+      const saved =
+        commit.kind === "current" && change.kind === "save"
+          ? { ...commit.post, kind: "save" as const }
+          : commit.kind === "removed" && change.kind === "remove"
+            ? change
+            : null;
+      if (!saved) throw new ConfirmedPostHistoryError("unavailable");
+      historyChanges.notify(address.channelId, active, [saved]);
+      return saved;
+    }, signal);
+  }
+
   function readSavedProfiles(query: VisibleProfileQuery) {
     return readWhileOpen(() =>
       invoke<SavedProfiles>("read_saved_profiles", { rid, query }),
@@ -315,22 +368,29 @@ export async function openAccountRestConnection(
       message: string,
       signal?: AbortSignal,
     ) {
-      const change = await readWhileOpen(
-        () => editOwnPostMessage(posts, userId, target, message, signal),
+      const change = await changeOwnPostHistory(
+        target,
+        (address, active) =>
+          editOwnPostMessage(posts, userId, address, message, active),
         signal,
       );
-      historyChanges.notify(change.channelId, signal, [change]);
+      if (change.kind !== "save")
+        throw new ConfirmedPostHistoryError("invalid_history_result");
       return change;
     },
     async deleteOwnPost(target: OwnPostTarget, signal?: AbortSignal) {
-      const { channelId, id } = target;
-      await readWhileOpen(
-        () => deleteOwnPost(posts, userId, target, signal),
+      await changeOwnPostHistory(
+        target,
+        async (address, active) => {
+          await deleteOwnPost(posts, userId, address, active);
+          return {
+            kind: "remove",
+            channelId: address.channelId,
+            id: address.id,
+          };
+        },
         signal,
       );
-      historyChanges.notify(channelId, signal, [
-        { kind: "remove", channelId, id },
-      ]);
     },
     readPostEditHistory(target: OwnPostTarget, signal?: AbortSignal) {
       return readWhileOpen(

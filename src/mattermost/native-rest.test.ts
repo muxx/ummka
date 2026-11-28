@@ -102,7 +102,10 @@ test("a local read uses only this account's native resource and keeps an unknown
 test.each(["edit", "delete"])(
   "closing the account drops a late %s confirmation",
   async (action) => {
-    ipc.mockResolvedValueOnce(41);
+    ipc
+      .mockResolvedValue(undefined)
+      .mockResolvedValueOnce(41)
+      .mockResolvedValueOnce(7);
     const userId = "a".repeat(26);
     const account = await openAccountRestConnection(
       "https://chat.example.test",
@@ -132,6 +135,10 @@ test.each(["edit", "delete"])(
           }
         : { status: "OK" };
     let finish!: () => void;
+    let sent!: () => void;
+    const started = new Promise<void>((resolve) => {
+      sent = resolve;
+    });
     const pending = new Promise<void>((resolve) => {
       finish = resolve;
     });
@@ -141,6 +148,7 @@ test.each(["edit", "delete"])(
         action === "edit" ? "patchPostRaw" : "deletePostRaw",
       )
       .mockImplementationOnce(async () => {
+        sent();
         await pending;
         return { raw: Response.json(response), value: async () => response };
       });
@@ -150,12 +158,16 @@ test.each(["edit", "delete"])(
         : account.deleteOwnPost(target);
     try {
       const operation = run();
+      await started;
       expect(request).toHaveBeenCalledOnce();
       await account.close();
       finish();
       await expect(operation).rejects.toBe("cancelled");
       await expect(run()).rejects.toBe("unknown_connection");
       expect(request).toHaveBeenCalledTimes(1);
+      expect(ipc.mock.calls.map(([command]) => command)).not.toContain(
+        "store_own_post_history_change",
+      );
     } finally {
       request.mockRestore();
     }

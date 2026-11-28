@@ -61,6 +61,288 @@ fn apply(
     Ok(())
 }
 
+#[cfg(test)]
+fn own_target(id: &str, root: Option<&str>) -> crate::history::OwnPostTarget {
+    crate::history::OwnPostTarget {
+        id: id.into(),
+        user_id: ALICE.into(),
+        channel_id: CHANNEL.into(),
+        root_id: root.map(str::to_owned),
+    }
+}
+
+#[test]
+fn confirmed_own_changes_are_durable_and_do_not_claim_a_surrounding_page()
+-> Result<(), HistoryError> {
+    use crate::history::OwnPostWrite;
+
+    let root = tempfile::tempdir().unwrap();
+    let alice = account(URL, ALICE);
+    let mut writer = AccountHistory::open(root.path(), &alice)?;
+    apply(
+        &mut writer,
+        CHANNEL,
+        &[
+            save(ROOT, CHANNEL, None, 50, "root"),
+            save(REPLY, CHANNEL, Some(ROOT), 50, "reply"),
+            save(OTHER, CHANNEL, Some(ROOT), 50, "neighbor"),
+        ],
+    )?;
+    let edit = writer.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
+    let OwnPostWrite::Current { post } =
+        writer.store_own_post_change(edit, &save(REPLY, CHANNEL, Some(ROOT), 52, "edited"))?
+    else {
+        panic!("Expected the edited reply");
+    };
+    assert_eq!(post.message, "edited");
+    let mut reader = AccountHistory::open(root.path(), &alice)?;
+    assert_eq!(reader.read_post(REPLY)?, Some(*post));
+
+    let edit = writer.begin_own_post_change(own_target(UNSEEN, None))?;
+    assert!(matches!(
+        writer.store_own_post_change(edit, &save(UNSEEN, CHANNEL, None, 54, "link-only"))?,
+        OwnPostWrite::Current { .. }
+    ));
+    assert!(reader.read_post(UNSEEN)?.is_some());
+    assert!(
+        reader
+            .read_window_around(CHANNEL, false, UNSEEN, 1, 1)?
+            .is_none()
+    );
+
+    let remove_reply = writer.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
+    assert_eq!(
+        writer.store_own_post_change(remove_reply, &remove(REPLY))?,
+        OwnPostWrite::Removed
+    );
+    assert!(reader.read_post(REPLY)?.is_none());
+    assert!(reader.read_post(ROOT)?.is_some());
+    assert!(reader.read_post(OTHER)?.is_some());
+    let remove_thread = writer.begin_own_post_change(own_target(ROOT, None))?;
+    assert_eq!(
+        writer.store_own_post_change(remove_thread, &remove(ROOT))?,
+        OwnPostWrite::Removed
+    );
+    drop(writer);
+    let mut reopened = AccountHistory::open(root.path(), &alice)?;
+    assert!(reopened.read_post(ROOT)?.is_none());
+    assert!(reopened.read_post(OTHER)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn confirmed_own_edit_returns_the_stored_winner_or_respects_deletion() -> Result<(), HistoryError> {
+    use crate::history::OwnPostWrite;
+
+    let root = tempfile::tempdir().unwrap();
+    let alice = account(URL, ALICE);
+    let mut writer = AccountHistory::open(root.path(), &alice)?;
+    let mut events = AccountHistory::open(root.path(), &alice)?;
+    apply(
+        &mut events,
+        CHANNEL,
+        &[
+            save(ROOT, CHANNEL, None, 50, "root"),
+            save(REPLY, CHANNEL, Some(ROOT), 50, "cached"),
+            save(OTHER, CHANNEL, None, 50, "unrelated"),
+        ],
+    )?;
+    let mut version = 51;
+    for equal in [false, true] {
+        let edit = writer.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
+        for _ in 0..2 {
+            apply(
+                &mut events,
+                CHANNEL,
+                &[save(REPLY, CHANNEL, Some(ROOT), version, "other client")],
+            )?;
+        }
+        let OwnPostWrite::Current { post } = writer.store_own_post_change(
+            edit,
+            &save(
+                REPLY,
+                CHANNEL,
+                Some(ROOT),
+                if equal { version } else { version - 1 },
+                "late acknowledgement",
+            ),
+        )?
+        else {
+            panic!("Expected the already stored version");
+        };
+        assert_eq!(post.update_at, version);
+        assert_eq!(post.message, "other client");
+        version += 1;
+    }
+
+    let edit = writer.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
+    apply(&mut events, CHANNEL, &[remove(OTHER)])?;
+    assert!(
+        matches!(writer.store_own_post_change(edit, &save(REPLY, CHANNEL, Some(ROOT), version, "valid after unrelated removal"))?, OwnPostWrite::Current { post } if post.message == "valid after unrelated removal")
+    );
+    apply(
+        &mut events,
+        CHANNEL,
+        &[save(
+            REPLY,
+            CHANNEL,
+            Some(ROOT),
+            version,
+            "later equal event",
+        )],
+    )?;
+    assert_eq!(
+        events.read_post(REPLY)?.unwrap().message,
+        "valid after unrelated removal"
+    );
+    let edit = writer.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
+    apply(&mut events, CHANNEL, &[remove(ROOT)])?;
+    assert_eq!(
+        writer.store_own_post_change(
+            edit,
+            &save(REPLY, CHANNEL, Some(ROOT), version + 1, "must not return")
+        )?,
+        OwnPostWrite::Unavailable
+    );
+    assert!(events.read_post(REPLY)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn known_cutoff_requires_a_visible_root_or_a_confirmed_flat_reply() -> Result<(), HistoryError> {
+    use crate::history::{ChannelHistoryPage, OwnPostWrite, WindowSource};
+
+    let root = tempfile::tempdir().unwrap();
+    let mut view = AccountHistory::open(root.path(), &account(URL, ALICE))?;
+    let mut page = ChannelHistoryPage {
+        channel_id: CHANNEL.into(),
+        collapsed_threads: false,
+        source: WindowSource::Latest,
+        order: vec![],
+        changes: vec![],
+        prev_post_id: None,
+        next_post_id: None,
+        first_inaccessible_post_time: Some(50),
+    };
+    let baseline = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_window(baseline, &page)?;
+    let reply_at = |version, message| {
+        let PostChange::Save(mut reply) = save(REPLY, CHANNEL, Some(ROOT), version, message) else {
+            unreachable!()
+        };
+        reply.create_at = 80;
+        PostChange::Save(reply)
+    };
+    let edit = view.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
+    assert_eq!(
+        view.store_own_post_change(edit, &reply_at(81, "unverified reply"))?,
+        OwnPostWrite::Unavailable
+    );
+    assert!(view.read_post(REPLY)?.is_none());
+    page.order.push(REPLY.into());
+    page.changes.push(reply_at(81, "flat reply"));
+    let flat = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_window(flat, &page)?;
+    let edit = view.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
+    assert!(
+        matches!(view.store_own_post_change(edit, &reply_at(82, "confirmed flat edit"))?, OwnPostWrite::Current { post } if post.message == "confirmed flat edit")
+    );
+    assert!(view.read_post(ROOT)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn own_post_ticket_preserves_cutoff_membership_and_login_scope() -> Result<(), HistoryError> {
+    use crate::history::{ChannelHistoryPage, OwnPostWrite, WindowSource};
+
+    let root = tempfile::tempdir().unwrap();
+    let alice = account(URL, ALICE);
+    let team = "t".repeat(26);
+    let mut writer = AccountHistory::open(root.path(), &alice)?;
+    let mut observer = AccountHistory::open(root.path(), &alice)?;
+    apply(
+        &mut observer,
+        CHANNEL,
+        &[save(ROOT, CHANNEL, None, 50, "cached")],
+    )?;
+    observer.write(|tx| {
+        tx.execute_batch(
+            "WITH RECURSIVE channels(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM channels WHERE n<256)
+             INSERT INTO history_window(channel_id,collapsed,inaccessible)
+             SELECT printf('%026d',n),0,99 FROM channels;
+             ANALYZE;",
+        )?;
+        let plan: String = tx.query_row(
+            &format!("EXPLAIN QUERY PLAN {}", crate::history::posts::KNOWN_CUTOFF),
+            [CHANNEL],
+            |row| row.get(3),
+        )?;
+        assert!(plan.contains("history_window_by_channel"), "{plan}");
+        println!("SQLite own-edit cutoff lookup: {plan}");
+        Ok(())
+    })?;
+
+    let edit = writer.begin_own_post_change(own_target(ROOT, None))?;
+    let cutoff = observer.begin_channel_load(CHANNEL)?;
+    observer.apply_channel_window(
+        cutoff,
+        &ChannelHistoryPage {
+            channel_id: CHANNEL.into(),
+            collapsed_threads: false,
+            source: WindowSource::Latest,
+            order: vec![],
+            changes: vec![],
+            prev_post_id: None,
+            next_post_id: None,
+            first_inaccessible_post_time: Some(50),
+        },
+    )?;
+    assert_eq!(
+        writer.store_own_post_change(edit, &save(ROOT, CHANNEL, None, 51, "outside cutoff"))?,
+        OwnPostWrite::Unavailable
+    );
+    assert_eq!(observer.read_post(ROOT)?.unwrap().message, "cached");
+
+    observer.write(|tx| {
+        tx.execute(
+            "INSERT INTO channel_membership_change(channel_id,team_id) VALUES(?1,?2)",
+            params![CHANNEL, team],
+        )
+    })?;
+    let edit = writer.begin_own_post_change(own_target(ROOT, None))?;
+    let departure = observer
+        .begin_channel_membership_update(&team, CHANNEL)?
+        .unwrap();
+    assert!(observer.finish_channel_membership_update(&departure, false)?);
+    let return_to_channel = observer
+        .begin_channel_membership_update(&team, CHANNEL)?
+        .unwrap();
+    assert!(observer.finish_channel_membership_update(&return_to_channel, true)?);
+    assert_eq!(
+        writer.store_own_post_change(edit, &save(ROOT, CHANNEL, None, 52, "retired access"))?,
+        OwnPostWrite::Unavailable
+    );
+    assert!(observer.read_post(ROOT)?.is_none());
+
+    let edit = writer.begin_own_post_change(own_target(ROOT, None))?;
+    let mut database = HistoryDatabase::open(root.path(), URL)?;
+    database.new_login(&alice)?;
+    let mut current = AccountHistory::open(root.path(), &alice)?;
+    let replacement = save(ROOT, CHANNEL, None, 53, "other entrance");
+    assert_eq!(
+        writer.store_own_post_change(edit, &replacement),
+        Err(HistoryError::StaleOwner)
+    );
+    assert!(current.read_post(ROOT)?.is_none());
+    let mut foreign = own_target(ROOT, None);
+    foreign.user_id = BOB.into();
+    assert!(matches!(
+        current.begin_own_post_change(foreign),
+        Err(HistoryError::InvalidPost)
+    ));
+    Ok(())
+}
+
 fn check_plans(view: &mut AccountHistory) -> Result<(), HistoryError> {
     view.write(|tx| {
         tx.execute("WITH RECURSIVE seq(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM seq WHERE n<2047)
