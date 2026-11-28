@@ -290,14 +290,21 @@ export async function launchWebview(
             "-s",
             "UmmkaDirectoryBack:I",
             "ImeTracker:I",
+            "InputMethodService:E",
           ),
           adb("shell", "dumpsys", "input"),
         ]);
         if (ime.status === "fulfilled") {
           const lines = ime.value.split("\n");
           const start = lines.findIndex((line) => line.includes(marker));
-          if (start >= 0)
-            console.log(lines.slice(start, start + 24).join("\n"));
+          if (start >= 0) {
+            const records = lines
+              .slice(start + 1)
+              .filter((line) =>
+                /ImeTracker:|Back callback invoked on a hidden IME/u.test(line),
+              );
+            console.log([lines[start], ...records.slice(0, 23)].join("\n"));
+          }
         }
         if (input.status === "fulfilled") {
           const elapsed = Date.now() - rapidBackStart;
