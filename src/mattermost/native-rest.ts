@@ -951,7 +951,13 @@ export async function openAccountRestConnection(
         historyWriter,
         query,
         signal,
-        (changes) => historyChanges.notify(channelId, signal, changes),
+        (changes, order) =>
+          historyChanges.notify(
+            channelId,
+            signal,
+            changes,
+            query.kind === "latest" ? order : undefined,
+          ),
       );
     },
     close() {
