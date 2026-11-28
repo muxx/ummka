@@ -604,6 +604,8 @@ test("passes the canonical installation and closes the exact native handle", asy
   expect("stagePost" in connection).toBe(false);
   for (const write of [
     "createChannelBookmark",
+    "createTeamChannel",
+    "patchTeamChannel",
     "updateChannelBookmark",
     "deleteChannelBookmark",
     "moveChannelBookmark",
@@ -665,6 +667,7 @@ test("opens a native account by installation and user ID", async () => {
     "close",
     "confirmPostDelivery",
     "createChannelBookmark",
+    "createTeamChannel",
     "deleteChannelBookmark",
     "deleteOwnPost",
     "dismissPendingPost",
@@ -689,6 +692,7 @@ test("opens a native account by installation and user ID", async () => {
     "openDraftFileWorkspace",
     "openRecentMentions",
     "openRecipientConversation",
+    "patchTeamChannel",
     "readAccountDirectory",
     "readAssociatedMentionGroups",
     "readChannelBookmarks",

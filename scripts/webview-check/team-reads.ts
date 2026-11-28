@@ -369,39 +369,26 @@ export async function checkTeamReads(
     throw Error("generated channel read timestamps");
   if (open.items[0].header !== "Current systems")
     throw Error("signed public channel directory topic");
-  const created = await api.createChannelRaw({
-    createChannelRequest: {
-      teamId,
-      name: "release-calendar",
-      displayName: "Release Calendar",
-      type: "P",
-      purpose: "Upcoming releases",
-      header: "This week",
-    },
+  const created = await prefixedAccount.createTeamChannel(teamId, {
+    name: "release-calendar",
+    displayName: "Release Calendar",
+    type: "P",
+    purpose: "Upcoming releases",
+    header: "This week",
   });
-  const room = await created.value();
   if (
-    created.raw.status !== 201 ||
-    room.id !== "teamchannelcontract".padEnd(26, "0") ||
-    room.teamId !== teamId ||
-    room.creatorId !== "Abc01234567890123456789012" ||
-    room.type !== "P"
+    created.kind !== "applied" ||
+    created.channelId !== "teamchannelcontract".padEnd(26, "0")
   )
     throw Error("signed team channel creation");
-  const updated = await api.patchChannelRaw({
-    channelId: room.id,
-    patchChannelRequest: { header: "" },
-  });
-  const patched = await updated.value();
-  if (
-    updated.raw.status !== 200 ||
-    patched.id !== room.id ||
-    patched.name !== "release-calendar" ||
-    patched.header !== "" ||
-    patched.purpose !== room.purpose
-  )
+  const roomId = created.channelId;
+  const updated = await prefixedAccount.patchTeamChannel(
+    { teamId, channelId: roomId },
+    { header: "" },
+  );
+  if (updated.kind !== "applied" || updated.channelId !== roomId)
     throw Error("signed channel property update");
-  const archiveRoute = `${prefixedAccount.basePath}/api/v4/channels/${room.id}`;
+  const archiveRoute = `${prefixedAccount.basePath}/api/v4/channels/${roomId}`;
   for (const query of ["?", "?unexpected=1"]) {
     const result = await prefixedAccount
       .fetchApi(archiveRoute + query, { method: "DELETE" })
@@ -412,16 +399,16 @@ export async function checkTeamReads(
     if (!(result instanceof TypeError && result.cause === "operation_denied"))
       throw Error("archive with a query reached the native transport");
   }
-  const archived = await api.deleteChannelRaw({ channelId: room.id });
+  const archived = await api.deleteChannelRaw({ channelId: roomId });
   if (archived.raw.status !== 200 || (await archived.value()).status !== "OK")
     throw Error("signed channel archive");
-  const restored = await api.restoreChannelRaw({ channelId: room.id });
+  const restored = await api.restoreChannelRaw({ channelId: roomId });
   const active = await restored.value();
   if (
     restored.raw.status !== 200 ||
-    active.id !== room.id ||
+    active.id !== roomId ||
     active.teamId !== teamId ||
-    active.type !== room.type ||
+    active.type !== "P" ||
     active.deleteAt !== 0
   )
     throw Error("signed channel restoration");
