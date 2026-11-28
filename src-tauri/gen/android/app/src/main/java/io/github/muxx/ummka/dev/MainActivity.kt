@@ -86,12 +86,12 @@ class MainActivity : TauriActivity() {
     // is still on screen. Insets report target visibility before it animates out.
     var registered = false
     var visible = false
-    var gesture = false
+    var editingAtBackStart: Boolean? = null
     var dismissed = false
     val transitions = mutableSetOf<WindowInsetsAnimationCompat>()
     lateinit var keyboard: OnBackPressedCallback
     fun updateKeyboardBack() {
-      val active = gesture || (!dismissed && (visible || transitions.isNotEmpty()))
+      val active = editingAtBackStart != null || (!dismissed && (visible || transitions.isNotEmpty()))
       if (active == registered) return
       registered = active
       if (active) onBackPressedDispatcher.addCallback(this, keyboard)
@@ -100,20 +100,24 @@ class MainActivity : TauriActivity() {
     keyboard = object : OnBackPressedCallback(true) {
       override fun handleOnBackStarted(backEvent: BackEventCompat) {
         // Predictive Back keeps its first owner even if the IME finishes hiding mid-swipe.
-        gesture = true
+        editingAtBackStart = currentFocus?.onCheckIsTextEditor() == true
       }
 
       override fun handleOnBackCancelled() {
-        gesture = false
+        editingAtBackStart = null
         updateKeyboardBack()
       }
 
       override fun handleOnBackPressed() {
-        gesture = false
+        val editing = editingAtBackStart ?: (currentFocus?.onCheckIsTextEditor() == true)
+        editingAtBackStart = null
         // A separate Back can continue navigating while this dismissal animates.
         dismissed = true
         updateKeyboardBack()
-        WindowCompat.getInsetsController(window, root).hide(ime)
+        // Android gives its IME the Back in a focused editor. A separate Back
+        // can reach the Activity before it receives the insets for that hide.
+        if (editing) onBackPressedDispatcher.onBackPressed()
+        else WindowCompat.getInsetsController(window, root).hide(ime)
       }
     }
     ViewCompat.setWindowInsetsAnimationCallback(root, object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
@@ -147,7 +151,7 @@ class MainActivity : TauriActivity() {
       override fun onStop(owner: LifecycleOwner) {
         transitions.clear()
         visible = false
-        gesture = false
+        editingAtBackStart = null
         dismissed = false
         updateKeyboardBack()
       }
