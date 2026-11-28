@@ -63,7 +63,10 @@ download definitions-12.1.0.yaml "https://raw.githubusercontent.com/mattermost/m
 download definitions.yaml "$upstream/definitions.yaml" 5c0f1f17fc06f6d7d105f59fdffe60204a9862c99593b7ad33cf908871660d96
 download "$generator" "https://repo.maven.apache.org/maven2/org/openapitools/openapi-generator-cli/7.27.0/$generator" db9c4b738727698748746144394cb7ee96512fe50166555baaeeca9311ee1dba
 
-npm run contract:build -- "$cache" "$work/openapi.json" "$work/native-auth.json"
+mkdir "$work/sources"
+ln "$cache"/*.yaml "$work/sources/"
+cp contracts/mattermost/own-channel-join-request.yaml "$work/sources/"
+npm run contract:build -- "$work/sources" "$work/openapi.json" "$work/native-auth.json"
 "$JAVA_HOME/bin/java" -jar "$cache/$generator" validate -i "$work/openapi.json"
 "$JAVA_HOME/bin/java" -jar "$cache/$generator" validate -i "$work/native-auth.json"
 "$JAVA_HOME/bin/java" -jar "$cache/$generator" generate -g rust \
@@ -367,7 +370,7 @@ post.metadata?.images?.["https://fixture.invalid/sample.png"]?.frameCount satisf
 post.metadata?.images?.map((image: unknown) => image);
 TS
 strict_tsc --noEmit --allowImportingTsExtensions "$work/transport-types.ts"
-UMMKA_CONTRACT_SOURCES="$cache" UMMKA_CONTRACT_WORK="$work" npm run contract:test
+UMMKA_CONTRACT_SOURCES="$work/sources" UMMKA_CONTRACT_WORK="$work" npm run contract:test
 bindings=vendor/mattermost
 native_bindings=vendor/mattermost-native
 if [ "${1-}" = "--write-bindings" ]; then

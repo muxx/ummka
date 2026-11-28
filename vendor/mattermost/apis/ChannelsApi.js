@@ -1,6 +1,7 @@
 import * as runtime from '../runtime.js';
 import { AddChannelMemberRequestToJSON, } from '../models/AddChannelMemberRequest.js';
 import { ChannelFromJSON, } from '../models/Channel.js';
+import { ChannelJoinRequestFromJSON, } from '../models/ChannelJoinRequest.js';
 import { ChannelMemberFromJSON, } from '../models/ChannelMember.js';
 import { ChannelMemberCountByGroupFromJSON, } from '../models/ChannelMemberCountByGroup.js';
 import { ChannelNotifyPropsToJSON, } from '../models/ChannelNotifyProps.js';
@@ -12,6 +13,8 @@ import { PatchChannelRequestToJSON, } from '../models/PatchChannelRequest.js';
 import { PostListFromJSON, } from '../models/PostList.js';
 import { SidebarCategoryWithChannelsFromJSON, SidebarCategoryWithChannelsToJSON, } from '../models/SidebarCategoryWithChannels.js';
 import { StatusOKFromJSON, } from '../models/StatusOK.js';
+import { SubmitChannelJoinRequestRequestToJSON, } from '../models/SubmitChannelJoinRequestRequest.js';
+import { SubmitChannelJoinRequestResultFromJSON, } from '../models/SubmitChannelJoinRequestResult.js';
 import { ViewChannel200ResponseFromJSON, } from '../models/ViewChannel200Response.js';
 import { ViewChannelRequestToJSON, } from '../models/ViewChannelRequest.js';
 export class ChannelsApi extends runtime.BaseAPI {
@@ -675,6 +678,37 @@ export class ChannelsApi extends runtime.BaseAPI {
         const response = await this.getManagedCategoriesRaw(requestParameters, initOverrides);
         return await response.value();
     }
+    async getMyChannelJoinRequestRequestOpts(requestParameters) {
+        if (requestParameters['channelId'] == null) {
+            throw new runtime.RequiredError('channelId', 'Required parameter "channelId" was null or undefined when calling getMyChannelJoinRequest().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/channels/{channel_id}/join_request`;
+        urlPath = urlPath.replace('{channel_id}', encodeURIComponent(String(requestParameters['channelId'])));
+        return {
+            path: urlPath,
+            method: 'GET',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+    async getMyChannelJoinRequestRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.getMyChannelJoinRequestRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => ChannelJoinRequestFromJSON(jsonValue));
+    }
+    async getMyChannelJoinRequest(requestParameters, initOverrides) {
+        const response = await this.getMyChannelJoinRequestRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
     async getPinnedPostsRequestOpts(requestParameters) {
         if (requestParameters['channelId'] == null) {
             throw new runtime.RequiredError('channelId', 'Required parameter "channelId" was null or undefined when calling getPinnedPosts().');
@@ -955,6 +989,42 @@ export class ChannelsApi extends runtime.BaseAPI {
         const response = await this.restoreChannelRaw(requestParameters, initOverrides);
         return await response.value();
     }
+    async submitChannelJoinRequestRequestOpts(requestParameters) {
+        if (requestParameters['channelId'] == null) {
+            throw new runtime.RequiredError('channelId', 'Required parameter "channelId" was null or undefined when calling submitChannelJoinRequest().');
+        }
+        if (requestParameters['submitChannelJoinRequestRequest'] == null) {
+            throw new runtime.RequiredError('submitChannelJoinRequestRequest', 'Required parameter "submitChannelJoinRequestRequest" was null or undefined when calling submitChannelJoinRequest().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        headerParameters['Content-Type'] = 'application/json';
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/channels/{channel_id}/join_request`;
+        urlPath = urlPath.replace('{channel_id}', encodeURIComponent(String(requestParameters['channelId'])));
+        return {
+            path: urlPath,
+            method: 'POST',
+            headers: headerParameters,
+            query: queryParameters,
+            body: SubmitChannelJoinRequestRequestToJSON(requestParameters['submitChannelJoinRequestRequest']),
+        };
+    }
+    async submitChannelJoinRequestRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.submitChannelJoinRequestRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => SubmitChannelJoinRequestResultFromJSON(jsonValue));
+    }
+    async submitChannelJoinRequest(requestParameters, initOverrides) {
+        const response = await this.submitChannelJoinRequestRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
     async updateChannelNotifyPropsRequestOpts(requestParameters) {
         if (requestParameters['channelId'] == null) {
             throw new runtime.RequiredError('channelId', 'Required parameter "channelId" was null or undefined when calling updateChannelNotifyProps().');
@@ -1153,6 +1223,37 @@ export class ChannelsApi extends runtime.BaseAPI {
     }
     async viewChannel(requestParameters, initOverrides) {
         const response = await this.viewChannelRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+    async withdrawMyChannelJoinRequestRequestOpts(requestParameters) {
+        if (requestParameters['channelId'] == null) {
+            throw new runtime.RequiredError('channelId', 'Required parameter "channelId" was null or undefined when calling withdrawMyChannelJoinRequest().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/channels/{channel_id}/join_request`;
+        urlPath = urlPath.replace('{channel_id}', encodeURIComponent(String(requestParameters['channelId'])));
+        return {
+            path: urlPath,
+            method: 'DELETE',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+    async withdrawMyChannelJoinRequestRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.withdrawMyChannelJoinRequestRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => ChannelJoinRequestFromJSON(jsonValue));
+    }
+    async withdrawMyChannelJoinRequest(requestParameters, initOverrides) {
+        const response = await this.withdrawMyChannelJoinRequestRaw(requestParameters, initOverrides);
         return await response.value();
     }
 }

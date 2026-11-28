@@ -773,6 +773,48 @@ export function webviewServers(
       return;
     }
     const url = new URL(req.url ?? "/", "https://localhost");
+    if (
+      url.pathname ===
+      `/team/chat/api/v4/channels/${"q".repeat(26)}/join_request`
+    ) {
+      assert.equal(
+        req.headers.authorization,
+        "Bearer fixture-prefixed-session",
+      );
+      assert.equal(req.headers.cookie, undefined);
+      assert.equal(url.search, "");
+      const method = req.method;
+      assert.ok(method === "GET" || method === "POST" || method === "DELETE");
+      if (method === "POST") {
+        assert.equal(req.headers["content-type"], "application/json");
+        assert.deepEqual(await json(req), { message: "Fixture request" });
+      } else {
+        let bytes = 0;
+        for await (const part of req) bytes += part.length;
+        assert.equal(bytes, 0);
+      }
+      visits.push(`own-channel-join-${method}`);
+      const withdrawn = method === "DELETE";
+      res
+        .writeHead(method === "POST" ? 201 : 200, {
+          "Content-Type": "application/json",
+        })
+        .end(
+          JSON.stringify({
+            id: "r".repeat(26),
+            user_id: userId,
+            channel_id: "q".repeat(26),
+            message: withdrawn ? "" : "Fixture request",
+            status: withdrawn ? "withdrawn" : "pending",
+            denial_reason: "",
+            reviewed_by: "",
+            create_at: 42,
+            update_at: 43,
+            reviewed_at: 0,
+          }),
+        );
+      return;
+    }
     const roomPath = `/team/chat/api/v4/channels/${channelMutationId}`;
     if (url.pathname === roomPath || url.pathname === `${roomPath}/restore`) {
       const restoring = url.pathname !== roomPath;
@@ -3056,6 +3098,9 @@ export function webviewServers(
         "account-bookmark-forbidden",
         "signed-single-channel",
         "signed-single-channel",
+        "own-channel-join-POST",
+        "own-channel-join-GET",
+        "own-channel-join-DELETE",
         "signed-named-channel",
         "signed-named-team",
         "signed-named-team",

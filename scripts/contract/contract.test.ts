@@ -1453,6 +1453,7 @@ test("retains the catalog operations, security and transitive models", () => {
       "Channel",
       "ChannelBookmark",
       "ChannelBookmarkWithFileInfo",
+      "ChannelJoinRequest",
       "ChannelMember",
       "ChannelMemberCountByGroup",
       "ChannelNotifyProps",
@@ -1465,7 +1466,9 @@ test("retains the catalog operations, security and transitive models", () => {
       "Group",
       "GroupWithSchemeAdmin",
       "GroupsAssociatedToChannels",
+      "ImmediateChannelJoinApproval",
       "OrderedSidebarCategories",
+      "PendingChannelJoinRequest",
       "Post",
       "PostAcknowledgement",
       "PostInfo",
@@ -1478,6 +1481,7 @@ test("retains the catalog operations, security and transitive models", () => {
       "SidebarCategoryWithChannels",
       "Status",
       "StatusOK",
+      "SubmitChannelJoinRequestResult",
       "SystemStatusResponse",
       "Team",
       "TeamMember",
@@ -1983,6 +1987,7 @@ function copySources() {
     "definitions-12.1.0.yaml",
     "sharedchannels.yaml",
     "roles-12.1.0.yaml",
+    "channels-12.1.0.yaml",
     "teams-12.1.0.yaml",
     "users-12.1.0.yaml",
     "files-12.1.0.yaml",
@@ -2327,6 +2332,8 @@ const {
   PostListFromJSON,
   GetGroupsAssociatedToChannelsByTeam200ResponseFromJSON,
   GetGroupsAssociatedToChannelsByTeam200ResponseToJSON,
+  SubmitChannelJoinRequestResultFromJSON,
+  SubmitChannelJoinRequestResultToJSON,
   ChannelFromJSON,
   ChannelToJSON,
   ChannelMemberFromJSON,
@@ -2336,6 +2343,69 @@ const {
   TeamMemberFromJSON,
   TeamMemberToJSON,
 } = await import(pathToFileURL(resolve(work, "compiled/index.js")).href);
+test("submission distinguishes immediate approval from the session user's pending row", () => {
+  const approved = { status: "approved" };
+  const pending = {
+    id: "r".repeat(26),
+    channel_id: "c".repeat(26),
+    user_id: "u".repeat(26),
+    message: "Request",
+    status: "pending",
+    denial_reason: "",
+    create_at: 12,
+    update_at: 13,
+    reviewed_by: "",
+    reviewed_at: 0,
+  };
+  const grant = SubmitChannelJoinRequestResultFromJSON(approved);
+  assert.deepEqual(grant, approved);
+  assert.deepEqual(SubmitChannelJoinRequestResultToJSON(grant), approved);
+  const row = SubmitChannelJoinRequestResultFromJSON(pending);
+  assert.equal(row.channelId, pending.channel_id);
+  assert.equal(row.status, "pending");
+  assert.deepEqual(SubmitChannelJoinRequestResultToJSON(row), pending);
+});
+
+test("requires reviewing the supplemental route and models when either pinned version gains them", () => {
+  const operations = catalog.filter(
+    (op) => op.file === "own-channel-join-request.yaml",
+  );
+  assert.equal(operations.length, 3);
+  for (const filename of ["channels.yaml", "channels-12.1.0.yaml"]) {
+    assert.throws(
+      () =>
+        buildSpecification(
+          (file) =>
+            file === filename
+              ? { ...read(file), [operations[0].path]: {} }
+              : read(file),
+          operations,
+        ),
+      /Review the upstream join request route/,
+    );
+  }
+  for (const filename of ["definitions.yaml", "definitions-12.1.0.yaml"]) {
+    const source = read(filename);
+    const components = object(source.components, "components");
+    const schemas = object(components.schemas, "schemas");
+    const changed = {
+      ...source,
+      components: {
+        ...components,
+        schemas: { ...schemas, ChannelJoinRequest: {} },
+      },
+    };
+    assert.throws(
+      () =>
+        buildSpecification(
+          (file) => (file === filename ? changed : read(file)),
+          operations,
+        ),
+      /Review the upstream join request model/,
+    );
+  }
+});
+
 test("channel group maps convert every group in both directions", () => {
   const one = {
     id: "g".repeat(26),

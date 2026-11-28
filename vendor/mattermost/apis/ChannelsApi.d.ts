@@ -1,6 +1,7 @@
 import * as runtime from '../runtime.js';
 import { type AddChannelMemberRequest } from '../models/AddChannelMemberRequest.js';
 import { type Channel } from '../models/Channel.js';
+import { type ChannelJoinRequest } from '../models/ChannelJoinRequest.js';
 import { type ChannelMember } from '../models/ChannelMember.js';
 import { type ChannelMemberCountByGroup } from '../models/ChannelMemberCountByGroup.js';
 import { type ChannelNotifyProps } from '../models/ChannelNotifyProps.js';
@@ -12,6 +13,8 @@ import { type PatchChannelRequest } from '../models/PatchChannelRequest.js';
 import { type PostList } from '../models/PostList.js';
 import { type SidebarCategoryWithChannels } from '../models/SidebarCategoryWithChannels.js';
 import { type StatusOK } from '../models/StatusOK.js';
+import { type SubmitChannelJoinRequestRequest } from '../models/SubmitChannelJoinRequestRequest.js';
+import { type SubmitChannelJoinRequestResult } from '../models/SubmitChannelJoinRequestResult.js';
 import { type ViewChannel200Response } from '../models/ViewChannel200Response.js';
 import { type ViewChannelRequest } from '../models/ViewChannelRequest.js';
 export interface AddChannelMemberOperationRequest {
@@ -89,6 +92,9 @@ export interface GetDeletedChannelsForTeamRequest {
 export interface GetManagedCategoriesRequest {
     teamId: string;
 }
+export interface GetMyChannelJoinRequestRequest {
+    channelId: string;
+}
 export interface GetPinnedPostsRequest {
     channelId: string;
 }
@@ -121,6 +127,10 @@ export interface RemoveUserFromChannelRequest {
 export interface RestoreChannelRequest {
     channelId: string;
 }
+export interface SubmitChannelJoinRequestOperationRequest {
+    channelId: string;
+    submitChannelJoinRequestRequest: SubmitChannelJoinRequestRequest;
+}
 export interface UpdateChannelNotifyPropsRequest {
     channelId: string;
     userId: string;
@@ -145,6 +155,9 @@ export interface UpdateSidebarCategoryOrderForTeamForUserRequest {
 export interface ViewChannelOperationRequest {
     userId: string;
     viewChannelRequest: ViewChannelRequest;
+}
+export interface WithdrawMyChannelJoinRequestRequest {
+    channelId: string;
 }
 export declare class ChannelsApi extends runtime.BaseAPI {
     addChannelMemberRequestOpts(requestParameters: AddChannelMemberOperationRequest): Promise<runtime.RequestOpts>;
@@ -208,6 +221,9 @@ export declare class ChannelsApi extends runtime.BaseAPI {
     getManagedCategories(requestParameters: GetManagedCategoriesRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<{
         [key: string]: string;
     }>;
+    getMyChannelJoinRequestRequestOpts(requestParameters: GetMyChannelJoinRequestRequest): Promise<runtime.RequestOpts>;
+    getMyChannelJoinRequestRaw(requestParameters: GetMyChannelJoinRequestRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<ChannelJoinRequest>>;
+    getMyChannelJoinRequest(requestParameters: GetMyChannelJoinRequestRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<ChannelJoinRequest>;
     getPinnedPostsRequestOpts(requestParameters: GetPinnedPostsRequest): Promise<runtime.RequestOpts>;
     getPinnedPostsRaw(requestParameters: GetPinnedPostsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<PostList>>;
     getPinnedPosts(requestParameters: GetPinnedPostsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<PostList>;
@@ -232,6 +248,9 @@ export declare class ChannelsApi extends runtime.BaseAPI {
     restoreChannelRequestOpts(requestParameters: RestoreChannelRequest): Promise<runtime.RequestOpts>;
     restoreChannelRaw(requestParameters: RestoreChannelRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Channel>>;
     restoreChannel(requestParameters: RestoreChannelRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Channel>;
+    submitChannelJoinRequestRequestOpts(requestParameters: SubmitChannelJoinRequestOperationRequest): Promise<runtime.RequestOpts>;
+    submitChannelJoinRequestRaw(requestParameters: SubmitChannelJoinRequestOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<SubmitChannelJoinRequestResult>>;
+    submitChannelJoinRequest(requestParameters: SubmitChannelJoinRequestOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<SubmitChannelJoinRequestResult>;
     updateChannelNotifyPropsRequestOpts(requestParameters: UpdateChannelNotifyPropsRequest): Promise<runtime.RequestOpts>;
     updateChannelNotifyPropsRaw(requestParameters: UpdateChannelNotifyPropsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<StatusOK>>;
     updateChannelNotifyProps(requestParameters: UpdateChannelNotifyPropsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<StatusOK>;
@@ -247,4 +266,7 @@ export declare class ChannelsApi extends runtime.BaseAPI {
     viewChannelRequestOpts(requestParameters: ViewChannelOperationRequest): Promise<runtime.RequestOpts>;
     viewChannelRaw(requestParameters: ViewChannelOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<ViewChannel200Response>>;
     viewChannel(requestParameters: ViewChannelOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<ViewChannel200Response>;
+    withdrawMyChannelJoinRequestRequestOpts(requestParameters: WithdrawMyChannelJoinRequestRequest): Promise<runtime.RequestOpts>;
+    withdrawMyChannelJoinRequestRaw(requestParameters: WithdrawMyChannelJoinRequestRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<ChannelJoinRequest>>;
+    withdrawMyChannelJoinRequest(requestParameters: WithdrawMyChannelJoinRequestRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<ChannelJoinRequest>;
 }
