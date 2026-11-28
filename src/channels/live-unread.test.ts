@@ -226,3 +226,83 @@ test("a latest page cannot make older cached rows eligible without a new address
   );
   expect([...unread.getSnapshot().fresh.keys()]).toEqual(["first", "later"]);
 });
+
+test("a signed address still counts after the confirmed post leaves the latest page", () => {
+  const unread = createLiveUnread();
+  const first = post("first", 100);
+  const pending = post("pending", 101);
+  const previous = [first, pending];
+  const latest = Array.from({ length: 60 }, (_, i) => post(`new${i}`, 200 + i));
+  unread.record([event(first.id)], previous, [], "me", true, true);
+  unread.record(
+    [event(pending.id), ...latest.map(({ id }) => event(id))],
+    latest,
+    previous,
+    "me",
+    true,
+    true,
+  );
+  unread.record([event(first.id, "deleted")], [], latest, "me", true, true);
+  expect([...unread.getSnapshot().fresh.keys()]).toEqual([
+    pending.id,
+    ...latest.map(({ id }) => id),
+  ]);
+});
+
+test("equal timestamps keep the confirmed order after one address is delayed across several pages", () => {
+  const unread = createLiveUnread();
+  const first = post("first", 100);
+  const older = post("older", 101);
+  const later = post("later", 101);
+  const another = post("another", 102);
+  const firstPage = [first, older, later];
+  unread.record([event(first.id)], firstPage, [], "me", true, true);
+  unread.record([event(later.id)], [later], firstPage, "me", true, true);
+  unread.record(
+    [event(another.id), event(older.id)],
+    [another],
+    [later],
+    "me",
+    true,
+    true,
+  );
+  unread.record([event(first.id, "deleted")], [], [another], "me", true, true);
+  expect([...unread.getSnapshot().fresh.keys()]).toEqual([
+    older.id,
+    later.id,
+    another.id,
+  ]);
+});
+
+test.each(["deleted", "cutoff", "unavailable", "read", "wrongRoot"] as const)(
+  "an evicted pending reply stays excluded after %s",
+  (reason) => {
+    const unread = createLiveUnread();
+    const first = post("first", 100);
+    const pending = { ...post("pending", 101), rootId: "root" };
+    const next = post("next", 102);
+    const previous = [first, pending];
+    unread.record([event(first.id)], previous, [], "me", true, true);
+    if (reason === "cutoff") unread.restrict({ kind: "cutoff", time: 101 });
+    if (reason === "unavailable")
+      unread.restrict({ kind: "unavailable", postId: pending.rootId });
+    if (reason === "read") unread.readEnd();
+    unread.record(
+      [
+        {
+          ...event(pending.id),
+          rootId: reason === "wrongRoot" ? "otherRoot" : pending.rootId,
+        },
+        ...(reason === "deleted" ? [event(pending.rootId, "deleted")] : []),
+        event(next.id),
+      ],
+      [next],
+      previous,
+      "me",
+      true,
+      true,
+    );
+    expect(unread.getSnapshot().fresh.has(pending.id)).toBe(false);
+    expect(unread.getSnapshot().fresh.has(next.id)).toBe(true);
+  },
+);
