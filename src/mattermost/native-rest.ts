@@ -296,7 +296,7 @@ export async function openAccountRestConnection(
     isSavedPostPending: savedPosts.isPending,
     subscribeToSavedPostState: savedPosts.subscribe,
     ...accountBookmarkChanges(config, userId, withAccountLifetime),
-    ...accountSidebarCategories(config, userId, readWhileOpen),
+    ...accountSidebarCategories(config, userId, withAccountLifetime),
     ...accountPostReactions(config, userId, readWhileOpen),
     ...search,
     openRecentMentions(includeDeletedChannels: boolean, signal?: AbortSignal) {

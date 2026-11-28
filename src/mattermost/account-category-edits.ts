@@ -65,15 +65,10 @@ function sameIds(left: readonly string[], right: readonly string[]) {
   return left.length === right.length && left.every((id, i) => right[i] === id);
 }
 
-type WhileOpen = <T>(
-  operation: () => Promise<T>,
-  signal?: AbortSignal,
-) => Promise<T>;
-
 type Send = <T>(
   call: (
     scope: { userId: string; teamId: string },
-    options: { signal?: AbortSignal },
+    options: { signal: AbortSignal },
   ) => Promise<T>,
 ) => Promise<T>;
 type PersonalCatalog = {
@@ -87,10 +82,9 @@ export function accountCategoryEdits(
   userId: string,
   run: <T>(
     teamId: string,
-    operation: () => Promise<T>,
+    operation: (active: AbortSignal) => Promise<T>,
     signal?: AbortSignal,
   ) => Promise<T>,
-  whileOpen: WhileOpen,
 ) {
   function withCatalog<T>(
     teamId: string,
@@ -98,14 +92,13 @@ export function accountCategoryEdits(
     apply: (catalog: PersonalCatalog) => Promise<T>,
   ) {
     const scope = { userId: "me", teamId };
-    const send: Send = (call) =>
-      whileOpen(async () => {
-        signal?.throwIfAborted();
-        return call(scope, { signal });
-      }, signal);
     return run(
       teamId,
-      async () => {
+      async (active) => {
+        const send: Send = (call) => {
+          active.throwIfAborted();
+          return call(scope, { signal: active });
+        };
         const full = await send(async (scope, options) => {
           const response = await channels.getSidebarCategoriesForTeamForUserRaw(
             scope,
@@ -300,9 +293,13 @@ export function accountCategoryEdits(
           if (!row) throw new TypeError("Missing sidebar move confirmation.");
           const accepted = confirm(row, expected).channelIds;
           if (expected.id !== target.id) {
-            if (accepted.some((id) => moving.has(id)))
+            const remaining = new Set(accepted);
+            if (
+              accepted.some((id) => moving.has(id)) ||
+              expected.channelIds.some((id) => !remaining.has(id))
+            )
               throw new TypeError(
-                "Mattermost kept a moved channel in its previous category.",
+                "Mattermost did not confirm the channels left in the source category.",
               );
           } else if (target.type === "direct_messages") {
             const direct = new Set(accepted);

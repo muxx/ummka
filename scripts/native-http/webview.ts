@@ -126,7 +126,8 @@ export function webviewServers(
   );
   let emptyBrowserTeams = false;
   let offlineHistoryRequests = 0;
-  let launchCategoryExists = false;
+  let categoryStage: "absent" | "created" | "edited" | "moved" | "ordered" =
+    "absent";
   let connections = 0;
   let before = false;
   const formattingTimes: { width: number; first: number; unchanged: number }[] =
@@ -1378,22 +1379,38 @@ export function webviewServers(
       return;
     }
     const customCategory = "m".repeat(26);
+    const sourceCategory = "n".repeat(26);
+    const movingChannel = "x".repeat(26);
+    const retainedChannel = "y".repeat(26);
+    const unlistedChannel = "z".repeat(26);
     const builtin = `direct_messages_${userId.toLowerCase()}_${teamId.toLowerCase()}`;
     const categoryRoute = `/team/chat/api/v4/users/me/teams/${teamId}/channels/categories`;
+    const moved = categoryStage === "moved" || categoryStage === "ordered";
     const launch = {
       id: customCategory,
       type: "custom",
       user_id: userId,
       team_id: teamId,
-      display_name: "Launch",
-      channel_ids: [channelId, "z".repeat(26)],
+      display_name: categoryStage === "created" ? "Launch" : "Updated launch",
+      channel_ids: moved
+        ? [channelId, movingChannel, unlistedChannel]
+        : [channelId, unlistedChannel],
       sort_order: 10,
-      sorting: "",
+      sorting: moved ? "manual" : "",
       collapsed: false,
       muted: true,
     };
+    const source = {
+      ...launch,
+      id: sourceCategory,
+      display_name: "Unlisted",
+      channel_ids: moved ? [retainedChannel] : [movingChannel, retainedChannel],
+      sort_order: 20,
+      sorting: "",
+      muted: false,
+    };
     if (
-      launchCategoryExists &&
+      categoryStage !== "absent" &&
       url.pathname === categoryRoute &&
       req.method === "GET"
     ) {
@@ -1403,12 +1420,16 @@ export function webviewServers(
       );
       assert.equal(req.headers.cookie, undefined);
       visits.push("full-personal-categories");
-      res
-        .writeHead(200, { "Content-Type": "application/json" })
-        .end(JSON.stringify({ order: [customCategory], categories: [launch] }));
+      res.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          order: [customCategory, sourceCategory],
+          categories: [source, launch],
+        }),
+      );
       return;
     }
     if (url.pathname === categoryRoute && req.method === "POST") {
+      assert.equal(categoryStage, "absent");
       assert.equal(
         req.headers.authorization,
         "Bearer fixture-prefixed-session",
@@ -1422,11 +1443,44 @@ export function webviewServers(
         channel_ids: [channelId],
       };
       assert.deepEqual(await json(req), body);
-      launchCategoryExists = true;
+      categoryStage = "created";
       visits.push("create-custom-category");
       res
         .writeHead(200, { "Content-Type": "application/json" })
         .end(JSON.stringify({ ...body, id: customCategory, type: "custom" }));
+      return;
+    }
+    if (
+      (url.pathname === categoryRoute ||
+        url.pathname === `${categoryRoute}/order`) &&
+      req.method === "PUT"
+    ) {
+      assert.equal(
+        req.headers.authorization,
+        "Bearer fixture-prefixed-session",
+      );
+      assert.equal(req.headers.cookie, undefined);
+      assert.equal(req.headers["content-type"], "application/json");
+      const reorder = url.pathname.endsWith("/order");
+      assert.equal(categoryStage, reorder ? "moved" : "edited");
+      const result = reorder
+        ? [sourceCategory, customCategory]
+        : [
+            { ...source, channel_ids: [retainedChannel] },
+            {
+              ...launch,
+              channel_ids: [channelId, movingChannel, unlistedChannel],
+              sorting: "manual",
+            },
+          ];
+      assert.deepEqual(await json(req), result);
+      categoryStage = reorder ? "ordered" : "moved";
+      visits.push(
+        reorder ? "order-personal-categories" : "move-personal-channels",
+      );
+      res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify(result));
       return;
     }
     if (
@@ -1454,15 +1508,17 @@ export function webviewServers(
         assert.deepEqual(await json(req), result);
         visits.push("collapse-sidebar-category");
       } else if (req.method === "PUT") {
-        assert.equal(launchCategoryExists, true);
+        assert.equal(categoryStage, "created");
         assert.equal(req.headers["content-type"], "application/json");
         result = { ...launch, display_name: "Updated launch" };
         assert.deepEqual(await json(req), result);
+        categoryStage = "edited";
         visits.push("edit-personal-category");
       } else {
         assert.equal(req.method, "DELETE");
+        assert.equal(categoryStage, "ordered");
         assert.equal(await text(req), "");
-        launchCategoryExists = false;
+        categoryStage = "absent";
         result = { status: "OK" };
         visits.push("remove-sidebar-category");
       }
@@ -2839,6 +2895,10 @@ export function webviewServers(
         "create-custom-category",
         "full-personal-categories",
         "edit-personal-category",
+        "full-personal-categories",
+        "move-personal-channels",
+        "full-personal-categories",
+        "order-personal-categories",
         "remove-sidebar-category",
         "thread-list-page",
         "thread-list-totals",

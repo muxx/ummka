@@ -462,6 +462,9 @@ test.each(["close", "abort"])(
       await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
       if (reason === "close") await account.close();
       else controller.abort();
+      expect(write.mock.calls[0]?.[1]).toMatchObject({
+        signal: { aborted: true },
+      });
       release();
       if (reason === "close") await expect(pending).rejects.toBe("cancelled");
       else await expect(pending).rejects.toMatchObject({ name: "AbortError" });
@@ -526,6 +529,9 @@ test.each(["close", "abort"])(
       await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
       if (reason === "close") await account.close();
       else controller.abort();
+      expect(read.mock.calls[0]?.[1]).toMatchObject({
+        signal: { aborted: true },
+      });
       release();
       if (reason === "close") await expect(pending).rejects.toBe("cancelled");
       else await expect(pending).rejects.toMatchObject({ name: "AbortError" });

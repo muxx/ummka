@@ -9,7 +9,7 @@ export function accountSidebarCategories(
   config: Configuration,
   userId: string,
   whileOpen: <T>(
-    operation: () => Promise<T>,
+    operation: (active: AbortSignal) => Promise<T>,
     signal?: AbortSignal,
   ) => Promise<T>,
 ) {
@@ -17,15 +17,15 @@ export function accountSidebarCategories(
   const teams = new Map<string, Promise<void>>();
   function run<T>(
     teamId: string,
-    operation: () => Promise<T>,
+    operation: (active: AbortSignal) => Promise<T>,
     signal?: AbortSignal,
   ) {
     const start = () =>
-      whileOpen(async () => {
-        signal?.throwIfAborted();
+      whileOpen(async (active) => {
+        active.throwIfAborted();
         if (!isMattermostId(teamId) || !isMattermostId(userId))
           throw new TypeError("Invalid Mattermost account or team.");
-        return operation();
+        return operation(active);
       }, signal);
     const previous = teams.get(teamId);
     const pending = previous ? previous.then(start) : start();
@@ -37,7 +37,7 @@ export function accountSidebarCategories(
     return pending;
   }
   return {
-    ...accountCategoryEdits(channels, userId, run, whileOpen),
+    ...accountCategoryEdits(channels, userId, run),
     createCustomCategory(
       teamId: string,
       displayName: string,
@@ -47,7 +47,7 @@ export function accountSidebarCategories(
       const input = Array.isArray(channelIds) ? [...channelIds] : channelIds;
       return run(
         teamId,
-        async () => {
+        async (active) => {
           if (
             typeof displayName !== "string" ||
             !displayName.length ||
@@ -68,7 +68,7 @@ export function accountSidebarCategories(
                   channelIds: [...requested],
                 },
               },
-              { signal },
+              { signal: active },
             );
           const category = await response.value();
           if (
@@ -97,13 +97,13 @@ export function accountSidebarCategories(
     ) {
       return run(
         teamId,
-        async () => {
+        async (active) => {
           if (!isMattermostId(categoryId))
             throw new TypeError("Invalid Mattermost custom category.");
           const response =
             await channels.removeSidebarCategoryForTeamForUserRaw(
               { teamId, userId: "me", categoryId },
-              { signal },
+              { signal: active },
             );
           if (
             response.raw.status !== 200 ||

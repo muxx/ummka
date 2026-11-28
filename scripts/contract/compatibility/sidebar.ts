@@ -458,8 +458,10 @@ export async function checkSidebarReads(
     afterDelete.categories?.some((c) => c.id === custom.id),
     false,
   );
-  const actions = accountSidebarCategories(config, userId, (operation) =>
-    operation(),
+  const actions = accountSidebarCategories(
+    config,
+    userId,
+    (operation, signal) => operation(signal ?? new AbortController().signal),
   );
   const empty = await actions.createCustomCategory(teamId, "Empty case", []);
   assert.deepEqual(empty.channelIds, []);
@@ -497,11 +499,56 @@ export async function checkSidebarReads(
     await observer.getSidebarCategoriesForTeamForUser(scope),
     observerBefore,
   );
-  const edited = await actions.createCustomCategory(teamId, "Before edits", []);
-  await actions.updateSidebarCategory(teamId, edited.id, {
-    field: "displayName",
-    value: "Winter",
-  });
+  const edited = await actions.createCustomCategory(teamId, "Before edits", [
+    directIdToRead,
+  ]);
+  const directPreference = {
+    user_id: userId,
+    category: "direct_channel_show",
+    name: otherUserId,
+  };
+  await fixture("PUT", "users/me/preferences", [
+    { ...directPreference, value: "false" },
+  ]);
+  try {
+    const hiddenPreferences = await preferences.getPreferences({
+      userId: "me",
+    });
+    assert.ok(hiddenPreferences);
+    const hiddenDirectory = await loadTeamDirectory(config, userId, teamId);
+    const section = visibleSidebar(
+      { data: projectTeamSidebar(hiddenDirectory), selectedChannel: channelId },
+      {
+        preferences: workspacePreferences(
+          userId,
+          hiddenPreferences,
+          settings,
+          license,
+        ),
+        userId,
+        profiles: indexChannelProfiles(peers),
+        locale: "en",
+        compact: false,
+      },
+    ).find((row) => row.id === edited.id);
+    assert.ok(section);
+    assert.deepEqual(section.rows, []);
+    const renamed = await actions.updateSidebarCategory(teamId, edited.id, {
+      field: "displayName",
+      value: "Winter",
+    });
+    assert.deepEqual(renamed.channelIds, [directIdToRead]);
+    const afterRename =
+      await channels.getSidebarCategoriesForTeamForUser(scope);
+    assert.deepEqual(
+      afterRename.categories?.find((row) => row.id === edited.id)?.channelIds,
+      [directIdToRead],
+    );
+  } finally {
+    await fixture("PUT", "users/me/preferences", [
+      { ...directPreference, value: "true" },
+    ]);
+  }
   await actions.updateSidebarCategory(teamId, edited.id, {
     field: "collapsed",
     value: true,

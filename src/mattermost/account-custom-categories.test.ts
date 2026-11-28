@@ -21,7 +21,7 @@ function fixture() {
   const account = accountSidebarCategories(
     new Configuration({ basePath: "https://example.test/mm", fetchApi }),
     userId,
-    (operation) => operation(),
+    (operation, signal) => operation(signal ?? new AbortController().signal),
   );
   return { fetchApi, account };
 }

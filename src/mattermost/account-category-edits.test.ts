@@ -47,9 +47,10 @@ function setup() {
     new Configuration({ basePath: "https://mm.test/base", fetchApi }),
     userId,
     async (run, signal) => {
-      signal?.throwIfAborted();
-      const result = await run();
-      signal?.throwIfAborted();
+      const active = signal ?? new AbortController().signal;
+      active.throwIfAborted();
+      const result = await run(active);
+      active.throwIfAborted();
       return result;
     },
   );
@@ -242,6 +243,10 @@ test("reports ignored flags, missing moved channels, and incomplete or foreign w
   for (const receipt of [
     [{ ...fixture[1], channel_ids: [hidden] }],
     [fixture[1], { ...fixture[0], channel_ids: [regular, neighbor] }],
+    [
+      { ...fixture[1], channel_ids: [] },
+      { ...fixture[0], channel_ids: [regular, neighbor] },
+    ],
     [{ ...fixture[1], channel_ids: [hidden] }, fixture[0]],
   ]) {
     fetchApi
@@ -257,7 +262,7 @@ test("reports ignored flags, missing moved channels, and incomplete or foreign w
   await expect(
     account.moveSidebarCategory(teamId, direct, null),
   ).rejects.toBeInstanceOf(ResponseError);
-  expect(fetchApi).toHaveBeenCalledTimes(16);
+  expect(fetchApi).toHaveBeenCalledTimes(18);
 });
 
 test("serializes local writes with create/delete per team, rereads, permits other teams and recovers after failure", async () => {

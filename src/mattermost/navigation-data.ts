@@ -266,12 +266,14 @@ export function loadTeamDirectory(
     return {
       teamId,
       channels: Array.from(joined.values()),
-      categories: orderedSidebarCategories(userId, teamId, sidebar).map(
-        (category) => ({
-          ...category,
-          channelIds: category.channelIds.filter((id) => joined.has(id)),
-        }),
-      ),
+      categories: orderedSidebarCategories(
+        userId,
+        teamId,
+        sidebar,
+      ).map<SidebarCategoryWithChannels>((category) => ({
+        ...category,
+        channelIds: category.channelIds.filter((id) => joined.has(id)),
+      })),
     };
   });
 }
