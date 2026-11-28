@@ -1,5 +1,6 @@
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
+import { isAndroid } from "../../src/build-platform.ts";
 import { openNativeRestConnection } from "../../src/mattermost/native-rest.ts";
 import { openChannelNavigation } from "./account-team-window.tsx";
 
@@ -33,31 +34,74 @@ export async function checkAvailableDirectoryWindow(
   const result = await catalog.findByRole("button", {
     name: "Release Notes",
   });
-  click(result);
-  const details = within(
-    await catalog.findByRole("dialog", { name: "Join channel?" }),
-  );
-  details.getByText("Upcoming releases", { exact: false });
-  details.getByText("Release announcements", { exact: false });
-  details.getByRole("button", { name: "Cancel" }).focus();
   const control = await openNativeRestConnection(`https://127.0.0.1:${port}`);
-  try {
+  async function press(step: string) {
     const response = await control.fetchApi(
-      `${control.basePath}/api/v4/system/ping?step=back-directory-dialog`,
+      `${control.basePath}/api/v4/system/ping?step=${step}`,
     );
     if (response.status !== 204)
-      throw Error("The native driver did not accept directory Back");
+      throw Error(`The native driver did not accept ${step}`);
+  }
+  async function chooseResult() {
+    if (isAndroid) {
+      const { left, top, width, height } = result.getBoundingClientRect();
+      const x = Math.round((left + width / 2) * devicePixelRatio);
+      const y = Math.round((top + height / 2) * devicePixelRatio);
+      await press(`directory-tap-result&case=${x},${y}`);
+    } else click(result);
+    const dialog = await catalog.findByRole<HTMLDialogElement>("dialog", {
+      name: "Join channel?",
+    });
+    const details = within(dialog);
+    details.getByText("Upcoming releases", { exact: false });
+    details.getByText("Release announcements", { exact: false });
+    if (!isAndroid) details.getByRole("button", { name: "Cancel" }).focus();
+    return dialog;
+  }
+  function restored() {
+    return waitFor(() => {
+      if (
+        catalog.queryByRole("dialog") ||
+        document.activeElement !== result ||
+        filter.value !== "#release"
+      )
+        throw Error("Directory Back did not restore the row and search");
+    });
+  }
+  try {
+    if (isAndroid) {
+      const viewport = window.visualViewport;
+      const restingHeight = viewport?.height;
+      const { left, top, width, height } = filter.getBoundingClientRect();
+      const x = Math.round((left + width / 2) * devicePixelRatio);
+      const y = Math.round((top + height / 2) * devicePixelRatio);
+      await press(`directory-show-ime&case=${x},${y}`);
+      const dialog = await chooseResult();
+      const focused = document.activeElement;
+      await press("directory-ime-back");
+      if (
+        !dialog.open ||
+        document.activeElement !== focused ||
+        filter.value !== "#release"
+      )
+        throw Error(
+          "Keyboard Back changed the Directory dialog, focus or search",
+        );
+      await waitFor(() => {
+        if (viewport?.height !== restingHeight)
+          throw Error(
+            "The Directory viewport did not return after keyboard Back",
+          );
+      });
+      await press("directory-dialog-after-ime");
+      await restored();
+    }
+    await chooseResult();
+    await press("back-directory-dialog");
+    await restored();
   } finally {
     await control.close();
   }
-  await waitFor(() => {
-    if (
-      catalog.queryByRole("dialog") ||
-      document.activeElement !== result ||
-      filter.value !== "#release"
-    )
-      throw Error("Directory Back did not restore the row and search");
-  });
   click(result);
   click(
     within(await catalog.findByRole("dialog")).getByRole("button", {

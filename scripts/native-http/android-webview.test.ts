@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { waitForAndroidBoot } from "./android.ts";
 import { checkNativeInstrumentation } from "./android-instrumentation.ts";
 import {
-  type AndroidImeBack,
+  type AndroidIme,
   launchWebview,
   type PreviewSwipeAndroid,
   type RotateAndroid,
@@ -207,12 +207,18 @@ for (const scenario of [
   },
   {
     name: "requires that keyboard Back to hide the keyboard",
-    events: ["IME true", "keyevent KEYCODE_BACK", "IME true"],
+    events: ["IME true", "IME true", "keyevent KEYCODE_BACK", "IME true"],
     error: /hidden after the keyboard's Back \(mInputShown=true\)/u,
+  },
+  {
+    name: "requires that the keyboard is still up before sending its Back",
+    events: ["IME true", "IME false"],
+    error: /shown before keyboard Back \(mInputShown=false\)/u,
   },
   {
     name: "permits app Back only after keyboard Back hid a visible keyboard",
     events: [
+      "IME true",
       "IME true",
       "keyevent KEYCODE_BACK",
       "IME false",
@@ -230,7 +236,7 @@ for (const scenario of [
       .map((event) => event.slice(4));
     const events: string[] = [];
     let appBack!: SendAndroidKey;
-    let keyboardBack!: AndroidImeBack;
+    let ime!: AndroidIme;
     const adb = async (...args: string[]) => {
       if (args[1] === "am") return "Status: ok";
       if (args[1] === "pidof") return "125";
@@ -249,10 +255,13 @@ for (const scenario of [
         return "";
       }
       assert.equal(args[0], "logcat");
-      if (scenario.error)
-        await assert.rejects(keyboardBack(200, 330), scenario.error);
+      async function dismiss() {
+        await ime.show(200, 330);
+        await ime.back();
+      }
+      if (scenario.error) await assert.rejects(dismiss(), scenario.error);
       else {
-        await keyboardBack(200, 330);
+        await dismiss();
         await appBack("KEYCODE_BACK");
       }
       return "UMMKA_WEBVIEW_CHECK browser-checked";
@@ -262,9 +271,9 @@ for (const scenario of [
       "app",
       "app/.MainActivity",
       "browser-checked",
-      (send, _swipe, _rotate, _clipboard, _swipePreview, _tap, dismiss) => {
+      (send, _swipe, _rotate, _clipboard, _swipePreview, _tap, inputMethod) => {
         appBack = send;
-        keyboardBack = dismiss;
+        ime = inputMethod;
       },
     );
     assert.equal(states.length, 0);
@@ -418,8 +427,13 @@ test("the new document receives its control response only after the keyboard eve
       async () => {
         assert.fail("The reload check does not tap");
       },
-      async () => {
-        assert.fail("The reload check does not use keyboard Back");
+      {
+        async show() {
+          assert.fail("The reload check does not open the keyboard");
+        },
+        async back() {
+          assert.fail("The reload check does not use keyboard Back");
+        },
       },
     );
     let first: Promise<number | undefined> | undefined;

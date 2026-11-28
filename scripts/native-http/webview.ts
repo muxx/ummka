@@ -10,7 +10,7 @@ import { deniedPost, systemReply } from "../webview-check/link-examples.ts";
 import type { SendMacKey } from "../webview-check/macos.ts";
 import { respondToAccount } from "./account.ts";
 import {
-  type AndroidImeBack,
+  type AndroidIme,
   type ClipboardPolicyStep,
   clipboardPolicySteps,
   type PreviewSwipeAndroid,
@@ -209,8 +209,17 @@ export function webviewServers(
   ];
   let stepIndex = 0;
   let pressWorkspaceBack: (() => Promise<void>) | undefined;
-  let pressSearchImeBack: AndroidImeBack | undefined;
+  let androidIme: AndroidIme | undefined;
+  const directoryImeSteps = [
+    "directory-show-ime",
+    "directory-tap-result",
+    "directory-ime-back",
+    "directory-dialog-after-ime",
+    "directory-tap-result",
+  ];
+  let directoryImeStep = 0;
   let searchImeClosed = false;
+  let composerImeClosed = false;
   let clipboard: ClipboardPolicyStep | undefined;
   let disconnect: Socket | undefined;
   let profileImageSocket: Socket | undefined;
@@ -2127,6 +2136,7 @@ export function webviewServers(
     const knownStep =
       step &&
       (collectionBackSteps.includes(step) ||
+        directoryImeSteps.includes(step) ||
         backSteps.some((label) => step === `back-${label}`) ||
         [
           "format-right",
@@ -2150,6 +2160,7 @@ export function webviewServers(
           "disconnect",
           "external-handoff",
           "search-ime-back",
+          "composer-ime-back",
           "recipient-picker-ime-back",
           "recipient-picker-back",
           "recipient-picker-confirm",
@@ -2241,39 +2252,66 @@ export function webviewServers(
       console.log(
         "Verified the recipient picker, its signed requests and its single creation across a failed sidebar read.",
       );
-    } else if (step === "recipient-picker-ime-back") {
-      const dismiss = pressSearchImeBack;
+    } else if (
+      step === "recipient-picker-ime-back" ||
+      step === "search-ime-back" ||
+      step === "composer-ime-back" ||
+      step === "directory-show-ime"
+    ) {
+      const ime = androidIme;
       const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
-      assert(dismiss && point);
-      if (!(await press(() => dismiss(Number(point[1]), Number(point[2])))))
+      assert(ime && point);
+      if (step === "search-ime-back")
+        assert(backSteps[stepIndex] === "dialog" && !searchImeClosed);
+      if (step === "composer-ime-back")
+        assert(backSteps[stepIndex] === "post-actions" && !composerImeClosed);
+      if (step === "directory-show-ime")
+        assert(
+          backSteps[stepIndex] === "directory-dialog" &&
+            directoryImeSteps[directoryImeStep] === step,
+        );
+      if (
+        !(await press(async () => {
+          await ime.show(Number(point[1]), Number(point[2]));
+          if (step !== "directory-show-ime") await ime.back();
+        }))
+      )
         return;
+      if (step === "search-ime-back") searchImeClosed = true;
+      if (step === "composer-ime-back") composerImeClosed = true;
+      if (step === "directory-show-ime") directoryImeStep++;
+    } else if (step === "directory-tap-result") {
+      const tap = tapAndroid;
+      const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
+      assert(tap && point && directoryImeSteps[directoryImeStep] === step);
+      if (!(await press(() => tap(Number(point[1]), Number(point[2]))))) return;
+      directoryImeStep++;
     } else if (step === "recipient-picker-back") {
       assert(pressWorkspaceBack);
       if (!(await press(pressWorkspaceBack))) return;
-    } else if (step === "search-ime-back") {
-      const dismiss = pressSearchImeBack;
-      const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
-      assert(
-        dismiss &&
-          point &&
-          backSteps[stepIndex] === "dialog" &&
-          !searchImeClosed,
-        "Unexpected Android search keyboard Back",
-      );
-      if (!(await press(() => dismiss(Number(point[1]), Number(point[2])))))
-        return;
-      searchImeClosed = true;
+    } else if (
+      step === "directory-ime-back" ||
+      step === "directory-dialog-after-ime"
+    ) {
+      assert(androidIme && directoryImeSteps[directoryImeStep] === step);
+      const back =
+        step === "directory-ime-back" ? androidIme.back : pressWorkspaceBack;
+      assert(back);
+      if (!(await press(back))) return;
+      directoryImeStep++;
     } else if (step?.startsWith("back-")) {
       assert.equal(step, "back-" + backSteps[stepIndex]);
       assert(
         pressWorkspaceBack,
         "expected the active platform's key input driver",
       );
-      if (step === "back-dialog" && pressSearchImeBack)
+      if (step === "back-dialog" && androidIme)
         assert(
           searchImeClosed,
           "Close the Android IME before the search dialog",
         );
+      if (step === "back-directory-dialog" && androidIme)
+        assert.equal(directoryImeStep, directoryImeSteps.length);
       if (!(await press(pressWorkspaceBack))) return;
       stepIndex++;
     } else if (step === "format-right" || step === "format-right-up") {
@@ -2460,14 +2498,14 @@ export function webviewServers(
       runClipboardStep: ClipboardPolicyStep,
       swipePreview: PreviewSwipeAndroid,
       tap: TapAndroid,
-      imeBack: AndroidImeBack,
+      ime: AndroidIme,
     ) {
       clipboard = runClipboardStep;
       swipeAndroid = swipe;
       swipePreviewAndroid = swipePreview;
       rotateAndroid = rotate;
       tapAndroid = tap;
-      pressSearchImeBack = imeBack;
+      androidIme = ime;
       prepareKeyboard = () => send("KEYCODE_TAB");
       pressWorkspaceBack = () => send("KEYCODE_BACK");
       sendRight = () => send("KEYCODE_DPAD_RIGHT");
@@ -2477,6 +2515,11 @@ export function webviewServers(
       if (platform === "android") {
         assert(systemPostReads.has("dismissed"), "Missing system-link Back");
         assert(searchImeClosed, "Missing Android search keyboard Back");
+        assert(composerImeClosed, "Missing Android composer keyboard Back");
+        assert.equal(directoryImeStep, directoryImeSteps.length);
+        console.log(
+          "Android Directory checked Back with the IME shown and hidden.",
+        );
         assert(
           systemPostReads.has("published-link-notice-back") &&
             systemPostReads.has("published-link-denied-back") &&
