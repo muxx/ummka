@@ -165,6 +165,7 @@ export function webviewServers(
     signal(`workspace-pair-${index}`),
   );
   let awaitingAdmissionConfig = false;
+  let awaitingManagedCategoryConfig = false;
   let workspaceConfigReads = 0;
   let workspaceLicenseReads = 0;
   const systemPostReads = new Set<string>();
@@ -2558,6 +2559,15 @@ export function webviewServers(
       );
       assert.equal(req.headers.cookie, undefined);
       assert.equal(url.search, "?format=old");
+      if (awaitingManagedCategoryConfig && setting[2] === "config") {
+        awaitingManagedCategoryConfig = false;
+        visits.push("managed-category-config");
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({ FeatureFlagManagedChannelCategories: "true" }),
+        );
+        return;
+      }
       if (awaitingAdmissionConfig && setting[2] === "config") {
         awaitingAdmissionConfig = false;
         visits.push("private-admission-config");
@@ -2843,6 +2853,21 @@ export function webviewServers(
         "prepared, cancelled and refused requests must not open a socket",
       );
       before = true;
+    } else if (step === "managed-category-config") {
+      assert(!awaitingManagedCategoryConfig && !visits.includes(step));
+      awaitingManagedCategoryConfig = true;
+    } else if (step === "managed-category-complete") {
+      assert.equal(
+        visits.filter((visit) => visit === "managed-category-config").length,
+        1,
+      );
+      assert.equal(
+        visits.filter((visit) => visit === "managed-category-mappings").length,
+        1,
+      );
+      console.log(
+        "Signed native managed category read used one config and one team request",
+      );
     } else if (step === "first-team-empty" || step === "first-team-invite") {
       assert.equal(emptyBrowserTeams, step === "first-team-invite");
       emptyBrowserTeams = step === "first-team-empty";
@@ -3340,6 +3365,7 @@ export function webviewServers(
         "archived-directory-page",
         "public-directory-denied",
         "archived-directory-denied",
+        "managed-category-config",
         "managed-category-mappings",
         "create-team-channel",
         "patch-team-channel",

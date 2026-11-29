@@ -18,9 +18,30 @@ import { checkDirectoryQuery } from "../contract/compatibility/directory-query.t
 import { checkGroupAssociations } from "./group-associations.ts";
 import { checkTeamChannelChanges } from "./team-channel-changes.ts";
 
+type Account = Awaited<ReturnType<typeof openAccountRestConnection>>;
+type Observe = (step: string, name: string) => Promise<void>;
+
+export async function checkManagedCategoryAssignments(
+  account: Account,
+  teamId: string,
+  observed: Observe,
+) {
+  await observed("managed-category-config", "enabled");
+  const managed = await account.readManagedChannelCategories(teamId);
+  if (
+    managed.kind !== "available" ||
+    managed.teamId !== teamId ||
+    managed.assignments.size !== 2 ||
+    managed.assignments.get("c".repeat(26)) !== "Release" ||
+    managed.assignments.get("d".repeat(26)) !== "Release"
+  )
+    throw Error("Signed managed category assignments");
+  await observed("managed-category-complete", "enabled");
+}
+
 export async function checkTeamReads(
-  rootAccount: Awaited<ReturnType<typeof openAccountRestConnection>>,
-  prefixedAccount: Awaited<ReturnType<typeof openAccountRestConnection>>,
+  rootAccount: Account,
+  prefixedAccount: Account,
 ) {
   const roster = await prefixedAccount.readChannelMemberDirectory(
     "r".repeat(26),
@@ -268,13 +289,6 @@ export async function checkTeamReads(
   } finally {
     search.close();
   }
-  const managed = await api.getManagedCategories({ teamId });
-  if (
-    Object.keys(managed).length !== 2 ||
-    managed["c".repeat(26)] !== "Release" ||
-    managed["d".repeat(26)] !== "Release"
-  )
-    throw Error("generated managed category assignments");
   const channels = await api.getChannelsForTeamForUser({
     userId: "me",
     teamId,
