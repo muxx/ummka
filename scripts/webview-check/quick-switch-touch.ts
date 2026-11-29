@@ -4,7 +4,11 @@ function nextFrame() {
   return new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 }
 
-async function tapPoint(field: HTMLInputElement, viewport: VisualViewport) {
+async function tapPoint(
+  field: HTMLInputElement,
+  viewport: VisualViewport,
+  closedHeight: number,
+) {
   function sample() {
     const { left, top, width, height } = field.getBoundingClientRect();
     const ratio = devicePixelRatio;
@@ -21,6 +25,7 @@ async function tapPoint(field: HTMLInputElement, viewport: VisualViewport) {
     const target = document.elementFromPoint(cssX, cssY);
     if (
       !field.closest("dialog[open]") ||
+      Math.abs(visibleHeight - closedHeight) > 1 ||
       target !== field ||
       cssX < offsetLeft ||
       cssX >= offsetLeft + visibleWidth ||
@@ -28,7 +33,7 @@ async function tapPoint(field: HTMLInputElement, viewport: VisualViewport) {
       cssY >= offsetTop + visibleHeight
     )
       throw Error(
-        `Quick Switch field is not tappable at ${cssX},${cssY} (target=${target?.tagName ?? "none"}, viewport=${offsetLeft},${offsetTop}+${visibleWidth}x${visibleHeight})`,
+        `Quick Switch field is not tappable at ${cssX},${cssY} (target=${target?.tagName ?? "none"}, viewport=${offsetLeft},${offsetTop}+${visibleWidth}x${visibleHeight}, closed height=${closedHeight})`,
       );
     return {
       point: [x, y],
@@ -65,9 +70,10 @@ async function tapPoint(field: HTMLInputElement, viewport: VisualViewport) {
 export async function tapQuickSwitchField(
   field: HTMLInputElement,
   viewport: VisualViewport,
+  closedHeight: number,
   tap: (point: number[]) => Promise<void>,
 ) {
-  const point = await tapPoint(field, viewport);
+  const point = await tapPoint(field, viewport, closedHeight);
   const focusedBefore = document.activeElement === field;
   const listeners = new AbortController();
   let count = 0;
