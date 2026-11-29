@@ -43,6 +43,8 @@ export async function checkDesktopFileExport(mode: string) {
     if (!save) throw Error("missing signed desktop export");
     if (cached && (await save("x".repeat(26), "absent.bin")) !== "missing")
       throw Error("missing original offered a file picker");
+    if (cached && (await save("v".repeat(26), "image.png")) !== "missing")
+      throw Error("thumbnail and preview offered an original for export");
     if (mode.endsWith("cancel")) {
       if (
         (await save((cached ? "q" : "x").repeat(26), "cancel.bin")) !==

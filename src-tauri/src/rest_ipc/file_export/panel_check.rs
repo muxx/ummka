@@ -52,12 +52,19 @@ pub(crate) async fn seed(
         .original_cache(sessions)
         .await
         .map_err(|_| TransportError::HistoryStorageUnavailable)?;
+    let cancel = tokio_util::sync::CancellationToken::new();
     for letter in ["q", "z"] {
         cache
-            .obtain(
-                &letter.repeat(26),
-                &tokio_util::sync::CancellationToken::new(),
-            )
+            .obtain(&letter.repeat(26), &cancel)
+            .await
+            .map_err(|_| TransportError::HistoryStorageUnavailable)?;
+    }
+    for representation in [
+        crate::rest::file_transfer::FileRepresentation::Thumbnail,
+        crate::rest::file_transfer::FileRepresentation::Preview,
+    ] {
+        cache
+            .obtain_representation(&"v".repeat(26), representation, &cancel)
             .await
             .map_err(|_| TransportError::HistoryStorageUnavailable)?;
     }

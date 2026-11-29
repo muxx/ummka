@@ -10,6 +10,12 @@ export async function seedCachedExport(
   dir: string,
   seed: (port: string) => Promise<void>,
 ) {
+  const routes = [
+    ["q".repeat(26), 2_097_169],
+    ["z".repeat(26), 0],
+    [`${"v".repeat(26)}/thumbnail`, 19],
+    [`${"v".repeat(26)}/preview`, 20],
+  ] as const;
   const served: string[] = [];
   const server = createServer(
     {
@@ -17,12 +23,14 @@ export async function seedCachedExport(
       cert: await readFile(join(dir, "valid.crt")),
     },
     (req, res) => {
-      const letter = served.length === 0 ? "q" : "z";
+      const next = routes[served.length];
+      assert(next);
+      const [route, length] = next;
       assert.equal(req.method, "GET");
       assert.equal(req.headers.authorization, "Bearer fixture-cached-export");
-      assert.equal(req.url, `/cached-export/api/v4/files/${letter.repeat(26)}`);
-      served.push(letter);
-      const body = Buffer.alloc(letter === "q" ? 2_097_169 : 0);
+      assert.equal(req.url, `/cached-export/api/v4/files/${route}`);
+      served.push(route);
+      const body = Buffer.alloc(length);
       for (let i = 0; i < body.length; i++) body[i] = i % 251;
       res
         .writeHead(200, { Connection: "close", "Content-Length": body.length })
@@ -36,7 +44,10 @@ export async function seedCachedExport(
   const port = String(address.port);
   try {
     await seed(port);
-    assert.deepEqual(served, ["q", "z"]);
+    assert.deepEqual(
+      served,
+      routes.map(([route]) => route),
+    );
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve())),
