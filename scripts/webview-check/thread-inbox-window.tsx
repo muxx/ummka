@@ -19,6 +19,7 @@ import { openChannelNavigation } from "./account-team-window.tsx";
 import { checkArchiveChannelWindow } from "./archive-channel-window.ts";
 import { checkCreateChannelWindow } from "./create-channel-window.ts";
 import { checkEditChannelWindow } from "./edit-channel-window.ts";
+import { fixtureStep } from "./fixture-step.ts";
 
 async function controlStep(
   url: string,
@@ -73,7 +74,8 @@ export async function checkThreadInboxWindow(url: string) {
     import.meta.env.UMMKA_INBOX_FOCUS === true ? getCurrentWindow() : null;
   let shown = false;
   const click = (el: HTMLElement) => flushSync(() => fireEvent.click(el));
-  try {
+
+  async function checkInbox() {
     await connectInstallation(url);
     flushSync(() => root.render(<App language="en" />));
     await ui.findByText("Town fixture message", {}, { timeout: 15000 });
@@ -214,32 +216,36 @@ export async function checkThreadInboxWindow(url: string) {
       await account.close();
     }
     await controlStep(url, "inbox-verify");
-    async function tapChannelControl(
-      action: HTMLElement,
-      step:
-        | "directory-create-tap"
-        | "channel-edit-tap-action" = "channel-edit-tap-action",
-    ) {
-      const { left, top, width, height } = action.getBoundingClientRect();
-      if (
-        !action.contains(
-          document.elementFromPoint(left + width / 2, top + height / 2),
-        )
+  }
+
+  async function tapChannelControl(
+    action: HTMLElement,
+    step:
+      | "directory-create-tap"
+      | "channel-edit-tap-action" = "channel-edit-tap-action",
+  ) {
+    const { left, top, width, height } = action.getBoundingClientRect();
+    if (
+      !action.contains(
+        document.elementFromPoint(left + width / 2, top + height / 2),
       )
-        throw Error(`Android cannot tap ${action.textContent}`);
-      let received = false;
-      action.addEventListener(
-        "click",
-        (event) => {
-          received = event.isTrusted;
-        },
-        { once: true },
-      );
-      await controlStep(url, step, action);
-      await waitFor(() => {
-        if (!received) throw Error(`Android did not tap ${action.textContent}`);
-      });
-    }
+    )
+      throw Error(`Android cannot tap ${action.textContent}`);
+    let received = false;
+    action.addEventListener(
+      "click",
+      (event) => {
+        received = event.isTrusted;
+      },
+      { once: true },
+    );
+    await controlStep(url, step, action);
+    await waitFor(() => {
+      if (!received) throw Error(`Android did not tap ${action.textContent}`);
+    });
+  }
+
+  async function checkCreation() {
     await checkCreateChannelWindow(
       host,
       android
@@ -254,6 +260,9 @@ export async function checkThreadInboxWindow(url: string) {
       () => controlStep(url, "directory-create-release"),
     );
     await controlStep(url, "directory-create-verify");
+  }
+
+  async function checkEditing() {
     let keyboardDownHeight = 0;
     await checkEditChannelWindow(
       host,
@@ -336,6 +345,9 @@ export async function checkThreadInboxWindow(url: string) {
         : undefined,
     );
     await controlStep(url, "channel-edit-verify");
+  }
+
+  async function checkArchiving() {
     await checkArchiveChannelWindow(
       host,
       async () => {
@@ -350,6 +362,14 @@ export async function checkThreadInboxWindow(url: string) {
       () => controlStep(url, "channel-archive-release"),
     );
     await controlStep(url, "channel-archive-verify");
+  }
+
+  try {
+    // The channel checks reuse this signed window, each with its own deadline.
+    await fixtureStep("thread-inbox-window", checkInbox);
+    await fixtureStep("channel-create-window", checkCreation);
+    await fixtureStep("channel-edit-window", checkEditing);
+    await fixtureStep("channel-archive-window", checkArchiving);
   } finally {
     if (shown) await present?.hide();
     flushSync(() => root.unmount());
