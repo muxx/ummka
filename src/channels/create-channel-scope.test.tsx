@@ -207,9 +207,10 @@ test.each([
     const oldSignal = phase === "read" ? readSignal : f.write.mock.calls[0][2];
 
     if (scope === "team") {
-      const { teams } = (await f.account.readJoinedTeams())!;
+      const joined = await f.account.readJoinedTeams();
+      if (!joined) throw Error("The fixture must have a joined team directory");
       f.account.readJoinedTeams.mockResolvedValue({
-        teams,
+        teams: joined.teams,
         selectedTeam: summer,
       });
       fireEvent(window, new Event("online"));

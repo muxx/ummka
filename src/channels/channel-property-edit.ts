@@ -95,7 +95,7 @@ export function openChannelPropertyEdit(
     const current = result.value.data.channels.find(
       ({ id }) => id === address.channelId,
     );
-    if (!current || current.deleteAt !== 0 || current.kind !== channel.kind)
+    if (current?.deleteAt !== 0 || current.kind !== channel.kind)
       return { kind: "unavailable" as const };
     if (written.confirmed) return { kind: "saved" as const };
     const different = propertyFields.filter(
