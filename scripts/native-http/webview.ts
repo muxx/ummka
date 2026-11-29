@@ -4262,12 +4262,10 @@ export function webviewServers(
           "live-channels",
           "live-members",
           "live-categories",
+          // Reopening the hidden conversation publishes the confirmed local preference.
           "live-show-personal-conversation",
           "live-posts-" + "s".repeat(26),
           "live-posts-" + "d".repeat(26),
-          "browser-entry-users/me/teams",
-          "browser-entry-users/me/teams/members",
-          "browser-entry-users/me/preferences",
           "live-window-send",
           "live-window-thread",
           ...clipboardPolicySteps.map((action) => `copy-${action}`),
