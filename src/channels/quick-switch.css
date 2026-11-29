@@ -10,10 +10,11 @@
   border-radius: 7px;
   color: var(--navigation-muted);
   background: var(--navigation-hover);
-  font: inherit;
-  font-size: 0.8rem;
   text-align: start;
   cursor: pointer;
+}
+.channels-frame .workspace-quick-trigger {
+  font-size: 0.8rem;
 }
 .workspace-quick-trigger:hover {
   color: var(--on-navigation);
@@ -29,7 +30,10 @@
   border: 1px solid var(--navigation-muted);
   border-radius: 4px;
   font: inherit;
-  font-size: 0.7rem;
+  font-size: 0.66rem;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
 }
 dialog.quick-switch-dialog {
   width: min(560px, calc(100vw - 24px));
@@ -51,6 +55,8 @@ dialog.quick-switch-dialog {
 }
 .quick-switch-dialog header h2 {
   font-size: 1rem;
+  line-height: 1.35;
+  letter-spacing: -0.026em;
 }
 .quick-switch-close {
   display: grid;
@@ -154,8 +160,7 @@ dialog.quick-switch-dialog {
   background: var(--message-target);
 }
 .quick-switch-icon,
-.quick-switch-meta,
-.quick-switch-empty p {
+.quick-switch-meta {
   color: var(--muted);
 }
 .quick-switch-meta {
@@ -173,11 +178,29 @@ dialog.quick-switch-dialog {
   font-weight: 600;
 }
 .quick-switch-empty {
-  padding: 24px 16px;
-  text-align: center;
+  box-sizing: border-box;
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  max-width: 460px;
+  margin: auto;
+  padding: clamp(28px, 8vh, 76px) 20px;
+}
+.quick-switch-empty > svg {
+  width: 27px;
+  height: 27px;
+  margin-bottom: 4px;
+  color: var(--accent);
 }
 .quick-switch-empty h3 {
+  margin: 0;
   font-size: 1rem;
+}
+.quick-switch-empty p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.5;
 }
 .quick-switch-keys {
   padding: 8px 16px;
