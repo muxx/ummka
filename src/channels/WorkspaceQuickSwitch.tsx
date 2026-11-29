@@ -468,10 +468,8 @@ function QuickSwitchDialog({
         </div>
         {!link && !rows.length && resolved?.profiles !== null && (
           <div className="quick-switch-empty" role="status">
-            {!search ? (
-              unavailable
-            ) : profileQuery && !resolved ? (
-              text.loading
+            {!search || (profileQuery && !resolved) ? (
+              <p>{search ? text.loading : unavailable}</p>
             ) : (
               <>
                 <SwitchIcon kind="search" />
