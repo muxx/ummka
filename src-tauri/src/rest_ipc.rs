@@ -279,6 +279,11 @@ pub(crate) fn seed_check_sessions(
                 "fixture-prefixed-session",
             ),
             (
+                &format!("{root}/conversation-visibility"),
+                "Abc01234567890123456789012",
+                "fixture-conversation-visibility",
+            ),
+            (
                 system_post.as_str(),
                 "ffffffffffffffffffffffffff",
                 "fixture-system-post",

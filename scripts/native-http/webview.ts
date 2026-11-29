@@ -126,6 +126,8 @@ export function webviewServers(
     "synced-draft-owner-close",
     "synced-draft-storage-race",
     "known-conversation-close-retire",
+    "conversation-visibility-abort",
+    "conversation-visibility-signed-out",
   ];
   const events = new EventEmitter();
   // Each fixture signal fires once and has no error event.
@@ -410,6 +412,11 @@ export function webviewServers(
   let groupOpenedAt: string | undefined;
   let groupShown = false;
   let groupCloseAttempts = 0;
+  const directId = "d".repeat(26);
+  const privateId = "v".repeat(26);
+  const directPartner = "b".repeat(26);
+  let directVisibilityReads = 0;
+  let groupVisibilityReads = 0;
   const liveVisibility: WorkspaceFixtureState = {};
   const systemVisibility: WorkspaceFixtureState = {};
   let presenceBack = false;
@@ -787,6 +794,22 @@ export function webviewServers(
             display_name: "",
             delete_at: 0,
           },
+          {
+            id: directId,
+            team_id: "",
+            type: "D",
+            name: `${userId}__${directPartner}`,
+            display_name: "",
+            delete_at: 0,
+          },
+          {
+            id: privateId,
+            team_id: teamId,
+            type: "P",
+            name: "fixture-private-channel",
+            display_name: "Private fixture channel",
+            delete_at: 0,
+          },
         ],
       },
     ],
@@ -802,6 +825,8 @@ export function webviewServers(
             mention_count_root: 2,
           },
           { channel_id: groupId, user_id: userId, roles: "channel_user" },
+          { channel_id: directId, user_id: userId, roles: "channel_user" },
+          { channel_id: privateId, user_id: userId, roles: "channel_user" },
         ],
       },
     ],
@@ -1714,6 +1739,92 @@ export function webviewServers(
           status_code: 503,
         }),
       );
+      return;
+    }
+    if (url.pathname.startsWith("/conversation-visibility/")) {
+      assert.equal(req.method, "GET");
+      assert.equal(
+        req.headers.authorization,
+        "Bearer fixture-conversation-visibility",
+      );
+      assert.equal(req.headers.cookie, undefined);
+      assert.equal(await text(req), "");
+      const path = url.pathname.replace(
+        "/conversation-visibility/",
+        "/team/chat/",
+      );
+      if (
+        path ===
+        `/team/chat/api/v4/users/me/preferences/group_channel_show/name/${groupId}`
+      ) {
+        assert.equal(url.search, "");
+        visits.push("read-known-visibility-signed-out");
+        hold("conversation-visibility-signed-out", req, res);
+        return;
+      }
+      const fixture = teamReads.get(path + url.search);
+      assert.ok(fixture);
+      res
+        .writeHead(fixture.status ?? 200, {
+          "Content-Type": "application/json",
+        })
+        .end(JSON.stringify(fixture.body));
+      return;
+    }
+    const visibilityRoute = "/team/chat/api/v4/users/me/preferences/";
+    const directPreference =
+      url.pathname ===
+      `${visibilityRoute}direct_channel_show/name/${directPartner}`;
+    if (
+      directPreference ||
+      url.pathname === `${visibilityRoute}group_channel_show/name/${groupId}`
+    ) {
+      assert.equal(req.method, "GET");
+      assert.equal(url.search, "");
+      assert.equal(
+        req.headers.authorization,
+        "Bearer fixture-prefixed-session",
+      );
+      assert.equal(req.headers.cookie, undefined);
+      assert.equal(await text(req), "");
+      const attempt = directPreference
+        ? ++directVisibilityReads
+        : ++groupVisibilityReads;
+      const names = directPreference
+        ? ["direct", "missing"]
+        : ["group", "denied", "invalid", "abort", "group-after-sign-out"];
+      const name = names[attempt - 1];
+      assert.ok(name, "Each visibility read should have exactly one request");
+      visits.push(`read-known-visibility-${name}`);
+      if (name === "abort") {
+        hold("conversation-visibility-abort", req, res);
+        return;
+      }
+      const row = {
+        user_id: userId,
+        category: directPreference
+          ? "direct_channel_show"
+          : "group_channel_show",
+        name: directPreference ? directPartner : groupId,
+        value: directPreference || groupShown ? "true" : "false",
+      };
+      const status = name === "missing" ? 400 : name === "denied" ? 403 : 200;
+      const body =
+        status === 200
+          ? name === "invalid"
+            ? { ...row, value: false }
+            : row
+          : {
+              id:
+                status === 400
+                  ? "app.preference.get.app_error"
+                  : "api.context.permissions.app_error",
+              message: "Fixture preference could not be read",
+              status_code: status,
+            };
+      res
+        .writeHead(status, { "Content-Type": "application/json" })
+        .end(JSON.stringify(body));
       return;
     }
     if (
@@ -3658,6 +3769,14 @@ export function webviewServers(
         "sidebar-preferences",
         "hide-known-group-confirmed",
         "hide-known-group-retire",
+        "read-known-visibility-direct",
+        "read-known-visibility-group",
+        "read-known-visibility-missing",
+        "read-known-visibility-denied",
+        "read-known-visibility-invalid",
+        "read-known-visibility-abort",
+        "read-known-visibility-signed-out",
+        "read-known-visibility-group-after-sign-out",
         ...workspaceReads.flatMap(() => [
           "workspace-config",
           "workspace-license",

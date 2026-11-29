@@ -106,6 +106,7 @@ import type {
 import { type JoinedTeams, projectJoinedTeams } from "./joined-teams.ts";
 import {
   closeKnownConversation,
+  readKnownConversationVisibility,
   reopenKnownConversation,
 } from "./known-conversation-visibility.ts";
 import {
@@ -1219,6 +1220,24 @@ export async function openAccountRestConnection(
         assertKnownConversationIdentity(teamId, channelId);
         const sidebar = await readTeamSidebar(teamId);
         return closeKnownConversation(
+          config,
+          userId,
+          channelId,
+          sidebar?.data,
+          active,
+        );
+      }, signal);
+    },
+    readKnownConversationVisibility(
+      teamId: string,
+      channelId: string,
+      signal?: AbortSignal,
+    ) {
+      return withAccountLifetime(async (active) => {
+        active.throwIfAborted();
+        assertKnownConversationIdentity(teamId, channelId);
+        const sidebar = await readTeamSidebar(teamId);
+        return readKnownConversationVisibility(
           config,
           userId,
           channelId,

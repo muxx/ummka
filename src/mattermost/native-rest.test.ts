@@ -974,6 +974,7 @@ test("opens a native account by installation and user ID", async () => {
     "readFollowedThreads",
     "readGroupLinkDestination",
     "readJoinedTeams",
+    "readKnownConversationVisibility",
     "readLinkTeamDestination",
     "readManagedChannelCategories",
     "readMentionGroupCounts",

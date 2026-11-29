@@ -66,6 +66,8 @@ impl Operation<'_> {
                             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
                 }
                 "{category_id}" => valid_category_id(actual),
+                "{category}" => matches!(actual, "direct_channel_show" | "group_channel_show"),
+                "{preference_name}" => is_mattermost_id(actual),
                 "{timestamp}" => {
                     // The generated SDK passes Unix milliseconds as a JavaScript number.
                     const JS_MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
@@ -631,6 +633,64 @@ mod tests {
             assert!(!team_operation.allows(&get, &team_route(bad)), "{bad}");
             assert!(!operation.allows(&get, &route(bad, "room_1")), "{bad}");
             assert!(!operation.allows(&get, &route("team-a", bad)), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn conversation_visibility_requires_the_signed_owner_and_an_exact_address() {
+        let base = "https://fixture.test/team/chat";
+        let user = "u".repeat(26);
+        let target = "t".repeat(26);
+        let sessions = AccountSessions::default();
+        sessions.activate(base, &user, "test-token").await.unwrap();
+        let signed = RestConnection::new(base)
+            .unwrap()
+            .for_account(&sessions, &user)
+            .await
+            .unwrap();
+        let anonymous = RestConnection::new(base).unwrap();
+        let route = |owner: &str, category: &str, name: &str| {
+            format!("{base}/api/v4/users/{owner}/preferences/{category}/name/{name}")
+        };
+        for category in ["direct_channel_show", "group_channel_show"] {
+            let url = route("me", category, &target);
+            let request = Request::new(reqwest::Method::GET, url.parse().unwrap());
+            assert!(signed.check_request(&request).is_ok());
+            assert_eq!(
+                anonymous.check_request(&request),
+                Err(TransportError::OperationDenied)
+            );
+        }
+
+        let exact = route("me", "direct_channel_show", &target);
+        let mut with_body = Request::new(reqwest::Method::GET, exact.parse().unwrap());
+        *with_body.body_mut() = Some("{}".into());
+        for request in [
+            with_body,
+            Request::new(reqwest::Method::PUT, exact.parse().unwrap()),
+            Request::new(
+                reqwest::Method::GET,
+                format!("{exact}?x=0").parse().unwrap(),
+            ),
+            Request::new(
+                reqwest::Method::GET,
+                route(&user, "group_channel_show", &target).parse().unwrap(),
+            ),
+            Request::new(
+                reqwest::Method::GET,
+                route("me", "channel_open_time", &target).parse().unwrap(),
+            ),
+            Request::new(
+                reqwest::Method::GET,
+                route("me", "group_channel_show", "invalid")
+                    .parse()
+                    .unwrap(),
+            ),
+        ] {
+            assert_eq!(
+                signed.check_request(&request),
+                Err(TransportError::OperationDenied)
+            );
         }
     }
 

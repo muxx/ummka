@@ -1368,6 +1368,29 @@ test("retains the catalog operations, security and transitive models", () => {
     if (source.operationId === "GetSidebarCategoriesForTeamForUser")
       expected = correctSidebarResponse(source);
     const id = String(source.operationId);
+    if (id === "GetPreferencesByCategoryByName") {
+      assert.deepEqual(source, at(read("preferences-12.1.0.yaml"), key));
+      const responses = object(source.responses, id);
+      assert.deepEqual(responses, {
+        200: {
+          ...object(responses["200"], id),
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/Preference" },
+            },
+          },
+        },
+        400: { $ref: "#/components/responses/BadRequest" },
+        401: { $ref: "#/components/responses/Unauthorized" },
+      });
+      expected = {
+        ...source,
+        responses: {
+          ...responses,
+          403: { $ref: "#/components/responses/Forbidden" },
+        },
+      };
+    }
     if (sidebarWriteCorrections.has(id))
       expected = correctSidebarWrite(
         id,

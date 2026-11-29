@@ -591,7 +591,26 @@ export function buildSpecification(
         operation,
         read(file.replace(".yaml", "-12.1.0.yaml")),
       );
-    else if (sidebarWriteCorrections.has(id))
+    else if (id === "GetPreferencesByCategoryByName") {
+      const reference = object(
+        object(read("preferences-12.1.0.yaml")[path], path)[method],
+        id,
+      );
+      const responses = object(operation.responses, id);
+      if (
+        !isDeepStrictEqual(operation, reference) ||
+        Object.hasOwn(responses, "403")
+      )
+        throw Error("Review the exact preference read on both Mattermost tags");
+      // api4.getPreferenceByCategoryAndName checks permission to the requested user on both tags.
+      paths[path][method] = {
+        ...operation,
+        responses: {
+          ...responses,
+          403: { $ref: "#/components/responses/Forbidden" },
+        },
+      };
+    } else if (sidebarWriteCorrections.has(id))
       paths[path][method] = correctSidebarWrite(
         id,
         operation,

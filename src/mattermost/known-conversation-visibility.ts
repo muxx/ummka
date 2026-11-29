@@ -4,6 +4,7 @@ import {
   PreferencesApi,
 } from "../../vendor/mattermost/index.js";
 import { directPartnerId } from "./channel-profiles.ts";
+import { assertAccountPreference } from "./model-fields.ts";
 import type { TeamSidebar } from "./team-sidebar.ts";
 import type { SidebarPreferences } from "./workspace-preferences.ts";
 
@@ -94,4 +95,43 @@ export async function closeKnownConversation(
   signal?.throwIfAborted();
   const key = conversationPreference(userId, channelId, sidebar);
   return writeVisibility(config, [{ ...key, value: "false" }], signal);
+}
+
+export async function readKnownConversationVisibility(
+  config: Configuration,
+  userId: string,
+  channelId: string,
+  sidebar: TeamSidebar["data"] | undefined,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  const { category, name } = conversationPreference(userId, channelId, sidebar);
+  try {
+    // A 400 can also mean a failed database read. Keep the actual transport error.
+    const response = await new PreferencesApi(
+      config,
+    ).getPreferencesByCategoryByNameRaw(
+      { userId: "me", category, preferenceName: name },
+      { signal },
+    );
+    if (response.raw.status !== 200) {
+      void response.raw.body?.cancel().catch(() => {});
+      throw new TypeError(
+        "Mattermost did not return a conversation visibility preference.",
+      );
+    }
+    const row = await response.value();
+    assertAccountPreference(row, userId);
+    if (
+      row.category !== category ||
+      row.name !== name ||
+      (row.value !== "false" && row.value !== "true")
+    )
+      throw new TypeError(
+        "Invalid Mattermost conversation visibility preference.",
+      );
+    return row.value === "false" ? "closed" : "open";
+  } finally {
+    signal?.throwIfAborted();
+  }
 }
