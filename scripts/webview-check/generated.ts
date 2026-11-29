@@ -61,6 +61,7 @@ import { checkPostContext } from "./post-context.ts";
 import { checkPostMutations } from "./post-mutations.ts";
 import { checkPostReactions } from "./post-reactions.ts";
 import { checkResultTraversal } from "./result-traversal.ts";
+import { checkSidebarDisplaySettings } from "./sidebar-display-settings.ts";
 import { checkSubmissions } from "./submission.ts";
 import { checkFileSubmissions } from "./submission-files.ts";
 import { checkStoredSyncedDrafts, checkSyncedDrafts } from "./synced-drafts.ts";
@@ -1719,6 +1720,9 @@ export async function checkGeneratedRequests(ports: string[]) {
 
     await checkAbort("ping", (init) => api.getPingRaw(query, init));
     await checkAbort("batch", (init) => users.getUsersByIdsRaw(batch, init));
+    await fixtureStep("sidebar-display-settings", () =>
+      checkSidebarDisplaySettings(accountPrefix, userId, observed),
+    );
   } finally {
     await fixtureStep("close-generated-connections", () =>
       Promise.all([

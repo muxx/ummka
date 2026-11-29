@@ -288,6 +288,7 @@ export async function checkOpenChannelEvents(
               { name: "Reply in thread…", description: "Message deleted" },
               options,
             );
+            await control("root-deletion-observed");
             const send = reopened.getByRole<HTMLButtonElement>("button", {
               name: "Send message",
             });

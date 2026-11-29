@@ -125,6 +125,7 @@ import { checkSearchScopePolicy } from "./search-scope.ts";
 import { expectedNavigationPost } from "./search-target.ts";
 import { checkChannelFavorites, checkSidebarReads } from "./sidebar.ts";
 import { checkSidebarCounters } from "./sidebar-counters.ts";
+import { checkSidebarDisplaySettings } from "./sidebar-display-settings.ts";
 import { checkSyncedDrafts } from "./synced-drafts.ts";
 import { checkTeamChannelChanges } from "./team-channel-changes.ts";
 import { checkTeamChannelSearch } from "./team-channel-search.ts";
@@ -1575,6 +1576,24 @@ await checkKnownConversationVisibility(
   },
   team.id,
   knownDirect.id,
+  knownGroup.id,
+  version,
+);
+const sidebarReadToken = (await create("users/login", readerLogin)).headers.get(
+  "token",
+);
+assert.ok(sidebarReadToken && sidebarReadToken !== readerToken);
+await checkSidebarDisplaySettings(
+  {
+    write: new Configuration({ basePath: base, accessToken: readerToken }),
+    read: new Configuration({ basePath: base, accessToken: sidebarReadToken }),
+    id: reader.id,
+  },
+  {
+    config: new Configuration({ basePath: base, accessToken: observerToken }),
+    id: observer.id,
+  },
+  [team.id, emptyTeam.id],
   knownGroup.id,
   version,
 );

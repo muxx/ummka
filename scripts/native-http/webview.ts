@@ -126,6 +126,7 @@ export function webviewServers(
     "synced-draft-owner-close",
     "synced-draft-storage-race",
     "known-conversation-close-retire",
+    "sidebar-display-setting-retire",
     "conversation-visibility-abort",
     "conversation-visibility-signed-out",
   ];
@@ -412,6 +413,8 @@ export function webviewServers(
   let groupOpenedAt: string | undefined;
   let groupShown = false;
   let groupCloseAttempts = 0;
+  let sidebarLimit = "18";
+  let sidebarGrouping: string | undefined;
   const directId = "d".repeat(26);
   const privateId = "v".repeat(26);
   const directPartner = "b".repeat(26);
@@ -1839,6 +1842,51 @@ export function webviewServers(
       assert.equal(url.search, "");
       const prefs = await json(req);
       assert.ok(Array.isArray(prefs));
+      if (prefs[0]?.category === "sidebar_settings") {
+        const { value } = prefs[0];
+        assert.deepEqual(prefs, [
+          {
+            user_id: userId,
+            category: "sidebar_settings",
+            name:
+              value === "false"
+                ? "show_unread_section"
+                : "limit_visible_dms_gms",
+            value,
+          },
+        ]);
+        visits.push(`sidebar-display-setting-${value}`);
+        switch (value) {
+          case "10":
+            res
+              .writeHead(403, { "Content-Type": "application/json" })
+              .end(
+                '{"id":"api.context.permissions.app_error","status_code":403}',
+              );
+            break;
+          case "15":
+            res
+              .writeHead(200, { "Content-Type": "application/json" })
+              .end("{}");
+            break;
+          case "20":
+            sidebarLimit = value;
+            res.destroy();
+            break;
+          case "40":
+            hold("sidebar-display-setting-retire", req, res);
+            break;
+          case "false":
+            sidebarGrouping = value;
+            res
+              .writeHead(200, { "Content-Type": "application/json" })
+              .end('{"status":"OK"}');
+            break;
+          default:
+            assert.fail(`Unexpected sidebar display setting ${value}`);
+        }
+        return;
+      }
       if (prefs[0]?.value === "false") {
         assert.deepEqual(prefs, [
           {
@@ -2783,26 +2831,38 @@ export function webviewServers(
       res.writeHead(teamRead.status ?? 200, {
         "Content-Type": "application/json",
       });
-      const body =
-        teamRead.name === "sidebar-preferences" &&
-        groupOpenedAt &&
-        Array.isArray(teamRead.body)
-          ? [
-              ...teamRead.body,
-              {
-                user_id: userId,
-                category: "group_channel_show",
-                name: groupId,
-                value: groupShown.toString(),
-              },
-              {
-                user_id: userId,
-                category: "channel_open_time",
-                name: groupId,
-                value: groupOpenedAt,
-              },
-            ]
-          : teamRead.body;
+      let body = teamRead.body;
+      if (teamRead.name === "sidebar-preferences" && Array.isArray(body)) {
+        const rows = body.map((row) =>
+          row.category === "sidebar_settings" &&
+          row.name === "limit_visible_dms_gms"
+            ? { ...row, value: sidebarLimit }
+            : row,
+        );
+        if (sidebarGrouping !== undefined)
+          rows.push({
+            user_id: userId,
+            category: "sidebar_settings",
+            name: "show_unread_section",
+            value: sidebarGrouping,
+          });
+        if (groupOpenedAt)
+          rows.push(
+            {
+              user_id: userId,
+              category: "group_channel_show",
+              name: groupId,
+              value: groupShown.toString(),
+            },
+            {
+              user_id: userId,
+              category: "channel_open_time",
+              name: groupId,
+              value: groupOpenedAt,
+            },
+          );
+        body = rows;
+      }
       res.end(JSON.stringify(body));
       return;
     }
@@ -3769,6 +3829,17 @@ export function webviewServers(
         "sidebar-preferences",
         "hide-known-group-confirmed",
         "hide-known-group-retire",
+        "sidebar-display-setting-10",
+        "sidebar-display-setting-15",
+        "sidebar-display-setting-20",
+        "sidebar-display-setting-false",
+        "sidebar-display-setting-40",
+        "directory-teams",
+        "my-team-members",
+        "sidebar-preferences",
+        "directory-teams",
+        "my-team-members",
+        "sidebar-preferences",
         "read-known-visibility-direct",
         "read-known-visibility-group",
         "read-known-visibility-missing",

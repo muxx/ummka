@@ -169,6 +169,10 @@ import {
 } from "./saved-post-state.ts";
 import { readSearchTimezone } from "./search-timezone.ts";
 import { canonicalServerUrl } from "./server-url.ts";
+import {
+  type SidebarDisplaySetting,
+  updateSidebarDisplaySetting,
+} from "./sidebar-display-settings.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
 import {
   projectTeamSidebar,
@@ -1142,6 +1146,16 @@ export async function openAccountRestConnection(
             }
           : saved;
       });
+    },
+    updateSidebarDisplaySetting(
+      setting: SidebarDisplaySetting,
+      signal?: AbortSignal,
+    ) {
+      return withAccountLifetime(
+        (active) =>
+          updateSidebarDisplaySetting(config, userId, setting, active),
+        signal,
+      );
     },
     readConversationRecipients(
       teamId: string,
