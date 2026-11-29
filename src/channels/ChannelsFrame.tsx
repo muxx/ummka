@@ -404,7 +404,7 @@ export function ChannelsFrame({
             <img
               className="channels-brand-mark"
               src={smallMark}
-              alt="ummka"
+              alt="Ummka"
               width="24"
               height="24"
             />

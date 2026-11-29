@@ -1,7 +1,7 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="src/entry/brand/lockup.svg">
-    <img src="src/entry/brand/lockup-light.svg" alt="ummka" width="240" height="72">
+    <img src="src/entry/brand/lockup-light.svg" alt="Ummka" width="240">
   </picture>
 </h1>
 
