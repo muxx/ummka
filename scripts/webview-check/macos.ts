@@ -11,7 +11,7 @@ import { checkMacSystemLinks } from "./macos-links.ts";
 
 const exec = promisify(execFile);
 
-export type SendMacKey = (
+type SendMacKey = (
   key: "right-down" | "right-up" | "escape" | "enter",
 ) => Promise<void>;
 export type KeyDriver = (
