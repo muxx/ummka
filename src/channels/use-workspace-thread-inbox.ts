@@ -65,7 +65,11 @@ export function useWorkspaceThreadInbox(
   online: boolean,
   sessionIssue: (issue: "session" | "unauthorized") => void,
 ) {
-  const [model, setModel] = useState<ThreadInboxModel | null>(null);
+  const [scope, setScope] = useState<{
+    connection: WorkspaceConnection;
+    teamId: string;
+    model: ThreadInboxModel;
+  } | null>(null);
   const [visible, setVisible] = useState(false);
   const [paused, setPaused] = useState(false);
   const [restoring, setRestoring] = useState<ThreadInboxPlace>();
@@ -101,7 +105,7 @@ export function useWorkspaceThreadInbox(
     setSelection(null);
     visited.current = false;
     if (!enabled) {
-      setModel(null);
+      setScope(null);
       return;
     }
     const checkOnline = () => {
@@ -121,7 +125,7 @@ export function useWorkspaceThreadInbox(
       teamId,
       connection.subscribeToChannelHistory,
     );
-    setModel(next);
+    setScope({ connection, teamId, model: next });
     return () => {
       opening.current?.controller.abort();
       opening.current = null;
@@ -130,7 +134,10 @@ export function useWorkspaceThreadInbox(
       next.close();
     };
   }, [connection, teamId, enabled, detachVisit]);
-  const inbox = enabled ? model : null;
+  const inbox =
+    enabled && scope?.connection === connection && scope.teamId === teamId
+      ? scope.model
+      : null;
   const state = useSyncExternalStore(
     inbox?.subscribe ?? noSubscription,
     inbox?.getSnapshot ?? empty,
@@ -185,8 +192,7 @@ export function useWorkspaceThreadInbox(
   const selectionId = selection?.id;
   const invalidateChannel = useCallback(
     (channelId: string) => {
-      inbox?.discardChannelWindows(channelId);
-      inbox?.restrictRemovedRoots(channelId);
+      inbox?.revokeChannel(channelId);
       if (selectionId && selectionChannel === channelId)
         hideRoot(selectionId, "forbidden");
     },
@@ -579,6 +585,7 @@ export function useWorkspaceThreadInbox(
   return {
     model: inbox,
     state,
+    opened: Boolean(inbox && visited.current),
     visible: Boolean(inbox && visible && !paused),
     paused: Boolean(inbox && visible && paused),
     selectedId: accessDenied ? undefined : (paused ? selection : active)?.id,

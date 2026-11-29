@@ -39,6 +39,64 @@ const row: ThreadInboxRow = {
   isUrgent: false,
 };
 
+test.each(["account", "team"])(
+  "offline return retains the active scope and a new %s has no previous rows",
+  async (boundary) => {
+    const read = vi.fn().mockResolvedValue({ items: [row], nextBefore: null });
+    const totals = async () => ({
+      total: 1,
+      totalUnreadThreads: 1,
+      totalUnreadMentions: 0,
+      totalUnreadUrgentMentions: 0,
+    });
+    const account = {
+      readFollowedThreads: read,
+      readFollowedThreadTotals: totals,
+      subscribeToChannelHistory: () => () => {},
+    } as unknown as WorkspaceConnection;
+    const reads = {} as AccountThreadReads;
+    const sessionIssue = vi.fn();
+    const mounted = renderHook(
+      ({ connection, teamId, online }) =>
+        useWorkspaceThreadInbox(
+          connection,
+          reads,
+          teamId,
+          true,
+          online,
+          sessionIssue,
+        ),
+      { initialProps: { connection: account, teamId: team, online: true } },
+    );
+    act(() => mounted.result.current.show());
+    await waitFor(() =>
+      expect(mounted.result.current.state?.page.rows).toEqual([row]),
+    );
+    act(() => mounted.result.current.close());
+    mounted.rerender({ connection: account, teamId: team, online: false });
+    act(() => mounted.result.current.show());
+    expect(mounted.result.current.state?.page.rows).toEqual([row]);
+    await waitFor(() =>
+      expect(mounted.result.current.state?.page.status).toBe("network"),
+    );
+    expect(read).toHaveBeenCalledOnce();
+    const former = mounted.result.current.model;
+    mounted.rerender({
+      connection: boundary === "account" ? { ...account } : account,
+      teamId: boundary === "team" ? "x".repeat(26) : team,
+      online: false,
+    });
+    expect(former?.getSnapshot().closed).toBe(true);
+    act(() => mounted.result.current.show());
+    await waitFor(() =>
+      expect(mounted.result.current.state?.page.status).toBe("network"),
+    );
+    expect(mounted.result.current.state?.page.rows).toBeNull();
+    expect(mounted.result.current.selection).toBeNull();
+    expect(read).toHaveBeenCalledOnce();
+  },
+);
+
 test.each(["request", "list"])(
   "a warm thread loses its retained data and registration when %s revokes access",
   async (source) => {

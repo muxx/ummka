@@ -1,6 +1,9 @@
 import {
+  Component,
   type MouseEvent,
   memo,
+  type ReactNode,
+  type RefObject,
   useEffect,
   useId,
   useLayoutEffect,
@@ -9,6 +12,8 @@ import {
   useState,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
+import { collectionCopy } from "./collection-copy.ts";
 import { draftCopy } from "./draft-copy.ts";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
@@ -49,6 +54,75 @@ function restoreList(list: HTMLElement, place?: ScrollPlace) {
       place.offset;
   else list.scrollTop = place?.top ?? 0;
 }
+type PositionProps = {
+  model: ThreadInboxModel;
+  tab: State["tab"];
+  rows: State["page"]["rows"];
+  countsVisible: boolean;
+  visible: boolean;
+  scroller: RefObject<HTMLDivElement | null>;
+  id: string;
+  labelledBy: string;
+  children: ReactNode;
+};
+class ThreadInboxPosition extends Component<
+  PositionProps,
+  object,
+  ScrollPlace | null
+> {
+  componentDidMount() {
+    const { model, tab, scroller } = this.props;
+    if (scroller.current)
+      restoreList(scroller.current, model.listPosition(tab));
+  }
+
+  getSnapshotBeforeUpdate(previous: PositionProps) {
+    const { countsVisible, tab, rows, scroller, visible } = this.props;
+    const list = scroller.current;
+    if (!previous.visible || !list?.getClientRects().length) return null;
+    if (!visible || previous.tab !== tab) {
+      previous.model.rememberListPosition(previous.tab, listPlace(list));
+      return null;
+    }
+    return previous.rows !== rows || previous.countsVisible !== countsVisible
+      ? listPlace(list)
+      : null;
+  }
+
+  componentDidUpdate(
+    previous: PositionProps,
+    _state: unknown,
+    place: ScrollPlace | null,
+  ) {
+    const { model, tab, scroller, visible } = this.props;
+    if (!visible || !scroller.current) return;
+    if (!previous.visible || previous.tab !== tab)
+      restoreList(scroller.current, model.listPosition(tab));
+    else if (place) restoreList(scroller.current, place);
+  }
+
+  componentWillUnmount() {
+    const { model, tab, scroller } = this.props;
+    if (scroller.current?.getClientRects().length)
+      model.rememberListPosition(tab, listPlace(scroller.current));
+  }
+
+  render() {
+    const { scroller, id, labelledBy, children } = this.props;
+    return (
+      <div
+        ref={scroller}
+        role="tabpanel"
+        tabIndex={-1}
+        id={id}
+        aria-labelledby={labelledBy}
+        className="inbox-scroll"
+      >
+        {children}
+      </div>
+    );
+  }
+}
 const tabs = ["followed", "unread"] as const;
 const Summary = memo(function Summary({
   post,
@@ -76,6 +150,7 @@ export function ThreadInboxPane({
   model,
   state,
   online = true,
+  visible = true,
   selected,
   restoring,
   choose,
@@ -88,6 +163,7 @@ export function ThreadInboxPane({
   model: ThreadInboxModel;
   state: State;
   online?: boolean;
+  visible?: boolean;
   selected?: string;
   restoring?: boolean;
   choose: (row: ThreadInboxRow) => void;
@@ -103,11 +179,11 @@ export function ThreadInboxPane({
   const prefix = useId();
   const scroller = useRef<HTMLDivElement>(null);
   const edge = useRef<HTMLDivElement>(null);
-  const scroll = useRef<Partial<Record<State["tab"], ScrollPlace>>>({});
   const restore = useRef<{
     tab: State["tab"];
     existing: Set<string>;
     control: HTMLElement;
+    refreshing?: boolean;
   } | null>(null);
   const [notice, setNotice] = useState("");
   const dates = useMemo(
@@ -154,6 +230,10 @@ export function ThreadInboxPane({
   }
   useLayoutEffect(() => {
     const place = origin.current;
+    if (!visible) {
+      if (!selected) origin.current = null;
+      return;
+    }
     if (selected || restoring || !place) return;
     if (place.tab !== tab) {
       void model.show(place.tab);
@@ -180,7 +260,7 @@ export function ThreadInboxPane({
         : document.getElementById(`${prefix}-${tab}`);
       control?.focus({ preventScroll: !selectedRow });
     });
-  }, [model, page.status, rows, selected, restoring, tab, prefix]);
+  }, [model, page.status, rows, selected, restoring, tab, prefix, visible]);
   const error = !["idle", "loading", "ready"].includes(page.status);
   const countsError =
     totals.status === "network" || totals.status === "storage";
@@ -201,11 +281,8 @@ export function ThreadInboxPane({
       ]
         .filter(Boolean)
         .join(" ")
-    : countsPending
-      ? totals.value
-        ? text.countsRefreshing
-        : text.countsLoading
-      : "";
+    : "";
+  const showCountRetry = countsError || (countsPending && retrying.current);
   useLayoutEffect(() => {
     if (countsPending || !retrying.current) return;
     if (
@@ -220,17 +297,19 @@ export function ThreadInboxPane({
   }, [countsPending, countsError]);
   function switchTo(next: State["tab"]) {
     if (next === tab) return;
-    scroll.current[tab] = listPlace(scroller.current);
     restore.current = null;
     setNotice("");
     void model.show(next);
   }
-  useLayoutEffect(() => {
-    if (scroller.current) restoreList(scroller.current, scroll.current[tab]);
-  }, [tab]);
   useEffect(() => {
     const node = edge.current;
-    if (!node || !rows.length || !page.nextBefore || page.status !== "ready")
+    if (
+      !visible ||
+      !node ||
+      !rows.length ||
+      !page.nextBefore ||
+      page.status !== "ready"
+    )
       return;
     const observer = new IntersectionObserver(
       (entries) => {
@@ -244,9 +323,13 @@ export function ThreadInboxPane({
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [model, tab, page.nextBefore, page.status, rows.length]);
+  }, [model, tab, page.nextBefore, page.status, rows.length, visible]);
   useLayoutEffect(() => {
     const saved = restore.current;
+    if (!visible) {
+      restore.current = null;
+      return;
+    }
     if (!saved || saved.tab !== tab || page.status === "loading") return;
     restore.current = null;
     const panel = scroller.current;
@@ -260,6 +343,10 @@ export function ThreadInboxPane({
       edge.current?.querySelector("button")?.focus();
       return;
     }
+    if (saved.refreshing) {
+      panel.focus({ preventScroll: true });
+      return;
+    }
     const next = rows.find((row) => !saved.existing.has(row.id));
     const target = next
       ? panel.querySelector<HTMLButtonElement>(`[data-inbox-id="${next.id}"]`)
@@ -270,7 +357,7 @@ export function ThreadInboxPane({
         panel.querySelector<HTMLButtonElement>("li:last-child button") ?? panel
       ).focus();
     if (!page.nextBefore) setNotice(text.end);
-  }, [page.status, page.nextBefore, rows, tab, error, text.end]);
+  }, [page.status, page.nextBefore, rows, tab, error, text.end, visible]);
   const reason =
     page.status === "forbidden" ||
     page.status === "unauthorized" ||
@@ -278,8 +365,12 @@ export function ThreadInboxPane({
       ? workspace.forbidden
       : page.status === "storage"
         ? workspace.storage
-        : workspace.network;
+        : page.status === "network" && !online
+          ? workspace.offlineEmpty
+          : workspace.network;
   const firstPage = page.rows === null;
+  const refreshing = page.refreshing === true && page.status === "loading";
+  const showRefresh = useCollectionRefreshVisibility(refreshing);
   const offline = page.status === "network" && !online;
   function readPage(event: MouseEvent<HTMLButtonElement>) {
     if (document.activeElement === event.currentTarget) {
@@ -287,6 +378,7 @@ export function ThreadInboxPane({
         tab,
         existing: new Set(rows.map((row) => row.id)),
         control: event.currentTarget,
+        refreshing: page.refreshing,
       };
       edge.current?.focus({ preventScroll: true });
     }
@@ -346,9 +438,9 @@ export function ThreadInboxPane({
           </button>
         ))}
       </div>
-      <div className="inbox-count-status" hidden={!countsMessage}>
+      <div className="inbox-count-status" hidden={!showCountRetry}>
         <span role="status">{countsMessage}</span>
-        {(countsError || (countsPending && retrying.current)) && (
+        {showCountRetry && (
           <button
             ref={retryCounts}
             type="button"
@@ -365,13 +457,15 @@ export function ThreadInboxPane({
           </button>
         )}
       </div>
-      <div
-        ref={scroller}
-        role="tabpanel"
-        tabIndex={-1}
+      <ThreadInboxPosition
+        model={model}
+        tab={tab}
+        rows={page.rows}
+        countsVisible={showCountRetry}
+        visible={visible}
+        scroller={scroller}
         id={`${prefix}-page`}
-        aria-labelledby={`${prefix}-${tab}`}
-        className="inbox-scroll"
+        labelledBy={`${prefix}-${tab}`}
       >
         {!!rows.length && (
           <ul className="inbox-rows">
@@ -509,7 +603,7 @@ export function ThreadInboxPane({
             })}
           </ul>
         )}
-        {page.status === "ready" && !rows.length && (
+        {(page.status === "ready" || page.refreshing) && !rows.length && (
           <PanelState
             variant="empty"
             role="status"
@@ -539,15 +633,16 @@ export function ThreadInboxPane({
               variant="pending"
               ref={edge}
               role="status"
-              message={text.loading}
+              message={workspace.loadingHistory}
             />
           )
         ) : (
+          !refreshing &&
           (error || page.status === "loading" || page.nextBefore) && (
             <div ref={edge} className="inbox-status" tabIndex={-1}>
               <span role={error ? "alert" : "status"}>
                 {error
-                  ? `${text.moreError} ${reason}`
+                  ? `${page.refreshing ? text.refreshError : text.moreError} ${reason}`
                   : page.status === "ready"
                     ? text.earlier
                     : text.loading}
@@ -560,10 +655,17 @@ export function ThreadInboxPane({
             </div>
           )
         )}
+        {showRefresh && (
+          <PanelState
+            variant="refresh"
+            role="status"
+            message={collectionCopy[locale].updatingList}
+          />
+        )}
         <span aria-live="polite" className="inbox-sr">
           {notice}
         </span>
-      </div>
+      </ThreadInboxPosition>
     </div>
   );
 }

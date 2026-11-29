@@ -112,6 +112,118 @@ test("filters own their pending first pages, independent cursors and accepted or
   expect(account.readFollowedThreads).toHaveBeenCalledTimes(3);
   expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(1);
 });
+
+test("reopening a loaded tab shows the same pages and position until the background read finishes", async () => {
+  const { account, view } = setup();
+  const newer = deferred<Page>();
+  const older = deferred<Page>();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([a, b], true))
+    .mockResolvedValueOnce(page([c, d]))
+    .mockReturnValueOnce(newer.promise)
+    .mockReturnValueOnce(older.promise);
+  await view.show("unread");
+  await view.loadMore();
+  const position = { top: 132, id: c.id, offset: -8 };
+  view.rememberListPosition("unread", position);
+  view.hide();
+  const reopening = view.show(view.getSnapshot().tab);
+  expect(view.getSnapshot()).toMatchObject({
+    tab: "unread",
+    page: { status: "loading", refreshing: true, rows: [a, b, c, d] },
+  });
+  expect(view.listPosition("unread")).toBe(position);
+  newer.resolve(page([b, c], true));
+  await vi.waitFor(() =>
+    expect(account.readFollowedThreads).toHaveBeenLastCalledWith(
+      { teamId, unread: true, before: c.id },
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(view.getSnapshot().page.rows).toEqual([a, b, c, d]);
+  older.resolve(page([d]));
+  await reopening;
+  expect(view.getSnapshot().page).toEqual({
+    status: "ready",
+    rows: [b, c, d],
+    nextBefore: null,
+  });
+  expect(view.listPosition("unread")).toBe(position);
+});
+
+test.each(["network", "empty", "forbidden"])(
+  "a returning list applies %s only after resolving the active read",
+  async (outcome) => {
+    const { account, view } = setup();
+    const stale = deferred<Page>();
+    account.readFollowedThreads
+      .mockResolvedValueOnce(page([a]))
+      .mockReturnValueOnce(stale.promise);
+    await view.show("followed");
+    view.rememberListPosition("followed", { top: 20, offset: -4, id: a.id });
+    view.hide();
+    const canceled = view.show("followed");
+    await Promise.resolve();
+    view.hide();
+    expect(account.readFollowedThreads.mock.lastCall?.[1]?.aborted).toBe(true);
+    if (outcome === "empty")
+      account.readFollowedThreads.mockResolvedValueOnce(page([]));
+    else
+      account.readFollowedThreads.mockRejectedValueOnce(
+        outcome === "forbidden"
+          ? new ResponseError(new Response(null, { status: 403 }))
+          : new TypeError("Offline"),
+      );
+    const active = view.show("followed");
+    expect(view.getSnapshot().page.rows).toEqual([a]);
+    stale.resolve(page([b]));
+    await Promise.all([active, canceled]);
+    expect(view.getSnapshot().page.rows).toEqual(
+      outcome === "network" ? [a] : outcome === "empty" ? [] : null,
+    );
+    if (outcome === "forbidden")
+      expect(view.listPosition("followed")).toBeUndefined();
+    if (outcome === "network") {
+      account.readFollowedThreads.mockResolvedValueOnce(page([c]));
+      await view.retryPage();
+      expect(view.getSnapshot().page.rows).toEqual([c]);
+    }
+  },
+);
+
+test("a channel refusal hides cached roots and beats a list response already in flight", async () => {
+  const { account, view } = setup();
+  const channelId = "s".repeat(26);
+  const post = {
+    id: a.id,
+    channelId,
+    rootId: null,
+    userId: "u".repeat(26),
+    message: "Previously readable",
+    messageSource: null,
+    type: "",
+    createAt: 1,
+    updateAt: 1,
+    editAt: 0,
+    hashtags: "",
+    isPinned: false,
+  };
+  const readable = { ...a, post };
+  const pending = deferred<Page>();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([readable]))
+    .mockReturnValueOnce(pending.promise);
+  await view.show("followed");
+  view.hide();
+  const refresh = view.show("followed");
+  await Promise.resolve();
+  view.revokeChannel(channelId);
+  expect(view.getSnapshot().page.rows).toEqual([a]);
+  pending.resolve(page([readable]));
+  await refresh;
+  expect(view.getSnapshot().page.rows).toEqual([a]);
+  expect(view.isRootUnavailable(a.id)).toBe(true);
+});
 test("an initial network failure and a failed edge require explicit retry", async () => {
   const { account, view } = setup();
   account.readFollowedThreads
@@ -582,10 +694,10 @@ test("a confirmed root deletion drops its parked window only in the observing ac
   expect(other.takeWindow(channelId, id)).toBe(saved);
   expect(stopped).toHaveBeenCalledOnce();
   other.parkWindow(saved);
-  other.discardChannelWindows("q".repeat(26));
+  other.revokeChannel("q".repeat(26));
   expect(other.takeWindow(channelId, id)).toBe(saved);
   other.parkWindow(saved);
-  other.discardChannelWindows(channelId);
+  other.revokeChannel(channelId);
   expect(other.takeWindow(channelId, id)).toBeUndefined();
 });
 

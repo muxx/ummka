@@ -95,6 +95,24 @@ function setup() {
   return { model, read };
 }
 
+test("the first list read shows one loading message while totals also wait", () => {
+  const model = openThreadInbox(
+    {
+      readFollowedThreads: () => new Promise(() => {}),
+      readFollowedThreadTotals: () => new Promise(() => {}),
+    },
+    team,
+  );
+  render(<Harness model={model} />);
+  act(() => {
+    void model.show("followed");
+  });
+  expect(
+    screen.getAllByRole("status").map((status) => status.textContent),
+  ).toEqual(["Loading messages…"]);
+  act(() => model.close());
+});
+
 test("keeps accepted entries when the edge fails and gives the first new discussion focus after keyboard retry", async () => {
   const { model, read } = setup(),
     a = item("a", "First"),
