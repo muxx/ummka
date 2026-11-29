@@ -283,8 +283,17 @@ test("the emoji picker preserves both drafts and aborts a closed account’s sea
     replyField.selectionEnd,
     replyField.selectionDirection,
   ]).toEqual([3, 8, "backward"]);
+  fireEvent.click(inside.getByRole("button", { name: "Вставить эмодзи" }));
+  const retiring = screen.getByRole("dialog", { name: "Вставить эмодзи" });
+  fireEvent.change(within(retiring).getByRole("combobox"), {
+    target: { value: "old_account_only" },
+  });
+  const retiredSignal = connection.searchCustomEmoji.mock.lastCall?.[1];
+  expect(retiredSignal?.aborted).toBe(false);
   view.rerender(<DraftComposer {...inputs(next)} />);
   await field();
+  expect(retiredSignal?.aborted).toBe(true);
+  expect(retiring.isConnected).toBe(false);
   await act(async () => release({ kind: "ready", emoji: [] }));
   expect(screen.queryByRole("dialog", { name: "Вставить эмодзи" })).toBeNull();
   expect((await field()).value).toBe("");
