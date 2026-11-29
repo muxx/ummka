@@ -136,6 +136,7 @@ export function webviewServers(
     "conversation-visibility-stale",
     "conversation-visibility-busy",
     "conversation-visibility-open-time",
+    "command-suggestions-held",
     ...duplicateVisibilityStages,
   ];
   const events = new EventEmitter();
@@ -324,8 +325,15 @@ export function webviewServers(
     "attachment-search",
     "directory-dialog",
   ];
+  const quickSwitchImeSteps = [
+    "quick-switch-ime-show",
+    "quick-switch-scroll-results",
+    "quick-switch-scroll-edge",
+    "quick-switch-ime-back",
+  ];
   let stepIndex = 0;
-  let pressWorkspaceBack: (() => Promise<void>) | undefined;
+  let quickSwitchImeStep = 0;
+  let pressWorkspaceBack: ((owner?: "Activity") => Promise<void>) | undefined;
   function fixtureReceipt() {
     let resolve!: () => void;
     const promise = new Promise<void>((done) => {
@@ -1812,6 +1820,91 @@ export function webviewServers(
         .end(JSON.stringify(fixture.body));
       return;
     }
+    const commandRead = url.pathname.match(
+      /^\/team\/chat(\/command-suggestions-peer)?\/api\/v4\/teams\/([A-Za-z0-9]{26})\/commands\/(autocomplete|autocomplete_suggestions)$/,
+    );
+    if (commandRead) {
+      const [, peer, team, operation] = commandRead;
+      assert.equal(req.method, "GET");
+      assert.equal(
+        req.headers.authorization,
+        peer
+          ? "Bearer fixture-command-suggestions-peer"
+          : "Bearer fixture-prefixed-session",
+      );
+      assert.equal(req.headers.cookie, undefined);
+      assert.equal(await text(req), "");
+      const reply = (body: unknown, code = 200) =>
+        res
+          .writeHead(code, { "Content-Type": "application/json" })
+          .end(JSON.stringify(body));
+      if (operation === "autocomplete") {
+        assert.equal(url.search, "");
+        if (peer) {
+          assert.equal(team, teamId);
+          visits.push("command-catalog-secondary");
+          reply([{ trigger: "secondary" }]);
+        } else if (team === "n".repeat(26)) {
+          visits.push("command-catalog-refused");
+          reply(
+            { id: "api.context.permissions.app_error", status_code: 403 },
+            403,
+          );
+        } else {
+          assert.equal(team, teamId);
+          visits.push("command-catalog-readable");
+          reply([
+            { trigger: "help", id: "", auto_complete: true },
+            {
+              trigger: "release",
+              icon_url: "https://example.test/command.png",
+              autocomplete_icon_data: "catalog-icon",
+            },
+          ]);
+        }
+        return;
+      }
+      const input = url.searchParams.get("user_input");
+      const rootId = url.searchParams.get("root_id");
+      assert.equal(team, teamId);
+      assert.equal(peer, undefined);
+      assert.deepEqual(
+        [...url.searchParams],
+        [
+          ["user_input", input],
+          ["channel_id", "c".repeat(26)],
+          ...(rootId === null ? [] : [["root_id", "r".repeat(26)]]),
+        ],
+      );
+      if (input === "/held") {
+        visits.push("command-suggestions-cancelled");
+        hold("command-suggestions-held", req, res);
+        return;
+      }
+      if (input === "/missing") {
+        visits.push("command-suggestions-empty");
+        reply([]);
+        return;
+      }
+      assert.equal(input, "/Release  N+✓  ");
+      const note = { Complete: "Release  N+✓  notes ", Suggestion: "notes" };
+      visits.push(
+        rootId ? "command-suggestions-thread" : "command-suggestions-channel",
+      );
+      reply(
+        rootId
+          ? [
+              {
+                ...note,
+                Description: "Notes in the current thread",
+                IconData: "suggestion-icon",
+              },
+              { Complete: "Release  N+✓  ", Suggestion: "", Hint: "[text]" },
+            ]
+          : [note],
+      );
+      return;
+    }
     const visibilityRoute = "/team/chat/api/v4/users/me/preferences/";
     const directPreference =
       url.pathname ===
@@ -2422,6 +2515,7 @@ export function webviewServers(
       visits.includes("allow-design-posts"),
       {
         joinedPublicRoom: visits.includes("directory-join"),
+        exerciseQuickSwitch: !!androidIme,
         directoryQueryPurpose: visits.includes("directory-query")
           ? "Updated release announcements"
           : undefined,
@@ -3203,6 +3297,7 @@ export function webviewServers(
       step &&
       (collectionBackSteps.includes(step) ||
         directoryImeSteps.includes(step) ||
+        quickSwitchImeSteps.includes(step) ||
         backSteps.some((label) => step === `back-${label}`) ||
         [
           "format-right",
@@ -3400,6 +3495,44 @@ export function webviewServers(
       if (step === "composer-ime-back") composerImeClosed = true;
       if (step === "emoji-ime-back") emojiImeClosed = true;
       if (directory) directoryImeStep++;
+    } else if (step && quickSwitchImeSteps.includes(step)) {
+      const ime = androidIme;
+      assert(
+        ime &&
+          backSteps[stepIndex] === "quick-switch" &&
+          quickSwitchImeSteps[quickSwitchImeStep] === step,
+      );
+      if (step === "quick-switch-ime-show") {
+        const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
+        assert(point);
+        if (
+          !(await press(() =>
+            ime.show(Number(point[1]), Number(point[2]), "docked"),
+          ))
+        )
+          return;
+      } else if (step === "quick-switch-ime-back") {
+        if (!(await press(() => ime.back()))) return;
+      } else {
+        const swipe = swipePreviewAndroid;
+        const verify = assertAndroidIme;
+        const gesture = /^([1-9]\d{0,3}),([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(
+          name,
+        );
+        assert(swipe && verify && gesture);
+        const [, x, start, end] = gesture.map(Number);
+        assert(start > end, "Quick Switch needs an upward swipe");
+        if (
+          !(await press(async () => {
+            await verify(true, `before ${step}`);
+            await swipe(x, start, end);
+            await verify(true, `after ${step}`);
+          }))
+        )
+          return;
+      }
+      quickSwitchImeStep++;
+      visits.push(step);
     } else if (step === "directory-tap-result") {
       const tap = tapAndroid;
       const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
@@ -3444,10 +3577,8 @@ export function webviewServers(
       attachmentSearch = "results";
     } else if (step?.startsWith("back-")) {
       assert.equal(step, "back-" + backSteps[stepIndex]);
-      assert(
-        pressWorkspaceBack,
-        "expected the active platform's key input driver",
-      );
+      const sendBack = pressWorkspaceBack;
+      assert(sendBack, "expected the active platform's key input driver");
       if (step === "back-attachment-search" && assertAndroidIme)
         assert.equal(attachmentSearch, "results");
       if (step === "back-dialog" && androidIme)
@@ -3460,7 +3591,10 @@ export function webviewServers(
           directoryImeSteps[directoryImeStep],
           "directory-handoff-back",
         );
-      if (!(await press(pressWorkspaceBack))) return;
+      if (step === "back-quick-switch" && androidIme) {
+        assert.equal(quickSwitchImeStep, quickSwitchImeSteps.length);
+        if (!(await press(() => sendBack("Activity")))) return;
+      } else if (!(await press(sendBack))) return;
       stepIndex++;
     } else if (step === "format-right" || step === "format-right-up") {
       const releasing = step === "format-right-up";
@@ -3690,7 +3824,7 @@ export function webviewServers(
       androidIme = ime;
       assertAndroidIme = assertIme;
       prepareKeyboard = () => send("KEYCODE_TAB");
-      pressWorkspaceBack = () => send("KEYCODE_BACK");
+      pressWorkspaceBack = (owner) => send("KEYCODE_BACK", owner);
       sendRight = () => send("KEYCODE_DPAD_RIGHT");
       sendEnter = () => send("KEYCODE_ENTER");
     },
@@ -3814,6 +3948,13 @@ export function webviewServers(
       assert.equal(entrySettings.size, 2);
       assert.equal(untrustedRequests, 0);
       const expected = [
+        "command-catalog-readable",
+        "command-catalog-refused",
+        "command-catalog-secondary",
+        "command-suggestions-channel",
+        "command-suggestions-thread",
+        "command-suggestions-empty",
+        "command-suggestions-cancelled",
         "signed-link-identifier",
         ...collectionBackSteps,
         "create-channel-bookmark",
@@ -4272,6 +4413,7 @@ export function webviewServers(
           "copy-true",
           "copy-false",
           "copy-unset",
+          ...quickSwitchImeSteps,
           "android-search-result-back",
           "arm-search-step",
           "search-step-pending-read",
@@ -4351,10 +4493,31 @@ export function webviewServers(
         visits
           .slice(categoryCreate, categoryDelete)
           .filter((visit) => visit === "live-categories").length,
-        2,
-        "the create receipt reads the previous and then the confirmed catalog",
+        platform === "macos" ? 6 : 4,
+        "each write matches the reads from the signed category catalog",
       );
       assert.equal(liveVisibility.customCategoryPresent, false);
+      const move = visits.indexOf("live-category-move");
+      assert.ok(move > categoryCreate && move < categoryDelete);
+      expected.push(
+        "live-category-move",
+        "live-categories",
+        "live-categories",
+        "live-channels",
+        "live-members",
+      );
+      if (platform === "macos") {
+        const drag = visits.indexOf("live-category-drag");
+        assert.ok(drag > move && drag < categoryDelete);
+        expected.push(
+          "live-category-drag",
+          "live-categories",
+          "live-categories",
+          "live-channels",
+          "live-channels",
+          "live-members",
+        );
+      }
       expected.push(
         "live-category-create",
         "live-category-delete",

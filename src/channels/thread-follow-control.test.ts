@@ -36,6 +36,7 @@ function page(
 }
 function setup() {
   const account = {
+    readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
     readThreadPage: vi
       .fn<Account["readThreadPage"]>()
       .mockResolvedValue(page(false)),

@@ -145,3 +145,11 @@
     min-width: 44px;
   }
 }
+
+.sidebar-action-menu__current {
+  margin-inline-start: auto;
+}
+
+.sidebar-action-menu .sidebar-action-menu__current > svg {
+  color: var(--accent);
+}

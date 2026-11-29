@@ -19,9 +19,49 @@ import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 type Connection = Pick<
   WorkspaceConnection,
-  "createCustomCategory" | "removeCustomCategory"
+  "createCustomCategory" | "removeCustomCategory" | "moveSidebarChannels"
 >;
+type Placement = Parameters<Connection["moveSidebarChannels"]>[3];
+type Category = TeamSidebar["data"]["categories"][number];
 type PickedRoom = { id: string; name: string };
+type Move = {
+  id: string;
+  name: string;
+  rooms: readonly string[];
+  placement: Placement;
+  positioned: boolean;
+  phase: "writing" | "checking" | "unknown";
+  acknowledged: boolean;
+  readAfter: number;
+  moved: (rooms: readonly string[]) => void;
+};
+
+function acceptsChannel(category: Category, kind: string) {
+  if (category.kind === "managed") return false;
+  if (kind === "O" || kind === "P") return category.kind !== "direct_messages";
+  if (kind === "D" || kind === "G") return category.kind !== "channels";
+  return false;
+}
+
+function positionsChannels(category: Category) {
+  return (
+    category.kind !== "direct_messages" &&
+    (category.sorting === "" || category.sorting === "manual")
+  );
+}
+
+function hasPlacement(
+  category: Category,
+  rooms: readonly string[],
+  after: string | null,
+) {
+  const at = after === null ? 0 : category.channelIds.indexOf(after) + 1;
+  return (
+    (after === null || at > 0) &&
+    rooms.every((id, index) => category.channelIds[at + index] === id)
+  );
+}
+
 type CategoryEdit =
   | {
       kind: "create";
@@ -106,6 +146,7 @@ export function useCustomSidebarCategories({
       editor: null as Editor | null,
       notice: null as Notice | null,
       operations: new Map<string, Operation>(),
+      move: null as Move | null,
     }),
     [connection, teamId, denied],
   );
@@ -358,7 +399,231 @@ export function useCustomSidebarCategories({
     await verify(operation, signal);
   }
 
+  function destinations(
+    origin: string,
+    ids: readonly string[],
+    sidebar: TeamSidebar | null,
+    language: EntryLanguage,
+  ) {
+    if (!sidebar || !ids.length) return [];
+    const rooms = ids.map((id) =>
+      sidebar.data.channels.find(
+        (room) => room.id === id && room.deleteAt === 0,
+      ),
+    );
+    if (
+      rooms.some((room) => !room || !["O", "P", "D", "G"].includes(room.kind))
+    )
+      return [];
+    return sidebar.data.categories.flatMap((row) => {
+      if (!rooms.every((room) => room && acceptsChannel(row, room.kind)))
+        return [];
+      return [
+        {
+          id: row.id,
+          title: sidebarCategoryName(row, language),
+          favorite: row.kind === "favorites",
+          current: row.channelIds.includes(origin),
+        },
+      ];
+    });
+  }
+
+  function dragDestination(
+    target: string,
+    ids: readonly string[],
+    sidebar: TeamSidebar | null,
+    catalog: SidebarCategoryCatalog,
+  ) {
+    const category = sidebar?.data.categories.find(({ id }) => id === target);
+    if (!sidebar || !category || category.kind === "managed") return null;
+    const compatible = ids.filter((id) => {
+      const room = sidebar.data.channels.find((room) => room.id === id);
+      return (
+        room &&
+        room.deleteAt === 0 &&
+        !catalog.isManaged(id) &&
+        acceptsChannel(category, room.kind)
+      );
+    });
+    if (!compatible.length) return null;
+    const positioned = positionsChannels(category);
+    const alreadyHere = compatible.every((id) =>
+      category.channelIds.includes(id),
+    );
+    return {
+      category,
+      compatible,
+      positioned,
+      unchanged: (after: string | null) =>
+        alreadyHere &&
+        (!positioned || hasPlacement(category, compatible, after)),
+    };
+  }
+
+  function settleMove(move: Move, saved: TeamSidebar) {
+    const category = saved.data.categories.find(
+      (row) => row.id === move.id && row.kind !== "managed",
+    );
+    const placed = move.rooms.filter((id) => category?.channelIds.includes(id));
+    const t = context.current.text;
+    owner.move = null;
+    const samePosition =
+      !move.positioned ||
+      (category &&
+        move.placement !== "menu" &&
+        category.sorting === "manual" &&
+        hasPlacement(category, move.rooms, move.placement.after));
+    const complete = placed.length === move.rooms.length && samePosition;
+    const partial = placed.length > 0 && placed.length < move.rooms.length;
+    if (complete || partial) move.moved(placed);
+    notify(
+      complete
+        ? t.movedTo(placed.length, move.name)
+        : partial
+          ? t.partlyMovedTo(placed.length, move.rooms.length, move.name)
+          : move.acknowledged
+            ? t.movePlacementChanged
+            : t.notMoved,
+      true,
+    );
+  }
+
+  async function verifyMove(move: Move, signal: AbortSignal) {
+    const { catalog, online } = context.current;
+    if (online) {
+      try {
+        // This refresh starts after the write and only publishes a snapshot
+        // accepted by SQLite. A later writer can have changed the placement.
+        const saved = await catalog.refresh(signal);
+        signal.throwIfAborted();
+        if (saved) {
+          settleMove(move, saved);
+          return;
+        }
+      } catch (error) {
+        if (catalog.failure(error, signal, true) === "closed") return;
+      }
+    }
+    move.readAfter = readAttempt.current;
+    move.phase = "unknown";
+    notify(context.current.text.moveUnconfirmed, true);
+  }
+
+  async function sendMove(move: Move, signal: AbortSignal) {
+    try {
+      await owner.connection.moveSidebarChannels(
+        owner.teamId,
+        move.id,
+        move.rooms,
+        move.placement,
+        signal,
+      );
+      move.acknowledged = true;
+    } catch (error) {
+      const { catalog, text } = context.current;
+      if (catalog.failure(error, signal) === "closed") return;
+      const status = error instanceof ResponseError ? error.response.status : 0;
+      if (status >= 400 && status < 500 && status !== 408) {
+        if (status === 403 && !(await catalog.recheckAssignments(signal)))
+          return;
+        if (signal.aborted) return;
+        owner.move = null;
+        notify(
+          move.rooms.some(catalog.isManaged) ? text.managed : text.notMoved,
+          true,
+        );
+        return;
+      }
+    }
+    if (signal.aborted) return;
+    move.phase = "checking";
+    repaint();
+    await verifyMove(move, signal);
+  }
+
+  function moveTo(
+    origin: string,
+    target: string,
+    ids: readonly string[],
+    moved: Move["moved"],
+    placement: Placement = "menu",
+  ) {
+    const signal = owner.controller?.signal;
+    if (!signal || signal.aborted || owner.move) return false;
+    const { catalog, online, text, sidebar, language } = context.current;
+    let name: string;
+    let rooms = ids;
+    let positioned = false;
+    if (placement === "menu") {
+      const destination = destinations(origin, ids, sidebar, language).find(
+        ({ id }) => id === target,
+      );
+      if (!destination) {
+        notify(text.unavailable, true);
+        return false;
+      }
+      if (destination.current) return true;
+      name = destination.title;
+    } else {
+      const destination = dragDestination(target, ids, sidebar, catalog);
+      if (!destination) return false;
+      const { category, compatible, unchanged } = destination;
+      positioned = destination.positioned;
+      if (positioned && placement.after !== null) {
+        if (
+          !category.channelIds.includes(placement.after) ||
+          compatible.includes(placement.after)
+        )
+          return false;
+      } else if (!positioned && placement.after !== null) return false;
+      if (unchanged(placement.after)) return false;
+      if (catalog.movement([origin]) !== "allowed") return false;
+      rooms = compatible;
+      name = sidebarCategoryName(category, language);
+    }
+    const access = catalog.movement(rooms);
+    if (!online || access !== "allowed") {
+      notify(
+        !online
+          ? text.offlineMove
+          : access === "managed"
+            ? text.managed
+            : text.noRights,
+        true,
+      );
+      return false;
+    }
+    const move: Move = {
+      id: target,
+      name,
+      rooms,
+      placement,
+      positioned,
+      moved,
+      phase: "writing",
+      acknowledged: false,
+      readAfter: readAttempt.current,
+    };
+    owner.move = move;
+    repaint();
+    void sendMove(move, signal);
+    return true;
+  }
+
+  function checkMove() {
+    const move = owner.move;
+    const signal = owner.controller?.signal;
+    if (move?.phase !== "unknown" || !signal || signal.aborted) return;
+    move.phase = "checking";
+    repaint();
+    void verifyMove(move, signal);
+  }
+
   const recover = useEffectEvent((saved: TeamSidebar, revision: number) => {
+    const move = owner.move;
+    if (move?.phase === "unknown" && revision > move.readAfter)
+      settleMove(move, saved);
     for (const operation of owner.operations.values()) {
       if (operation.phase === "unknown" && revision > operation.readAfter)
         settle(operation, saved);
@@ -470,6 +735,16 @@ export function useCustomSidebarCategories({
   return {
     notice: owner.notice,
     editor: owner.editor,
+    destinations: (origin: string, ids: readonly string[]) =>
+      destinations(origin, ids, sidebar, language),
+    moveTo,
+    dragReady: online && !denied && owner.move === null,
+    dragDestination: (target: string, ids: readonly string[]) =>
+      dragDestination(target, ids, sidebar, catalog),
+    dragNeedsCheck:
+      owner.move?.phase === "unknown" && owner.move.placement !== "menu",
+    checkMove,
+    movePhase: owner.move?.phase,
     open(form: Edit) {
       if (owner.controller) change({ form, phase: "edit" });
     },

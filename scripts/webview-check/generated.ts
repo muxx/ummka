@@ -35,6 +35,7 @@ import { checkMembershipChanges } from "./channel-membership-change.ts";
 import { checkChannelRefresh } from "./channel-refresh.ts";
 import { checkCloseKnownConversation } from "./close-known-conversation.ts";
 import { checkCollectionWindow } from "./collection-window.tsx";
+import { checkCommandSuggestions } from "./command-suggestions.ts";
 import { checkDraftWrites } from "./composer-drafts.ts";
 import { checkConnectServer } from "./connect-server.tsx";
 import {
@@ -423,6 +424,9 @@ export async function checkGeneratedRequests(ports: string[]) {
       (await rejected(
         invoke("store_channel_profiles", {
           rid: accountPrefix.rid,
+          load: await invoke<number>("begin_channel_profile_load", {
+            rid: accountPrefix.rid,
+          }),
           profiles: [{ id: userId, unexpected: "invalid" }],
         }),
       )) === "invalid_directory",
@@ -494,6 +498,9 @@ export async function checkGeneratedRequests(ports: string[]) {
     const remoteId = "z".repeat(26);
     await invoke("store_channel_profiles", {
       rid: accountPrefix.rid,
+      load: await invoke<number>("begin_channel_profile_load", {
+        rid: accountPrefix.rid,
+      }),
       profiles: [
         {
           ...picture,
@@ -818,6 +825,9 @@ export async function checkGeneratedRequests(ports: string[]) {
     );
     await androidFixtureStep("draft-writes", () =>
       checkDraftWrites(accountPrefix, accountRoot, userId),
+    );
+    await fixtureStep("signed-command-suggestions", () =>
+      checkCommandSuggestions(accountPrefix, teamId, observed),
     );
     await androidFixtureStep("post-submissions", () =>
       checkSubmissions(accountPrefix, accountRoot, userId, observed),

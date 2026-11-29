@@ -101,6 +101,10 @@ import {
 } from "./sidebar-corrections.ts";
 import { correctSinglePost } from "./single-post-correction.ts";
 import { snapshotSources } from "./sources.ts";
+import {
+  correctTeamIcon,
+  correctTeamIconVersion,
+} from "./team-icon-correction.ts";
 import { correctTeamMemberRequest } from "./team-member-correction.ts";
 import {
   correctThreadListModel,
@@ -108,6 +112,10 @@ import {
 } from "./thread-list-corrections.ts";
 import { correctThreadMutation } from "./thread-mutation-correction.ts";
 import { correctThreadRead } from "./thread-read-correction.ts";
+import {
+  correctUserAutocomplete,
+  correctUserAutocompleteModel,
+} from "./user-autocomplete-correction.ts";
 import { correctUserStatus } from "./user-status-correction.ts";
 
 const methods = new Set([
@@ -251,6 +259,16 @@ export function buildSpecification(
           "Review ChannelBookmark against both pinned server models",
         );
       group[name] = newer;
+    } else if (name === "UserAutocomplete") {
+      const definitions = object(
+        read("definitions-12.1.0.yaml").components,
+        "components",
+      );
+      const schemas = object(definitions.schemas, "schemas");
+      group[name] = correctUserAutocompleteModel(
+        source,
+        object(schemas[name], name),
+      );
     } else if (name === "Status")
       group[name] = correctUserStatus(source, read("definitions-12.1.0.yaml"));
     else if (name === "UserThreads" || name === "UserThread")
@@ -324,13 +342,16 @@ export function buildSpecification(
       );
     else if (name === "ChannelUnreadAt")
       group[name] = correctUnreadAt(source, read("definitions-12.1.0.yaml"));
-    else if (name === "Channel" || name === "Team")
+    else if (name === "Channel" || name === "Team") {
+      const newer = read("definitions-12.1.0.yaml");
+      const base =
+        name === "Team" ? correctTeamIconVersion(source, newer) : source;
       group[name] = correctDirectoryFlags(
         name,
-        correctSidebarSchema(name, correctHistorySchema(name, source)),
-        read("definitions-12.1.0.yaml"),
+        correctSidebarSchema(name, correctHistorySchema(name, base)),
+        newer,
       );
-    else if (name === "AutocompleteSuggestion")
+    } else if (name === "AutocompleteSuggestion")
       group[name] = checkAutocompleteSuggestion(
         source,
         read("definitions-12.1.0.yaml"),
@@ -463,6 +484,11 @@ export function buildSpecification(
         operation,
         read("posts-12.1.0.yaml"),
         path,
+      );
+    else if (id === "AutocompleteUsers")
+      paths[path][method] = correctUserAutocomplete(
+        operation,
+        object(object(read("users-12.1.0.yaml")[path], path).get, id),
       );
     else if (draftOperations.has(id))
       paths[path][method] = correctDraftOperation(
@@ -626,6 +652,11 @@ export function buildSpecification(
       );
     else if (id === "GetProfileImage")
       paths[path][method] = correctProfileImage(operation);
+    else if (id === "GetTeamIcon")
+      paths[path][method] = correctTeamIcon(
+        operation,
+        object(object(read("teams-12.1.0.yaml")[path], path)[method], id),
+      );
     else if (customEmojiReadOps.has(id))
       paths[path][method] = correctCustomEmojiRead(
         operation,

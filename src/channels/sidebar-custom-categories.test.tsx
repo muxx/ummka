@@ -8,8 +8,10 @@ import {
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { App } from "../App.tsx";
 import "../empty-link-inbox.test-utils.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
+import { sidebarPreferences } from "../mattermost/workspace-preferences.ts";
 import {
   design,
   fixture,
@@ -45,7 +47,13 @@ const category = (
   collapsed: false,
   muted: false,
 });
-function start({ width = 1180, manage = false, partial = false } = {}) {
+function start({
+  width = 1180,
+  manage = false,
+  partial = false,
+  group = false,
+  extra: initialCategories = [] as Category[],
+} = {}) {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -61,9 +69,26 @@ function start({ width = 1180, manage = false, partial = false } = {}) {
       disconnect() {}
     },
   );
-  const { account } = fixture();
+  const { account, view } = fixture({
+    group,
+    preferences: sidebarPreferences(
+      user,
+      group
+        ? [
+            {
+              userId: user,
+              category: "group_channel_show",
+              name: design,
+              value: "true",
+            },
+          ]
+        : [],
+    ),
+  });
   const first = category(studio, "Studio", [home]);
-  const remote = new Map<string, Category[]>([[winter, [first]]]);
+  const remote = new Map<string, Category[]>([
+    [winter, [...initialCategories, first]],
+  ]);
   const local = new Map(remote);
   const snapshots = account.readTeamSidebar.getMockImplementation();
   const refresh = account.refreshTeamSidebar.getMockImplementation();
@@ -88,9 +113,21 @@ function start({ width = 1180, manage = false, partial = false } = {}) {
         categories: [
           favorite,
           ...custom,
+          ...(group
+            ? [
+                category(
+                  "direct_messages",
+                  "Direct messages",
+                  [design].filter((id) => !claimed.has(id)),
+                  "direct_messages",
+                ),
+              ]
+            : []),
           ...snapshot.data.categories.map((row) => ({
             ...row,
-            channelIds: row.channelIds.filter((id) => !claimed.has(id)),
+            channelIds: row.channelIds.filter(
+              (id) => !claimed.has(id) && (!group || id !== design),
+            ),
           })),
         ],
       },
@@ -121,7 +158,7 @@ function start({ width = 1180, manage = false, partial = false } = {}) {
       assignments: new Map([[home, "Owners"]]),
     }));
   }
-  return { account, remote, local };
+  return { account, remote, local, view };
 }
 
 function deferred() {
@@ -822,3 +859,619 @@ test("Shift selects the visible range, and each Back returns to the menu item th
   expect(homeRow.hasAttribute("aria-pressed")).toBe(false);
   expect(favorite.hasAttribute("aria-pressed")).toBe(false);
 });
+
+const moveMenu = () => within(screen.getByRole("dialog", { name: "Move to…" }));
+async function openMove(name: string) {
+  fireEvent.click((await menu(name)).getByRole("button", { name: "Move to…" }));
+  return moveMenu();
+}
+
+function moveInsideCatalog(
+  remote: Map<string, Category[]>,
+  team: string,
+  destination: string,
+  ids: readonly string[],
+) {
+  remote.set(
+    team,
+    (remote.get(team) ?? []).map((row) => ({
+      ...row,
+      channelIds: [
+        ...(row.id === destination ? ids : []),
+        ...row.channelIds.filter((id) => !ids.includes(id)),
+      ],
+    })),
+  );
+}
+
+function dragBounds(element: Element, top: number, height: number) {
+  vi.spyOn(element, "getBoundingClientRect").mockReturnValue(
+    DOMRect.fromRect({ x: 0, y: top, width: 250, height }),
+  );
+}
+
+function dragPointer(node: Element, type: string, y: number) {
+  fireEvent(
+    node,
+    new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      isPrimary: true,
+      pointerId: 1,
+      pointerType: "mouse",
+      button: 0,
+      clientX: 24,
+      clientY: y,
+    }),
+  );
+}
+
+test("a drag only confirms the exact predecessor and never repeats the PUT while checking", async () => {
+  const teamsId = "t".repeat(26);
+  const { account, remote } = start({
+    extra: [category(teamsId, "Teams", [other])],
+  });
+  const editor = await draft();
+  const teams = await screen.findByRole("region", { name: "Teams" });
+  const source = within(
+    screen.getByRole("region", { name: "Studio" }),
+  ).getByRole("button", { name: "Home" });
+  const heading = within(teams).getByRole("heading", { name: "Teams" });
+  const neighbor = teams.querySelector("button[data-sidebar-room-id]");
+  const scroll = teams.closest(".channels-pane-body");
+  if (!neighbor || !scroll || !heading.parentElement)
+    throw Error("The sidebar geometry fixture is incomplete");
+  dragBounds(scroll, 0, 500);
+  dragBounds(teams, 120, 80);
+  dragBounds(heading.parentElement, 120, 30);
+  dragBounds(neighbor, 150, 34);
+  dragBounds(source, 234, 33);
+  account.moveSidebarChannels.mockImplementation(async (team, id, ids) => {
+    // The read sees the intended member, but from a different write position.
+    moveInsideCatalog(remote, team, id, ids);
+    throw new TypeError("Lost response", { cause: "network" });
+  });
+  account.refreshTeamSidebar.mockResolvedValueOnce(false);
+  fireEvent.change(editor, { target: { value: "Unsent draft" } });
+
+  dragPointer(source, "pointerdown", 250);
+  dragPointer(neighbor, "pointermove", 179);
+  expect(document.querySelector(".sidebar-drop-line")).not.toBeNull();
+  dragPointer(neighbor, "pointerup", 179);
+  expect(account.moveSidebarChannels).toHaveBeenCalledExactlyOnceWith(
+    winter,
+    teamsId,
+    [home],
+    { after: other },
+    expect.any(AbortSignal),
+  );
+  const check = await screen.findByRole("button", { name: "Check the list" });
+  dragPointer(source, "pointerdown", 250);
+  dragPointer(neighbor, "pointermove", 179);
+  expect(document.querySelector(".sidebar-drag-ghost")).toBeNull();
+  dragPointer(neighbor, "pointerup", 179);
+  fireEvent.click(check);
+  await screen.findAllByText("The move was not confirmed.");
+  expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+  expect(await draft()).toBe(editor);
+  expect(editor.value).toBe("Unsent draft");
+});
+
+test("a pointer release after Escape or after leaving the sidebar never opens or moves a channel", async () => {
+  const teamsId = "t".repeat(26);
+  const { account } = start({ extra: [category(teamsId, "Teams")] });
+  const editor = await draft();
+  const teams = await screen.findByRole("region", { name: "Teams" });
+  const town = within(screen.getByRole("region", { name: "Studio" })).getByRole(
+    "button",
+    { name: "Home" },
+  );
+  const source = within(
+    screen.getByRole("region", { name: "Favorites" }),
+  ).getByRole("button", { name: "Third channel" });
+  const scroll = teams.closest(".channels-pane-body");
+  const heading = within(teams).getByRole("heading", {
+    name: "Teams",
+  }).parentElement;
+  if (!scroll || !heading)
+    throw Error("The sidebar geometry fixture is incomplete");
+  dragBounds(scroll, 0, 500);
+  dragBounds(teams, 120, 45);
+  dragBounds(heading, 120, 45);
+  for (const pressEscape of [true, false]) {
+    dragPointer(source, "pointerdown", 75);
+    dragPointer(heading, "pointermove", 145);
+    expect(document.querySelector(".sidebar-drop-line")).not.toBeNull();
+    if (pressEscape) fireEvent.keyDown(source, { key: "Escape" });
+    else dragPointer(editor, "pointermove", 600);
+    dragPointer(editor, "pointerup", 600);
+    fireEvent.click(source, { detail: 1 });
+    expect(document.querySelector(".sidebar-drag-ghost")).toBeNull();
+    expect(town.getAttribute("aria-current")).toBe("page");
+  }
+  expect(account.moveSidebarChannels).not.toHaveBeenCalled();
+  expect(await draft()).toBe(editor);
+});
+
+test("an empty new category is available by keyboard, confirmed by ID, and remembered on reopening", async () => {
+  const { account, remote, view } = start();
+  const editorBefore = await draft();
+  fireEvent.change(editorBefore, { target: { value: "Draft stays in Home" } });
+  const feed = screen.getByRole("region", { name: "Channel messages" });
+  feed.scrollTop = 93;
+  await create("Teams");
+  fireEvent.click(save());
+  const teams = await screen.findByRole("region", { name: "Teams" });
+  expect(within(teams).queryByRole("button", { name: "Home" })).toBeNull();
+  const destinationId = remote
+    .get(winter)
+    ?.find((item) => item.displayName === "Teams")?.id;
+  expect(destinationId).toBeTruthy();
+  account.moveSidebarChannels.mockImplementation(async (team, id, ids) => {
+    moveInsideCatalog(remote, team, id, ids);
+  });
+  const choices = await openMove("Home");
+  expect(
+    choices
+      .getAllByRole("button")
+      .slice(2)
+      .map((button) => button.textContent),
+  ).toEqual(["Favorites", "Teams", "Studio", "Channels", "New category"]);
+  expect(
+    choices
+      .getByRole("button", { name: "Studio" })
+      .getAttribute("aria-current"),
+  ).toBe("true");
+  expect(document.activeElement).toBe(
+    choices.getByRole("button", { name: "Favorites" }),
+  );
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  await within(teams).findByRole("button", { name: "Home" });
+  expect(account.moveSidebarChannels).toHaveBeenCalledExactlyOnceWith(
+    winter,
+    destinationId,
+    [home],
+    "menu",
+    expect.any(AbortSignal),
+  );
+  expect(document.activeElement).toBe(
+    within(teams).getByRole("button", { name: "Actions for Home" }),
+  );
+  expect(await draft()).toBe(editorBefore);
+  expect(editorBefore.value).toBe("Draft stays in Home");
+  expect(feed.scrollTop).toBe(93);
+
+  view.rerender(<App key="confirmed-cold-read" language="en" />);
+  const reopened = await screen.findByRole("region", { name: "Teams" });
+  expect(
+    await within(reopened).findByRole("button", { name: "Home" }),
+  ).toBeTruthy();
+  fireEvent.click(
+    (await openMove("Home")).getByRole("button", {
+      name: "Teams",
+      current: true,
+    }),
+  );
+  expect(screen.queryByRole("dialog", { name: "Move to…" })).toBeNull();
+  expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+});
+
+test("a mixed selection can move to a collapsed personal category in sidebar order", async () => {
+  const teamsId = "t".repeat(26);
+  const alpha = {
+    ...category(teamsId, "Teams", [other]),
+    collapsed: true,
+    sorting: "alpha" as const,
+  };
+  const { account, remote } = start({ group: true, extra: [alpha] });
+  await draft();
+  await screen.findByRole("region", { name: "Teams" });
+  const dm = within(
+    screen.getByRole("region", { name: "Direct messages" }),
+  ).getByRole("button", { name: "Design" });
+  const direct = await openMove("Design");
+  expect(direct.queryByRole("button", { name: "Channels" })).toBeNull();
+  expect(
+    direct.getByRole("button", { name: "Direct messages", current: true }),
+  ).toBeTruthy();
+  fireEvent.click(direct.getByRole("button", { name: "Close" }));
+  fireEvent.keyDown(dm, { key: "Enter", ctrlKey: true, metaKey: true });
+  const submenu = await openMove("Home");
+  expect(submenu.queryByRole("button", { name: "Channels" })).toBeNull();
+  expect(submenu.queryByRole("button", { name: "Direct messages" })).toBeNull();
+  expect(
+    submenu.getByRole("button", { name: "Studio", current: true }),
+  ).toBeTruthy();
+  account.moveSidebarChannels.mockImplementation(async (team, id, ids) => {
+    moveInsideCatalog(remote, team, id, ids);
+  });
+  fireEvent.click(submenu.getByRole("button", { name: "Teams" }));
+  await within(screen.getByRole("region", { name: "Teams" })).findByRole(
+    "button",
+    { name: "Home" },
+  );
+  expect(account.moveSidebarChannels).toHaveBeenCalledExactlyOnceWith(
+    winter,
+    teamsId,
+    [home, design],
+    "menu",
+    expect.any(AbortSignal),
+  );
+  expect(remote.get(winter)?.[0]).toMatchObject({
+    channelIds: [home, design, other],
+    collapsed: true,
+    sorting: "alpha",
+  });
+});
+
+test.each(["destination", "selected channel"] as const)(
+  "the open move menu recovers keyboard focus when the %s disappears",
+  async (missing) => {
+    let online = true;
+    const network = vi
+      .spyOn(navigator, "onLine", "get")
+      .mockImplementation(() => online);
+    try {
+      const teamsId = "t".repeat(26);
+      const { account, remote } = start({
+        extra: [category(teamsId, "Teams")],
+      });
+      await draft();
+      if (missing === "selected channel") {
+        fireEvent.keyDown(
+          screen.getByRole("button", { name: "Third channel" }),
+          {
+            key: "Enter",
+            ctrlKey: true,
+            metaKey: true,
+          },
+        );
+      }
+      const submenu = await openMove("Home");
+      if (missing === "selected channel")
+        expect(submenu.getByText("Selected: 2")).toBeTruthy();
+      submenu.getByRole("button", { name: "Teams" }).focus();
+
+      const read = account.readTeamSidebar.getMockImplementation();
+      if (!read) throw Error("Expected the sidebar fixture reader");
+      if (missing === "destination") {
+        remote.set(
+          winter,
+          remote.get(winter)?.filter((row) => row.id !== teamsId) ?? [],
+        );
+      } else {
+        account.readTeamSidebar.mockImplementation(async (team) => {
+          const saved = await read(team);
+          return (
+            saved && {
+              ...saved,
+              data: {
+                ...saved.data,
+                channels: saved.data.channels.filter(
+                  (channel) => channel.id !== other,
+                ),
+              },
+            }
+          );
+        });
+      }
+      online = false;
+      onlineChange(false);
+      online = true;
+      onlineChange(true);
+      await waitFor(() => {
+        expect(submenu.queryByRole("button", { name: "Teams" })).toBeNull();
+      });
+      if (missing === "selected channel") {
+        expect(submenu.getByText("Selected: 2")).toBeTruthy();
+        expect(
+          submenu.getByText(
+            "The category or channels are no longer available.",
+          ),
+        ).toBeTruthy();
+      }
+      expect(document.activeElement).toBe(
+        submenu.getByRole("button", { name: "Back" }),
+      );
+      await userEvent.keyboard("{Enter}");
+      expect(document.activeElement).toBe(
+        within(screen.getByRole("dialog", { name: "Home" })).getByRole(
+          "button",
+          { name: "Move to…" },
+        ),
+      );
+      expect(account.moveSidebarChannels).not.toHaveBeenCalled();
+    } finally {
+      network.mockRestore();
+    }
+  },
+);
+
+test("an uncertain category move reads the signed list without writing again", async () => {
+  const { account, remote } = start();
+  await draft();
+  await create("Teams");
+  fireEvent.click(save());
+  await screen.findByRole("region", { name: "Teams" });
+  const pending = deferred();
+  account.moveSidebarChannels.mockImplementation(async (team, id, ids) => {
+    await pending.promise;
+    moveInsideCatalog(remote, team, id, ids);
+    throw new TypeError("Connection lost", { cause: "network" });
+  });
+  account.refreshTeamSidebar.mockRejectedValueOnce(
+    new TypeError("Read failed", { cause: "network" }),
+  );
+  const first = (await openMove("Home")).getByRole("button", { name: "Teams" });
+  fireEvent.click(first);
+  const whileSending = (await openMove("Home")).getByRole("button", {
+    name: "Teams",
+  });
+  expect(whileSending.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(whileSending);
+  expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+  await act(async () => pending.release());
+  await screen.findAllByText(
+    "Could not confirm the move. Check the category list.",
+  );
+  const check = moveMenu().getByRole("button", { name: "Check the list" });
+  check.focus();
+  await userEvent.setup().keyboard("{Enter}");
+  expect(
+    await within(screen.getByRole("region", { name: "Teams" })).findByRole(
+      "button",
+      {
+        name: "Home",
+      },
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: "Move to…" })).toBeNull();
+  expect(document.activeElement).toBe(
+    within(screen.getByRole("region", { name: "Teams" })).getByRole("button", {
+      name: "Actions for Home",
+    }),
+  );
+  expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+});
+
+test.each([
+  ["another client deleted Teams", true],
+  ["another client moved Home out of Teams", false],
+] as const)(
+  "acknowledged Teams move releases subsequent actions when %s",
+  async (_reason, deleted) => {
+    const { account, remote, local } = start();
+    await draft();
+    await create("Teams");
+    fireEvent.click(save());
+    await screen.findByRole("region", { name: "Teams" });
+    account.refreshTeamSidebar.mockClear();
+    const teamsID = remote
+      .get(winter)
+      ?.find((row) => row.displayName === "Teams")?.id;
+    expect(teamsID).toBeTruthy();
+    account.moveSidebarChannels.mockImplementationOnce(
+      async (team, id, ids) => {
+        moveInsideCatalog(remote, team, id, ids);
+        // The server confirms the move, then another signed client changes it before
+        // the first authoritative GET can begin. The move Promise resolves (ACK).
+        expect(remote.get(team)?.[0].channelIds).toEqual([home]);
+        if (deleted)
+          remote.set(
+            team,
+            remote.get(team)?.filter((row) => row.id !== id) ?? [],
+          );
+        else moveInsideCatalog(remote, team, studio, ids);
+      },
+    );
+    fireEvent.click(
+      (await openMove("Home")).getByRole("button", { name: "Teams" }),
+    );
+
+    await screen.findAllByText("The category list changed after the move.");
+    expect(local.get(winter)).toEqual(remote.get(winter));
+    expect(account.refreshTeamSidebar).toHaveBeenCalledOnce();
+    if (deleted)
+      expect(screen.queryByRole("region", { name: "Teams" })).toBeNull();
+    else
+      expect(
+        within(screen.getByRole("region", { name: "Teams" })).queryByRole(
+          "button",
+          { name: "Home" },
+        ),
+      ).toBeNull();
+    expect(
+      within(
+        screen.getByRole("region", { name: deleted ? "Channels" : "Studio" }),
+      ).getByRole("button", { name: "Home" }),
+    ).toBeTruthy();
+    const choices = await openMove("Home");
+    expect(
+      choices
+        .getByRole("button", { name: "Favorites" })
+        .getAttribute("aria-disabled"),
+    ).toBeNull();
+    expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+  },
+);
+
+test("a superseded catalog refresh cannot settle or publish the acknowledged move", async () => {
+  const { account, remote } = start();
+  await draft();
+  await create("Teams");
+  fireEvent.click(save());
+  const teams = await screen.findByRole("region", { name: "Teams" });
+  account.moveSidebarChannels.mockImplementationOnce(async (team, id, ids) =>
+    moveInsideCatalog(remote, team, id, ids),
+  );
+  account.refreshTeamSidebar.mockResolvedValueOnce(false);
+  account.readTeamSidebar.mockClear();
+  fireEvent.click(
+    (await openMove("Home")).getByRole("button", { name: "Teams" }),
+  );
+  await screen.findAllByText(
+    "Could not confirm the move. Check the category list.",
+  );
+  expect(account.readTeamSidebar).not.toHaveBeenCalled();
+  expect(within(teams).queryByRole("button", { name: "Home" })).toBeNull();
+  fireEvent.click(
+    (await openMove("Home")).getByRole("button", { name: "Check the list" }),
+  );
+  await within(teams).findByRole("button", { name: "Home" });
+  expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+});
+
+test("fresh partial placement releases only placed rows and accepts a new deliberate move", async () => {
+  const { account, remote } = start({ group: true });
+  await draft();
+  await create("Teams");
+  fireEvent.click(save());
+  const teams = await screen.findByRole("region", { name: "Teams" });
+  const designRow = within(
+    screen.getByRole("region", { name: "Direct messages" }),
+  ).getByRole("button", { name: "Design" });
+  fireEvent.keyDown(designRow, { key: "Enter", ctrlKey: true, metaKey: true });
+  const teamsID = remote
+    .get(winter)
+    ?.find((row) => row.displayName === "Teams")?.id;
+  account.moveSidebarChannels
+    .mockImplementationOnce(async (team, id, ids) => {
+      moveInsideCatalog(remote, team, id, ids);
+      // Another client moves just one of the selected rows before readback.
+      moveInsideCatalog(remote, team, studio, [design]);
+    })
+    .mockImplementation(async (team, id, ids) =>
+      moveInsideCatalog(remote, team, id, ids),
+    );
+  fireEvent.click(
+    (await openMove("Home")).getByRole("button", { name: "Teams" }),
+  );
+  await screen.findAllByText(
+    "“Teams” now contains 1 of 2 selected conversations.",
+  );
+  expect(
+    within(teams)
+      .getByRole("button", { name: "Home" })
+      .hasAttribute("aria-pressed"),
+  ).toBe(false);
+  expect(within(teams).queryByRole("button", { name: "Design" })).toBeNull();
+  const remaining = within(
+    screen.getByRole("region", { name: "Studio" }),
+  ).getByRole("button", { name: "Design" });
+  expect(remaining.getAttribute("aria-pressed")).toBe("true");
+  expect(account.moveSidebarChannels).toHaveBeenCalledExactlyOnceWith(
+    winter,
+    teamsID,
+    [home, design],
+    "menu",
+    expect.any(AbortSignal),
+  );
+  const next = await openMove("Design");
+  fireEvent.click(next.getByRole("button", { name: "Teams" }));
+  await within(teams).findByRole("button", { name: "Design" });
+  expect(account.moveSidebarChannels).toHaveBeenCalledTimes(2);
+  expect(account.moveSidebarChannels).toHaveBeenLastCalledWith(
+    winter,
+    teamsID,
+    [design],
+    "menu",
+    expect.any(AbortSignal),
+  );
+  expect(remote.get(winter)?.[0].channelIds).toEqual([design, home]);
+});
+
+test("the post-ACK move check waits for an older catalog read and starts its own read", async () => {
+  const { account, remote, local } = start();
+  await draft();
+  await create("Teams");
+  fireEvent.click(save());
+  const teams = await screen.findByRole("region", { name: "Teams" });
+  const earlier = deferred();
+  const entered = deferred();
+  account.refreshTeamSidebar
+    .mockClear()
+    .mockImplementationOnce(async (team) => {
+      const beforeMove = remote.get(team) ?? [];
+      entered.release();
+      await earlier.promise;
+      local.set(team, beforeMove);
+      return true;
+    });
+  await create("Projects");
+  fireEvent.click(save());
+  await entered.promise;
+  fireEvent.click(editor().getByText("Close", { exact: true }));
+
+  account.moveSidebarChannels.mockImplementationOnce(
+    async (team, target, ids) => moveInsideCatalog(remote, team, target, ids),
+  );
+  fireEvent.click(
+    (await openMove("Home")).getByRole("button", { name: "Teams" }),
+  );
+  expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+  expect(account.refreshTeamSidebar).toHaveBeenCalledOnce();
+  expect(within(teams).queryByRole("button", { name: "Home" })).toBeNull();
+  await act(async () => earlier.release());
+  await within(teams).findByRole("button", { name: "Home" });
+  expect(await screen.findByRole("region", { name: "Projects" })).toBeTruthy();
+  expect(account.refreshTeamSidebar.mock.calls.map(([team]) => team)).toEqual([
+    winter,
+    winter,
+  ]);
+  expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+});
+
+test.each(["write", "read"])(
+  "a failing %s from the previous team cannot reopen its uncertain move",
+  async (stage) => {
+    const { account, remote } = start();
+    await draft();
+    await create("Teams");
+    fireEvent.click(save());
+    await screen.findByRole("region", { name: "Teams" });
+    const held = deferred();
+    const entered = deferred();
+    let signal: AbortSignal | undefined;
+    async function fail() {
+      entered.release();
+      await held.promise;
+      throw new TypeError("Late network failure", { cause: "network" });
+    }
+    account.moveSidebarChannels.mockImplementationOnce(
+      async (team, category, ids, _placement, active) => {
+        moveInsideCatalog(remote, team, category, ids);
+        if (stage === "write") {
+          signal = active;
+          await fail();
+        }
+      },
+    );
+    if (stage === "read")
+      account.refreshTeamSidebar.mockImplementationOnce(
+        async (_team, active) => {
+          signal = active;
+          return fail();
+        },
+      );
+    fireEvent.click(
+      (await openMove("Home")).getByRole("button", { name: "Teams" }),
+    );
+    await entered.promise;
+    fireEvent.click(
+      screen.getByRole("button", { name: "Switch team, Winter" }),
+    );
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Summer",
+      }),
+    );
+    await screen.findByRole("heading", { name: "Other", level: 1 });
+    expect(signal?.aborted).toBe(true);
+    const reads = account.refreshTeamSidebar.mock.calls.length;
+    await act(async () => held.release());
+    expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(reads);
+    expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+    expect(screen.queryByText(/Could not confirm the move/)).toBeNull();
+    expect(screen.queryByRole("region", { name: "Teams" })).toBeNull();
+  },
+);

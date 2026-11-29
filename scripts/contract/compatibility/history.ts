@@ -51,6 +51,7 @@ import {
 } from "./browser-sign-in.ts";
 import { checkChannelArchive } from "./channel-archive.ts";
 import { checkChannelAudience } from "./channel-audience.ts";
+import { checkChannelAutocomplete } from "./channel-autocomplete.ts";
 import { checkChannelDirectoryPages } from "./channel-directory-pages.ts";
 import {
   checkChannelMemberDirectory,
@@ -129,6 +130,7 @@ import { checkSidebarDisplaySettings } from "./sidebar-display-settings.ts";
 import { checkSyncedDrafts } from "./synced-drafts.ts";
 import { checkTeamChannelChanges } from "./team-channel-changes.ts";
 import { checkTeamChannelSearch } from "./team-channel-search.ts";
+import { checkTeamIcon } from "./team-icon.ts";
 import { checkThreadFollow } from "./thread-follow.ts";
 import { checkThreadList } from "./thread-list.ts";
 import { checkThreadObservation } from "./thread-observation.ts";
@@ -1952,6 +1954,14 @@ await checkProfileReads(
   { id: bot.user_id, username: bot.username },
   version,
 );
+await checkTeamIcon(
+  version,
+  session,
+  token,
+  { id: reader.id, token: readerToken },
+  observerToken,
+  create,
+);
 
 await checkPostMutations(base, posts, readerPosts, channelId, user.id, version);
 const webhookRoom = await (
@@ -2546,6 +2556,7 @@ await checkThreadObservation(
   ],
   version,
 );
+await checkChannelAutocomplete(base, token, version, create);
 await allowFixtureBrowserSignIn(base, token);
 const logout = await fetch(`${base}/api/v4/users/logout`, {
   method: "POST",

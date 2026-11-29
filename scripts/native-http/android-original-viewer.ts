@@ -1,9 +1,50 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
 
 type Adb = (...args: string[]) => Promise<string>;
 const receiver = "io.github.muxx.ummka.viewercheck";
 const label = "Ummka viewer check";
+const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
+  JSDOM: new (
+    xml: string,
+    options: { contentType: "text/xml" },
+  ) => { window: { document: Document; close(): void } };
+};
+
+export async function readViewerHierarchy(adb: Adb) {
+  // Read this invocation's bytes directly, even if the remote process dies
+  // after emitting the XML. ADB's raw exec stream has no shell exit status.
+  const output = await adb("exec-out", "uiautomator", "dump", "/dev/tty");
+  const xml = output
+    .trim()
+    .replace(/\s*UI hierchary dumped to: \/dev\/tty$/u, "");
+  assert(
+    xml.startsWith("<?xml ") && xml.endsWith("</hierarchy>"),
+    `Android UIAutomator did not emit a complete hierarchy: ${JSON.stringify(output.slice(0, 160))}`,
+  );
+  const { window } = new JSDOM(xml, { contentType: "text/xml" });
+  try {
+    const root = window.document.documentElement;
+    assert.equal(
+      root.tagName,
+      "hierarchy",
+      "Expected an Android UIAutomator hierarchy",
+    );
+    assert(
+      root.querySelector(":scope > node[package]"),
+      "Android UIAutomator hierarchy has no root node",
+    );
+    return [...root.getElementsByTagName("node")].map((node) => ({
+      packageName: node.getAttribute("package"),
+      text: node.getAttribute("text"),
+      description: node.getAttribute("content-desc"),
+      bounds: node.getAttribute("bounds"),
+    }));
+  } finally {
+    window.close();
+  }
+}
 
 async function waitControl(
   adb: Adb,
@@ -47,21 +88,12 @@ async function waitControl(
       await delay(150, undefined, { signal });
       continue;
     }
-    await adb(
-      "shell",
-      "uiautomator",
-      "dump",
-      "/data/local/tmp/ummka-viewer.xml",
-    );
-    const xml = await adb("shell", "cat", "/data/local/tmp/ummka-viewer.xml");
-    for (const [item] of xml.matchAll(/<node\b[^>]+>/gu)) {
-      if (!packages.some((pkg) => item.includes(`package="${pkg}"`))) continue;
-      if (
-        !item.includes(`text="${text}"`) &&
-        !item.includes(`content-desc="${text}"`)
-      )
-        continue;
-      const bounds = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/u.exec(item);
+    for (const node of await readViewerHierarchy(adb)) {
+      if (!node.packageName || !packages.includes(node.packageName)) continue;
+      if (node.text !== text && node.description !== text) continue;
+      const bounds = /^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/u.exec(
+        node.bounds ?? "",
+      );
       if (
         bounds &&
         Number(bounds[1]) < Number(bounds[3]) &&

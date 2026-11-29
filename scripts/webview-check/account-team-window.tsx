@@ -3,6 +3,8 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App.tsx";
 import { isMobile, usesMacOSOverlay } from "../../src/build-platform.ts";
+import { workspaceCopy } from "../../src/channels/workspace-copy.ts";
+import { channelPageSize } from "../../src/channels/workspace-data.ts";
 import {
   connectInstallation,
   forgetInstallation,
@@ -14,7 +16,8 @@ import {
   openAccountRestConnection,
 } from "../../src/mattermost/native-rest.ts";
 import { readRestoredOutgoing } from "./composer-drafts.ts";
-import { fixtureStep } from "./fixture-step.ts";
+import { fixtureDeadline, fixtureStep } from "./fixture-step.ts";
+import { systemReply, systemRoot } from "./link-examples.ts";
 import { checkRowPermalink } from "./published-post-actions.ts";
 
 export function openChannelNavigation(element: HTMLElement, label: string) {
@@ -64,6 +67,81 @@ export async function checkFirstTeamChoice(
       await account.close();
     }
   });
+}
+
+const townPosts = new Set([systemRoot, systemReply]);
+const windowErrors = new Set([
+  "history_storage_unavailable",
+  "invalid_history_request",
+  "session_unavailable",
+  "unknown_connection",
+  "cancelled",
+]);
+class OfflineRestoreTimeout extends Error {}
+
+function fixtureStatus(
+  element: Element | null | undefined,
+  known: Record<string, string>,
+) {
+  if (!element) return "none";
+  return (
+    Object.entries(known).find(
+      ([, text]) => text === element.textContent,
+    )?.[0] ?? "other"
+  );
+}
+
+async function readOfflineTownWindows(
+  observer: Awaited<ReturnType<typeof openAccountRestConnection>>,
+  channelId: string,
+) {
+  async function read(collapsedThreads: boolean) {
+    return fixtureDeadline(
+      "offline Town diagnostic",
+      async () => {
+        try {
+          const page = await observer.readChannelWindow({
+            channelId,
+            kind: "latest",
+            collapsedThreads,
+            limit: channelPageSize,
+          });
+          if (!page) return { status: "missing" };
+          return {
+            status: "ready",
+            rows: page.posts.length,
+            townRows: page.posts.filter((post) => post.channelId === channelId)
+              .length,
+            fixture: page.posts.flatMap(({ id, channelId: room, rootId }) =>
+              townPosts.has(id)
+                ? [
+                    {
+                      id,
+                      town: room === channelId,
+                      reply: rootId === systemRoot,
+                    },
+                  ]
+                : [],
+            ),
+            older: page.older.kind,
+            newer: page.newer.kind,
+            accessLimit: page.firstInaccessiblePostTime > 0,
+          };
+        } catch (error) {
+          return {
+            status: "rejected",
+            code:
+              typeof error === "string" && windowErrors.has(error)
+                ? error
+                : "unknown",
+          };
+        }
+      },
+      1_000,
+    ).catch(() => ({ status: "unsettled" }));
+  }
+  const [crt, flat] = await Promise.all([read(true), read(false)]);
+  return { crt, flat };
 }
 
 export async function checkSavedTeamWindow(
@@ -121,6 +199,13 @@ export async function checkSavedTeamWindow(
         const main = element.querySelector("main.channels-conversation");
         const heading = main?.querySelector("h1");
         const timeline = main?.querySelector(".timeline-scroll");
+        const offline = main?.querySelector(
+          ".channel-timeline > .timeline-status",
+        );
+        const empty = timeline?.querySelector(".timeline-empty");
+        const historyAlert = main?.querySelector(
+          ".workspace-conversation-route > .workspace-notice[role=alert] > span",
+        );
         const posts = Array.from(
           timeline?.querySelectorAll<HTMLElement>("article[data-post-id]") ??
             [],
@@ -128,7 +213,7 @@ export async function checkSavedTeamWindow(
         const row = posts.find(
           (post) => post.dataset.postId === stored.pendingId,
         );
-        return Error(
+        return new OfflineRestoreTimeout(
           [
             "Offline restore",
             `wait=${waiting}`,
@@ -137,13 +222,39 @@ export async function checkSavedTeamWindow(
             `town=${(heading?.getAttribute("aria-label") ?? heading?.textContent) === "Town Square"}`,
             `timeline=${Boolean(timeline)}`,
             `latestMarker=${Boolean(timeline?.hasAttribute("data-latest"))}`,
-            `offline=${Boolean(main?.querySelector(".channel-timeline > .timeline-status"))}`,
-            `empty=${Boolean(timeline?.querySelector(".timeline-empty"))}`,
+            `offline=${Boolean(offline)}`,
+            `banner=${fixtureStatus(offline, {
+              offline: "Без сети",
+              saved: workspaceCopy.ru.offline,
+            })}`,
+            `empty=${Boolean(empty)}`,
+            `listStatus=${fixtureStatus(empty, {
+              loading: workspaceCopy.ru.loadingHistory,
+              uncached: "На устройстве ещё нет истории этого канала.",
+              empty: "В этом канале пока нет сообщений.",
+              partial: "В этом участке истории нет сообщений.",
+            })}`,
+            `historyAlert=${fixtureStatus(historyAlert, {
+              storage: workspaceCopy.ru.storage,
+              network: workspaceCopy.ru.network,
+              forbidden: workspaceCopy.ru.forbidden,
+              offline: workspaceCopy.ru.offlineEmpty,
+              edge: workspaceCopy.ru.edge,
+            })}`,
             `rows=${posts.length}`,
+            `fixtureRows=${
+              posts
+                .flatMap((post) => {
+                  const id = post.dataset.postId;
+                  return id && townPosts.has(id) ? [id] : [];
+                })
+                .join(",") || "-"
+            }`,
             `saved=${posts.some((post) => post.textContent?.includes(savedText))}`,
             `pendingText=${posts.some((post) => post.textContent?.includes(stored.message))}`,
             `pendingId=${Boolean(row)}`,
             `outgoing=${Boolean(row?.hasAttribute("data-outgoing"))}`,
+            `storedOutgoing=${stored.previousLogin ? "previousLogin" : stored.refusal ? "refused" : "unconfirmed"}`,
             `readError=${Boolean(timeline?.querySelector(".workspace-notice[role=alert]"))}`,
             `morePending=${Boolean(timeline?.querySelector(".timeline-boundary"))}`,
             `older=${Boolean(timeline?.querySelector('[data-channel-edge="older"]'))}`,
@@ -162,7 +273,13 @@ export async function checkSavedTeamWindow(
           );
         return row;
       }, restoreWait("outgoing")),
-    ]);
+    ]).catch(async (error: unknown) => {
+      if (!(error instanceof OfflineRestoreTimeout)) throw error;
+      const windows = await readOfflineTownWindows(observer, stored.channelId);
+      throw new Error(`${error.message} sqlite=${JSON.stringify(windows)}`, {
+        cause: error,
+      });
+    });
     if (!outgoing.textContent?.includes("Доставка не подтверждена"))
       throw Error(
         "Offline startup lost the saved outgoing row or suggested an active send",
@@ -180,6 +297,17 @@ export async function checkSavedTeamWindow(
     ui.getByText("Черновик · без сети");
     openChannelNavigation(element, "Каналы");
     const findChannel = ui.getByRole("button", { name: "Найти канал" });
+    const checkWorkspaceViewport = (stage: string) => {
+      const viewport = document.scrollingElement;
+      if (
+        viewport?.scrollTop !== 0 ||
+        viewport.scrollHeight !== viewport.clientHeight
+      )
+        throw Error(
+          `Quick switch ${stage}: workspace scroll ${viewport?.scrollTop}, height ${viewport?.scrollHeight}/${viewport?.clientHeight}`,
+        );
+    };
+    checkWorkspaceViewport("before opening");
     flushSync(() => fireEvent.click(findChannel));
     const quick = within(
       await ui.findByRole("dialog", { name: "Найти канал" }),
@@ -191,6 +319,7 @@ export async function checkSavedTeamWindow(
     const hit = await quick.findByRole("option", { name: /Town Square/ });
     if (query.getAttribute("aria-activedescendant") !== hit.id)
       throw Error("Offline quick switch did not select the saved channel");
+    checkWorkspaceViewport("with short results");
     flushSync(() => fireEvent.keyDown(query, { key: "Enter" }));
     await waitFor(() => {
       const heading = ui.getByRole("heading", { name: "Town Square" });
@@ -235,6 +364,7 @@ export async function checkSavedTeamWindow(
         );
       }
     });
+    checkWorkspaceViewport("after closing");
     const searchTrigger = ui.getByRole("button", { name: "Поиск" });
     searchTrigger.focus();
     flushSync(() => fireEvent.click(searchTrigger));

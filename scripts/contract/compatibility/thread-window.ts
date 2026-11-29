@@ -23,6 +23,7 @@ export async function checkThreadWindow(
   for (const collapsedThreads of [true, false]) {
     let requests = 0;
     const account = {
+      readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
       readThreadPage(query: ThreadPageRequest, signal?: AbortSignal) {
         requests++;
         return readThreadPage(posts, { ...query, perPage: 1 }, signal);

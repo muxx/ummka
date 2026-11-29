@@ -1,6 +1,13 @@
 import * as runtime from '../runtime.js';
 import { type SearchUsersRequest } from '../models/SearchUsersRequest.js';
 import { type User } from '../models/User.js';
+import { type UserAutocomplete } from '../models/UserAutocomplete.js';
+export interface AutocompleteUsersRequest {
+    inTeam: string;
+    inChannel: string;
+    name: string;
+    limit: number;
+}
 export interface GetProfileImageRequest {
     userId: string;
     u?: number;
@@ -43,6 +50,9 @@ export interface SearchUsersOperationRequest {
     searchUsersRequest: SearchUsersRequest;
 }
 export declare class UsersApi extends runtime.BaseAPI {
+    autocompleteUsersRequestOpts(requestParameters: AutocompleteUsersRequest): Promise<runtime.RequestOpts>;
+    autocompleteUsersRaw(requestParameters: AutocompleteUsersRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<UserAutocomplete>>;
+    autocompleteUsers(requestParameters: AutocompleteUsersRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<UserAutocomplete>;
     getProfileImageRequestOpts(requestParameters: GetProfileImageRequest): Promise<runtime.RequestOpts>;
     getProfileImageRaw(requestParameters: GetProfileImageRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<runtime.HttpFile>>;
     getProfileImage(requestParameters: GetProfileImageRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.HttpFile>;

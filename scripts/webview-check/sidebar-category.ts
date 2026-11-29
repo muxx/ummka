@@ -2,13 +2,50 @@ import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
 import { openChannelNavigation } from "./account-team-window.tsx";
 
+async function dragSidebarRow(
+  source: HTMLElement,
+  target: HTMLElement,
+  compact: boolean,
+) {
+  source.scrollIntoView({ block: "nearest" });
+  const event = (node: HTMLElement, y: number, type: string) => {
+    const box = node.getBoundingClientRect();
+    return new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      isPrimary: true,
+      pointerType: compact ? "touch" : "mouse",
+      pointerId: 127,
+      button: 0,
+      buttons: type === "pointerup" ? 0 : 1,
+      clientX: box.left + 12,
+      clientY: box.top + box.height * y,
+    });
+  };
+  flushSync(() => source.dispatchEvent(event(source, 0.5, "pointerdown")));
+  if (compact)
+    await waitFor(() => {
+      if (!document.querySelector(".sidebar-drag-ghost"))
+        throw Error("Holding the channel did not lift it");
+    });
+  const y = compact ? 0.5 : 0.8;
+  flushSync(() => target.dispatchEvent(event(target, y, "pointermove")));
+  if (
+    !document.querySelector(".sidebar-drag-ghost") ||
+    !document.querySelector(".sidebar-drop-line")
+  )
+    throw Error("The signed sidebar move has no visible insertion line");
+  flushSync(() => target.dispatchEvent(event(target, y, "pointerup")));
+}
+
 export async function checkSidebarCategory(
   host: HTMLElement,
   draft: HTMLTextAreaElement,
-  compact: boolean,
+  platform: "macos" | "android",
 ) {
+  const compact = platform === "android";
   const ui = within(host);
-  const title = "Release plans";
+  const title = "Teams";
   const before = draft.value;
   const press = (node: HTMLElement) => flushSync(() => fireEvent.click(node));
   const open = async (name: string, action: string) => {
@@ -47,6 +84,62 @@ export async function checkSidebarCategory(
   const added = await ui.findByRole("heading", { name: title, level: 2 });
   if (document.activeElement !== added)
     throw Error("The confirmed category was not focused");
+  const teams = ui.getByRole("region", { name: title });
+  const category = within(teams);
+  const channels = within(ui.getByRole("region", { name: "Channels" }));
+  if (platform === "macos") {
+    if (category.queryByRole("button", { name: "Town Square" }))
+      throw Error("A newly created category should have no channels");
+    await open("Town Square", "Move to…");
+    const move = () => within(ui.getByRole("dialog", { name: "Move to…" }));
+    move().getByRole("button", { name: "Channels", current: true });
+    const target = move().getByRole("button", { name: title });
+    target.focus();
+    flushSync(() => fireEvent.click(target));
+    await category.findByRole("button", {
+      name: "Town Square",
+      current: "page",
+    });
+    if (
+      document.activeElement !==
+      category.getByRole("button", { name: "Actions for Town Square" })
+    )
+      throw Error("The moved active channel did not regain its menu focus");
+    await open("Town Square", "Move to…");
+    press(move().getByRole("button", { name: title, current: true }));
+    const design = channels.getByRole("button", { name: "Design" });
+    await dragSidebarRow(
+      category.getByRole("button", { name: "Town Square" }),
+      design,
+      false,
+    );
+    await channels.findByRole("button", {
+      name: "Town Square",
+      current: "page",
+    });
+    const rows = [
+      ...(design
+        .closest("ul")
+        ?.querySelectorAll("button[data-sidebar-room-id]") ?? []),
+    ];
+    if (
+      rows.indexOf(design) + 1 !==
+      rows.indexOf(channels.getByRole("button", { name: "Town Square" }))
+    )
+      throw Error(
+        "The signed sidebar did not read back the chosen predecessor",
+      );
+  } else {
+    await dragSidebarRow(
+      channels.getByRole("button", { name: "Town Square" }),
+      added.parentElement ?? added,
+      true,
+    );
+    await category.findByRole("button", {
+      name: "Town Square",
+      current: "page",
+    });
+  }
   await open(title, "Delete category");
   const confirm = within(
     ui.getByRole("dialog", { name: `Delete category “${title}”?` }),

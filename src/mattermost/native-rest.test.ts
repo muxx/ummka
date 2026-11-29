@@ -758,6 +758,7 @@ test.each(["failure", "abort", "close"] as const)(
     );
     const controller = new AbortController();
     const reason = new Error("read stopped");
+    ipc.mockResolvedValueOnce(10);
     let done!: () => void;
     const load = vi.spyOn(profiles, "loadVisibleProfiles").mockImplementation(
       () =>
@@ -775,6 +776,7 @@ test.each(["failure", "abort", "close"] as const)(
         { ids: ["a".repeat(26)], usernames: [] },
         controller.signal,
       );
+      await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
       if (outcome === "abort") controller.abort(reason);
       if (outcome === "close") {
         ipc.mockResolvedValueOnce(undefined);
@@ -787,6 +789,10 @@ test.each(["failure", "abort", "close"] as const)(
       expect(
         ipc.mock.calls.some(([name]) => name === "store_channel_profiles"),
       ).toBe(false);
+      expect(ipc).toHaveBeenLastCalledWith("cancel_channel_profile_load", {
+        rid: 9,
+        load: 10,
+      });
     } finally {
       load.mockRestore();
     }
@@ -800,29 +806,34 @@ test("reports a native write failure and cancellation after a committed profile 
     "u".repeat(26),
   );
   const record = channelProfile({ id: "a".repeat(26), username: "ann" });
+  const confirmed = { ...record, nameObservation: "12" };
   const query = { ids: [record.id], usernames: [] };
   const load = vi
     .spyOn(profiles, "loadVisibleProfiles")
     .mockResolvedValue([record]);
   try {
-    ipc.mockResolvedValueOnce(undefined);
+    ipc.mockResolvedValueOnce(10).mockResolvedValueOnce([confirmed]);
     await expect(account.refreshSavedProfiles(query)).resolves.toEqual([
-      record,
+      confirmed,
     ]);
-    ipc.mockRejectedValueOnce("history_storage_unavailable");
+    ipc
+      .mockResolvedValueOnce(11)
+      .mockRejectedValueOnce("history_storage_unavailable");
     await expect(account.refreshSavedProfiles(query)).rejects.toBe(
       "history_storage_unavailable",
     );
     const controller = new AbortController();
     const reason = new Error("navigation ended");
-    ipc.mockImplementationOnce(async () => {
+    ipc.mockResolvedValueOnce(12).mockImplementationOnce(async () => {
       controller.abort(reason);
+      return [confirmed];
     });
     await expect(
       account.refreshSavedProfiles(query, controller.signal),
     ).rejects.toBe(reason);
     expect(ipc).toHaveBeenLastCalledWith("store_channel_profiles", {
       rid: 9,
+      load: 12,
       profiles: [record],
     });
   } finally {
@@ -999,6 +1010,8 @@ test("opens a native account by installation and user ID", async () => {
     "readChannelNotifications",
     "readChannelTimezoneCount",
     "readChannelWindow",
+    "readCommandCatalog",
+    "readCommandSuggestions",
     "readConversationRecipient",
     "readConversationRecipients",
     "readCustomEmoji",
