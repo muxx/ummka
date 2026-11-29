@@ -76,3 +76,6 @@ a:any-link {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+:root:has(.modal-layout:modal) {
+  overscroll-behavior-y: none;
+}
