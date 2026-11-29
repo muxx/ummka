@@ -346,7 +346,7 @@ pub(crate) async fn has_cached_original<R: Runtime>(
         return Err(ExchangeError::InvalidHistoryRequest);
     }
     let session = super::session(&webview, rid)?;
-    if session.http.account_user_id().is_none() {
+    if session.http.account().is_none() {
         return Err(ExchangeError::Transport(TransportError::SessionUnavailable));
     }
     session
