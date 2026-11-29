@@ -134,6 +134,6 @@ export async function checkChannelArchive(
     );
   }
   console.log(
-    `Mattermost ${version} verified member archiving, nonmember refusal, team-admin restoration and history for public and private channels.`,
+    `Mattermost ${version} verified member archiving, nonmember refusal, team-admin restoration, fresh archive state from joined channels by ID and preserved history for public and private channels.`,
   );
 }

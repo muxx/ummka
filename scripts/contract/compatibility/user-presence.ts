@@ -10,6 +10,7 @@ type Participant = { id: string; token: string };
 
 export async function checkUserPresence(
   basePath: string,
+  admin: string,
   reader: Participant,
   peer: Participant,
 ) {
@@ -17,19 +18,30 @@ export async function checkUserPresence(
     new Configuration({ basePath, accessToken: reader.token }),
   );
   const minute = Math.floor(Date.now() / 60_000) * 60 + 3600;
-  const changed = await fetch(`${basePath}/api/v4/users/${peer.id}/status`, {
-    method: "PUT",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${peer.token}`,
-    },
-    body: JSON.stringify({
-      user_id: peer.id,
-      status: "dnd",
-      dnd_end_time: minute + 29,
-    }),
+  const peerApi = new StatusApi(
+    new Configuration({ basePath, accessToken: peer.token }),
+  );
+  const own = (status: string, dndEndTime?: number) => ({
+    userId: peer.id,
+    updateUserStatusRequest: { userId: peer.id, status, dndEndTime },
   });
-  assert.equal(changed.status, 200);
+  const ownState = async (status: string, dndEndTime?: number) => {
+    const row = await peerApi.updateUserStatus(own(status, dndEndTime));
+    assert.equal(row.userId, peer.id);
+    assert.equal(row.status, status);
+    assert.equal(row.manual, status !== "online");
+    const confirmed = await statuses.getUsersStatusesByIds({
+      requestBody: [peer.id],
+    });
+    assert.equal(confirmed.length, 1);
+    assert.deepEqual(confirmed[0], row);
+    return row;
+  };
+  await ownState("away");
+  await ownState("offline");
+  await ownState("online");
+  assert.equal((await ownState("dnd", 0)).dndEndTime, 0);
+  assert.equal((await ownState("dnd", minute + 29)).dndEndTime, minute);
   const unknown = "q".repeat(26);
   const rows = await statuses.getUsersStatusesByIds({
     requestBody: [unknown, reader.id, peer.id],
@@ -80,5 +92,62 @@ export async function checkUserPresence(
     anonymous.getUsersStatusesByIds({ requestBody: [peer.id] }),
     (error: unknown) =>
       error instanceof ResponseError && error.response.status === 401,
+  );
+  const expectsStatus = (code: number) => (error: unknown) =>
+    error instanceof ResponseError && error.response.status === code;
+  await assert.rejects(
+    anonymous.updateUserStatus(own("online")),
+    expectsStatus(401),
+  );
+  await assert.rejects(
+    statuses.updateUserStatus(own("online")),
+    expectsStatus(403),
+  );
+  await assert.rejects(
+    peerApi.updateUserStatus({ ...own("away"), userId: reader.id }),
+    expectsStatus(400),
+  );
+  await assert.rejects(
+    peerApi.updateUserStatus(own("ooo")),
+    expectsStatus(400),
+  );
+  assert.equal((await ownState("online")).dndEndTime, minute);
+
+  const headers = {
+    Authorization: `Bearer ${admin}`,
+    "Content-Type": "application/json",
+  };
+  const full = await fetch(`${basePath}/api/v4/config`, { headers });
+  assert.equal(full.status, 200);
+  const original = (await full.json()).ServiceSettings.EnableUserStatuses;
+  assert.equal(original, true);
+  async function configure(value: boolean) {
+    const changed = await fetch(`${basePath}/api/v4/config/patch`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ ServiceSettings: { EnableUserStatuses: value } }),
+    });
+    assert.equal(changed.status, 200);
+    await changed.body?.cancel();
+  }
+  try {
+    await configure(false);
+    const disabled = await peerApi
+      .updateUserStatus(own("away"))
+      .catch((error: unknown) => error);
+    assert.ok(disabled instanceof ResponseError);
+    assert.equal(disabled.response.status, 404);
+    const problem = await disabled.response.json();
+    assert.equal(problem.id, "api.status.user_not_found.app_error");
+    assert.equal(problem.status_code, 404);
+    assert.deepEqual(
+      await statuses.getUsersStatusesByIds({ requestBody: [peer.id] }),
+      [],
+    );
+  } finally {
+    await configure(original);
+  }
+  console.log(
+    "Signed status PUT verified all four states, Unix-second rounding, readback, access errors and disabled statuses.",
   );
 }

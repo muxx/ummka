@@ -6,6 +6,10 @@ import {
   systemRoot as townRoot,
 } from "../webview-check/link-examples.ts";
 import { composerFileIds } from "./composer-file-picker.ts";
+import {
+  emojiCatalogIds,
+  emojiCatalogPng,
+} from "./emoji-catalog-fixture-data.ts";
 
 const team = "Team0123456789012345678901";
 const town = "c".repeat(26);
@@ -123,6 +127,7 @@ export async function respondToWorkspace(
     acceptedThreadReply = false,
     ordinaryReadingThread = false,
     browserToken = "fixture-browser-action",
+    creation,
     visible,
   }: {
     joinedPublicRoom?: boolean;
@@ -130,6 +135,7 @@ export async function respondToWorkspace(
     acceptedThreadReply?: boolean;
     ordinaryReadingThread?: boolean;
     browserToken?: string;
+    creation?: { channel?: typeof publicRoom };
     visible?: { selfOpenedAt?: string };
   } = {},
 ): Promise<string | undefined> {
@@ -155,6 +161,55 @@ export async function respondToWorkspace(
   const base = "/browser-action-check/api/v4/";
   if (!url.pathname.startsWith(base)) return;
   const path = url.pathname.slice(base.length);
+  if (
+    path === "emoji" ||
+    path === "emoji/search" ||
+    path === `emoji/${emojiCatalogIds.wave}/image`
+  ) {
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    assert.equal(req.headers.cookie, undefined);
+    if (path === "emoji") {
+      assert.equal(req.method, "GET");
+      assert.deepEqual(Object.fromEntries(url.searchParams), {
+        page: "0",
+        per_page: "48",
+        sort: "name",
+      });
+      return json([], "composer-emoji-catalog");
+    }
+    assert.equal(url.search, "");
+    if (path === "emoji/search") {
+      assert.equal(req.method, "POST");
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString()), {
+        term: "fixture_wave",
+        prefix_only: false,
+      });
+      return json(
+        [
+          {
+            id: emojiCatalogIds.wave,
+            name: "fixture_wave",
+            creator_id: member,
+            create_at: 1,
+            update_at: 1,
+            delete_at: 0,
+          },
+        ],
+        "composer-emoji-search",
+      );
+    }
+    assert.equal(req.method, "GET");
+    const image = Buffer.from(emojiCatalogPng.prefix, "base64");
+    res
+      .writeHead(200, {
+        "Content-Type": "image/png",
+        "Content-Length": image.length,
+      })
+      .end(image);
+    return "composer-emoji-image";
+  }
   if (
     visible &&
     path === "users/me/preferences" &&
@@ -215,9 +270,11 @@ export async function respondToWorkspace(
       "background-thread-totals",
     );
   }
-  const joinedIds = joinedPublicRoom
-    ? [town, design, publicRoom.id]
-    : [town, design];
+  const additionalRooms = [
+    ...(joinedPublicRoom ? [publicRoom] : []),
+    ...(creation?.channel ? [creation.channel] : []),
+  ];
+  const joinedIds = [town, design, ...additionalRooms.map((room) => room.id)];
   const routes = new Map<string, unknown>([
     [
       `users/me/teams/${team}/channels`,
@@ -231,7 +288,7 @@ export async function respondToWorkspace(
           display_name: "Design",
           delete_at: 0,
         },
-        ...(joinedPublicRoom ? [publicRoom] : []),
+        ...additionalRooms,
         ...(visible
           ? [
               {
@@ -747,7 +804,18 @@ export async function respondToWorkspace(
           name,
           permissions:
             name === "team_user"
-              ? ["list_team_channels", "join_public_channels"]
+              ? [
+                  "list_team_channels",
+                  "join_public_channels",
+                  ...(creation
+                    ? [
+                        "create_private_channel",
+                        "manage_private_channel_properties",
+                        "delete_private_channel",
+                        "manage_team",
+                      ]
+                    : []),
+                ]
               : name === "channel_user" ||
                   (name === "fixture_reader" && restoredPosting)
                 ? ["create_post", "upload_file"]

@@ -51,6 +51,7 @@ export function openChannelEventFixture() {
   let separateLatest = false;
   let scenario: "crt" | "flat" | "unread" = "crt";
   let channelDenied = false;
+  let threadReads: { query: string; root: boolean; reply: boolean }[] = [];
   function emit(kind: string, post: ReturnType<typeof row>) {
     frames.push(
       eventTextFrame(
@@ -153,9 +154,10 @@ export function openChannelEventFixture() {
       }
       return true;
     },
-    async control(step: string | null) {
+    async control(step: string | null, detail?: string | null) {
       if (!step?.startsWith("event-window-")) return false;
       const op = step.slice("event-window-".length);
+      if (scenario === "flat") console.log("Flat sequence:", op);
       if (scenario === "unread" && op !== "end")
         console.log(`Signed unread fixture: ${op}`);
       if (op === "begin" || op === "flat" || op === "unread") {
@@ -175,6 +177,25 @@ export function openChannelEventFixture() {
         cancelled = false;
         separateLatest = false;
         channelDenied = false;
+        threadReads = [];
+      } else if (op === "reply-diagnostic") {
+        assert(detail);
+        console.log("Open-channel browser snapshot:", detail);
+        console.log(
+          "Open-channel fixture snapshot:",
+          JSON.stringify({
+            scenario,
+            seq,
+            reads,
+            lastMode,
+            collapsed,
+            channelDenied,
+            threadReads,
+            socket: Boolean(socket),
+            root: rows.has(one),
+            reply: rows.has(reply),
+          }),
+        );
       } else if (op === "ready") {
         const until = Date.now() + 4000;
         while (!socket || reads === 0 || lastMode !== collapsed) {
@@ -509,6 +530,13 @@ export function openChannelEventFixture() {
         if (separateLatest && !cursor && !q.has("since"))
           page.prev_post_id = "m".repeat(26);
         return send(page);
+      }
+      if (path === `posts/${one}/thread`) {
+        threadReads.push({
+          query: url.search,
+          root: rows.has(one),
+          reply: rows.has(reply),
+        });
       }
       if (path === `posts/${one}/thread` && rows.has(one)) {
         const replies = [...rows.values()]

@@ -64,6 +64,7 @@ export * from './TeamMember.js';
 export * from './Timezone.js';
 export * from './UpdateChannelBookmarkRequest.js';
 export * from './UpdateChannelBookmarkResponse.js';
+export * from './UpdateUserStatusRequest.js';
 export * from './UploadFile201Response.js';
 export * from './User.js';
 export * from './UserNotifyProps.js';

@@ -111,3 +111,54 @@ for (const prefix of ["", "/teams/chat"]) {
     assert.equal(visits, 2);
   });
 }
+
+test("the generated status PUT keeps the installation prefix and omits an unspecified DND deadline", async (t) => {
+  const userId = "u".repeat(26);
+  const wire = [
+    { user_id: userId, status: "dnd", dnd_end_time: 1700003609 },
+    { user_id: userId, status: "online" },
+  ];
+  let visits = 0;
+  const { base } = await listen(t, async (req, res) => {
+    assert.equal(req.method, "PUT");
+    assert.equal(req.url, `/install/api/v4/users/${userId}/status`);
+    assert.equal(req.headers.authorization, "Bearer fixture-status");
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    assert.deepEqual(
+      JSON.parse(Buffer.concat(chunks).toString()),
+      wire[visits],
+    );
+    const status = wire[visits++].status;
+    res.writeHead(200, { "Content-Type": "application/json" }).end(
+      JSON.stringify({
+        user_id: userId,
+        status,
+        manual: status === "dnd",
+        last_activity_at: 123,
+        dnd_end_time: status === "dnd" ? 1700003580 : 0,
+      }),
+    );
+  });
+  const transport = createRestTransport(base + "/install", fetch);
+  const api = new StatusApi(
+    new Configuration({ ...transport, accessToken: "fixture-status" }),
+  );
+  const dnd = await api.updateUserStatus({
+    userId,
+    updateUserStatusRequest: { userId, status: "dnd", dndEndTime: 1700003609 },
+  });
+  assert.deepEqual(dnd, {
+    userId,
+    status: "dnd",
+    manual: true,
+    lastActivityAt: 123,
+    dndEndTime: 1700003580,
+  });
+  const online = await api.updateUserStatus({
+    userId,
+    updateUserStatusRequest: { userId, status: "online" },
+  });
+  assert.equal(online.manual, false);
+  assert.equal(visits, 2);
+});

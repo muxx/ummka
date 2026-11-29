@@ -1,0 +1,294 @@
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import { getDeviceLaunchContext } from "../mattermost/device-launch.ts";
+import { inspectInstallation } from "../mattermost/inspect-installation.ts";
+import {
+  readInstallationSelection,
+  selectInstallation,
+} from "../mattermost/installation-registry.ts";
+import { openAccountRestConnection } from "../mattermost/native-rest.ts";
+import { watchSystemChannelsLinks } from "../mattermost/system-channels-links.ts";
+import {
+  design,
+  fixture,
+  root,
+  summer,
+  user,
+  winter,
+} from "./navigation-app.test-utils.tsx";
+
+vi.mock("../mattermost/device-launch.ts", () => ({
+  getDeviceLaunchContext: vi.fn(),
+}));
+vi.mock("../mattermost/native-rest.ts", () => ({
+  openAccountRestConnection: vi.fn(),
+  getCurrentAccountId: vi.fn(),
+}));
+vi.mock("../mattermost/installation-registry.ts", () => ({
+  readInstallationSelection: vi.fn(),
+  selectInstallation: vi.fn(),
+}));
+vi.mock("../mattermost/system-channels-links.ts", () => ({
+  watchSystemChannelsLinks: vi.fn(),
+}));
+vi.mock("../mattermost/inspect-installation.ts", async (original) => ({
+  ...(await original<typeof import("../mattermost/inspect-installation.ts")>()),
+  inspectInstallation: vi.fn(),
+}));
+
+const serverUrl = "https://example.test";
+const secondUrl = "https://elsewhere.example.test";
+const secondUser = "v".repeat(26);
+const identity = {
+  serverUrl,
+  userId: user,
+  installations: [serverUrl, secondUrl],
+};
+type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
+type Receipt = Awaited<ReturnType<Connection["createTeamChannel"]>>;
+
+function deferred<T>() {
+  let resolve!: (result: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function signedIn() {
+  let deliver!: Parameters<typeof watchSystemChannelsLinks>[0];
+  let retired = false;
+  let installation = serverUrl;
+  vi.mocked(watchSystemChannelsLinks).mockImplementation(
+    async (receive, _error, _signal, observers) => {
+      deliver = receive;
+      observers?.onEmpty?.();
+      return { retry: vi.fn(), dismiss: vi.fn() };
+    },
+  );
+  vi.mocked(readInstallationSelection).mockImplementation(async () => ({
+    selected: installation,
+    installations: [serverUrl, secondUrl],
+  }));
+  vi.mocked(selectInstallation).mockImplementation(async (url) => {
+    installation = url;
+  });
+  vi.mocked(inspectInstallation).mockResolvedValue({
+    serverUrl,
+    siteName: "Fixture",
+    version: "10.10.1",
+    passwordIdentifiers: [],
+    ssoProviders: ["gitlab"],
+    guestMagicLink: false,
+  });
+  const { account } = fixture({
+    launch: async () =>
+      retired
+        ? { status: "sign_in_required", ...identity }
+        : installation === serverUrl
+          ? { status: "ready", ...identity }
+          : {
+              status: "ready",
+              ...identity,
+              serverUrl: secondUrl,
+              userId: secondUser,
+            },
+  });
+  const write = vi.fn<Connection["createTeamChannel"]>().mockResolvedValue({
+    kind: "applied",
+    channelId: design,
+  });
+  account.signOutOnDevice.mockImplementation(async () => {
+    retired = true;
+    return "removed";
+  });
+  account.readSavedTeamRoles.mockResolvedValue({
+    systemRoles: "",
+    definitions: [
+      {
+        name: "writer",
+        permissions: [
+          "create_post",
+          "read_channel_content",
+          "create_public_channel",
+        ],
+      },
+    ],
+  });
+  const primary = Object.assign(account, { createTeamChannel: write });
+  const alternate = {
+    ...primary,
+    rid: primary.rid + 1,
+    close: vi.fn().mockResolvedValue(undefined),
+  };
+  vi.mocked(openAccountRestConnection).mockImplementation(
+    async (url) =>
+      (url === secondUrl ? alternate : primary) as unknown as Connection,
+  );
+  return {
+    account: primary,
+    write,
+    expire() {
+      retired = true;
+    },
+    switchAccount() {
+      const href = `${secondUrl}/winter/pl/${root.id}`;
+      return deliver(
+        {
+          id: "second-installation",
+          href,
+          route: {
+            status: "ready",
+            userId: secondUser,
+            target: {
+              kind: "permalink",
+              serverUrl: secondUrl,
+              team: "winter",
+              postId: root.id,
+            },
+          },
+        },
+        new AbortController().signal,
+      );
+    },
+  };
+}
+
+async function openForm() {
+  fireEvent.click(await screen.findByRole("button", { name: "Directory" }));
+  const route = within(await screen.findByRole("main", { name: "Directory" }));
+  fireEvent.click(await route.findByRole("button", { name: "Create channel" }));
+  const form = await screen.findByRole("dialog", { name: "Create channel" });
+  const title = within(form).getByRole<HTMLInputElement>("textbox", {
+    name: "Channel name",
+  });
+  const submit = within(form).getByRole("button", { name: "Create channel" });
+  expect(document.activeElement).toBe(title);
+  return { form, title, submit };
+}
+
+test.each([
+  ["team", "write"],
+  ["team", "read"],
+  ["account", "write"],
+  ["account", "read"],
+] as const)(
+  "a new %s replaces the form during its old %s",
+  async (scope, phase) => {
+    const f = signedIn();
+    const previous = await openForm();
+    const write = deferred<Receipt>();
+    const read = deferred<boolean>();
+    let readSignal: AbortSignal | undefined;
+    if (phase === "write") f.write.mockReturnValueOnce(write.promise);
+    else
+      f.account.refreshTeamSidebar.mockImplementationOnce(
+        (_teamId: string, signal: AbortSignal) => {
+          readSignal = signal;
+          return read.promise;
+        },
+      );
+    fireEvent.change(previous.title, { target: { value: "Former channel" } });
+    expect(document.activeElement).toBe(previous.title);
+    expect(openAccountRestConnection).toHaveBeenCalledExactlyOnceWith(
+      serverUrl,
+      user,
+    );
+    fireEvent.click(previous.submit);
+    await waitFor(() => expect(f.write).toHaveBeenCalledOnce());
+    if (phase === "read") await waitFor(() => expect(readSignal).toBeDefined());
+    const oldSignal = phase === "read" ? readSignal : f.write.mock.calls[0][2];
+
+    if (scope === "team") {
+      const joined = await f.account.readJoinedTeams();
+      if (!joined) throw Error("The fixture must have a joined team directory");
+      f.account.readJoinedTeams.mockResolvedValue({
+        teams: joined.teams,
+        selectedTeam: summer,
+      });
+      fireEvent(window, new Event("online"));
+      await screen.findByRole("button", { name: "Switch team, Summer" });
+      expect(openAccountRestConnection).toHaveBeenCalledOnce();
+    } else {
+      await act(async () => {
+        void f.switchAccount();
+      });
+      await waitFor(() =>
+        expect(openAccountRestConnection).toHaveBeenLastCalledWith(
+          secondUrl,
+          secondUser,
+        ),
+      );
+      await waitFor(() => expect(f.account.close).toHaveBeenCalledOnce());
+      expect(openAccountRestConnection).toHaveBeenCalledTimes(2);
+    }
+    expect(previous.form.isConnected).toBe(false);
+    expect(oldSignal?.aborted).toBe(true);
+
+    await act(async () => {
+      write.resolve({ kind: "applied", channelId: design });
+      read.resolve(true);
+    });
+    expect(f.write).toHaveBeenCalledExactlyOnceWith(
+      winter,
+      {
+        displayName: "Former channel",
+        name: "former-channel",
+        type: "O",
+        header: "",
+        purpose: "",
+      },
+      expect.any(AbortSignal),
+    );
+    expect(f.account.selectSidebarChannel).not.toHaveBeenCalledWith(
+      winter,
+      design,
+    );
+    const replacement = await openForm();
+    expect(replacement.title.value).toBe("");
+    expect(replacement.title.readOnly).toBe(false);
+    expect(replacement.form).not.toBe(previous.form);
+  },
+);
+
+test.each([
+  ["session", "write"],
+  ["session", "read"],
+  ["unauthorized", "write"],
+  ["unauthorized", "read"],
+] as const)(
+  "the real account owner receives %s during %s",
+  async (issue, phase) => {
+    const f = signedIn();
+    const previous = await openForm();
+    const fail = async () => {
+      if (issue === "unauthorized")
+        throw new ResponseError(new Response(null, { status: 401 }));
+      f.expire();
+      throw "session_unavailable";
+    };
+    if (phase === "write") {
+      if (issue === "unauthorized")
+        f.write.mockResolvedValueOnce({ kind: "unauthorized" });
+      else f.write.mockImplementationOnce(fail);
+    } else f.account.refreshTeamSidebar.mockImplementationOnce(fail);
+
+    fireEvent.change(previous.title, { target: { value: "Former channel" } });
+    fireEvent.click(previous.submit);
+    await waitFor(() => expect(f.account.close).toHaveBeenCalledOnce());
+    await waitFor(() => expect(inspectInstallation).toHaveBeenCalledOnce());
+    expect(getDeviceLaunchContext).toHaveBeenCalledTimes(2);
+    expect(previous.form.isConnected).toBe(false);
+    expect(f.write).toHaveBeenCalledOnce();
+    expect(f.account.signOutOnDevice).toHaveBeenCalledTimes(
+      issue === "unauthorized" ? 1 : 0,
+    );
+  },
+);

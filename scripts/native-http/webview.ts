@@ -37,6 +37,7 @@ import { historyRefreshFixture } from "./history-refresh.ts";
 import { integrationCardRaceFixture } from "./integration-card-race.ts";
 import { openChannelEventFixture } from "./open-channel-event-fixture.ts";
 import { originalAcquisitionServer } from "./original-acquisition-server.ts";
+import { respondToOwnStatusWrite } from "./own-status-write.ts";
 import { collectionFixture } from "./post-collections.ts";
 import { respondToPostContext } from "./post-context.ts";
 import { respondToPostMutation } from "./post-mutations.ts";
@@ -169,6 +170,23 @@ export function webviewServers(
       assert(pressWorkspaceBack, "The workspace needs the native Back driver");
       await pressWorkspaceBack();
     },
+    async (point) => {
+      const ime = androidIme;
+      assert(ime, "The workspace needs the native keyboard driver");
+      if (point) await ime.show(...point);
+      await ime.back();
+    },
+    async (action, x, y) => {
+      assert(androidIme && tapAndroid);
+      if (action === "show-keyboard") await androidIme.show(x, y, "docked");
+      else {
+        await tapAndroid(x, y);
+      }
+    },
+    async () => {
+      assert(androidIme, "The workspace needs the native keyboard driver");
+      await androidIme.inspect();
+    },
   );
   let emptyBrowserTeams = false;
   let scopedChannelJoined = false;
@@ -239,6 +257,7 @@ export function webviewServers(
     "collection-back-mentions-list",
   ];
   const backSteps = [
+    "composer-emoji",
     "post-actions",
     "attachment-reply",
     "appearance",
@@ -280,6 +299,7 @@ export function webviewServers(
   let directoryImeStep = 0;
   let searchImeClosed = false;
   let composerImeClosed = false;
+  let emojiImeClosed = false;
   let clipboard: ClipboardPolicyStep | undefined;
   let disconnect: Socket | undefined;
   let profileImageSocket: Socket | undefined;
@@ -2270,6 +2290,10 @@ export function webviewServers(
       visits.push(history);
       return;
     }
+    if (await respondToOwnStatusWrite(req, res, url, userId)) {
+      visits.push("update-own-presence");
+      return;
+    }
     if (url.pathname === "/team/chat/api/v4/users/status/ids") {
       assert.equal(req.method, "POST");
       assert.equal(url.search, "");
@@ -2609,7 +2633,7 @@ export function webviewServers(
     const url = new URL(req.url ?? "/", "https://localhost");
     assert.equal(url.pathname, "/api/v4/system/ping");
     const step = url.searchParams.get("step");
-    if (await eventWindow.control(step)) {
+    if (await eventWindow.control(step, url.searchParams.get("case"))) {
       res.writeHead(204).end();
       return;
     }
@@ -2626,6 +2650,7 @@ export function webviewServers(
           "table-swipe",
           "table-rotation",
           "table-back",
+          "thread-reply-ime",
           "table-selection",
           "code-tap",
           "code-back",
@@ -2642,6 +2667,7 @@ export function webviewServers(
           "external-handoff",
           "search-ime-back",
           "composer-ime-back",
+          "emoji-ime-back",
           "attachment-search-input",
           "attachment-search-submit",
           "attachment-search-results",
@@ -2739,6 +2765,12 @@ export function webviewServers(
       );
       visits.push(marker);
       if (!(await press(pressWorkspaceBack))) return;
+    } else if (step === "thread-reply-ime") {
+      const ime = androidIme;
+      const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
+      assert(ime && point);
+      if (!(await press(() => ime.show(Number(point[1]), Number(point[2])))))
+        return;
     } else if (step === "table-back") {
       assert(swipeAndroid && pressWorkspaceBack && !tableBack);
       if (!(await press(pressWorkspaceBack))) return;
@@ -2754,6 +2786,7 @@ export function webviewServers(
       step === "recipient-picker-ime-back" ||
       step === "search-ime-back" ||
       step === "composer-ime-back" ||
+      step === "emoji-ime-back" ||
       step === "directory-ime-back" ||
       step === "directory-handoff-back"
     ) {
@@ -2763,7 +2796,9 @@ export function webviewServers(
       if (step === "search-ime-back")
         assert(backSteps[stepIndex] === "dialog" && !searchImeClosed);
       if (step === "composer-ime-back")
-        assert(backSteps[stepIndex] === "post-actions" && !composerImeClosed);
+        assert(backSteps[stepIndex] === "composer-emoji" && !composerImeClosed);
+      if (step === "emoji-ime-back")
+        assert(backSteps[stepIndex] === "composer-emoji" && !emojiImeClosed);
       const directory =
         step === "directory-ime-back" || step === "directory-handoff-back";
       if (directory)
@@ -2780,6 +2815,7 @@ export function webviewServers(
         return;
       if (step === "search-ime-back") searchImeClosed = true;
       if (step === "composer-ime-back") composerImeClosed = true;
+      if (step === "emoji-ime-back") emojiImeClosed = true;
       if (directory) directoryImeStep++;
     } else if (step === "directory-tap-result") {
       const tap = tapAndroid;
@@ -3055,6 +3091,7 @@ export function webviewServers(
         assert(systemPostReads.has("dismissed"), "Missing system-link Back");
         assert(searchImeClosed, "Missing Android search keyboard Back");
         assert(composerImeClosed, "Missing Android composer keyboard Back");
+        assert(emojiImeClosed, "Missing Android emoji picker keyboard Back");
         assert.equal(directoryImeStep, directoryImeSteps.length);
         console.log(
           "Android Directory checked Back with the IME shown and hidden.",
@@ -3415,6 +3452,7 @@ export function webviewServers(
         "post-thread-reply",
         "batch-signed",
         "batch-presence",
+        "update-own-presence",
         "batch-presence",
         "presence-headers",
         "batch-anonymous",
@@ -3587,6 +3625,12 @@ export function webviewServers(
         "live-members",
       );
       assert.equal(stepIndex, backSteps.length);
+      expected.push(
+        "composer-emoji-catalog",
+        "composer-emoji-catalog",
+        "composer-emoji-search",
+        "composer-emoji-image",
+      );
       recipientWindow.verify();
       console.log(
         `${platform} verified native return through search, the quick switcher and the thread with both composer drafts intact.`,

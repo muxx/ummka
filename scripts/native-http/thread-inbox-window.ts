@@ -4,9 +4,28 @@ import { json, text } from "node:stream/consumers";
 import { respondToAccount } from "./account.ts";
 import { respondToWorkspace } from "./workspace.ts";
 
+function membershipGate() {
+  let arrive!: () => void;
+  let release!: () => void;
+  const arrived = new Promise<void>((done) => {
+    arrive = done;
+  });
+  const released = new Promise<void>((done) => {
+    release = done;
+  });
+  return { arrive, arrived, release, released };
+}
+
 export function threadInboxWindowFixture(
   isAndroid: () => boolean,
   back: () => Promise<void>,
+  imeBack: (point?: readonly [number, number]) => Promise<void>,
+  editTouch: (
+    action: "show-keyboard" | "tap-action",
+    x: number,
+    y: number,
+  ) => Promise<void>,
+  inspectEditIme: () => Promise<void>,
 ) {
   const prefix = "/inbox-window/api/v4/",
     team = "Team0123456789012345678901",
@@ -43,6 +62,23 @@ export function threadInboxWindowFixture(
     other,
   );
   const visits: string[] = [];
+  const creationRequests: string[] = [];
+  const editRequests: string[] = [];
+  const archiveRequests: string[] = [];
+  const archiveGates = { archive: membershipGate(), restore: membershipGate() };
+  let activeArchive: keyof typeof archiveGates | undefined;
+  const createdRoom = {
+    id: "CreatedReleaseRehearsal".padEnd(26, "0"),
+    team_id: team,
+    type: "P",
+    name: "release-rehearsal-2",
+    display_name: "Release rehearsal",
+    header: "Weekly status",
+    purpose: "Release team",
+    delete_at: 0,
+  };
+  let published = false;
+  let currentRoom = createdRoom;
   let viewed = 561;
   let following = true;
   async function serve(req: IncomingMessage, res: ServerResponse, url: URL) {
@@ -51,14 +87,20 @@ export function threadInboxWindowFixture(
       query = Object.fromEntries(url.searchParams);
     const unread = following && viewed < 563 ? 1 : 0;
     const mark = `users/me/teams/${team}/threads/${root}/read/`;
-    function send(body: object, label: string, method = "GET") {
+    function send(
+      body: object,
+      label: string,
+      method = "GET",
+      status = 200,
+      requests = visits,
+    ) {
       assert.equal(req.method, method);
       assert.equal(req.headers.authorization, "Bearer fixture-browser-action");
       assert.equal(req.headers.cookie, undefined);
       res
-        .writeHead(200, { "Content-Type": "application/json" })
+        .writeHead(status, { "Content-Type": "application/json" })
         .end(JSON.stringify(body));
-      visits.push(label);
+      requests.push(label);
     }
     if (path === "system/ping" && query.step === "inbox-hidden") {
       assert(!isAndroid());
@@ -103,6 +145,239 @@ export function threadInboxWindowFixture(
       assert(visits.lastIndexOf("totals") > visits.indexOf("follow"));
       console.log("Authenticated inbox requests:", visits.join(", "));
       res.writeHead(204).end();
+    } else if (path === "system/ping" && query.step?.startsWith("directory-")) {
+      assert.equal(req.method, "GET");
+      assert.equal(req.headers.authorization, undefined);
+      if (query.step === "directory-create-tap") {
+        assert.ok(isAndroid());
+        const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(query.point);
+        assert.ok(point);
+        await editTouch("tap-action", Number(point[1]), Number(point[2]));
+      } else if (query.step === "directory-create-ime-back") {
+        assert.ok(isAndroid());
+        assert.equal(query.point, undefined);
+        await imeBack();
+        creationRequests.push("ime-back");
+      } else if (query.step === "directory-create-back") {
+        assert.ok(isAndroid());
+        await back();
+        creationRequests.push("modal-back");
+      } else if (query.step === "directory-create-release") {
+        assert.ok(!published);
+        assert.ok(creationRequests.includes("created"));
+        assert.ok(creationRequests.includes("before-publication-channels"));
+        assert.ok(creationRequests.includes("before-publication-members"));
+        published = true;
+      } else {
+        assert.equal(query.step, "directory-create-verify");
+        assert.ok(published);
+        assert.deepEqual(
+          creationRequests.filter((request) => request.endsWith("-back")),
+          isAndroid() ? ["ime-back", "modal-back"] : [],
+        );
+        assert.equal(
+          creationRequests.filter((request) => request === "occupied").length,
+          1,
+        );
+        assert.equal(
+          creationRequests.filter((request) => request === "created").length,
+          1,
+        );
+        assert.equal(
+          creationRequests.filter((request) => request === "history").length,
+          1,
+        );
+        console.log(
+          "Authenticated directory requests:",
+          creationRequests.join(", "),
+        );
+      }
+      res.writeHead(204).end();
+    } else if (
+      path === "system/ping" &&
+      query.step?.startsWith("channel-edit-")
+    ) {
+      assert.equal(req.method, "GET");
+      assert.equal(req.headers.authorization, undefined);
+      if (query.step === "channel-edit-verify") {
+        assert.equal(editRequests.filter((step) => step === "patch").length, 1);
+        assert.ok(
+          editRequests.indexOf("channels") > editRequests.indexOf("patch"),
+        );
+        assert.ok(
+          editRequests.indexOf("members") > editRequests.indexOf("patch"),
+        );
+        assert.deepEqual(
+          editRequests.filter((step) => step.endsWith("-back")),
+          isAndroid() ? ["menu-back", "ime-back", "form-back"] : [],
+        );
+        console.log(
+          "Authenticated channel edit requests:",
+          editRequests.join(", "),
+        );
+      } else {
+        assert.ok(isAndroid());
+        if (query.step === "channel-edit-ime-diagnostics") {
+          await inspectEditIme();
+        } else if (
+          query.step === "channel-edit-ime-back" ||
+          query.step === "channel-edit-show-keyboard" ||
+          query.step === "channel-edit-tap-action"
+        ) {
+          const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(query.point);
+          assert.ok(point);
+          const x = Number(point[1]),
+            y = Number(point[2]);
+          if (query.step === "channel-edit-ime-back") {
+            await imeBack([x, y]);
+            editRequests.push("ime-back");
+          } else {
+            await editTouch(
+              query.step === "channel-edit-show-keyboard"
+                ? "show-keyboard"
+                : "tap-action",
+              x,
+              y,
+            );
+          }
+        } else {
+          assert(
+            query.step === "channel-edit-menu-back" ||
+              query.step === "channel-edit-form-back",
+          );
+          await back();
+          editRequests.push(query.step.slice("channel-edit-".length));
+        }
+      }
+      res.writeHead(204).end();
+    } else if (
+      path === "system/ping" &&
+      query.step?.startsWith("channel-archive-")
+    ) {
+      assert.equal(req.method, "GET");
+      assert.equal(req.headers.authorization, undefined);
+      if (query.step === "channel-archive-back") {
+        assert.ok(isAndroid());
+        await back();
+        archiveRequests.push("form-back");
+      } else if (query.step === "channel-archive-release") {
+        assert(activeArchive);
+        const gate = archiveGates[activeArchive];
+        await gate.arrived;
+        assert(!archiveRequests.includes(`${activeArchive}-release`));
+        archiveRequests.push(`${activeArchive}-release`);
+        gate.release();
+      } else {
+        assert.equal(query.step, "channel-archive-verify");
+        assert.deepEqual(
+          archiveRequests.filter(
+            (step) => step === "archive" || step === "restore",
+          ),
+          ["archive", "restore"],
+        );
+        assert.equal(
+          archiveRequests.filter((step) => step === "form-back").length,
+          Number(isAndroid()),
+        );
+        for (const action of ["archive", "restore"])
+          for (const field of ["channels", "members"])
+            assert(
+              archiveRequests.indexOf(`${action}-${field}`) >
+                archiveRequests.indexOf(action),
+            );
+        console.log(
+          "Authenticated archive requests:",
+          archiveRequests.join(", "),
+        );
+      }
+      res.writeHead(204).end();
+    } else if (path === "channels" && req.method === "POST") {
+      const body = await json(req);
+      assert(body && typeof body === "object" && "name" in body);
+      const taken = body.name === "release-rehearsal";
+      const { id: _id, delete_at: _deletedAt, ...properties } = createdRoom;
+      assert.deepEqual(query, {});
+      assert.deepEqual(body, {
+        ...properties,
+        name: taken ? "release-rehearsal" : createdRoom.name,
+      });
+      if (taken)
+        send(
+          {
+            id: "store.sql_channel.save_channel.exists.app_error",
+            message: "Name is taken",
+            status_code: 400,
+          },
+          "occupied",
+          "POST",
+          400,
+          creationRequests,
+        );
+      else send(createdRoom, "created", "POST", 201, creationRequests);
+    } else if (path === `channels/${createdRoom.id}/patch`) {
+      assert.ok(published);
+      assert.deepEqual(query, {});
+      const changes = { display_name: "Release runway", header: "" };
+      assert.deepEqual(await json(req), changes);
+      currentRoom = {
+        ...currentRoom,
+        ...changes,
+        purpose: "Description from a teammate",
+      };
+      send(currentRoom, "patch", "PUT", 200, editRequests);
+    } else if (
+      path === `channels/${createdRoom.id}` &&
+      req.method === "DELETE"
+    ) {
+      assert.ok(
+        published &&
+          editRequests.includes("patch") &&
+          currentRoom.delete_at === 0,
+      );
+      assert.deepEqual(query, {});
+      assert.equal(await text(req), "");
+      currentRoom = { ...currentRoom, delete_at: 1710000000000 };
+      activeArchive = "archive";
+      send({ status: "OK" }, "archive", "DELETE", 200, archiveRequests);
+    } else if (path === `channels/${createdRoom.id}/restore`) {
+      assert.ok(published && currentRoom.delete_at > 0);
+      assert.ok(
+        archiveRequests.includes("archive-channels") &&
+          archiveRequests.includes("archive-members"),
+      );
+      assert.deepEqual(query, {});
+      assert.equal(await text(req), "");
+      currentRoom = { ...currentRoom, delete_at: 0 };
+      activeArchive = "restore";
+      send(currentRoom, "restore", "POST", 200, archiveRequests);
+    } else if (path === `channels/${createdRoom.id}/posts`) {
+      assert.ok(creationRequests.includes("published-channels"));
+      assert.ok(creationRequests.includes("published-members"));
+      assert.deepEqual(query, {
+        page: "0",
+        per_page: "60",
+        skipFetchThreads: "false",
+        collapsedThreads: "true",
+        collapsedThreadsExtended: "false",
+      });
+      const post = {
+        ...make("e".repeat(26), "Created channel history", 563, me),
+        channel_id: createdRoom.id,
+        root_id: "",
+      };
+      send(
+        {
+          order: [post.id],
+          posts: { [post.id]: post },
+          first_inaccessible_post_time: 0,
+          prev_post_id: "",
+          next_post_id: "",
+        },
+        "history",
+        "GET",
+        200,
+        creationRequests,
+      );
     } else if (path === `users/me/teams/${team}/threads`) {
       if (query.totalsOnly) {
         assert.deepEqual(query, { totalsOnly: "true" });
@@ -229,10 +504,31 @@ export function threadInboxWindowFixture(
     } else {
       const common = new URL(url);
       common.pathname = "/browser-action-check/api/v4/" + path;
+      const membershipState = published ? "published" : "before-publication";
+      const channelList = path === `users/me/teams/${team}/channels`;
+      const channelMembers = path === `users/me/teams/${team}/channels/members`;
+      if (activeArchive && channelList) {
+        const gate = archiveGates[activeArchive];
+        gate.arrive();
+        await gate.released;
+      }
       const shared =
-        (await respondToWorkspace(req, res, common, me, true)) ??
-        respondToAccount(req, res, common, me, () => {});
+        (await respondToWorkspace(req, res, common, me, true, {
+          creation: published ? { channel: currentRoom } : {},
+        })) ?? respondToAccount(req, res, common, me, () => {});
       assert(shared, "Unhandled thread inbox request " + path);
+      if (
+        creationRequests.includes("created") &&
+        (channelList || channelMembers)
+      ) {
+        creationRequests.push(`${membershipState}-${path.split("/").at(-1)}`);
+        if (editRequests.includes("patch"))
+          editRequests.push(channelMembers ? "members" : "channels");
+        if (activeArchive)
+          archiveRequests.push(
+            `${activeArchive}-${channelMembers ? "members" : "channels"}`,
+          );
+      }
     }
     return true;
   }
