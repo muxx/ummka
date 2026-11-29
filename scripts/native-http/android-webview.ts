@@ -39,8 +39,9 @@ export type RotateAndroid = (
 ) => Promise<void>;
 export type TapAndroid = (x: number, y: number) => Promise<void>;
 export type AndroidIme = {
-  show: TapAndroid;
+  show: (x: number, y: number, mode?: "docked") => Promise<void>;
   back: (presses?: 1 | 2) => Promise<void>;
+  inspect(): Promise<void>;
 };
 export type AssertAndroidIme = (shown: boolean, phase: string) => Promise<void>;
 export type OnAndroidInputReady = (
@@ -76,6 +77,37 @@ export async function launchWebview(
       await delay(50);
     }
   }
+  async function waitForDockedIme() {
+    const deadline = Date.now() + 5_000;
+    for (;;) {
+      const dump = await adb("shell", "dumpsys", "window", "displays");
+      const display =
+        /mDisplayFrame=Rect\((-?\d+), -?\d+ - (-?\d+), (-?\d+)\)/u.exec(dump);
+      const source = dump
+        .split("\n")
+        .find((line) => /InsetsSource id=\S+ type=ime /u.test(line));
+      const frame =
+        /frame=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\].*\bvisible=true\b/u.exec(
+          source ?? "",
+        );
+      if (
+        display &&
+        frame &&
+        frame[1] === display[1] &&
+        frame[3] === display[2] &&
+        frame[4] === display[3] &&
+        Number(frame[4]) > Number(frame[2])
+      ) {
+        console.log(`Android channel edit docked keyboard: ${source?.trim()}`);
+        return;
+      }
+      assert(
+        Date.now() < deadline,
+        `Android channel edit needs a docked keyboard: ${source?.trim() ?? "missing IME source"}`,
+      );
+      await delay(50);
+    }
+  }
   const keyevent = async (key: Parameters<SendAndroidKey>[0]) => {
     await adb("shell", "input", "keyevent", key);
   };
@@ -83,7 +115,7 @@ export async function launchWebview(
     const [pkg, name] = component.split("/");
     return name?.startsWith(".") ? `${pkg}/${pkg}${name}` : component;
   }
-  async function waitForDirectoryBackOwner(owner: "IME" | "Activity") {
+  async function waitForBackOwner(owner: "IME" | "Activity") {
     const target = componentName(activity);
     const deadline = Date.now() + 5_000;
     for (;;) {
@@ -106,7 +138,7 @@ export async function launchWebview(
       }
       assert(
         Date.now() < deadline,
-        `Directory Back did not reach ${owner} in ${activity} (Top Callback: ${callback ?? "missing"})`,
+        `Android Back did not reach ${owner} in ${activity} (Top Callback: ${callback ?? "missing"})`,
       );
     }
   }
@@ -229,9 +261,70 @@ export async function launchWebview(
     },
     tap,
     {
-      async show(x, y) {
+      async inspect() {
+        // Read while the dialog still owns focus. Keep only layout and IME
+        // configuration from dumpsys, which otherwise includes editor data.
+        const readings: { name: string; args: string[]; lines?: RegExp }[] = [
+          {
+            name: "app layout",
+            args: [
+              "am",
+              "broadcast",
+              "--receiver-foreground",
+              "-n",
+              `${app}/io.github.muxx.ummka.dev.ImeLayoutCheckReceiver`,
+            ],
+          },
+          {
+            name: "window display",
+            args: ["dumpsys", "window", "displays"],
+            lines:
+              /mDisplayInfo=|mDisplayFrame=|mRotation=|mCurrentFocus=|mIme(?:Insets|Input|Control|Layering|Source|Showing)|mInputMethodWindow=|InsetsSource.*(?:type=ime|type=IME)|ImeInsetsSourceProvider|m(?:Source|Ime|LastIme|Override)Frame=/u,
+          },
+          {
+            name: "IME window",
+            args: ["dumpsys", "window", "windows", "InputMethod"],
+            lines:
+              /Window #|mAttrs=|mViewVisibility=|mHasSurface=|mFrame=|Frames:|mSurfacePosition=|mRequestedVisibleTypes=/u,
+          },
+          {
+            name: "input method",
+            args: ["dumpsys", "input_method"],
+            lines:
+              /mCur(?:MethodId|Id|TokenDisplayId|FocusedWindowSoftInputMode)=|mInputShown=|mShowRequested=|mShowImeWithHardKeyboard=|mImeWindowVis=|mImeDisplayId=|mIsFullscreenMode=|mIsInputViewShown=|mWindowVisible=|mShowInputRequested=|mExtractViewHidden=/u,
+          },
+          {
+            name: "input devices",
+            args: ["dumpsys", "input"],
+            lines:
+              /KeyboardType:|keyboard\.type|IsExternal:|IsVirtual:|Configuration:/u,
+          },
+          {
+            name: "show IME with physical keyboard",
+            args: ["settings", "get", "secure", "show_ime_with_hard_keyboard"],
+          },
+        ];
+        const snapshots = await Promise.allSettled(
+          readings.map(({ args }) => adb("shell", ...args)),
+        );
+        for (const [index, result] of snapshots.entries()) {
+          const { name, lines } = readings[index];
+          const output =
+            result.status === "rejected"
+              ? String(result.reason)
+              : lines
+                ? result.value
+                    .split("\n")
+                    .filter((line) => lines.test(line))
+                    .join("\n")
+                : result.value.trim();
+          console.log(`Android edit IME ${name}:\n${output}`);
+        }
+      },
+      async show(x, y, mode) {
         await tap(x, y);
-        await waitForIme(true, "after tapping the search field");
+        await waitForIme(true, "after tapping the editor field");
+        if (mode === "docked") await waitForDockedIme();
       },
       async back(presses = 1) {
         if (presses === 2) {
@@ -245,17 +338,18 @@ export async function launchWebview(
           );
         }
         await waitForIme(true, "before keyboard Back");
-        const firstOwner =
-          presses === 2 ? await waitForDirectoryBackOwner("IME") : null;
+        const firstOwner = await waitForBackOwner("IME");
         await keyevent("KEYCODE_BACK");
-        if (firstOwner) {
+        if (presses === 2) {
           const firstBack = Date.now();
-          const secondOwner = await waitForDirectoryBackOwner("Activity");
+          const secondOwner = await waitForBackOwner("Activity");
           const handoffMs = Date.now() - firstBack;
           await keyevent("KEYCODE_BACK");
           console.log(
             `Directory Back owners: ${firstOwner} → ${secondOwner}. Observed the handoff after ${handoffMs} ms and sent the second Back immediately.`,
           );
+        } else {
+          console.log(`Android keyboard Back owner: ${firstOwner}`);
         }
         await waitForIme(false, "after the keyboard's Back");
       },

@@ -1,5 +1,6 @@
 package io.github.muxx.ummka.dev
 
+import android.app.Application
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.res.AssetFileDescriptor
@@ -23,7 +24,10 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** Installed only in the isolated HTTP-check APK. No device documents are read. */
 class DocumentSourceFixture : ContentProvider() {
-    override fun onCreate() = true
+    override fun onCreate(): Boolean {
+        ImeLayoutCheckReceiver.install(requireNotNull(context).applicationContext as Application)
+        return true
+    }
     override fun getType(uri: Uri) = "application/octet-stream"
     private val openState = AtomicInteger()
     private val absentRestored = AtomicBoolean()

@@ -16,15 +16,44 @@ import {
   openNativeRestConnection,
 } from "../../src/mattermost/native-rest.ts";
 import { openChannelNavigation } from "./account-team-window.tsx";
+import { checkArchiveChannelWindow } from "./archive-channel-window.ts";
+import { checkCreateChannelWindow } from "./create-channel-window.ts";
+import { checkEditChannelWindow } from "./edit-channel-window.ts";
 
 async function controlStep(
   url: string,
-  name: "inbox-hidden" | "inbox-back" | "inbox-verify",
+  name:
+    | "inbox-hidden"
+    | "inbox-back"
+    | "inbox-verify"
+    | "directory-create-tap"
+    | "directory-create-ime-back"
+    | "directory-create-back"
+    | "directory-create-release"
+    | "directory-create-verify"
+    | "channel-edit-menu-back"
+    | "channel-edit-ime-back"
+    | "channel-edit-form-back"
+    | "channel-edit-show-keyboard"
+    | "channel-edit-ime-diagnostics"
+    | "channel-edit-tap-action"
+    | "channel-edit-verify"
+    | "channel-archive-back"
+    | "channel-archive-release"
+    | "channel-archive-verify",
+  field?: HTMLElement,
 ) {
   const control = await openNativeRestConnection(url);
   try {
+    const query = new URLSearchParams({ step: name });
+    if (field) {
+      const { left, top, width, height } = field.getBoundingClientRect();
+      const x = Math.round((left + width / 2) * devicePixelRatio);
+      const y = Math.round((top + height / 2) * devicePixelRatio);
+      query.set("point", `${x},${y}`);
+    }
     const result = await control.fetchApi(
-      `${control.basePath}/api/v4/system/ping?step=${name}`,
+      `${control.basePath}/api/v4/system/ping?${query}`,
     );
     if (result.status !== 204)
       throw Error(`The native fixture did not confirm ${name}`);
@@ -185,6 +214,142 @@ export async function checkThreadInboxWindow(url: string) {
       await account.close();
     }
     await controlStep(url, "inbox-verify");
+    async function tapChannelControl(
+      action: HTMLElement,
+      step:
+        | "directory-create-tap"
+        | "channel-edit-tap-action" = "channel-edit-tap-action",
+    ) {
+      const { left, top, width, height } = action.getBoundingClientRect();
+      if (
+        !action.contains(
+          document.elementFromPoint(left + width / 2, top + height / 2),
+        )
+      )
+        throw Error(`Android cannot tap ${action.textContent}`);
+      let received = false;
+      action.addEventListener(
+        "click",
+        (event) => {
+          received = event.isTrusted;
+        },
+        { once: true },
+      );
+      await controlStep(url, step, action);
+      await waitFor(() => {
+        if (!received) throw Error(`Android did not tap ${action.textContent}`);
+      });
+    }
+    await checkCreateChannelWindow(
+      host,
+      android
+        ? {
+            open: (trigger) =>
+              tapChannelControl(trigger, "directory-create-tap"),
+            dismissKeyboard: () =>
+              controlStep(url, "directory-create-ime-back"),
+            back: () => controlStep(url, "directory-create-back"),
+          }
+        : undefined,
+      () => controlStep(url, "directory-create-release"),
+    );
+    await controlStep(url, "directory-create-verify");
+    let keyboardDownHeight = 0;
+    await checkEditChannelWindow(
+      host,
+      async (step, field) => {
+        if (!android) {
+          const target = document.activeElement;
+          if (!(target instanceof HTMLElement))
+            throw Error("No edit focus for Escape");
+          flushSync(() => fireEvent.keyDown(target, { key: "Escape" }));
+          return;
+        }
+        if (field) {
+          const dialog = field.closest("dialog");
+          await controlStep(url, "channel-edit-ime-back", field);
+          if (!dialog?.open || document.activeElement !== field) {
+            const focused = document.activeElement;
+            throw Error(
+              `The keyboard Back changed the edit form (dialog open=${dialog?.open}, field connected=${field.isConnected}, focus=${focused?.getAttribute("aria-label") ?? focused?.tagName})`,
+            );
+          }
+        }
+        await controlStep(url, step);
+        if (step === "channel-edit-menu-back")
+          keyboardDownHeight = window.visualViewport?.height ?? 0;
+      },
+      android
+        ? async (name, action) => {
+            const viewport = window.visualViewport;
+            if (!viewport) throw Error("Missing Android visual viewport");
+            let lastGeometry: string | undefined;
+            try {
+              await controlStep(url, "channel-edit-show-keyboard", name);
+              await waitFor(
+                () => {
+                  const rect = action.getBoundingClientRect();
+                  const x = rect.x + rect.width / 2,
+                    y = rect.y + rect.height / 2;
+                  const geometry = [
+                    x,
+                    y,
+                    viewport.height,
+                    viewport.offsetTop,
+                  ].join(",");
+                  const stable = lastGeometry === geometry;
+                  lastGeometry = geometry;
+                  if (
+                    !stable ||
+                    viewport.height >= keyboardDownHeight ||
+                    y < viewport.offsetTop ||
+                    y >= viewport.offsetTop + viewport.height ||
+                    !action.contains(document.elementFromPoint(x, y))
+                  )
+                    throw Error(
+                      `Cannot tap ${action.textContent} at ${x},${y} with keyboard, visual viewport ${viewport.offsetTop}+${viewport.height}, keyboard down ${keyboardDownHeight}`,
+                    );
+                },
+                { timeout: 4000 },
+              );
+            } catch (error) {
+              try {
+                await controlStep(url, "channel-edit-ime-diagnostics");
+              } catch (diagnosticError) {
+                console.error(
+                  "Android edit IME diagnostics failed",
+                  diagnosticError,
+                );
+              }
+              throw error;
+            }
+            await tapChannelControl(action);
+          }
+        : undefined,
+      android
+        ? async (trigger, composer) => {
+            // Open the keyboard in the composer before testing its dismissal via the title.
+            if (composer)
+              await controlStep(url, "channel-edit-show-keyboard", composer);
+            await tapChannelControl(trigger);
+          }
+        : undefined,
+    );
+    await controlStep(url, "channel-edit-verify");
+    await checkArchiveChannelWindow(
+      host,
+      async () => {
+        if (android) await controlStep(url, "channel-archive-back");
+        else {
+          const target = document.activeElement;
+          if (!(target instanceof HTMLElement))
+            throw Error("Archive dialog has no focus");
+          flushSync(() => fireEvent.keyDown(target, { key: "Escape" }));
+        }
+      },
+      () => controlStep(url, "channel-archive-release"),
+    );
+    await controlStep(url, "channel-archive-verify");
   } finally {
     if (shown) await present?.hide();
     flushSync(() => root.unmount());

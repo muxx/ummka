@@ -170,6 +170,23 @@ export function webviewServers(
       assert(pressWorkspaceBack, "The workspace needs the native Back driver");
       await pressWorkspaceBack();
     },
+    async (point) => {
+      const ime = androidIme;
+      assert(ime, "The workspace needs the native keyboard driver");
+      if (point) await ime.show(...point);
+      await ime.back();
+    },
+    async (action, x, y) => {
+      assert(androidIme && tapAndroid);
+      if (action === "show-keyboard") await androidIme.show(x, y, "docked");
+      else {
+        await tapAndroid(x, y);
+      }
+    },
+    async () => {
+      assert(androidIme, "The workspace needs the native keyboard driver");
+      await androidIme.inspect();
+    },
   );
   let emptyBrowserTeams = false;
   let scopedChannelJoined = false;
@@ -2614,7 +2631,7 @@ export function webviewServers(
     const url = new URL(req.url ?? "/", "https://localhost");
     assert.equal(url.pathname, "/api/v4/system/ping");
     const step = url.searchParams.get("step");
-    if (await eventWindow.control(step)) {
+    if (await eventWindow.control(step, url.searchParams.get("case"))) {
       res.writeHead(204).end();
       return;
     }
@@ -2631,6 +2648,7 @@ export function webviewServers(
           "table-swipe",
           "table-rotation",
           "table-back",
+          "thread-reply-ime",
           "table-selection",
           "code-tap",
           "code-back",
@@ -2744,6 +2762,12 @@ export function webviewServers(
       );
       visits.push(marker);
       if (!(await press(pressWorkspaceBack))) return;
+    } else if (step === "thread-reply-ime") {
+      const ime = androidIme;
+      const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
+      assert(ime && point);
+      if (!(await press(() => ime.show(Number(point[1]), Number(point[2])))))
+        return;
     } else if (step === "table-back") {
       assert(swipeAndroid && pressWorkspaceBack && !tableBack);
       if (!(await press(pressWorkspaceBack))) return;

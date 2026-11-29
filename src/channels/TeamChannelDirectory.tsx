@@ -11,6 +11,8 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { AvailableChannels } from "./AvailableChannels.tsx";
 import { availableDirectoryCopy } from "./available-directory-copy.ts";
+import { CreateTeamChannelDialog } from "./CreateTeamChannelDialog.tsx";
+import { createTeamChannelCopy } from "./create-team-channel-copy.ts";
 import { directoryFocusFallback, directoryRow } from "./DirectoryPosition.tsx";
 import { directoryCopy } from "./DirectorySurface.tsx";
 import { JoinedChannelDirectory } from "./JoinedChannelDirectory.tsx";
@@ -38,11 +40,18 @@ type DirectoryControl =
 
 export function TeamChannelDirectory({
   canBrowse,
+  creation,
   visible = true,
   ref,
   ...props
 }: DirectoryProps & {
   canBrowse: boolean;
+  creation?: {
+    account: Pick<WorkspaceConnection, "createTeamChannel">;
+    createPublic: boolean;
+    createPrivate: boolean;
+    choose: (id: string) => void;
+  };
   visible?: boolean;
   ref?: Ref<() => boolean>;
 }) {
@@ -54,12 +63,38 @@ export function TeamChannelDirectory({
     lastFocus = useRef<DirectoryControl>(null);
   const [tab, setTab] = useState<"joined" | "available">("joined"),
     [started, setStarted] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createRevoked, setCreateRevoked] = useState(false);
+  const createButton = useRef<HTMLButtonElement>(null);
+  const createReturn = useRef<"cancel" | "revoked" | null>(null);
   const visited = useRef(false);
   const eligible =
     canBrowse &&
     !["forbidden", "unauthorized", "session"].includes(props.state.status);
   const available = eligible && tab === "available";
   const text = directoryCopy[props.language];
+  const createText = createTeamChannelCopy[props.language];
+  const forbidden = ["forbidden", "unauthorized", "session"].includes(
+    props.state.status,
+  );
+  const mayCreate =
+    !forbidden && (creation?.createPublic || creation?.createPrivate);
+  useLayoutEffect(() => {
+    if (visible) return;
+    createReturn.current = null;
+    setCreateOpen(false);
+    setCreateRevoked(false);
+  }, [visible]);
+  useLayoutEffect(() => {
+    if (createOpen || !visible || !createReturn.current) return;
+    const pane = (available ? availableScroll : joinedScroll).current;
+    const target =
+      (createReturn.current === "cancel" && createButton.current) ||
+      pane?.querySelector<HTMLElement>(".directory-filter:not(:disabled)") ||
+      (pane && directoryFocusFallback(pane));
+    createReturn.current = null;
+    target?.focus({ preventScroll: true });
+  }, [createOpen, visible, available]);
   useLayoutEffect(() => {
     if (visible) visited.current = true;
   }, [visible]);
@@ -135,6 +170,41 @@ export function TeamChannelDirectory({
     if (next === "available") setStarted(true);
     setTab(next);
   }
+  const createAction = mayCreate && (
+    <div className="directory-create-action">
+      <button
+        ref={createButton}
+        type="button"
+        aria-haspopup="dialog"
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          setCreateRevoked(false);
+          setCreateOpen(true);
+        }}
+      >
+        {createText.create}
+      </button>
+    </div>
+  );
+  const createDialog = createOpen && visible && creation && (
+    <CreateTeamChannelDialog
+      {...props}
+      account={creation.account}
+      choose={creation.choose}
+      createPublic={!forbidden && creation.createPublic}
+      createPrivate={!forbidden && creation.createPrivate}
+      dismiss={(reason) => {
+        if (reason === "revoked" && !forbidden) setCreateRevoked(true);
+        createReturn.current = reason;
+        setCreateOpen(false);
+      }}
+    />
+  );
+  const createNotice = (
+    <span className="directory-create-announcement" role="status">
+      {createRevoked ? createText.revoked : ""}
+    </span>
+  );
   const joined = (
     <JoinedChannelDirectory
       language={props.language}
@@ -144,6 +214,7 @@ export function TeamChannelDirectory({
       headingVisible={!eligible}
       scroll={joinedScroll}
       visible={visible && !available}
+      createAction={!available && createAction}
     />
   );
   if (!eligible)
@@ -152,6 +223,8 @@ export function TeamChannelDirectory({
         <div className="directory-scroll" ref={joinedScroll}>
           {joined}
         </div>
+        {createNotice}
+        {createDialog}
       </div>
     );
   return (
@@ -224,9 +297,12 @@ export function TeamChannelDirectory({
             selectedTab={available}
             visible={visible}
             scroll={availableScroll}
+            createAction={available && createAction}
           />
         )}
       </div>
+      {createNotice}
+      {createDialog}
     </div>
   );
 }

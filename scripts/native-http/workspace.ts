@@ -123,6 +123,7 @@ export async function respondToWorkspace(
     acceptedThreadReply = false,
     ordinaryReadingThread = false,
     browserToken = "fixture-browser-action",
+    creation,
     visible,
   }: {
     joinedPublicRoom?: boolean;
@@ -130,6 +131,7 @@ export async function respondToWorkspace(
     acceptedThreadReply?: boolean;
     ordinaryReadingThread?: boolean;
     browserToken?: string;
+    creation?: { channel?: typeof publicRoom };
     visible?: { selfOpenedAt?: string };
   } = {},
 ): Promise<string | undefined> {
@@ -215,9 +217,11 @@ export async function respondToWorkspace(
       "background-thread-totals",
     );
   }
-  const joinedIds = joinedPublicRoom
-    ? [town, design, publicRoom.id]
-    : [town, design];
+  const additionalRooms = [
+    ...(joinedPublicRoom ? [publicRoom] : []),
+    ...(creation?.channel ? [creation.channel] : []),
+  ];
+  const joinedIds = [town, design, ...additionalRooms.map((room) => room.id)];
   const routes = new Map<string, unknown>([
     [
       `users/me/teams/${team}/channels`,
@@ -231,7 +235,7 @@ export async function respondToWorkspace(
           display_name: "Design",
           delete_at: 0,
         },
-        ...(joinedPublicRoom ? [publicRoom] : []),
+        ...additionalRooms,
         ...(visible
           ? [
               {
@@ -747,7 +751,18 @@ export async function respondToWorkspace(
           name,
           permissions:
             name === "team_user"
-              ? ["list_team_channels", "join_public_channels"]
+              ? [
+                  "list_team_channels",
+                  "join_public_channels",
+                  ...(creation
+                    ? [
+                        "create_private_channel",
+                        "manage_private_channel_properties",
+                        "delete_private_channel",
+                        "manage_team",
+                      ]
+                    : []),
+                ]
               : name === "channel_user" ||
                   (name === "fixture_reader" && restoredPosting)
                 ? ["create_post", "upload_file"]

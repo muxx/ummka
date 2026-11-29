@@ -1,4 +1,11 @@
-import { type RefObject, useId, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { DirectoryChannelIcon } from "./DirectoryChannelIcon.tsx";
@@ -22,6 +29,7 @@ export function JoinedChannelDirectory({
   retry,
   scroll,
   visible,
+  createAction,
 }: {
   state: WorkspaceRead<TeamSidebar>;
   headingVisible?: boolean;
@@ -30,6 +38,7 @@ export function JoinedChannelDirectory({
   retry: () => void;
   scroll: RefObject<HTMLDivElement | null>;
   visible: boolean;
+  createAction?: ReactNode;
 }) {
   const text = directoryCopy[language],
     workspace = workspaceCopy[language];
@@ -76,6 +85,7 @@ export function JoinedChannelDirectory({
           onChange={(event) => setInput(event.target.value)}
         />
       )}
+      {!denied && createAction}
       {denied ? (
         <PanelState
           variant="error"

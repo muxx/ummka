@@ -935,7 +935,12 @@ class ThreadFeed extends Component<FeedProps> {
         const place = this.getSnapshotBeforeUpdate();
         pane.style.width = inline;
         pane.style.height = block;
-        if (place) this.restorePlace(pane, place);
+        if (place)
+          this.restorePlace(
+            pane,
+            place,
+            place.atEnd && this.props.state.down.status === "end",
+          );
       };
       fit(frame.getBoundingClientRect());
       this.resize = new ResizeObserver(([entry]) => {
@@ -1047,7 +1052,12 @@ class ThreadFeed extends Component<FeedProps> {
       (!this.userMoved && this.props.retainedPlace?.atEnd === true)
     );
   }
-  private restorePlace(pane: HTMLElement, place: Place) {
+  private restorePlace(pane: HTMLElement, place: Place, followEnd = false) {
+    if (followEnd) {
+      this.lastCorrection = undefined;
+      pane.scrollTop = pane.scrollHeight;
+      return;
+    }
     const row =
       place.id &&
       pane.querySelector<HTMLElement>(
@@ -1074,14 +1084,15 @@ class ThreadFeed extends Component<FeedProps> {
     const pane = this.pane.current;
     if (!pane || !place) return;
     const { state } = this.props;
-    if (
+    const liveEnd =
+      place.atEnd &&
+      previous.state.down.status === "end" &&
+      state.down.status === "end";
+    const followsReply =
       state.newReply &&
       state.newReply.id !== previous.state.newReply?.id &&
-      this.followsEnd(place)
-    ) {
-      this.lastCorrection = undefined;
-      pane.scrollTop = pane.scrollHeight;
-    } else this.restorePlace(pane, place);
+      this.followsEnd(place);
+    this.restorePlace(pane, place, liveEnd || followsReply);
     if (
       this.props.arrivalRequest !== undefined &&
       this.lastArrival !== this.props.arrivalRequest
