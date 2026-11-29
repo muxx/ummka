@@ -13,7 +13,11 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { ResultSource } from "../entry/use-result-browser.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
 import { searchTimezoneOffsetSeconds } from "../mattermost/search-timezone.ts";
-import type { SearchAccount, SearchInput } from "./SearchDialog.tsx";
+import type {
+  SearchAccount,
+  SearchDraft,
+  SearchInput,
+} from "./SearchDialog.tsx";
 import type { SearchPanelFocus, SearchSession } from "./SearchResultsPanel.tsx";
 import {
   changeSearchScope,
@@ -37,6 +41,11 @@ const SearchResultsPanel = lazy(async () => ({
 
 const noSubscription = () => () => {};
 const noResults = () => null;
+const isAvailableScope = (
+  teams: readonly JoinedTeam[],
+  teamId: string | null,
+) =>
+  teamId === null ? teams.length > 1 : teams.some(({ id }) => id === teamId);
 
 type SearchEdit = { removed: readonly string[]; focus?: SearchPanelFocus };
 type SearchOwner = "dialog" | "results";
@@ -100,7 +109,7 @@ export function useWorkspaceSearch(
     ? [settings.allTeams, settings.files, settings.archivedChannels].join("/")
     : "";
   const text = searchCopy[language];
-  const [form, setForm] = useState<SearchInput | null>(null);
+  const [form, setForm] = useState<SearchDraft | null>(null);
   const open = form !== null;
   const [pending, setPending] = useState<SearchOwner | null>(null);
   const [issues, setIssues] = useState<Partial<Record<SearchOwner, string>>>(
@@ -116,6 +125,7 @@ export function useWorkspaceSearch(
         query: SearchInput;
         result: SearchSession | null;
         policyKey: string;
+        draft?: SearchDraft;
       } & SearchEdit)
     | null
   >(null);
@@ -143,11 +153,12 @@ export function useWorkspaceSearch(
   const lostScope = Boolean(
     allTeams &&
       knownTeams &&
-      entry?.query.scope &&
-      !knownTeams.some(({ id }) => id === entry.query.scope?.id),
+      entry &&
+      !isAvailableScope(knownTeams, entry.query.scope?.id ?? null),
   );
-  const canChooseResultScope =
-    allTeams && knownTeams && (knownTeams.length > 1 || lostScope);
+  const canChooseResultScope = allTeams && knownTeams && knownTeams.length > 1;
+  const retainDraft = lostScope && knownTeams?.length === 1;
+  const retainedDraft = useRef<SearchDraft | null>(null);
   useEffect(() => () => teamRead.current?.token.abort(), []);
   useEffect(() => {
     const previous = teamRead.current;
@@ -196,7 +207,7 @@ export function useWorkspaceSearch(
   useLayoutEffect(() => {
     if (!allTeams || !knownTeams) return;
     const active = request.current;
-    if (active?.teamId && !knownTeams.some(({ id }) => id === active.teamId)) {
+    if (active && !isAvailableScope(knownTeams, active.teamId)) {
       active.token.abort();
       request.current = null;
       setPending(null);
@@ -251,6 +262,9 @@ export function useWorkspaceSearch(
     [],
   );
   function closeDialog() {
+    const draft = retainedDraft.current;
+    if (retainDraft && draft)
+      setEntry((current) => (current ? { ...current, draft } : current));
     if (request.current?.owner === "dialog") {
       request.current.token.abort();
       request.current = null;
@@ -300,7 +314,7 @@ export function useWorkspaceSearch(
     navigation.beforeOpen?.();
     abandonDestination();
     setIssues((current) => ({ ...current, dialog: undefined }));
-    setForm(currentQuery());
+    setForm(entry?.draft ?? currentQuery());
   }
   async function run(query: SearchInput, options: SearchRun) {
     const { owner, removed = [] } = options;
@@ -311,8 +325,7 @@ export function useWorkspaceSearch(
       origin?.aborted ||
       (allTeams &&
         knownTeams &&
-        query.scope &&
-        !knownTeams.some(({ id }) => id === query.scope?.id))
+        !isAvailableScope(knownTeams, query.scope?.id ?? null))
     )
       return false;
     abandonDestination();
@@ -496,6 +509,7 @@ export function useWorkspaceSearch(
           language={language}
           issue={issues.dialog ?? null}
           close={closeDialog}
+          retainedDraft={retainDraft ? retainedDraft : undefined}
           pending={pending === "dialog"}
           submit={(query, removed) =>
             void run(query, { owner: "dialog", removed })

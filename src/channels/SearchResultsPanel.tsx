@@ -280,6 +280,7 @@ export function SearchResultsPanel({
             scope={scope}
             language={language}
             change={changeScope}
+            focusWhenRemoved={summary}
           />
         )}
         {removed.length > 0 && (
@@ -361,7 +362,12 @@ export function SearchResultsPanel({
           <PanelState
             variant="error"
             title={text.teamUnavailable}
-            message={text.teamUnavailableResults}
+            message={
+              teams ? text.teamUnavailableResults : text.teamUnavailableEdit
+            }
+            action={
+              !teams && <PanelRetry onClick={edit}>{text.edit}</PanelRetry>
+            }
           />
         )}
         {!scopeUnavailable && (issue || retrying) && online && (
