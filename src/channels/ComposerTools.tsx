@@ -54,7 +54,8 @@ export function composerLinkLabel(language: EntryLanguage) {
 }
 
 const icons = {
-  format: "M4 7V4h16v3M12 4v16m-4 0h8",
+  format:
+    "M4 20l3 0M14 20l7 0M6.9 15l6.9 0M10.2 6.3l5.8 13.7M5 20l6 -16l2 0l7 16",
   emoji:
     "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Zm-4-8a4 4 0 0 0 8 0M9 9h.01M15 9h.01",
   preview:
@@ -66,7 +67,8 @@ const icons = {
     "M4 12h16m-3-5c-.5-2-2.6-3-5-3-2.7 0-5 1.3-5 3.5 0 1.8 2.2 2.9 5 3.5s5 1.8 5 4.5-2.3 4.5-5 4.5c-2.4 0-4.5-1-5-3",
   code: "m8 6-6 6 6 6m8-12 6 6-6 6m-2-15-4 18",
   codeBlock: "M4 4h16v16H4zm6 5-3 3 3 3m4-6 3 3-3 3",
-  quote: "M7 11H4v5h5v-5a4 4 0 0 0-5-4m12 4h-3v5h5v-5a4 4 0 0 0-5-4",
+  quote:
+    "M10 11h-4a1 1 0 0 1 -1 -1v-3a1 1 0 0 1 1 -1h3a1 1 0 0 1 1 1v6c0 2.667 -1.333 4.333 -4 5M19 11h-4a1 1 0 0 1 -1 -1v-3a1 1 0 0 1 1 -1h3a1 1 0 0 1 1 1v6c0 2.667 -1.333 4.333 -4 5",
   list: "M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01",
   ordered:
     "M9 6h11M9 12h11M9 18h11M3 4h1v4M3 12a1 1 0 1 1 2 0l-2 2h2M3 17h2l-1 1a1 1 0 0 1 0 2H3",
