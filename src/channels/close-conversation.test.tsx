@@ -908,7 +908,8 @@ test("closing a neighboring group does not move the current conversation or its 
       firstInaccessiblePostTime: 0,
     }),
   );
-  fireEvent.click(await room("Design"));
+  const selectedRow = await room("Design");
+  fireEvent.click(selectedRow);
   const editor = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: /Message.*Design/,
   });
@@ -925,14 +926,58 @@ test("closing a neighboring group does not move the current conversation or its 
   fireEvent.change(editor, { target: { value: "This other draft" } });
   feed.scrollTop = 143;
   fireEvent.change(reply, { target: { value: "Keep this reply draft too" } });
+  const opener = await rowMenu();
+  const refreshStarted = deferred<void>();
+  const allowRefresh = deferred<void>();
+  const readSettings =
+    account.account.readWorkspaceSettings.getMockImplementation();
+  if (!readSettings) throw Error("Missing saved workspace settings fixture");
+  account.account.readWorkspaceSettings.mockImplementation(async () => {
+    const snapshot = await readSettings();
+    if (!snapshot.preferences?.groupShown[home]) {
+      refreshStarted.resolve();
+      await allowRefresh.promise;
+    }
+    return snapshot;
+  });
+  function expectConversationPreserved() {
+    expect(account.selected()).toMatchObject({
+      kind: "channel",
+      channelId: design,
+    });
+    expect(account.replaceSidebarSelection).not.toHaveBeenCalled();
+    expect(editor.isConnected && editor.value).toBe("This other draft");
+    expect(reply.isConnected && reply.value).toBe("Keep this reply draft too");
+    expect(feed.isConnected && feed.scrollTop).toBe(143);
+  }
+
+  const confirmation = deferred<"confirmed">();
+  account.closeKnownConversation.mockReturnValueOnce(confirmation.promise);
   await closeFromRow();
+  await waitFor(() =>
+    expect(account.closeKnownConversation).toHaveBeenCalledOnce(),
+  );
+  expect(screen.queryByText("Conversation closed")).toBeNull();
+  expect(opener.isConnected).toBe(true);
+  expectConversationPreserved();
+
+  await act(async () => confirmation.resolve("confirmed"));
   await screen.findByText("Conversation closed");
-  expect(account.replaceSidebarSelection).not.toHaveBeenCalled();
-  expect(editor.isConnected && editor.value).toBe("This other draft");
-  expect(reply.isConnected && reply.value).toBe("Keep this reply draft too");
-  expect(feed.isConnected && feed.scrollTop).toBe(143);
+  await refreshStarted.promise;
+  expect(opener.isConnected).toBe(true);
+  expect(document.activeElement).toBe(opener);
+  expectConversationPreserved();
+
+  await act(async () => allowRefresh.resolve());
+  await waitFor(() => expect(opener.isConnected).toBe(false));
   expect(screen.queryByRole("button", { name: "Actions for Home" })).toBeNull();
-  expect(document.activeElement).toBe(await room("Design"));
+  expect(document.activeElement).toBe(selectedRow);
+  expectConversationPreserved();
+  expect(account.closeKnownConversation).toHaveBeenCalledExactlyOnceWith(
+    winter,
+    home,
+    expect.any(AbortSignal),
+  );
 });
 
 test.each([
