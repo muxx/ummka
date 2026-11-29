@@ -25,6 +25,10 @@ import {
 } from "../mattermost/native-rest.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
 import {
+  type SidebarPreferences,
+  sidebarPreferences,
+} from "../mattermost/workspace-preferences.ts";
+import {
   design,
   fixture,
   home,
@@ -2143,6 +2147,47 @@ test.each(["activated", "return bar", "draft"] as const)(
   },
 );
 
+test("a confirmed account refresh updates the open clock when return loses the source team", async () => {
+  const { account, publishWorkspacePreferences, view } = boot({ cross: true });
+  await visitSavedReply();
+  const post = screen.getByText(reply.message).closest("article");
+  const clock = post?.querySelector("time");
+  if (!clock?.dateTime) throw Error("Missing real opened post time");
+  const after = new Intl.DateTimeFormat("en", {
+    hour: "numeric",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(new Date(clock.dateTime));
+  expect(clock.textContent).not.toBe(after);
+  const back = await savedReturn();
+  const settings = await account.readWorkspaceSettings();
+  const initial = account.refreshJoinedTeams.mock.calls.length;
+  account.refreshJoinedTeams.mockImplementationOnce(async () => {
+    account.readWorkspaceSettings.mockResolvedValue({
+      ...settings,
+      preferences: {
+        ...settings.preferences,
+        display: { useMilitaryTime: true, oneClickReactionsEnabled: false },
+      },
+    });
+    publishWorkspacePreferences();
+    return true;
+  });
+  revokeWinter(account);
+  fireEvent.click(back);
+  await screen.findByText(
+    "You were removed from team “Winter”. You can’t return to saved messages.",
+  );
+  expect(account.refreshJoinedTeams.mock.calls.length).toBe(initial + 1);
+  expect(account.selectJoinedTeam.mock.calls).toEqual([[summer]]);
+  expect(screen.getByText(reply.message).closest("article")).toBe(post);
+  await waitFor(() => expect(clock.textContent).toBe(after));
+  view.unmount();
+  const reads = account.readWorkspaceSettings.mock.calls.length;
+  act(publishWorkspacePreferences);
+  expect(account.readWorkspaceSettings).toHaveBeenCalledTimes(reads);
+});
+
 test("a refused destination team leaves its previous channel untouched", async () => {
   const { account } = boot({ cross: true });
   fireEvent.click(
@@ -2203,6 +2248,56 @@ test.each(["teams", "sidebar", "after refusal"] as const)(
     expect(account.readSavedPosts).toHaveBeenCalledTimes(2);
   },
 );
+
+test("an open channel receives the account clock after a confirmed directory refresh", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const { account, publishWorkspacePreferences } = boot();
+  const initialSettings = account.readWorkspaceSettings.getMockImplementation();
+  if (!initialSettings) throw Error("Missing workspace settings fixture");
+  const fresh = sidebarPreferences(user, []);
+  const { display: _unknown, ...legacy } = fresh;
+  let preferences: SidebarPreferences = legacy;
+  account.readWorkspaceSettings.mockImplementation(async () => ({
+    ...(await initialSettings()),
+    preferences,
+  }));
+
+  const at = new Date(2026, 10, 25, 15, 5).getTime();
+  account.readChannelWindow.mockResolvedValue({
+    posts: [
+      { ...root, channelId: home, createAt: at, updateAt: at },
+      {
+        ...reply,
+        channelId: home,
+        createAt: at + 60_000,
+        updateAt: at + 60_000,
+      },
+    ],
+    older: { kind: "end" },
+    newer: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  });
+  const post = await screen.findByText(root.message);
+  const clock = post.closest("article")?.querySelector("time");
+  expect(clock?.textContent).toMatch(/^3:05/u);
+  expect(account.refreshJoinedTeams).not.toHaveBeenCalled();
+
+  account.refreshJoinedTeams.mockImplementationOnce(async () => {
+    preferences = {
+      ...fresh,
+      display: { useMilitaryTime: true, oneClickReactionsEnabled: false },
+    };
+    publishWorkspacePreferences();
+    return true;
+  });
+  online.mockReturnValue(true);
+  act(() => window.dispatchEvent(new Event("online")));
+  await waitFor(() => expect(clock?.textContent).toBe("15:05"));
+  expect(account.refreshJoinedTeams).toHaveBeenCalledOnce();
+  expect(
+    screen.getByText(root.message).closest("article")?.querySelector("time"),
+  ).toBe(clock);
+});
 
 test("going offline during return keeps its provenance available after reconnect", async () => {
   const { account } = boot({ cross: true });

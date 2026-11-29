@@ -1112,6 +1112,7 @@ test("opens a native account by installation and user ID", async () => {
     "subscribeToPostActivity",
     "subscribeToSavedPostState",
     "subscribeToSavedPostWrites",
+    "subscribeToWorkspacePreferences",
     "transitionDraftCommand",
     "updateChannelBookmark",
     "updateChannelNotifications",
@@ -1797,6 +1798,8 @@ test("an aborted directory refresh releases its ticket without publishing teams"
     "https://chat.example.test",
     accountId,
   );
+  const notified = vi.fn();
+  connection.subscribeToWorkspacePreferences(notified);
   const abort = new AbortController();
   const reason = new Error("stopped test request");
   const read = vi
@@ -1823,8 +1826,81 @@ test("an aborted directory refresh releases its ticket without publishing teams"
       reason,
     );
     expect(read).toHaveBeenCalledTimes(1);
+    expect(notified).not.toHaveBeenCalled();
   } finally {
     read.mockRestore();
+  }
+});
+
+test("a directory commit notifies only its live account's workspace preference listeners", async () => {
+  const base = "https://chat.example.test";
+  ipc.mockResolvedValueOnce(7).mockResolvedValueOnce(8);
+  const owner = await openAccountRestConnection(base, "a".repeat(26));
+  const peer = await openAccountRestConnection(base, "b".repeat(26));
+  const read = vi.spyOn(directory, "loadAccountDirectory").mockResolvedValue({
+    teams: [],
+    preferences: [],
+    formattingBarHidden: { post: false, comment: false, edit: false },
+    emojiTone: "default",
+  });
+  const first = vi.fn();
+  const released = vi.fn();
+  const foreign = vi.fn();
+  owner.subscribeToWorkspacePreferences(first);
+  const unsubscribe = owner.subscribeToWorkspacePreferences(released);
+  peer.subscribeToWorkspacePreferences(foreign);
+
+  try {
+    ipc.mockResolvedValueOnce(21).mockResolvedValueOnce(false);
+    await expect(owner.refreshJoinedTeams()).resolves.toBe(false);
+    expect(first).not.toHaveBeenCalled();
+
+    let commit!: (accepted: boolean) => void;
+    const holding = new Promise<boolean>((resolve) => {
+      commit = resolve;
+    });
+    ipc.mockResolvedValueOnce(22).mockReturnValueOnce(holding);
+    const changedRoute = new AbortController();
+    const accepted = owner.refreshJoinedTeams(changedRoute.signal);
+    await vi.waitFor(() =>
+      expect(ipc).toHaveBeenLastCalledWith(
+        "store_team_directory",
+        expect.objectContaining({ rid: 7, load: 22 }),
+      ),
+    );
+    expect(first).not.toHaveBeenCalled();
+    unsubscribe();
+    changedRoute.abort();
+    commit(true);
+    await expect(accepted).resolves.toBe(true);
+    expect(first).toHaveBeenCalledOnce();
+    expect(released).not.toHaveBeenCalled();
+    expect(foreign).not.toHaveBeenCalled();
+
+    let finishRetired!: (accepted: boolean) => void;
+    const afterClose = new Promise<boolean>((resolve) => {
+      finishRetired = resolve;
+    });
+    ipc.mockResolvedValueOnce(23).mockReturnValueOnce(afterClose);
+    const retired = owner.refreshJoinedTeams();
+    await vi.waitFor(() =>
+      expect(ipc).toHaveBeenLastCalledWith(
+        "store_team_directory",
+        expect.objectContaining({ rid: 7, load: 23 }),
+      ),
+    );
+    await owner.close();
+    finishRetired(true);
+    await expect(retired).rejects.toBe("cancelled");
+    expect(first).toHaveBeenCalledOnce();
+
+    ipc.mockResolvedValueOnce(24).mockResolvedValueOnce(true);
+    await expect(peer.refreshJoinedTeams()).resolves.toBe(true);
+    expect(foreign).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledTimes(4);
+  } finally {
+    read.mockRestore();
+    await peer.close();
   }
 });
 

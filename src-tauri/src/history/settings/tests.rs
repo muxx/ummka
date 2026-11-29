@@ -529,6 +529,79 @@ fn v16_keeps_the_draft_and_unknown_shortcuts_until_this_account_refreshes() {
 }
 
 #[test]
+fn v47_preserves_workspace_data_until_display_preferences_are_confirmed_for_each_account() {
+    let root = tempdir().unwrap();
+    let v46 = &MIGRATIONS[..46];
+    let mut old = HistoryDatabase::open_with(root.path(), URL, v46).unwrap();
+    let owner = old.restore(&account()).unwrap();
+    let legacy = preferences();
+    old.write(&owner, |tx| legacy.publish(tx)).unwrap();
+
+    let mut app = open(root.path());
+    let initial = app.read_workspace_settings().unwrap().preferences.unwrap();
+    assert_eq!(initial, legacy);
+    assert!(
+        !serde_json::to_value(&initial)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("display")
+    );
+
+    let mut explicit = preferences();
+    explicit.display = Some(DisplayPreferences {
+        use_military_time: true,
+        one_click_reactions_enabled: false,
+    });
+    let load = app.begin_team_directory_load().unwrap();
+    assert!(
+        app.store_team_directory(load, &[team()], Some(&explicit))
+            .unwrap()
+    );
+    assert_eq!(
+        old.write(&owner, |tx| legacy.publish(tx)),
+        Err(HistoryError::UnsupportedSchema)
+    );
+    drop(app);
+    assert!(matches!(
+        HistoryDatabase::open_with(root.path(), URL, v46),
+        Err(HistoryError::UnsupportedSchema)
+    ));
+
+    let mut cold = open(root.path());
+    assert_eq!(
+        cold.read_workspace_settings().unwrap().preferences,
+        Some(explicit)
+    );
+    let foreign = Account::new("https://other-settings.example.test", OTHER).unwrap();
+    let mut peer = AccountHistory::open(root.path(), &foreign).unwrap();
+    assert_eq!(peer.read_workspace_settings().unwrap().preferences, None);
+
+    let mut defaults = preferences();
+    defaults.display = Some(DisplayPreferences {
+        use_military_time: false,
+        one_click_reactions_enabled: true,
+    });
+    let release = cold.begin_team_directory_load().unwrap();
+    assert!(
+        cold.store_team_directory(release, &[team()], Some(&defaults))
+            .unwrap()
+    );
+    assert_eq!(
+        cold.read_workspace_settings().unwrap().preferences,
+        Some(defaults)
+    );
+    assert_eq!(peer.read_workspace_settings().unwrap().preferences, None);
+    HistoryDatabase::purge_account(root.path(), &account()).unwrap();
+    assert_eq!(
+        cold.read_workspace_settings(),
+        Err(HistoryError::StaleOwner)
+    );
+    let mut next = AccountHistory::open(root.path(), &Account::new(URL, OTHER).unwrap()).unwrap();
+    assert_eq!(next.read_workspace_settings().unwrap().preferences, None);
+}
+
+#[test]
 fn upgrades_populated_v1_through_v6_preserving_content_and_unknown_creation_time() {
     for version in 1..=6 {
         let root = tempdir().unwrap();

@@ -33,6 +33,15 @@ const preference = (userId: string, name: string, value: string) => ({
 });
 const rowsByKey = (rows: Preference[]) =>
   new Map(rows.map((row) => [JSON.stringify([row.category, row.name]), row]));
+const displayClockAndReactions = (
+  userId: string,
+  military: boolean,
+  quick: boolean,
+) =>
+  [
+    { name: "use_military_time", value: String(military) },
+    { name: "one_click_reactions_enabled", value: String(quick) },
+  ].map((row) => ({ ...row, userId, category: "display_settings" }));
 
 export async function checkSidebarDisplaySettings(
   owner: { write: Configuration; read: Configuration; id: string },
@@ -79,6 +88,7 @@ export async function checkSidebarDisplaySettings(
   const fixture = [
     preference(owner.id, legacy, '{"unreads_at_top":"true"}'),
     preference(owner.id, limit, "18"),
+    ...displayClockAndReactions(owner.id, true, false),
     ...channels.map(({ id }) => ({
       userId: owner.id,
       category: "group_channel_show",
@@ -89,6 +99,7 @@ export async function checkSidebarDisplaySettings(
   const peerFixture = [
     preference(peer.id, limit, "40"),
     preference(peer.id, unreads, "false"),
+    ...displayClockAndReactions(peer.id, false, true),
   ];
   const ownBefore = await readOwnPreferences(owner.read, owner.id);
   const peerBefore = await readOwnPreferences(peer.config, peer.id);
@@ -152,6 +163,12 @@ export async function checkSidebarDisplaySettings(
         );
     }
   }
+  const readDisplay = (rows: Preference[], userId: string) =>
+    sidebarPreferences(userId, rows).display;
+  const defaultDisplay = {
+    useMilitaryTime: false,
+    oneClickReactionsEnabled: true,
+  };
   try {
     await ownApi.deletePreferences({
       ...me,
@@ -161,6 +178,11 @@ export async function checkSidebarDisplaySettings(
     await peerApi.updatePreferences({ ...me, preference: peerFixture });
     const other = rowsByKey(await readOwnPreferences(peer.config, peer.id));
     const directory = await loadAccountDirectory(owner.read, owner.id);
+    assert.deepEqual(readDisplay(directory.preferences, owner.id), {
+      useMilitaryTime: true,
+      oneClickReactionsEnabled: false,
+    });
+    assert.deepEqual(readDisplay([...other.values()], peer.id), defaultDisplay);
     for (const teamId of teamIds)
       assert.ok(directory.teams.some(({ team }) => team.id === teamId));
     project(directory.preferences, 18, true);
@@ -208,6 +230,27 @@ export async function checkSidebarDisplaySettings(
     );
     project(grouped, 40, true);
     assert.equal(sidebarPreferences(owner.id, grouped).separateUnreads, true);
+
+    const reversed = displayClockAndReactions(owner.id, false, true);
+    await ownApi.updatePreferences({ ...me, preference: reversed });
+    const updated = await loadAccountDirectory(owner.read, owner.id);
+    const updatedRows = rowsByKey(updated.preferences);
+    for (const [key, row] of rowsByKey(reversed))
+      assert.deepEqual(updatedRows.get(key), row);
+    assert.deepEqual(
+      readDisplay(updated.preferences, owner.id),
+      defaultDisplay,
+    );
+    await ownApi.deletePreferences({ ...me, preference: reversed });
+    const reset = await loadAccountDirectory(owner.read, owner.id);
+    const resetRows = rowsByKey(reset.preferences);
+    for (const key of rowsByKey(reversed).keys())
+      assert.equal(resetRows.has(key), false);
+    assert.deepEqual(readDisplay(reset.preferences, owner.id), defaultDisplay);
+    assert.deepEqual(
+      rowsByKey(await readOwnPreferences(peer.config, peer.id)),
+      other,
+    );
   } finally {
     await restore(ownApi, ownBefore, [
       ...fixture,
@@ -216,6 +259,6 @@ export async function checkSidebarDisplaySettings(
     await restore(peerApi, peerBefore, peerFixture);
   }
   console.log(
-    `Mattermost ${version} verified all sidebar display settings through a second owner login, peer isolation, legacy preferences and both sidebar projections.`,
+    `Mattermost ${version} verified signed sidebar display settings, each explicit clock and quick reaction value, confirmed defaults after deletion, and peer isolation.`,
   );
 }

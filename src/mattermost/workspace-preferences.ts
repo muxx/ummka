@@ -73,12 +73,17 @@ export function signedSidebarPreferences(
   let oldUnreads: string | undefined;
   let sendOnCtrlEnter = false;
   let codeBlockOnCtrlEnter = true;
+  let useMilitaryTime = false;
+  let oneClickReactionsEnabled = true;
   for (const row of rows) {
     assertAccountPreference(row, userId);
     const { category, name, value } = row;
     if (category === "display_settings") {
       if (name === "name_format") nameFormat = value;
       if (name === "collapsed_reply_threads") threadMode = value;
+      if (name === "use_military_time") useMilitaryTime = value === "true";
+      if (name === "one_click_reactions_enabled")
+        oneClickReactionsEnabled = value === "true";
     } else if (category === "advanced_settings") {
       if (name === "send_on_ctrl_enter") sendOnCtrlEnter = value !== "false";
       if (name === "code_block_ctrl_enter")
@@ -123,6 +128,7 @@ export function signedSidebarPreferences(
   }
   return {
     composerKeys: { sendOnCtrlEnter, codeBlockOnCtrlEnter },
+    display: { useMilitaryTime, oneClickReactionsEnabled },
     nameFormat:
       nameFormat === undefined ? null : normalizedNameFormat(nameFormat),
     collapsedThreads: threadMode === undefined ? null : threadMode === "on",
@@ -157,8 +163,12 @@ type ConversationVisibility = {
 };
 
 type FreshPreferences = ReturnType<typeof sidebarPreferences>;
-export type SidebarPreferences = Omit<FreshPreferences, "composerKeys"> & {
+export type SidebarPreferences = Omit<
+  FreshPreferences,
+  "composerKeys" | "display"
+> & {
   composerKeys?: FreshPreferences["composerKeys"];
+  display?: FreshPreferences["display"];
 };
 
 type MentionSettings = {

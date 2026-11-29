@@ -27,6 +27,8 @@ enum ThreadMode {
 pub struct SidebarPreferences {
     #[serde(skip_serializing_if = "Option::is_none")]
     composer_keys: Option<ComposerKeys>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    display: Option<DisplayPreferences>,
     name_format: Option<NameFormat>,
     collapsed_threads: Option<bool>,
     separate_unreads: Option<bool>,
@@ -45,6 +47,13 @@ pub struct SidebarPreferences {
 struct ComposerKeys {
     send_on_ctrl_enter: bool,
     code_block_on_ctrl_enter: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DisplayPreferences {
+    use_military_time: bool,
+    one_click_reactions_enabled: bool,
 }
 
 impl SidebarPreferences {
