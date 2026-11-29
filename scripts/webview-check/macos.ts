@@ -7,11 +7,13 @@ import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { postLinks } from "./link-examples.ts";
 import { checkMacFileExport, seedCachedExport } from "./macos-file-export.ts";
-import { checkMacSystemLinks } from "./macos-links.ts";
+import {
+  checkMacSystemLinks,
+  macWebviewBundle,
+  macWebviewExecutable,
+} from "./macos-links.ts";
 
 const exec = promisify(execFile);
-
-const testBundle = "src-tauri/target/release/bundle/macos/ummka-http-check.app";
 
 export type SendMacKey = (
   key: "right-down" | "right-up" | "escape" | "enter",
@@ -87,24 +89,11 @@ async function launch(
   stepBudget = 120_000,
   processBudget = fixture ? 300_000 : 45_000,
 ) {
-  const executable = execFileSync(
-    "/usr/libexec/PlistBuddy",
-    [
-      "-c",
-      "Print :CFBundleExecutable",
-      join(testBundle, "Contents", "Info.plist"),
-    ],
-    { encoding: "utf8" },
-  ).trim();
-  const processRun = exec(
-    join(testBundle, "Contents", "MacOS", executable),
-    [],
-    {
-      // The interactive suite also has a deadline for each distinct fixture step.
-      timeout: processBudget,
-      env,
-    },
-  );
+  const processRun = exec(await macWebviewExecutable(macWebviewBundle), [], {
+    // The interactive suite also has a deadline for each distinct fixture step.
+    timeout: processBudget,
+    env,
+  });
   if (fixture)
     console.log(
       `WKWebView process ${processRun.child.pid} started ${expected}.`,
@@ -250,7 +239,7 @@ export async function checkMacWebview(
     "--verify",
     "--deep",
     "--strict",
-    testBundle,
+    macWebviewBundle,
   ]);
   const security = (...args: string[]) =>
     execFileSync("/usr/bin/security", args);

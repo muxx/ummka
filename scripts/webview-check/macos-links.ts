@@ -1,14 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import {
-  chmod,
-  copyFile,
-  mkdir,
-  readFile,
-  realpath,
-  writeFile,
-} from "node:fs/promises";
+import { cp, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -20,6 +12,18 @@ import {
 } from "./link-examples.ts";
 
 const exec = promisify(execFile);
+
+export const macWebviewBundle =
+  "src-tauri/target/release/bundle/macos/ummka-http-check.app";
+
+export async function macWebviewExecutable(bundle: string) {
+  const { stdout } = await exec("/usr/libexec/PlistBuddy", [
+    "-c",
+    "Print :CFBundleExecutable",
+    join(bundle, "Contents", "Info.plist"),
+  ]);
+  return join(bundle, "Contents", "MacOS", stdout.trim());
+}
 
 async function stopLinkCheck(bin: string, acknowledgedPid?: number) {
   const { stdout } = await exec("/bin/ps", ["-axww", "-o", "pid=,comm="]);
@@ -74,21 +78,10 @@ export async function checkMacSystemLinks(
         ? "Post link check.app"
         : "Link check.app",
   );
-  const contents = join(bundle, "Contents");
-  const bin = join(contents, "MacOS", "ummka-link-check");
-  await mkdir(join(contents, "MacOS"), { recursive: true });
-  await copyFile("src-tauri/target/release/ummka", bin);
-  await chmod(bin, 0o755);
-  await writeFile(
-    join(contents, "Info.plist"),
-    `<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>ummka-link-check</string>
-<key>CFBundleIdentifier</key><string>io.github.muxx.ummka.link-check-${randomUUID()}</string>
-<key>CFBundlePackageType</key><string>APPL</string>
-<key>LSUIElement</key>${posts ? "<false/>" : "<true/>"}
-</dict></plist>`,
-  );
+  // Keep the same code signature as the process that seeded the test Keychain.
+  await cp(macWebviewBundle, bundle, { recursive: true });
+  await exec("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle]);
+  const bin = await macWebviewExecutable(bundle);
   const log = scenario ? `link-launch-${scenario}` : "link-launch";
   const output = join(dir, `${log}.stdout`);
   const stderr = join(dir, `${log}.stderr`);

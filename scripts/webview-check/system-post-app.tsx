@@ -72,13 +72,14 @@ export async function checkSystemPostApp(
       `[data-post-id="${expected}"]`,
     );
     const active = document.activeElement;
+    const notice = host.querySelector(".system-post-notice [role=status]");
     function bounds(element: Element | null | undefined) {
       if (!element) return "missing";
       const { x, y, width, height } = element.getBoundingClientRect();
       return [x, y, width, height].map(Math.round).join(",");
     }
     return Error(
-      `system-post-flow expected=${seen.length === 0 ? "root" : "reply"} seen=${seen.length} focused=${active === post} active=${active?.tagName} workspace=${Boolean(host.querySelector(".workspace-window"))} pane=${host.querySelector<HTMLElement>(".channels-panes")?.dataset.page} notice=${Boolean(host.querySelector(".system-post-notice"))} page=${document.visibilityState} windowFocus=${document.hasFocus()} row=${bounds(post)} feed=${bounds(post?.closest(".timeline-scroll"))}`,
+      `system-post-flow expected=${seen.length === 0 ? "root" : "reply"} seen=${seen.length} focused=${active === post} active=${active?.tagName} workspace=${Boolean(host.querySelector(".workspace-window"))} pane=${host.querySelector<HTMLElement>(".channels-panes")?.dataset.page} notice=${JSON.stringify(notice?.textContent?.trim() ?? "none")} page=${document.visibilityState} windowFocus=${document.hasFocus()} row=${bounds(post)} feed=${bounds(post?.closest(".timeline-scroll"))}`,
     );
   }
   function focusedTarget(id: string) {
