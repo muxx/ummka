@@ -12,7 +12,10 @@ import {
   type ChannelBookmarkWrites,
   createChannelBookmarkWrites,
 } from "../channels/channel-bookmark-writes.ts";
+import { directConversationNavigation } from "../channels/direct-conversation-navigation.ts";
+import { groupConversationNavigation } from "../channels/group-conversation-navigation.ts";
 import { inspectConversationTarget } from "../channels/inspect-conversation-target.ts";
+import { namedChannelNavigation } from "../channels/named-channel-navigation.ts";
 import {
   ChannelEventTargetContext,
   useAccountPostObserver,
@@ -611,7 +614,7 @@ function AccountWindow({
         const target = request.target;
         const owner = connection.current;
         if (!owner) return;
-        const readChannelScope = async (
+        const inspect = async (
           target: Extract<
             SystemPostRequest["target"],
             { kind: "conversation" }
@@ -625,9 +628,10 @@ function AccountWindow({
             : undefined;
           const sidebar = team ? await owner.readTeamSidebar(team.id) : null;
           active?.throwIfAborted();
-          const kind = sidebar?.data.channels.find(
+          const knownRoom = sidebar?.data.channels.find(
             ({ name }) => name === target.identifier,
-          )?.kind;
+          );
+          const kind = knownRoom?.kind;
           const known: KnownChannelName | undefined =
             kind === "O" || kind === "P" || kind === "D" || kind === "G"
               ? {
@@ -635,29 +639,53 @@ function AccountWindow({
                   userId,
                   team: target.team,
                   name: target.identifier,
+                  ...(kind === "G" && { id: knownRoom?.id }),
                   kind,
                 }
               : undefined;
-          const found = await inspectConversationTarget(
-            owner,
-            target,
-            known,
-            active,
-          );
-          if (found.kind !== "channel" || found.channel.membership !== "member")
-            return null;
-          return {
-            teamId: found.team.id,
-            channelId: found.channel.id,
-            kind: found.channel.type,
-          };
+          return inspectConversationTarget(owner, target, known, active);
         };
         await messages.open(
           target.kind === "conversation"
-            ? {
-                kind: "named-channel-post",
-                id: target.postId,
-                readChannelScope: (active) => readChannelScope(target, active),
+            ? async (active) => {
+                const first = await inspect(target, active);
+                if (
+                  first.kind === "conversation-address" &&
+                  !request.published
+                ) {
+                  const { address } = first;
+                  return address.kind === "group-name"
+                    ? groupConversationNavigation(
+                        owner,
+                        target.team,
+                        address.name,
+                        target.postId,
+                        request.conversationScope,
+                        address.id,
+                      )
+                    : directConversationNavigation(
+                        owner,
+                        userId,
+                        target.team,
+                        address,
+                        target.postId,
+                        request.conversationScope,
+                        address.kind === "user-id"
+                          ? address.channelId
+                          : undefined,
+                      );
+                }
+                let initial = true;
+                return namedChannelNavigation(
+                  owner,
+                  target.postId,
+                  (next) => {
+                    if (!initial) return inspect(target, next);
+                    initial = false;
+                    return Promise.resolve(first);
+                  },
+                  request.conversationScope,
+                );
               }
             : { kind: "post", id: target.postId },
           signal,

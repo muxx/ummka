@@ -1,0 +1,205 @@
+.private-channel-access {
+  box-sizing: border-box;
+  width: min(440px, calc(100vw - 24px));
+  max-width: none;
+  max-height: min(82dvh, 780px);
+  margin: auto;
+  padding: 0;
+  overflow: clip;
+  border: 1px solid
+    color-mix(in srgb, var(--strong-divider) 60%, var(--divider));
+  border-radius: 14px;
+  background: var(--canvas);
+  color: var(--text);
+  box-shadow: 0 12px 42px #0618392b;
+}
+.private-channel-access[open] {
+  display: flex;
+  flex-direction: column;
+}
+:root:has(.private-channel-access:modal) .system-post-notice {
+  visibility: hidden;
+}
+.private-channel-access::backdrop {
+  background: #06183966;
+}
+.private-channel-access header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--divider);
+  background: var(--surface);
+}
+.private-channel-access h2 {
+  flex: 1;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 1rem;
+  line-height: 1.35;
+}
+.private-channel-access button {
+  font-family: inherit;
+  cursor: pointer;
+}
+.private-channel-access button[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.64;
+}
+.private-channel-access :where(header) button {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+.private-channel-access header button:hover {
+  background: var(--row-hover);
+}
+.private-channel-access svg {
+  width: 18px;
+  height: 18px;
+  vertical-align: middle;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.private-access-back {
+  display: none;
+}
+.private-access-content {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  min-height: 0;
+  padding: 16px 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.private-channel-access p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.private-access-meta,
+.private-access-purpose,
+.private-access-note,
+.private-access-count,
+.private-channel-access footer p {
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+.private-access-purpose {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.private-access-note {
+  padding-top: 8px;
+}
+.private-access-message {
+  white-space: pre-wrap;
+}
+.private-access-content label {
+  display: grid;
+  gap: 5px;
+  margin-top: 8px;
+  font-size: 0.85rem;
+}
+.private-access-content label > span:first-child {
+  font-weight: 600;
+}
+.private-channel-access textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--strong-divider);
+  border-radius: 6px;
+  background: var(--canvas);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.3;
+  resize: vertical;
+}
+.private-channel-access footer {
+  flex: none;
+  display: grid;
+  gap: 12px;
+  padding: 0 24px 20px;
+}
+.private-channel-access footer p:empty {
+  position: absolute;
+}
+.private-channel-access footer p.private-access-error {
+  color: var(--error);
+}
+.private-access-actions {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  gap: 8px;
+}
+.private-access-actions button {
+  padding: 8px 13px;
+  border: 1px solid var(--strong-divider);
+  border-radius: 6px;
+  background: var(--canvas);
+  color: var(--text);
+  font-size: 0.83rem;
+  font-weight: 600;
+}
+.private-access-actions button.private-access-primary {
+  border: 0;
+  padding: 7px 11px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 0.81rem;
+  font-weight: 650;
+}
+@media (min-width: 741px) {
+  .private-channel-access {
+    left: var(--private-access-left, 0px);
+  }
+}
+@media (max-width: 740px) {
+  .private-channel-access {
+    inset: 0;
+    width: 100%;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  .private-channel-access header .private-access-back {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    place-items: center;
+  }
+  .private-access-close {
+    display: none;
+  }
+  .private-access-content {
+    flex: 1;
+    padding-inline: 16px;
+  }
+  .private-channel-access footer {
+    padding: 14px 16px max(16px, env(safe-area-inset-bottom));
+    border-top: 1px solid var(--divider);
+  }
+  .private-access-actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .private-access-actions button {
+    min-height: 44px;
+  }
+}

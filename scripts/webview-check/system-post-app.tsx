@@ -13,6 +13,9 @@ import {
 } from "../../src/mattermost/native-rest.ts";
 import {
   type SystemPostWindowMode,
+  systemChannel,
+  systemDirect,
+  systemGroup,
   systemReply,
   systemRoot,
 } from "./link-examples.ts";
@@ -65,13 +68,31 @@ export async function checkSystemPostApp(
   host.id = "root";
   document.body.append(host);
   const root = createRoot(host);
-  const seen: string[] = [];
+  const sequence = windowMode
+    ? [systemRoot, systemReply]
+    : [
+        systemGroup.id,
+        systemDirect.id,
+        systemChannel,
+        systemRoot,
+        systemChannel,
+        systemReply,
+      ];
+  let shown = 0;
   function diagnostic() {
-    const expected = seen.length ? systemReply : systemRoot;
+    const expected = sequence[shown];
     const post = host.querySelector<HTMLElement>(
       `[data-post-id="${expected}"]`,
     );
     const active = document.activeElement;
+    const feed =
+      expected === systemChannel ||
+      expected === systemGroup.id ||
+      expected === systemDirect.id
+        ? host.querySelector<HTMLElement>(
+            ".channels-conversation .timeline-scroll",
+          )
+        : post?.closest<HTMLElement>(".timeline-scroll");
     const notice = host.querySelector(".system-post-notice [role=status]");
     function bounds(element: Element | null | undefined) {
       if (!element) return "missing";
@@ -79,7 +100,7 @@ export async function checkSystemPostApp(
       return [x, y, width, height].map(Math.round).join(",");
     }
     return Error(
-      `system-post-flow expected=${seen.length === 0 ? "root" : "reply"} seen=${seen.length} focused=${active === post} active=${active?.tagName} workspace=${Boolean(host.querySelector(".workspace-window"))} pane=${host.querySelector<HTMLElement>(".channels-panes")?.dataset.page} notice=${JSON.stringify(notice?.textContent?.trim() ?? "none")} page=${document.visibilityState} windowFocus=${document.hasFocus()} row=${bounds(post)} feed=${bounds(post?.closest(".timeline-scroll"))}`,
+      `system-post-flow expected=${expected} seen=${shown} focused=${active === post} active=${active?.tagName} workspace=${Boolean(host.querySelector(".workspace-window"))} pane=${host.querySelector<HTMLElement>(".channels-panes")?.dataset.page} notice=${JSON.stringify(notice?.textContent?.trim() || "none")} page=${document.visibilityState} windowFocus=${document.hasFocus()} row=${bounds(post)} feed=${bounds(feed)} channel=${feed?.dataset.channelId ?? "none"}`,
     );
   }
   function focusedTarget(id: string) {
@@ -103,11 +124,44 @@ export async function checkSystemPostApp(
         Math.max(feed.top, box.top, 0)
     );
   }
-  function inspect() {
-    const expected = seen.length === 0 ? systemRoot : systemReply;
-    if (seen.at(-1) !== expected && focusedTarget(expected))
-      seen.push(expected);
+  function visibleConversation(id: string) {
+    if (document.visibilityState !== "visible" || !document.hasFocus())
+      return false;
+    const feed = host.querySelector<HTMLElement>(
+      '.channels-panes[data-page="conversation"] .channels-conversation .timeline-scroll',
+    );
+    if (
+      feed?.dataset.channelId !== id ||
+      feed.closest("[inert], [hidden]") ||
+      (id === systemDirect.id
+        ? !within(feed).queryByText("Personal fixture message") ||
+          !host.querySelector(".channels-conversation textarea:not(:disabled)")
+        : feed.querySelector("[data-post-id]") ||
+          !within(feed).queryByText(
+            "There are no messages in this channel yet.",
+          ))
+    )
+      return false;
+    const box = feed.getBoundingClientRect();
+    return (
+      Math.min(box.right, window.innerWidth) > Math.max(box.left, 0) &&
+      Math.min(box.bottom, window.innerHeight) > Math.max(box.top, 0)
+    );
   }
+  function inspect() {
+    const next = sequence[shown];
+    if (
+      next &&
+      (next === systemChannel ||
+      next === systemGroup.id ||
+      next === systemDirect.id
+        ? visibleConversation(next)
+        : focusedTarget(next))
+    )
+      shown++;
+  }
+  const content = new MutationObserver(inspect);
+  content.observe(host, { subtree: true, childList: true, attributes: true });
   host.addEventListener("focusin", inspect);
   host.addEventListener("scroll", inspect, true);
   try {
@@ -131,23 +185,154 @@ export async function checkSystemPostApp(
     await waitFor(
       () => {
         inspect();
-        if (seen.length !== 2)
+        if (shown !== sequence.length)
           throw Error(
-            "The two visible, focused system-link destinations did not arrive in order",
+            "The visible system-link destinations did not arrive in order",
           );
       },
       { timeout: 40_000, interval: 25, onTimeout: diagnostic },
     );
-    if (navigator.userAgent.includes("Android")) {
+    if (!windowMode) {
+      const account = await openAccountRestConnection(
+        server,
+        systemDirect.recipient,
+      );
+      try {
+        await waitFor(
+          async () => {
+            const { preferences } = await account.readWorkspaceSettings();
+            if (
+              !preferences?.directShown[systemDirect.recipient] ||
+              !preferences.groupShown[systemGroup.id]
+            )
+              throw Error(
+                "The signed conversation visibility has not reached the sidebar",
+              );
+          },
+          { timeout: 10_000 },
+        );
+      } finally {
+        await account.close();
+      }
+      const page = within(host);
+      const getDialog = async (name: string) =>
+        within(await page.findByRole("dialog", { name }, { timeout: 10_000 }));
+      const classic = await getDialog("Join the private channel?");
+      const action = classic.getByRole("button", { name: "Join and open" });
+      await classic.findByText(/private channel “By invitation”/);
+      await waitFor(() => {
+        if (document.activeElement !== action)
+          throw Error("Consent primary action did not receive focus");
+      });
+      if (
+        action.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            repeat: true,
+            cancelable: true,
+            bubbles: true,
+          }),
+        )
+      )
+        throw Error("Consent did not suppress held Enter");
+      const classicHead = await invoke<{ id: string } | null>(
+        "pending_channels_link",
+      );
+      if (classicHead?.id !== String(sequence.length + 1))
+        throw Error("Classic private link was acknowledged before consent");
+      if (isAndroid) {
+        const control = await openNativeRestConnection(server);
+        try {
+          const reply = await control.fetchApi(
+            `${control.basePath}/api/v4/system/ping?step=system-classic-back`,
+          );
+          if (reply.status !== 204)
+            throw Error("Physical consent Back did not reach the driver");
+        } finally {
+          await control.close();
+        }
+      } else classic.getByRole("button", { name: "Close" }).click();
+      const requestNode = await page.findByRole("dialog", {
+        name: "By request",
+      });
+      const request = within(requestNode);
+      async function checkHeldRequest(method: "POST" | "DELETE") {
+        const cancellation = new Promise<void>((resolve) => {
+          requestNode.addEventListener("cancel", () => resolve(), {
+            once: true,
+          });
+        });
+        const control = await openNativeRestConnection(server);
+        async function step(action: "back" | "resume") {
+          const response = await control.fetchApi(
+            `${control.basePath}/api/v4/system/ping?step=system-request-${method}-${action}`,
+          );
+          if (response.status !== 204)
+            throw Error("Missing signed request test checkpoint");
+        }
+        try {
+          await step("back");
+          if (!isAndroid)
+            window.dispatchEvent(
+              new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
+            );
+          await cancellation;
+          if (!requestNode.isConnected || !requestNode.hasAttribute("open"))
+            throw Error(`Dismissed an unresolved ${method} request`);
+          const head = await invoke<{ id: string } | null>(
+            "pending_channels_link",
+          );
+          if (head?.id !== requestHead?.id)
+            throw Error("Acknowledged a request while it was still writing");
+          await step("resume");
+        } finally {
+          await control.close();
+        }
+      }
+      const requestHead = await invoke<{ id: string } | null>(
+        "pending_channels_link",
+      );
+      if (requestHead?.id !== String(sequence.length + 2))
+        throw Error("Private request was acknowledged before dismissal");
+      const field = await request.findByRole<HTMLTextAreaElement>("textbox", {
+        name: "Message (optional)",
+      });
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )?.set;
+      setter?.call(field, "Need access 🚀");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      await request.findByText("13 / 500 characters");
+      request.getByRole("button", { name: "Request access" }).click();
+      await request.findByText("Sending request…");
+      await checkHeldRequest("POST");
+      await request.findByText(/Request submitted on/);
+      request.getByText("Need access 🚀");
+      request.getByRole("button", { name: "Withdraw request" }).click();
+      await request.findByText("Withdrawing request…");
+      await checkHeldRequest("DELETE");
+      await request.findByText("You withdrew the request.");
+      const footer = request
+        .getByRole("button", { name: "Request again" })
+        .closest("footer");
+      if (!footer) throw Error("Request status has no action footer");
+      within(footer).getByRole("button", { name: "Close" }).click();
+    }
+    if (isAndroid) {
       const dialog = within(
-        await within(host).findByRole("dialog", {}, { timeout: 10_000 }),
+        await within(host).findByRole(
+          "dialog",
+          { name: "Open message" },
+          { timeout: 10_000 },
+        ),
       );
       await dialog.findByRole("button", {
         name: "Close",
         description: /access|unavailable/,
       });
       const head = await invoke<{ id: string } | null>("pending_channels_link");
-      if (head?.id !== "3")
+      if (head?.id !== String(sequence.length + 3))
         throw Error("Denied system link was acknowledged before dismissal");
       const control = await openNativeRestConnection(server);
       try {
@@ -195,11 +380,17 @@ export async function checkSystemPostApp(
     await forgetInstallation(server);
     location.replace("/ipc-result.html?system-posts-shown");
   } catch (error) {
-    if (!windowMode) throw error;
+    const detail = error instanceof Error ? error.message : String(error);
+    if (!windowMode)
+      throw Error(
+        detail.startsWith("system-post-flow ")
+          ? detail
+          : `system-post-flow ${detail}`,
+        { cause: error },
+      );
     const native = await observeWindow(false).catch((reason: unknown) =>
       String(reason),
     );
-    const detail = error instanceof Error ? error.message : String(error);
     throw Error(
       `system-post-flow ${windowMode} ${detail} AppKit=${JSON.stringify(native)}`,
       {
@@ -207,6 +398,7 @@ export async function checkSystemPostApp(
       },
     );
   } finally {
+    content.disconnect();
     root.unmount();
     host.removeEventListener("focusin", inspect);
     host.removeEventListener("scroll", inspect, true);

@@ -15,10 +15,13 @@ import {
 
 const exec = promisify(execFile);
 
-export type SendMacKey = (
+type SendMacKey = (
   key: "right-down" | "right-up" | "escape" | "enter",
 ) => Promise<void>;
-type KeyDriver = (send: SendMacKey, completed: (stage: string) => void) => void;
+export type KeyDriver = (
+  send: SendMacKey,
+  completed?: (stage: string) => void,
+) => () => void;
 type InteractiveFixture = {
   registerKey: KeyDriver;
   progress: () => string;
@@ -114,6 +117,7 @@ async function launch(
         else processRun.child.kill();
       }, stepBudget)
     : undefined;
+  let releaseKeyDriver: (() => void) | undefined;
   try {
     if (fixture && watchdog) {
       const input = processRun.child.stdin;
@@ -134,7 +138,7 @@ async function launch(
         if (!lastWindowStep) watchdog.completed(`browser ${lastWebviewStep}`);
       });
       const lines = outputLines[Symbol.asyncIterator]();
-      fixture.registerKey(
+      releaseKeyDriver = fixture.registerKey(
         async (key) => {
           await new Promise<void>((resolve, reject) => {
             input.write(`${key}\n`, (error) =>
@@ -171,6 +175,7 @@ async function launch(
     );
   } finally {
     watchdog?.close();
+    releaseKeyDriver?.();
   }
 }
 
@@ -302,7 +307,10 @@ export async function checkMacWebview(
     );
     if (workspaceBackOnly) return;
     const posts = postLinks(ports[0]);
-    await checkMacSystemLinks(dir, env, posts);
+    await checkMacSystemLinks(dir, env, {
+      posts,
+      registerKey: fixture.registerKey,
+    });
     const linkWindowFailures: unknown[] = [];
     for (const [mode, rejectInvalid] of [
       ["hidden", false],
@@ -310,7 +318,11 @@ export async function checkMacWebview(
       ["minimized", true],
     ] as const) {
       try {
-        await checkMacSystemLinks(dir, env, posts, mode, rejectInvalid);
+        await checkMacSystemLinks(dir, env, {
+          posts,
+          windowMode: mode,
+          rejectInvalid,
+        });
       } catch (error) {
         linkWindowFailures.push(error);
       }

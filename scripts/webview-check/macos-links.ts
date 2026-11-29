@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { cp, readFile, realpath, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import {
+  cp,
+  type FileHandle,
+  open,
+  readFile,
+  realpath,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -10,6 +18,7 @@ import {
   type SystemPostWindowMode,
   warmLink,
 } from "./link-examples.ts";
+import type { KeyDriver } from "./macos.ts";
 
 const exec = promisify(execFile);
 
@@ -64,9 +73,17 @@ async function stopLinkCheck(bin: string, acknowledgedPid?: number) {
 export async function checkMacSystemLinks(
   dir: string,
   env: NodeJS.ProcessEnv,
-  posts?: ReturnType<typeof postLinks>,
-  windowMode?: SystemPostWindowMode,
-  rejectInvalid = false,
+  {
+    posts,
+    windowMode,
+    rejectInvalid = false,
+    registerKey,
+  }: {
+    posts?: ReturnType<typeof postLinks>;
+    windowMode?: SystemPostWindowMode;
+    rejectInvalid?: boolean;
+    registerKey?: KeyDriver;
+  } = {},
 ) {
   // LaunchServices reports /private/var even when TMPDIR starts with /var.
   const scenario = rejectInvalid ? "invalid-link" : windowMode;
@@ -103,8 +120,9 @@ export async function checkMacSystemLinks(
   const background = posts ? [] : ["-g"];
   const interrupted = new AbortController();
   const interrupt = () => interrupted.abort();
-  async function trace(pattern: RegExp) {
+  async function trace(pattern: RegExp, occurrence = 1) {
     const deadline = Date.now() + 45_000;
+    const matches = new RegExp(pattern, `${pattern.flags}g`);
     while (Date.now() < deadline) {
       interrupted.signal.throwIfAborted();
       const text = await readFile(output, "utf8");
@@ -119,7 +137,7 @@ export async function checkMacSystemLinks(
             : "The WebView rejected the system link",
         );
       }
-      const match = pattern.exec(text);
+      const match = [...text.matchAll(matches)][occurrence - 1];
       if (match) return match;
       await delay(100);
     }
@@ -131,9 +149,19 @@ export async function checkMacSystemLinks(
     );
   }
   let pid: number | undefined;
+  let stdin: FileHandle | undefined;
+  let releaseKeyDriver: (() => void) | undefined;
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", interrupt);
   try {
+    if (registerKey) {
+      assert(posts && !windowMode && !rejectInvalid);
+      const fifo = join(dir, `${log}.stdin`);
+      await exec("/usr/bin/mkfifo", ["-m", "600", fifo]);
+      // Keep both ends open so LaunchServices can attach the bundle's stdin.
+      stdin = await open(fifo, constants.O_RDWR);
+      extra.push("--stdin", fifo, "--env", "UMMKA_CHECK_KEY_INPUT=1");
+    }
     await exec("/usr/bin/open", [
       ...background,
       "-n",
@@ -144,9 +172,35 @@ export async function checkMacSystemLinks(
       "--stderr",
       stderr,
       ...extra,
-      posts?.cold ?? coldLink,
+      (windowMode ? posts?.cold : posts?.group) ?? coldLink,
     ]);
     pid = await acknowledged(1);
+    if (registerKey) {
+      assert(stdin);
+      const owner = pid;
+      const input = stdin;
+      let dispatched = 0;
+      releaseKeyDriver = registerKey(async (key) => {
+        const { stdout } = await exec("/bin/ps", [
+          "-ww",
+          "-p",
+          String(owner),
+          "-o",
+          "comm=",
+        ]);
+        assert.equal(
+          stdout.trim(),
+          bin,
+          "The link bundle no longer owns input",
+        );
+        await input.write(`${key}\n`);
+        const receipt = await trace(
+          /^UMMKA_KEY_DISPATCHED (.+)$/mu,
+          ++dispatched,
+        );
+        assert.equal(receipt[1], key);
+      });
+    }
     if (windowMode) {
       const initial = await trace(/^UMMKA_LINK_WINDOW initial (\d+) .+$/mu);
       const prepared = await trace(/^UMMKA_LINK_WINDOW prepared (\d+) .+$/mu);
@@ -172,13 +226,22 @@ export async function checkMacSystemLinks(
         "an invalid link restored the minimized window",
       );
     }
-    await exec("/usr/bin/open", [
-      ...background,
-      "-a",
-      bundle,
-      (windowMode ? posts?.warm : posts?.warmNamedReply) ?? warmLink,
-    ]);
-    assert.equal(await acknowledged(2), pid);
+    const following =
+      posts && !windowMode
+        ? [
+            posts.direct,
+            posts.channel,
+            posts.cold,
+            posts.channel,
+            posts.warmNamedReply,
+            posts.classic,
+            posts.request,
+          ]
+        : [(windowMode ? posts?.warm : posts?.warmNamedReply) ?? warmLink];
+    for (const [index, href] of following.entries()) {
+      await exec("/usr/bin/open", [...background, "-a", bundle, href]);
+      assert.equal(await acknowledged(index + 2), pid);
+    }
     if (posts) await trace(/^UMMKA_WEBVIEW_CHECK system-posts-shown$/mu);
     if (windowMode) {
       const presented = await trace(/^UMMKA_LINK_WINDOW presented (\d+) .+$/mu);
@@ -186,14 +249,21 @@ export async function checkMacSystemLinks(
       console.log(`${windowMode} ${presented[0]}`);
     }
     console.log(
-      "LaunchServices delivered both HTTPS links to one WKWebView process.",
+      posts && !windowMode
+        ? "LaunchServices opened the empty channel at cold launch and again in the same WKWebView."
+        : "LaunchServices delivered both HTTPS links to one WKWebView process.",
     );
   } finally {
     try {
-      await stopLinkCheck(bin, pid);
+      releaseKeyDriver?.();
     } finally {
-      process.off("SIGTERM", interrupt);
-      process.off("SIGINT", interrupt);
+      try {
+        await stopLinkCheck(bin, pid);
+      } finally {
+        process.off("SIGTERM", interrupt);
+        process.off("SIGINT", interrupt);
+        await stdin?.close();
+      }
     }
   }
   if (windowMode) {

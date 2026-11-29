@@ -97,7 +97,7 @@ export function respondToAccount(
     }
     assert(
       Object.hasOwn(replies, path),
-      "unexpected browser entry fixture route",
+      `unexpected browser entry fixture route: ${request.method} ${path}`,
     );
     const publicRead = path === "config/client" || path === "license/client";
     assert.equal(request.method, "GET");

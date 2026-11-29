@@ -8,10 +8,12 @@ import type { Socket } from "node:net";
 import { json, text } from "node:stream/consumers";
 import {
   deniedPost,
+  systemGroup,
   systemReply,
+  systemRequestChannel,
   systemRoot,
 } from "../webview-check/link-examples.ts";
-import type { SendMacKey } from "../webview-check/macos.ts";
+import type { KeyDriver } from "../webview-check/macos.ts";
 import { respondToAccount } from "./account.ts";
 import {
   type AndroidIme,
@@ -169,6 +171,18 @@ export function webviewServers(
   let workspaceConfigReads = 0;
   let workspaceLicenseReads = 0;
   const systemPostReads = new Set<string>();
+  const systemRequestCalls: string[] = [];
+  const systemRequestWrites = {
+    POST: {
+      arrived: signal("system-request-POST-arrived"),
+      resume: signal("system-request-POST-resume"),
+    },
+    DELETE: {
+      arrived: signal("system-request-DELETE-arrived"),
+      resume: signal("system-request-DELETE-resume"),
+    },
+  };
+  let systemRequestPending = false;
   const collectionWindow = collectionWindowFixture();
   const recipientWindow = recipientWindowFixture();
   const inboxWindow = threadInboxWindowFixture(
@@ -386,6 +400,7 @@ export function webviewServers(
   const groupId = "g".repeat(26);
   let groupOpenedAt: string | undefined;
   const liveVisibility: WorkspaceFixtureState = {};
+  const systemVisibility: WorkspaceFixtureState = {};
   let presenceBack = false;
   const collections = collectionFixture(channelId, userId);
   const teamReads = new Map<
@@ -1028,6 +1043,84 @@ export function webviewServers(
       return;
     }
     if (url.pathname.startsWith("/system-post-check/api/v4/")) {
+      const requestAccessStep =
+        /^system-request-(POST|DELETE)-(back|resume)$/u.exec(
+          url.searchParams.get("step") ?? "",
+        );
+      if (
+        url.pathname === "/system-post-check/api/v4/system/ping" &&
+        requestAccessStep
+      ) {
+        const [step, method, action] = requestAccessStep;
+        assert.equal(req.method, "GET");
+        assert(!systemPostReads.has(step));
+        systemPostReads.add(step);
+        assert(method === "POST" || method === "DELETE");
+        const request = systemRequestWrites[method];
+        await request.arrived;
+        if (action === "back") {
+          assert(
+            pressWorkspaceBack,
+            "The system link needs its active Back driver",
+          );
+          await pressWorkspaceBack();
+        } else events.emit(`system-request-${method}-resume`);
+        res.writeHead(204).end();
+        return;
+      }
+      if (
+        url.pathname ===
+        `/system-post-check/api/v4/channels/${systemRequestChannel}/join_request`
+      ) {
+        assert.equal(req.headers.authorization, "Bearer fixture-system-post");
+        assert.equal(req.headers.cookie, undefined);
+        assert.equal(url.search, "");
+        assert(
+          systemPostReads.has("system-requestable-channel"),
+          "The signed named channel must be checked before its request",
+        );
+        const method = req.method;
+        assert(method === "GET" || method === "POST" || method === "DELETE");
+        systemRequestCalls.push(method);
+        if (method === "POST") {
+          assert.equal(systemRequestPending, false);
+          assert.deepEqual(await json(req), { message: "Need access 🚀" });
+          systemRequestPending = true;
+        } else {
+          assert.equal(await text(req), "");
+          if (!systemRequestPending && method === "GET") {
+            res.writeHead(404).end();
+            return;
+          }
+          assert.equal(systemRequestPending, true);
+        }
+        if (method === "DELETE") systemRequestPending = false;
+        if (method !== "GET") {
+          const write = systemRequestWrites[method];
+          events.emit(`system-request-${method}-arrived`);
+          await write.resume;
+        }
+        res
+          .writeHead(method === "POST" ? 201 : 200, {
+            "Content-Type": "application/json",
+          })
+          .end(
+            JSON.stringify({
+              id: "r".repeat(26),
+              channel_id: systemRequestChannel,
+              user_id: "f".repeat(26),
+              status: method === "DELETE" ? "withdrawn" : "pending",
+              message: method === "DELETE" ? "" : "Need access 🚀",
+              denial_reason: "",
+              reviewed_by: "",
+              create_at: 42,
+              update_at: 43,
+              reviewed_at: 0,
+            }),
+          );
+        return;
+      }
+
       const town = "c".repeat(26);
       const bookmarkChannel = `/system-post-check/api/v4/channels/${town}`;
       if (
@@ -1084,6 +1177,20 @@ export function webviewServers(
       }
       if (
         url.pathname === "/system-post-check/api/v4/system/ping" &&
+        url.searchParams.get("step") === "system-classic-back"
+      ) {
+        assert(
+          pressWorkspaceBack &&
+            systemPostReads.has("system-classic-channel") &&
+            !systemPostReads.has("system-classic-back"),
+        );
+        systemPostReads.add("system-classic-back");
+        await pressWorkspaceBack();
+        res.writeHead(204).end();
+        return;
+      }
+      if (
+        url.pathname === "/system-post-check/api/v4/system/ping" &&
         url.searchParams.get("step") === "system-dialog-back"
       ) {
         assert(
@@ -1122,6 +1229,15 @@ export function webviewServers(
       const seen =
         (await respondToWorkspace(req, res, url, userId, false, {
           systemLinks: true,
+          visible: systemVisibility,
+          groups: [
+            {
+              ...systemGroup,
+              message: "",
+              postId: "a".repeat(26),
+              shown: false,
+            },
+          ],
           ordinaryReadingThread: systemPostReads.has(
             "published-link-reading-return-back",
           ),
@@ -3208,13 +3324,27 @@ export function webviewServers(
     servers: [data, control, foreign, cacheRestart.server],
     progress: () =>
       `control=${controlProgress}, window data=${windowDataProgress}, data visits=${visits.length} [${visits.slice(-6).join(", ")}], completed Back steps=${stepIndex}`,
-    onMacInputReady(send: SendMacKey, completed: (stage: string) => void) {
+    onMacInputReady: ((send, completed?: (stage: string) => void) => {
+      assert(!pressWorkspaceBack, "A macOS fixture already owns input");
+      const back = () => send("escape");
       onMacStep = completed;
-      pressWorkspaceBack = () => send("escape");
+      pressWorkspaceBack = back;
       sendRight = () => send("right-down");
       releaseRight = () => send("right-up");
       sendEnter = () => send("enter");
-    },
+      return () => {
+        assert.equal(
+          pressWorkspaceBack,
+          back,
+          "Only the active fixture can release input",
+        );
+        pressWorkspaceBack = undefined;
+        sendRight = undefined;
+        releaseRight = undefined;
+        sendEnter = undefined;
+        onMacStep = undefined;
+      };
+    }) satisfies KeyDriver,
     onAndroidInputReady(
       send: SendAndroidKey,
       swipe: SwipeAndroid,
@@ -3261,6 +3391,10 @@ export function webviewServers(
       ]);
       if (platform === "android") {
         assert(systemPostReads.has("dismissed"), "Missing system-link Back");
+        assert(
+          systemPostReads.has("system-classic-back"),
+          "Missing consent Back",
+        );
         assert(searchImeClosed, "Missing Android search keyboard Back");
         assert(composerImeClosed, "Missing Android composer keyboard Back");
         assert(emojiImeClosed, "Missing Android emoji picker keyboard Back");
@@ -3289,6 +3423,17 @@ export function webviewServers(
         );
       }
 
+      assert.deepEqual(systemRequestCalls, [
+        "GET",
+        "GET",
+        "POST",
+        "GET",
+        "DELETE",
+      ]);
+      assert.equal(systemRequestPending, false);
+      for (const method of ["POST", "DELETE"])
+        for (const phase of ["back", "resume"])
+          assert(systemPostReads.has(`system-request-${method}-${phase}`));
       assert(linkActivated, "Missing native link activation");
       refresh.verify();
       cardRace.verify();
@@ -3296,6 +3441,18 @@ export function webviewServers(
         "channel-bookmarks",
         "live-search-destination",
         "live-search-post-anchor",
+        "system-design-channel",
+        "system-classic-channel",
+        "system-empty-history",
+        "system-group-identity",
+        "system-group-membership",
+        "system-group-profiles",
+        "system-empty-group",
+        "system-direct-profile",
+        "system-personal-history",
+        "system-show-direct",
+        "system-show-group",
+        "system-visible-personal-preferences",
         "system-named-team",
         "system-named-channel",
         "system-reply-destination",
