@@ -31,6 +31,7 @@ import {
 } from "./link-examples.ts";
 import { checkOfflineWindows } from "./local-history.ts";
 import { checkColdOriginalAcquisition } from "./original-acquisition.ts";
+import { checkCachedPdf } from "./pdf.ts";
 import { checkSubmissionRestore } from "./submission.ts";
 import { checkSystemLinks } from "./system-links.ts";
 import { checkSystemPostApp, preserveSourceDraft } from "./system-post-app.tsx";
@@ -249,6 +250,9 @@ export async function resumeRegistryCheck(): Promise<boolean> {
       pending.target.postId !== message
     )
       throw Error("expected the original sign-in destination");
+    await checkCachedPdf(
+      `https://127.0.0.1:${import.meta.env.VITE_UMMKA_CHECK_CACHE_RESTART_PORT}`,
+    );
     await checkLink(first, true);
     await checkLink(second, true);
     await forgetInstallation(first);

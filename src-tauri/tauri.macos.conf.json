@@ -1,0 +1,13 @@
+{
+  "build": {
+    "beforeBundleCommand": "sh scripts/build-macos-pdf.sh"
+  },
+  "bundle": {
+    "macOS": {
+      "signingIdentity": "-",
+      "files": {
+        "XPCServices/Reader.xpc": "target/pdf-reader/Reader.xpc"
+      }
+    }
+  }
+}

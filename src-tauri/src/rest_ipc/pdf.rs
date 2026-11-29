@@ -1,0 +1,245 @@
+use super::{
+    exchange::{ExchangeError, Session},
+    session,
+};
+use crate::{
+    pdf::{Document, Page, PdfError},
+    rest::{TransportError, is_mattermost_id, original_cache::OriginalError},
+    sessions::AccountSessions,
+};
+use serde::Serialize;
+use std::sync::{Arc, Mutex};
+use tauri::{Manager, Resource, ResourceId, Runtime, Webview};
+use tokio_util::sync::CancellationToken;
+
+impl From<ExchangeError> for PdfError {
+    fn from(error: ExchangeError) -> Self {
+        match error {
+            ExchangeError::Transport(TransportError::HistoryStorageUnavailable) => Self::Storage,
+            _ => Self::Closed,
+        }
+    }
+}
+
+struct OpenDocument {
+    pages: i32,
+    lifetime: CancellationToken,
+    native: Arc<Mutex<Option<Document>>>,
+}
+impl Resource for OpenDocument {}
+impl Drop for OpenDocument {
+    fn drop(&mut self) {
+        self.lifetime.cancel();
+    }
+}
+
+impl OpenDocument {
+    fn new(document: Document, pages: i32, session: &Session) -> Self {
+        let lifetime = session.lifetime.child_token();
+        let native = Arc::new(Mutex::new(Some(document)));
+        let end = lifetime.clone();
+        let retained = native.clone();
+        tauri::async_runtime::spawn(async move {
+            end.cancelled().await;
+            let _ =
+                tauri::async_runtime::spawn_blocking(move || drop(retained.lock().unwrap().take()))
+                    .await;
+        });
+        Self {
+            pages,
+            lifetime,
+            native,
+        }
+    }
+
+    async fn check(&self, owner: &Session, sessions: &AccountSessions) -> Result<(), PdfError> {
+        if self.lifetime.is_cancelled() {
+            return Err(PdfError::Closed);
+        }
+        // Each read also observes a logout or replacement from another running copy.
+        if let Err(error) = owner
+            .with_history(sessions, |history| history.read(|_| Ok(())))
+            .await
+        {
+            self.lifetime.cancel();
+            return Err(error.into());
+        }
+        if self.lifetime.is_cancelled() {
+            Err(PdfError::Closed)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct OpenResult {
+    document: ResourceId,
+    pages: i32,
+}
+#[derive(Serialize)]
+pub(crate) struct PageResult {
+    number: i32,
+    #[serde(flatten)]
+    page: Page,
+}
+
+#[tauri::command]
+pub(crate) async fn open_cached_pdf<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    file_id: String,
+) -> Result<OpenResult, PdfError> {
+    if !is_mattermost_id(&file_id) {
+        return Err(PdfError::Invalid);
+    }
+    let owner = session(&webview, rid)?;
+    let sessions = webview.state::<AccountSessions>();
+    let file = owner
+        .with_history(&sessions, move |view| Ok(view.open_original(&file_id)))
+        .await?
+        .map_err(|error| match error {
+            OriginalError::History(crate::history::HistoryError::StaleOwner)
+            | OriginalError::Cancelled => PdfError::Closed,
+            _ => PdfError::Storage,
+        })?
+        .ok_or(PdfError::Missing)?;
+    let (native, pages) = tauri::async_runtime::spawn_blocking(move || Document::open(file))
+        .await
+        .map_err(|_| PdfError::Storage)??;
+    let document = OpenDocument::new(native, pages, &owner);
+    document.check(&owner, &sessions).await?;
+    let id = owner.open_resources()?.add(document);
+    Ok(OpenResult {
+        document: id,
+        pages,
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn read_cached_pdf_page<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    document: ResourceId,
+    number: i32,
+) -> Result<PageResult, PdfError> {
+    let owner = session(&webview, rid)?;
+    let doc = owner
+        .open_resources()?
+        .get::<OpenDocument>(document)
+        .map_err(|_| PdfError::Closed)?;
+    if !(1..=doc.pages).contains(&number) {
+        return Err(PdfError::Page);
+    }
+    let sessions = webview.state::<AccountSessions>();
+    doc.check(&owner, &sessions).await?;
+    let native = doc.native.clone();
+    let lifetime = doc.lifetime.clone();
+    let work = tauri::async_runtime::spawn_blocking(move || {
+        let guard = native.lock().unwrap();
+        if lifetime.is_cancelled() {
+            return Err(PdfError::Closed);
+        }
+        guard.as_ref().ok_or(PdfError::Closed)?.read(number)
+    });
+    let page = tokio::select! {
+        biased;
+        _ = doc.lifetime.cancelled() => return Err(PdfError::Closed),
+        result = work => result.map_err(|_| PdfError::Closed)?,
+    };
+    doc.check(&owner, &sessions).await?;
+    Ok(PageResult {
+        number,
+        page: page?,
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn close_cached_pdf<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    document: ResourceId,
+) -> Result<(), PdfError> {
+    // Retiring the connection cancels all of its document resources.
+    let Ok(owner) = session(&webview, rid) else {
+        return Ok(());
+    };
+    let doc = {
+        let Ok(mut resources) = owner.open_resources() else {
+            return Ok(());
+        };
+        let Ok(doc) = resources.take::<OpenDocument>(document) else {
+            return Ok(());
+        };
+        doc
+    };
+    doc.lifetime.cancel();
+    tauri::async_runtime::spawn_blocking(move || drop(doc.native.lock().unwrap().take()))
+        .await
+        .map_err(|_| PdfError::Closed)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use crate::{
+        history::HistoryDatabase,
+        rest::RestConnection,
+        sessions::{
+            Account,
+            fixture::{TestVault, using},
+        },
+    };
+    use std::path::Path;
+    use std::process::Command;
+
+    const PEER_ROOT: &str = "UMMKA_TEST_PDF_REVOKE_ROOT";
+    const INSTALLATION: &str = "https://pdf-owner.example.test";
+    const USER: &str = "Abc01234567890123456789012";
+
+    #[test]
+    fn retire_pdf_owner_in_peer() {
+        let Some(root) = std::env::var_os(PEER_ROOT) else {
+            return;
+        };
+        let account = Account::new(INSTALLATION, USER).unwrap();
+        HistoryDatabase::retire_existing(Path::new(&root), &account, true).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_peer_retiring_the_generation_invalidates_an_already_checked_read() {
+        let store = tempfile::tempdir().unwrap();
+        let sessions = using(Arc::new(TestVault::with_history(store.path().to_owned())));
+        sessions
+            .activate(INSTALLATION, USER, "pdf-fixture")
+            .await
+            .unwrap();
+        let signed = RestConnection::new(INSTALLATION)
+            .unwrap()
+            .for_account(&sessions, USER)
+            .await
+            .unwrap();
+        let owner = Session::new(signed);
+        let document = OpenDocument {
+            pages: 1,
+            lifetime: owner.lifetime.child_token(),
+            native: Arc::new(Mutex::new(None)),
+        };
+        // A read's first check accepts this generation. A second process can
+        // revoke it while decoding is outside the history/database guard.
+        assert!(document.check(&owner, &sessions).await.is_ok());
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "rest_ipc::pdf::tests::retire_pdf_owner_in_peer"])
+            .env(PEER_ROOT, store.path())
+            .status()
+            .unwrap();
+        assert!(child.success());
+        assert!(!owner.lifetime.is_cancelled());
+        // The same check after decoding refuses that independently retired history.
+        assert!(matches!(
+            document.check(&owner, &sessions).await,
+            Err(PdfError::Closed)
+        ));
+        assert!(document.lifetime.is_cancelled());
+    }
+}
