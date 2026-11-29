@@ -60,6 +60,7 @@ import { checkPostReactions } from "./post-reactions.ts";
 import { checkResultTraversal } from "./result-traversal.ts";
 import { checkSubmissions } from "./submission.ts";
 import { checkFileSubmissions } from "./submission-files.ts";
+import { checkSyncedDrafts } from "./synced-drafts.ts";
 import {
   checkManagedCategoryAssignments,
   checkTeamReads,
@@ -1175,6 +1176,11 @@ export async function checkGeneratedRequests(ports: string[]) {
         teamId,
         userId,
         observed,
+      ),
+    );
+    await fixtureStep("signed-synced-drafts", () =>
+      withVisibleTestWindow(() =>
+        checkSyncedDrafts(`${origin}/synced-drafts`, userId, observed),
       ),
     );
     await checkRoleStorage(accountPrefix, accountRoot, userId);

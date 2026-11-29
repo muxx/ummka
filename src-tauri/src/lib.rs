@@ -122,6 +122,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::delivery::retry_pending_post,
             rest_ipc::delivery::dismiss_pending_post,
             rest_ipc::events::prepare_channel_observer,
+            rest_ipc::events::read_account_event_connection_id,
             rest_ipc::events::set_channel_observer_active,
             rest_ipc::events::run_channel_observer,
             rest_ipc::events::acknowledge_channel_notice,
