@@ -12,12 +12,14 @@ type Source =
   | {
       kind: "post";
       id: string;
-      namedChannel?: {
-        teamId: string;
-        channelId: string;
-        kind: "O" | "P";
-        joined: boolean;
-      };
+      namedChannel?:
+        | { kind: "G"; channelId: string }
+        | {
+            teamId: string;
+            channelId: string;
+            kind: "O" | "P";
+            joined: boolean;
+          };
     };
 
 export async function inspectPostTarget(
@@ -55,11 +57,13 @@ export async function inspectPostTarget(
     const namedChannel = source.kind === "post" ? source.namedChannel : null;
     if (
       namedChannel &&
-      (destination.team?.id !== namedChannel.teamId ||
-        !destination.team.joined ||
-        destination.channel.id !== namedChannel.channelId ||
+      (destination.channel.id !== namedChannel.channelId ||
         destination.channel.kind !== namedChannel.kind ||
-        destination.channel.joined !== namedChannel.joined)
+        ("teamId" in namedChannel
+          ? destination.team?.id !== namedChannel.teamId ||
+            !destination.team.joined ||
+            destination.channel.joined !== namedChannel.joined
+          : destination.team !== null || !destination.channel.joined))
     )
       return { kind: "unavailable" } as const;
     const step = nextPostDestinationStep(destination, selectedTeamId);

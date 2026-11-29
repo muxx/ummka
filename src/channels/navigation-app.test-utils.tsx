@@ -75,6 +75,7 @@ export function fixture({
   collapsed = true,
   cross = false,
   direct = false,
+  group = false,
   archivedHome = false,
   fileSearch = true,
   homeKind = "O",
@@ -86,6 +87,7 @@ export function fixture({
   collapsed?: boolean;
   cross?: boolean;
   direct?: boolean;
+  group?: boolean;
   archivedHome?: boolean;
   fileSearch?: boolean;
   homeKind?: "O" | "P" | "D" | "G";
@@ -136,12 +138,21 @@ export function fixture({
           name:
             id === home
               ? homeName
-              : direct && id === design
-                ? [user, "z".repeat(26)].join("__")
-                : name,
+              : group && id === design
+                ? "b".repeat(40)
+                : direct && id === design
+                  ? [user, "z".repeat(26)].join("__")
+                  : name,
           displayName: direct && id === design ? "" : name,
           header: id === home ? homeHeader : "",
-          type: id === home ? homeKind : direct && id === design ? "D" : "O",
+          type:
+            id === home
+              ? homeKind
+              : group && id === design
+                ? "G"
+                : direct && id === design
+                  ? "D"
+                  : "O",
           deleteAt: archivedHome && id === home ? 1 : 0,
         },
         membership: { userId: user, channelId: id, roles: "writer" },
@@ -403,6 +414,17 @@ export function fixture({
     })),
     resolveConversationIdentifier:
       vi.fn<Account["resolveConversationIdentifier"]>(),
+    readGroupLinkDestination: vi.fn<Account["readGroupLinkDestination"]>(
+      async (teamName) => ({
+        kind: "group",
+        team: {
+          id: targetTeam,
+          name: teamName,
+          displayName: targetInfo.team.displayName,
+        },
+        channelId: design,
+      }),
+    ),
     readNamedChannelDestination:
       vi.fn<Account["readNamedChannelDestination"]>(),
     readOwnChannelJoinRequest: vi

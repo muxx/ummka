@@ -89,6 +89,7 @@ type Position = {
       });
   sidebar: TeamSidebar;
   membership: string;
+  reopenConversation?: boolean;
   resultFile?: string;
   resultArrow?: -1 | 1;
   system?: SystemPostRequest;
@@ -381,14 +382,16 @@ export function useMessageNavigation(
     });
   }
   async function open(
-    source: Source,
+    input: Source | ((signal: AbortSignal) => Promise<Source>),
     originSignal: AbortSignal,
     origin: HTMLElement | SystemOrigin,
     saved?: SavedCollectionOrigin,
   ) {
     const system = origin instanceof HTMLElement ? undefined : origin;
     if (!connection || !directory || originSignal.aborted) return;
-    if (!source.result) stopBrowser();
+    const resolve = typeof input === "function" ? input : undefined;
+    let source = typeof input === "function" ? undefined : input;
+    if (!source?.result) stopBrowser();
     if (!online) {
       system?.request.stop("paused", "offline");
       return;
@@ -419,7 +422,7 @@ export function useMessageNavigation(
       setModal(null);
     };
     const text = copy[language];
-    const bareChannel = source.kind === "channel" && source.postId === null;
+    const bareLink = system?.request.target.postId === null;
     let joined: MembershipTarget[] = [];
     let acceptedConsent: DestinationConsent | undefined;
     let presented = false;
@@ -437,11 +440,11 @@ export function useMessageNavigation(
         consent?: DestinationConsent;
       },
     ) {
-      if (reason && source.result?.refuse && !joined.length) {
+      if (reason && source?.result?.refuse && !joined.length) {
         source.result.refuse(reason);
         return;
       }
-      if (bareChannel && system && !presented && !membershipDetail()) {
+      if (bareLink && system && !presented && !membershipDetail()) {
         setModal(null);
         system.request.stop(
           reason === "unavailable" ? "unavailable" : "failed",
@@ -452,13 +455,13 @@ export function useMessageNavigation(
         kind: "error",
         text: [membershipDetail(), message].filter(Boolean).join(" "),
         close: restore,
-        ...(bareChannel && { heading: text.openChannel }),
+        ...(bareLink && { heading: text.openChannel }),
         ...(system && !system.request.published && { closeLabel: true }),
         ...details,
       });
     }
     function reportDestination(reason: "failed" | "unavailable" | "deleted") {
-      if (bareChannel && system) {
+      if (bareLink && system) {
         setModal(null);
         system.request.stop(reason === "failed" ? "failed" : "unavailable");
       } else if (reason === "failed") error(text.failed, reason);
@@ -500,6 +503,11 @@ export function useMessageNavigation(
         reportDestination("failed");
         return;
       }
+      if (resolve) source = await resolve(signal);
+      signal.throwIfAborted();
+      if (!source) return;
+      const hasPost =
+        !("inspectDestination" in source) || source.postId !== null;
       route = openPostNavigation(
         connection,
         source,
@@ -508,7 +516,7 @@ export function useMessageNavigation(
           ask({
             kind: "consent",
             step,
-            hasPost: source.kind !== "channel" || source.postId !== null,
+            hasPost,
             previousMembership: membershipDetail(),
           }),
         signal,
@@ -603,7 +611,9 @@ export function useMessageNavigation(
               : step.kind === "confirmPrivateChannel" &&
                 step.channel.id === failed.id);
           const channelChanged =
-            bareChannel && target.kind === "destinationChanged";
+            source.kind === "channel" &&
+            source.postId === null &&
+            target.kind === "destinationChanged";
           error(
             channelChanged
               ? text.channelChanged
@@ -645,10 +655,20 @@ export function useMessageNavigation(
         reportDestination("failed");
         return;
       }
-      if (!sidebar.data.channels.some((row) => row.id === target.channelId)) {
+      const room = sidebar.data.channels.find(
+        (row) => row.id === target.channelId,
+      );
+      if (
+        !room ||
+        (source.kind === "group" &&
+          (room.kind !== "G" ||
+            room.name !== source.groupName ||
+            room.deleteAt !== 0))
+      ) {
         reportDestination("unavailable");
         return;
       }
+      const acceptedSource = source;
       const destination: Position = {
         request: {
           ...(target.kind === "ready"
@@ -660,6 +680,7 @@ export function useMessageNavigation(
         },
         sidebar,
         membership: membershipDetail(),
+        ...(source.kind === "group" && { reopenConversation: true }),
         ...(source.kind === "file" &&
           source.result && { resultFile: source.id }),
         ...(source.result?.arrow && { resultArrow: source.result.arrow }),
@@ -671,7 +692,7 @@ export function useMessageNavigation(
       const channelId = target.channelId;
       function commit() {
         signal.throwIfAborted();
-        if (source.result && current.current?.controller === task)
+        if (acceptedSource.result && current.current?.controller === task)
           current.current = null;
         setModal(null);
         system?.request.positioned(channelId);
@@ -680,7 +701,7 @@ export function useMessageNavigation(
           savedSurfaces.current.add(destination.saved.teamId);
         setSavedReturn(null);
         setPosition(destination);
-        source.onAccepted?.();
+        acceptedSource.onAccepted?.();
       }
       if (
         !(await selectTeam(team, signal, commit, {
@@ -688,7 +709,7 @@ export function useMessageNavigation(
           fromTeam:
             saved?.teamId ??
             system?.request.publishedFromTeam ??
-            (source.result || source.kind === "channel"
+            (source.result || "inspectDestination" in source
               ? (sourceDirectory.selectedTeam ?? undefined)
               : undefined),
         })) &&

@@ -4155,16 +4155,13 @@ test("an already joined archived channel reaches the shared sidebar selection ga
   expect(account.changeOwnMembership).not.toHaveBeenCalled();
 });
 
-test.each([
-  { kind: "group-name", name: "g".repeat(40) },
-  { kind: "user-id", id: "p".repeat(26) },
-] as const)(
+test.each([{ kind: "user-id", id: "p".repeat(26) }] as const)(
   "a decoded $kind on a channels URL still reports unsupported",
   async (target) => {
     const { account } = boot();
     await screen.findByRole("textbox", { name: "Message #Home…" });
     account.resolveConversationIdentifier.mockResolvedValue(target);
-    const identifier = target.kind === "group-name" ? target.name : target.id;
+    const identifier = target.id;
     act(() => enqueue("other", `${base}/winter/channels/${identifier}`));
     await screen.findByText("This type of system link is not supported yet.", {
       exact: false,
@@ -4731,4 +4728,161 @@ test("an unconfirmed withdrawal survives dismissal and rechecks the server once"
   fireEvent(modal, new Event("cancel", { cancelable: true }));
   await waitFor(() => expect(queue).toHaveLength(0));
   expect(draft.value).toBe("Original unfinished draft");
+});
+
+const groupSlug = "b".repeat(40);
+function groupWindow(cross = false) {
+  const fixture = boot({ cross, group: true });
+  fixture.account.resolveConversationIdentifier.mockImplementation(
+    async (_target, known) => ({
+      kind: "group-name",
+      name: groupSlug,
+      id: known?.kind === "G" ? known.id : undefined,
+    }),
+  );
+  fixture.account.readPostDestination.mockImplementation(async (postId) => ({
+    postId,
+    channel: { id: design, kind: "G", joined: true, displayName: "Design" },
+    team: null,
+  }));
+  return fixture;
+}
+test("a system group link opens its empty feed in the addressed team and restores visibility after selecting it", async () => {
+  const { account } = groupWindow(true);
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  act(() => enqueue("group", `${base}/summer/messages/${groupSlug}`));
+  await waitFor(() => expect(acks).toHaveLength(1));
+  expect(account.readGroupLinkDestination).toHaveBeenCalledWith(
+    "summer",
+    groupSlug,
+    design,
+    expect.any(AbortSignal),
+  );
+  expect(account.selectJoinedTeam).toHaveBeenCalledWith(summer);
+  expect(account.reopenKnownConversation).toHaveBeenCalledExactlyOnceWith(
+    summer,
+    design,
+    expect.any(AbortSignal),
+  );
+  expect(account.selectSidebarChannel.mock.invocationCallOrder[0]).toBeLessThan(
+    account.reopenKnownConversation.mock.invocationCallOrder[0],
+  );
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+  expect(account.changeOwnMembership).not.toHaveBeenCalled();
+});
+test("a channel ID resolved to a group focuses its reply under the linked team", async () => {
+  const { account } = groupWindow(true);
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  account.resolveConversationIdentifier.mockResolvedValue({
+    kind: "group-name",
+    name: groupSlug,
+    id: design,
+  });
+  act(() =>
+    enqueue("group-reply", `${base}/summer/channels/${design}/${reply.id}`),
+  );
+  await waitFor(() =>
+    expect(acks).toEqual([{ id: "group-reply", row: reply.id, thread: true }]),
+  );
+  expect(account.readGroupLinkDestination).toHaveBeenCalledWith(
+    "summer",
+    groupSlug,
+    design,
+    expect.any(AbortSignal),
+  );
+  expect(account.readPostAnchor).toHaveBeenCalledExactlyOnceWith(
+    reply.id,
+    expect.any(AbortSignal),
+  );
+  expect(account.reopenKnownConversation).toHaveBeenCalledTimes(1);
+});
+test.each([
+  "unavailable",
+  "other-group",
+  "no-membership",
+  "wrong-type",
+  "team-required",
+] as const)(
+  "a group link rejected for %s leaves the origin draft and sidebar intact",
+  async (reason) => {
+    const { account, targetInfo } = groupWindow();
+    const origin = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message #Home…",
+    });
+    if (reason === "unavailable")
+      account.readGroupLinkDestination.mockResolvedValue({
+        kind: "unavailable",
+      });
+    else if (reason === "team-required")
+      account.readGroupLinkDestination.mockResolvedValue({
+        kind: "join-team",
+        team: { id: winter, name: "winter", displayName: "Winter" },
+      });
+    else if (reason === "wrong-type")
+      account.readPostDestination.mockResolvedValue(targetInfo);
+    else
+      account.readPostDestination.mockResolvedValue({
+        postId: reply.id,
+        team: null,
+        channel: {
+          id: reason === "other-group" ? "e".repeat(26) : design,
+          kind: "G",
+          joined: reason !== "no-membership",
+          displayName: "Design",
+        },
+      });
+    act(() =>
+      enqueue(
+        "unavailable-group",
+        `${base}/winter/messages/${groupSlug}/${reply.id}`,
+      ),
+    );
+    await screen.findByText(/unavailable|no longer available/i);
+    expect(account.readPostAnchor).not.toHaveBeenCalled();
+    expect(account.reopenKnownConversation).not.toHaveBeenCalled();
+    expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+    expect(account.changeOwnMembership).not.toHaveBeenCalled();
+    expect(origin.value).toBe("Original unfinished draft");
+    expect(acks).toHaveLength(0);
+  },
+);
+
+test.each(["Cancel", "Join and open"] as const)(
+  "a bare group link uses explicit team consent (%s) and never joins a channel",
+  async (action) => {
+    const { account } = groupWindow();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    account.readGroupLinkDestination
+      .mockResolvedValueOnce(joinNamedTeam)
+      .mockResolvedValueOnce(joinNamedTeam);
+    account.changeOwnMembership.mockResolvedValue({ kind: "applied" });
+    act(() => enqueue("consent", `${base}/winter/messages/${groupSlug}`));
+    const prompt = within(
+      await screen.findByRole("dialog", { name: "Join the team “Winter”?" }),
+    );
+    expect(account.changeOwnMembership).not.toHaveBeenCalled();
+    fireEvent.click(prompt.getByRole("button", { name: action }));
+    await waitFor(() => expect(acks).toHaveLength(1));
+    if (action === "Cancel") {
+      expect(account.changeOwnMembership).not.toHaveBeenCalled();
+      expect(account.reopenKnownConversation).not.toHaveBeenCalled();
+    } else {
+      expect(account.changeOwnMembership).toHaveBeenCalledExactlyOnceWith(
+        { kind: "team", id: winter },
+        "join",
+        expect.any(AbortSignal),
+      );
+      expect(account.reopenKnownConversation).toHaveBeenCalledTimes(1);
+    }
+  },
+);
+test("a failed local group selection leaves visibility untouched", async () => {
+  const { account } = groupWindow();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  account.selectSidebarChannel.mockResolvedValueOnce(false);
+  act(() => enqueue("storage", `${base}/winter/messages/${groupSlug}`));
+  await waitFor(() => expect(account.selectSidebarChannel).toHaveBeenCalled());
+  await screen.findByText(/couldn.t open.*channel/i);
+  expect(account.reopenKnownConversation).not.toHaveBeenCalled();
+  expect(acks).toHaveLength(0);
 });

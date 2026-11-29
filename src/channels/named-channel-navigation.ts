@@ -3,9 +3,9 @@ import type { inspectConversationTarget } from "./inspect-conversation-target.ts
 import { inspectPostTarget } from "./inspect-post-target.ts";
 
 type Named = Awaited<ReturnType<typeof inspectConversationTarget>>;
-export type NamedLinkScope = {
+export type ConversationLinkScope = {
   teamId?: string;
-  channel?: { id: string; type: "O" | "P" };
+  channel?: { id: string; type: "O" | "P" | "G" };
 };
 
 // The server may expose the channel only after the user joins its team.
@@ -19,7 +19,7 @@ export function namedChannelNavigation(
     >,
   postId: string | null,
   refresh: (signal: AbortSignal) => Promise<Named>,
-  scope: NamedLinkScope = {},
+  scope: ConversationLinkScope = {},
 ) {
   async function inspectDestination(signal: AbortSignal) {
     signal.throwIfAborted();

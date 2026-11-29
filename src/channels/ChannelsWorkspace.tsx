@@ -248,6 +248,7 @@ function confirmVisiblePost(
   scene: HTMLElement,
   control: HTMLElement,
   inThread: boolean,
+  onVisible?: () => void,
 ) {
   if (
     request.signal.aborted ||
@@ -275,14 +276,17 @@ function confirmVisiblePost(
       Math.max(pane.left, box.left, focus.left) &&
     Math.min(pane.bottom, box.bottom, focus.bottom) >
       Math.max(pane.top, box.top, focus.top)
-  )
+  ) {
+    onVisible?.();
     request.shown(row.dataset.postId);
+  }
 }
 
 function confirmVisibleChannel(
   request: SystemPostRequest,
   scene: HTMLElement,
   channelId: string,
+  onVisible?: () => void,
 ) {
   if (
     request.signal.aborted ||
@@ -306,8 +310,10 @@ function confirmVisibleChannel(
       Math.max(0, box.left, windowBox.left) &&
     Math.min(window.innerHeight, box.bottom, windowBox.bottom) >
       Math.max(0, box.top, windowBox.top)
-  )
+  ) {
+    onVisible?.();
     request.shown(channelId);
+  }
 }
 
 export function ChannelsWorkspace({
@@ -1127,6 +1133,9 @@ export function ChannelsWorkspace({
   ]);
 
   const reopen = useReopenConversation(workspace);
+  const reopenLandedConversation = useEffectEvent((id: string) => {
+    void reopen.open(id);
+  });
   function choose(
     id: string,
     returning = false,
@@ -2876,14 +2885,23 @@ export function ChannelsWorkspace({
     const scene = host.current;
     if (!scene) return;
     const inThread = Boolean(timeline.focus?.focusedReply);
+    const reopenLanded = () => {
+      if (position.reopenConversation && chosen)
+        reopenLandedConversation(chosen);
+    };
     const check = () => {
       if (channelRequest) {
-        confirmVisibleChannel(request, scene, channelRequest.channelId);
+        confirmVisibleChannel(
+          request,
+          scene,
+          channelRequest.channelId,
+          reopenLanded,
+        );
         return;
       }
       const focused = document.activeElement;
       if (focused instanceof HTMLElement)
-        confirmVisiblePost(request, scene, focused, inThread);
+        confirmVisiblePost(request, scene, focused, inThread, reopenLanded);
     };
     let frame: number | null = null;
     function cancel() {

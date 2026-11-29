@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { groupConversationNavigation } from "../../../src/channels/group-conversation-navigation.ts";
 import { namedChannelNavigation } from "../../../src/channels/named-channel-navigation.ts";
 import { openPostNavigation } from "../../../src/channels/post-navigation.ts";
 import { accountChannelJoinRequests } from "../../../src/mattermost/account-channel-join-request.ts";
@@ -6,7 +7,10 @@ import {
   readFileAnchor,
   readPostAnchor,
 } from "../../../src/mattermost/message-anchors.ts";
-import { readNamedChannelDestination } from "../../../src/mattermost/named-channel-destination.ts";
+import {
+  readGroupLinkDestination,
+  readNamedChannelDestination,
+} from "../../../src/mattermost/named-channel-destination.ts";
 import {
   changeOwnMembership,
   type MembershipChange,
@@ -317,4 +321,46 @@ export async function checkJoinPostTarget(
     { kind: "applied" },
   );
   assert.equal(await joinedTeam(), false);
+}
+
+export async function checkGroupLink(
+  viewer: Configuration,
+  viewerId: string,
+  team: { id: string; name: string },
+  group: { id: string; name: string },
+  reply: string,
+  root: string,
+  foreign: string,
+) {
+  const account = {
+    ...viewerAccount(viewer, viewerId),
+    readGroupLinkDestination: (
+      teamName: string,
+      name: string,
+      id?: string,
+      signal?: AbortSignal,
+    ) => readGroupLinkDestination(viewer, viewerId, teamName, name, id, signal),
+  };
+  const inspect = (id: string | null) =>
+    groupConversationNavigation(
+      account,
+      team.name,
+      group.name,
+      id,
+      {},
+    ).inspectDestination(new AbortController().signal);
+  assert.deepEqual(await inspect(null), {
+    kind: "channelReady",
+    teamId: team.id,
+    channelId: group.id,
+  });
+  const target = await inspect(reply);
+  assert.ok(
+    target.kind === "ready" &&
+      target.teamId === team.id &&
+      target.channelId === group.id &&
+      target.rootId === root &&
+      target.postId === reply,
+  );
+  assert.deepEqual(await inspect(foreign), { kind: "unavailable" });
 }

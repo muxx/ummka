@@ -2,6 +2,7 @@ import type { LocalPending } from "../mattermost/account-membership.ts";
 import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import type { MembershipTarget } from "../mattermost/own-membership.ts";
+import type { groupConversationNavigation } from "./group-conversation-navigation.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
 import type { namedChannelNavigation } from "./named-channel-navigation.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -13,12 +14,14 @@ type Account = Pick<
   | "readPostDestination"
   | "changeOwnMembership"
 >;
-type NamedRoute = ReturnType<typeof namedChannelNavigation>;
+type ConversationRoute =
+  | ReturnType<typeof namedChannelNavigation>
+  | ReturnType<typeof groupConversationNavigation>;
 export type MembershipReceipt = MembershipTarget & { name?: string };
-type Source = Parameters<typeof inspectPostTarget>[1] | NamedRoute;
+type Source = Parameters<typeof inspectPostTarget>[1] | ConversationRoute;
 type Step = Awaited<
   | ReturnType<typeof inspectPostTarget>
-  | ReturnType<NamedRoute["inspectDestination"]>
+  | ReturnType<ConversationRoute["inspectDestination"]>
 >;
 type Consent = Extract<Step, { kind: "joinTeam" | "confirmPrivateChannel" }>;
 
@@ -61,7 +64,7 @@ export function openPostNavigation(
       let step: Step;
       try {
         step =
-          origin.kind === "channel"
+          "inspectDestination" in origin
             ? await origin.inspectDestination(signal)
             : await inspectPostTarget(account, origin, selectedTeamId, signal);
       } catch (error) {
@@ -153,7 +156,7 @@ export function openPostNavigation(
         };
       joined.push(target);
       onJoined?.(
-        origin.kind === "channel"
+        "inspectDestination" in origin
           ? {
               ...target,
               name:

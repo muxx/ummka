@@ -16,6 +16,7 @@ export type KnownChannelName = {
   userId: string;
   team: string;
   name: string;
+  id?: string;
   kind: "O" | "P" | "D" | "G";
 };
 const unavailable = { kind: "unavailable" } as const;
@@ -24,8 +25,10 @@ function user(id: string | null) {
   return isMattermostId(id) ? { kind: "user-id" as const, id } : unavailable;
 }
 
-function group(name: string) {
-  return { kind: "group-name" as const, name };
+const groupName = /^[0-9a-f]{40}$/u;
+
+function group(name: string, id?: string) {
+  return { kind: "group-name" as const, name, ...(id && { id }) };
 }
 
 function named(name: string) {
@@ -58,12 +61,8 @@ async function byChannelId(
         const id = directPartnerId(channel.name, userId);
         if (id) return { kind: "user-id" as const, id };
       }
-      if (
-        channel.type === "G" &&
-        channel.name.length === 40 &&
-        isConversationIdentifier(channel.name)
-      )
-        return group(channel.name);
+      if (channel.type === "G" && groupName.test(channel.name))
+        return group(channel.name, channel.id);
     }
     if (
       (channel.type === "O" || channel.type === "P") &&
@@ -106,28 +105,29 @@ export async function resolveConversationIdentifier(
       "Invalid Mattermost conversation link for this account.",
     );
   const name = target.identifier.toLowerCase();
-  if (target.route === "messages") {
-    if (name.startsWith("@"))
-      return name.length > 1
-        ? { kind: "username" as const, name: name.slice(1) }
-        : unavailable;
-    if (name.includes("@")) return { kind: "email" as const, email: name };
-    if (name.length === 40) return group(name);
-    return user(target.identifier);
-  }
-  if (target.route !== "channels") return unavailable;
   // A known name disambiguates this account and team only. It never grants membership.
   const match =
     known?.serverUrl === target.serverUrl &&
     known.userId === userId &&
     known.team === target.team &&
     known.name === target.identifier;
+  if (target.route === "messages") {
+    if (name.startsWith("@"))
+      return name.length > 1
+        ? { kind: "username" as const, name: name.slice(1) }
+        : unavailable;
+    if (name.includes("@")) return { kind: "email" as const, email: name };
+    if (groupName.test(name))
+      return group(name, match && known.kind === "G" ? known.id : undefined);
+    return user(target.identifier);
+  }
+  if (target.route !== "channels") return unavailable;
   if (name.length === 26) {
     if (match || !isMattermostId(name)) return named(name);
     return byChannelId(config, target.identifier, userId, signal);
   }
-  if ((match && known.kind === "G") || (!match && name.length === 40))
-    return group(name);
+  if (groupName.test(name) && (!match || known.kind === "G"))
+    return group(name, match ? known.id : undefined);
   if (/^[a-z0-9]{26}__[a-z0-9]{26}$/u.test(name))
     return user(directPartnerId(name, userId));
   return named(name);

@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { NamedLinkScope } from "../channels/named-channel-navigation.ts";
+import type { ConversationLinkScope } from "../channels/named-channel-navigation.ts";
 import type { BookmarkLinkTarget } from "../channels/PublishedPostLink.tsx";
 import type { MembershipReceipt } from "../channels/post-navigation.ts";
 import type { PublishedReadingProposal } from "../channels/published-reading-history.ts";
@@ -32,30 +32,22 @@ import { membershipConfirmationText } from "./use-message-navigation";
 type Target =
   | Extract<ChannelsTarget, { kind: "permalink" }>
   | (Extract<ChannelsTarget, { kind: "conversation" }> & {
-      route: "channels";
       postId: string;
     });
 
 type ChannelTarget = Extract<ChannelsTarget, { kind: "conversation" }> & {
-  route: "channels";
   postId: null;
 };
-type RejectedTarget = Exclude<ChannelsTarget, Target | ChannelTarget>;
+type RejectedTarget = Exclude<ChannelsTarget, { kind: "permalink" }>;
 
 function isChannelTarget(target?: ChannelsTarget): target is ChannelTarget {
-  return (
-    target?.kind === "conversation" &&
-    target.route === "channels" &&
-    target.postId === null
-  );
+  return target?.kind === "conversation" && target.postId === null;
 }
 
 function isPostTarget(target: ChannelsTarget | undefined): target is Target {
   return (
     target?.kind === "permalink" ||
-    (target?.kind === "conversation" &&
-      target.route === "channels" &&
-      target.postId !== null)
+    (target?.kind === "conversation" && target.postId !== null)
   );
 }
 type RejectedLink =
@@ -77,7 +69,7 @@ export type SystemPostRequest = {
   publishedFromTeam?: string;
   signal: AbortSignal;
   matchesUser: (userId: string) => boolean;
-  readonly namedScope: NamedLinkScope;
+  readonly conversationScope: ConversationLinkScope;
   readonly confirmedMembership: readonly MembershipReceipt[];
   rememberMembership: (membership: MembershipReceipt) => void;
   positioned: (channelId?: string) => void;
@@ -114,7 +106,7 @@ type Gate = {
   deliveryId: string;
   route: AccountChannelsLink | null;
   memberships: Map<MembershipTarget["kind"], MembershipReceipt>;
-  namedScope: NamedLinkScope;
+  conversationScope: ConversationLinkScope;
   membershipUserId?: string;
   source?: PublishedSource;
   stopWatchingSource?: () => void;
@@ -142,7 +134,7 @@ function makeGate(
     settled,
     finish,
     memberships: new Map(),
-    namedScope: {},
+    conversationScope: {},
   };
 }
 
@@ -289,7 +281,7 @@ export function useSystemPermalink(
     const target = gate?.route?.target;
     if (
       gate &&
-      (target?.kind === "permalink" || isChannelTarget(target)) &&
+      (isPostTarget(target) || isChannelTarget(target)) &&
       target.serverUrl !== serverUrl
     ) {
       gate.controller?.abort();
@@ -479,12 +471,12 @@ export function useSystemPermalink(
             if (gate.membershipUserId !== id) {
               gate.membershipUserId = id;
               gate.memberships.clear();
-              gate.namedScope = {};
+              gate.conversationScope = {};
             }
             return true;
           },
-          get namedScope() {
-            return gate.namedScope;
+          get conversationScope() {
+            return gate.conversationScope;
           },
           get confirmedMembership() {
             return [...gate.memberships.values()];
@@ -519,7 +511,8 @@ export function useSystemPermalink(
               setState({
                 kind,
                 serverUrl: target.serverUrl,
-                place: "channels",
+                place:
+                  target.kind === "conversation" ? target.route : "channels",
                 id: gate.deliveryId,
                 close: () => finish(gate, "dismissed"),
               });

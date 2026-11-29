@@ -12,6 +12,7 @@ import {
   type ChannelBookmarkWrites,
   createChannelBookmarkWrites,
 } from "../channels/channel-bookmark-writes.ts";
+import { groupConversationNavigation } from "../channels/group-conversation-navigation.ts";
 import { inspectConversationTarget } from "../channels/inspect-conversation-target.ts";
 import { namedChannelNavigation } from "../channels/named-channel-navigation.ts";
 import {
@@ -626,9 +627,10 @@ function AccountWindow({
             : undefined;
           const sidebar = team ? await owner.readTeamSidebar(team.id) : null;
           active?.throwIfAborted();
-          const kind = sidebar?.data.channels.find(
+          const knownRoom = sidebar?.data.channels.find(
             ({ name }) => name === target.identifier,
-          )?.kind;
+          );
+          const kind = knownRoom?.kind;
           const known: KnownChannelName | undefined =
             kind === "O" || kind === "P" || kind === "D" || kind === "G"
               ? {
@@ -636,6 +638,7 @@ function AccountWindow({
                   userId,
                   team: target.team,
                   name: target.identifier,
+                  ...(kind === "G" && { id: knownRoom?.id }),
                   kind,
                 }
               : undefined;
@@ -643,12 +646,32 @@ function AccountWindow({
         };
         await messages.open(
           target.kind === "conversation"
-            ? namedChannelNavigation(
-                owner,
-                target.postId,
-                (active) => inspect(target, active),
-                request.namedScope,
-              )
+            ? async (active) => {
+                const first = await inspect(target, active);
+                if (
+                  first.kind === "conversation-address" &&
+                  first.address.kind === "group-name"
+                )
+                  return groupConversationNavigation(
+                    owner,
+                    target.team,
+                    first.address.name,
+                    target.postId,
+                    request.conversationScope,
+                    first.address.id,
+                  );
+                let initial = true;
+                return namedChannelNavigation(
+                  owner,
+                  target.postId,
+                  (next) => {
+                    if (!initial) return inspect(target, next);
+                    initial = false;
+                    return Promise.resolve(first);
+                  },
+                  request.conversationScope,
+                );
+              }
             : { kind: "post", id: target.postId },
           signal,
           {

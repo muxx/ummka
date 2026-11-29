@@ -54,6 +54,10 @@ describe("conversation link identifiers", () => {
     ["messages/no-such-route", { kind: "unavailable" }],
     ["messages/@", { kind: "unavailable" }],
     [`channels/${hash}`, { kind: "group-name", name: hash }],
+    [
+      `channels/${"g".repeat(40)}`,
+      { kind: "channel-name", name: "g".repeat(40) },
+    ],
     [`channels/${me}__${peer}`, { kind: "user-id", id: peer }],
     [`channels/${peer}__${me}`, { kind: "user-id", id: peer }],
     [`channels/${me}__${me}`, { kind: "user-id", id: me }],
@@ -130,7 +134,7 @@ describe("conversation link identifiers", () => {
   });
   it.each([
     ["D", `${me}__${peer}`, { kind: "user-id", id: peer }],
-    ["G", hash, { kind: "group-name", name: hash }],
+    ["G", hash, { kind: "group-name", name: hash, id: room }],
   ] as const)(
     "reads %s from the same by-ID response",
     async (type, name, want) => {

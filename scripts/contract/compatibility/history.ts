@@ -76,7 +76,11 @@ import { checkFocusedConversation } from "./focused-conversation.ts";
 import { checkGuestTagPolicy } from "./guest-tag-policy.ts";
 import { verifyHistoryRefresh } from "./history-refresh.ts";
 import { checkIntegrationCards } from "./integration-cards.ts";
-import { checkJoinPostTarget, checkRequestLink } from "./join-post-target.ts";
+import {
+  checkGroupLink,
+  checkJoinPostTarget,
+  checkRequestLink,
+} from "./join-post-target.ts";
 import { checkKnownConversationVisibility } from "./known-conversation-visibility.ts";
 import {
   checkChannelRoster,
@@ -1407,6 +1411,32 @@ assert.deepEqual(
   await readGroupLinkDestination(outsider, observer.id, team.name, group.name),
   { kind: "unavailable" },
 );
+const groupRoot = await (
+  await create(
+    "posts",
+    { channel_id: group.id, message: "Group root" },
+    readerToken,
+  )
+).json();
+const groupReply = await (
+  await create(
+    "posts",
+    { channel_id: group.id, root_id: groupRoot.id, message: "Group reply" },
+    readerToken,
+  )
+).json();
+await checkGroupLink(
+  groupReader,
+  reader.id,
+  emptyTeam,
+  group,
+  groupReply.id,
+  groupRoot.id,
+  root.id,
+);
+console.log(
+  `Mattermost ${version} opened a linked group reply in its addressed team and rejected a post from another channel.`,
+);
 // Mattermost reserves real group hashes even in the separate namespace of a team.
 assert.match(group.name, /^[a-f0-9]{40}$/u);
 const duplicateGroupName = await fetch(`${base}/api/v4/channels`, {
@@ -1779,6 +1809,7 @@ assert.deepEqual(await classify(dm.id, 200), { kind: "user-id", id: user.id });
 assert.deepEqual(await classify(group.id, 200), {
   kind: "group-name",
   name: group.name,
+  id: group.id,
 });
 assert.deepEqual(await classify("q".repeat(26), 404), {
   kind: "channel-name",
