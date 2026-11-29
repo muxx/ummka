@@ -139,6 +139,7 @@ export async function respondToWorkspace(
     systemLinks = false,
     acceptedThreadReply = false,
     ordinaryReadingThread = false,
+    directoryQueryPurpose,
     browserToken = "fixture-browser-action",
     creation,
     visible,
@@ -148,6 +149,7 @@ export async function respondToWorkspace(
     systemLinks?: boolean;
     acceptedThreadReply?: boolean;
     ordinaryReadingThread?: boolean;
+    directoryQueryPurpose?: string;
     browserToken?: string;
     creation?: { channel?: typeof publicRoom };
     visible?: WorkspaceFixtureState;
@@ -631,7 +633,11 @@ export async function respondToWorkspace(
       Object.fromEntries(url.searchParams),
       listRooms ? { page: "0", per_page: "50" } : { name: "release" },
     );
-    return json([publicRoom], listRooms ? "directory-page" : "directory-query");
+    const room =
+      queryRooms && directoryQueryPurpose
+        ? { ...publicRoom, purpose: directoryQueryPurpose }
+        : publicRoom;
+    return json([room], listRooms ? "directory-page" : "directory-query");
   }
   if (joinedPosts) {
     assert.ok(

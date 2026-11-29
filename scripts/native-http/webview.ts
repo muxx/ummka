@@ -1958,6 +1958,9 @@ export function webviewServers(
       visits.includes("allow-design-posts"),
       {
         joinedPublicRoom: visits.includes("directory-join"),
+        directoryQueryPurpose: visits.includes("directory-query")
+          ? "Updated release announcements"
+          : undefined,
         acceptedThreadReply:
           visits.includes("live-window-send-reply") ||
           composerReply !== undefined,
