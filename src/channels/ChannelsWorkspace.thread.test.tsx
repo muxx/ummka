@@ -3992,6 +3992,66 @@ test("the current unsaved reply stays selectable after the signed root deletion"
   }
 });
 
+test.each([
+  { status: 404, restricted: false, keepsDraft: true },
+  { status: 403, restricted: false, keepsDraft: false },
+  { status: 404, restricted: true, keepsDraft: false },
+])(
+  "a signed deletion after an exact $status with history cutoff $restricted retains the open draft only while authorized",
+  async ({ status, restricted, keepsDraft }) => {
+    const { account, openThread, deliver } = liveWorkspace(false);
+    const pending =
+      deferred<Awaited<ReturnType<Connection["readThreadPage"]>>>();
+    account.readThreadPage.mockReturnValueOnce(pending.promise);
+    const pane = within(await openThread());
+    const draft = "  Keep this reply 🐻\n";
+    const editor = pane.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply in thread…",
+    });
+    fireEvent.change(editor, { target: { value: draft } });
+    await act(async () => {
+      pending.reject(new ResponseError(new Response(null, { status })));
+    });
+    await pane.findByText("This thread is no longer available.");
+    expect(pane.queryByText(root.message)).toBeNull();
+    expect(pane.queryByDisplayValue(draft)).toBeNull();
+    account.applyChannelPostEvents.mockImplementation(async (_, changes) => ({
+      result: { kind: "applied" },
+      changes: changes.map(({ channelId, postId }) => ({
+        kind: "remove",
+        id: postId,
+        channelId,
+      })),
+    }));
+    await deliver({ ...removedOpenRoot, postId: "m".repeat(26) });
+    expect(pane.queryByDisplayValue(draft)).toBeNull();
+    await deliver({ ...removedOpenRoot, channelId: design });
+    expect(pane.queryByDisplayValue(draft)).toBeNull();
+    if (restricted) {
+      account.refreshChannelHistory.mockResolvedValue({
+        kind: "applied",
+        firstInaccessiblePostTime: root.createAt + 1,
+      });
+      await deliver(liveRoot);
+    }
+    await deliver(removedOpenRoot);
+    if (keepsDraft) {
+      const locked = await pane.findByRole<HTMLTextAreaElement>("textbox", {
+        name: "Reply in thread…",
+        description: "Message deleted",
+      });
+      expect(locked.readOnly).toBe(true);
+      expect(locked.value).toBe(draft);
+      expect(document.activeElement).not.toBe(locked);
+      expect(pane.queryByText(root.message)).toBeNull();
+    } else {
+      expect(pane.queryByDisplayValue(draft)).toBeNull();
+      expect(pane.queryByText("Message deleted")).toBeNull();
+    }
+    expect(account.submitDraft).not.toHaveBeenCalled();
+  },
+);
+
 test("a signed removal of another channel or an individual reply keeps the active reply editor writable", async () => {
   const { account, openThread, deliver } = liveWorkspace();
   const pane = within(await openThread());

@@ -1,4 +1,4 @@
-import type { Post } from "../../vendor/mattermost/index.js";
+import { type Post, ResponseError } from "../../vendor/mattermost/index.js";
 import type { ChannelPostChange } from "../mattermost/account-channel-events.ts";
 import {
   channelPostChange,
@@ -179,7 +179,9 @@ export function openThreadReplyWindow(
   const cardsByPost = new Map(retained?.cardRevisions);
   const deleted = new Set<string>();
   let cutoff = 0;
-  let deletedRootAt = removedRoot?.createAt;
+  let inaccessibleRootAt = removedRoot?.createAt;
+  let missingRoot = false;
+  const observesAccess = () => missingRoot || state.unavailable === "deleted";
   const canShow = (post: Pick<LocalPost, "id" | "createAt">) =>
     post.createAt > cutoff && !deleted.has(post.id);
   function publish(next: ReplyWindow) {
@@ -191,29 +193,47 @@ export function openThreadReplyWindow(
     publish(next);
   }
   function stop(
-    unavailable?: ReplyWindow["unavailable"],
+    unavailable?: ReplyWindow["unavailable"] | "missing",
     firstInaccessiblePostTime?: number,
   ) {
     if (
       lifetime.signal.aborted &&
-      (state.unavailable !== "deleted" || unavailable === "deleted")
+      (!observesAccess() ||
+        unavailable === "missing" ||
+        (unavailable === "deleted" && !missingRoot))
     )
       return;
-    if (unavailable === "deleted") deletedRootAt ??= state.root?.createAt;
+    missingRoot = unavailable === "missing";
+    if (missingRoot || unavailable === "deleted")
+      inaccessibleRootAt ??= state.root?.createAt;
     lifetime.abort();
     seen.clear();
     priorityByPost.clear();
     cardsByPost.clear();
     deleted.clear();
     publish({
-      unavailable,
+      unavailable: unavailable === "missing" ? "forbidden" : unavailable,
       ...(firstInaccessiblePostTime && { firstInaccessiblePostTime }),
       root: null,
       replies: [],
       up: { status: "end" },
       down: { status: "end" },
     });
-    if (unavailable !== "deleted") listeners.clear();
+    if (!observesAccess()) listeners.clear();
+  }
+  function stopOnReadRefusal(error: unknown) {
+    const failure = workspaceFailure(error, "network");
+    if (failure === "forbidden") {
+      // Exact GET can overtake the signed deletion. Hide everything immediately,
+      // but keep this visit listening for its own deletion and access restrictions.
+      stop(
+        error instanceof ResponseError && error.response.status === 404
+          ? "missing"
+          : failure,
+      );
+    } else if (failure === "session" || failure === "unauthorized")
+      stop(failure);
+    return failure;
   }
   function deleteRoot(row: ChannelPostChange) {
     if (
@@ -223,7 +243,9 @@ export function openThreadReplyWindow(
       row.rootId !== null
     )
       return false;
-    stop("deleted");
+    if (missingRoot && cutoff > 0 && (inaccessibleRootAt ?? 0) <= cutoff)
+      stop("limited", cutoff);
+    else stop("deleted");
     return state.unavailable === "deleted";
   }
   function merge(
@@ -317,15 +339,8 @@ export function openThreadReplyWindow(
       });
     } catch (error) {
       if (lifetime.signal.aborted) return;
-      const failure = workspaceFailure(error, "network");
-      if (
-        failure === "forbidden" ||
-        failure === "unauthorized" ||
-        failure === "session"
-      ) {
-        stop(failure);
-        return;
-      }
+      stopOnReadRefusal(error);
+      if (lifetime.signal.aborted) return;
       if (quietly) {
         delete requests[direction];
         opened = undefined;
@@ -417,14 +432,7 @@ export function openThreadReplyWindow(
     } catch (error) {
       attempt.throwIfAborted();
       if (lifetime.signal.aborted) return;
-      const failure = workspaceFailure(error, "network");
-      if (
-        failure === "forbidden" ||
-        failure === "session" ||
-        failure === "unauthorized"
-      )
-        stop(failure);
-      if (failure === "forbidden") return;
+      if (stopOnReadRefusal(error) === "forbidden") return;
       throw error;
     }
     attempt.throwIfAborted();
@@ -504,15 +512,16 @@ export function openThreadReplyWindow(
     refreshEvents,
     deleteRoot,
     restrictHistory(access: LiveHistoryAccess, rootCreatedAt?: number) {
-      if (lifetime.signal.aborted && state.unavailable !== "deleted") return;
+      if (lifetime.signal.aborted && !observesAccess()) return;
       if (access.kind === "cutoff") {
         if (access.time <= cutoff) return;
         cutoff = access.time;
-        const stamp = state.root?.createAt ?? deletedRootAt ?? rootCreatedAt;
+        inaccessibleRootAt =
+          state.root?.createAt ?? inaccessibleRootAt ?? rootCreatedAt;
         if (
-          stamp === undefined
-            ? state.unavailable === "deleted"
-            : stamp <= cutoff
+          inaccessibleRootAt === undefined
+            ? observesAccess()
+            : inaccessibleRootAt <= cutoff
         ) {
           stop("limited", cutoff);
           return;
@@ -605,8 +614,7 @@ export function openThreadReplyWindow(
         : { kind: "pending" as const };
     },
     subscribe(listener: () => void) {
-      if (!lifetime.signal.aborted || state.unavailable === "deleted")
-        listeners.add(listener);
+      if (!lifetime.signal.aborted || observesAccess()) listeners.add(listener);
       return () => {
         listeners.delete(listener);
       };
