@@ -3710,6 +3710,12 @@ export function ChannelsWorkspace({
           directoryOpen || selected?.id !== chosen || selected?.focus !== false
         }
         accountName={accountName}
+        accountPresence={{
+          observer: connection.presence,
+          userId,
+          enabled: online && policy.server.value?.userStatusesEnabled === true,
+          sessionIssue,
+        }}
         accountDescription={
           accountName ? undefined : teamChoiceText[language].profilePending
         }

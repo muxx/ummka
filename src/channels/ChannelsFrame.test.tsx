@@ -1,11 +1,15 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { Configuration } from "../../vendor/mattermost/index.js";
+import { accountPresence } from "../mattermost/account-presence.ts";
 import { ChannelsFrame } from "./ChannelsFrame";
 
 beforeEach(() => {
@@ -270,5 +274,207 @@ test("moves focus into the single inbox thread and keeps the navigation resizer"
     ).toBeNull();
   } finally {
     width.mockRestore();
+  }
+});
+
+function observerFixture(userId: string) {
+  const visits: {
+    ids: string[];
+    reply(rows: unknown[]): void;
+    signal: AbortSignal;
+  }[] = [];
+  const observer = accountPresence(
+    new Configuration({
+      basePath: "https://chat.example.test",
+      fetchApi: (_url, init) =>
+        new Promise((resolve) =>
+          visits.push({
+            ids: JSON.parse(String(init?.body)),
+            signal: init?.signal as AbortSignal,
+            reply: (rows) => resolve(Response.json(rows)),
+          }),
+        ),
+    }),
+  );
+  return {
+    visits,
+    source: {
+      userId,
+      observer,
+      enabled: true,
+      sessionIssue: vi.fn(),
+    },
+  };
+}
+
+function statusRow(userId: string, status: string, manual = false) {
+  return {
+    user_id: userId,
+    status,
+    manual,
+    last_activity_at: 0,
+    dnd_end_time: 0,
+  };
+}
+
+test("the account button announces the owner's confirmed status and keeps keyboard focus through updates", async () => {
+  vi.useFakeTimers();
+  try {
+    const props = frame();
+    const { source, visits } = observerFixture("a".repeat(26));
+    const { rerender } = render(
+      <ChannelsFrame
+        {...props}
+        accountPresence={source}
+        accountDescription="Description retained"
+        language="ru"
+      />,
+    );
+    const account = screen.getByRole("button", { name: labels.account });
+    account.focus();
+    expect(account.getAttribute("aria-description")).toBe(
+      "Description retained",
+    );
+    const statuses = [
+      ["online", false, "online", "В сети"],
+      ["away", false, "away", "Отошёл"],
+      ["dnd", true, "dnd", "Не беспокоить"],
+      ["offline", true, "invisible", "Невидимый"],
+      ["offline", false, "offline", "Не в сети"],
+      ["ooo", false, "ooo", "Вне офиса"],
+    ] as const;
+    for (const [i, [status, manual, badge, label]] of statuses.entries()) {
+      await act(() => vi.advanceTimersByTimeAsync(i === 0 ? 0 : 60_000));
+      expect(visits.map((v) => v.ids)).toEqual(
+        Array(i + 1).fill([source.userId]),
+      );
+      await act(async () =>
+        visits[i].reply([statusRow(source.userId, status, manual)]),
+      );
+      const described = screen.getByRole("button", {
+        name: labels.account,
+        description: `Description retained. ${label}`,
+      });
+      expect(described).toBe(account);
+      expect(
+        described
+          .querySelector("[data-presence]")
+          ?.getAttribute("data-presence"),
+      ).toBe(badge);
+      expect(described.title).toBe(`Description retained · ${label}`);
+      expect(document.activeElement).toBe(account);
+    }
+    rerender(
+      <ChannelsFrame
+        {...props}
+        accountPresence={source}
+        language="ru"
+        focusChannelChange={false}
+        channel={{ id: "next", title: "Next" }}
+      />,
+    );
+    expect(
+      screen.getByRole("button", {
+        name: labels.account,
+        description: "Вне офиса",
+      }),
+    ).toBe(account);
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(visits).toHaveLength(7);
+    await act(async () => visits[6].reply([]));
+    expect(account.hasAttribute("aria-description")).toBe(false);
+    expect(account.hasAttribute("aria-describedby")).toBe(false);
+    expect(account.querySelector("[data-presence]")).toBeNull();
+    expect(document.activeElement).toBe(account);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("the visible connected owner is rechecked on resume and late results from the previous account stay out", async () => {
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("visible");
+  try {
+    const props = frame();
+    const first = observerFixture("a".repeat(26)),
+      next = observerFixture("b".repeat(26));
+    const { rerender } = render(
+      <ChannelsFrame
+        {...props}
+        accountPresence={{ ...first.source, enabled: false }}
+      />,
+    );
+    const account = screen.getByRole("button", { name: labels.account });
+    await act(async () => {});
+    expect(first.visits).toHaveLength(0);
+    rerender(<ChannelsFrame {...props} accountPresence={first.source} />);
+    await act(async () => {});
+    expect(first.visits.map((v) => v.ids)).toEqual([[first.source.userId]]);
+    await act(async () =>
+      first.visits[0].reply([statusRow(first.source.userId, "dnd")]),
+    );
+    expect(account.querySelector('[data-presence="dnd"]')).toBeTruthy();
+    visibility.mockReturnValue("hidden");
+    fireEvent(document, new Event("visibilitychange"));
+    expect(account.querySelector("[data-presence]")).toBeNull();
+    visibility.mockReturnValue("visible");
+    fireEvent(document, new Event("visibilitychange"));
+    await act(async () => {});
+    expect(first.visits).toHaveLength(2);
+    expect(account.querySelector("[data-presence]")).toBeNull();
+    visibility.mockReturnValue("hidden");
+    fireEvent(document, new Event("visibilitychange"));
+    expect(first.visits[1].signal.aborted).toBe(true);
+    await act(async () =>
+      first.visits[1].reply([statusRow(first.source.userId, "online")]),
+    );
+    visibility.mockReturnValue("visible");
+    fireEvent(document, new Event("visibilitychange"));
+    await act(async () => {});
+    expect(first.visits).toHaveLength(3);
+    rerender(<ChannelsFrame {...props} accountPresence={next.source} />);
+    await act(async () => {});
+    expect(first.visits[2].signal.aborted).toBe(true);
+    await act(async () =>
+      first.visits[2].reply([statusRow(first.source.userId, "online")]),
+    );
+    expect(account.querySelector("[data-presence]")).toBeNull();
+    expect(next.visits.map((v) => v.ids)).toEqual([[next.source.userId]]);
+    await act(async () =>
+      next.visits[0].reply([statusRow(next.source.userId, "away")]),
+    );
+    expect(account.querySelector('[data-presence="away"]')).toBeTruthy();
+    account.focus();
+    await userEvent.setup().keyboard("{Enter}");
+    expect(props.onAccount).toHaveBeenCalledOnce();
+    rerender(
+      <ChannelsFrame
+        {...props}
+        accountPresence={{ ...next.source, enabled: false }}
+      />,
+    );
+    expect(account.querySelector("[data-presence]")).toBeNull();
+    expect(account.hasAttribute("aria-description")).toBe(false);
+    expect(account.hasAttribute("aria-describedby")).toBe(false);
+    rerender(<ChannelsFrame {...props} accountPresence={next.source} />);
+    await act(async () => {});
+    expect(next.visits).toHaveLength(2);
+    await act(async () =>
+      next.visits[1].reply([statusRow(next.source.userId, "ooo")]),
+    );
+    expect(account.querySelector('[data-presence="ooo"]')).toBeTruthy();
+    rerender(
+      <ChannelsFrame
+        {...props}
+        accountName=""
+        accountDescription="Profile loading"
+        accountPresence={next.source}
+      />,
+    );
+    expect(account.getAttribute("aria-description")).toBe("Profile loading");
+    expect(account.querySelector("[data-presence]")).toBeNull();
+  } finally {
+    visibility.mockRestore();
   }
 });

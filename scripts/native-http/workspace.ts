@@ -492,7 +492,9 @@ export async function respondToWorkspace(
   const namedTeam = systemLinks && path === "teams/name/browser";
   const namedChannel =
     systemLinks && path === `teams/name/browser/channels/name/${townRoom.name}`;
+  const ownPresence = path === "users/status/ids";
   const post =
+    ownPresence ||
     joinRoom ||
     searchPosts ||
     searchFiles ||
@@ -719,6 +721,21 @@ export async function respondToWorkspace(
         { channel_id: publicRoom.id, user_id: member },
         "directory-join",
         201,
+      );
+    }
+    if (ownPresence) {
+      assert.deepEqual(body, [member]);
+      return json(
+        [
+          {
+            user_id: member,
+            status: "dnd",
+            manual: true,
+            last_activity_at: 0,
+            dnd_end_time: 0,
+          },
+        ],
+        "live-own-presence",
       );
     }
     if (searchPosts || searchFiles) {

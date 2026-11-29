@@ -38,6 +38,7 @@ import { integrationCardRaceFixture } from "./integration-card-race.ts";
 import { openChannelEventFixture } from "./open-channel-event-fixture.ts";
 import { originalAcquisitionServer } from "./original-acquisition-server.ts";
 import { respondToOwnStatusWrite } from "./own-status-write.ts";
+import { ownPresenceFixture } from "./own-presence-indicator.ts";
 import { collectionFixture } from "./post-collections.ts";
 import { respondToPostContext } from "./post-context.ts";
 import { respondToPostMutation } from "./post-mutations.ts";
@@ -770,10 +771,12 @@ export function webviewServers(
   const originalRestartPolicy =
     "/original-restart/api/v4/config/client?format=old";
   let originalNetworkAvailable = true;
+  const ownPresence = ownPresenceFixture(userId);
   const emojiCatalog = customEmojiCatalogFixture();
   const originalAcquisition = originalAcquisitionServer();
   const data = https.createServer(trusted, async (req, res) => {
     if (await emojiCatalog.respond(req, res)) return;
+    if (await ownPresence(req, res)) return;
     if (await originalAcquisition.respond(req, res)) return;
     if (req.url?.startsWith("/original-restart/api/v4/")) {
       assert.equal(req.method, "GET");
@@ -1981,6 +1984,7 @@ export function webviewServers(
       // Viewing a wide channel also reads its count. Route checks apply to every request.
       if (
         workspace !== "background-thread-totals" &&
+        workspace !== "live-own-presence" &&
         (workspace !== "info-channel-members" || !visits.includes(workspace))
       )
         visits.push(workspace);
@@ -2336,6 +2340,21 @@ export function webviewServers(
       if (Array.isArray(ids) && ids.length === 1 && ids[0] === "h".repeat(26)) {
         visits.push("presence-headers");
         hold("presence-headers", req, res);
+        return;
+      }
+      // Saved Channels also observes its own row, independently of the SDK batch check.
+      if (Array.isArray(ids) && ids.length === 1 && ids[0] === userId) {
+        res.writeHead(200, { "Content-Type": "application/json" }).end(
+          JSON.stringify([
+            {
+              user_id: userId,
+              status: "online",
+              manual: false,
+              last_activity_at: 0,
+              dnd_end_time: 0,
+            },
+          ]),
+        );
         return;
       }
       visits.push("batch-presence");

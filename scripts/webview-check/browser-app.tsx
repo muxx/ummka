@@ -876,6 +876,20 @@ export async function checkBrowserApp(server: string, controlPort: string) {
       flushSync(() => root.render(<App language="en" />));
       return checkBrowserEntry(host, server, otherServer, controlPort);
     });
+    await fixtureStep("browser-own-presence", async () => {
+      const account = await within(host).findByRole("button", {
+        name: "Account",
+        description: "Do not disturb",
+      });
+      const badge = account.querySelector('[data-presence="dnd"]');
+      if (
+        !badge ||
+        getComputedStyle(badge, "::after").borderTopLeftRadius !== "2px"
+      )
+        throw Error(
+          "The signed Channels header did not show the confirmed status",
+        );
+    });
     const townDraft = await fixtureStep("browser-workspace", () =>
       checkBrowserWorkspace(host, server, controlPort),
     );
