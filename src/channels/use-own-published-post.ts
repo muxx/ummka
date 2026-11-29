@@ -809,6 +809,7 @@ export function useOwnPublishedPost(settings: Settings) {
     start,
     online,
     keys: settings.keys,
+    emojiAccount: connection,
     files: settings.files,
     upload: settings.upload,
     readFiles: connection.readPostFiles,

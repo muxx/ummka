@@ -329,6 +329,15 @@ function mount(
     ),
     refreshChannelHistory: vi.fn(),
     readPostFiles: vi.fn<Connection["readPostFiles"]>().mockResolvedValue([]),
+    readCustomEmojiPage: vi
+      .fn<Connection["readCustomEmojiPage"]>()
+      .mockResolvedValue({ kind: "ready", emoji: [] }),
+    searchCustomEmoji: vi
+      .fn<Connection["searchCustomEmoji"]>()
+      .mockResolvedValue({ kind: "ready", emoji: [] }),
+    readCustomEmojiImage: vi
+      .fn<Connection["readCustomEmojiImage"]>()
+      .mockResolvedValue({ kind: "missing" }),
     applyChannelPostEvents: vi.fn<Connection["applyChannelPostEvents"]>(),
     readThreadPage,
     setThreadFollowing: vi
@@ -5023,4 +5032,64 @@ test("own post mutation keeps the pending write proof when leaving after a compe
   expect(await screen.findByText(observation.message)).toBeTruthy();
   expect(await screen.findByRole("button", { name: "Check" })).toBeTruthy();
   expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+});
+
+test("own post tools edit only the published reply while the channel and ordinary reply keep their drafts", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: false })),
+  );
+  const account = mount(true, true, { directoryPermissions: ownPostRights });
+  const ordinary = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #General…",
+  });
+  fireEvent.change(ordinary, { target: { value: "Unsent channel draft" } });
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  const replyDraft = await pane.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  fireEvent.change(replyDraft, { target: { value: "Unsent reply draft" } });
+  await invokeOwnAction(reply.message, "Edit", pane);
+  const changed = await pane.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  const editor = changed.closest("form");
+  if (!editor) throw Error("No editor for the published reply");
+  const tools = within(editor);
+  changed.setSelectionRange(0, "Selected".length, "backward");
+  fireEvent.click(tools.getByRole("button", { name: "Formatting" }));
+  fireEvent.click(tools.getByRole("button", { name: "Bold" }));
+  const marked = "**Selected** reply";
+  expect(changed.value).toBe(marked);
+  fireEvent.click(tools.getByRole("button", { name: "Preview" }));
+  const preview = tools.getByRole("region", { name: "Message preview" });
+  expect(preview.querySelector("strong")?.textContent).toBe("Selected");
+  fireEvent.keyDown(preview, { key: "Escape" });
+  expect(document.activeElement).toBe(changed);
+  expect([
+    changed.selectionStart,
+    changed.selectionEnd,
+    changed.selectionDirection,
+  ]).toEqual([2, 10, "backward"]);
+  fireEvent.click(tools.getByRole("button", { name: "Insert emoji" }));
+  const picker = tools.getByRole("dialog", { name: "Insert emoji" });
+  const search = within(picker).getByRole("combobox");
+  fireEvent.change(search, { target: { value: "no-such-emoji" } });
+  await within(picker).findByText("No emoji found.");
+  fireEvent.keyDown(search, { key: "Enter" });
+  expect(picker.isConnected).toBe(true);
+  expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+  fireEvent.change(search, { target: { value: "clap" } });
+  const option = await within(picker).findByRole("option", { name: "clap" });
+  fireEvent.click(option);
+  expect(changed.value).toBe("**👏Selected** reply");
+  expect(ordinary.value).toBe("Unsent channel draft");
+  expect(replyDraft.value).toBe("Unsent reply draft");
+  expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+  expect(account.submitDraft).not.toHaveBeenCalled();
 });

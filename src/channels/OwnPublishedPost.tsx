@@ -14,12 +14,20 @@ import { isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { ReceivedFile } from "../mattermost/received-file.ts";
+import { ComposerEmojiPicker } from "./ComposerEmojiPicker.tsx";
+import {
+  ComposerFormatRow,
+  ComposerPreview,
+  ComposerToolButtons,
+  composerLinkLabel,
+} from "./ComposerTools.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import type { channelUploadCapability } from "./channel-upload-policy.ts";
 import { composerEnter } from "./composer-enter.ts";
 import {
   composerFileCopy,
   draftFileAnnouncement,
+  draftFileName,
   draftFileSize,
 } from "./composer-file-copy.ts";
 import type {
@@ -34,6 +42,7 @@ import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostSummary } from "./published-post-summary.ts";
 import { formatReplyCount } from "./reply-count.ts";
+import { useComposerTools } from "./use-composer-tools.ts";
 import {
   OwnPublishedPost,
   type PostForm,
@@ -229,18 +238,6 @@ function OwnPostEditor({
       control.setSelectionRange(control.value.length, control.value.length);
   }, [focus, hidden]);
   useEffect(() => {
-    if (!files) return;
-    return files.observe("", {
-      visible: () => Boolean(field.current?.getClientRects().length),
-      notify: (notice) =>
-        setAttachmentStatus(draftFileAnnouncement(notice, language)),
-      beforeResyncPublish: () => {
-        if (document.activeElement === fileCheck.current)
-          field.current?.focus({ preventScroll: true });
-      },
-    });
-  }, [files, language]);
-  useEffect(() => {
     const known = new Set(post.attachments?.files?.map(({ id }) => id));
     if (postFileIds(post).every((id) => known.has(id))) return;
     const controller = new AbortController();
@@ -271,6 +268,57 @@ function OwnPostEditor({
       fileIds: [...retained, ...ready],
     });
   }
+  function changeMessage(value: string) {
+    if (actions.editMessage(form, value)) setMessage(value);
+  }
+  const previewFiles = [
+    ...retained.map((id) => {
+      const file = metadata.find((item) => item.id === id);
+      return {
+        id,
+        name: file?.name ?? text.file,
+        image: file?.mimeType?.startsWith("image/"),
+      };
+    }),
+    ...(fileView?.files ?? []).flatMap((file) =>
+      file.upload.kind === "ready"
+        ? [
+            {
+              id: file.upload.id,
+              name: draftFileName(file),
+              image: file.document.mimeType?.startsWith("image/"),
+            },
+          ]
+        : [],
+    ),
+  ];
+  const tools = useComposerTools({
+    field,
+    message,
+    change: changeMessage,
+    disabled: locking || hidden,
+    readyFiles: !unavailable && previewFiles.length > 0,
+    linkLabel: composerLinkLabel(language),
+    submit: () => submit(),
+  });
+  useEffect(() => {
+    if (!files) return;
+    return files.observe("", {
+      visible: () => Boolean(field.current?.form?.getClientRects().length),
+      notify: (notice) =>
+        setAttachmentStatus(draftFileAnnouncement(notice, language)),
+      beforeResyncPublish: () => {
+        if (document.activeElement === fileCheck.current)
+          (field.current?.hidden
+            ? tools.previewRef.current
+            : field.current
+          )?.focus({
+            preventScroll: true,
+          });
+      },
+    });
+  }, [files, language, tools.previewRef]);
+  const previewing = tools.preview && !unavailable;
   const problems = {
     refused: text.editRefused,
     expired: text.editExpired,
@@ -286,9 +334,10 @@ function OwnPostEditor({
       className="own-post-editor"
       hidden={hidden}
       aria-busy={form.busy || undefined}
+      onKeyDownCapture={unavailable ? undefined : tools.keyDown}
       onSubmit={(event) => {
         event.preventDefault();
-        submit();
+        if (!tools.emoji) submit();
       }}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
@@ -303,17 +352,22 @@ function OwnPostEditor({
       >
         {(form.problem && problems[form.problem]) || text.editing}
       </p>
+      {!unavailable && (
+        <ComposerFormatRow
+          language={language}
+          tools={tools}
+          disabled={locking}
+        />
+      )}
       <textarea
         ref={field}
+        hidden={previewing}
         rows={Math.min(12, Math.max(2, message.split("\n").length))}
         value={message}
         readOnly={locking}
         aria-label={text.editField}
         aria-describedby={held ? description : quiet ? help : undefined}
-        onChange={(event) => {
-          const value = event.currentTarget.value;
-          if (actions.editMessage(form, value)) setMessage(value);
-        }}
+        onChange={(event) => changeMessage(event.currentTarget.value)}
         onKeyDown={(event) => {
           const decision = composerEnter(event.nativeEvent, {
             message: event.currentTarget.value,
@@ -327,6 +381,15 @@ function OwnPostEditor({
             submit(decision.message);
         }}
       />
+      {previewing && (
+        <ComposerPreview
+          language={language}
+          tools={tools}
+          message={message}
+          files={previewFiles}
+          inThread={form.surface === "thread"}
+        />
+      )}
       {!unavailable && (
         <>
           {fileView?.syncFailed && (
@@ -343,7 +406,7 @@ function OwnPostEditor({
               </button>
             </div>
           )}
-          {retained.length > 0 && (
+          {!previewing && retained.length > 0 && (
             <ul
               className="draft-attachments"
               aria-label={fileText.messageFiles}
@@ -385,7 +448,7 @@ function OwnPostEditor({
               ))}
             </ul>
           )}
-          {files && fileView && (
+          {!previewing && files && fileView && (
             <DraftAttachmentList
               language={language}
               thread={form.surface === "thread"}
@@ -407,22 +470,31 @@ function OwnPostEditor({
             />
           )}
           <div className="own-post-editor__tools">
-            {files && upload.kind === "allowed" && !fileView?.denied && (
-              <button
-                className="draft-attach"
-                type="button"
-                aria-label={fileText.attach}
-                title={fileText.attach}
-                disabled={
-                  !actions.online ||
-                  locking ||
-                  Boolean(fileView?.busy || fileView?.syncFailed)
-                }
-                onClick={() => void files.choose(upload)}
-              >
-                <DraftFileIcon name="attachment" />
-              </button>
-            )}
+            <ComposerToolButtons
+              language={language}
+              tools={tools}
+              disabled={locking}
+              attachment={
+                files &&
+                upload.kind === "allowed" &&
+                !fileView?.denied && (
+                  <button
+                    className="draft-attach"
+                    type="button"
+                    aria-label={fileText.attach}
+                    title={fileText.attach}
+                    disabled={
+                      !actions.online ||
+                      locking ||
+                      Boolean(fileView?.busy || fileView?.syncFailed)
+                    }
+                    onClick={() => void files.choose(upload)}
+                  >
+                    <DraftFileIcon name="attachment" />
+                  </button>
+                )
+              }
+            />
           </div>
           {quiet && (
             <p id={help} className="own-post-quiet" role="note">
@@ -433,6 +505,15 @@ function OwnPostEditor({
             {attachmentStatus}
           </span>
         </>
+      )}
+      {tools.emoji && (
+        <ComposerEmojiPicker
+          account={actions.emojiAccount}
+          anchor={tools.emoji.anchor}
+          keyboard={tools.emoji.keyboard}
+          language={language}
+          close={tools.closeEmoji}
+        />
       )}
       {conflict && (
         <div className="own-post-server">
