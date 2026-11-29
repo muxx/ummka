@@ -199,9 +199,13 @@ export async function respondToWorkspace(
       );
     }
     assert.equal(req.method, "GET");
+    const image = Buffer.from(emojiCatalogPng.prefix, "base64");
     res
-      .writeHead(200, { "Content-Type": "image/png" })
-      .end(Buffer.from(emojiCatalogPng.prefix, "base64"));
+      .writeHead(200, {
+        "Content-Type": "image/png",
+        "Content-Length": image.length,
+      })
+      .end(image);
     return "composer-emoji-image";
   }
   if (

@@ -10,7 +10,6 @@ import {
   useState,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
-import { searchStandardEmoji } from "../mattermost/standard-emoji.ts";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./composer-emoji-picker.css";
@@ -33,6 +32,8 @@ const labels = {
     results: "Search results",
     loading: "Loading server emoji…",
     problem: "Couldn’t load server emoji.",
+    localLoading: "Loading standard emoji…",
+    localProblem: "Couldn’t load standard emoji.",
     noResults: "No emoji found.",
     noResultsHelp:
       "Check the spelling or search for a different name, such as fire or tada.",
@@ -47,6 +48,8 @@ const labels = {
     results: "Результаты поиска",
     loading: "Загружаем эмодзи сервера…",
     problem: "Не загрузились эмодзи сервера.",
+    localLoading: "Загружаем стандартные эмодзи…",
+    localProblem: "Не загрузились стандартные эмодзи.",
     noResults: "Эмодзи не найдены.",
     noResultsHelp:
       "Проверьте написание или попробуйте другое имя, например fire или tada.",
@@ -156,6 +159,8 @@ type ServerView = {
   phase: "ready" | "failed" | "disabled";
   hasMore: boolean;
 };
+type StandardSearch =
+  typeof import("../mattermost/standard-emoji.ts").searchStandardEmoji;
 
 export function ComposerEmojiPicker({
   account,
@@ -183,6 +188,7 @@ export function ComposerEmojiPicker({
   const [shown, setShown] = useState(firstStandardPage);
   const [page, setPage] = useState(0);
   const [server, setServer] = useState<ServerView>();
+  const [localSearch, setLocalSearch] = useState<StandardSearch | "failed">();
   const term = query.trim().replaceAll(":", "").toLowerCase();
 
   useLayoutEffect(() => {
@@ -259,7 +265,24 @@ export function ComposerEmojiPicker({
     return () => owner.abort();
   }, [account, term, page, composing]);
 
-  const standard = useMemo(() => searchStandardEmoji(term), [term]);
+  useEffect(() => {
+    let live = true;
+    void import("../mattermost/standard-emoji.ts").then(
+      ({ searchStandardEmoji }) => {
+        if (live) setLocalSearch(() => searchStandardEmoji);
+      },
+      () => {
+        if (live) setLocalSearch("failed");
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  const standard = useMemo(
+    () => (typeof localSearch === "function" ? localSearch(term) : []),
+    [localSearch, term],
+  );
   const standardEntries = standard
     .slice(0, shown)
     .map(({ primaryName, aliases, glyph }) => ({
@@ -280,17 +303,14 @@ export function ComposerEmojiPicker({
     close(entry.kind === "standard" ? entry.glyph : `:${entry.name}:`);
   }
   function move(event: KeyboardEvent<HTMLInputElement>) {
-    if (
-      event.nativeEvent.isComposing ||
-      event.nativeEvent.keyCode === 229 ||
-      !selected
-    )
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
       return;
     if (event.key === "Enter") {
       event.preventDefault();
-      choose(selected);
+      if (selected) choose(selected);
       return;
     }
+    if (!selected) return;
     const options = [
       ...(list.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? []),
     ];
@@ -450,11 +470,20 @@ export function ComposerEmojiPicker({
             </>
           )}
         </div>
-        {!entries.length && !waiting && custom?.phase !== "failed" && (
-          <div className="composer-emoji-empty" role="status">
-            <strong>{text.noResults}</strong>
-            <p>{text.noResultsHelp}</p>
-          </div>
+        {!entries.length &&
+          !waiting &&
+          localSearch &&
+          localSearch !== "failed" &&
+          custom?.phase !== "failed" && (
+            <div className="composer-emoji-empty" role="status">
+              <strong>{text.noResults}</strong>
+              <p>{text.noResultsHelp}</p>
+            </div>
+          )}
+        {(!localSearch || localSearch === "failed") && (
+          <p className="composer-emoji-state" role="status">
+            {localSearch === "failed" ? text.localProblem : text.localLoading}
+          </p>
         )}
         {waiting && (
           <p className="composer-emoji-state" role="status">

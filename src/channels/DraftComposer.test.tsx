@@ -186,9 +186,9 @@ test("preview shows only ready files without transferring or submitting any atta
     confirmUploadPolicy: vi.fn(),
     openEdit: vi.fn(),
   };
-  const workspace = createComposerFileWorkspace(async () => native);
+  const workspace = createComposerFileWorkspace(async () => native, vi.fn());
   const attachments = workspace.draft({ channelId: "A" });
-  await attachments.resync();
+  await attachments.poll();
   const { connection } = storage();
   const view = render(
     <DraftComposer {...inputs(connection)} attachments={attachments} />,

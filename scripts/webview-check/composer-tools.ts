@@ -12,7 +12,7 @@ export async function checkComposerTools({
   dismissKeyboard?: (field: HTMLInputElement) => Promise<void>;
   dismissPicker: (dialog: HTMLDialogElement) => Promise<void>;
 }) {
-  const editor = reply.closest(".draft-box");
+  const editor = reply.closest<HTMLElement>(".draft-box");
   if (!editor) throw Error("The thread composer has no toolbar");
   const ui = within(editor);
   const start = reply.value;
@@ -78,7 +78,9 @@ export async function checkComposerTools({
         !image.naturalWidth ||
         !image.src.startsWith("blob:")
       )
-        throw Error("The signed catalog image has not loaded");
+        throw Error(
+          `The signed catalog image has not loaded (node=${Boolean(image)}, complete=${image?.complete}, pixels=${image?.naturalWidth}, blob=${image?.src.startsWith("blob:")})`,
+        );
     },
     { timeout: 8000 },
   );
