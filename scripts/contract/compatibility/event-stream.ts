@@ -16,6 +16,7 @@ export type FixtureFrame = {
   data?: {
     connection_id?: string;
     post?: string;
+    draft?: string;
     user_id?: string;
     channel_id?: string;
     parent_id?: string;

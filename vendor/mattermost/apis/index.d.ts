@@ -1,6 +1,7 @@
 export * from './BookmarksApi.js';
 export * from './ChannelsApi.js';
 export * from './CommandsApi.js';
+export * from './DraftsApi.js';
 export * from './EmojiApi.js';
 export * from './FilesApi.js';
 export * from './GroupsApi.js';

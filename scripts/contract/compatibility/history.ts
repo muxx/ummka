@@ -120,6 +120,7 @@ import { checkSearchScopePolicy } from "./search-scope.ts";
 import { expectedNavigationPost } from "./search-target.ts";
 import { checkSidebarReads } from "./sidebar.ts";
 import { checkSidebarCounters } from "./sidebar-counters.ts";
+import { checkSyncedDrafts } from "./synced-drafts.ts";
 import { checkTeamChannelChanges } from "./team-channel-changes.ts";
 import { checkTeamChannelSearch } from "./team-channel-search.ts";
 import { checkThreadFollow } from "./thread-follow.ts";
@@ -1253,6 +1254,15 @@ const observerToken = (
   })
 ).headers.get("token");
 assert.ok(observerToken);
+await checkSyncedDrafts(
+  base,
+  version,
+  create,
+  { id: user.id, token },
+  { id: reader.id, token: readerToken },
+  { id: observer.id, token: observerToken },
+  { teamId: team.id, channelId, rootId: root.id, dmId: dm.id },
+);
 await checkSidebarReads(
   base,
   readerToken,

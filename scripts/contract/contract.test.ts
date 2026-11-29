@@ -46,6 +46,7 @@ import {
   correctCustomEmojiRead,
   customEmojiReadOps,
 } from "./custom-emoji-correction.ts";
+import { correctDraftOperation, draftOperations } from "./draft-corrections.ts";
 import { correctFileContent } from "./file-content-correction.ts";
 import {
   correctFileModel,
@@ -1392,7 +1393,22 @@ test("retains the catalog operations, security and transitive models", () => {
         object(at(read("emoji-12.1.0.yaml"), key), id),
       );
     }
+    if (draftOperations.has(id))
+      expected = correctDraftOperation(source, users, path);
     assert.deepEqual(actual, expected);
+  }
+  for (const name of ["Draft", "DraftUpsertRequest", "PostPriority"]) {
+    const modelPath = ["components", "schemas", name];
+    const expected = object(
+      at(read("definitions-12.1.0.yaml"), modelPath),
+      name,
+    );
+    if (name === "DraftUpsertRequest")
+      object(expected.properties, name).create_at = {
+        type: "integer",
+        format: "int64",
+      };
+    assert.deepEqual(at(contract, modelPath), expected);
   }
   for (const path of definitionPaths) {
     const source = at(definitions, path);
@@ -1500,6 +1516,8 @@ test("retains the catalog operations, security and transitive models", () => {
       "ChannelStats",
       "ChannelUnreadAt",
       "CommandResponse",
+      "Draft",
+      "DraftUpsertRequest",
       "Emoji",
       "FileInfo",
       "FileInfoList",
@@ -1515,6 +1533,7 @@ test("retains the catalog operations, security and transitive models", () => {
       "PostList",
       "PostListWithSearchMatches",
       "PostMetadata",
+      "PostPriority",
       "Preference",
       "Reaction",
       "Role",
@@ -2362,6 +2381,7 @@ test("requires the HTTP verb in its wire spelling", () => {
 // Load the emitted ESM from this build, after the generated client has passed strict tsc.
 const {
   Configuration,
+  DraftsApi,
   SystemApi,
   FilesApi,
   FileInfoListToJSON,
@@ -2384,6 +2404,75 @@ const {
   TeamMemberFromJSON,
   TeamMemberToJSON,
 } = await import(pathToFileURL(resolve(work, "compiled/index.js")).href);
+test("draft SDK keeps nullable acknowledgements and sends the exact writes", async () => {
+  const writes: Request[] = [];
+  const drafts = new DraftsApi(
+    new Configuration({
+      basePath: "https://fixture.invalid/mm",
+      fetchApi: async (url: string, init: RequestInit) => {
+        const request = new Request(url, init);
+        writes.push(request);
+        if (request.method === "DELETE") return Response.json({ status: "OK" });
+        return Response.json(null, {
+          status: request.method === "POST" ? 201 : 200,
+        });
+      },
+    }),
+  );
+  const connectionId = "origin";
+  const target = { userId: "me", channelId: "selected", connectionId };
+  const listed = await drafts.getDraftsRaw({ userId: "me", teamId: "team" });
+  assert.equal(listed.raw.status, 200);
+  assert.equal(await listed.value(), null);
+  const upsert = await drafts.upsertDraftRaw({
+    connectionId,
+    draftUpsertRequest: {
+      channelId: "selected",
+      rootId: "root",
+      createAt: 1_577_934_245_000,
+      message: "",
+      type: "custom_draft",
+      fileIds: ["file"],
+      props: { nested: { answer: 42 } },
+      priority: { priority: "important", requestedAck: false },
+    },
+  });
+  assert.equal(upsert.raw.status, 201);
+  assert.equal(await upsert.value(), null);
+  assert.deepEqual(await writes[1].json(), {
+    channel_id: "selected",
+    root_id: "root",
+    create_at: 1_577_934_245_000,
+    message: "",
+    type: "custom_draft",
+    file_ids: ["file"],
+    props: { nested: { answer: 42 } },
+    priority: { priority: "important", requested_ack: false },
+  });
+  assert.equal((await drafts.deleteDraft(target)).status, "OK");
+  assert.equal(
+    (await drafts.deleteDraftForThread({ ...target, threadId: "root" })).status,
+    "OK",
+  );
+  assert.deepEqual(
+    writes.map(({ url, method, headers }) => [
+      method,
+      new URL(url).pathname,
+      headers.get("Connection-Id"),
+    ]),
+    [
+      ["GET", "/mm/api/v4/users/me/teams/team/drafts", null],
+      ["POST", "/mm/api/v4/drafts", connectionId],
+      ["DELETE", "/mm/api/v4/users/me/channels/selected/drafts", connectionId],
+      [
+        "DELETE",
+        "/mm/api/v4/users/me/channels/selected/drafts/root",
+        connectionId,
+      ],
+    ],
+  );
+});
+
 test("submission distinguishes immediate approval from the session user's pending row", () => {
   const approved = { status: "approved" };
   const pending = {

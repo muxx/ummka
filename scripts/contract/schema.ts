@@ -34,6 +34,12 @@ import {
   correctCustomEmojiRead,
   customEmojiReadOps,
 } from "./custom-emoji-correction.ts";
+import {
+  correctDraftOperation,
+  draftModelNames,
+  draftOperations,
+  draftSchema,
+} from "./draft-corrections.ts";
 import { correctFileContent } from "./file-content-correction.ts";
 import {
   correctFileModel,
@@ -184,6 +190,15 @@ export function buildSpecification(
         "supplemental components",
       );
       group[name] = object(object(local.schemas, "schemas")[name], name);
+      visit(group[name]);
+      return;
+    }
+    if (kind === "schemas" && draftModelNames.has(name)) {
+      group[name] = draftSchema(
+        name,
+        upstream,
+        read("definitions-12.1.0.yaml"),
+      );
       visit(group[name]);
       return;
     }
@@ -447,6 +462,12 @@ export function buildSpecification(
       paths[path][method] = correctHistoryQuery(
         operation,
         read("posts-12.1.0.yaml"),
+        path,
+      );
+    else if (draftOperations.has(id))
+      paths[path][method] = correctDraftOperation(
+        operation,
+        read("users.yaml"),
         path,
       );
     else if (id === "GetFlaggedPostsForUser")
