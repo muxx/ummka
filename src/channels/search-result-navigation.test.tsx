@@ -1042,6 +1042,70 @@ test.each(["channel", "team", "system permalink"] as const)(
   },
 );
 
+test.each([
+  [
+    "published without the channel",
+    "Message unavailable",
+    /may not have access/,
+  ],
+  ["not published", "Open message", /couldn’t open the message/i],
+  ["refused by the server", "Open message", /server refused access/i],
+] as const)(
+  "a search hit whose sidebar was %s describes what was confirmed",
+  async (snapshot, heading, description) => {
+    const { account } = fixture();
+    const results = await search();
+    const trigger = await results.findByRole("button", {
+      name: "Search root snippet",
+    });
+    const sidebar = await account.readTeamSidebar(winter);
+    const anchor = await account.readPostAnchor(root.id);
+    if (!sidebar?.data.channels.some(({ id }) => id === design))
+      throw Error("Expected the destination channel in the original sidebar");
+    account.readPostAnchor.mockClear();
+    account.refreshTeamSidebar.mockClear();
+    let publish: (value: typeof anchor) => void = () => {};
+    account.readPostAnchor.mockReturnValueOnce(
+      new Promise((resolve) => {
+        publish = resolve;
+      }),
+    );
+    fireEvent.click(trigger);
+    await waitFor(() =>
+      expect(account.readPostAnchor).toHaveBeenCalledExactlyOnceWith(
+        root.id,
+        expect.any(AbortSignal),
+      ),
+    );
+    account.readTeamSidebar.mockResolvedValue(
+      snapshot === "published without the channel"
+        ? {
+            ...sidebar,
+            data: {
+              ...sidebar.data,
+              channels: sidebar.data.channels.filter(({ id }) => id !== design),
+            },
+          }
+        : null,
+    );
+    if (snapshot === "refused by the server")
+      account.refreshTeamSidebar.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+    await act(async () => publish(anchor));
+    const refused = within(
+      await screen.findByRole("dialog", { name: heading }),
+    );
+    expect(refused.getByRole("alert").textContent).toMatch(description);
+    expect(account.refreshTeamSidebar).toHaveBeenCalledExactlyOnceWith(
+      winter,
+      expect.any(AbortSignal),
+    );
+    expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+    expect(screen.queryByText(root.message)).toBeNull();
+  },
+);
+
 test("only the selected account’s joined direct conversation can open within its current team", async () => {
   const { account, targetInfo } = fixture({ direct: true });
   const info = {

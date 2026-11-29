@@ -144,9 +144,6 @@ function failureMessage(target: Outcome, language: EntryLanguage) {
       return text.archived;
     case "unattachedFile":
       return text.unattached;
-    case "deleted":
-    case "unavailable":
-      return text.missing;
     case "membershipUnconfirmed":
       return text.unconfirmed;
     case "membershipFailed":
@@ -424,6 +421,9 @@ export function useMessageNavigation(
         ...details,
       });
     }
+    function unavailable(reason: "unavailable" | "deleted" = "unavailable") {
+      error(text.missing, reason, { heading: text.unavailable });
+    }
     function ask(choice: DestinationChoice) {
       return new Promise<boolean>((resolve) => {
         let settled = false;
@@ -456,7 +456,7 @@ export function useMessageNavigation(
         : directory;
       signal.throwIfAborted();
       if (!sourceDirectory) {
-        error(text.missing);
+        error(text.failed, "failed");
         return;
       }
       route = openPostNavigation(
@@ -514,17 +514,16 @@ export function useMessageNavigation(
         ) {
           setModal(null);
           sessionIssue("unauthorized");
+        } else if (target.kind === "deleted" || target.kind === "unavailable") {
+          unavailable(target.kind);
         } else {
           const reason =
-            target.kind === "deleted"
-              ? "deleted"
-              : target.kind === "unattachedFile"
-                ? "unattached"
-                : target.kind === "unavailable" ||
-                    target.kind === "archived" ||
-                    target.kind === "destinationChanged"
-                  ? "unavailable"
-                  : undefined;
+            target.kind === "unattachedFile"
+              ? "unattached"
+              : target.kind === "archived" ||
+                  target.kind === "destinationChanged"
+                ? "unavailable"
+                : undefined;
           const step = acceptedConsent?.step;
           const failed =
             target.kind === "membershipFailed" ? target.membership : null;
@@ -536,10 +535,6 @@ export function useMessageNavigation(
               : step.kind === "confirmPrivateChannel" &&
                 step.channel.id === failed.id);
           error(failureMessage(target, language), reason, {
-            heading:
-              target.kind === "deleted" || target.kind === "unavailable"
-                ? text.unavailable
-                : undefined,
             consent: sameConsent ? acceptedConsent : undefined,
           });
         }
@@ -552,14 +547,14 @@ export function useMessageNavigation(
         const published = await connection.readJoinedTeams();
         signal.throwIfAborted();
         if (!published) {
-          error(text.missing);
+          error(text.failed, "failed");
           return;
         }
         teams = published;
       }
       const team = teams.teams.find((row) => row.id === target.teamId);
       if (!team) {
-        error(text.missing, "unavailable");
+        unavailable();
         return;
       }
       let sidebar = await connection.readTeamSidebar(team.id);
@@ -570,8 +565,12 @@ export function useMessageNavigation(
         sidebar = await connection.readTeamSidebar(team.id);
         signal.throwIfAborted();
       }
-      if (!sidebar?.data.channels.some((row) => row.id === target.channelId)) {
-        error(text.missing, "unavailable");
+      if (!sidebar) {
+        error(text.failed, "failed");
+        return;
+      }
+      if (!sidebar.data.channels.some((row) => row.id === target.channelId)) {
+        unavailable();
         return;
       }
       const destination: Position = {
@@ -629,7 +628,7 @@ export function useMessageNavigation(
         system.request.stop("failed");
       } else
         error(
-          issue === "forbidden" ? text.missing : text.failed,
+          issue === "forbidden" ? text.forbidden : text.failed,
           issue === "forbidden" ? "unavailable" : "failed",
         );
     } finally {
