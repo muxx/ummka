@@ -1,6 +1,7 @@
 import {
   type KeyboardEvent,
   type MouseEvent,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -32,10 +33,10 @@ type Sections = ReturnType<typeof visibleSidebar>;
 type Menu = {
   id: string;
   section: string;
-  kind: "category" | "row" | "move";
-  focus?: "create" | "delete" | "move";
+  focus?: "create" | "delete" | "move" | "destination" | "check";
   opener: HTMLButtonElement;
-};
+} & ({ kind: "category" | "row" } | { kind: "move"; rooms: readonly string[] });
+type MoveMenu = Extract<Menu, { kind: "move" }>;
 
 export function WorkspaceSidebar({
   sections,
@@ -67,9 +68,12 @@ export function WorkspaceSidebar({
   const text = sidebarCategoryCopy[language];
   const prefix = useId();
   const root = useRef<HTMLElement>(null);
-  const finishFocus = useRef<{ category?: string; opener: HTMLButtonElement }>(
-    null,
-  );
+  const finishFocus = useRef<{
+    category?: string;
+    move?: MoveMenu;
+    opener: HTMLButtonElement;
+  }>(null);
+  const waitingMoveMenu = useRef<MoveMenu | null>(null);
   const headingTargets = useRef(new Map<string, HTMLHeadingElement>());
   const [menu, setMenu] = useState<Menu | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
@@ -94,17 +98,24 @@ export function WorkspaceSidebar({
     !compact && row && favorite.action(row.id, row.kind, row.archived);
   const closeAction =
     !compact && row && closeConversation?.(row.id, row.kind, row.archived);
-  const targets =
-    row && picked.includes(row.id)
-      ? rows.filter((item) => picked.includes(item.id))
-      : row
-        ? [row]
-        : [];
-  const movement = targets.length
-    ? catalog.movement(targets.map(({ id }) => id))
-    : "allowed";
-  const movementIssue =
-    movement === "managed"
+  const targetIds =
+    menu?.kind === "move"
+      ? menu.rooms
+      : row && picked.includes(row.id)
+        ? rows.filter((item) => picked.includes(item.id)).map(({ id }) => id)
+        : row
+          ? [row.id]
+          : [];
+  const movement = targetIds.length ? catalog.movement(targetIds) : "allowed";
+  const destinations =
+    menu?.kind === "move" && row
+      ? categories.destinations(row.id, targetIds)
+      : [];
+  const movePending = categories.movePhase !== undefined;
+  const unavailableTargets = menu?.kind === "move" && !destinations.length;
+  const movementIssue = unavailableTargets
+    ? text.unavailable
+    : movement === "managed"
       ? text.managed
       : movement === "loading"
         ? text.readRights
@@ -112,7 +123,7 @@ export function WorkspaceSidebar({
           ? undefined
           : text.noRights;
   const selectedCount =
-    targets.length > 1 ? text.selected(targets.length) : undefined;
+    targetIds.length > 1 ? text.selected(targetIds.length) : undefined;
 
   function anchor() {
     if (!menu) return null;
@@ -123,19 +134,53 @@ export function WorkspaceSidebar({
       ) ?? null
     );
   }
+  const closeMove = useCallback((move: MoveMenu) => {
+    finishFocus.current = { move, opener: move.opener };
+    setMenu(null);
+  }, []);
   useLayoutEffect(() => {
-    if (menu && (!section || (menu.kind !== "category" && (!row || compact))))
-      setMenu(null);
-  }, [menu, section, row, compact]);
+    if (menu?.kind === "move" && !categories.editor) {
+      if (
+        !row ||
+        compact ||
+        (!movePending && waitingMoveMenu.current === menu)
+      ) {
+        waitingMoveMenu.current = null;
+        closeMove(menu);
+        return;
+      }
+      waitingMoveMenu.current = movePending ? menu : null;
+    } else {
+      waitingMoveMenu.current = null;
+      if (menu && (!section || (menu.kind === "row" && (!row || compact))))
+        setMenu(null);
+    }
+  }, [menu, section, row, compact, movePending, categories.editor, closeMove]);
   useLayoutEffect(() => {
     const pending = finishFocus.current;
-    if (!pending) return;
+    if (!pending || menu || categories.editor) return;
     finishFocus.current = null;
     const heading =
       pending.category && headingTargets.current.get(pending.category);
     if (heading) heading.focus();
     else if (pending.opener.isConnected)
       pending.opener.focus({ preventScroll: true });
+    else if (pending.move) {
+      const { id, section: source } = pending.move;
+      const opener = root.current?.querySelector<HTMLButtonElement>(
+        `[data-sidebar-favorite="${CSS.escape(id)}"]`,
+      );
+      const rowSection = shown.find((item) =>
+        item.rows.some((row) => row.id === id),
+      );
+      const target = rowSection && headingTargets.current.get(rowSection.id);
+      (
+        opener ??
+        target ??
+        headingTargets.current.get(source) ??
+        headingTargets.current.values().next().value
+      )?.focus({ preventScroll: true });
+    }
   });
   useLayoutEffect(() => {
     if (!compact || !picked.length) return;
@@ -218,7 +263,9 @@ export function WorkspaceSidebar({
         kind,
         rooms:
           menu.kind === "move"
-            ? targets.map((room) => ({ id: room.id, name: room.displayName }))
+            ? rows
+                .filter((room) => targetIds.includes(room.id))
+                .map((room) => ({ id: room.id, name: room.displayName }))
             : [],
         finish,
         moved: (ids) =>
@@ -252,6 +299,7 @@ export function WorkspaceSidebar({
         return (
           <section key={section.id} aria-labelledby={headingId}>
             <div
+              data-sidebar-category-id={section.id}
               className={
                 section.kind === "direct_messages"
                   ? "direct-message-category"
@@ -380,16 +428,14 @@ export function WorkspaceSidebar({
           submit={categories.submit}
           dismiss={categories.dismiss}
         />
-      ) : menu &&
-        section &&
-        (menu.kind === "category" || (row && rowAction)) ? (
+      ) : menu && (menu.kind === "category" ? section : row && rowAction) ? (
         <SidebarActionMenu
           key={menu.kind}
           id={`${prefix}-menu`}
           title={
             menu.kind === "move"
               ? text.move
-              : (row?.displayName ?? section.title)
+              : (row?.displayName ?? section?.title ?? "")
           }
           subtitle={
             menu.kind === "move"
@@ -437,7 +483,15 @@ export function WorkspaceSidebar({
                 aria-disabled={Boolean(movementIssue) || undefined}
                 onClick={() => {
                   if (!movementIssue)
-                    setMenu({ ...menu, kind: "move", focus: "create" });
+                    setMenu({
+                      ...menu,
+                      kind: "move",
+                      rooms: targetIds,
+                      focus:
+                        categories.movePhase === "unknown"
+                          ? "check"
+                          : "destination",
+                    });
                 }}
               >
                 <SidebarActionIcon name="move" />
@@ -460,7 +514,7 @@ export function WorkspaceSidebar({
             </>
           ) : (
             <>
-              {menu.kind === "category" && section.kind === "custom" && (
+              {menu.kind === "category" && section?.kind === "custom" && (
                 <button
                   type="button"
                   className="collection-channel-action"
@@ -471,6 +525,64 @@ export function WorkspaceSidebar({
                   <SidebarActionIcon name="trash" />
                   {text.remove}
                 </button>
+              )}
+              {menu.kind === "move" && row && (
+                <>
+                  {destinations.map((destination) => (
+                    <button
+                      key={destination.id}
+                      type="button"
+                      className="collection-channel-action"
+                      data-sidebar-menu-option="destination"
+                      aria-current={destination.current || undefined}
+                      aria-disabled={
+                        Boolean(movementIssue) || movePending || undefined
+                      }
+                      onClick={() => {
+                        if (movementIssue || movePending) return;
+                        if (
+                          categories.moveTo(
+                            row.id,
+                            destination.id,
+                            targetIds,
+                            (ids) =>
+                              setPicked((before) =>
+                                before.filter((id) => !ids.includes(id)),
+                              ),
+                          )
+                        )
+                          closeMove(menu);
+                      }}
+                    >
+                      <SidebarActionIcon
+                        name={destination.favorite ? "star" : "folder"}
+                      />
+                      {destination.title}
+                      {destination.current && (
+                        <span className="sidebar-action-menu__current">
+                          <SidebarActionIcon name="check" />
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                  {movePending && (
+                    <button
+                      type="button"
+                      className="collection-channel-action"
+                      data-sidebar-menu-option="check"
+                      aria-disabled={
+                        categories.movePhase !== "unknown" || undefined
+                      }
+                      onClick={categories.checkMove}
+                    >
+                      {categories.movePhase === "unknown"
+                        ? text.check
+                        : categories.movePhase === "checking"
+                          ? text.checking
+                          : text.moving}
+                    </button>
+                  )}
+                </>
               )}
               <button
                 type="button"
@@ -485,7 +597,10 @@ export function WorkspaceSidebar({
                 }}
               >
                 <SidebarActionIcon name="create" />
-                {text.create}
+                <span>
+                  {text.create}
+                  {unavailableTargets && <small>{text.unavailable}</small>}
+                </span>
               </button>
             </>
           )}

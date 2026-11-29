@@ -4493,10 +4493,21 @@ export function webviewServers(
         visits
           .slice(categoryCreate, categoryDelete)
           .filter((visit) => visit === "live-categories").length,
-        2,
-        "the create receipt reads the previous and then the confirmed catalog",
+        platform === "macos" ? 4 : 2,
+        "each write matches the reads from the signed category catalog",
       );
       assert.equal(liveVisibility.customCategoryPresent, false);
+      if (platform === "macos") {
+        const move = visits.indexOf("live-category-move");
+        assert.ok(move > categoryCreate && move < categoryDelete);
+        expected.push(
+          "live-category-move",
+          "live-categories",
+          "live-categories",
+          "live-channels",
+          "live-members",
+        );
+      }
       expected.push(
         "live-category-create",
         "live-category-delete",

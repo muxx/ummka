@@ -5,10 +5,11 @@ import { openChannelNavigation } from "./account-team-window.tsx";
 export async function checkSidebarCategory(
   host: HTMLElement,
   draft: HTMLTextAreaElement,
-  compact: boolean,
+  platform: "macos" | "android",
 ) {
+  const compact = platform === "android";
   const ui = within(host);
-  const title = "Release plans";
+  const title = "Teams";
   const before = draft.value;
   const press = (node: HTMLElement) => flushSync(() => fireEvent.click(node));
   const open = async (name: string, action: string) => {
@@ -47,6 +48,28 @@ export async function checkSidebarCategory(
   const added = await ui.findByRole("heading", { name: title, level: 2 });
   if (document.activeElement !== added)
     throw Error("The confirmed category was not focused");
+  if (platform === "macos") {
+    const category = within(ui.getByRole("region", { name: title }));
+    if (category.queryByRole("button", { name: "Town Square" }))
+      throw Error("A newly created category should have no channels");
+    await open("Town Square", "Move to…");
+    const move = () => within(ui.getByRole("dialog", { name: "Move to…" }));
+    move().getByRole("button", { name: "Channels", current: true });
+    const target = move().getByRole("button", { name: title });
+    target.focus();
+    flushSync(() => fireEvent.click(target));
+    await category.findByRole("button", {
+      name: "Town Square",
+      current: "page",
+    });
+    if (
+      document.activeElement !==
+      category.getByRole("button", { name: "Actions for Town Square" })
+    )
+      throw Error("The moved active channel did not regain its menu focus");
+    await open("Town Square", "Move to…");
+    press(move().getByRole("button", { name: title, current: true }));
+  }
   await open(title, "Delete category");
   const confirm = within(
     ui.getByRole("dialog", { name: `Delete category “${title}”?` }),
