@@ -65,10 +65,14 @@ type PositionProps = {
   labelledBy: string;
   children: ReactNode;
 };
+type PositionSnapshot = {
+  place: ScrollPlace;
+  focus?: { rows: HTMLButtonElement[]; index: number };
+};
 class ThreadInboxPosition extends Component<
   PositionProps,
   object,
-  ScrollPlace | null
+  PositionSnapshot | null
 > {
   componentDidMount() {
     const { model, tab, scroller } = this.props;
@@ -84,21 +88,59 @@ class ThreadInboxPosition extends Component<
       previous.model.rememberListPosition(previous.tab, listPlace(list));
       return null;
     }
-    return previous.rows !== rows || previous.countsVisible !== countsVisible
-      ? listPlace(list)
-      : null;
+    if (previous.rows === rows && previous.countsVisible === countsVisible)
+      return null;
+    const active = list.ownerDocument.activeElement;
+    const snapshot: PositionSnapshot = { place: listPlace(list) };
+    if (
+      previous.rows !== rows &&
+      active?.matches("[data-inbox-id]") &&
+      list.contains(active)
+    ) {
+      const buttons = Array.from(
+        list.querySelectorAll<HTMLButtonElement>("[data-inbox-id]"),
+      );
+      const index = buttons.findIndex((button) => button === active);
+      if (index >= 0) snapshot.focus = { rows: buttons, index };
+    }
+    return snapshot;
   }
 
   componentDidUpdate(
     previous: PositionProps,
     _state: unknown,
-    place: ScrollPlace | null,
+    snapshot: PositionSnapshot | null,
   ) {
-    const { model, tab, scroller, visible } = this.props;
-    if (!visible || !scroller.current) return;
+    const { model, tab, scroller, visible, labelledBy } = this.props;
+    const list = scroller.current;
+    if (!visible || !list) return;
     if (!previous.visible || previous.tab !== tab)
-      restoreList(scroller.current, model.listPosition(tab));
-    else if (place) restoreList(scroller.current, place);
+      restoreList(list, model.listPosition(tab));
+    else if (snapshot) {
+      restoreList(list, snapshot.place);
+      const { focus } = snapshot;
+      const document = list.ownerDocument;
+      if (
+        !focus ||
+        focus.rows[focus.index].isConnected ||
+        document.activeElement !== document.body
+      )
+        return;
+      for (let distance = 1; distance < focus.rows.length; distance++) {
+        const next = focus.rows[focus.index + distance];
+        const previous = focus.rows[focus.index - distance];
+        const neighbor = next?.isConnected ? next : previous;
+        if (neighbor?.isConnected) {
+          neighbor.focus();
+          return;
+        }
+      }
+      const rows = list.querySelectorAll<HTMLButtonElement>("[data-inbox-id]");
+      (
+        rows[Math.min(focus.index, rows.length - 1)] ??
+        document.getElementById(labelledBy)
+      )?.focus();
+    }
   }
 
   componentWillUnmount() {

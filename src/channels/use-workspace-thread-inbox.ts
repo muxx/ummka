@@ -258,12 +258,12 @@ export function useWorkspaceThreadInbox(
     opening.current = null;
     detachVisit();
     setSelection(null);
-    inbox?.select(null);
-  }, [detachVisit, inbox]);
+  }, [detachVisit]);
   const closeThread = useCallback(() => {
     reopeningRow.current = null;
     leaveThread();
-  }, [leaveThread]);
+    inbox?.select(null);
+  }, [inbox, leaveThread]);
   function close() {
     if (inbox && visible && !paused) {
       const row = selection?.row;
@@ -272,7 +272,7 @@ export function useWorkspaceThreadInbox(
     }
     leaveThread();
     setRestoring(undefined);
-    inbox?.hide();
+    inbox?.hide(reopeningRow.current?.id);
     setVisible(false);
     setPaused(false);
   }
@@ -351,6 +351,7 @@ export function useWorkspaceThreadInbox(
         ? (page.rows?.find(({ id }) => id === previous.id) ?? previous)
         : null;
     if (row?.post) void choose(row);
+    else inbox.select(null);
     if (visited.current) void inbox.refreshTotals();
     void inbox.show(tab);
     visited.current = true;

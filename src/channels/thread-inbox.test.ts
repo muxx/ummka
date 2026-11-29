@@ -614,6 +614,111 @@ const observedRoot = {
 };
 const visibleA = { ...a, post: observedRoot };
 
+test.each(["visible", "denied"] as const)(
+  "settled replacements release all unreferenced %s roots",
+  async (kind) => {
+    const { account, view } = setup();
+    const ids: string[] = [];
+    for (const key of "abcdefghijklmnopqrst") {
+      const item = row(key);
+      ids.push(item.id);
+      account.readFollowedThreads.mockResolvedValueOnce(
+        page([{ ...item, post: { ...observedRoot, id: item.id } }]),
+      );
+      await view.show("followed");
+      if (kind === "denied") {
+        view.revokeRoot(item.id);
+        expect(view.isRootUnavailable(item.id)).toBe(true);
+      }
+      view.hide();
+    }
+    account.readFollowedThreads.mockResolvedValueOnce(page([]));
+    await view.show("followed");
+    expect(view.getSnapshot().page.rows).toEqual([]);
+    if (kind === "visible") view.revokeChannel(observedRoot.channelId);
+    expect(ids.filter(view.isRootUnavailable)).toEqual([]);
+  },
+);
+
+test("a confirmed unfollow releases the root as soon as it leaves both tabs", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads.mockResolvedValue(page([visibleA]));
+  await view.show("followed");
+  await view.show("unread");
+  await view.confirmUnfollow(a.id);
+  expect(view.getSnapshot().page.rows).toEqual([]);
+  await view.show("followed");
+  expect(view.getSnapshot().page.rows).toEqual([]);
+  view.revokeChannel(observedRoot.channelId);
+  expect(view.isRootUnavailable(a.id)).toBe(false);
+});
+
+test("a root missing from both lists still protects a selected or parked window", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([visibleA]))
+    .mockResolvedValueOnce(page([]));
+  await view.show("followed");
+  const saved: ParkedThreadWindow = {
+    replies: {
+      root: observedRoot,
+      replies: [],
+      up: { status: "end" },
+      down: { status: "end" },
+      cardRevisions: new Map(),
+    },
+    place: { top: 0, atEnd: true },
+  };
+  view.select(a.id);
+  const oldPointRead = view.beginRootRead();
+  view.hide(a.id);
+  await view.show("followed");
+  view.revokeChannel(observedRoot.channelId);
+  oldPointRead(observedRoot);
+  expect(view.isRootUnavailable(a.id)).toBe(true);
+  view.parkWindow(saved);
+  expect(view.takeWindow(observedRoot.channelId, a.id)).toBeUndefined();
+  view.select(null);
+  expect(view.isRootUnavailable(a.id)).toBe(false);
+
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([visibleA]))
+    .mockResolvedValueOnce(page([]));
+  view.hide();
+  await view.show("followed");
+  view.parkWindow(saved);
+  view.hide();
+  await view.show("followed");
+  expect(view.takeWindow(observedRoot.channelId, a.id)).toBe(saved);
+  view.parkWindow(saved);
+  view.revokeChannel(observedRoot.channelId);
+  expect(view.isRootUnavailable(a.id)).toBe(true);
+  expect(view.takeWindow(observedRoot.channelId, a.id)).toBeUndefined();
+});
+
+test("a settled replacement preserves a refusal needed by the other tab’s unfinished page", async () => {
+  const { account, view } = setup();
+  const replacement = deferred<Page>();
+  const unread = deferred<Page>();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([visibleA]))
+    .mockReturnValueOnce(replacement.promise)
+    .mockReturnValueOnce(unread.promise);
+  await view.show("followed");
+  view.hide();
+  const refresh = view.show("followed");
+  const pending = view.show("unread");
+  await Promise.resolve();
+  view.revokeRoot(a.id);
+  replacement.resolve(page([]));
+  await refresh;
+  expect(view.isRootUnavailable(a.id)).toBe(true);
+  unread.resolve(page([visibleA]));
+  await pending;
+  expect(view.getSnapshot().page.rows).toEqual([a]);
+  expect(view.isRootUnavailable(a.id)).toBe(true);
+});
+
 test("parks four windows within one inbox and removes them on access loss or close", async () => {
   const { account, view } = setup();
   const window = (id: string): ParkedThreadWindow => ({

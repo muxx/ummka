@@ -235,10 +235,7 @@ export function openThreadInbox(
   function denyRoot(id: string) {
     if (closed || deniedRoots.has(id)) return false;
     deniedRoots.add(id);
-    if (selectedId === id) {
-      selectedId = null;
-      clearRetainedRead();
-    }
+    if (selectedId === id) clearRetainedRead();
     if (removedRoots.has(id)) removedRoots.set(id, null);
     discardRootWindow(id);
     roots.set(id, { order: ++pageReadOrder, post: null });
@@ -369,6 +366,20 @@ export function openThreadInbox(
       if (rows !== page.rows) pages[key] = { ...page, rows };
     }
   }
+  function pruneRoots() {
+    // Either tab may still return a root whose newer observation must win.
+    if (tabs.some((filter) => pending.has(filter))) return;
+    const referenced = new Set<string>();
+    if (selectedId) referenced.add(selectedId);
+    for (const filter of tabs)
+      for (const { id } of pages[filter].rows ?? []) referenced.add(id);
+    for (const { replies } of parked.values()) referenced.add(replies.root.id);
+    for (const id of roots.keys()) {
+      if (referenced.has(id)) continue;
+      roots.delete(id);
+      deniedRoots.delete(id);
+    }
+  }
   function cancelReads() {
     for (const task of pending.values()) task.cancel();
     pending.clear();
@@ -406,6 +417,7 @@ export function openThreadInbox(
       }
       if (!signal.aborted) {
         pending.delete(key);
+        if (key !== "totals") pruneRoots();
         publish();
         if (
           key === "totals" &&
@@ -577,6 +589,7 @@ export function openThreadInbox(
         };
     }
     counts = { ...counts, status: "idle" };
+    pruneRoots();
     publish();
     return showing ? show(tab) : refreshTotals();
   }
@@ -647,6 +660,7 @@ export function openThreadInbox(
       if (parked.size > parkedWindowLimit) {
         const oldest = parked.keys().next();
         if (!oldest.done) parked.delete(oldest.value);
+        pruneRoots();
       }
       syncHistorySubscriptions();
     },
@@ -675,7 +689,7 @@ export function openThreadInbox(
         publish();
       }
     },
-    hide() {
+    hide(reopenId: string | null = null) {
       if (closed || !showing) return;
       showing = false;
       for (const filter of tabs) {
@@ -685,7 +699,8 @@ export function openThreadInbox(
         else pages[filter] = blank();
       }
       clearRetainedRead();
-      selectedId = null;
+      selectedId = reopenId;
+      pruneRoots();
       publish();
     },
     subscribe(listener: () => void) {
@@ -698,10 +713,10 @@ export function openThreadInbox(
     select(id: string | null) {
       if (closed || id === selectedId) return;
       selectedId = id;
-      if (retainedReadId) {
-        clearRetainedRead();
-        publish();
-      }
+      const changed = Boolean(retainedReadId);
+      clearRetainedRead();
+      pruneRoots();
+      if (changed) publish();
     },
     loadMore() {
       if (!showing) return Promise.resolve();
@@ -751,6 +766,7 @@ export function openThreadInbox(
         cursors[filter].clear();
       }
       counts = { ...counts, status: "idle" };
+      pruneRoots();
       publish();
       return showing ? show(tab) : refreshTotals();
     },

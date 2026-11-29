@@ -200,6 +200,58 @@ test("keeps delayed pages with their own tabs and restores the loaded tab withou
   expect(read).toHaveBeenCalledTimes(2);
 });
 
+test.each(["neighbor", "empty", "external focus"] as const)(
+  "maintains keyboard focus when revalidation removes a row: %s",
+  async (outcome) => {
+    const { model, read } = setup();
+    const rows = [
+      item("a", "Previous discussion"),
+      item("b", "Removed discussion"),
+      item("c", "Next discussion"),
+    ];
+    let settle!: (
+      page: Awaited<ReturnType<Reader["readFollowedThreads"]>>,
+    ) => void;
+    read
+      .mockResolvedValueOnce({ items: rows, nextBefore: null })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            settle = resolve;
+          }),
+      );
+    await act(() => model.show("followed"));
+    const list = screen.getByRole("tabpanel");
+    vi.spyOn(list, "getClientRects").mockReturnValue({
+      length: 1,
+    } as DOMRectList);
+    let refresh!: Promise<void>;
+    await act(async () => {
+      model.hide();
+      refresh = model.show("followed");
+      await Promise.resolve();
+    });
+    const removed = screen.getByRole("button", { name: /Removed discussion/ });
+    removed.focus();
+    expect(document.activeElement).toBe(removed);
+    const tab = screen.getByRole("tab", { name: "Followed threads" });
+    if (outcome === "external focus") tab.focus();
+    await act(async () => {
+      settle({
+        items: outcome === "empty" ? [] : [rows[2], rows[0]],
+        nextBefore: null,
+      });
+      await refresh;
+    });
+    expect(removed.isConnected).toBe(false);
+    expect(document.activeElement).toBe(
+      outcome === "neighbor"
+        ? screen.getByRole("button", { name: /Next discussion/ })
+        : tab,
+    );
+  },
+);
+
 test("the header uses the full accessible mention count, an unread dot, or no marker", async () => {
   const { model, read } = setup();
   read.mockResolvedValueOnce({
