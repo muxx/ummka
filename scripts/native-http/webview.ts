@@ -324,8 +324,15 @@ export function webviewServers(
     "attachment-search",
     "directory-dialog",
   ];
+  const quickSwitchImeSteps = [
+    "quick-switch-ime-show",
+    "quick-switch-scroll-results",
+    "quick-switch-scroll-edge",
+    "quick-switch-ime-back",
+  ];
   let stepIndex = 0;
-  let pressWorkspaceBack: (() => Promise<void>) | undefined;
+  let quickSwitchImeStep = 0;
+  let pressWorkspaceBack: ((owner?: "Activity") => Promise<void>) | undefined;
   function fixtureReceipt() {
     let resolve!: () => void;
     const promise = new Promise<void>((done) => {
@@ -2401,6 +2408,7 @@ export function webviewServers(
       visits.includes("allow-design-posts"),
       {
         joinedPublicRoom: visits.includes("directory-join"),
+        exerciseQuickSwitch: !!androidIme,
         directoryQueryPurpose: visits.includes("directory-query")
           ? "Updated release announcements"
           : undefined,
@@ -3182,6 +3190,7 @@ export function webviewServers(
       step &&
       (collectionBackSteps.includes(step) ||
         directoryImeSteps.includes(step) ||
+        quickSwitchImeSteps.includes(step) ||
         backSteps.some((label) => step === `back-${label}`) ||
         [
           "format-right",
@@ -3379,15 +3388,12 @@ export function webviewServers(
       if (step === "composer-ime-back") composerImeClosed = true;
       if (step === "emoji-ime-back") emojiImeClosed = true;
       if (directory) directoryImeStep++;
-    } else if (
-      step === "quick-switch-ime-show" ||
-      step === "quick-switch-ime-back"
-    ) {
+    } else if (step && quickSwitchImeSteps.includes(step)) {
       const ime = androidIme;
       assert(
         ime &&
           backSteps[stepIndex] === "quick-switch" &&
-          !visits.includes(step),
+          quickSwitchImeSteps[quickSwitchImeStep] === step,
       );
       if (step === "quick-switch-ime-show") {
         const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
@@ -3398,10 +3404,27 @@ export function webviewServers(
           ))
         )
           return;
-      } else {
-        assert(visits.includes("quick-switch-ime-show"));
+      } else if (step === "quick-switch-ime-back") {
         if (!(await press(() => ime.back()))) return;
+      } else {
+        const swipe = swipePreviewAndroid;
+        const verify = assertAndroidIme;
+        const gesture = /^([1-9]\d{0,3}),([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(
+          name,
+        );
+        assert(swipe && verify && gesture);
+        const [, x, start, end] = gesture.map(Number);
+        assert(start > end, "Quick Switch needs an upward swipe");
+        if (
+          !(await press(async () => {
+            await verify(true, `before ${step}`);
+            await swipe(x, start, end);
+            await verify(true, `after ${step}`);
+          }))
+        )
+          return;
       }
+      quickSwitchImeStep++;
       visits.push(step);
     } else if (step === "directory-tap-result") {
       const tap = tapAndroid;
@@ -3447,10 +3470,8 @@ export function webviewServers(
       attachmentSearch = "results";
     } else if (step?.startsWith("back-")) {
       assert.equal(step, "back-" + backSteps[stepIndex]);
-      assert(
-        pressWorkspaceBack,
-        "expected the active platform's key input driver",
-      );
+      const sendBack = pressWorkspaceBack;
+      assert(sendBack, "expected the active platform's key input driver");
       if (step === "back-attachment-search" && assertAndroidIme)
         assert.equal(attachmentSearch, "results");
       if (step === "back-dialog" && androidIme)
@@ -3463,7 +3484,10 @@ export function webviewServers(
           directoryImeSteps[directoryImeStep],
           "directory-handoff-back",
         );
-      if (!(await press(pressWorkspaceBack))) return;
+      if (step === "back-quick-switch" && androidIme) {
+        assert.equal(quickSwitchImeStep, quickSwitchImeSteps.length);
+        if (!(await press(() => sendBack("Activity")))) return;
+      } else if (!(await press(sendBack))) return;
       stepIndex++;
     } else if (step === "format-right" || step === "format-right-up") {
       const releasing = step === "format-right-up";
@@ -3693,7 +3717,7 @@ export function webviewServers(
       androidIme = ime;
       assertAndroidIme = assertIme;
       prepareKeyboard = () => send("KEYCODE_TAB");
-      pressWorkspaceBack = () => send("KEYCODE_BACK");
+      pressWorkspaceBack = (owner) => send("KEYCODE_BACK", owner);
       sendRight = () => send("KEYCODE_DPAD_RIGHT");
       sendEnter = () => send("KEYCODE_ENTER");
     },
@@ -4277,8 +4301,7 @@ export function webviewServers(
           "copy-true",
           "copy-false",
           "copy-unset",
-          "quick-switch-ime-show",
-          "quick-switch-ime-back",
+          ...quickSwitchImeSteps,
           "android-search-result-back",
           "arm-search-step",
           "search-step-pending-read",

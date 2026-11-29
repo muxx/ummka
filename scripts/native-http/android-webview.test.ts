@@ -419,7 +419,9 @@ test("one keyboard Back waits for the IME to own the visible editor", async () =
   assert.equal(count, 1);
 });
 
-test("Directory sends separate Back events to the owners of the activity window", async () => {
+async function checkBackHandoff(
+  back: (ime: AndroidIme, send: SendAndroidKey) => Promise<void>,
+) {
   const snapshots = [
     "ImeCallback=ImeOnBackInvokedCallback@42",
     "ImeCallback=ImeOnBackInvokedCallback@42",
@@ -428,6 +430,7 @@ test("Directory sends separate Back events to the owners of the activity window"
   ];
   const input: string[] = [];
   let ime!: AndroidIme;
+  let send!: SendAndroidKey;
   let imeVisible = true;
   const adb = async (...args: string[]) => {
     if (args[1] === "am") return "Status: ok";
@@ -456,7 +459,7 @@ test("Directory sends separate Back events to the owners of the activity window"
       return "";
     }
     assert.equal(args[0], "logcat");
-    await ime.back(2);
+    await back(ime, send);
     return "UMMKA_WEBVIEW_CHECK browser-checked";
   };
   await launchWebview(
@@ -464,10 +467,16 @@ test("Directory sends separate Back events to the owners of the activity window"
     "app",
     "app/.MainActivity",
     "browser-checked",
-    (_send, _swipe, _rotate, _clipboard, _swipePreview, _tap, inputMethod) => {
+    (key, _swipe, _rotate, _clipboard, _swipePreview, _tap, inputMethod) => {
+      send = key;
       ime = inputMethod;
     },
   );
+  return input;
+}
+
+test("Directory sends separate Back events to the owners of the activity window", async () => {
+  const input = await checkBackHandoff((ime) => ime.back(2));
   assert.deepEqual(input, [
     "mInputShown=true",
     "ImeCallback=ImeOnBackInvokedCallback@42",
@@ -477,6 +486,24 @@ test("Directory sends separate Back events to the owners of the activity window"
     "ActivityCallback@24",
     "BACK",
     "mInputShown=false",
+  ]);
+});
+
+test("Quick Switch waits for its activity callback even after the IME is hidden", async () => {
+  const input = await checkBackHandoff(async (ime, send) => {
+    await ime.back();
+    await send("KEYCODE_BACK", "Activity");
+  });
+  assert.deepEqual(input, [
+    "mInputShown=true",
+    "ImeCallback=ImeOnBackInvokedCallback@42",
+    "BACK",
+    "mInputShown=false",
+    "mInputShown=false",
+    "ImeCallback=ImeOnBackInvokedCallback@42",
+    "null",
+    "ActivityCallback@24",
+    "BACK",
   ]);
 });
 
