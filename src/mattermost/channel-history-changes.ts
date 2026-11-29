@@ -50,8 +50,10 @@ export function createChannelHistoryChanges() {
       latestOrder?: readonly string[],
       signedReadStartedAt?: number,
     ) {
+      const observed: Parameters<Listener> = [source, posts, latestOrder];
+      if (signedReadStartedAt !== undefined) observed.push(signedReadStartedAt);
       for (const listener of channels.get(channelId) ?? [])
-        listener(source, posts, latestOrder, signedReadStartedAt);
+        listener(...observed);
     },
     close() {
       closed = true;
