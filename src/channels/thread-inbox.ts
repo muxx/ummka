@@ -235,6 +235,10 @@ export function openThreadInbox(
   function denyRoot(id: string) {
     if (closed || deniedRoots.has(id)) return false;
     deniedRoots.add(id);
+    if (selectedId === id) {
+      selectedId = null;
+      clearRetainedRead();
+    }
     if (removedRoots.has(id)) removedRoots.set(id, null);
     discardRootWindow(id);
     roots.set(id, { order: ++pageReadOrder, post: null });

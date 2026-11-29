@@ -75,6 +75,7 @@ export function useWorkspaceThreadInbox(
   const [restoring, setRestoring] = useState<ThreadInboxPlace>();
   const previousRestoreRowCount = useRef(0);
   const [selection, setSelection] = useState<Selection | null>(null);
+  const reopeningRow = useRef<ThreadInboxRow>(null);
   const [slowRoot, setSlowRoot] = useState<string>();
   const opening = useRef<Opening>(null);
   const parkCurrent = useRef<{ id: string; capture: () => void }>(null);
@@ -103,6 +104,7 @@ export function useWorkspaceThreadInbox(
     setPaused(false);
     setRestoring(undefined);
     setSelection(null);
+    reopeningRow.current = null;
     visited.current = false;
     if (!enabled) {
       setScope(null);
@@ -146,8 +148,12 @@ export function useWorkspaceThreadInbox(
     selection &&
     !inbox?.removedRoot(selection.id) &&
     inbox?.isRootUnavailable(selection.id);
+  const reopeningId = reopeningRow.current?.id;
+  const reopeningDenied = reopeningId && inbox?.isRootUnavailable(reopeningId);
   const discardSelection = useCallback(
     (id?: string) => {
+      if (id === undefined || reopeningRow.current?.id === id)
+        reopeningRow.current = null;
       if (opening.current && (id === undefined || opening.current.id === id)) {
         opening.current.controller.abort();
         opening.current = null;
@@ -199,6 +205,8 @@ export function useWorkspaceThreadInbox(
     [inbox, selectionId, selectionChannel, hideRoot],
   );
   useLayoutEffect(() => {
+    if (reopeningDenied && reopeningRow.current?.id === reopeningId)
+      reopeningRow.current = null;
     if (
       !denied ||
       selection?.issue === "forbidden" ||
@@ -211,7 +219,14 @@ export function useWorkspaceThreadInbox(
     setSelection((prior) =>
       prior?.id === id ? deniedSelection(prior, "forbidden") : prior,
     );
-  }, [denied, discardSelection, selection?.id, selection?.issue]);
+  }, [
+    denied,
+    discardSelection,
+    reopeningDenied,
+    reopeningId,
+    selection?.id,
+    selection?.issue,
+  ]);
   const accessDenied = [state?.page.status, state?.totals.status].some(
     (status) =>
       status === "forbidden" ||
@@ -236,7 +251,7 @@ export function useWorkspaceThreadInbox(
       }
     }
   }, [state?.page.status, state?.totals.status, sessionIssue]);
-  const closeThread = useCallback(() => {
+  const leaveThread = useCallback(() => {
     parkCurrent.current?.capture();
     parkCurrent.current = null;
     opening.current?.controller.abort();
@@ -245,8 +260,17 @@ export function useWorkspaceThreadInbox(
     setSelection(null);
     inbox?.select(null);
   }, [detachVisit, inbox]);
+  const closeThread = useCallback(() => {
+    reopeningRow.current = null;
+    leaveThread();
+  }, [leaveThread]);
   function close() {
-    closeThread();
+    if (inbox && visible && !paused) {
+      const row = selection?.row;
+      reopeningRow.current =
+        row && !accessDenied && !inbox.isRootUnavailable(row.id) ? row : null;
+    }
+    leaveThread();
     setRestoring(undefined);
     inbox?.hide();
     setVisible(false);
@@ -311,7 +335,7 @@ export function useWorkspaceThreadInbox(
     setRestoring(undefined);
   }, [inbox, restoring, state]);
   function show() {
-    if (!inbox || (visible && !paused)) return;
+    if (!inbox || (visible && !paused)) return false;
     if (paused) {
       closeThread();
       setRestoring(undefined);
@@ -319,9 +343,18 @@ export function useWorkspaceThreadInbox(
       setPaused(false);
     }
     setVisible(true);
+    const { page, tab } = inbox.getSnapshot();
+    const previous = reopeningRow.current;
+    reopeningRow.current = null;
+    const row =
+      previous && !inbox.isRootUnavailable(previous.id)
+        ? (page.rows?.find(({ id }) => id === previous.id) ?? previous)
+        : null;
+    if (row?.post) void choose(row);
     if (visited.current) void inbox.refreshTotals();
-    void inbox.show(inbox.getSnapshot().tab);
+    void inbox.show(tab);
     visited.current = true;
+    return Boolean(row?.post);
   }
   const readRoot = useCallback(
     async (request: Opening) => {
@@ -582,13 +615,16 @@ export function useWorkspaceThreadInbox(
         : prior,
     );
   }, []);
+  const selectedRowId =
+    (paused ? selection : active)?.id ??
+    (reopeningDenied ? undefined : reopeningId);
   return {
     model: inbox,
     state,
     opened: Boolean(inbox && visited.current),
     visible: Boolean(inbox && visible && !paused),
     paused: Boolean(inbox && visible && paused),
-    selectedId: accessDenied ? undefined : (paused ? selection : active)?.id,
+    selectedId: inbox && !accessDenied && !denied ? selectedRowId : undefined,
     restoring: Boolean(restoring),
     selection:
       active && denied

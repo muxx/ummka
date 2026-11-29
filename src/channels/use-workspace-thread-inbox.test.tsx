@@ -190,3 +190,91 @@ test.each(["request", "list"])(
     expect(capture).not.toHaveBeenCalled();
   },
 );
+
+test("returning to the section reopens the selected reading and retires it on refusal", async () => {
+  const visit = { revoke: vi.fn(), detach: vi.fn() };
+  const reads = { visit: () => visit } as unknown as AccountThreadReads;
+  const account = {
+    readFollowedThreads: async () => ({ items: [row], nextBefore: null }),
+    readFollowedThreadTotals: async () => ({
+      total: 1,
+      totalUnreadThreads: 1,
+      totalUnreadMentions: 0,
+      totalUnreadUrgentMentions: 0,
+    }),
+    subscribeToChannelHistory: () => () => {},
+  } as unknown as WorkspaceConnection;
+  type Target = Awaited<ReturnType<typeof inspectPostTarget>>;
+  let acceptOld!: (target: Target) => void;
+  let refuseReturn!: (error: unknown) => void;
+  const inspect = vi.mocked(inspectPostTarget);
+  inspect
+    .mockReturnValueOnce(
+      new Promise<Target>((resolve) => {
+        acceptOld = resolve;
+      }),
+    )
+    .mockReturnValueOnce(
+      new Promise<Target>((_resolve, reject) => {
+        refuseReturn = reject;
+      }),
+    );
+  const sessionIssue = vi.fn();
+  const { result } = renderHook(() =>
+    useWorkspaceThreadInbox(account, reads, team, true, true, sessionIssue),
+  );
+  act(() => {
+    result.current.show();
+  });
+  await waitFor(() => expect(result.current.state?.page.status).toBe("ready"));
+  const model = result.current.model;
+  if (!model) throw Error("The thread inbox did not open.");
+  const reply = { ...root, id: "p".repeat(26), rootId: root.id };
+  const place = { top: 85, offset: -10, id: reply.id, atEnd: false };
+  act(() => {
+    void result.current.choose(row);
+    result.current.registerWindow(root.id, () =>
+      model.parkWindow({
+        place,
+        replies: {
+          root,
+          replies: [reply],
+          up: { status: "end" },
+          down: { status: "end" },
+          cardRevisions: new Map(),
+        },
+      }),
+    );
+  });
+  const old = inspect.mock.lastCall?.[3];
+  act(() => result.current.close());
+  expect(old?.aborted).toBe(true);
+  expect(result.current.selection).toBeNull();
+  act(() => expect(result.current.show()).toBe(true));
+  expect(result.current.selectedId).toBe(root.id);
+  expect(result.current.selection?.parked).toMatchObject({
+    place,
+    replies: { replies: [reply] },
+  });
+  await act(async () =>
+    acceptOld({
+      kind: "ready",
+      teamId: team,
+      channelId: root.channelId,
+      postId: root.id,
+      rootId: null,
+      post: root,
+    }),
+  );
+  expect(result.current.selection?.opening).toBe(true);
+  await act(async () =>
+    refuseReturn(new ResponseError(new Response(null, { status: 403 }))),
+  );
+  expect(result.current.selectedId).toBeUndefined();
+  expect(result.current.selection?.issue).toBe("forbidden");
+  expect(result.current.selection?.parked).toBeUndefined();
+  act(() => result.current.close());
+  act(() => expect(result.current.show()).toBe(false));
+  await waitFor(() => expect(result.current.state?.page.status).toBe("ready"));
+  expect(result.current.selectedId).toBeUndefined();
+});

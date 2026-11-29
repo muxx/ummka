@@ -1951,10 +1951,9 @@ export function ChannelsWorkspace({
               collections.close(false);
               setDirectoryOpen(false);
               closeThread();
-              inboxList.current = undefined;
               rememberInboxChannel();
               setPage("conversation");
-              inbox.show();
+              if (!inbox.show()) inboxList.current = undefined;
             }}
           >
             <ThreadMark />
@@ -4570,6 +4569,7 @@ export function ChannelsWorkspace({
               model={inbox.model}
               state={inbox.state}
               selected={inbox.selectedId}
+              threadOpen={Boolean(inbox.selection)}
               restoring={inbox.restoring}
               choose={inbox.choose}
               place={readingInbox?.list}

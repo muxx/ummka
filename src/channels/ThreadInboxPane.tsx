@@ -152,6 +152,7 @@ export function ThreadInboxPane({
   online = true,
   visible = true,
   selected,
+  threadOpen = false,
   restoring,
   choose,
   place,
@@ -165,6 +166,7 @@ export function ThreadInboxPane({
   online?: boolean;
   visible?: boolean;
   selected?: string;
+  threadOpen?: boolean;
   restoring?: boolean;
   choose: (row: ThreadInboxRow) => void;
   place?: ThreadInboxPlace;
@@ -231,10 +233,10 @@ export function ThreadInboxPane({
   useLayoutEffect(() => {
     const place = origin.current;
     if (!visible) {
-      if (!selected) origin.current = null;
+      if (!selected && !threadOpen) origin.current = null;
       return;
     }
-    if (selected || restoring || !place) return;
+    if (selected || threadOpen || restoring || !place) return;
     if (place.tab !== tab) {
       void model.show(place.tab);
       return;
@@ -260,7 +262,17 @@ export function ThreadInboxPane({
         : document.getElementById(`${prefix}-${tab}`);
       control?.focus({ preventScroll: !selectedRow });
     });
-  }, [model, page.status, rows, selected, restoring, tab, prefix, visible]);
+  }, [
+    model,
+    page.status,
+    rows,
+    selected,
+    threadOpen,
+    restoring,
+    tab,
+    prefix,
+    visible,
+  ]);
   const error = !["idle", "loading", "ready"].includes(page.status);
   const countsError =
     totals.status === "network" || totals.status === "storage";
