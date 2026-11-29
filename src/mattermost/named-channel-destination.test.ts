@@ -150,3 +150,108 @@ test.each([403, 404, 206])(
     expect(fetchApi).toHaveBeenCalledTimes(3);
   },
 );
+
+test.each([
+  [undefined, undefined, "confirm"],
+  [false, undefined, "confirm"],
+  [true, "true", "request"],
+  [true, "false", "confirm"],
+  [true, "", "confirm"],
+  [true, "TRUE", "confirm"],
+  [true, undefined, "confirm"],
+] as const)(
+  "private channel discovery %s and client setting %s require %s",
+  async (discoverable, flag, expected) => {
+    const { read, fetchApi } = fixture(
+      ok(team),
+      ok([member]),
+      ok({ ...room, discoverable }),
+      ok([]),
+      ...(discoverable ? [ok({ FeatureFlagDiscoverableChannels: flag })] : []),
+    );
+    expect(await read()).toMatchObject({
+      channel: { membership: "absent", privateAdmission: expected },
+    });
+    expect(fetchApi).toHaveBeenCalledTimes(discoverable ? 5 : 4);
+    if (discoverable)
+      expect(String(fetchApi.mock.lastCall?.[0])).toMatch(
+        /\/api\/v4\/config\/client\?format=old$/,
+      );
+  },
+);
+test("current members, archived and public channels need no admission decision", async () => {
+  for (const [channel, rows] of [
+    [room, [{ user_id: user, channel_id: room.id }]],
+    [{ ...room, delete_at: 1 }, []],
+    [{ ...room, type: "O" }, []],
+  ] as const) {
+    const { read, fetchApi } = fixture(
+      ok(team),
+      ok([member]),
+      ok({ ...channel, discoverable: true }),
+      ok(rows),
+    );
+    const target = await read();
+    expect(target.kind).toBe("channel");
+    if (target.kind === "channel")
+      expect(target.channel).not.toHaveProperty("privateAdmission");
+    expect(fetchApi).toHaveBeenCalledTimes(4);
+  }
+});
+test("failed or malformed discovery reads never downgrade a request to a direct join", async () => {
+  for (const bad of [
+    fail(403),
+    Response.json({}, { status: 206 }),
+    ok({ FeatureFlagDiscoverableChannels: true }),
+    fail(401),
+    fail(500),
+    ok(null),
+  ]) {
+    await expect(
+      fixture(
+        ok(team),
+        ok([member]),
+        ok({ ...room, discoverable: true }),
+        ok([]),
+        bad,
+      ).read(),
+    ).rejects.toThrow();
+  }
+  await expect(
+    fixture(
+      ok(team),
+      ok([member]),
+      ok({ ...room, discoverable: "true" }),
+      ok([]),
+    ).read(),
+  ).rejects.toThrow();
+});
+
+test("closing a link while reading the discovery setting cancels the destination", async () => {
+  const { config, fetchApi } = fixture();
+  const controller = new AbortController();
+  const reason = new DOMException("Route closed", "AbortError");
+  for (const response of [
+    ok(team),
+    ok([member]),
+    ok({ ...room, discoverable: true }),
+    ok([]),
+  ])
+    fetchApi.mockResolvedValueOnce(response);
+  fetchApi.mockImplementationOnce(async (url, options) => {
+    expect(String(url)).toMatch(/\/config\/client\?format=old$/);
+    expect(options?.signal).toBe(controller.signal);
+    controller.abort(reason);
+    return ok({ FeatureFlagDiscoverableChannels: "true" });
+  });
+  await expect(
+    readNamedChannelDestination(
+      config,
+      user,
+      team.name,
+      room.name,
+      controller.signal,
+    ),
+  ).rejects.toBe(reason);
+  expect(fetchApi).toHaveBeenCalledTimes(5);
+});

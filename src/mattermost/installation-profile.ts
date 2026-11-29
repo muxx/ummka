@@ -51,7 +51,7 @@ export function selectStringFields<K extends string>(
   return values;
 }
 
-async function readStringFields<K extends string>(
+export async function readStringFields<K extends string>(
   request: Promise<ApiResponse<void>>,
   fields: readonly K[],
 ) {

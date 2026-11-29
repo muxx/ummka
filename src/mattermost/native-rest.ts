@@ -14,6 +14,7 @@ import {
   accountChannelEvents,
   type ChannelPostChange,
 } from "./account-channel-events.ts";
+import { accountChannelJoinRequests } from "./account-channel-join-request.ts";
 import { accountChannelReadState } from "./account-channel-read-state.ts";
 import {
   type CustomEmojiPage,
@@ -227,7 +228,7 @@ export async function openAccountRestConnection(
   const channels = new ChannelsApi(config);
   const files = new FilesApi(config);
   const activity = createPostActivity();
-  const presence = accountPresence(config);
+  const presence = accountPresence(config, userId);
   const historyChanges = createChannelHistoryChanges();
   const savedPosts = createSavedPostState();
   const accountLifetime = new AbortController();
@@ -720,6 +721,7 @@ export async function openAccountRestConnection(
       );
     },
     ...accountChannelReadState(config, userId, readWhileOpen),
+    ...accountChannelJoinRequests(config, userId, readWhileOpen),
     readChannelNotifications(channelId: string, signal?: AbortSignal) {
       return readWhileOpen(
         () => readChannelNotifications(config, userId, channelId, signal),

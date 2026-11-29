@@ -86,6 +86,7 @@ export function webviewServers(
     "ping-body",
     "batch-headers",
     "presence-headers",
+    "presence-write-headers",
     "batch-body",
     "observe-thread-headers",
     "observe-thread-body",
@@ -160,6 +161,7 @@ export function webviewServers(
   const workspacePairs = workspaceReads.map((_, index) =>
     signal(`workspace-pair-${index}`),
   );
+  let awaitingAdmissionConfig = false;
   let workspaceConfigReads = 0;
   let workspaceLicenseReads = 0;
   const systemPostReads = new Set<string>();
@@ -423,6 +425,21 @@ export function webviewServers(
           name: "release",
           team_id: teamId,
           type: "O",
+        },
+      },
+    ],
+    [
+      "/team/chat/api/v4/teams/name/fixture-team/channels/name/by-request?include_deleted=true",
+      {
+        name: "signed-requestable-channel",
+        body: {
+          id: "q".repeat(26),
+          team_id: teamId,
+          name: "by-request",
+          display_name: "By request",
+          type: "P",
+          delete_at: 0,
+          discoverable: true,
         },
       },
     ],
@@ -2294,8 +2311,17 @@ export function webviewServers(
       visits.push(history);
       return;
     }
-    if (await respondToOwnStatusWrite(req, res, url, userId)) {
-      visits.push("update-own-presence");
+    const statusWrite = await respondToOwnStatusWrite(
+      req,
+      res,
+      url,
+      userId,
+      () => hold("presence-write-headers", req, res),
+    );
+    if (statusWrite) {
+      if (statusWrite === "own-presence-unconfirmed-write")
+        assert(!visits.includes(statusWrite));
+      visits.push(statusWrite);
       return;
     }
     if (url.pathname === "/team/chat/api/v4/users/status/ids") {
@@ -2311,6 +2337,22 @@ export function webviewServers(
       for await (const chunk of req) chunks.push(chunk);
       const peer = "b".repeat(26);
       const ids: unknown = JSON.parse(Buffer.concat(chunks).toString());
+      if (Array.isArray(ids) && ids.length === 1 && ids[0] === userId) {
+        assert.equal(visits.at(-1), "own-presence-unconfirmed-write");
+        visits.push("own-presence-readback");
+        res.writeHead(200, { "Content-Type": "application/json" }).end(
+          JSON.stringify([
+            {
+              user_id: userId,
+              status: "offline",
+              manual: true,
+              last_activity_at: 1700000000123,
+              dnd_end_time: 1700003700,
+            },
+          ]),
+        );
+        return;
+      }
       if (Array.isArray(ids) && ids.length === 1 && ids[0] === "h".repeat(26)) {
         visits.push("presence-headers");
         hold("presence-headers", req, res);
@@ -2395,6 +2437,8 @@ export function webviewServers(
         assert.equal(await text(req), "");
       }
       visits.push(teamRead.name);
+      if (teamRead.name === "signed-requestable-channel")
+        awaitingAdmissionConfig = true;
       assert.equal(
         req.headers.authorization,
         url.pathname.startsWith("/team/chat/")
@@ -2462,6 +2506,13 @@ export function webviewServers(
       );
       assert.equal(req.headers.cookie, undefined);
       assert.equal(url.search, "?format=old");
+      if (awaitingAdmissionConfig && setting[2] === "config") {
+        awaitingAdmissionConfig = false;
+        visits.push("private-admission-config");
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ FeatureFlagDiscoverableChannels: "true" }));
+        return;
+      }
       visits.push(`workspace-${setting[2]}`);
       const isConfig = setting[2] === "config";
       const index = isConfig ? workspaceConfigReads++ : workspaceLicenseReads++;
@@ -3176,6 +3227,7 @@ export function webviewServers(
         "own-channel-join-GET",
         "own-channel-join-DELETE",
         "absent-own-request-GET",
+        "absent-own-request-GET",
         "absent-own-request-DELETE",
         "own-channel-join-error-403",
         "own-channel-join-error-404",
@@ -3183,6 +3235,11 @@ export function webviewServers(
         "signed-named-team",
         "signed-named-team",
         "my-team-members",
+        "signed-named-team",
+        "my-team-members",
+        "signed-requestable-channel",
+        "directory-channel-members",
+        "private-admission-config",
         "signed-named-channel",
         "directory-channel-members",
         "public-directory-page",
@@ -3459,7 +3516,11 @@ export function webviewServers(
         "batch-presence",
         "update-own-presence",
         "batch-presence",
+        "account-own-presence",
         "presence-headers",
+        "presence-write-headers",
+        "own-presence-unconfirmed-write",
+        "own-presence-readback",
         "batch-anonymous",
         "batch-text",
         "batch-headers",
