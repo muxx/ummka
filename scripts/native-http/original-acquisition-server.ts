@@ -49,7 +49,11 @@ export function originalAcquisitionServer() {
           active = false;
           ended = true;
         } else if (phase === "deny-mobile") denyNext = true;
-        else if (phase === "release-known" || phase === "release-unknown")
+        else if (
+          phase === "release-known" ||
+          phase === "release-unknown" ||
+          phase === "release-observed"
+        )
           event(phase).done();
         else await event(phase).promise;
         res.end("{}");
@@ -87,10 +91,11 @@ export function originalAcquisitionServer() {
         );
         return true;
       }
-      if (id === known) {
+      if (id === known || id === "v".repeat(26)) {
         res.writeHead(200, { "content-length": String(bytes.length) });
         res.write(bytes.subarray(0, 65536));
-        await event("release-known").promise;
+        await event(id === known ? "release-known" : "release-observed")
+          .promise;
         res.end(bytes.subarray(65536));
         return true;
       }
@@ -111,11 +116,13 @@ export function originalAcquisitionServer() {
         res.write("short", () => res.destroy());
         return true;
       }
-      if (id === "c".repeat(26) && closed.has(id)) {
+      if (["c", "y"].includes(id[0]) && closed.has(id)) {
         res.end("retry");
         return true;
       }
-      assert(["s", "c", "o", "r"].some((letter) => id === letter.repeat(26)));
+      assert(
+        ["s", "c", "o", "r", "y"].some((letter) => id === letter.repeat(26)),
+      );
       res.once("close", () => {
         closed.add(id);
         event("closed-" + id[0]).done();
@@ -132,16 +139,19 @@ export function originalAcquisitionServer() {
       assert.deepEqual(
         policy,
         platform === "android"
-          ? [...Array<string>(10).fill("primary"), "peer", "peer"]
+          ? [...Array<string>(13).fill("primary"), "peer", "peer"]
           : [],
       );
       assert.deepEqual(
         [...closed].sort(),
-        ["c", "o", "r", "s"].map((s) => s.repeat(26)),
+        ["c", "o", "r", "s", "y"].map((s) => s.repeat(26)),
       );
       assert.deepEqual(
         files,
         [
+          "prefix/v",
+          "prefix/y",
+          "prefix/y",
           "prefix/k",
           "prefix/u",
           "prefix/z",
