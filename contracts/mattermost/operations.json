@@ -298,6 +298,13 @@
     "body": "json"
   },
   {
+    "file": "status.yaml",
+    "method": "PUT",
+    "path": "/api/v4/users/{user_id}/status",
+    "id": "UpdateUserStatus",
+    "body": "json"
+  },
+  {
     "file": "users.yaml",
     "method": "GET",
     "path": "/api/v4/users/username/{username}",

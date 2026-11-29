@@ -37,6 +37,7 @@ import { historyRefreshFixture } from "./history-refresh.ts";
 import { integrationCardRaceFixture } from "./integration-card-race.ts";
 import { openChannelEventFixture } from "./open-channel-event-fixture.ts";
 import { originalAcquisitionServer } from "./original-acquisition-server.ts";
+import { respondToOwnStatusWrite } from "./own-status-write.ts";
 import { collectionFixture } from "./post-collections.ts";
 import { respondToPostContext } from "./post-context.ts";
 import { respondToPostMutation } from "./post-mutations.ts";
@@ -2270,6 +2271,10 @@ export function webviewServers(
       visits.push(history);
       return;
     }
+    if (await respondToOwnStatusWrite(req, res, url, userId)) {
+      visits.push("update-own-presence");
+      return;
+    }
     if (url.pathname === "/team/chat/api/v4/users/status/ids") {
       assert.equal(req.method, "POST");
       assert.equal(url.search, "");
@@ -3414,6 +3419,7 @@ export function webviewServers(
         "post-thread-reply",
         "batch-signed",
         "batch-presence",
+        "update-own-presence",
         "batch-presence",
         "presence-headers",
         "batch-anonymous",
