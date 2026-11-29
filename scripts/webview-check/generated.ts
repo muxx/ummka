@@ -59,7 +59,10 @@ import { checkPostReactions } from "./post-reactions.ts";
 import { checkResultTraversal } from "./result-traversal.ts";
 import { checkSubmissions } from "./submission.ts";
 import { checkFileSubmissions } from "./submission-files.ts";
-import { checkTeamReads } from "./team-reads.ts";
+import {
+  checkManagedCategoryAssignments,
+  checkTeamReads,
+} from "./team-reads.ts";
 import { checkRoleStorage } from "./team-role-storage.ts";
 import { checkThreadInbox } from "./thread-inbox.ts";
 import { checkAccountThreadList, checkThreadList } from "./thread-list.ts";
@@ -242,6 +245,10 @@ export async function checkGeneratedRequests(ports: string[]) {
     );
   }
   try {
+    const teamId = "Team0123456789012345678901";
+    await fixtureStep("managed-category-assignments", () =>
+      checkManagedCategoryAssignments(accountPrefix, teamId, observed),
+    );
     await fixtureStep("draft-file-workspace", () =>
       checkDraftFileWorkspace(
         accountPrefix,
@@ -841,7 +848,6 @@ export async function checkGeneratedRequests(ports: string[]) {
         teamDirectory.categories[0]?.channelIds?.[0] === row.channel.id,
       "team-navigation-directory",
     );
-    const teamId = "Team0123456789012345678901";
     const channelId = "c".repeat(26);
     check(
       (await accountPrefix.readOwnChannelMembership(teamId, channelId)) ===

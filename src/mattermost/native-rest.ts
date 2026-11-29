@@ -27,6 +27,7 @@ import { accountDelivery } from "./account-delivery.ts";
 import { atDirectoryStep } from "./account-directory-error.ts";
 import { openDraftFileWorkspace } from "./account-draft-files.ts";
 import { accountFollowedThreads } from "./account-followed-threads.ts";
+import { readManagedChannelCategories } from "./account-managed-channel-categories.ts";
 import { accountMembership } from "./account-membership.ts";
 import { accountPostCollections } from "./account-post-collections.ts";
 import { accountPostReactions } from "./account-post-reactions.ts";
@@ -531,6 +532,12 @@ export async function openAccountRestConnection(
     subscribeToSavedPostState: savedPosts.subscribe,
     ...accountBookmarkChanges(config, userId, withAccountLifetime),
     ...accountSidebarCategories(config, userId, withAccountLifetime),
+    readManagedChannelCategories(teamId: string, signal?: AbortSignal) {
+      return withAccountLifetime(
+        (active) => readManagedChannelCategories(config, teamId, active),
+        signal,
+      );
+    },
     ...accountPostReactions(config, userId, readWhileOpen),
     ...search,
     openRecentMentions(includeDeletedChannels: boolean, signal?: AbortSignal) {
