@@ -1,4 +1,6 @@
 //! A separate application process opens bytes acquired before its previous process exited.
+mod image_variants;
+
 use super::open_transport;
 use crate::rest::TransportError;
 use crate::sessions::AccountSessions;
@@ -46,6 +48,12 @@ pub(super) fn finish_online<R: Runtime>(view: &Webview<R>) {
             .is_err()
         {
             println!("UMMKA_WEBVIEW_CHECK FAIL seed original");
+            #[cfg(target_os = "macos")]
+            app.exit(1);
+            return;
+        }
+        if let Err(error) = image_variants::seed(app).await {
+            eprintln!("UMMKA_WEBVIEW_CHECK FAIL seed image representations {error}");
             #[cfg(target_os = "macos")]
             app.exit(1);
             return;
@@ -125,6 +133,7 @@ async fn verify<R: Runtime>(
 pub(super) fn finish_restart<R: Runtime>(webview: &Webview<R>) {
     let app = webview.app_handle().clone();
     tauri::async_runtime::spawn(async move {
+        let images = image_variants::verify_then_remove(&app).await;
         let result = async {
             let origin = origin(&app)?;
             let restart =
@@ -137,7 +146,8 @@ pub(super) fn finish_restart<R: Runtime>(webview: &Webview<R>) {
             .await;
             restart.and(acquired)
         }
-        .await;
+        .await
+        .and(images);
         match &result {
             Ok(()) => println!("UMMKA_WEBVIEW_CHECK registry-removed"),
             Err(error) => eprintln!("UMMKA_WEBVIEW_CHECK FAIL original restart {error}"),
