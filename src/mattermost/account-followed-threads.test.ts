@@ -82,6 +82,7 @@ test("reads one signed page in server order, including ties, zero activity and a
     lastReplyAt: 0,
     unreadReplies: 0,
   });
+  expect(page.items[0].post).not.toHaveProperty("reactions");
   expect(page).not.toHaveProperty("total");
   const [input, init] = fetchApi.mock.calls[0];
   const url = new URL(String(input));

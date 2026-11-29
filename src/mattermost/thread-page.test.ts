@@ -40,6 +40,44 @@ afterEach(() => {
   vi.mocked(invoke).mockReset();
 });
 
+test("one signed thread page projects active reactions on the root and each reply", async () => {
+  const reaction = {
+    userId: "u".repeat(26),
+    postId: rootId,
+    emojiName: "wave",
+    channelId,
+    createAt: 1001,
+    updateAt: 1001,
+    deleteAt: 0,
+    remoteId: "",
+  };
+  const api = {
+    getPostThread: vi.fn().mockResolvedValue({
+      order: [rootId, idA, idB],
+      hasNext: false,
+      posts: {
+        [rootId]: {
+          ...root,
+          hasReactions: true,
+          metadata: { reactions: [reaction] },
+        },
+        [idA]: {
+          ...first,
+          hasReactions: true,
+          metadata: { reactions: [{ ...reaction, postId: idA }] },
+        },
+        [idB]: last,
+      },
+    }),
+  };
+  await expect(readThreadPage(api, request)).resolves.toMatchObject({
+    kind: "page",
+    root: { reactions: [reaction] },
+    replies: [{ reactions: [{ ...reaction, postId: idA }] }, { reactions: [] }],
+  });
+  expect(api.getPostThread).toHaveBeenCalledOnce();
+});
+
 test("passes both cursor fields and reads one page even when reply times are identical", async () => {
   const api = {
     getPostThread: vi
@@ -51,8 +89,8 @@ test("passes both cursor fields and reads one page even when reply times are ide
   const initial = await readThreadPage(api, request, controller.signal);
   expect(initial).toEqual({
     kind: "page",
-    root: { ...root, isFollowing: false },
-    replies: [first],
+    root: { ...root, isFollowing: false, reactions: [] },
+    replies: [{ ...first, reactions: [] }],
     next: { id: idA, createAt: 1000 },
   });
   expect(api.getPostThread).toHaveBeenCalledTimes(1);
@@ -75,8 +113,8 @@ test("passes both cursor fields and reads one page even when reply times are ide
   );
   expect(next).toEqual({
     kind: "page",
-    root: { ...root, isFollowing: false },
-    replies: [last],
+    root: { ...root, isFollowing: false, reactions: [] },
+    replies: [{ ...last, reactions: [] }],
     next: null,
   });
 });
@@ -90,7 +128,7 @@ test("distinguishes an empty thread, a flat first page and a retention limit", a
   };
   expect(await readThreadPage(api, request)).toEqual({
     kind: "page",
-    root: { ...root, isFollowing: false },
+    root: { ...root, isFollowing: false, reactions: [] },
     replies: [],
     next: null,
   });
@@ -102,7 +140,7 @@ test("distinguishes an empty thread, a flat first page and a retention limit", a
     }),
   ).toEqual({
     kind: "page",
-    root,
+    root: { ...root, reactions: [] },
     replies: [],
     next: { id: rootId, createAt: 1000 },
   });
