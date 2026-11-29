@@ -48,6 +48,19 @@ fn path(method: &jni::strings::JNIStr) -> Result<String, CredentialError> {
     })
 }
 
+pub(super) fn revoke_viewers(scope: &str) -> Result<(), CredentialError> {
+    with_vault(|env, vault| {
+        let scope = env.new_string(scope)?;
+        env.call_method(
+            vault,
+            jni_str!("revokeOriginalViewers"),
+            jni_sig!((JString) -> void),
+            &[JValue::Object(scope.as_ref())],
+        )?;
+        Ok(())
+    })
+}
+
 pub(super) fn seal(aad: &[u8], token: &[u8], may_create: bool) -> Result<Vec<u8>, CredentialError> {
     with_vault(|env, vault| {
         let aad = env.byte_array_from_slice(aad)?;

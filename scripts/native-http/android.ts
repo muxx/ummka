@@ -150,6 +150,21 @@ export async function checkAndroid(
       },
     },
   );
+  const gradle = "src-tauri/gen/android";
+  execFileSync(
+    join(process.cwd(), gradle, "gradlew"),
+    [
+      ":viewer-check:lintDebug",
+      ":viewer-check:assembleDebug",
+      "-PummkaNativeHttpCheck=true",
+      "--max-workers=2",
+    ],
+    { cwd: gradle, stdio: "inherit" },
+  );
+  const viewerApk = join(
+    gradle,
+    "viewer-check/build/outputs/apk/debug/viewer-check-debug.apk",
+  );
   const apk =
     "src-tauri/gen/android/app/build/native-http-check/outputs/apk/universal/release/app-universal-release.apk";
   const activitySource =
@@ -274,6 +289,7 @@ export async function checkAndroid(
     for (const port of [...ports, ...webviewPorts])
       await adb("reverse", `tcp:${port}`, `tcp:${port}`);
     assert.match(await adb("install", "-t", apk), /Success/);
+    assert.match(await adb("install", "-t", viewerApk), /Success/);
     const component = `${app}.httpcheck/${app}.`;
     assert.match(
       await adb(

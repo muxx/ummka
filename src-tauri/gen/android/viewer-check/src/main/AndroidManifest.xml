@@ -1,0 +1,21 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="Ummka viewer check" android:testOnly="true">
+        <activity android:name=".ViewerActivity" android:exported="true" android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/x-ummka-viewer-check" />
+            </intent-filter>
+        </activity>
+        <!-- Two resolvers keep the system chooser visible on Android versions that launch a sole target directly. -->
+        <activity-alias android:name=".AlternativeViewer" android:targetActivity=".ViewerActivity"
+            android:exported="true" android:label="Alternative fixture viewer">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/x-ummka-viewer-check"/>
+            </intent-filter>
+        </activity-alias>
+        <receiver android:name=".GrantCheck" android:exported="true"/>
+    </application>
+</manifest>

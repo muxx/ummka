@@ -110,7 +110,9 @@ impl AndroidCredentialStore {
             return Ok(Removal::Superseded);
         }
         HistoryDatabase::purge_account(self.private_root()?, account)?;
-        self.originals(account)?
+        let originals = self.originals(account)?;
+        keystore::revoke_viewers(&originals.scope)?;
+        originals
             .purge()
             .map_err(|_| CredentialError::HistoryStorageUnavailable)?;
         tx.execute(
@@ -173,6 +175,7 @@ impl CredentialStore for AndroidCredentialStore {
         HistoryDatabase::retire_existing(self.private_root()?, account, !ids.is_empty())?;
         // The platform writer excludes a new history binding until old reservations are retired.
         let originals = self.originals(account)?;
+        keystore::revoke_viewers(&originals.scope)?;
         if ids.is_empty() {
             originals.purge()
         } else {

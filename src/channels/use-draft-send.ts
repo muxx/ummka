@@ -50,7 +50,7 @@ type ActiveSend = {
 
 export function useDraftSend(
   editor: VisibleDraft,
-  context: DraftSendContext,
+  context: DraftSendContext | undefined,
   online: boolean,
   field: RefObject<HTMLTextAreaElement | null>,
   sessionIssue: (issue: "unauthorized") => void,
@@ -77,9 +77,10 @@ export function useDraftSend(
     },
     [],
   );
+  const canSend = context !== undefined;
   useLayoutEffect(() => {
-    if (!online && !active.current?.awaitingDraftWrite) cancel();
-  }, [online, cancel]);
+    if (!canSend || (!online && !active.current?.awaitingDraftWrite)) cancel();
+  }, [canSend, online, cancel]);
   useLayoutEffect(
     () =>
       editor.subscribe(() => {
@@ -92,7 +93,7 @@ export function useDraftSend(
     field.current?.focus({ preventScroll: true });
   }
   function ownedSignal(controller: AbortController) {
-    return context.signal
+    return context?.signal
       ? AbortSignal.any([controller.signal, context.signal])
       : controller.signal;
   }
@@ -111,7 +112,7 @@ export function useDraftSend(
       void result.completion.then(
         (outcome) => {
           if (outcome.kind === "accepted" && stillVisible())
-            context.acceptedReply?.();
+            context?.acceptedReply?.();
           if (outcome.kind === "unauthorized" && stillVisible())
             sessionIssue("unauthorized");
         },
@@ -126,7 +127,8 @@ export function useDraftSend(
     textRevision?: string,
     submitFiles?: SubmitDraftFiles,
   ) {
-    if (active.current || !online || context.signal?.aborted) return;
+    if (!context || active.current || !online || context.signal?.aborted)
+      return;
     if (message !== undefined && message !== editor.getSnapshot().message)
       editor.edit(message);
     setFeedback(null);
@@ -185,6 +187,7 @@ export function useDraftSend(
     revision: string,
   ) {
     if (
+      !context ||
       active.current ||
       (action === "repeat" && !online) ||
       context.signal?.aborted

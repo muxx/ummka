@@ -18,6 +18,10 @@ fn hex(bytes: &[u8]) -> String {
 pub(crate) struct OriginalLocations {
     cache: PathBuf,
     locks: PathBuf,
+    #[cfg(target_os = "android")]
+    pub(crate) viewer_root: PathBuf,
+    #[cfg(target_os = "android")]
+    pub(crate) scope: String,
 }
 
 impl OriginalLocations {
@@ -30,7 +34,11 @@ impl OriginalLocations {
         Self {
             cache: cache.join("originals").join(&scope),
             // The OS may evict the entire cache while a writer is active. Its reservation must survive.
-            locks: private.join("original-writers").join(scope),
+            locks: private.join("original-writers").join(&scope),
+            #[cfg(target_os = "android")]
+            viewer_root: cache.join("viewer-originals").join(&scope),
+            #[cfg(target_os = "android")]
+            scope,
         }
     }
 
@@ -43,6 +51,13 @@ impl OriginalLocations {
     pub(crate) fn purge(&self) -> io::Result<()> {
         remove_directory(&self.cache)?;
         remove_directory(&self.locks)
+    }
+
+    #[cfg(target_os = "android")]
+    fn ticket(&self, generation: &[u8], id: &str) -> PathBuf {
+        self.viewer_root
+            .join(hex(generation))
+            .join(hex(&Sha256::digest(id.as_bytes())))
     }
 
     fn ready(&self, key: &str) -> PathBuf {
@@ -213,6 +228,14 @@ impl AccountHistory {
             if let Some(file) = cached(&ready)? {
                 return Ok(OriginalStart::Cached(file));
             }
+            // Only an original's next publication can invalidate its old viewer URL.
+            #[cfg(target_os = "android")]
+            if crate::rest::is_mattermost_id(key)
+                && let Err(error) = fs::remove_file(paths.ticket(generation, key))
+                && error.kind() != ErrorKind::NotFound
+            {
+                return Err(error.into());
+            }
             let pending = paths.cache.join("pending");
             directory(&pending)?;
             directory(&paths.cache.join("ready"))?;
@@ -235,6 +258,59 @@ impl AccountHistory {
             }
             let file = private_file().create_new(true).open(&attempt.partial)?;
             Ok(OriginalStart::Write(attempt, file))
+        })
+    }
+
+    /// Record which cached original this generation may hand to an Android viewer.
+    #[cfg(target_os = "android")]
+    pub(crate) fn viewer_grant(&mut self, id: &str) -> Result<Option<String>, OriginalError> {
+        use std::io::{Read as _, Write as _};
+        self.with_originals(|locations, generation| {
+            if cached(&locations.ready(id))?.is_none() {
+                return Ok(None);
+            }
+            let ticket = locations.ticket(generation, id);
+            let name = hex(id.as_bytes());
+            let nonce = match File::open(&ticket) {
+                Ok(mut existing) => {
+                    // Both fields have fixed lengths and were written under this HistoryOwner.
+                    let mut record = [0; 84];
+                    existing.read_exact(&mut record)?;
+                    if existing.metadata()?.len() != 84
+                        || &record[32..] != name.as_bytes()
+                        || !record[..32]
+                            .iter()
+                            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                    {
+                        return Err(io::Error::from(ErrorKind::InvalidData).into());
+                    }
+                    String::from_utf8(record[..32].to_vec())
+                        .map_err(|_| io::Error::from(ErrorKind::InvalidData))?
+                }
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    directory(
+                        ticket
+                            .parent()
+                            .expect("viewer grant has a generation directory"),
+                    )?;
+                    let nonce = uuid::Uuid::new_v4().simple().to_string();
+                    let pending = ticket.with_extension("pending");
+                    let mut output = private_file().create(true).truncate(true).open(&pending)?;
+                    output.write_all(nonce.as_bytes())?;
+                    output.write_all(name.as_bytes())?;
+                    output.sync_all()?;
+                    fs::rename(pending, &ticket)?;
+                    nonce
+                }
+                Err(error) => return Err(error.into()),
+            };
+            Ok(Some(format!(
+                "{}/{}/{}/{}",
+                locations.scope,
+                hex(generation),
+                hex(&Sha256::digest(id.as_bytes())),
+                nonce
+            )))
         })
     }
 

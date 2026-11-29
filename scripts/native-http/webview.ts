@@ -38,6 +38,7 @@ import { historyRefreshFixture } from "./history-refresh.ts";
 import { integrationCardRaceFixture } from "./integration-card-race.ts";
 import { openChannelEventFixture } from "./open-channel-event-fixture.ts";
 import { originalAcquisitionServer } from "./original-acquisition-server.ts";
+import { originalViewerServer } from "./original-viewer-server.ts";
 import { ownPresenceFixture } from "./own-presence-indicator.ts";
 import { respondToOwnStatusWrite } from "./own-status-write.ts";
 import { collectionFixture } from "./post-collections.ts";
@@ -799,10 +800,12 @@ export function webviewServers(
   const ownPresence = ownPresenceFixture(userId);
   const emojiCatalog = customEmojiCatalogFixture();
   const originalAcquisition = originalAcquisitionServer();
+  const viewer = originalViewerServer();
   const data = https.createServer(trusted, async (req, res) => {
     if (await emojiCatalog.respond(req, res)) return;
     if (await ownPresence(req, res)) return;
     if (await originalAcquisition.respond(req, res)) return;
+    if (await viewer.respond(req, res)) return;
     if (req.url?.startsWith("/original-restart/api/v4/")) {
       assert.equal(req.method, "GET");
       assert.equal(
@@ -3189,6 +3192,7 @@ export function webviewServers(
     },
     verify(platform: "macos" | "android") {
       imageRestart.verify(platform === "android");
+      viewer.verify(platform);
       assert.deepEqual(
         exportRequests,
         platform === "macos" &&

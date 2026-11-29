@@ -73,15 +73,12 @@ type DraftOwner = {
   channelId: string;
   rootId?: string;
 };
+type DeletedFieldProps = Pick<FieldProps, "language" | "sessionIssue"> & {
+  rootId: string;
+  deletedRoot: true;
+};
 
-type Props = DraftOwner &
-  (
-    | FieldProps
-    | (Pick<FieldProps, "language" | "sessionIssue"> & {
-        rootId: string;
-        deletedRoot: true;
-      })
-  );
+type Props = DraftOwner & (FieldProps | DeletedFieldProps);
 
 export function DraftComposer(props: Props) {
   return (
@@ -106,7 +103,6 @@ function DraftPlace({ connection, channelId, rootId, ...field }: Props) {
     value: VisibleDraft | "failed";
   } | null>(null);
   const result = loaded?.attempt === attempt ? loaded.value : null;
-  const replyFocus = useRef<DraftSelection | undefined>(undefined);
   const retryButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (
@@ -140,15 +136,7 @@ function DraftPlace({ connection, channelId, rootId, ...field }: Props) {
     };
   }, [connection, channelId, rootId, attempt, sessionIssue]);
   const copy = draftCopy[field.language];
-  if (result && result !== "failed") {
-    if ("deletedRoot" in field)
-      return (
-        <DeletedReplyField
-          editor={result}
-          language={field.language}
-          replyFocus={replyFocus}
-        />
-      );
+  if (result && result !== "failed")
     return (
       <DraftField
         editor={result}
@@ -156,11 +144,9 @@ function DraftPlace({ connection, channelId, rootId, ...field }: Props) {
         channelId={channelId}
         switchedAt={switchedAt}
         afterRetry={attempt > 0}
-        replyFocus={rootId ? replyFocus : undefined}
         {...field}
       />
     );
-  }
   return (
     <div
       className="workspace-notice"
@@ -185,38 +171,49 @@ function DraftPlace({ connection, channelId, rootId, ...field }: Props) {
 function DraftField({
   editor,
   emojiAccount,
-  attachments,
-  editLast,
-  upload,
   channelId,
-  selections,
   afterRetry,
-  fieldRef,
-  label,
-  language,
-  online,
-  sessionIssue,
-  sendContext,
-  conversation,
-  keys,
   switchedAt,
-  replyFocus,
-}: FieldProps & {
+  ...field
+}: (FieldProps | Omit<DeletedFieldProps, "rootId">) & {
   editor: VisibleDraft;
   emojiAccount: ComposerEmojiAccount;
   channelId: string;
   afterRetry: boolean;
   switchedAt: number | undefined;
-  replyFocus?: RefObject<DraftSelection | undefined>;
 }) {
+  const deletedRoot = "deletedRoot" in field;
+  const { language, sessionIssue } = field;
+  const editing: Partial<FieldProps> = deletedRoot ? {} : field;
+  const {
+    attachments,
+    editLast,
+    upload,
+    selections,
+    label,
+    online = false,
+    sendContext,
+    conversation,
+    keys,
+  } = editing;
+  const inactiveField = useRef<HTMLTextAreaElement>(null);
+  // Edit actions keep the writable ref. React clears it when the same node
+  // becomes read-only, so a completion from the old editor loses ownership.
+  const fieldRef = editing.fieldRef ?? inactiveField;
+  const [deletedMessage, setDeletedMessage] = useState<string>();
+  if (deletedRoot && deletedMessage === undefined)
+    setDeletedMessage(editor.getSnapshot().message);
+  else if (!deletedRoot && deletedMessage !== undefined)
+    setDeletedMessage(undefined);
   const [state, setState] = useState(editor.getSnapshot);
   useLayoutEffect(() => {
+    if (deletedRoot) return;
     // Subscribe before autofocus so queued keystrokes update the controlled field immediately.
     const refresh = () => setState(editor.getSnapshot());
     const unsubscribe = editor.subscribe(refresh);
     refresh();
     return unsubscribe;
-  }, [editor]);
+  }, [editor, deletedRoot]);
   const [announcement, setAnnouncement] = useState("");
   const [fileAnnouncement, setFileAnnouncement] = useState<{
     message: string;
@@ -328,29 +325,33 @@ function DraftField({
     linkLabel: composerLinkLabel(language),
     submit: () => submit(),
   });
+  const conversationName = conversation?.name;
   useEffect(
     () =>
-      attachments?.observe(conversation.name, {
-        visible: () =>
-          Boolean(
-            fieldRef.current?.closest(".draft-box")?.getClientRects().length,
-          ),
-        notify: (notice) =>
-          announceFile(draftFileAnnouncement(notice, language)),
-        beforeResyncPublish() {
-          if (
-            checkButton.current &&
-            document.activeElement === checkButton.current
-          )
-            (fieldRef.current?.hidden
-              ? tools.previewRef.current
-              : fieldRef.current
-            )?.focus({ preventScroll: true });
-        },
-      }),
+      conversationName === undefined
+        ? undefined
+        : attachments?.observe(conversationName, {
+            visible: () =>
+              Boolean(
+                fieldRef.current?.closest(".draft-box")?.getClientRects()
+                  .length,
+              ),
+            notify: (notice) =>
+              announceFile(draftFileAnnouncement(notice, language)),
+            beforeResyncPublish() {
+              if (
+                checkButton.current &&
+                document.activeElement === checkButton.current
+              )
+                (fieldRef.current?.hidden
+                  ? tools.previewRef.current
+                  : fieldRef.current
+                )?.focus({ preventScroll: true });
+            },
+          }),
     [
       attachments,
-      conversation.name,
+      conversationName,
       fieldRef,
       language,
       announceFile,
@@ -365,6 +366,7 @@ function DraftField({
       : copy.cleared;
 
   useLayoutEffect(() => {
+    if (deletedRoot) return;
     const field = fieldRef.current;
     if (!field) return;
     if (
@@ -392,15 +394,6 @@ function DraftField({
     if (!focusRequest && remembered) field.setSelectionRange(...remembered);
     else field.setSelectionRange(field.value.length, field.value.length);
     return () => {
-      if (replyFocus)
-        replyFocus.current =
-          document.activeElement === field
-            ? [
-                field.selectionStart,
-                field.selectionEnd,
-                field.selectionDirection,
-              ]
-            : undefined;
       if (
         field.selectionStart === field.value.length &&
         field.selectionEnd === field.value.length
@@ -414,9 +407,10 @@ function DraftField({
         ]);
       }
     };
-  }, [channelId, fieldRef, focusRequest, selections, editor, replyFocus]);
+  }, [channelId, fieldRef, focusRequest, selections, editor, deletedRoot]);
 
   useEffect(() => {
+    if (deletedRoot) return;
     let visible = true;
     const refresh = async () => {
       void attachments?.resync();
@@ -455,15 +449,16 @@ function DraftField({
       window.removeEventListener("pagehide", save);
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [editor, copy, attachments]);
+  }, [editor, copy, attachments, deletedRoot]);
   useEffect(() => {
-    if (state.conflict) setAnnouncement(conflictTitle + ". " + copy.unsaved);
-  }, [state.conflict, conflictTitle, copy.unsaved]);
+    if (!deletedRoot && state.conflict)
+      setAnnouncement(conflictTitle + ". " + copy.unsaved);
+  }, [state.conflict, conflictTitle, copy.unsaved, deletedRoot]);
   useEffect(() => {
-    if (state.error === null) return;
+    if (deletedRoot || state.error === null) return;
     const issue = workspaceFailure(state.error, "storage");
     if (issue === "unauthorized" || issue === "session") sessionIssue(issue);
-  }, [state.error, sessionIssue]);
+  }, [state.error, sessionIssue, deletedRoot]);
 
   async function resolve(keep: boolean) {
     const field = fieldRef.current;
@@ -500,6 +495,36 @@ function DraftField({
       fieldRef.current === field
     )
       requestFocus((n) => n + 1);
+  }
+  if (deletedRoot) {
+    if (!deletedMessage) return null;
+    // Keep the same box and textarea as the writable branch while its controls retire.
+    return (
+      <div className="draft-wrap">
+        <div className="draft-box" key="draft-box">
+          <textarea
+            key="draft-input"
+            rows={1}
+            aria-label={copy.reply}
+            aria-describedby={id}
+            readOnly
+            value={deletedMessage}
+          />
+          <div className="draft-send-row">
+            <small id={id}>{copy.deletedRoot}</small>
+            <button
+              className="draft-send"
+              type="button"
+              aria-label={copy.send}
+              title={copy.deletedRoot}
+              disabled
+            >
+              <SendIcon />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   }
   return (
     <div
@@ -553,7 +578,7 @@ function DraftField({
           </button>
         </div>
       )}
-      {sending.confirmation && (
+      {sending.confirmation && conversation && (
         <DraftPostConfirmation
           language={language}
           conversation={conversation}
@@ -606,13 +631,18 @@ function DraftField({
           {sendError}
         </p>
       )}
-      <div className="draft-box" onKeyDownCapture={tools.keyDown}>
+      <div
+        className="draft-box"
+        key="draft-box"
+        onKeyDownCapture={tools.keyDown}
+      >
         <ComposerFormatRow
           language={language}
           tools={tools}
           disabled={toolsDisabled}
         />
         <textarea
+          key="draft-input"
           ref={fieldRef}
           hidden={tools.preview}
           rows={1}
@@ -810,60 +840,6 @@ function DraftField({
           )}
         </span>
       )}
-    </div>
-  );
-}
-
-function DeletedReplyField({
-  editor,
-  language,
-  replyFocus,
-}: {
-  editor: VisibleDraft;
-  language: EntryLanguage;
-  replyFocus: RefObject<DraftSelection | undefined>;
-}) {
-  const [message] = useState(() => editor.getSnapshot().message);
-  const hint = useId();
-  const field = useRef<HTMLTextAreaElement>(null);
-  const copy = draftCopy[language];
-  useLayoutEffect(() => {
-    const selection = replyFocus.current;
-    replyFocus.current = undefined;
-    if (
-      !selection ||
-      !field.current ||
-      document.activeElement !== document.body
-    )
-      return;
-    field.current.focus({ preventScroll: true });
-    field.current.setSelectionRange(...selection);
-  }, [replyFocus]);
-  if (!message) return null;
-  return (
-    <div className="draft-wrap">
-      <div className="draft-box">
-        <textarea
-          ref={field}
-          rows={1}
-          aria-label={copy.reply}
-          aria-describedby={hint}
-          readOnly
-          value={message}
-        />
-        <div className="draft-send-row">
-          <small id={hint}>{copy.deletedRoot}</small>
-          <button
-            className="draft-send"
-            type="button"
-            aria-label={copy.send}
-            title={copy.deletedRoot}
-            disabled
-          >
-            <SendIcon />
-          </button>
-        </div>
-      </div>
     </div>
   );
 }

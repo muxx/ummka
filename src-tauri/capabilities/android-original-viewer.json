@@ -1,0 +1,12 @@
+{
+  "identifier": "android-original-viewer",
+  "description": "The main Android WebView can request a system viewer for a signed published attachment.",
+  "platforms": ["android"],
+  "local": true,
+  "webviews": ["main"],
+  "permissions": [
+    "allow-prepare-original-viewer",
+    "allow-show-original-viewer",
+    "allow-cancel-original-viewer"
+  ]
+}

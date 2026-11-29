@@ -1,3 +1,7 @@
 include ':app'
 
 apply from: 'tauri.settings.gradle'
+
+if (providers.gradleProperty('ummkaNativeHttpCheck').orNull == 'true') {
+    include ':viewer-check'
+}

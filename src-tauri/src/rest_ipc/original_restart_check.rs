@@ -2,7 +2,7 @@
 mod image_variants;
 
 use super::open_transport;
-use crate::rest::TransportError;
+use crate::rest::{TransportError, file_transfer::FileRepresentation};
 use crate::sessions::AccountSessions;
 use sha2::{Digest, Sha256};
 use std::io::Read;
@@ -15,19 +15,34 @@ const ACQUIRED_ID: &str = "kkkkkkkkkkkkkkkkkkkkkkkkkk";
 const OBSERVED_ID: &str = "vvvvvvvvvvvvvvvvvvvvvvvvvv";
 const SIZE: usize = 2 * 1024 * 1024 + 9;
 
-async fn seed(sessions: &AccountSessions, origin: &str) -> Result<(), TransportError> {
-    let site = format!("{origin}/original-restart");
+async fn seed(
+    sessions: &AccountSessions,
+    site: &str,
+    representations: &[FileRepresentation],
+) -> Result<(), TransportError> {
     sessions
-        .activate(&site, USER, "fixture-restart-original")
+        .activate(site, USER, "fixture-restart-original")
         .await?;
-    let signed = open_transport(&site)?.for_account(sessions, USER).await?;
-    signed
+    obtain(sessions, site, representations).await
+}
+
+async fn obtain(
+    sessions: &AccountSessions,
+    site: &str,
+    representations: &[FileRepresentation],
+) -> Result<(), TransportError> {
+    let signed = open_transport(site)?.for_account(sessions, USER).await?;
+    let cache = signed
         .original_cache(sessions)
         .await
-        .map_err(|_| TransportError::HistoryStorageUnavailable)?
-        .obtain(ID, &CancellationToken::new())
-        .await
         .map_err(|_| TransportError::HistoryStorageUnavailable)?;
+    let cancel = CancellationToken::new();
+    for representation in representations {
+        cache
+            .obtain_representation(ID, *representation, &cancel)
+            .await
+            .map_err(|_| TransportError::HistoryStorageUnavailable)?;
+    }
     Ok(())
 }
 
@@ -43,9 +58,13 @@ pub(super) fn finish_online<R: Runtime>(view: &Webview<R>) {
     tauri::async_runtime::spawn(async move {
         let app = view.app_handle();
         let origin = origin(app).expect("native fixture data port");
-        if seed(&app.state::<AccountSessions>(), &origin)
-            .await
-            .is_err()
+        if seed(
+            &app.state::<AccountSessions>(),
+            &format!("{origin}/original-restart"),
+            &[FileRepresentation::Original],
+        )
+        .await
+        .is_err()
         {
             println!("UMMKA_WEBVIEW_CHECK FAIL seed original");
             #[cfg(target_os = "macos")]
@@ -61,7 +80,30 @@ pub(super) fn finish_online<R: Runtime>(view: &Webview<R>) {
         #[cfg(target_os = "macos")]
         super::window_check::run(&view);
         #[cfg(target_os = "android")]
-        crate::authentication::system_browser::android_check::run(&view);
+        {
+            for (suffix, representations) in [
+                (
+                    "viewer",
+                    [FileRepresentation::Thumbnail, FileRepresentation::Preview].as_slice(),
+                ),
+                ("viewer-other", [FileRepresentation::Original].as_slice()),
+            ] {
+                if seed(
+                    &app.state::<AccountSessions>(),
+                    &format!("{origin}/{suffix}"),
+                    representations,
+                )
+                .await
+                .is_err()
+                {
+                    println!("UMMKA_WEBVIEW_CHECK FAIL seed viewer {suffix}");
+                    return;
+                }
+            }
+            view.eval("location.replace('/?viewer')")
+                .expect("start viewer fixture");
+            println!("UMMKA_WEBVIEW_CHECK viewer-started");
+        }
     });
 }
 
@@ -154,5 +196,31 @@ pub(super) fn finish_restart<R: Runtime>(webview: &Webview<R>) {
         }
         #[cfg(not(target_os = "android"))]
         app.exit(i32::from(result.is_err()));
+    });
+}
+
+#[cfg(target_os = "android")]
+pub(super) fn prepare_viewer<R: Runtime>(view: &Webview<R>, new_login: bool) {
+    let view = view.clone();
+    tauri::async_runtime::spawn(async move {
+        let app = view.app_handle();
+        let site = format!("{}/viewer", origin(app).expect("viewer fixture port"));
+        let sessions = app.state::<AccountSessions>();
+        let result = if new_login {
+            seed(&sessions, &site, &[FileRepresentation::Original]).await
+        } else {
+            obtain(&sessions, &site, &[FileRepresentation::Original]).await
+        };
+        if result.is_err() {
+            println!("UMMKA_WEBVIEW_CHECK FAIL prepare viewer original");
+            return;
+        }
+        let destination = if new_login {
+            "viewer-restored"
+        } else {
+            "viewer-refetched"
+        };
+        view.eval(format!("location.replace('/?{destination}')"))
+            .expect("restore viewer fixture");
     });
 }
