@@ -15,8 +15,12 @@ use std::{
 use tokio::sync::{Mutex as AsyncMutex, OnceCell};
 use tokio_util::sync::CancellationToken;
 
+#[cfg(any(target_os = "macos", target_os = "android"))]
+mod raster;
 #[cfg(test)]
 mod tests;
+#[cfg(any(target_os = "macos", target_os = "android"))]
+pub use raster::{CardImageRaster, CardImageRasterError};
 
 // A direct post can carry up to 800,000 serialized property runes and an image
 // metadata map with the original URLs as keys. Keep the complete read bounded.
@@ -207,24 +211,40 @@ impl CardImageObservation<'_> {
         cancel: &CancellationToken,
         anonymous: impl FnOnce() -> Result<NativeHttp, TransportError>,
     ) -> Result<Option<Vec<u8>>, CardImageDeliveryError> {
+        self.while_observed(cancel, CardImageDeliveryError::Cancelled, async {
+            let Some(source) = self.confirmed_current().await?.at(place) else {
+                return Ok(None);
+            };
+            let result = self
+                .window
+                .connection
+                .read_selected_image(&source.url, anonymous)
+                .await;
+            self.confirmed_current().await?;
+            result.map(Some)
+        })
+        .await
+    }
+
+    async fn while_observed<T, E: From<CardImageError>>(
+        &self,
+        cancel: &CancellationToken,
+        cancelled: E,
+        work: impl Future<Output = Result<T, E>>,
+    ) -> Result<T, E> {
         tokio::select! {
             biased;
             _ = self.lifetime.cancelled() => Err(self.inactive().into()),
-            _ = cancel.cancelled() => Err(CardImageDeliveryError::Cancelled),
-            result = async {
-                let Some(source) = self.confirmed_current().await?.at(place) else {
-                    return Ok(None);
-                };
-                let result = self.window.connection.read_selected_image(&source.url, anonymous).await;
-                self.confirmed_current().await?;
+            _ = cancel.cancelled() => Err(cancelled),
+            result = work => {
                 if self.lifetime.is_cancelled() {
                     return Err(self.inactive().into());
                 }
                 if cancel.is_cancelled() {
-                    return Err(CardImageDeliveryError::Cancelled);
+                    return Err(cancelled);
                 }
-                result.map(Some)
-            } => result,
+                result
+            },
         }
     }
 

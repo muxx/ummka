@@ -18,6 +18,6 @@ typedef NS_ENUM(int32_t, UmmkaPdfStatus) {
              width:(int32_t)width height:(int32_t)height output:(NSFileHandle *)output
              reply:(void (^)(UmmkaPdfStatus))reply;
 - (void)renderImage:(NSFileHandle *)file maxWidth:(int32_t)width maxHeight:(int32_t)height
-             output:(NSFileHandle *)output reply:(void (^)(UmmkaPdfStatus))reply;
+             card:(BOOL)card output:(NSFileHandle *)output reply:(void (^)(UmmkaPdfStatus))reply;
 - (void)closeWithReply:(void (^)(void))reply;
 @end

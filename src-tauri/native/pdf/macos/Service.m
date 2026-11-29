@@ -117,8 +117,8 @@ static UmmkaPdfStatus render_region(PDFPage *page, UmmkaPdfRegion region, int fd
 }
 
 - (void)renderImage:(NSFileHandle *)file maxWidth:(int32_t)width maxHeight:(int32_t)height
-             output:(NSFileHandle *)output reply:(void (^)(UmmkaPdfStatus))reply {
-    UmmkaPdfStatus status = ummka_image_pixels(file, width, height, output.fileDescriptor);
+             card:(BOOL)card output:(NSFileHandle *)output reply:(void (^)(UmmkaPdfStatus))reply {
+    UmmkaPdfStatus status = ummka_image_pixels(file, width, height, card, output.fileDescriptor);
     [output closeFile];
     reply(status);
 }
