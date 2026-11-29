@@ -1,4 +1,8 @@
-import { type Post, ResponseError } from "../../vendor/mattermost/index.js";
+import {
+  type Post,
+  type Reaction,
+  ResponseError,
+} from "../../vendor/mattermost/index.js";
 import type { ChannelPostChange } from "../mattermost/account-channel-events.ts";
 import {
   channelPostChange,
@@ -81,6 +85,7 @@ const cursorFor = ({ id, createAt }: LocalPost): Cursor => ({ id, createAt });
 
 type ThreadPost = Post & {
   id: string;
+  reactions?: readonly Reaction[];
   cards?: readonly IntegrationCard[];
   cardRevision?: CardRevision;
 };
@@ -97,7 +102,11 @@ function visibleRow(
   if (change.kind !== "save")
     throw new TypeError("Expected a visible thread post.");
   const { kind: _kind, ...row } = change;
-  return { ...row, cardRevision: post.cardRevision };
+  return {
+    ...row,
+    ...(post.reactions !== undefined && { reactions: post.reactions }),
+    cardRevision: post.cardRevision,
+  };
 }
 
 function compareReplies(
@@ -184,6 +193,7 @@ export function openThreadReplyWindow(
   let followingStamp = 0;
   let followingRemembered = false;
   const priorityByPost = new Map<string, number>();
+  const reactionsByPost = new Map<string, number>();
   const cardsByPost = new Map(retained?.cardRevisions);
   const deleted = new Set<string>();
   let cutoff = 0;
@@ -257,6 +267,7 @@ export function openThreadReplyWindow(
     lifetime.abort();
     seen.clear();
     priorityByPost.clear();
+    reactionsByPost.clear();
     cardsByPost.clear();
     deleted.clear();
     publish({
@@ -332,7 +343,20 @@ export function openThreadReplyWindow(
         (row.updateAt === prior.updateAt && allowEqualPriority))
     )
       priorityByPost.set(row.id, stamp);
-    const merged = mergePostObservation(prior, row, equal, allowEqualPriority);
+    // A complete reaction list can correct an equal-version partial post.
+    // Concurrent signed pages with that same version keep their dispatch order.
+    const allowEqualReactions = (reactionsByPost.get(row.id) ?? 0) < stamp;
+    if (
+      row.reactions !== undefined &&
+      (!prior ||
+        row.updateAt > prior.updateAt ||
+        (row.updateAt === prior.updateAt && allowEqualReactions))
+    )
+      reactionsByPost.set(row.id, stamp);
+    const merged = mergePostObservation(prior, row, equal, {
+      allowEqualPriority,
+      allowEqualReactions,
+    });
     const previousRevision = cardsByPost.get(row.id);
     const accepted =
       cardRevision &&

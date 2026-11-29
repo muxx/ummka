@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { accountPostReactions } from "../../../src/mattermost/account-post-reactions.ts";
+import { refreshChannelHistory } from "../../../src/mattermost/channel-history-refresh.ts";
+import type { ChannelPostChange } from "../../../src/mattermost/channel-post-records.ts";
+import { readThreadPage } from "../../../src/mattermost/thread-page.ts";
 import {
   Configuration,
-  type PostList,
+  PostListFromJSON,
   PostsApi,
   ReactionsApi,
   ReactionToJSON,
@@ -14,11 +17,14 @@ export async function checkPostReactions(
   token: string,
   session: Configuration,
   userId: string,
-  otherUserId: string,
+  other: { userId: string; token: string },
   channelId: string,
 ) {
   const posts = new PostsApi(session);
   const reader = new ReactionsApi(session);
+  const peer = new ReactionsApi(
+    new Configuration({ basePath: base, accessToken: other.token }),
+  );
   const post = await posts.createPost({
     createPostRequest: { channelId, message: "Reaction fixture" },
   });
@@ -34,14 +40,19 @@ export async function checkPostReactions(
   assert.ok(reply.id);
   const replyId = reply.id;
   const reads: string[] = [];
+  const rawResponses = new Map<string, Response>();
   const observed = new PostsApi(
     new Configuration({
       basePath: base,
       accessToken: token,
-      fetchApi: (input, init) => {
+      async fetchApi(input, init) {
         const request = new Request(input, init);
-        reads.push(`${request.method} ${new URL(request.url).pathname}`);
-        return fetch(request);
+        const path = new URL(request.url).pathname;
+        reads.push(`${request.method} ${path}`);
+        assert.equal(request.headers.get("authorization"), `Bearer ${token}`);
+        const response = await fetch(request);
+        rawResponses.set(path, response.clone());
+        return response;
       },
     }),
   );
@@ -51,33 +62,60 @@ export async function checkPostReactions(
     phase: string,
     rootEmoji?: string,
     replyEmoji?: string,
+    rootUsers: string[] = [userId],
   ) {
     const before = reads.length;
-    const channel = await observed.getPostsForChannelRaw({
+    rawResponses.clear();
+    let published: readonly ChannelPostChange[] = [];
+    assert.deepEqual(
+      await refreshChannelHistory(
+        observed,
+        {
+          async begin() {
+            return 1;
+          },
+          async store(_load, page) {
+            assert(
+              page.changes.every((row) => !Object.hasOwn(row, "reactions")),
+            );
+            return { kind: "applied" };
+          },
+          async cancel() {
+            assert.fail("The signed history was cancelled");
+          },
+        },
+        { kind: "latest", channelId, perPage: 60, collapsedThreads: false },
+        undefined,
+        (changes) => {
+          published = changes;
+        },
+      ),
+      { kind: "applied" },
+    );
+    const thread = await readThreadPage(observed, {
       channelId,
-      page: 0,
-      perPage: 60,
-      collapsedThreads: false,
-    });
-    const thread = await observed.getPostThreadRaw({
-      postId,
+      rootId: postId,
       collapsedThreads: true,
+      direction: "down",
     });
-    for (const [surface, response] of [
-      ["channel", channel],
-      ["thread", thread],
+    assert.equal(thread.kind, "page");
+    for (const [surface, path, projected] of [
+      ["channel", channelPath, published],
+      ["thread", threadPath, [thread.root, ...thread.replies]],
     ] as const) {
-      assert.equal(response.raw.status, 200);
-      const raw = await response.raw.clone().json();
-      const decoded: PostList = await response.value();
-      for (const [kind, id, emoji] of [
-        ["root", postId, rootEmoji],
-        ["reply", replyId, replyEmoji],
+      const response = rawResponses.get(path);
+      assert.equal(response?.status, 200);
+      const raw = await response.json();
+      const decoded = PostListFromJSON(raw);
+      for (const [kind, id, emoji, users] of [
+        ["root", postId, rootEmoji, rootUsers],
+        ["reply", replyId, replyEmoji, [userId]],
       ] as const) {
         const label = `${phase} ${surface} ${kind}`;
         const wire = raw.posts[id];
         const model = decoded.posts?.[id];
-        assert.ok(wire && model, label);
+        const record = projected.find((entry) => entry.id === id);
+        assert.ok(wire && model && record, label);
         assert.equal(wire.channel_id, channelId, label);
         assert.equal(wire.root_id, kind === "root" ? "" : postId, label);
         assert.equal(model.rootId, wire.root_id, label);
@@ -89,10 +127,17 @@ export async function checkPostReactions(
         assert.equal(wire.has_reactions, emoji ? true : undefined, label);
         const rows = wire.metadata?.reactions;
         if (emoji) {
-          assert.equal(rows?.length, 1, label);
-          assert.equal(rows[0].post_id, id, label);
-          assert.equal(rows[0].user_id, userId, label);
-          assert.equal(rows[0].emoji_name, emoji, label);
+          assert.equal(rows?.length, users.length, label);
+          assert.deepEqual(
+            rows.map((row: { user_id: string }) => row.user_id).toSorted(),
+            [...users].sort(),
+            label,
+          );
+          for (const row of rows) {
+            assert.equal(row.post_id, id, label);
+            assert.equal(row.channel_id, channelId, label);
+            assert.equal(row.emoji_name, emoji, label);
+          }
         } else assert.equal(rows, undefined, label);
         assert.deepEqual(
           model.metadata?.reactions?.map(ReactionToJSON),
@@ -102,7 +147,12 @@ export async function checkPostReactions(
         assert.equal(
           model.hasReactions,
           wire.has_reactions,
-          `${label} SDK lost has_reactions=${String(wire.has_reactions)}`,
+          `${label} SDK flag`,
+        );
+        assert.deepEqual(
+          "reactions" in record ? record.reactions : undefined,
+          model.metadata?.reactions ?? [],
+          `${label} application history reactions`,
         );
       }
     }
@@ -111,7 +161,7 @@ export async function checkPostReactions(
       `GET ${threadPath}`,
     ]);
     console.log(
-      `Post.hasReactions ${phase}: channel and thread match for root and reply (2 GETs)`,
+      `Post.hasReactions ${phase}: raw, SDK and application channel/root/reply match (2 GETs)`,
     );
   }
   await checkHistoryPresence("empty");
@@ -137,7 +187,10 @@ export async function checkPostReactions(
   );
   await assert.rejects(
     reader.saveReaction({
-      saveReactionRequest: { ...save.saveReactionRequest, userId: otherUserId },
+      saveReactionRequest: {
+        ...save.saveReactionRequest,
+        userId: other.userId,
+      },
     }),
     (error: unknown) =>
       error instanceof ResponseError && error.response.status === 403,
@@ -148,6 +201,15 @@ export async function checkPostReactions(
   const replyReaction = { userId, postId: replyId, emojiName: "tada" };
   await reader.saveReaction({ saveReactionRequest: replyReaction });
   await checkHistoryPresence("added", "+1", "tada");
+  await peer.saveReaction({
+    saveReactionRequest: { userId: other.userId, postId, emojiName: "+1" },
+  });
+  await checkHistoryPresence("same emoji by two people", "+1", "tada", [
+    userId,
+    other.userId,
+  ]);
+  await peer.deleteReaction({ postId, userId: "me", emojiName: "+1" });
+
   const rawResponse = await fetch(url, { headers });
   assert.equal(rawResponse.status, 200);
   const raw = await rawResponse.json();

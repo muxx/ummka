@@ -102,6 +102,90 @@ const savedProfiles = {
   usernames: {},
 };
 
+test("a live thread keeps signed reaction rows across a partial root and clears only on another full read", async () => {
+  const reply = local("a", 130);
+  const reaction = {
+    userId: "u".repeat(26),
+    postId: rootId,
+    emojiName: "wave",
+    channelId,
+    createAt: 123,
+    updateAt: 123,
+    deleteAt: 0,
+    remoteId: "",
+  };
+  const api = {
+    getPostThread: vi
+      .fn()
+      .mockResolvedValueOnce({
+        order: [rootId, reply.id],
+        posts: {
+          [rootId]: {
+            ...root,
+            hasReactions: true,
+            metadata: { reactions: [reaction] },
+          },
+          [reply.id]: { ...wire(reply), hasReactions: true },
+        },
+        hasNext: false,
+      })
+      .mockResolvedValueOnce({
+        order: [rootId, reply.id],
+        posts: {
+          [rootId]: { ...root, updateAt: 140 },
+          [reply.id]: wire(reply),
+        },
+        hasNext: false,
+      }),
+  };
+  const reader = openThreadReplyWindow(
+    {
+      readThreadPage: (query, signal) => readThreadPage(api, query, signal),
+    },
+    scope,
+  );
+  await reader.open();
+  expect(reader.getSnapshot().root?.reactions).toEqual([reaction]);
+  expect(reader.getSnapshot().replies[0].reactions).toBeUndefined();
+  reader.confirmRoot({ ...local("r", 120), rootId: null, updateAt: 139 });
+  expect(reader.getSnapshot().root?.reactions).toEqual([reaction]);
+
+  await reader.refreshEvents(true, [], [], new AbortController().signal);
+  expect(reader.getSnapshot().root?.reactions).toEqual([]);
+  expect(reader.getSnapshot().replies[0].reactions).toEqual([]);
+  expect(api.getPostThread).toHaveBeenCalledTimes(2);
+});
+
+test("a late older thread request cannot clear a newer complete reaction list at the same post timestamp", async () => {
+  const update = {
+    userId: "u".repeat(26),
+    postId: rootId,
+    emojiName: "+1",
+    channelId,
+    createAt: 123,
+    updateAt: 123,
+    deleteAt: 0,
+    remoteId: "",
+  };
+  const older = pendingPage();
+  const newer = pendingPage();
+  const first = page([]);
+  const readThreadPage = vi
+    .fn<ThreadAccount["readThreadPage"]>()
+    .mockReturnValueOnce(older.promise)
+    .mockReturnValueOnce(newer.promise);
+  const reader = openThreadReplyWindow({ readThreadPage }, scope, focus);
+  const opened = reader.open();
+  newer.resolve({ ...first, root: { ...first.root, reactions: [update] } });
+  await vi.waitFor(() =>
+    expect(reader.getSnapshot().root?.reactions).toEqual([update]),
+  );
+  older.resolve({ ...first, root: { ...first.root, reactions: [] } });
+  await opened;
+  expect(reader.getSnapshot().root?.reactions).toEqual([update]);
+  expect(readThreadPage).toHaveBeenCalledTimes(2);
+});
+
 test("publishes replies with only one local batch for the unknown visible authors", async () => {
   const disk = { ...local("b", 130), userId: diskAuthor };
   const unknown = { ...local("e", 160), userId: "w".repeat(26) };

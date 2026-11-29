@@ -6,6 +6,7 @@ import { channelHistoryPage } from "./channel-history-page.ts";
 import {
   channelPostChange,
   channelPostChanges,
+  mergePostObservation,
 } from "./channel-post-records.ts";
 
 const channel = "c".repeat(26);
@@ -42,6 +43,128 @@ function changes(posts: object) {
   );
 }
 
+const reaction = {
+  post_id: root,
+  channel_id: channel,
+  user_id: "a".repeat(26),
+  emoji_name: "+1",
+  create_at: 110,
+  update_at: 110,
+  delete_at: 0,
+  remote_id: "",
+};
+
+function decode(postRecord: object) {
+  const row = PostListFromJSON({ order: [root], posts: { [root]: postRecord } })
+    .posts?.[root];
+  if (!row) throw Error("Missing decoded fixture post.");
+  return row;
+}
+
+describe("reactions from channel history", () => {
+  it("keeps separate active rows for two users who chose the same emoji", () => {
+    const wire = {
+      ...post,
+      has_reactions: true,
+      metadata: {
+        reactions: [reaction, { ...reaction, user_id: "b".repeat(26) }],
+      },
+    };
+    expect(changes({ [root]: wire })[0]).toHaveProperty(
+      "reactions",
+      decode(wire).metadata?.reactions,
+    );
+  });
+
+  it.each([
+    { post_id: reply },
+    { channel_id: "x".repeat(26) },
+    { user_id: "missing" },
+    { emoji_name: "not an emoji" },
+    { delete_at: 111 },
+  ])("rejects a reaction outside the active post contract (%j)", (invalid) => {
+    expect(() =>
+      changes({
+        [root]: {
+          ...post,
+          has_reactions: true,
+          metadata: { reactions: [{ ...reaction, ...invalid }] },
+        },
+      }),
+    ).toThrow("Invalid active Mattermost post reaction.");
+  });
+
+  it("never counts one user twice for the exact same emoji", () => {
+    expect(() =>
+      changes({
+        [root]: {
+          ...post,
+          has_reactions: true,
+          metadata: { reactions: [reaction, reaction] },
+        },
+      }),
+    ).toThrow("Duplicate active Mattermost post reaction.");
+  });
+
+  it("treats a positive flag without rows as unknown even when the list is present but empty", () => {
+    expect(
+      changes({
+        [root]: { ...post, has_reactions: true, metadata: { reactions: [] } },
+      })[0],
+    ).not.toHaveProperty("reactions");
+    expect(
+      changes({
+        [root]: { ...post, has_reactions: false, metadata: { reactions: [] } },
+      })[0],
+    ).toHaveProperty("reactions", []);
+  });
+
+  it("keeps known reactions across partial sources and clears them on a confirmed empty list", () => {
+    const [full] = changes({
+      [root]: {
+        ...post,
+        has_reactions: true,
+        metadata: { reactions: [reaction] },
+      },
+    });
+    const [missingRows] = changes({
+      [root]: { ...post, has_reactions: true, update_at: 111 },
+    });
+    const partial = channelPostChange(
+      channel,
+      root,
+      decode({ ...post, update_at: 112 }),
+      { priority: "partial", embeds: "partial" },
+    );
+    const [cleared] = changes({ [root]: { ...post, update_at: 112 } });
+    if (
+      full.kind !== "save" ||
+      missingRows.kind !== "save" ||
+      partial.kind !== "save" ||
+      cleared.kind !== "save"
+    )
+      throw Error("Unexpected deleted fixture post.");
+    expect(missingRows).not.toHaveProperty("reactions");
+    expect(partial).not.toHaveProperty("reactions");
+    const preserved = mergePostObservation(
+      mergePostObservation(full, missingRows, "refresh"),
+      partial,
+      "refresh",
+    );
+    expect(preserved).toHaveProperty(
+      "reactions",
+      decode({
+        ...post,
+        metadata: { reactions: [reaction] },
+      }).metadata?.reactions,
+    );
+    expect(mergePostObservation(preserved, cleared, "keep")).toHaveProperty(
+      "reactions",
+      [],
+    );
+  });
+});
+
 describe("channel post records", () => {
   it("projects thread replies outside the order and strips all content on deletion", () => {
     const dictionary = {
@@ -62,7 +185,10 @@ describe("channel post records", () => {
       },
       [removed]: { ...post, id: removed, delete_at: 123 },
     };
-    expect(changes(dictionary)).toEqual(expected);
+    const full = expected.map((change) =>
+      change.kind === "save" ? { ...change, reactions: [] } : change,
+    );
+    expect(changes(dictionary)).toEqual(full);
     const before = "e".repeat(26);
     expect(
       channelHistoryPage(
@@ -75,7 +201,7 @@ describe("channel post records", () => {
           first_inaccessible_post_time: 0,
         }),
       ),
-    ).toEqual({ ...windowPage, changes: expected });
+    ).toEqual({ ...windowPage, changes: full });
     expect(changes({})).toEqual([]);
     expect(() => channelPostChanges(channel, {})).toThrow(TypeError);
   });

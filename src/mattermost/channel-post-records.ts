@@ -1,4 +1,8 @@
-import type { Post, PostList } from "../../vendor/mattermost/index.js";
+import type {
+  Post,
+  PostList,
+  Reaction,
+} from "../../vendor/mattermost/index.js";
 import {
   type EmbedCoverage,
   type IntegrationCard,
@@ -6,6 +10,7 @@ import {
 } from "./integration-cards.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import { receivedPostAttachments } from "./post-attachments.ts";
+import { historyPostReactions } from "./post-reaction-rows.ts";
 
 type AiAttribution =
   | { kind: "none" }
@@ -13,7 +18,7 @@ type AiAttribution =
 
 type DisplayPriority = "standard" | "important" | "urgent" | "other";
 
-/** Project the complete REST dictionary into the native history store's post records. */
+/** Project the complete REST dictionary into channel history observations. */
 export function channelPostChanges(
   channelId: string,
   page: PostList,
@@ -33,6 +38,7 @@ export function channelPostChanges(
     channelPostChange(channelId, id, post, {
       collapsedThreads,
       priority: ordered.has(id) ? "full" : "partial",
+      reactionCoverage: "complete",
     }),
   );
 }
@@ -45,11 +51,13 @@ export function channelPostChange(
     collapsedThreads = false,
     priority = "full",
     embeds = "complete",
+    reactionCoverage = "partial",
     cardObservation,
   }: {
     collapsedThreads?: boolean;
     priority?: "full" | "partial";
     embeds?: EmbedCoverage;
+    reactionCoverage?: "complete" | "partial";
     cardObservation?: { cards?: readonly IntegrationCard[] };
   } = {},
 ) {
@@ -102,8 +110,13 @@ export function channelPostChange(
     priority,
   );
   const aiAttribution = readAiAttribution(post.props);
+  const reactions =
+    reactionCoverage === "complete"
+      ? historyPostReactions(post, id, channelId)
+      : undefined;
   return {
     ...(attachments && { attachments }),
+    ...(reactions !== undefined && { reactions }),
     ...(cards !== undefined && { cards }),
     ...(fromWebhook !== undefined && { fromWebhook }),
     ...(displayPriority !== undefined && { displayPriority }),
@@ -173,12 +186,13 @@ export function mergePostObservation<
     displayPriority?: DisplayPriority;
     aiAttribution?: AiAttribution;
     cards?: readonly IntegrationCard[];
+    reactions?: readonly Reaction[];
   },
 >(
   previous: T | null | undefined,
   received: T,
   equal: "keep" | "refresh",
-  allowEqualPriority = false,
+  { allowEqualPriority = false, allowEqualReactions = true } = {},
 ): T {
   if (!previous) return received;
   if (received.updateAt < previous.updateAt) return previous;
@@ -197,12 +211,17 @@ export function mergePostObservation<
   const cards = newer
     ? (received.cards ?? previous.cards)
     : (previous.cards ?? received.cards);
+  const reactions =
+    newer || allowEqualReactions
+      ? (received.reactions ?? previous.reactions)
+      : (previous.reactions ?? received.reactions);
   return row.fromWebhook === fromWebhook &&
     row.aiAttribution === aiAttribution &&
     row.displayPriority === displayPriority &&
-    row.cards === cards
+    row.cards === cards &&
+    row.reactions === reactions
     ? row
-    : { ...row, fromWebhook, aiAttribution, displayPriority, cards };
+    : { ...row, fromWebhook, aiAttribution, displayPriority, cards, reactions };
 }
 
 // Flat pages can report zero for a root with replies. Only a collapsed read calls this.

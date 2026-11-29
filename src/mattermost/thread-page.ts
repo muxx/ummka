@@ -1,5 +1,6 @@
 import type { PostsApi } from "../../vendor/mattermost/index.js";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
+import { historyPostReactions } from "./post-reaction-rows.ts";
 
 type ThreadPosition = { id: string; createAt: number };
 function follows(
@@ -105,7 +106,13 @@ export async function readThreadPage(
       !isMattermostTime(post.createAt, 1)
     )
       throw new TypeError("Invalid visible Mattermost thread post.");
-    const row = { ...post, id, createAt: post.createAt };
+    const reactions = historyPostReactions(post, id, channelId);
+    const row = {
+      ...post,
+      id,
+      createAt: post.createAt,
+      ...(reactions !== undefined && { reactions }),
+    };
     if (!collapsedThreads || id !== rootId) delete row.isFollowing;
     if (id !== rootId) {
       if (previous && !follows(row, previous, direction))

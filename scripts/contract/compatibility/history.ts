@@ -2125,7 +2125,14 @@ console.log(
   `Mattermost ${version} verified exact custom emoji lookup, case sensitivity and disabled configuration.`,
 );
 
-await checkPostReactions(base, token, session, user.id, reader.id, channelId);
+await checkPostReactions(
+  base,
+  token,
+  session,
+  user.id,
+  { userId: reader.id, token: readerToken },
+  channelId,
+);
 await checkThreadSummary(memberPosts, readerPosts, channelId);
 console.log(
   `Mattermost ${version} verified empty and populated reaction lists and Post.hasReactions in channel and thread history.`,
