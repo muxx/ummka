@@ -9,6 +9,7 @@ import { json, text } from "node:stream/consumers";
 import {
   deniedPost,
   systemReply,
+  systemRequestChannel,
   systemRoot,
 } from "../webview-check/link-examples.ts";
 import type { SendMacKey } from "../webview-check/macos.ts";
@@ -168,6 +169,18 @@ export function webviewServers(
   let workspaceConfigReads = 0;
   let workspaceLicenseReads = 0;
   const systemPostReads = new Set<string>();
+  const systemRequestCalls: string[] = [];
+  const systemRequestWrites = {
+    POST: {
+      arrived: signal("system-request-POST-arrived"),
+      resume: signal("system-request-POST-resume"),
+    },
+    DELETE: {
+      arrived: signal("system-request-DELETE-arrived"),
+      resume: signal("system-request-DELETE-resume"),
+    },
+  };
+  let systemRequestPending = false;
   const collectionWindow = collectionWindowFixture();
   const recipientWindow = recipientWindowFixture();
   const inboxWindow = threadInboxWindowFixture(
@@ -1024,6 +1037,79 @@ export function webviewServers(
       return;
     }
     if (url.pathname.startsWith("/system-post-check/api/v4/")) {
+      const requestAccessStep =
+        /^system-request-(POST|DELETE)-(back|resume)$/u.exec(
+          url.searchParams.get("step") ?? "",
+        );
+      if (
+        url.pathname === "/system-post-check/api/v4/system/ping" &&
+        requestAccessStep
+      ) {
+        const [step, method, action] = requestAccessStep;
+        assert.equal(req.method, "GET");
+        assert(!systemPostReads.has(step));
+        systemPostReads.add(step);
+        assert(method === "POST" || method === "DELETE");
+        const request = systemRequestWrites[method];
+        await request.arrived;
+        if (action === "back") await pressWorkspaceBack?.();
+        else events.emit(`system-request-${method}-resume`);
+        res.writeHead(204).end();
+        return;
+      }
+      if (
+        url.pathname ===
+        `/system-post-check/api/v4/channels/${systemRequestChannel}/join_request`
+      ) {
+        assert.equal(req.headers.authorization, "Bearer fixture-system-post");
+        assert.equal(req.headers.cookie, undefined);
+        assert.equal(url.search, "");
+        assert(
+          systemPostReads.has("system-requestable-channel"),
+          "The signed named channel must be checked before its request",
+        );
+        const method = req.method;
+        assert(method === "GET" || method === "POST" || method === "DELETE");
+        systemRequestCalls.push(method);
+        if (method === "POST") {
+          assert.equal(systemRequestPending, false);
+          assert.deepEqual(await json(req), { message: "Need access 🚀" });
+          systemRequestPending = true;
+        } else {
+          assert.equal(await text(req), "");
+          if (!systemRequestPending && method === "GET") {
+            res.writeHead(404).end();
+            return;
+          }
+          assert.equal(systemRequestPending, true);
+        }
+        if (method === "DELETE") systemRequestPending = false;
+        if (method !== "GET") {
+          const write = systemRequestWrites[method];
+          events.emit(`system-request-${method}-arrived`);
+          await write.resume;
+        }
+        res
+          .writeHead(method === "POST" ? 201 : 200, {
+            "Content-Type": "application/json",
+          })
+          .end(
+            JSON.stringify({
+              id: "r".repeat(26),
+              channel_id: systemRequestChannel,
+              user_id: "f".repeat(26),
+              status: method === "DELETE" ? "withdrawn" : "pending",
+              message: method === "DELETE" ? "" : "Need access 🚀",
+              denial_reason: "",
+              reviewed_by: "",
+              create_at: 42,
+              update_at: 43,
+              reviewed_at: 0,
+            }),
+          );
+        return;
+      }
+
       const town = "c".repeat(26);
       const bookmarkChannel = `/system-post-check/api/v4/channels/${town}`;
       if (
@@ -1076,6 +1162,20 @@ export function webviewServers(
         res
           .writeHead(403, { "Content-Type": "application/json" })
           .end(JSON.stringify({ id: "fixture.denied", status_code: 403 }));
+        return;
+      }
+      if (
+        url.pathname === "/system-post-check/api/v4/system/ping" &&
+        url.searchParams.get("step") === "system-classic-back"
+      ) {
+        assert(
+          pressWorkspaceBack &&
+            systemPostReads.has("system-classic-channel") &&
+            !systemPostReads.has("system-classic-back"),
+        );
+        systemPostReads.add("system-classic-back");
+        await pressWorkspaceBack();
+        res.writeHead(204).end();
         return;
       }
       if (
@@ -3214,6 +3314,10 @@ export function webviewServers(
       ]);
       if (platform === "android") {
         assert(systemPostReads.has("dismissed"), "Missing system-link Back");
+        assert(
+          systemPostReads.has("system-classic-back"),
+          "Missing consent Back",
+        );
         assert(searchImeClosed, "Missing Android search keyboard Back");
         assert(composerImeClosed, "Missing Android composer keyboard Back");
         assert(emojiImeClosed, "Missing Android emoji picker keyboard Back");
@@ -3242,6 +3346,17 @@ export function webviewServers(
         );
       }
 
+      assert.deepEqual(systemRequestCalls, [
+        "GET",
+        "GET",
+        "POST",
+        "GET",
+        "DELETE",
+      ]);
+      assert.equal(systemRequestPending, false);
+      for (const method of ["POST", "DELETE"])
+        for (const phase of ["back", "resume"])
+          assert(systemPostReads.has(`system-request-${method}-${phase}`));
       assert(linkActivated, "Missing native link activation");
       refresh.verify();
       cardRace.verify();
@@ -3250,6 +3365,7 @@ export function webviewServers(
         "live-search-destination",
         "live-search-post-anchor",
         "system-design-channel",
+        "system-classic-channel",
         "system-empty-history",
         "system-named-team",
         "system-named-channel",

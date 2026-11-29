@@ -181,7 +181,13 @@ export async function checkMacSystemLinks(
     }
     const following =
       posts && !windowMode
-        ? [posts.cold, posts.channel, posts.warmNamedReply]
+        ? [
+            posts.cold,
+            posts.channel,
+            posts.warmNamedReply,
+            posts.classic,
+            posts.request,
+          ]
         : [(windowMode ? posts?.warm : posts?.warmNamedReply) ?? warmLink];
     for (const [index, href] of following.entries()) {
       await exec("/usr/bin/open", [...background, "-a", bundle, href]);

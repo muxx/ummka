@@ -4,6 +4,8 @@ import { json as readJson } from "node:stream/consumers";
 import {
   deniedPost,
   systemChannel,
+  systemClassicChannel,
+  systemRequestChannel,
   systemReply as townReply,
   systemRoot as townRoot,
 } from "../webview-check/link-examples.ts";
@@ -573,7 +575,9 @@ export async function respondToWorkspace(
   const namedChannel =
     systemLinks &&
     (path === `teams/name/browser/channels/name/${townRoom.name}` ||
-      path === "teams/name/browser/channels/name/design");
+      path === "teams/name/browser/channels/name/design" ||
+      path === "teams/name/browser/channels/name/by-request" ||
+      path === "teams/name/browser/channels/name/by-invitation");
   if (visible && path === `users/${member}/status`) {
     assert.equal(req.method, "PUT");
     assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
@@ -647,6 +651,31 @@ export async function respondToWorkspace(
   }
   if (namedChannel) {
     assert.equal(url.search, "?include_deleted=true");
+    if (path.endsWith("/by-invitation"))
+      return json(
+        {
+          id: systemClassicChannel,
+          team_id: team,
+          type: "P",
+          name: "by-invitation",
+          display_name: "By invitation",
+          delete_at: 0,
+        },
+        "system-classic-channel",
+      );
+    if (path.endsWith("/by-request"))
+      return json(
+        {
+          id: systemRequestChannel,
+          team_id: team,
+          type: "P",
+          name: "by-request",
+          display_name: "By request",
+          delete_at: 0,
+          discoverable: true,
+        },
+        "system-requestable-channel",
+      );
     return path.endsWith("/design")
       ? json(
           {
@@ -704,6 +733,7 @@ export async function respondToWorkspace(
             EnableMobileFileUpload: "true",
             MaxFileSize: "104857600",
             EnableFileSearch: "true",
+            ...(systemLinks && { FeatureFlagDiscoverableChannels: "true" }),
           }
         : { IsLicensed: "false" },
       "live-" + path,

@@ -6,6 +6,8 @@ export const coldLink =
 export const warmLink = signInLinkServer + "/team/channels/town-square";
 
 export const deniedPost = "x".repeat(26);
+export const systemClassicChannel = "h".repeat(26);
+export const systemRequestChannel = "q".repeat(26);
 export const systemChannel = "d".repeat(26);
 export const systemRoot = "v".repeat(26);
 export const systemReply = "w".repeat(26);
@@ -18,6 +20,8 @@ export function postLinks(port: string | number) {
     cold: `${server}/_redirect/pl/${systemRoot}`,
     warm: `${server}/browser/pl/${systemReply}`,
     warmNamedReply: `${server}/browser/channels/town-square/${systemReply}`,
+    classic: `${server}/browser/channels/by-invitation`,
+    request: `${server}/browser/channels/by-request`,
     denied: `${server}/browser/pl/${deniedPost}`,
   };
 }

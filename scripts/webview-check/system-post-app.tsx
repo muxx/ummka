@@ -172,16 +172,126 @@ export async function checkSystemPostApp(
       },
       { timeout: 40_000, interval: 25, onTimeout: diagnostic },
     );
-    if (navigator.userAgent.includes("Android")) {
+    if (!windowMode) {
+      const page = within(host);
+      const getDialog = async (name: string) =>
+        within(await page.findByRole("dialog", { name }, { timeout: 10_000 }));
+      const classic = await getDialog("Join the private channel?");
+      const action = classic.getByRole("button", { name: "Join and open" });
+      await classic.findByText(/private channel “By invitation”/);
+      await waitFor(() => {
+        if (document.activeElement !== action)
+          throw Error("Consent primary action did not receive focus");
+      });
+      if (
+        action.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            repeat: true,
+            cancelable: true,
+            bubbles: true,
+          }),
+        )
+      )
+        throw Error("Consent did not suppress held Enter");
+      const classicHead = await invoke<{ id: string } | null>(
+        "pending_channels_link",
+      );
+      if (classicHead?.id !== String(sequence.length + 1))
+        throw Error("Classic private link was acknowledged before consent");
+      if (isAndroid) {
+        const control = await openNativeRestConnection(server);
+        try {
+          const reply = await control.fetchApi(
+            `${control.basePath}/api/v4/system/ping?step=system-classic-back`,
+          );
+          if (reply.status !== 204)
+            throw Error("Physical consent Back did not reach the driver");
+        } finally {
+          await control.close();
+        }
+      } else classic.getByRole("button", { name: "Close" }).click();
+      const requestNode = await page.findByRole("dialog", {
+        name: "By request",
+      });
+      const request = within(requestNode);
+      async function checkHeldRequest(method: "POST" | "DELETE") {
+        const cancellation = new Promise<void>((resolve) => {
+          requestNode.addEventListener("cancel", () => resolve(), {
+            once: true,
+          });
+        });
+        const control = await openNativeRestConnection(server);
+        async function step(action: "back" | "resume") {
+          const response = await control.fetchApi(
+            `${control.basePath}/api/v4/system/ping?step=system-request-${method}-${action}`,
+          );
+          if (response.status !== 204)
+            throw Error("Missing signed request test checkpoint");
+        }
+        try {
+          await step("back");
+          if (!isAndroid)
+            window.dispatchEvent(
+              new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
+            );
+          await cancellation;
+          if (!requestNode.isConnected || !requestNode.hasAttribute("open"))
+            throw Error(`Dismissed an unresolved ${method} request`);
+          const head = await invoke<{ id: string } | null>(
+            "pending_channels_link",
+          );
+          if (head?.id !== requestHead?.id)
+            throw Error("Acknowledged a request while it was still writing");
+          await step("resume");
+        } finally {
+          await control.close();
+        }
+      }
+      const requestHead = await invoke<{ id: string } | null>(
+        "pending_channels_link",
+      );
+      if (requestHead?.id !== String(sequence.length + 2))
+        throw Error("Private request was acknowledged before dismissal");
+      const field = await request.findByRole<HTMLTextAreaElement>("textbox", {
+        name: "Message (optional)",
+      });
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )?.set;
+      setter?.call(field, "Need access 🚀");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      await request.findByText("13 / 500 characters");
+      request.getByRole("button", { name: "Request access" }).click();
+      await request.findByText("Sending request…");
+      await checkHeldRequest("POST");
+      await request.findByText(/Request submitted on/);
+      request.getByText("Need access 🚀");
+      request.getByRole("button", { name: "Withdraw request" }).click();
+      await request.findByText("Withdrawing request…");
+      await checkHeldRequest("DELETE");
+      await request.findByText("You withdrew the request.");
+      const footer = request
+        .getByRole("button", { name: "Request again" })
+        .closest("footer");
+      if (!footer) throw Error("Request status has no action footer");
+      within(footer).getByRole("button", { name: "Close" }).click();
+    }
+    if (isAndroid) {
       const dialog = within(
-        await within(host).findByRole("dialog", {}, { timeout: 10_000 }),
+        await within(host).findByRole(
+          "dialog",
+          { name: "Open message" },
+          { timeout: 10_000 },
+        ),
       );
       await dialog.findByRole("button", {
         name: "Close",
         description: /access|unavailable/,
       });
       const head = await invoke<{ id: string } | null>("pending_channels_link");
-      if (head?.id !== String(sequence.length + 1))
+      if (head?.id !== String(sequence.length + 3))
         throw Error("Denied system link was acknowledged before dismissal");
       const control = await openNativeRestConnection(server);
       try {
@@ -229,11 +339,17 @@ export async function checkSystemPostApp(
     await forgetInstallation(server);
     location.replace("/ipc-result.html?system-posts-shown");
   } catch (error) {
-    if (!windowMode) throw error;
+    const detail = error instanceof Error ? error.message : String(error);
+    if (!windowMode)
+      throw Error(
+        detail.startsWith("system-post-flow ")
+          ? detail
+          : `system-post-flow ${detail}`,
+        { cause: error },
+      );
     const native = await observeWindow(false).catch((reason: unknown) =>
       String(reason),
     );
-    const detail = error instanceof Error ? error.message : String(error);
     throw Error(
       `system-post-flow ${windowMode} ${detail} AppKit=${JSON.stringify(native)}`,
       {

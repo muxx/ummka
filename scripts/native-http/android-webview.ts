@@ -648,6 +648,8 @@ export async function checkWebviewProcesses(
     posts.cold,
     posts.channel,
     posts.warmNamedReply,
+    posts.classic,
+    posts.request,
     posts.denied,
   ];
   for (const [index, href] of following.entries())
@@ -663,7 +665,7 @@ export async function checkWebviewProcesses(
       systemPid,
     );
   console.log(
-    `Android displayed the empty channel at cold launch and again in process ${systemPid}; five deliveries were acknowledged.`,
+    `Android displayed the empty channel at cold launch and again in process ${systemPid}; seven deliveries were acknowledged, including submitting and withdrawing a private access request.`,
   );
   // Android protects the device owner from force-stop. TLS checks have finished
   // using its test CA, so release ownership before testing process restarts.

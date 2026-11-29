@@ -405,6 +405,13 @@ export function fixture({
       vi.fn<Account["resolveConversationIdentifier"]>(),
     readNamedChannelDestination:
       vi.fn<Account["readNamedChannelDestination"]>(),
+    readOwnChannelJoinRequest: vi
+      .fn<Account["readOwnChannelJoinRequest"]>()
+      .mockResolvedValue(null),
+    submitOwnChannelJoinRequest:
+      vi.fn<Account["submitOwnChannelJoinRequest"]>(),
+    withdrawOwnChannelJoinRequest:
+      vi.fn<Account["withdrawOwnChannelJoinRequest"]>(),
     readPostDestination: vi.fn<Account["readPostDestination"]>(
       async (postId) => ({ ...targetInfo, postId }),
     ),

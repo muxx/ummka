@@ -13,6 +13,7 @@ import {
   createChannelBookmarkWrites,
 } from "../channels/channel-bookmark-writes.ts";
 import { inspectConversationTarget } from "../channels/inspect-conversation-target.ts";
+import { namedChannelNavigation } from "../channels/named-channel-navigation.ts";
 import {
   ChannelEventTargetContext,
   useAccountPostObserver,
@@ -611,7 +612,7 @@ function AccountWindow({
         const target = request.target;
         const owner = connection.current;
         if (!owner) return;
-        const readChannelScope = async (
+        const inspect = async (
           target: Extract<
             SystemPostRequest["target"],
             { kind: "conversation" }
@@ -638,38 +639,16 @@ function AccountWindow({
                   kind,
                 }
               : undefined;
-          const found = await inspectConversationTarget(
-            owner,
-            target,
-            known,
-            active,
-          );
-          if (found.kind === "conversation-address")
-            return "unsupported" as const;
-          if (found.kind !== "channel" || found.channel.membership !== "member")
-            return null;
-          return {
-            teamId: found.team.id,
-            channelId: found.channel.id,
-            kind: found.channel.type,
-          };
+          return inspectConversationTarget(owner, target, known, active);
         };
         await messages.open(
           target.kind === "conversation"
-            ? target.postId === null
-              ? {
-                  kind: "joined-channel",
-                  readChannelScope: (active) =>
-                    readChannelScope(target, active),
-                }
-              : {
-                  kind: "named-channel-post",
-                  id: target.postId,
-                  readChannelScope: async (active) => {
-                    const scope = await readChannelScope(target, active);
-                    return scope === "unsupported" ? null : scope;
-                  },
-                }
+            ? namedChannelNavigation(
+                owner,
+                target.postId,
+                (active) => inspect(target, active),
+                request.namedScope,
+              )
             : { kind: "post", id: target.postId },
           signal,
           {

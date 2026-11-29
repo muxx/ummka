@@ -419,9 +419,7 @@ test.each([
     expect(within(outcome).getByText(/Message unavailable/)).toBeTruthy();
     expect(screen.getByRole("textbox", { name: "Message #Home…" })).toBe(draft);
     expect(draft.value).toBe(initialDraft);
-    expect(account.readPostDestination).toHaveBeenCalledTimes(
-      mismatch === "absent named membership" ? 0 : 1,
-    );
+    expect(account.readPostDestination).toHaveBeenCalledOnce();
     expect(account.readPostAnchor).not.toHaveBeenCalled();
     expect(account.readThreadPage).not.toHaveBeenCalled();
     expect(account.selectJoinedTeam).not.toHaveBeenCalled();
@@ -877,26 +875,33 @@ test("losing the position before acknowledging a system post offers an explicit 
   await waitFor(() => expect(queue).toHaveLength(0));
 });
 
-test("declining private membership dismisses just this delivery and preserves its old draft", async () => {
-  queue.push({ id: "1", href: href(root.id) });
-  const { account, targetInfo } = boot();
-  account.readPostDestination.mockResolvedValue({
-    ...targetInfo,
-    channel: { ...targetInfo.channel, kind: "P", joined: false },
-  });
-  const dialog = within(await screen.findByRole("dialog"));
-  expect(acks).toHaveLength(0);
-  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
-  await waitFor(() => expect(queue).toHaveLength(0));
-  expect(account.changeOwnMembership).not.toHaveBeenCalled();
-  expect(
-    (
-      await screen.findByRole<HTMLTextAreaElement>("textbox", {
-        name: "Message #Home…",
-      })
-    ).value,
-  ).toBe("Original unfinished draft");
-});
+test.each(["Cancel", "Close", "Escape"] as const)(
+  "declining private membership with %s dismisses just this delivery and preserves its old draft",
+  async (action) => {
+    queue.push({ id: "1", href: href(root.id) });
+    const { account, targetInfo } = boot();
+    account.readPostDestination.mockResolvedValue({
+      ...targetInfo,
+      channel: { ...targetInfo.channel, kind: "P", joined: false },
+    });
+    const dialog = await screen.findByRole("dialog", {
+      name: "Join the private channel?",
+    });
+    expect(acks).toHaveLength(0);
+    if (action === "Escape") fireEvent.keyDown(document.body, { key: action });
+    else fireEvent.click(within(dialog).getByRole("button", { name: action }));
+    await waitFor(() => expect(queue).toHaveLength(0));
+    expect(account.changeOwnMembership).not.toHaveBeenCalled();
+    expect(
+      (
+        await screen.findByRole<HTMLTextAreaElement>("textbox", {
+          name: "Message #Home…",
+        })
+      ).value,
+    ).toBe("Original unfinished draft");
+  },
+);
+
 test("cached network failure requires an explicit retry", async () => {
   queue.push({ id: "1", href: href(root.id) });
   const { account } = boot();
@@ -4092,14 +4097,14 @@ test("confirming a normal channel requires its own visible history pane", async 
   await waitFor(() => expect(queue).toHaveLength(0));
 });
 
-test("a channel link with lost membership waits for dismissal and preserves the original account and draft", async () => {
+test("a link to a channel archived after membership was lost preserves the original account and draft", async () => {
   const { account, destination } = namedPost();
   const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Message #Home…",
   });
   account.readNamedChannelDestination.mockResolvedValue({
     ...destination,
-    channel: { ...destination.channel, membership: "absent" },
+    channel: { ...destination.channel, membership: "absent", archived: true },
   });
   act(() => enqueue("room", `${base}/winter/channels/design`));
   await screen.findByText("This channel is unavailable.", { exact: false });
@@ -4171,3 +4176,559 @@ test.each([
     await waitFor(() => expect(queue).toHaveLength(0));
   },
 );
+
+const namedPublic = {
+  kind: "channel",
+  team: { id: winter, name: "winter", displayName: "Winter" },
+  channel: {
+    id: design,
+    name: "design",
+    displayName: "Design",
+    type: "O",
+    archived: false,
+    membership: "absent",
+  },
+} as const;
+test.each(["applied", "localPending"])(
+  "opens a public channel only after signed membership is visible (%s)",
+  async (mode) => {
+    const { account } = namedPost();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    account.readNamedChannelDestination.mockResolvedValueOnce(namedPublic);
+    const retryLocal = vi.fn(async () => ({ kind: "applied" as const }));
+    account.changeOwnMembership.mockImplementationOnce(async () =>
+      mode === "applied"
+        ? { kind: "applied" }
+        : { kind: "localPending", retryLocal, release: vi.fn(async () => {}) },
+    );
+    act(() => enqueue("join", `${base}/winter/channels/design`));
+    if (mode === "localPending") {
+      const prompt = within(await screen.findByRole("dialog"));
+      expect(prompt.getByRole("status").textContent).toContain(
+        "You joined the channel “Design”.",
+      );
+      expect(acks).toEqual([]);
+      expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+      fireEvent.click(
+        prompt.getByRole("button", { name: "Save on this device" }),
+      );
+    }
+    await waitFor(() => expect(acks.map((row) => row.id)).toEqual(["join"]));
+    expect(account.changeOwnMembership).toHaveBeenCalledExactlyOnceWith(
+      { kind: "channel", id: design, teamId: winter },
+      "join",
+      expect.any(AbortSignal),
+    );
+    expect(account.readNamedChannelDestination).toHaveBeenCalledTimes(2);
+    expect(retryLocal).toHaveBeenCalledTimes(mode === "applied" ? 0 : 1);
+    expect(account.readPostDestination).not.toHaveBeenCalled();
+  },
+);
+test("a reassigned channel name after joining never opens or joins the replacement", async () => {
+  const { account } = namedPost();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  account.readNamedChannelDestination
+    .mockResolvedValueOnce(namedPublic)
+    .mockResolvedValueOnce({
+      ...namedPublic,
+      channel: { ...namedPublic.channel, id: "z".repeat(26) },
+    });
+  act(() => enqueue("moved", `${base}/winter/channels/design`));
+  const modal = within(await screen.findByRole("dialog"));
+  expect(modal.getByRole("alert").textContent).toContain(
+    "You joined the channel “Design”.",
+  );
+  expect(account.changeOwnMembership).toHaveBeenCalledTimes(1);
+  expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+  expect(acks).toEqual([]);
+});
+test("an archived open channel cannot cause an automatic membership write", async () => {
+  const { account } = namedPost();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  account.readNamedChannelDestination.mockResolvedValue({
+    ...namedPublic,
+    channel: { ...namedPublic.channel, archived: true },
+  });
+  act(() => enqueue("archived", `${base}/winter/channels/design`));
+  await screen.findByText("This channel is unavailable.");
+  expect(account.changeOwnMembership).not.toHaveBeenCalled();
+  expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+});
+
+const joinNamedTeam = { kind: "join-team", team: namedPublic.team } as const;
+test.each(["Cancel", "Join and open"])(
+  "ordinary link asks before joining its open team (%s)",
+  async (action) => {
+    const { account } = namedPost();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    account.readNamedChannelDestination
+      .mockResolvedValueOnce(joinNamedTeam)
+      .mockResolvedValueOnce(joinNamedTeam);
+    account.changeOwnMembership.mockResolvedValue({ kind: "applied" });
+    act(() => enqueue("team", `${base}/winter/channels/design`));
+    const prompt = within(
+      await screen.findByRole("dialog", {
+        name: "Join the team “Winter”?",
+        description: /you aren’t on this team.*open.*join it yourself/i,
+      }),
+    );
+    expect(prompt.queryByText("Design")).toBeNull();
+    expect(account.changeOwnMembership).not.toHaveBeenCalled();
+    fireEvent.click(prompt.getByRole("button", { name: action }));
+    await waitFor(() => expect(acks.map((row) => row.id)).toEqual(["team"]));
+    if (action === "Cancel") {
+      expect(account.changeOwnMembership).not.toHaveBeenCalled();
+      expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+    } else {
+      expect(account.changeOwnMembership).toHaveBeenCalledExactlyOnceWith(
+        { kind: "team", id: winter },
+        "join",
+        expect.any(AbortSignal),
+      );
+      expect(account.selectSidebarChannel).toHaveBeenCalled();
+    }
+  },
+);
+test("consent for a named team cannot join a new team that takes its name", async () => {
+  const { account } = namedPost();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  account.readNamedChannelDestination
+    .mockResolvedValueOnce(joinNamedTeam)
+    .mockResolvedValueOnce({
+      ...joinNamedTeam,
+      team: { ...joinNamedTeam.team, id: "z".repeat(26) },
+    });
+  act(() => enqueue("replace", `${base}/winter/channels/design`));
+  const prompt = within(
+    await screen.findByRole("dialog", { name: "Join the team “Winter”?" }),
+  );
+  fireEvent.click(prompt.getByRole("button", { name: "Join and open" }));
+  const changed = within(
+    await screen.findByRole("dialog", { name: "Open channel" }),
+  );
+  await changed.findByText("The channel in this link has changed.");
+  expect(account.changeOwnMembership).not.toHaveBeenCalled();
+  expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+  expect(acks).toEqual([]);
+});
+
+test("a message link joins the verified public channel, then opens the linked thread reply", async () => {
+  const { account, targetInfo } = namedPost();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  account.readNamedChannelDestination.mockResolvedValueOnce(namedPublic);
+  account.readPostDestination.mockResolvedValueOnce({
+    ...targetInfo,
+    postId: reply.id,
+    channel: { ...targetInfo.channel, joined: false },
+  });
+  act(() => enqueue("suffix", `${base}/winter/channels/design/${reply.id}`));
+  await waitFor(() =>
+    expect(acks).toEqual([{ id: "suffix", row: reply.id, thread: true }]),
+  );
+  expect(account.changeOwnMembership).toHaveBeenCalledExactlyOnceWith(
+    { kind: "channel", id: design, teamId: winter },
+    "join",
+    expect.any(AbortSignal),
+  );
+  expect(account.readPostDestination).toHaveBeenCalledTimes(2);
+  expect(account.readPostAnchor).toHaveBeenCalledExactlyOnceWith(
+    reply.id,
+    expect.any(AbortSignal),
+  );
+});
+test.each(["channel", "team", "visibility", "type"])(
+  "a conflicting post %s cannot start a membership change",
+  async (conflict) => {
+    const { account, targetInfo } = namedPost();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    account.readNamedChannelDestination.mockResolvedValueOnce(namedPublic);
+    account.readPostDestination.mockResolvedValueOnce({
+      ...targetInfo,
+      postId: root.id,
+      channel: {
+        ...targetInfo.channel,
+        id: conflict === "channel" ? "z".repeat(26) : design,
+        kind: conflict === "type" ? "P" : "O",
+        joined: conflict === "visibility",
+      },
+      team: { ...targetInfo.team, id: conflict === "team" ? summer : winter },
+    });
+    act(() => enqueue("suffix", `${base}/winter/channels/design/${root.id}`));
+    await within(await screen.findByRole("dialog")).findByRole("alert");
+    expect(account.changeOwnMembership).not.toHaveBeenCalled();
+    expect(account.readPostAnchor).not.toHaveBeenCalled();
+    expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+    expect(acks).toEqual([]);
+  },
+);
+test("a message link cannot join a team on the strength of the team name alone", async () => {
+  const { account } = namedPost();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  account.readNamedChannelDestination.mockResolvedValueOnce(joinNamedTeam);
+  act(() => enqueue("suffix", `${base}/winter/channels/design/${root.id}`));
+  await within(await screen.findByRole("dialog")).findByRole("alert");
+  expect(account.changeOwnMembership).not.toHaveBeenCalled();
+  expect(account.readPostAnchor).not.toHaveBeenCalled();
+  expect(acks).toEqual([]);
+});
+test.each(["Cancel", "Join and open"])(
+  "classic private channel asks before joining (%s)",
+  async (answer) => {
+    const { account } = namedPost();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    const privateRoom = {
+      ...namedPublic,
+      channel: {
+        ...namedPublic.channel,
+        type: "P",
+        privateAdmission: "confirm",
+      },
+    } as const;
+    account.readNamedChannelDestination
+      .mockResolvedValueOnce(privateRoom)
+      .mockResolvedValueOnce(privateRoom)
+      .mockResolvedValueOnce({
+        ...privateRoom,
+        channel: { ...privateRoom.channel, membership: "member" },
+      });
+    act(() => enqueue("private", `${base}/winter/channels/design`));
+    const prompt = within(
+      await screen.findByRole("dialog", {
+        name: "Join the private channel?",
+        description: /the link leads to the private channel “Design”/i,
+      }),
+    );
+    expect(account.changeOwnMembership).not.toHaveBeenCalled();
+    fireEvent.click(prompt.getByRole("button", { name: answer }));
+    await waitFor(() => expect(acks.map((row) => row.id)).toEqual(["private"]));
+    expect(account.changeOwnMembership).toHaveBeenCalledTimes(
+      answer === "Cancel" ? 0 : 1,
+    );
+    if (answer === "Cancel")
+      expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+  },
+);
+test("a discoverable channel that starts requiring a request during consent never receives a direct join", async () => {
+  const { account } = namedPost();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  const room = {
+    ...namedPublic,
+    channel: { ...namedPublic.channel, type: "P", privateAdmission: "confirm" },
+  } as const;
+  account.readNamedChannelDestination
+    .mockResolvedValueOnce(room)
+    .mockResolvedValueOnce({
+      ...room,
+      channel: { ...room.channel, privateAdmission: "request" },
+    });
+  act(() => enqueue("changed-policy", `${base}/winter/channels/design`));
+  fireEvent.click(
+    within(await screen.findByRole("dialog")).getByRole("button", {
+      name: "Join and open",
+    }),
+  );
+  await screen.findByRole("dialog", { name: "Design" });
+  expect(account.submitOwnChannelJoinRequest).not.toHaveBeenCalled();
+  expect(account.changeOwnMembership).not.toHaveBeenCalled();
+  expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+  expect(acks).toEqual([]);
+});
+const requestable = {
+  ...namedPublic,
+  channel: { ...namedPublic.channel, type: "P", privateAdmission: "request" },
+} as const;
+const ownRequest = {
+  id: "q".repeat(26),
+  channelId: design,
+  userId: user,
+  status: "pending",
+  message: "On call",
+  createAt: 1,
+  updateAt: 1,
+  reviewedBy: "",
+  reviewedAt: 0,
+  denialReason: "",
+} as const;
+test("a system link can submit and withdraw an access request, then return to the untouched draft", async () => {
+  const { account } = namedPost();
+  const draft = await screen.findByRole("textbox", { name: "Message #Home…" });
+  fireEvent.change(draft, { target: { value: "Current draft" } });
+  account.readNamedChannelDestination.mockResolvedValue(requestable);
+  account.submitOwnChannelJoinRequest.mockResolvedValue({
+    kind: "pending",
+    request: ownRequest,
+  });
+  account.withdrawOwnChannelJoinRequest.mockResolvedValue({
+    kind: "withdrawn",
+    request: { ...ownRequest, status: "withdrawn", message: "" },
+  });
+  act(() => enqueue("access", `${base}/winter/channels/design`));
+  const dialog = within(await screen.findByRole("dialog", { name: "Design" }));
+  const reason = await dialog.findByRole("textbox", {
+    name: "Message (optional)",
+  });
+  const request = dialog.getByRole("button", { name: "Request access" });
+  expect(reason.closest(".private-access-content")).not.toBeNull();
+  expect(request.closest("footer")).not.toBeNull();
+  fireEvent.change(reason, { target: { value: "🐾".repeat(501) } });
+  expect(request.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.change(reason, { target: { value: ownRequest.message } });
+  fireEvent.click(request);
+  await dialog.findByText(ownRequest.message);
+  account.readOwnChannelJoinRequest.mockResolvedValue(ownRequest);
+  fireEvent.click(dialog.getByRole("button", { name: "Withdraw request" }));
+  await dialog.findByText("You withdrew the request.");
+  const footer = dialog
+    .getByRole("button", { name: "Request again" })
+    .closest("footer");
+  if (!footer) throw Error("Expected actions in the footer");
+  expect(account.submitOwnChannelJoinRequest).toHaveBeenCalledTimes(1);
+  account.readOwnChannelJoinRequest.mockResolvedValue(null);
+  account.submitOwnChannelJoinRequest.mockResolvedValueOnce({
+    kind: "pending",
+    request: { ...ownRequest, message: "", id: "a".repeat(26) },
+  });
+  fireEvent.click(
+    within(footer).getByRole("button", { name: "Request again" }),
+  );
+  await dialog.findByText(/Request submitted on/);
+  expect(account.submitOwnChannelJoinRequest).toHaveBeenNthCalledWith(
+    2,
+    design,
+    "",
+    expect.any(AbortSignal),
+  );
+  expect(dialog.queryByText(ownRequest.message)).toBeNull();
+  fireEvent.click(within(footer).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(acks.map((r) => r.id)).toEqual(["access"]));
+  expect((draft as HTMLTextAreaElement).value).toBe("Current draft");
+  expect(account.changeOwnMembership).not.toHaveBeenCalled();
+  expect(account.readPostAnchor).not.toHaveBeenCalled();
+  expect(account.submitOwnChannelJoinRequest).toHaveBeenCalledTimes(2);
+  expect(account.withdrawOwnChannelJoinRequest).toHaveBeenCalledTimes(1);
+  expect(account.readOwnChannelJoinRequest).toHaveBeenCalledTimes(4);
+});
+
+test("checking a lost access-request acknowledgement keeps its text and issues no second submission", async () => {
+  const { account } = namedPost();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  account.readNamedChannelDestination.mockResolvedValue(requestable);
+  account.submitOwnChannelJoinRequest.mockResolvedValue({
+    kind: "unconfirmed",
+  });
+  act(() => enqueue("uncertain", `${base}/winter/channels/design`));
+  const dialog = within(await screen.findByRole("dialog", { name: "Design" }));
+  fireEvent.change(await dialog.findByRole("textbox"), {
+    target: { value: "my pending reason" },
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Request access" }));
+  const check = await dialog.findByRole("button", { name: "Check request" });
+  expect((dialog.getByRole("textbox") as HTMLTextAreaElement).value).toBe(
+    "my pending reason",
+  );
+  expect(dialog.queryByRole("button", { name: "Request access" })).toBeNull();
+  account.readOwnChannelJoinRequest.mockResolvedValue(ownRequest);
+  fireEvent.click(check);
+  await dialog.findByText(ownRequest.message);
+  expect(account.submitOwnChannelJoinRequest).toHaveBeenCalledTimes(1);
+  expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+});
+
+test("a sent request remains open through dismissal attempts and shows the confirmed result", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const { account } = namedPost();
+  const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Home…",
+  });
+  account.readNamedChannelDestination.mockResolvedValue(requestable);
+  let finish!: () => void;
+  account.submitOwnChannelJoinRequest.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ kind: "pending", request: ownRequest });
+      }),
+  );
+  act(() => enqueue("late-request", `${base}/winter/channels/design`));
+  const modal = await screen.findByRole("dialog", { name: "Design" });
+  const dialog = within(modal);
+  const field = await dialog.findByRole<HTMLTextAreaElement>("textbox");
+  fireEvent.change(field, { target: { value: "Need access" } });
+  online.mockReturnValue(false);
+  act(() => window.dispatchEvent(new Event("offline")));
+  const request = dialog.getByRole("button", { name: "Request access" });
+  expect(request.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(request);
+  expect(account.submitOwnChannelJoinRequest).not.toHaveBeenCalled();
+  expect(field.value).toBe("Need access");
+  online.mockReturnValue(true);
+  act(() => window.dispatchEvent(new Event("online")));
+  fireEvent.click(request);
+  await waitFor(() =>
+    expect(account.submitOwnChannelJoinRequest).toHaveBeenCalledOnce(),
+  );
+  expect(field.readOnly).toBe(true);
+  expect(
+    dialog.getByRole<HTMLButtonElement>("button", { name: "Cancel" }).disabled,
+  ).toBe(true);
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Back" }));
+  fireEvent.pointerDown(modal, { clientX: -1, clientY: -1 });
+  fireEvent.keyDown(modal, { key: "Escape" });
+  fireEvent(modal, new Event("cancel", { cancelable: true }));
+  expect(screen.getByRole("dialog", { name: "Design" })).toBe(modal);
+  expect(queue.map(({ id }) => id)).toEqual(["late-request"]);
+  expect(account.submitOwnChannelJoinRequest).toHaveBeenCalledTimes(1);
+  await act(async () => finish());
+  await dialog.findByText(ownRequest.message);
+  fireEvent.click(
+    within(modal.querySelector("footer") as HTMLElement).getByRole("button", {
+      name: "Close",
+    }),
+  );
+  await waitFor(() => expect(queue).toHaveLength(0));
+  expect(screen.queryByRole("dialog", { name: "Design" })).toBeNull();
+  expect(draft.value).toBe("Original unfinished draft");
+  expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+  expect(account.changeOwnMembership).not.toHaveBeenCalled();
+});
+
+test("an approval response needs fresh membership and its check never repeats a request", async () => {
+  const { account, destination } = namedPost();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  account.readNamedChannelDestination.mockResolvedValue(requestable);
+  account.submitOwnChannelJoinRequest.mockResolvedValue({ kind: "approved" });
+  act(() => enqueue("approval", `${base}/winter/channels/design`));
+  const dialog = within(await screen.findByRole("dialog", { name: "Design" }));
+  fireEvent.click(
+    await dialog.findByRole("button", { name: "Request access" }),
+  );
+  const check = await dialog.findByRole("button", { name: "Check again" });
+  expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+  expect(account.readOwnChannelJoinRequest).toHaveBeenCalledTimes(2);
+  account.readNamedChannelDestination.mockResolvedValue({
+    ...destination,
+    channel: { ...destination.channel, type: "P" },
+  });
+  fireEvent.click(check);
+  await waitFor(() => expect(acks.map((row) => row.id)).toEqual(["approval"]));
+  expect(account.selectSidebarChannel).toHaveBeenCalledExactlyOnceWith(
+    winter,
+    design,
+  );
+  expect(account.readOwnChannelJoinRequest).toHaveBeenCalledTimes(2);
+  expect(account.submitOwnChannelJoinRequest).toHaveBeenCalledOnce();
+  expect(account.changeOwnMembership).not.toHaveBeenCalled();
+});
+
+test("canceling the second step keeps the confirmed named team and does not repeat either write", async () => {
+  const { account } = namedPost();
+  const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Home…",
+  });
+  account.readNamedChannelDestination
+    .mockResolvedValueOnce(joinNamedTeam)
+    .mockResolvedValueOnce(joinNamedTeam)
+    .mockResolvedValue({
+      ...namedPublic,
+      channel: {
+        ...namedPublic.channel,
+        type: "P",
+        privateAdmission: "confirm",
+      },
+    });
+  act(() => enqueue("two-steps", `${base}/winter/channels/design`));
+  const team = await screen.findByRole("dialog", {
+    name: "Join the team “Winter”?",
+  });
+  expect(within(team).queryByText("Design")).toBeNull();
+  fireEvent.click(within(team).getByRole("button", { name: "Join and open" }));
+  const channel = await screen.findByRole("dialog", {
+    name: "Join the private channel?",
+    description: /You joined the team “Winter”.+private channel “Design”/,
+  });
+  fireEvent.click(within(channel).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(acks.map((row) => row.id)).toEqual(["two-steps"]));
+  expect(account.changeOwnMembership).toHaveBeenCalledExactlyOnceWith(
+    { kind: "team", id: winter },
+    "join",
+    expect.any(AbortSignal),
+  );
+  expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+  expect(draft.value).toBe("Original unfinished draft");
+});
+
+test("retrying an uncertain named join cannot write to a new channel with the same address", async () => {
+  const { account } = namedPost();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  account.readNamedChannelDestination.mockResolvedValue(namedPublic);
+  account.changeOwnMembership.mockResolvedValueOnce({ kind: "unconfirmed" });
+  act(() => enqueue("lost-join", `${base}/winter/channels/design`));
+  const notice = await screen.findByRole("complementary", {
+    name: "Channel link",
+  });
+  const tryAgain = await within(notice).findByRole("button", {
+    name: "Try again",
+  });
+  account.readNamedChannelDestination.mockResolvedValue({
+    ...namedPublic,
+    channel: {
+      ...namedPublic.channel,
+      id: "z".repeat(26),
+      displayName: "Replacement",
+    },
+  });
+  fireEvent.click(tryAgain);
+  await screen.findByText("This channel is unavailable.", { exact: false });
+  expect(account.changeOwnMembership).toHaveBeenCalledTimes(1);
+  expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+  expect(acks).toEqual([]);
+});
+
+test("an unconfirmed withdrawal survives dismissal and rechecks the server once", async () => {
+  const { account } = namedPost();
+  const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Home…",
+  });
+  account.readNamedChannelDestination.mockResolvedValue(requestable);
+  account.readOwnChannelJoinRequest.mockResolvedValue(ownRequest);
+  let resolve!: () => void;
+  account.withdrawOwnChannelJoinRequest.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = () => done({ kind: "unconfirmed" });
+      }),
+  );
+  act(() => enqueue("uncertain-withdraw", `${base}/winter/channels/design`));
+  const modal = await screen.findByRole("dialog", { name: "Design" });
+  const dialog = within(modal);
+  await dialog.findByText(ownRequest.message);
+  fireEvent.click(dialog.getByRole("button", { name: "Withdraw request" }));
+  await dialog.findByText("Withdrawing request…");
+  await waitFor(() =>
+    expect(account.withdrawOwnChannelJoinRequest).toHaveBeenCalledOnce(),
+  );
+  expect(
+    dialog.getByRole<HTMLButtonElement>("button", { name: "Back" }).disabled,
+  ).toBe(true);
+  expect(
+    dialog.getByRole<HTMLButtonElement>("button", { name: "Close" }).disabled,
+  ).toBe(true);
+  fireEvent.pointerDown(modal, { clientX: -1, clientY: -1 });
+  fireEvent.keyDown(modal, { key: "Escape" });
+  fireEvent(modal, new Event("cancel", { cancelable: true }));
+  expect(acks).toEqual([]);
+  expect(screen.getByRole("dialog", { name: "Design" })).toBe(modal);
+  await act(async () => resolve());
+  await dialog.findByText("It’s unclear whether the request was withdrawn.");
+  expect(account.readOwnChannelJoinRequest).toHaveBeenCalledTimes(2);
+  account.readOwnChannelJoinRequest.mockResolvedValue(null);
+  fireEvent.click(dialog.getByRole("button", { name: "Check request" }));
+  await dialog.findByText("No pending request was found.");
+  expect(account.readOwnChannelJoinRequest).toHaveBeenCalledTimes(3);
+  expect(account.withdrawOwnChannelJoinRequest).toHaveBeenCalledTimes(1);
+  expect(account.submitOwnChannelJoinRequest).not.toHaveBeenCalled();
+  fireEvent(modal, new Event("cancel", { cancelable: true }));
+  await waitFor(() => expect(queue).toHaveLength(0));
+  expect(draft.value).toBe("Original unfinished draft");
+});

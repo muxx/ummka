@@ -76,7 +76,7 @@ import { checkFocusedConversation } from "./focused-conversation.ts";
 import { checkGuestTagPolicy } from "./guest-tag-policy.ts";
 import { verifyHistoryRefresh } from "./history-refresh.ts";
 import { checkIntegrationCards } from "./integration-cards.ts";
-import { checkJoinPostTarget } from "./join-post-target.ts";
+import { checkJoinPostTarget, checkRequestLink } from "./join-post-target.ts";
 import { checkKnownConversationVisibility } from "./known-conversation-visibility.ts";
 import {
   checkChannelRoster,
@@ -1666,6 +1666,13 @@ if (version === "12.1.0") {
 } else {
   assert.equal(admission.kind, "unavailable");
 }
+await checkRequestLink(
+  new Configuration({ basePath: base, accessToken: readerToken }),
+  reader.id,
+  team.name,
+  requestable.name,
+  version,
+);
 const membershipsAfterPreview = await closedReader.getChannelMembersForUser({
   teamId: team.id,
   userId: "me",

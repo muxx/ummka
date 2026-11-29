@@ -6,7 +6,9 @@ import {
   useRef,
   useState,
 } from "react";
+import type { NamedLinkScope } from "../channels/named-channel-navigation.ts";
 import type { BookmarkLinkTarget } from "../channels/PublishedPostLink.tsx";
+import type { MembershipReceipt } from "../channels/post-navigation.ts";
 import type { PublishedReadingProposal } from "../channels/published-reading-history.ts";
 import type { ChannelsTarget } from "../mattermost/channels-link.ts";
 import { openExternalPostLink } from "../mattermost/external-post-link.ts";
@@ -75,8 +77,9 @@ export type SystemPostRequest = {
   publishedFromTeam?: string;
   signal: AbortSignal;
   matchesUser: (userId: string) => boolean;
-  readonly confirmedMembership: readonly MembershipTarget["kind"][];
-  rememberMembership: (membership: MembershipTarget) => void;
+  readonly namedScope: NamedLinkScope;
+  readonly confirmedMembership: readonly MembershipReceipt[];
+  rememberMembership: (membership: MembershipReceipt) => void;
   positioned: (channelId?: string) => void;
   shown: (postId: string) => void;
   dismiss: () => void;
@@ -93,7 +96,7 @@ type State =
   | {
       kind: "switching" | "external" | Exclude<Stop, "unsupported">;
       serverUrl?: string;
-      memberships?: readonly MembershipTarget["kind"][];
+      memberships?: readonly MembershipReceipt[];
       offline?: boolean;
     }
   | (RejectedLink & { id: string; close: () => void })
@@ -110,7 +113,8 @@ type PublishedSource =
 type Gate = {
   deliveryId: string;
   route: AccountChannelsLink | null;
-  memberships: Set<MembershipTarget["kind"]>;
+  memberships: Map<MembershipTarget["kind"], MembershipReceipt>;
+  namedScope: NamedLinkScope;
   membershipUserId?: string;
   source?: PublishedSource;
   stopWatchingSource?: () => void;
@@ -131,7 +135,15 @@ function makeGate(
   const settled = new Promise<void>((resolve) => {
     finish = resolve;
   });
-  return { deliveryId, route, source, settled, finish, memberships: new Set() };
+  return {
+    deliveryId,
+    route,
+    source,
+    settled,
+    finish,
+    memberships: new Map(),
+    namedScope: {},
+  };
 }
 
 function TableLinkNotice({
@@ -284,7 +296,6 @@ export function useSystemPermalink(
       setState({
         kind: "paused",
         serverUrl: target.serverUrl,
-        memberships: [...gate.memberships],
       });
     }
   }, []);
@@ -454,6 +465,7 @@ export function useSystemPermalink(
             sameAccount.signal.removeEventListener("abort", cancel);
         }
         let expected = target.postId;
+        let matchedAccount = false;
         const request: SystemPostRequest = {
           deliveryId: gate.deliveryId,
           target,
@@ -463,18 +475,23 @@ export function useSystemPermalink(
           matchesUser: (id) => {
             userId ??= id;
             if (userId !== id) return false;
+            matchedAccount = true;
             if (gate.membershipUserId !== id) {
               gate.membershipUserId = id;
               gate.memberships.clear();
+              gate.namedScope = {};
             }
             return true;
           },
+          get namedScope() {
+            return gate.namedScope;
+          },
           get confirmedMembership() {
-            return [...gate.memberships];
+            return [...gate.memberships.values()];
           },
           rememberMembership: (membership) => {
-            if (!signal.aborted && current.current === gate)
-              gate.memberships.add(membership.kind);
+            if (matchedAccount && !signal.aborted && current.current === gate)
+              gate.memberships.set(membership.kind, membership);
           },
           positioned: (channelId) => {
             if (signal.aborted || current.current !== gate) return;
@@ -510,7 +527,9 @@ export function useSystemPermalink(
               setState({
                 kind,
                 serverUrl: target.serverUrl,
-                memberships: [...gate.memberships],
+                ...(matchedAccount && {
+                  memberships: [...gate.memberships.values()],
+                }),
                 offline: connection === "offline",
               });
           },
@@ -528,7 +547,6 @@ export function useSystemPermalink(
             setState({
               kind: launchingExternal ? "external" : "failed",
               serverUrl: gate.route?.target.serverUrl,
-              memberships: [...gate.memberships],
             });
           }
         }

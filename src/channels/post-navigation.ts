@@ -3,6 +3,7 @@ import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import type { MembershipTarget } from "../mattermost/own-membership.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
+import type { namedChannelNavigation } from "./named-channel-navigation.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
 type Account = Pick<
@@ -12,8 +13,13 @@ type Account = Pick<
   | "readPostDestination"
   | "changeOwnMembership"
 >;
-type Source = Parameters<typeof inspectPostTarget>[1];
-type Step = Awaited<ReturnType<typeof inspectPostTarget>>;
+type NamedRoute = ReturnType<typeof namedChannelNavigation>;
+export type MembershipReceipt = MembershipTarget & { name?: string };
+type Source = Parameters<typeof inspectPostTarget>[1] | NamedRoute;
+type Step = Awaited<
+  | ReturnType<typeof inspectPostTarget>
+  | ReturnType<NamedRoute["inspectDestination"]>
+>;
 type Consent = Extract<Step, { kind: "joinTeam" | "confirmPrivateChannel" }>;
 
 export function openPostNavigation(
@@ -22,7 +28,7 @@ export function openPostNavigation(
   selectedTeamId: string | null,
   confirm: (request: Consent) => Promise<boolean>,
   routeSignal?: AbortSignal,
-  onJoined?: (membership: MembershipTarget) => void,
+  onJoined?: (membership: MembershipReceipt) => void,
 ) {
   const origin = { ...source };
   const lifetime = new AbortController();
@@ -33,9 +39,10 @@ export function openPostNavigation(
   let pendingLocal:
     | { result: LocalPending; target: MembershipTarget }
     | undefined;
-  let scope: { teamId: string; channelId: string } | undefined;
+  let scope: { teamId: string; channelId?: string } | undefined;
   let consent: { team: boolean; privateChannel: boolean } | undefined;
   async function navigate() {
+    signal.throwIfAborted();
     if (pendingLocal) {
       const { result, target } = pendingLocal;
       const sync = await result.retryLocal();
@@ -53,7 +60,10 @@ export function openPostNavigation(
     for (;;) {
       let step: Step;
       try {
-        step = await inspectPostTarget(account, origin, selectedTeamId, signal);
+        step =
+          origin.kind === "channel"
+            ? await origin.inspectDestination(signal)
+            : await inspectPostTarget(account, origin, selectedTeamId, signal);
       } catch (error) {
         signal.throwIfAborted();
         if (error instanceof PostObservationSuperseded)
@@ -70,28 +80,32 @@ export function openPostNavigation(
         step.kind !== "joinChannel"
       ) {
         if (
-          step.kind === "ready" &&
+          (step.kind === "ready" || step.kind === "channelReady") &&
           scope &&
-          (step.teamId !== scope.teamId || step.channelId !== scope.channelId)
+          (step.teamId !== scope.teamId ||
+            (scope.channelId !== undefined &&
+              step.channelId !== scope.channelId))
         )
           return { target: { kind: "destinationChanged" } as const, joined };
         return { target: step, joined };
       }
       if (
         scope &&
-        (step.team.id !== scope.teamId || step.channel.id !== scope.channelId)
+        (step.team.id !== scope.teamId ||
+          (scope.channelId !== undefined &&
+            step.channel?.id !== scope.channelId))
       )
         return { target: { kind: "destinationChanged" } as const, joined };
-      scope ??= { teamId: step.team.id, channelId: step.channel.id };
+      scope = { teamId: step.team.id, channelId: step.channel?.id };
       if (
         step.kind !== "joinChannel" &&
         (!consent ||
           (step.kind === "joinTeam" && !consent.team) ||
-          (step.channel.kind === "P" && !consent.privateChannel))
+          (step.channel?.kind === "P" && !consent.privateChannel))
       ) {
         const requested = {
           team: step.kind === "joinTeam",
-          privateChannel: step.channel.kind === "P",
+          privateChannel: step.channel?.kind === "P",
         };
         const accepted = await confirm(step);
         signal.throwIfAborted();
@@ -138,7 +152,17 @@ export function openPostNavigation(
           joined,
         };
       joined.push(target);
-      onJoined?.(target);
+      onJoined?.(
+        origin.kind === "channel"
+          ? {
+              ...target,
+              name:
+                step.kind === "joinTeam"
+                  ? step.team.displayName
+                  : step.channel.displayName,
+            }
+          : target,
+      );
       if (result.kind === "localPending") {
         pendingLocal = { result, target };
         return {
