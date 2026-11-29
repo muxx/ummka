@@ -1,5 +1,5 @@
 import { ResponseError } from "../../vendor/mattermost/index.js";
-import type { ChannelEventNotice } from "../mattermost/account-channel-events.ts";
+import type { ChannelHistoryNotice } from "../mattermost/account-channel-events.ts";
 import type {
   LiveHistoryAccess,
   LocalChannelWindow,
@@ -58,7 +58,7 @@ export function readEventChannelHistory(
 export async function applyOpenChannelEvents(
   account: Account,
   scope: Scope,
-  notice: ChannelEventNotice,
+  notice: ChannelHistoryNotice,
   signal: AbortSignal,
 ) {
   const { channelId, collapsedThreads, page, thread } = scope;

@@ -43,6 +43,7 @@ import { prepareHistoryLoads } from "./history-loads.ts";
 import { checkUnavailableHistoryServer } from "./local-history.ts";
 import { checkOpenChannelEvents } from "./open-channel-events.tsx";
 import { checkOpenTimelineCommits } from "./open-timeline-commits.tsx";
+import { checkOwnMembershipEvents } from "./own-membership-events.ts";
 import { checkCollectionRemoval } from "./post-collections.ts";
 import { checkPostContext } from "./post-context.ts";
 import { checkPostMutations } from "./post-mutations.ts";
@@ -55,6 +56,7 @@ import { checkRoleStorage } from "./team-role-storage.ts";
 import { checkThreadInbox } from "./thread-inbox.ts";
 import { checkAccountThreadList, checkThreadList } from "./thread-list.ts";
 import { checkUnreadThread } from "./unread-thread.ts";
+import { withVisibleTestWindow } from "./visible-window.ts";
 import { checkWorkspaceSettings } from "./workspace-settings.ts";
 
 function check(value: unknown, message: string): asserts value {
@@ -1092,6 +1094,9 @@ export async function checkGeneratedRequests(ports: string[]) {
         })
       ).kind === "applied",
       "save-workspace-history",
+    );
+    await fixtureStep("own-membership-events", () =>
+      withVisibleTestWindow(() => checkOwnMembershipEvents(accountPrefix)),
     );
     await checkChannelHistory(rootSession, signed, new Configuration(root));
     await checkPostContext(rootSession, signed);

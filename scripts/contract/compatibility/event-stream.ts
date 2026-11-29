@@ -108,7 +108,7 @@ export function subscribe(
 
 // A completed client close handshake can precede HubUnregister. Both tested
 // servers resume only inactive queues. A new hello never satisfies a replay.
-async function resumeUntil(
+export async function resumeUntil(
   base: string,
   token: string,
   id: string,
