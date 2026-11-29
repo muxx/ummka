@@ -393,12 +393,10 @@ pub fn run_checks<'local>(
         #[cfg(feature = "webview-check")]
         {
             let sessions = crate::sessions::AccountSessions::for_application(String::new());
-            crate::rest_ipc::seed_check_sessions(
-                &sessions,
-                u16::try_from(_account_port).expect("fixture port"),
-            )
-            .expect("could not seed Android fixture credentials");
-            crate::credentials::android::checks::reject_first_account_removal()
+            let port = u16::try_from(_account_port).expect("fixture port");
+            crate::rest_ipc::seed_check_sessions(&sessions, port)
+                .expect("could not seed Android fixture credentials");
+            crate::credentials::android::checks::reject_webview_account_removal(port)
                 .expect("could not install fixture constraint");
         }
         let mut report_stage = |name: &str| -> jni::errors::Result<()> {

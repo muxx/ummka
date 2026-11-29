@@ -30,13 +30,15 @@ pub(crate) fn allow_commits(db: &Connection) -> rusqlite::Result<()> {
 }
 
 #[cfg(feature = "webview-check")]
-pub(crate) fn reject_first_account_removal() -> Result<(), CredentialError> {
+pub(crate) fn reject_webview_account_removal(port: u16) -> Result<(), CredentialError> {
     let db = AndroidCredentialStore::for_app()?.connect()?;
-    db.execute_batch("CREATE TABLE webview_parent (id INTEGER PRIMARY KEY);
+    db.execute_batch(&format!(
+        "CREATE TABLE webview_parent (id INTEGER PRIMARY KEY);
         CREATE TABLE webview_child (id INTEGER REFERENCES webview_parent(id) DEFERRABLE INITIALLY DEFERRED);
-        CREATE TRIGGER webview_refuse_first_delete AFTER DELETE ON sessions
-          WHEN OLD.user_id = 'Abc01234567890123456789012'
-          BEGIN INSERT INTO webview_child VALUES (1); END;")?;
+        CREATE TRIGGER webview_refuse_delete AFTER DELETE ON sessions
+          WHEN OLD.installation = 'https://127.0.0.1:{port}/vault-refusal' AND OLD.user_id = '{FIRST}'
+          BEGIN INSERT INTO webview_child VALUES (1); END;"
+    ))?;
     Ok(())
 }
 
