@@ -178,6 +178,9 @@
   padding-inline: 16px;
 }
 .channels-team {
+  min-height: 46px;
+  padding-block: 4px;
+  padding-inline: 15px;
   text-align: start;
 }
 .channels-team__icon {
@@ -505,6 +508,10 @@
   }
   .channels-mobile-back {
     display: grid;
+  }
+  .channels-team {
+    min-height: 44px;
+    margin-block: 3px;
   }
   .channels-pane-head {
     padding-inline: 6px 12px;

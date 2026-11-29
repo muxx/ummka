@@ -98,6 +98,20 @@ test("exposes the whole team name and updates the decorative initial in the same
   expect(props.onTeam).toHaveBeenCalledExactlyOnceWith(team);
 });
 
+test.each(["e\u0301", "🇪🇪", "👩🏽‍💻"])(
+  "keeps the whole first team-name grapheme %s with its original case",
+  (initial) => {
+    const teamName = `${initial} Studio`;
+    render(<ChannelsFrame {...frame()} teamName={teamName} />);
+    const button = screen.getByRole("button", {
+      name: `Switch team, ${teamName}`,
+    });
+    expect(within(button).getByText(initial).getAttribute("aria-hidden")).toBe(
+      "true",
+    );
+  },
+);
+
 test("restores the thread opener, or the heading after removal, and keeps the conversation mounted", () => {
   const props = frame();
   const { rerender } = render(<ChannelsFrame {...props} />);

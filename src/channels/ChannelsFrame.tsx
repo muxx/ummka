@@ -16,6 +16,7 @@ import {
   PaneSizeToggle,
   PaneWidthNotice,
 } from "./PaneWidthControls.tsx";
+import { firstGrapheme } from "./profile-initials.ts";
 import {
   type OwnPresence,
   type OwnPresenceSource,
@@ -479,7 +480,7 @@ export function ChannelsFrame({
             title={teamName}
           >
             <span className="channels-team__icon" aria-hidden="true">
-              {Array.from(teamName)[0]}
+              {firstGrapheme(teamName)}
             </span>
             <span className="channels-team__name">{teamName}</span>
             <Chevron direction="down" />
