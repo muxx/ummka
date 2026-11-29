@@ -708,6 +708,10 @@ async function checkBrowserSearchAndChannels(
   );
   // Reload permissions through the regular reconnect path. Dismissing the
   // team list no longer remounts or refreshes the focused workspace.
+  const sidebarNavigation = host.querySelector<HTMLElement>(
+    "nav.channels-sidebar",
+  );
+  if (!sidebarNavigation) throw Error("Missing the workspace navigation");
   const previousOnline = Object.getOwnPropertyDescriptor(navigator, "onLine");
   Object.defineProperty(navigator, "onLine", {
     configurable: true,
@@ -717,7 +721,9 @@ async function checkBrowserSearchAndChannels(
     flushSync(() => window.dispatchEvent(new Event("offline")));
     // Reconnect only after the sidebar has published its offline snapshot.
     // Otherwise the old ready state can start a role read before the fresh sidebar arrives.
-    await ui.findByText("Offline · Saved on this device");
+    await within(sidebarNavigation).findByText(
+      "Offline · Saved on this device",
+    );
     await workspaceFixtureStep(controlPort, "reconnect-design-roles");
   } finally {
     if (previousOnline)
