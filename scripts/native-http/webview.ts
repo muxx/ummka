@@ -85,6 +85,7 @@ export function webviewServers(
     "ping-body",
     "batch-headers",
     "presence-headers",
+    "presence-write-headers",
     "batch-body",
     "observe-thread-headers",
     "observe-thread-body",
@@ -2309,8 +2310,17 @@ export function webviewServers(
       visits.push(history);
       return;
     }
-    if (await respondToOwnStatusWrite(req, res, url, userId)) {
-      visits.push("update-own-presence");
+    const statusWrite = await respondToOwnStatusWrite(
+      req,
+      res,
+      url,
+      userId,
+      () => hold("presence-write-headers", req, res),
+    );
+    if (statusWrite) {
+      if (statusWrite === "own-presence-unconfirmed-write")
+        assert(!visits.includes(statusWrite));
+      visits.push(statusWrite);
       return;
     }
     if (url.pathname === "/team/chat/api/v4/users/status/ids") {
@@ -2326,6 +2336,22 @@ export function webviewServers(
       for await (const chunk of req) chunks.push(chunk);
       const peer = "b".repeat(26);
       const ids: unknown = JSON.parse(Buffer.concat(chunks).toString());
+      if (Array.isArray(ids) && ids.length === 1 && ids[0] === userId) {
+        assert.equal(visits.at(-1), "own-presence-unconfirmed-write");
+        visits.push("own-presence-readback");
+        res.writeHead(200, { "Content-Type": "application/json" }).end(
+          JSON.stringify([
+            {
+              user_id: userId,
+              status: "offline",
+              manual: true,
+              last_activity_at: 1700000000123,
+              dnd_end_time: 1700003700,
+            },
+          ]),
+        );
+        return;
+      }
       if (Array.isArray(ids) && ids.length === 1 && ids[0] === "h".repeat(26)) {
         visits.push("presence-headers");
         hold("presence-headers", req, res);
@@ -3487,7 +3513,11 @@ export function webviewServers(
         "batch-presence",
         "update-own-presence",
         "batch-presence",
+        "account-own-presence",
         "presence-headers",
+        "presence-write-headers",
+        "own-presence-unconfirmed-write",
+        "own-presence-readback",
         "batch-anonymous",
         "batch-text",
         "batch-headers",
