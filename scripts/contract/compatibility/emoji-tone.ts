@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { updateEmojiTonePreference } from "../../../src/mattermost/account-emoji-tone.ts";
-import { loadAccountDirectory } from "../../../src/mattermost/navigation-data.ts";
+import {
+  loadAccountDirectory,
+  readOwnPreferences,
+} from "../../../src/mattermost/navigation-data.ts";
+import { projectComposerPreferences } from "../../../src/mattermost/saved-composer-preferences.ts";
 import type { StandardEmojiTone } from "../../../src/mattermost/standard-emoji-picker.ts";
 import {
   Configuration,
@@ -105,6 +109,42 @@ export async function checkAccountEmojiTone(
       assert.equal(independent.emojiTone, peerTone.value);
       assert.deepEqual(rows(independent.preferences), expectedPeer);
     }
+    // The actual pinned server applies this request. Only the client loses the response.
+    const ambiguousWrite = new Configuration({
+      basePath: owner.write.basePath,
+      accessToken: owner.write.accessToken,
+      async fetchApi(input, init) {
+        assert.equal(init?.method, "PUT");
+        const response = await (owner.write.fetchApi ?? fetch)(input, init);
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { status: "OK" });
+        throw new TypeError("Fixture dropped the accepted response");
+      },
+    });
+    await assert.rejects(
+      updateEmojiTonePreference(ambiguousWrite, owner.id, "1F3FD"),
+      { name: "FetchError" },
+    );
+    const checks: string[] = [];
+    const checkOnly = new Configuration({
+      basePath: owner.read.basePath,
+      accessToken: owner.read.accessToken,
+      fetchApi(input, init) {
+        assert.equal(init?.method, "GET");
+        assert.equal(
+          String(input),
+          `${owner.read.basePath}/api/v4/users/me/preferences`,
+        );
+        checks.push(String(input));
+        return (owner.read.fetchApi ?? fetch)(input, init);
+      },
+    });
+    const confirmed = () =>
+      readOwnPreferences(checkOnly, owner.id).then(projectComposerPreferences);
+    assert.deepEqual(await confirmed(), {
+      formattingBarHidden: { post: false, comment: false, edit: false },
+      emojiTone: "1F3FD",
+    });
     await assert.rejects(
       ownApi.updatePreferences({
         ...me,
@@ -114,11 +154,13 @@ export async function checkAccountEmojiTone(
         error instanceof ResponseError && error.response.status === 403,
     );
     assert.deepEqual(rows((await readPeer()).preferences), expectedPeer);
+    assert.equal((await confirmed()).emojiTone, "1F3FD");
+    assert.equal(checks.length, 2);
   } finally {
     await ownApi.deletePreferences({ ...me, preference: [unknown, adjacent] });
     await peerApi.deletePreferences({ ...me, preference: [peerTone] });
   }
   console.log(
-    `Mattermost ${version} verified all six single-row signed emoji tone PUTs and independent readback, unknown value, adjacent settings, peer isolation and foreign owner HTTP 403.`,
+    `Mattermost ${version} verified all six single-row signed emoji tone PUTs and independent readback, unknown value, adjacent settings, peer isolation, lost accepted PUT response verified by one own GET, and foreign owner HTTP 403.`,
   );
 }

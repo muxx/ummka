@@ -15,8 +15,6 @@ import {
   type atDirectoryStep,
   DirectoryValueError,
 } from "./account-directory-error.ts";
-import { projectEmojiTone } from "./account-emoji-tone.ts";
-import { projectFormattingBarHidden } from "./account-formatting-bar.ts";
 import {
   assertAccountPreference,
   isMattermostId,
@@ -24,6 +22,7 @@ import {
 } from "./model-fields.ts";
 
 import { loadOwnChannelMemberships } from "./own-channel-membership.ts";
+import { projectComposerPreferences } from "./saved-composer-preferences.ts";
 
 type DirectoryRequest = <T>(
   send: (options: { signal: AbortSignal }) => Promise<T>,
@@ -105,14 +104,19 @@ export async function readOwnPreferences(
   userId: string,
   options?: { signal?: AbortSignal },
 ) {
-  const rows = await new PreferencesApi(config).getPreferences(
-    { userId: "me" },
-    options,
-  );
-  const preferences = rows ?? [];
-  for (const preference of preferences)
-    assertAccountPreference(preference, userId);
-  return preferences;
+  try {
+    const rows = await new PreferencesApi(config).getPreferences(
+      { userId: "me" },
+      options,
+    );
+    const preferences = rows ?? [];
+    for (const preference of preferences)
+      assertAccountPreference(preference, userId);
+    return preferences;
+  } finally {
+    // The generated runtime wraps native cancellation before response headers.
+    options?.signal?.throwIfAborted();
+  }
 }
 
 export function loadAccountDirectory(
@@ -155,8 +159,7 @@ export function loadAccountDirectory(
     return {
       teams: joined,
       preferences,
-      formattingBarHidden: projectFormattingBarHidden(preferences),
-      emojiTone: projectEmojiTone(preferences),
+      ...projectComposerPreferences(preferences),
     };
   });
 }

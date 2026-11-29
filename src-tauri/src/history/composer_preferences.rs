@@ -1,5 +1,5 @@
 use super::{
-    AccountHistory, HistoryError,
+    AccountHistory, HistoryError, HistoryOwner,
     file_reservation::{directory, private_file, try_exclusive},
     hex,
 };
@@ -76,7 +76,7 @@ struct FormattingBarHidden<T> {
 
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(in crate::history) struct ObservedComposerPreferences {
+pub(crate) struct ObservedComposerPreferences {
     formatting_bar_hidden: FormattingBarHidden<bool>,
     emoji_tone: ObservedTone,
 }
@@ -111,15 +111,24 @@ impl ComposerPreferenceChange {
 }
 
 const READ: &str = "SELECT preference, value FROM composer_preference ORDER BY preference";
-const REVISION: &str = "SELECT coalesce(max(write_revision), 0) FROM composer_preference";
+const NEXT_REVISION: &str = "INSERT INTO composer_preference_clock(owner, revision)
+    VALUES (1, (SELECT coalesce(max(write_revision), 0) + 1 FROM composer_preference))
+    ON CONFLICT(owner) DO UPDATE SET revision = max(composer_preference_clock.revision + 1, excluded.revision)
+    RETURNING revision";
 const STORE: &str = "INSERT INTO composer_preference(preference, value, write_revision) VALUES (?1, ?2, ?3)
     ON CONFLICT(preference) DO UPDATE SET value = excluded.value, write_revision = excluded.write_revision";
-const PUBLISH: &str = "INSERT INTO composer_preference(preference, value) VALUES (?1, ?2)
-    ON CONFLICT(preference) DO UPDATE SET value = excluded.value WHERE composer_preference.write_revision <= ?3";
+const PUBLISH: &str = "INSERT INTO composer_preference(preference, value, write_revision) VALUES (?1, ?2, ?3)
+    ON CONFLICT(preference) DO UPDATE SET value = excluded.value, write_revision = excluded.write_revision
+    WHERE composer_preference.write_revision < excluded.write_revision";
 
-pub(super) fn write_revision(tx: &Transaction<'_>) -> rusqlite::Result<i64> {
-    // At most four preference rows. Revisions survive catalog reads.
-    tx.query_row(REVISION, [], |row| row.get(0))
+pub(crate) struct ComposerPreferencesLoad {
+    owner: HistoryOwner,
+    revision: i64,
+}
+
+pub(super) fn next_revision(tx: &Transaction<'_>) -> rusqlite::Result<i64> {
+    // Four existing rows are enough to start above the preserved revisions on upgrade.
+    tx.query_row(NEXT_REVISION, [], |row| row.get(0))
 }
 
 impl ObservedComposerPreferences {
@@ -139,25 +148,51 @@ impl ObservedComposerPreferences {
     }
 }
 
+fn read_preferences(tx: &Transaction<'_>) -> rusqlite::Result<SavedComposerPreferences> {
+    let mut data = SavedComposerPreferences::default();
+    let mut query = tx.prepare_cached(READ)?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        let key: i64 = row.get(0)?;
+        match key {
+            1 => data.formatting_bar_hidden.post = Some(row.get(1)?),
+            2 => data.formatting_bar_hidden.comment = Some(row.get(1)?),
+            3 => data.formatting_bar_hidden.edit = Some(row.get(1)?),
+            EMOJI_TONE => data.emoji_tone = Some(ObservedTone::from_stored(row.get(1)?)?),
+            _ => return Err(rusqlite::Error::IntegralValueOutOfRange(0, key)),
+        }
+    }
+    Ok(data)
+}
+
 impl AccountHistory {
     pub(crate) fn read_composer_preferences(
         &mut self,
     ) -> Result<SavedComposerPreferences, HistoryError> {
-        self.read(|tx| {
-            let mut data = SavedComposerPreferences::default();
-            let mut query = tx.prepare_cached(READ)?;
-            let mut rows = query.query([])?;
-            while let Some(row) = rows.next()? {
-                let key: i64 = row.get(0)?;
-                match key {
-                    1 => data.formatting_bar_hidden.post = Some(row.get(1)?),
-                    2 => data.formatting_bar_hidden.comment = Some(row.get(1)?),
-                    3 => data.formatting_bar_hidden.edit = Some(row.get(1)?),
-                    EMOJI_TONE => data.emoji_tone = Some(ObservedTone::from_stored(row.get(1)?)?),
-                    _ => return Err(rusqlite::Error::IntegralValueOutOfRange(0, key)),
-                }
-            }
-            Ok(data)
+        self.read(read_preferences)
+    }
+
+    pub(crate) fn begin_composer_preferences_read(
+        &mut self,
+    ) -> Result<ComposerPreferencesLoad, HistoryError> {
+        let revision = self.write(next_revision)?;
+        Ok(ComposerPreferencesLoad {
+            owner: self.owner.clone(),
+            revision,
+        })
+    }
+
+    pub(crate) fn store_composer_preferences_read(
+        &mut self,
+        load: ComposerPreferencesLoad,
+        preferences: &ObservedComposerPreferences,
+    ) -> Result<SavedComposerPreferences, HistoryError> {
+        if load.owner != self.owner {
+            return Err(HistoryError::StaleOwner);
+        }
+        self.write(|tx| {
+            preferences.publish(tx, load.revision)?;
+            read_preferences(tx)
         })
     }
 
@@ -193,9 +228,7 @@ impl AccountHistory {
     ) -> Result<(), HistoryError> {
         let (key, value) = change.row();
         self.write(|tx| {
-            let revision = write_revision(tx)?
-                .checked_add(1)
-                .ok_or(rusqlite::Error::InvalidQuery)?;
+            let revision = next_revision(tx)?;
             tx.prepare_cached(STORE)?
                 .execute(params![key, value, revision])?;
             Ok(())

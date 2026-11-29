@@ -82,15 +82,19 @@ export function findThreadDraft(host: HTMLElement) {
 async function checkQuickSwitchIme(
   host: HTMLElement,
   picker: HTMLDialogElement,
+  field: HTMLInputElement,
   before: number,
   nativeInput: (step: string, coordinates?: number[]) => Promise<void>,
 ) {
-  const field = within(picker).getByRole<HTMLInputElement>("combobox");
   const results = picker.querySelector<HTMLElement>(".quick-switch-results");
   const viewport = window.visualViewport;
   if (!results || !viewport) throw Error("Missing Quick Switch scroll surface");
+  // Opening the dialog already focused the editor. Keep that check separate
+  // from asking a physical tap to open the IME from a closed keyboard.
+  within(picker).getByRole("button", { name: "Close" }).focus();
+  await nativeInput("quick-switch-ime-ready");
   const devicePoint = (value: number) => Math.round(value * devicePixelRatio);
-  const tap = await tapQuickSwitchField(field, viewport, (point) =>
+  const tap = await tapQuickSwitchField(field, viewport, before, (point) =>
     nativeInput("quick-switch-ime-show", point),
   );
   const query = "Quick Switch fixture";
@@ -363,6 +367,7 @@ export async function verifyWorkspaceBack(
           "Appearance lost the active thread, composer drafts or toolbar focus",
         );
     });
+    const closedHeight = window.visualViewport?.height ?? window.innerHeight;
     const search = ui.getByRole("button", { name: "Search" });
     flushSync(() => fireEvent.click(search));
     const form = within(
@@ -442,7 +447,6 @@ export async function verifyWorkspaceBack(
         );
     });
     await fixtureStep("return-from-quick-switch", async () => {
-      const before = window.visualViewport?.height ?? window.innerHeight;
       const threadClose = within(restored).getByRole("button", {
         name: "Close thread",
       });
@@ -458,16 +462,25 @@ export async function verifyWorkspaceBack(
       const picker = await ui.findByRole<HTMLDialogElement>("dialog", {
         name: "Find a channel",
       });
+      const field = within(picker).getByRole<HTMLInputElement>("combobox");
+      if (document.activeElement !== field)
+        throw Error("Opening Quick Switch did not focus its field");
       if (!mac) {
         const endpoint = `${control.basePath}/api/v4/system/ping`;
-        await checkQuickSwitchIme(host, picker, before, async (step, point) => {
-          const coordinates = point ? `&case=${point.join(",")}` : "";
-          const response = await control.fetchApi(
-            `${endpoint}?step=${step}${coordinates}`,
-          );
-          if (response.status !== 204)
-            throw Error(`Native input failed: ${step}`);
-        });
+        await checkQuickSwitchIme(
+          host,
+          picker,
+          field,
+          closedHeight,
+          async (step, point) => {
+            const coordinates = point ? `&case=${point.join(",")}` : "";
+            const response = await control.fetchApi(
+              `${endpoint}?step=${step}${coordinates}`,
+            );
+            if (response.status !== 204)
+              throw Error(`Native input failed: ${step}`);
+          },
+        );
       }
       await press("quick-switch");
       await waitFor(

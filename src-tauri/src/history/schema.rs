@@ -967,6 +967,27 @@ pub(super) const MIGRATIONS: &[Migration] = &[
             COMPOSER_PREFERENCE
         ),
     },
+    Migration {
+        statements: &[COMPOSER_PREFERENCE_CLOCK],
+        objects: &card_objects!(
+            @posts POSTS_V44; JOINED_TEAM_V41; CHANNEL_PROFILE_V39; SIDEBAR_TEAM_V37;
+            COMPOSER_DRAFT_V36,
+            PENDING_POST_FILE,
+            TEXT_DRAFT_ORDER,
+            ACTIVE_DIRECT_BY_CHANNEL,
+            SERVER_DRAFT,
+            SERVER_DRAFT_TEAM,
+            SERVER_DRAFT_STATE,
+            SERVER_DRAFT_ORDER,
+            CONVERSATION_VISIBILITY,
+            VISIBILITY_VERSION_INDEX,
+            TEAM_COMMAND_CATALOG,
+            RECENT_EMOJI,
+            RECENT_EMOJI_IDENTITY,
+            COMPOSER_PREFERENCE,
+            COMPOSER_PREFERENCE_CLOCK
+        ),
+    },
 ];
 
 const POSTS_V44: &str = include_str!("migrations/0044_posts_schema.sql");
@@ -975,6 +996,8 @@ const ADD_REACTION_UPDATE: &str =
     "ALTER TABLE history_post ADD COLUMN reaction_update_at INTEGER CHECK (reaction_update_at > 0)";
 const ADD_REACTION_OBSERVATION: &str = "ALTER TABLE history_post ADD COLUMN reaction_observation INTEGER CHECK (reaction_observation > 0)";
 const COMPOSER_PREFERENCE: &str = include_str!("migrations/0043_composer_preference.sql");
+const COMPOSER_PREFERENCE_CLOCK: &str =
+    include_str!("migrations/0045_composer_preference_clock.sql");
 const RECENT_EMOJI: &str = include_str!("migrations/0042_recent_emoji.sql");
 const RECENT_EMOJI_IDENTITY: &str = "CREATE UNIQUE INDEX recent_emoji_identity ON recent_emoji(emoji_id IS NOT NULL, coalesce(emoji_id, name))";
 const JOINED_TEAM_V41: &str = include_str!("migrations/0041_joined_team_schema.sql");
