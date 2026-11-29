@@ -726,6 +726,8 @@ export async function respondToWorkspace(
                     ? [
                         "create_private_channel",
                         "manage_private_channel_properties",
+                        "delete_private_channel",
+                        "manage_team",
                       ]
                     : []),
                 ]

@@ -64,7 +64,17 @@ export async function checkChannelArchive(
     });
     assert.ok(channelId);
     const target = { teamId: team.id, channelId };
-    const read = () => channels.getChannel({ channelId });
+    const read = async () => {
+      const channel = (
+        await channels.getChannelsForTeamForUser({
+          teamId: team.id,
+          userId: "me",
+          includeDeleted: true,
+        })
+      ).find((row) => row.id === channelId);
+      assert.ok(channel);
+      return channel;
+    };
     const outside = await regular.changeTeamChannelArchive(target, "archive");
     assert.equal(outside.kind, "refused");
     assert.equal(outside.refusal.status, 403);
@@ -113,6 +123,6 @@ export async function checkChannelArchive(
     );
   }
   console.log(
-    `Mattermost ${version} verified member archiving, nonmember refusal, team-admin restoration and history for public and private channels.`,
+    `Mattermost ${version} verified member archiving, nonmember refusal, team-admin restoration, fresh archive state from joined channels by ID and preserved history for public and private channels.`,
   );
 }

@@ -16,6 +16,7 @@ import {
   openNativeRestConnection,
 } from "../../src/mattermost/native-rest.ts";
 import { openChannelNavigation } from "./account-team-window.tsx";
+import { checkArchiveChannelWindow } from "./archive-channel-window.ts";
 import { checkCreateChannelWindow } from "./create-channel-window.ts";
 import { checkEditChannelWindow } from "./edit-channel-window.ts";
 
@@ -32,7 +33,10 @@ async function controlStep(
     | "channel-edit-menu-back"
     | "channel-edit-ime-back"
     | "channel-edit-form-back"
-    | "channel-edit-verify",
+    | "channel-edit-verify"
+    | "channel-archive-back"
+    | "channel-archive-release"
+    | "channel-archive-verify",
   field?: HTMLInputElement,
 ) {
   const control = await openNativeRestConnection(url);
@@ -234,6 +238,20 @@ export async function checkThreadInboxWindow(url: string) {
       await controlStep(url, step);
     });
     await controlStep(url, "channel-edit-verify");
+    await checkArchiveChannelWindow(
+      host,
+      async () => {
+        if (android) await controlStep(url, "channel-archive-back");
+        else {
+          const target = document.activeElement;
+          if (!(target instanceof HTMLElement))
+            throw Error("Archive dialog has no focus");
+          flushSync(() => fireEvent.keyDown(target, { key: "Escape" }));
+        }
+      },
+      () => controlStep(url, "channel-archive-release"),
+    );
+    await controlStep(url, "channel-archive-verify");
   } finally {
     if (shown) await present?.hide();
     flushSync(() => root.unmount());
