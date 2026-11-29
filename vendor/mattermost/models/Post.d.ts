@@ -16,6 +16,7 @@ export interface Post {
     fileIds?: Array<string>;
     pendingPostId?: string;
     metadata?: PostMetadata;
+    hasReactions?: boolean;
     hashtags?: string;
     isPinned?: boolean;
     messageSource?: string;

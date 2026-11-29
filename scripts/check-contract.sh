@@ -403,6 +403,7 @@ const origin: string | null = reactionList?.[0]?.remoteId ?? null;
 reactionList?.[0]?.channelId satisfies string | undefined;
 declare const post: Post;
 post.messageSource satisfies string | undefined;
+post.hasReactions satisfies boolean | undefined;
 page.firstInaccessiblePostTime satisfies number | undefined;
 post.replyCount satisfies number | undefined;
 post.lastReplyAt satisfies number | undefined;

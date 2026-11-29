@@ -66,6 +66,7 @@ import {
   correctFlaggedPosts,
   correctHistoryQuery,
   correctHistorySchema,
+  correctPostReactionPresence,
   correctRedactedFileCount,
 } from "./history-corrections.ts";
 import { correctMentionGroup } from "./mention-group-correction.ts";
@@ -1824,6 +1825,7 @@ test("builds identical JSON from the pinned sources", () => {
 test("changes only the confirmed history fields in the selected models", () => {
   const additions = {
     Post: [
+      "has_reactions",
       "is_pinned",
       "message_source",
       "reply_count",
@@ -1927,6 +1929,43 @@ test("a correction stops when either pinned history contract changes", () => {
   const images = object(at(metadata, ["properties", "images"]), "images");
   images.additionalProperties = images.items;
   assert.throws(() => correctHistorySchema("PostMetadata", metadata), /Review/);
+});
+
+test("applies optional Post reaction presence only to the known model in both pins", () => {
+  const path = ["components", "schemas", "Post"];
+  const baseline = object(at(definitions, path), "Post");
+  const reference = read("definitions-12.1.0.yaml");
+  assert.deepEqual(at(contract, [...path, "properties", "has_reactions"]), {
+    type: "boolean",
+  });
+  assert.equal(
+    Object.hasOwn(object(at(contract, path), "Post"), "required"),
+    false,
+  );
+  assert.deepEqual(correctPostReactionPresence(baseline, reference), {
+    ...baseline,
+    properties: {
+      ...object(baseline.properties, "Post"),
+      has_reactions: { type: "boolean" },
+    },
+  });
+  for (const pin of ["baseline", "reference"]) {
+    const old = structuredClone(baseline);
+    const newer = structuredClone(reference);
+    const changed = pin === "baseline" ? old : object(at(newer, path), "Post");
+    const props = object(changed.properties, "Post properties");
+    props.has_reactions = { type: "boolean" };
+    assert.throws(
+      () => correctPostReactionPresence(old, newer),
+      /Review the Post reaction presence/,
+    );
+    delete props.has_reactions;
+    changed.required = ["has_reactions"];
+    assert.throws(
+      () => correctPostReactionPresence(old, newer),
+      /Review the Post reaction presence/,
+    );
+  }
 });
 
 test("applies the optional attachment count only while both pinned definitions omit it", () => {
@@ -2459,6 +2498,22 @@ const {
   TeamMemberFromJSON,
   TeamMemberToJSON,
 } = await import(pathToFileURL(resolve(work, "compiled/index.js")).href);
+test("generated posts preserve true, explicit false and omission independently of reaction rows", () => {
+  const id = "p".repeat(26);
+  const wirePosts = [
+    { id, message: "Partial history", has_reactions: true },
+    { id, has_reactions: true, metadata: {} },
+    { id, has_reactions: false, metadata: { reactions: [] } },
+    { id, metadata: { reactions: [] } },
+  ];
+  for (const wire of wirePosts) {
+    const model = PostFromJSON(wire);
+    assert.equal(model.hasReactions, wire.has_reactions);
+    assert.deepEqual(model.metadata?.reactions, wire.metadata?.reactions);
+    assert.deepEqual(JSON.parse(JSON.stringify(PostToJSON(model))), wire);
+  }
+});
+
 test("pins both source versions before correcting team icon metadata and binary content", () => {
   const path = "/api/v4/teams/{team_id}/image";
   const source = object(at(read("teams.yaml"), [path, "get"]), path);

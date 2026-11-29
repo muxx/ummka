@@ -2115,7 +2115,7 @@ console.log(
 await checkPostReactions(base, token, session, user.id, reader.id, channelId);
 await checkThreadSummary(memberPosts, readerPosts, channelId);
 console.log(
-  `Mattermost ${version} verified empty and populated reaction lists and post metadata.`,
+  `Mattermost ${version} verified empty and populated reaction lists and Post.hasReactions in channel and thread history.`,
 );
 
 await checkEventStream(

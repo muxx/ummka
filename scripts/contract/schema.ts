@@ -60,6 +60,7 @@ import {
   correctFlaggedPosts,
   correctHistoryQuery,
   correctHistorySchema,
+  correctPostReactionPresence,
   correctRedactedFileCount,
 } from "./history-corrections.ts";
 import { correctMentionGroup } from "./mention-group-correction.ts";
@@ -283,6 +284,11 @@ export function buildSpecification(
           )[name],
           name,
         ),
+      );
+    else if (name === "Post")
+      group[name] = correctHistorySchema(
+        name,
+        correctPostReactionPresence(source, read("definitions-12.1.0.yaml")),
       );
     else if (name === "PostMetadata")
       group[name] = correctHistorySchema(
