@@ -51,6 +51,7 @@ import {
   checkChannelMemberDirectory,
   checkChannelMemberRoles,
 } from "./channel-member-directory.ts";
+import { checkChannelMembershipEvents } from "./channel-membership-events.ts";
 import {
   checkChannelNotifications,
   checkPersonalNotificationUpdate,
@@ -1709,6 +1710,15 @@ await checkEventStream(
 );
 console.log(
   `Mattermost ${version} verified two-way root, reply, edit and zero-delete_at deletion in open CRT and flat readers, a private command reply and replay after reconnect.`,
+);
+
+await checkChannelMembershipEvents(
+  base,
+  team.id,
+  { id: reader.id, token: readerToken },
+  { id: observer.id, token: observerToken },
+  create,
+  version,
 );
 
 // Two ordinary users share a previously empty team and a new DM. Existing

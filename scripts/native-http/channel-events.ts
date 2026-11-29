@@ -119,6 +119,56 @@ export function eventFixture() {
         applied.send(socket, url);
         return;
       }
+      if (mode === "membership") {
+        const me = "Abc01234567890123456789012";
+        const peer = "b".repeat(26);
+        const channel = "c".repeat(26);
+        const team = "t".repeat(26);
+        const messages = [
+          { event: "hello", data: { connection_id: fixtureId }, broadcast: {} },
+          {
+            event: "user_added",
+            data: { user_id: me, team_id: team },
+            broadcast: { user_id: me, channel_id: channel },
+          },
+          {
+            event: "user_added",
+            data: { user_id: peer, team_id: "" },
+            broadcast: { user_id: "", channel_id: channel },
+          },
+          {
+            event: "user_removed",
+            data: { user_id: peer, remover_id: peer },
+            broadcast: { user_id: "", channel_id: channel },
+          },
+          {
+            event: "user_removed",
+            data: { channel_id: channel, remover_id: peer },
+            broadcast: { user_id: me, channel_id: "" },
+          },
+          {
+            event: "user_removed",
+            data: { channel_id: channel, remover_id: me },
+            broadcast: { user_id: peer, channel_id: "" },
+          },
+          {
+            event: "user_removed",
+            data: { channel_id: peer, user_id: me },
+            broadcast: { user_id: me, channel_id: channel },
+          },
+          {
+            event: "user_updated",
+            data: { user_id: me, team_id: team },
+            broadcast: { user_id: me, channel_id: channel },
+          },
+        ];
+        for (const [seq, message] of messages.entries()) {
+          if (!resumed || seq > 0)
+            socket.write(frame(JSON.stringify({ ...message, seq })));
+          if (!resumed && seq === 1) break;
+        }
+        return;
+      }
       if (mode === "events" || mode === "delivery") {
         if (mode === "delivery") {
           assert(!resumed);
@@ -159,6 +209,8 @@ export function eventFixture() {
       assert.equal(accepted, 1);
       assert.deepEqual(visits, [
         "delivery",
+        "membership",
+        "membership",
         "actions",
         "actions",
         "events",

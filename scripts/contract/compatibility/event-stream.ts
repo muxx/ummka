@@ -10,17 +10,18 @@ import {
 
 import { openPostEventFlow } from "./open-post-events.ts";
 
-type FixtureFrame = {
+export type FixtureFrame = {
   event?: string;
   seq?: number;
   data?: {
     connection_id?: string;
     post?: string;
     user_id?: string;
+    channel_id?: string;
     parent_id?: string;
     text?: string;
   };
-  broadcast?: { channel_id?: string };
+  broadcast?: { channel_id?: string; user_id?: string; team_id?: string };
   seq_reply?: number;
   status?: string;
 };
