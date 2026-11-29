@@ -34,6 +34,7 @@ export async function reopenKnownConversation(
   sidebar: TeamSidebar["data"] | undefined,
   preferences: SidebarPreferences | null,
   signal?: AbortSignal,
+  openedAt = Date.now(),
 ) {
   signal?.throwIfAborted();
   const key = conversationPreference(userId, channelId, sidebar);
@@ -53,7 +54,7 @@ export async function reopenKnownConversation(
         userId,
         category: "channel_open_time",
         name: channelId,
-        value: Date.now().toString(),
+        value: openedAt.toString(),
       },
     ],
     signal,

@@ -83,6 +83,10 @@ export function webviewServers(
       "exact-email-with-percent",
     ],
   ]);
+  const duplicateVisibilityStages = [
+    "visibility-direct-duplicate-held",
+    "visibility-group-duplicate-held",
+  ];
   const cases = [
     "headers",
     "body",
@@ -129,6 +133,10 @@ export function webviewServers(
     "sidebar-display-setting-retire",
     "conversation-visibility-abort",
     "conversation-visibility-signed-out",
+    "conversation-visibility-stale",
+    "conversation-visibility-busy",
+    "conversation-visibility-open-time",
+    ...duplicateVisibilityStages,
   ];
   const events = new EventEmitter();
   // Each fixture signal fires once and has no error event.
@@ -136,6 +144,15 @@ export function webviewServers(
     new Promise<void>((resolve) => events.once(event, resolve));
   const releaseRemoteRecipient = signal("release-remote-recipient");
   const releaseTypingStale = signal("release-typing-stale");
+  const releaseVisibilityStale = signal(
+    "release-conversation-visibility-stale",
+  );
+  const releaseVisibilityOpenTime = signal(
+    "release-conversation-visibility-open-time",
+  );
+  const duplicateVisibilityReleases = new Map(
+    duplicateVisibilityStages.map((name) => [name, signal(`release-${name}`)]),
+  );
   const held = new Map(
     cases.map((name) => [
       name,
@@ -1794,8 +1811,25 @@ export function webviewServers(
         ? ++directVisibilityReads
         : ++groupVisibilityReads;
       const names = directPreference
-        ? ["direct", "missing"]
-        : ["group", "denied", "invalid", "abort", "group-after-sign-out"];
+        ? [
+            "direct",
+            "missing",
+            "direct-duplicate-held",
+            "direct-duplicate-first",
+          ]
+        : [
+            "group",
+            "denied",
+            "invalid",
+            "abort",
+            "group-after-sign-out",
+            "stale",
+            "before-open-ack",
+            "reconcile-retired",
+            "while-reserved",
+            "group-duplicate-held",
+            "group-duplicate-first",
+          ];
       const name = names[attempt - 1];
       assert.ok(name, "Each visibility read should have exactly one request");
       visits.push(`read-known-visibility-${name}`);
@@ -1811,6 +1845,16 @@ export function webviewServers(
         name: directPreference ? directPartner : groupId,
         value: directPreference || groupShown ? "true" : "false",
       };
+      if (name === "stale") {
+        hold("conversation-visibility-stale", req, res);
+        await releaseVisibilityStale;
+      }
+      const duplicateStage = `visibility-${name}`;
+      const releaseDuplicate = duplicateVisibilityReleases.get(duplicateStage);
+      if (releaseDuplicate) {
+        hold(duplicateStage, req, res);
+        await releaseDuplicate;
+      }
       const status = name === "missing" ? 400 : name === "denied" ? 403 : 200;
       const body =
         status === 200
@@ -1917,13 +1961,19 @@ export function webviewServers(
           res
             .writeHead(200, { "Content-Type": "application/json" })
             .end('{"status":"OK"}');
-        } else {
-          assert.equal(groupCloseAttempts, 5);
+        } else if (groupCloseAttempts === 5) {
           visits.push("hide-known-group-retire");
           res.once("close", () =>
             events.emit("known-conversation-close-retire-closed"),
           );
           events.emit("known-conversation-close-retire-received");
+        } else {
+          assert.equal(groupShown, true);
+          groupShown = false;
+          visits.push("hide-stored-group");
+          res
+            .writeHead(200, { "Content-Type": "application/json" })
+            .end('{"status":"OK"}');
         }
         return;
       }
@@ -1944,9 +1994,20 @@ export function webviewServers(
           value: stamp,
         },
       ]);
+      if (groupCloseAttempts === 5) {
+        hold("conversation-visibility-open-time", req, res);
+        await releaseVisibilityOpenTime;
+      }
       groupOpenedAt = stamp;
       groupShown = true;
-      visits.push("show-known-group");
+      if (groupCloseAttempts === 7) {
+        visits.push("show-stored-group-held");
+        hold("conversation-visibility-busy", req, res);
+        return;
+      }
+      visits.push(
+        groupCloseAttempts < 5 ? "show-known-group" : "show-stored-group",
+      );
       res
         .writeHead(200, { "Content-Type": "application/json" })
         .end('{"status":"OK"}');
@@ -3140,6 +3201,7 @@ export function webviewServers(
           "before",
           "release-remote-recipient",
           "release-synced-draft-storage",
+          "release-duplicate-visibility",
           "release-history",
           "release-submission",
           "release-draft-upload",
@@ -3501,6 +3563,19 @@ export function webviewServers(
       events.emit("release-remote-recipient");
     } else if (step === "release-synced-draft-storage") {
       events.emit("release-synced-draft-storage");
+    } else if (step === "release-conversation-visibility-stale") {
+      events.emit("release-conversation-visibility-stale");
+    } else if (step === "release-conversation-visibility-open-time") {
+      events.emit("release-conversation-visibility-open-time");
+    } else if (step === "release-duplicate-visibility") {
+      assert(duplicateVisibilityReleases.has(name));
+      events.emit(`release-${name}`);
+    } else if (step === "check-conversation-visibility-open-time") {
+      assert.equal(
+        name,
+        groupOpenedAt,
+        "The reserved reopen lost the confirmed timestamp",
+      );
     } else if (step === "release-typing-stale") {
       events.emit("release-typing-stale");
     } else if (step === "release-history") {
@@ -3848,6 +3923,20 @@ export function webviewServers(
         "read-known-visibility-abort",
         "read-known-visibility-signed-out",
         "read-known-visibility-group-after-sign-out",
+        "read-known-visibility-stale",
+        "read-known-visibility-before-open-ack",
+        "read-known-visibility-reconcile-retired",
+        "read-known-visibility-while-reserved",
+        "read-known-visibility-direct-duplicate-held",
+        "read-known-visibility-direct-duplicate-first",
+        "read-known-visibility-group-duplicate-held",
+        "read-known-visibility-group-duplicate-first",
+        "show-stored-group",
+        "hide-stored-group",
+        "show-stored-group",
+        "hide-stored-group",
+        "show-stored-group-held",
+        "hide-stored-group",
         ...workspaceReads.flatMap(() => [
           "workspace-config",
           "workspace-license",

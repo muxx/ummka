@@ -137,7 +137,11 @@ fn publishes_two_independent_sources_and_rejects_stale_or_partial_updates() {
         restarted.read_workspace_settings().unwrap(),
         WorkspaceSettings {
             preferences: Some(preferences()),
-            server: Some(policy())
+            server: Some(policy()),
+            conversation_visibility: ConversationVisibility {
+                view_times: preferences().view_times,
+                ..Default::default()
+            },
         }
     );
     a.write(|tx| tx.execute_batch("CREATE TEMP TRIGGER refuse_new_team BEFORE INSERT ON joined_team BEGIN SELECT RAISE(ABORT,'fixture rejection'); END")).unwrap();
@@ -316,6 +320,10 @@ fn guest_tag_policy_upgrades_v31_and_survives_downgrade_refusals() {
             ),
         }
     };
+    let read_v32 = |db: &mut AccountHistory| {
+        db.read(|tx| tx.query_row(READ, [], |row| Ok((stored(row, 0)?, stored(row, 1)?))))
+            .unwrap()
+    };
     let mut old = HistoryDatabase::open_with(root.path(), URL, prior).unwrap();
     let owner = old.restore(&account()).unwrap();
     let legacy = policy();
@@ -334,7 +342,7 @@ fn guest_tag_policy_upgrades_v31_and_survives_downgrade_refusals() {
     .unwrap();
 
     let mut db = open_v32();
-    assert_eq!(db.read_workspace_settings().unwrap().server, Some(legacy));
+    assert_eq!(read_v32(&mut db), (Some(prefs), Some(legacy)));
     let migrated: (i64, String) = db
         .read(|tx| {
             Ok((
@@ -369,15 +377,25 @@ fn guest_tag_policy_upgrades_v31_and_survives_downgrade_refusals() {
         );
         assert_eq!(std::fs::read(&file).unwrap(), before);
         db = open_v32();
-        assert_eq!(
-            db.read_workspace_settings().unwrap(),
-            WorkspaceSettings {
-                preferences: Some(preferences()),
-                server: Some(confirmed),
-            }
-        );
+        assert_eq!(read_v32(&mut db), (Some(preferences()), Some(confirmed)));
         assert_eq!(db.read_post(ME).unwrap().unwrap().message, "prior post");
     }
+    drop(db);
+    let mut db = open(root.path());
+    let mut final_policy = policy();
+    final_policy.hide_guest_tags = Some(false);
+    assert_eq!(
+        db.read_workspace_settings().unwrap(),
+        WorkspaceSettings {
+            preferences: Some(preferences()),
+            server: Some(final_policy),
+            conversation_visibility: ConversationVisibility {
+                view_times: preferences().view_times,
+                ..Default::default()
+            },
+        }
+    );
+    assert_eq!(db.read_post(ME).unwrap().unwrap().message, "prior post");
 }
 
 #[test]

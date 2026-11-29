@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import {
   effectiveWorkspacePreferences,
   sidebarPreferences,
+  signedSidebarPreferences,
   visibleConversationLimit,
   workspacePreferences,
   workspaceServerPolicy,
@@ -191,4 +192,17 @@ test("only the server's enabled flag allows cross-server direct messages", () =>
         .sharedChannelDMs,
     ).toBe(value === "true");
   }
+});
+
+test("a malformed signed conversation preference does not become a shown fact", () => {
+  const projected = signedSidebarPreferences(me, [
+    {
+      userId: me,
+      category: "direct_channel_show",
+      name: other,
+      value: "garbage",
+    },
+  ]);
+  expect(projected.directShown).toEqual({});
+  expect(projected.preciseVisibility.directShown).toEqual({});
 });

@@ -53,7 +53,7 @@ function legacyUnreads(value: string) {
   );
 }
 
-export function sidebarPreferences(
+export function signedSidebarPreferences(
   userId: string,
   rows: readonly Preference[],
 ) {
@@ -61,6 +61,11 @@ export function sidebarPreferences(
   const directShown: Record<string, true> = {};
   const groupShown: Record<string, true> = {};
   const viewTimes: Record<string, number> = {};
+  const preciseVisibility: ConversationVisibility = {
+    directShown: {},
+    groupShown: {},
+    viewTimes: {},
+  };
   let limit: number | null = null;
   let nameFormat: string | undefined;
   let threadMode: string | undefined;
@@ -96,8 +101,14 @@ export function sidebarPreferences(
         );
       const shown =
         category === "direct_channel_show" ? directShown : groupShown;
-      if (value === "false") delete shown[name];
-      else shown[name] = true;
+      if (value === "true") shown[name] = true;
+      else delete shown[name];
+      const exact =
+        category === "direct_channel_show"
+          ? preciseVisibility.directShown
+          : preciseVisibility.groupShown;
+      if (value === "true" || value === "false") exact[name] = value === "true";
+      else delete exact[name];
     } else if (
       category === "channel_open_time" ||
       category === "channel_approximate_view_time"
@@ -124,8 +135,27 @@ export function sidebarPreferences(
     directShown,
     groupShown,
     viewTimes,
+    preciseVisibility,
   };
 }
+
+export function sidebarPreferences(
+  userId: string,
+  rows: readonly Preference[],
+) {
+  const { preciseVisibility: _, ...preferences } = signedSidebarPreferences(
+    userId,
+    rows,
+  );
+  return preferences;
+}
+
+type ConversationVisibility = {
+  directShown: Record<string, boolean>;
+  groupShown: Record<string, boolean>;
+  viewTimes: Record<string, number>;
+};
+
 type FreshPreferences = ReturnType<typeof sidebarPreferences>;
 export type SidebarPreferences = Omit<FreshPreferences, "composerKeys"> & {
   composerKeys?: FreshPreferences["composerKeys"];
@@ -313,6 +343,7 @@ export function postEditWindow(
 }
 
 export type SavedWorkspaceSettings = {
+  conversationVisibility?: ConversationVisibility;
   preferences: SidebarPreferences | null;
   server: ServerPolicy | null;
 };

@@ -128,6 +128,15 @@ export async function resumeRegistryCheck(): Promise<boolean> {
       await checkSubmissionRestore(recovered, base !== root);
       const settings = await recovered.readWorkspaceSettings();
       if (
+        base !== root &&
+        (settings.conversationVisibility?.groupShown["g".repeat(26)] !==
+          false ||
+          settings.preferences?.groupShown["g".repeat(26)])
+      )
+        throw Error(
+          "Cold account storage lost the last confirmed closed conversation",
+        );
+      if (
         base === root
           ? settings.preferences !== null || settings.server !== null
           : settings.preferences?.limit !== 20 ||

@@ -43,8 +43,6 @@ function fixture(
     name: string;
     value: string;
   }[][] = [];
-  const preferenceKey =
-    kind === "D" ? (name.startsWith(userId) ? name.split("__")[1] : peer) : id;
   let bodyRead = false;
   ipc.mockImplementation(async (command, args) => {
     switch (command) {
@@ -57,15 +55,41 @@ function fixture(
           data: { channels: [{ id, name, kind }], categories: [] },
           selectedChannel: options.selected ?? null,
         };
-      case "read_workspace_settings":
-        expect(args).toEqual({ rid: 17 });
-        return {
-          preferences: {
-            directShown:
-              kind === "D" && options.shown ? { [preferenceKey]: true } : {},
-            groupShown: kind === "G" && options.shown ? { [id]: true } : {},
-          },
+      case "begin_conversation_visibility_write": {
+        expect(args).toMatchObject({ rid: 17, teamId: team });
+        const { channelId, desired } = args as {
+          channelId: string;
+          desired: boolean;
         };
+        if (channelId !== id || !["D", "G"].includes(kind)) return null;
+        return desired && options.shown
+          ? { kind: "alreadyShown" }
+          : {
+              kind: "reserved",
+              version: "0",
+              reservation: 19,
+              needsVerification: false,
+            };
+      }
+      case "read_conversation_visibility_version": {
+        expect(args).toMatchObject({ rid: 17, teamId: team });
+        const { channelId } = args as { channelId: string };
+        return channelId === id && ["D", "G"].includes(kind)
+          ? { version: "0" }
+          : null;
+      }
+      case "end_conversation_visibility_write":
+        expect(args).toEqual({ rid: 17, reservation: 19 });
+        return;
+      case "store_conversation_visibility":
+        expect(args).toMatchObject({
+          rid: 17,
+          teamId: team,
+          channelId: id,
+          expected: "0",
+          reservation: options.read ? undefined : 19,
+        });
+        return true;
       case "prepare_rest_request":
         return 18;
       case "send_rest_request":
@@ -175,10 +199,13 @@ test.each([
     expect(ipc.mock.calls.map(([command]) => command)).toEqual([
       "open_rest_connection",
       "read_team_sidebar",
+      "begin_conversation_visibility_write",
       "prepare_rest_request",
       "send_rest_request",
       "read_rest_body",
       "read_rest_body",
+      "store_conversation_visibility",
+      "end_conversation_visibility_write",
     ]);
   },
 );
@@ -318,11 +345,13 @@ test.each([
     ).resolves.toBe(visibility);
     expect(ipc.mock.calls.map(([command]) => command)).toEqual([
       "open_rest_connection",
+      "read_conversation_visibility_version",
       "read_team_sidebar",
       "prepare_rest_request",
       "send_rest_request",
       "read_rest_body",
       "read_rest_body",
+      "store_conversation_visibility",
     ]);
   },
 );

@@ -37,7 +37,10 @@ import { checkCloseKnownConversation } from "./close-known-conversation.ts";
 import { checkCollectionWindow } from "./collection-window.tsx";
 import { checkDraftWrites } from "./composer-drafts.ts";
 import { checkConnectServer } from "./connect-server.tsx";
-import { checkConversationVisibility } from "./conversation-visibility.ts";
+import {
+  checkConversationVisibility,
+  checkStoredConversationVisibility,
+} from "./conversation-visibility.ts";
 import { checkCustomEmojiCatalog } from "./custom-emoji-catalog.ts";
 import {
   checkDraftCollection,
@@ -1235,6 +1238,15 @@ export async function checkGeneratedRequests(ports: string[]) {
         teamId,
         groupId,
         channelId,
+        observed,
+      ),
+    );
+    await fixtureStep("stored-conversation-visibility", () =>
+      checkStoredConversationVisibility(
+        accountPrefix,
+        userId,
+        teamId,
+        groupId,
         observed,
       ),
     );
