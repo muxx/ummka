@@ -58,6 +58,7 @@ type Stop = "paused" | "unavailable" | "archived" | "failed";
 export type SystemPostRequest = {
   deliveryId: string;
   target: Target;
+  published?: true;
   publishedFromTeam?: string;
   signal: AbortSignal;
   matchesUser: (userId: string) => boolean;
@@ -414,6 +415,7 @@ export function useSystemPermalink(
         const request: SystemPostRequest = {
           deliveryId: gate.deliveryId,
           target,
+          ...(gate.source && { published: true }),
           publishedFromTeam: sameAccount?.sourceTeam,
           signal,
           matchesUser: (id) => {

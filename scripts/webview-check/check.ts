@@ -11,6 +11,7 @@ import { checkChannelTimeline } from "./channel-timeline.tsx";
 import { checkChannelsFrame } from "./channels-frame.tsx";
 import { checkClipboardPolicy } from "./clipboard-policy.ts";
 import { checkDesktopFileExport } from "./desktop-file-export.ts";
+import { checkDestinationConsent } from "./destination-consent.tsx";
 import { checkEntryWindow } from "./entry-window.tsx";
 import { beginExchanges, finishExchangesAfterReload } from "./exchanges.ts";
 import { androidFixtureStep, fixtureStep } from "./fixture-step.ts";
@@ -169,6 +170,7 @@ async function checkResources() {
       throw Error("standard-emoji-directory");
     await androidFixtureStep("channels-frame", checkChannelsFrame);
     await androidFixtureStep("channel-timeline", checkChannelTimeline);
+    await androidFixtureStep("destination-consent", checkDestinationConsent);
     await androidFixtureStep("attachment-width", checkAttachmentWidth);
     await androidFixtureStep("clipboard-policy", () =>
       checkClipboardPolicy(ports[1]),

@@ -141,7 +141,10 @@ export async function checkSystemPostApp(
       const dialog = within(
         await within(host).findByRole("dialog", {}, { timeout: 10_000 }),
       );
-      await dialog.findByRole("button", { name: "OK" });
+      await dialog.findByRole("button", {
+        name: "Close",
+        description: /access|unavailable/,
+      });
       const head = await invoke<{ id: string } | null>("pending_channels_link");
       if (head?.id !== "3")
         throw Error("Denied system link was acknowledged before dismissal");

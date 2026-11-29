@@ -428,7 +428,12 @@ test.each([
     expect(account.selectSidebarChannel).not.toHaveBeenCalled();
     expect(account.changeOwnMembership).not.toHaveBeenCalled();
     expect(acks).toEqual([]);
-    fireEvent.click(within(outcome).getByRole("button", { name: "OK" }));
+    fireEvent.click(
+      within(outcome).getByRole("button", {
+        name: "Close",
+        description: /may not have access/,
+      }),
+    );
     await waitFor(() =>
       expect(acks).toEqual([{ id: "refused", row: undefined, thread: false }]),
     );
@@ -776,7 +781,12 @@ test("retention or deletion leaves the head until the explanation is closed", as
   expect(dialog.getByRole("alert").textContent).toMatch(/available history/);
   expect(acks).toHaveLength(0);
   expect(screen.queryByText(root.message)).toBeNull();
-  fireEvent.click(dialog.getByRole("button", { name: "OK" }));
+  fireEvent.click(
+    dialog.getByRole("button", {
+      name: "Close",
+      description: /available history/,
+    }),
+  );
   await waitFor(() => expect(queue).toHaveLength(0));
 });
 test.each([null, winter])(

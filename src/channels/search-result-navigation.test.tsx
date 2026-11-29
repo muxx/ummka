@@ -1055,8 +1055,10 @@ test("only the selected account’s joined direct conversation can open within i
       name: "Search root snippet",
     });
   fireEvent.click(button);
-  const deny = within(await screen.findByRole("dialog"));
-  expect(deny.getByRole("alert").textContent).toMatch(/unavailable/);
+  const deny = within(
+    await screen.findByRole("dialog", { name: "Message unavailable" }),
+  );
+  expect(deny.getByRole("alert").textContent).toMatch(/may not have access/);
   expect(account.readPostAnchor).not.toHaveBeenCalled();
   expect(account.changeOwnMembership).not.toHaveBeenCalled();
   await act(async () =>
@@ -1345,7 +1347,7 @@ test.each([root, reply])(
   },
 );
 
-test("Back while joining keeps ownership with the waiting dialog after the submit button disappears", async () => {
+test("Back while joining keeps ownership with the waiting dialog and keeps the controls disabled", async () => {
   const { account, targetInfo } = fixture();
   account.readPostDestination.mockResolvedValue({
     ...targetInfo,
@@ -1365,16 +1367,30 @@ test("Back while joining keeps ownership with the waiting dialog after the submi
   });
   button.focus();
   fireEvent.click(button);
-  const waiting = await screen.findByRole("dialog", { name: "Joining…" });
+  const waiting = await screen.findByRole("dialog", {
+    name: "Join the private channel?",
+  });
+  await within(waiting).findByText("Joining…");
   await waitFor(() =>
     expect(account.changeOwnMembership).toHaveBeenCalledTimes(1),
   );
-  expect(waiting.contains(document.activeElement)).toBe(false);
+  expect(document.activeElement).toBe(within(waiting).getByRole("heading"));
+  expect(
+    within(waiting).getByRole<HTMLButtonElement>("button", {
+      name: "Joining…",
+    }).disabled,
+  ).toBe(true);
+  expect(
+    within(waiting).getByRole<HTMLButtonElement>("button", { name: "Close" })
+      .disabled,
+  ).toBe(true);
   if (process.env.TAURI_ENV_PLATFORM === "android") {
     expect(nativeBack).toBeTypeOf("function");
     act(() => nativeBack?.());
   } else fireEvent.keyDown(document.body, { key: "Escape" });
-  expect(screen.getByRole("dialog", { name: "Joining…" })).toBe(waiting);
+  expect(
+    screen.getByRole("dialog", { name: "Join the private channel?" }),
+  ).toBe(waiting);
   expect(
     screen.getByRole("complementary", { name: "Search results" }),
   ).toBeTruthy();
@@ -4539,9 +4555,9 @@ test("refused pasted post returns to the source and its original draft", async (
   });
   fireEvent.click(picker.getByRole("option", { name: "Go to message" }));
   const error = within(
-    await screen.findByRole("dialog", { name: "Open message" }),
+    await screen.findByRole("dialog", { name: "Message unavailable" }),
   );
-  expect(error.getByRole("alert").textContent).toContain("Message unavailable");
+  expect(error.getByRole("alert").textContent).toContain("may not have access");
   fireEvent.click(error.getByRole("button", { name: "OK" }));
   await waitFor(() => expect(document.activeElement).toBe(original));
   expect(original.value).toBe("Original unfinished draft");
@@ -4572,7 +4588,7 @@ test("a pasted post keeps the active search source until it has a destination", 
   }
   await paste();
   const error = within(
-    await screen.findByRole("dialog", { name: "Open message" }),
+    await screen.findByRole("dialog", { name: "Message unavailable" }),
   );
   fireEvent.click(error.getByRole("button", { name: "OK" }));
   await waitFor(() => expect(document.activeElement).toBe(source));
