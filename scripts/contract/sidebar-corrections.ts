@@ -165,7 +165,7 @@ export function correctDirectoryFlags(
   const schemas = object(components.schemas, "newer schemas");
   const fields =
     name === "Channel"
-      ? ["shared", "group_constrained"]
+      ? ["shared", "group_constrained", "discoverable"]
       : ["group_constrained"];
   for (const model of [source, object(schemas[name], name)]) {
     const props = object(model.properties, name + " properties");
@@ -187,7 +187,11 @@ export function correctDirectoryFlags(
         );
   }
   const properties = { ...object(source.properties, name + " properties") };
+  // Discoverable is a non-pointer bool on 12.1 and is absent from the 10.10 model.
   for (const field of fields)
-    properties[field] = { type: "boolean", nullable: true };
+    properties[field] =
+      field === "discoverable"
+        ? { type: "boolean" }
+        : { type: "boolean", nullable: true };
   return { ...source, properties };
 }

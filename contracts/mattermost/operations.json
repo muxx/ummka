@@ -614,5 +614,24 @@
     "path": "/api/v4/channels/{channel_id}/bookmarks/{bookmark_id}/sort_order",
     "id": "UpdateChannelBookmarkSortOrder",
     "body": "json"
+  },
+  {
+    "file": "own-channel-join-request.yaml",
+    "method": "GET",
+    "path": "/api/v4/channels/{channel_id}/join_request",
+    "id": "GetMyChannelJoinRequest"
+  },
+  {
+    "file": "own-channel-join-request.yaml",
+    "method": "POST",
+    "path": "/api/v4/channels/{channel_id}/join_request",
+    "id": "SubmitChannelJoinRequest",
+    "body": "json"
+  },
+  {
+    "file": "own-channel-join-request.yaml",
+    "method": "DELETE",
+    "path": "/api/v4/channels/{channel_id}/join_request",
+    "id": "WithdrawMyChannelJoinRequest"
   }
 ]

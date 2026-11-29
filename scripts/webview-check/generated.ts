@@ -648,6 +648,37 @@ export async function checkGeneratedRequests(ports: string[]) {
         user.username === "fixture",
       "generated-user",
     );
+    await fixtureStep("signed-channel-discoverability", async () => {
+      const api = new ChannelsApi(signed);
+      const channelId = "j".repeat(26);
+      const channel = await api.getChannel({ channelId });
+      check(
+        channel.id === channelId && channel.discoverable === false,
+        "generated-discoverable-channel",
+      );
+    });
+    await fixtureStep("signed-own-channel-join-request", async () => {
+      const api = new ChannelsApi(signed);
+      const target = { channelId: "q".repeat(26) };
+      const request = await api.submitChannelJoinRequest({
+        ...target,
+        submitChannelJoinRequestRequest: { message: "Fixture request" },
+      });
+      const current = await api.getMyChannelJoinRequest(target);
+      const withdrawn = await api.withdrawMyChannelJoinRequest(target);
+      check(
+        request.status === "pending" &&
+          request.channelId === target.channelId &&
+          request.userId === userId &&
+          current.id === request.id &&
+          current.status === "pending" &&
+          current.message === "Fixture request" &&
+          withdrawn.id === request.id &&
+          withdrawn.status === "withdrawn" &&
+          withdrawn.message === "",
+        "signed own channel join request lifecycle",
+      );
+    });
     const rootSession = new Configuration(accountRoot);
     await checkTeamLoadOwnership(accountPrefix.rid, accountRoot.rid);
     check(

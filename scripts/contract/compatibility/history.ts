@@ -1408,6 +1408,166 @@ for (const [source, expectedTeam, expectedName] of [
   assert.equal(found.teamId, expectedTeam);
   assert.equal(found.deleteAt, 0);
 }
+const ordinaryChannel = await closedReader.getChannel({
+  channelId: channel.id,
+});
+assert.equal(
+  ordinaryChannel.discoverable,
+  version === "12.1.0" ? false : undefined,
+);
+const requestable = await (
+  await create(
+    "channels",
+    {
+      team_id: team.id,
+      name: "accessible-by-request",
+      display_name: "Accessible by request",
+      type: "P",
+      discoverable: true,
+    },
+    token,
+  )
+).json();
+const ownerChannel = await new ChannelsApi(session).getChannel({
+  channelId: requestable.id,
+});
+assert.equal(
+  ownerChannel.discoverable,
+  version === "12.1.0" ? true : undefined,
+);
+if (version === "12.1.0") {
+  const visible = await closedReader.getChannel({ channelId: requestable.id });
+  assert.equal(visible.id, requestable.id);
+  assert.equal(visible.discoverable, true);
+} else {
+  await assert.rejects(
+    closedReader.getChannel({ channelId: requestable.id }),
+    (error: unknown) =>
+      error instanceof ResponseError && error.response.status === 403,
+  );
+}
+const target = { channelId: requestable.id };
+async function joinFailure(operation: Promise<unknown>, status: number) {
+  const result = await operation.catch((error: unknown) => error);
+  assert.ok(result instanceof ResponseError);
+  assert.equal(result.response.status, status);
+  return result.response;
+}
+if (version === "12.1.0") {
+  const loggedOut = new ChannelsApi(new Configuration({ basePath: base }));
+  await joinFailure(loggedOut.getMyChannelJoinRequest(target), 401);
+  assert.equal(
+    await (
+      await joinFailure(closedReader.getMyChannelJoinRequest(target), 404)
+    ).text(),
+    "",
+  );
+  const forbidden = await joinFailure(
+    closedReader.submitChannelJoinRequest({
+      channelId: closed.id,
+      submitChannelJoinRequestRequest: {},
+    }),
+    403,
+  );
+  assert.equal(
+    (await forbidden.json()).id,
+    "api.channel.discoverable_join_request.not_discoverable.app_error",
+  );
+  const message = "🧭".repeat(500);
+  await joinFailure(
+    closedReader.submitChannelJoinRequest({
+      ...target,
+      submitChannelJoinRequestRequest: { message: message + "🧭" },
+    }),
+    400,
+  );
+  const submit = () =>
+    closedReader.submitChannelJoinRequest({
+      ...target,
+      submitChannelJoinRequestRequest: { message },
+    });
+  const submitted = await submit();
+  assert.ok(submitted.status === "pending");
+  assert.equal(submitted.channelId, target.channelId);
+  assert.equal(submitted.userId, reader.id);
+  assert.equal(submitted.message, message);
+  assert.deepEqual(
+    await closedReader.getMyChannelJoinRequest(target),
+    submitted,
+  );
+  assert.deepEqual(await submit(), submitted);
+  const owner = new ChannelsApi(session);
+  assert.equal(
+    await (
+      await joinFailure(owner.getMyChannelJoinRequest(target), 404)
+    ).text(),
+    "",
+  );
+  const otherWithdrawal = await joinFailure(
+    owner.withdrawMyChannelJoinRequest(target),
+    404,
+  );
+  assert.equal(
+    (await otherWithdrawal.json()).id,
+    "app.channel.join_request.not_found.app_error",
+  );
+  assert.deepEqual(
+    await closedReader.getMyChannelJoinRequest(target),
+    submitted,
+  );
+  await joinFailure(readerPosts.getPostsForChannel(target), 403);
+  const pendingMemberships = await closedReader.getChannelMembersForUser({
+    teamId: team.id,
+    userId: "me",
+  });
+  assert.ok(
+    !pendingMemberships.some((row) => row.channelId === target.channelId),
+  );
+  const withdrawn = await closedReader.withdrawMyChannelJoinRequest(target);
+  assert.equal(withdrawn.status, "withdrawn");
+  assert.equal(withdrawn.id, submitted.id);
+  assert.equal(withdrawn.message, "");
+  assert.equal(
+    await (
+      await joinFailure(closedReader.getMyChannelJoinRequest(target), 404)
+    ).text(),
+    "",
+  );
+  const absentWithdrawal = await joinFailure(
+    closedReader.withdrawMyChannelJoinRequest(target),
+    404,
+  );
+  assert.equal(
+    (await absentWithdrawal.json()).id,
+    "app.channel.join_request.not_found.app_error",
+  );
+  console.log(
+    `Mattermost ${version} verified discovery and the signed own request lifecycle, including private history, a second account and 500 Unicode code points.`,
+  );
+} else {
+  for (const operation of [
+    () => closedReader.getMyChannelJoinRequest(target),
+    () =>
+      closedReader.submitChannelJoinRequest({
+        ...target,
+        submitChannelJoinRequestRequest: {},
+      }),
+    () => closedReader.withdrawMyChannelJoinRequest(target),
+  ]) {
+    const missing = await joinFailure(operation(), 404);
+    assert.equal((await missing.json()).id, "api.context.404.app_error");
+  }
+  console.log(
+    `Mattermost ${version} verified that all three own join request methods are unavailable.`,
+  );
+}
+const membershipsAfterPreview = await closedReader.getChannelMembersForUser({
+  teamId: team.id,
+  userId: "me",
+});
+assert.ok(
+  !membershipsAfterPreview.some((row) => row.channelId === requestable.id),
+);
 console.log(
   `Mattermost ${version} verified signed metadata for one channel, DM and group, and the three expected HTTP errors.`,
 );

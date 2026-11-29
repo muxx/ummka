@@ -152,11 +152,37 @@ export function buildSpecification(
   const components: Record<string, Fields> = Object.create(null);
   const paths: Record<string, Fields> = Object.create(null);
 
+  const joinRequestsFile = "own-channel-join-request.yaml";
+  const joinRequestModels = new Set([
+    "PendingChannelJoinRequest",
+    "ChannelJoinRequest",
+    "ImmediateChannelJoinApproval",
+    "SubmitChannelJoinRequestResult",
+  ]);
+
   function includeComponent(kind: string, name: string) {
     components[kind] ??= Object.create(null);
     const group = components[kind];
     if (Object.hasOwn(group, name)) return;
     const upstream = object(original[kind], `components/${kind}`);
+    if (kind === "schemas" && joinRequestModels.has(name)) {
+      const newer = object(
+        read("definitions-12.1.0.yaml").components,
+        "components",
+      );
+      if (
+        Object.hasOwn(upstream, name) ||
+        Object.hasOwn(object(newer.schemas, "schemas"), name)
+      )
+        throw new Error(`Review the upstream join request model ${name}`);
+      const local = object(
+        read(joinRequestsFile).components,
+        "supplemental components",
+      );
+      group[name] = object(object(local.schemas, "schemas")[name], name);
+      visit(group[name]);
+      return;
+    }
     if (kind === "schemas" && name === "PostInfo") {
       group[name] = postInfoSchema(upstream, read("definitions-12.1.0.yaml"));
       visit(group[name]);
@@ -336,6 +362,13 @@ export function buildSpecification(
       throw new Error(`Invalid HTTP method in the operation catalog: ${verb}`);
     if (!path.startsWith("/api/v4/"))
       throw new Error(`Expected a REST v4 path: ${path}`);
+    if (
+      file === joinRequestsFile &&
+      ["channels.yaml", "channels-12.1.0.yaml"].some((filename) =>
+        Object.hasOwn(read(filename), path),
+      )
+    )
+      throw new Error(`Review the upstream join request route ${path}`);
     const sourcePath = object(read(file)[path], path);
     const originalOperation = object(sourcePath[method], `${method} ${path}`);
     let operation = originalOperation;

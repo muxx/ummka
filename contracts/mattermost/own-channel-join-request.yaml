@@ -1,0 +1,97 @@
+# https://github.com/mattermost/mattermost/blob/243e3d0135203ab9166fe8f2873b07f697b06fd4/server/channels/api4/channel_join_request.go
+# https://github.com/mattermost/mattermost/blob/243e3d0135203ab9166fe8f2873b07f697b06fd4/server/public/model/channel_join_request.go
+/api/v4/channels/{channel_id}/join_request:
+  parameters:
+    - name: channel_id
+      in: path
+      required: true
+      schema: { type: string }
+  get:
+    tags: [channels]
+    operationId: GetMyChannelJoinRequest
+    responses:
+      "200":
+        description: The session user's current pending request.
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChannelJoinRequest" }
+      "404":
+        description: No pending request, or the server does not offer this route.
+  post:
+    tags: [channels]
+    operationId: SubmitChannelJoinRequest
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              message: { type: string, maxLength: 500 }
+    responses:
+      "201":
+        description: The pending request or immediate approval.
+        content:
+          application/json:
+            schema:
+              { $ref: "#/components/schemas/SubmitChannelJoinRequestResult" }
+  delete:
+    tags: [channels]
+    operationId: WithdrawMyChannelJoinRequest
+    responses:
+      "200":
+        description: The withdrawn request.
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChannelJoinRequest" }
+      "404":
+        description: No pending request to withdraw.
+components:
+  schemas:
+    ChannelJoinRequest:
+      type: object
+      required:
+        [
+          id,
+          channel_id,
+          user_id,
+          message,
+          status,
+          denial_reason,
+          create_at,
+          update_at,
+          reviewed_by,
+          reviewed_at,
+        ]
+      properties:
+        id: { type: string }
+        channel_id: { type: string }
+        user_id: { type: string }
+        message: { type: string }
+        status: { type: string, enum: [pending, approved, denied, withdrawn] }
+        denial_reason: { type: string }
+        create_at: { type: integer, format: int64 }
+        update_at: { type: integer, format: int64 }
+        reviewed_by: { type: string }
+        reviewed_at: { type: integer, format: int64 }
+    PendingChannelJoinRequest:
+      allOf:
+        - $ref: "#/components/schemas/ChannelJoinRequest"
+        - type: object
+          required: [status]
+          properties:
+            status: { type: string, enum: [pending] }
+    ImmediateChannelJoinApproval:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [approved] }
+    SubmitChannelJoinRequestResult:
+      oneOf:
+        - $ref: "#/components/schemas/PendingChannelJoinRequest"
+        - $ref: "#/components/schemas/ImmediateChannelJoinApproval"
+      discriminator:
+        propertyName: status
+        mapping:
+          pending: "#/components/schemas/PendingChannelJoinRequest"
+          approved: "#/components/schemas/ImmediateChannelJoinApproval"

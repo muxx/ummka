@@ -17,6 +17,7 @@ export interface Channel {
     lastRootPostAt?: number;
     shared?: boolean | null;
     groupConstrained?: boolean | null;
+    discoverable?: boolean;
 }
 export declare function instanceOfChannel(value: object): value is Channel;
 export declare function ChannelFromJSON(json: any): Channel;
