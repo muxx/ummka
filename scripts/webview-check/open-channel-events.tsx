@@ -232,6 +232,8 @@ export async function checkOpenChannelEvents(
             throw Error("The live edit replaced the thread draft");
           fireEvent.click(thread.getByRole("button", { name: "Close thread" }));
           await waitFor(() => {
+            if (reply.isConnected)
+              throw Error("Closing the thread did not retire its reply field");
             if (
               mode === "flat" &&
               !item("q")?.textContent?.includes("Edited event reply")
@@ -244,7 +246,9 @@ export async function checkOpenChannelEvents(
             )
               throw Error("CRT did not update its root summary");
           }, options);
-          openThread(first);
+          const reopenedRoot = item("a");
+          if (!reopenedRoot) throw Error("Published root missing on reopening");
+          openThread(reopenedRoot);
           const reopenedPane = await room.findByRole(
             "complementary",
             { name: "Thread" },
