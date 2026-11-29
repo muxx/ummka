@@ -32,6 +32,7 @@ fn person(index: usize, time: Option<i64>) -> ChannelProfile {
         is_bot: false,
         is_guest: true,
         remote_username: String::new(),
+        name_observation: None,
     }
 }
 fn lookup(ids: &[&str], names: &[&str]) -> ProfileQuery {
@@ -41,6 +42,19 @@ fn lookup(ids: &[&str], names: &[&str]) -> ProfileQuery {
     }
 }
 
+fn store(
+    db: &mut AccountHistory,
+    rows: &[ChannelProfile],
+) -> Result<Vec<ChannelProfile>, HistoryError> {
+    let load = db.begin_profile_load()?;
+    db.store_profiles(load, rows.to_vec())
+}
+
+fn fields(mut profile: ChannelProfile) -> ChannelProfile {
+    profile.name_observation = None;
+    profile
+}
+
 #[test]
 fn updates_are_atomic_and_versions_survive_reopening() {
     let root = tempdir().unwrap();
@@ -48,49 +62,49 @@ fn updates_are_atomic_and_versions_survive_reopening() {
     let mut current = person(10, None);
     let query = lookup(&[&current.id], &[]);
     assert_eq!(db.read_profiles(&query).unwrap(), ProfileLookup::default());
-    db.store_profiles(&[current.clone()]).unwrap();
+    store(&mut db, &[current.clone()]).unwrap();
     let mut partial = current.clone();
     partial.first_name.clear();
     partial.position.clear();
-    open(root.path()).store_profiles(&[partial]).unwrap();
+    store(&mut open(root.path()), &[partial]).unwrap();
     assert_eq!(
-        db.read_profiles(&query).unwrap().profiles[&current.id],
+        fields(db.read_profiles(&query).unwrap().profiles[&current.id].clone()),
         current
     );
     current.update_at = Some(0);
     current.username = "new-name".into();
     current.is_bot = true;
-    db.store_profiles(&[current.clone()]).unwrap();
+    store(&mut db, &[current.clone()]).unwrap();
     let mut other = open(root.path());
-    other.store_profiles(&[person(10, None)]).unwrap();
+    store(&mut other, &[person(10, None)]).unwrap();
     assert_eq!(
-        other.read_profiles(&query).unwrap().profiles[&current.id],
+        fields(other.read_profiles(&query).unwrap().profiles[&current.id].clone()),
         current
     );
     current.update_at = Some(85);
     current.last_picture_update = Some(-85);
     current.delete_at = Some(86);
     current.remote_username = "remote-user".into();
-    other.store_profiles(&[current.clone()]).unwrap();
-    db.store_profiles(&[person(10, Some(84))]).unwrap();
+    store(&mut other, &[current.clone()]).unwrap();
+    store(&mut db, &[person(10, Some(84))]).unwrap();
     assert_eq!(
-        db.read_profiles(&query).unwrap().profiles[&current.id],
+        fields(db.read_profiles(&query).unwrap().profiles[&current.id].clone()),
         current
     );
     let mut same_millisecond = current.clone();
     same_millisecond.position = "Earlier response arriving late".into();
-    db.store_profiles(&[same_millisecond]).unwrap();
+    store(&mut db, &[same_millisecond]).unwrap();
     assert_eq!(
-        other.read_profiles(&query).unwrap().profiles[&current.id],
+        fields(other.read_profiles(&query).unwrap().profiles[&current.id].clone()),
         current
     );
     current.update_at = Some(87);
     current.position = "New title".into();
-    db.store_profiles(&[current.clone()]).unwrap();
-    db.store_profiles(&[]).unwrap();
+    store(&mut db, &[current.clone()]).unwrap();
+    store(&mut db, &[]).unwrap();
     db.write(|tx|tx.execute_batch("CREATE TEMP TRIGGER reject_profile BEFORE INSERT ON channel_profile WHEN NEW.username='user-20' BEGIN SELECT RAISE(ABORT,'fixture'); END")).unwrap();
     assert_eq!(
-        db.store_profiles(&[person(10, Some(99)), person(20, Some(1))]),
+        store(&mut db, &[person(10, Some(99)), person(20, Some(1))]),
         Err(HistoryError::Storage)
     );
     drop(db);
@@ -98,7 +112,11 @@ fn updates_are_atomic_and_versions_survive_reopening() {
         .read_profiles(&lookup(&[&current.id], &["new-name", "user-20"]))
         .unwrap();
     assert_eq!(
-        total.profiles,
+        total
+            .profiles
+            .into_iter()
+            .map(|(id, profile)| (id, fields(profile)))
+            .collect::<BTreeMap<_, _>>(),
         BTreeMap::from([(current.id.clone(), current.clone())])
     );
     assert_eq!(
@@ -114,7 +132,7 @@ fn names_resolve_only_when_unambiguous_even_for_a_mixed_query() {
     let mut a = person(1, Some(10));
     let mut b = person(2, Some(300));
     b.username.clone_from(&a.username);
-    db.store_profiles(&[a.clone(), b.clone()]).unwrap();
+    store(&mut db, &[a.clone(), b.clone()]).unwrap();
     let mixed = db
         .read_profiles(&lookup(
             &[&a.id, &a.id],
@@ -122,7 +140,7 @@ fn names_resolve_only_when_unambiguous_even_for_a_mixed_query() {
         ))
         .unwrap();
     assert_eq!(mixed.profiles.len(), 1);
-    assert_eq!(mixed.profiles[&a.id], a);
+    assert_eq!(fields(mixed.profiles[&a.id].clone()), a);
     assert!(mixed.usernames.is_empty());
     assert!(
         db.read_profiles(&lookup(&[], &[&b.username]))
@@ -132,7 +150,7 @@ fn names_resolve_only_when_unambiguous_even_for_a_mixed_query() {
     );
     a.username = "renamed".into();
     a.update_at = Some(301);
-    db.store_profiles(&[a.clone()]).unwrap();
+    store(&mut db, &[a.clone()]).unwrap();
     let next = db
         .read_profiles(&lookup(&[&a.id], &[&b.username, &a.username]))
         .unwrap();
@@ -142,11 +160,142 @@ fn names_resolve_only_when_unambiguous_even_for_a_mixed_query() {
 }
 
 #[test]
+fn names_follow_dispatch_order_per_author_across_two_connections_and_restarts() {
+    let root = tempdir().unwrap();
+    let mut a = open(root.path());
+    let mut b = open(root.path());
+    let author = person(1, Some(100));
+    let neighbor = person(2, Some(100));
+    let unknown = person(3, None);
+    store(&mut a, &[author.clone(), neighbor.clone(), unknown.clone()]).unwrap();
+    let earlier = a.begin_profile_load().unwrap();
+    let later = b.begin_profile_load().unwrap();
+    let mut hidden = author.clone();
+    hidden.first_name.clear();
+    hidden.last_name.clear();
+    hidden.position.clear();
+    hidden.username = "discarded-same-revision-change".into();
+    let accepted = b.store_profiles(later, vec![hidden]).unwrap().remove(0);
+    assert!(accepted.name_observation.is_some());
+    let mut still_visible = neighbor.clone();
+    still_visible.first_name = "Changed neighbor".into();
+    let mut unversioned = unknown.clone();
+    unversioned.first_name.clear();
+    let published = a
+        .store_profiles(earlier, vec![author.clone(), still_visible, unversioned])
+        .unwrap();
+    assert_eq!(published[0].first_name, "");
+    assert_eq!(published[0].last_name, "");
+    assert_eq!(published[0].name_observation, accepted.name_observation);
+    drop((a, b));
+
+    let mut cold = open(root.path());
+    let snapshot = cold
+        .read_profiles(&lookup(&[&neighbor.id, &unknown.id], &[&author.username]))
+        .unwrap();
+    let saved = &snapshot.profiles[&author.id];
+    assert_eq!(saved.name_observation, accepted.name_observation);
+    assert_eq!(saved.first_name, "");
+    assert_eq!(saved.last_name, "");
+    assert_eq!(saved.username, author.username);
+    assert_eq!(saved.position, author.position);
+    assert_eq!(
+        snapshot.profiles[&neighbor.id].first_name,
+        "Changed neighbor"
+    );
+    assert_eq!(snapshot.profiles[&unknown.id], unknown);
+
+    let restored = store(&mut cold, std::slice::from_ref(&author))
+        .unwrap()
+        .remove(0);
+    assert_eq!(restored.first_name, author.first_name);
+    let observation = cold.begin_profile_load().unwrap();
+    let mut renamed = author.clone();
+    renamed.update_at = Some(101);
+    renamed.username = "renamed".into();
+    renamed.position = "New position".into();
+    let mut other = open(root.path());
+    store(&mut other, std::slice::from_ref(&author)).unwrap();
+    cold.store_profiles(observation, vec![renamed.clone()])
+        .unwrap();
+    let recent = other
+        .read_profiles(&lookup(
+            &[&author.id],
+            &[&renamed.username, &author.username],
+        ))
+        .unwrap();
+    assert_eq!(
+        recent.usernames,
+        BTreeMap::from([(renamed.username.clone(), author.id.clone())])
+    );
+    assert_eq!(fields(recent.profiles[&author.id].clone()), renamed);
+}
+
+#[test]
+fn reports_the_accepted_row_when_an_older_revision_arrives_late() {
+    let root = tempdir().unwrap();
+    let mut first = open(root.path());
+    let mut second = open(root.path());
+    let old = person(1, Some(100));
+    let delayed = first.begin_profile_load().unwrap();
+    let mut hidden = person(1, Some(101));
+    hidden.username = "new-login".into();
+    hidden.first_name.clear();
+    hidden.last_name.clear();
+    hidden.nickname = "New nickname".into();
+    hidden.position = "New position".into();
+    hidden.is_guest = false;
+    hidden.is_bot = true;
+    let accepted = store(&mut second, std::slice::from_ref(&hidden))
+        .unwrap()
+        .remove(0);
+
+    let neighbor = person(2, Some(8));
+    let returned = first
+        .store_profiles(delayed, vec![old.clone(), neighbor.clone()])
+        .unwrap();
+    assert_eq!(returned[0], accepted);
+    assert_eq!(fields(returned[1].clone()), neighbor);
+    assert_eq!(
+        store(&mut first, std::slice::from_ref(&old)).unwrap(),
+        vec![accepted.clone()]
+    );
+
+    let earlier_same = first.begin_profile_load().unwrap();
+    let mut fresh = hidden.clone();
+    fresh.nickname = "Current signed nickname".into();
+    let fresh = store(&mut second, &[fresh]).unwrap().remove(0);
+    let mut same = hidden.clone();
+    same.first_name = old.first_name.clone();
+    same.last_name = old.last_name.clone();
+    same.position = "Same revision signed position".into();
+    let same_result = first
+        .store_profiles(earlier_same, vec![same.clone()])
+        .unwrap()
+        .remove(0);
+    assert_eq!(same_result.first_name, "");
+    assert_eq!(same_result.last_name, "");
+    assert_eq!(same_result.position, same.position);
+    assert_eq!(same_result.name_observation, fresh.name_observation);
+
+    let undated = person(1, None);
+    assert_eq!(
+        store(&mut first, std::slice::from_ref(&undated)).unwrap(),
+        vec![undated]
+    );
+    let cold = open(root.path())
+        .read_profiles(&lookup(&[&hidden.id, &neighbor.id], &[]))
+        .unwrap();
+    assert_eq!(fields(cold.profiles[&hidden.id].clone()), hidden);
+    assert_eq!(fields(cold.profiles[&neighbor.id].clone()), neighbor);
+}
+
+#[test]
 fn validates_batches_and_expires_old_accounts_and_views() {
     let root = tempdir().unwrap();
     let mut old = open(root.path());
     let a = person(1, Some(3));
-    old.store_profiles(std::slice::from_ref(&a)).unwrap();
+    store(&mut old, std::slice::from_ref(&a)).unwrap();
     for bad in [
         ChannelProfile {
             id: "bad".into(),
@@ -172,7 +321,7 @@ fn validates_batches_and_expires_old_accounts_and_views() {
         a.clone(),
     ] {
         assert_eq!(
-            old.store_profiles(&[a.clone(), bad]),
+            store(&mut old, &[a.clone(), bad]),
             Err(HistoryError::InvalidDirectory)
         );
     }
@@ -180,14 +329,20 @@ fn validates_batches_and_expires_old_accounts_and_views() {
         assert_eq!(old.read_profiles(&bad), Err(HistoryError::InvalidDirectory));
     }
     let query = lookup(&[&a.id], &[&a.username]);
+    let late = old.begin_profile_load().unwrap();
     HistoryDatabase::retire_existing(root.path(), &account(), true).unwrap();
     assert_eq!(old.read_profiles(&query), Err(HistoryError::StaleOwner));
     assert_eq!(
-        old.store_profiles(&[person(1, Some(9))]),
+        store(&mut old, &[person(1, Some(9))]),
+        Err(HistoryError::StaleOwner)
+    );
+    let mut current = open(root.path());
+    assert_eq!(
+        current.store_profiles(late, vec![person(1, Some(9))]),
         Err(HistoryError::StaleOwner)
     );
     assert_eq!(
-        open(root.path()).read_profiles(&query).unwrap().profiles[&a.id],
+        fields(current.read_profiles(&query).unwrap().profiles[&a.id].clone()),
         a
     );
     HistoryDatabase::purge_account(root.path(), &account()).unwrap();
@@ -271,20 +426,55 @@ fn upgrades_populated_versions_and_rolls_back_a_failed_index() {
             assert!(current.read_sidebar(ME).unwrap().is_some());
         }
         let new = person(6, Some(10));
-        current.store_profiles(std::slice::from_ref(&new)).unwrap();
+        store(&mut current, std::slice::from_ref(&new)).unwrap();
         drop(current);
         assert!(matches!(
             HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..version]),
             Err(HistoryError::UnsupportedSchema)
         ));
         assert_eq!(
-            open(root.path())
-                .read_profiles(&lookup(&[], &[&new.username]))
-                .unwrap()
-                .profiles[&new.id],
+            fields(
+                open(root.path())
+                    .read_profiles(&lookup(&[], &[&new.username]))
+                    .unwrap()
+                    .profiles[&new.id]
+                    .clone()
+            ),
             new
         );
     }
+}
+
+#[test]
+fn migrates_populated_format_38_and_preserves_its_profile_and_index() {
+    let root = tempdir().unwrap();
+    let mut old = HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..38]).unwrap();
+    let owner = old.restore(&account()).unwrap();
+    old.write(&owner, |tx| {
+        tx.execute(
+            "INSERT INTO channel_profile(id,username,first_name,last_name,nickname,position,update_at,is_bot,is_guest,remote_username)
+             VALUES(?1,'reader','Allowed','Author','','Role',100,0,0,'')",
+            [ME],
+        )?;
+        Ok(())
+    }).unwrap();
+    drop(old);
+    let mut current = open(root.path());
+    let query = lookup(&[], &["reader"]);
+    let mut profile = current.read_profiles(&query).unwrap().profiles[ME].clone();
+    assert_eq!(profile.first_name, "Allowed");
+    assert_eq!(profile.name_observation, None);
+    profile.first_name.clear();
+    profile.last_name.clear();
+    store(&mut current, &[profile]).unwrap();
+    drop(current);
+    assert!(matches!(
+        HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..38]),
+        Err(HistoryError::UnsupportedSchema)
+    ));
+    let saved = open(root.path()).read_profiles(&query).unwrap();
+    assert_eq!(saved.profiles[ME].first_name, "");
+    assert_eq!(saved.profiles[ME].last_name, "");
 }
 
 #[test]
@@ -294,7 +484,7 @@ fn indexed_reads_cover_the_visible_subset_at_workspace_sizes() {
     for count in [100, 5000] {
         let rows: Vec<_> = (0..count).map(|n| person(n, Some(2))).collect();
         let started = Instant::now();
-        db.store_profiles(&rows).unwrap();
+        store(&mut db, &rows).unwrap();
         let write = started.elapsed();
         let query = ProfileQuery {
             ids: rows.iter().rev().take(50).map(|p| p.id.clone()).collect(),
@@ -305,7 +495,12 @@ fn indexed_reads_cover_the_visible_subset_at_workspace_sizes() {
         let read = started.elapsed();
         assert_eq!(result.profiles.len(), 100);
         assert_eq!(result.usernames.len(), 50);
-        eprintln!("profiles {count} rows: write {write:?}, read 100 {read:?}");
+        let started = Instant::now();
+        store(&mut db, &rows[..100]).unwrap();
+        let same_version = started.elapsed();
+        eprintln!(
+            "profiles {count} rows: write {write:?}, read 100 {read:?}, refresh 100 {same_version:?}"
+        );
     }
     db.read(|tx| {
         for (sql, index) in [

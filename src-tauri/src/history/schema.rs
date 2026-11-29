@@ -132,6 +132,9 @@ macro_rules! directory_objects {
         directory_objects!(@sidebar SIDEBAR_TEAM; $posts, $deletions; $joined_teams, $sidebar_channel, $composer_draft $(, $extra)*)
     };
     (@sidebar $sidebar_team:expr; $posts:expr, $deletions:expr; $joined_teams:expr, $sidebar_channel:expr, $composer_draft:expr $(, $extra:expr)* $(,)?) => {
+        directory_objects!(@profiles CHANNEL_PROFILE; $sidebar_team; $posts, $deletions; $joined_teams, $sidebar_channel, $composer_draft $(, $extra)*)
+    };
+    (@profiles $profiles:expr; $sidebar_team:expr; $posts:expr, $deletions:expr; $joined_teams:expr, $sidebar_channel:expr, $composer_draft:expr $(, $extra:expr)* $(,)?) => {
         [
             CREATE_OWNER,
             $posts,
@@ -154,7 +157,7 @@ macro_rules! directory_objects {
             SIDEBAR_CATEGORY,
             SIDEBAR_ITEM,
             SIDEBAR_ITEM_BY_CHANNEL,
-            CHANNEL_PROFILE,
+            $profiles,
             PROFILE_BY_USERNAME,
             WORKSPACE_SETTINGS,
             $composer_draft,
@@ -173,8 +176,11 @@ macro_rules! card_objects {
         card_objects!(@sidebar SIDEBAR_TEAM; $drafts $(, $extra)*)
     };
     (@sidebar $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
+        card_objects!(@profiles CHANNEL_PROFILE; $sidebar_team; $drafts $(, $extra)*)
+    };
+    (@profiles $profiles:expr; $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
         directory_objects!(
-            @sidebar $sidebar_team; POSTS_V31, DELETIONS_V31;
+            @profiles $profiles; $sidebar_team; POSTS_V31, DELETIONS_V31;
             JOINED_TEAM_V19,
             SIDEBAR_CHANNEL_V19,
             $drafts,
@@ -838,8 +844,27 @@ pub(super) const MIGRATIONS: &[Migration] = &[
             VISIBILITY_VERSION_INDEX
         ),
     },
+    Migration {
+        statements: &[
+            "ALTER TABLE channel_profile ADD COLUMN name_observation INTEGER CHECK (name_observation > 0)",
+        ],
+        objects: &card_objects!(
+            @profiles CHANNEL_PROFILE_V39; SIDEBAR_TEAM_V37;
+            COMPOSER_DRAFT_V36,
+            PENDING_POST_FILE,
+            TEXT_DRAFT_ORDER,
+            ACTIVE_DIRECT_BY_CHANNEL,
+            SERVER_DRAFT,
+            SERVER_DRAFT_TEAM,
+            SERVER_DRAFT_STATE,
+            SERVER_DRAFT_ORDER,
+            CONVERSATION_VISIBILITY,
+            VISIBILITY_VERSION_INDEX
+        ),
+    },
 ];
 
+const CHANNEL_PROFILE_V39: &str = include_str!("migrations/0039_channel_profile_schema.sql");
 const CONVERSATION_VISIBILITY: &str = include_str!("migrations/0038_conversation_visibility.sql");
 const VISIBILITY_VERSION_INDEX: &str =
     "CREATE INDEX conversation_visibility_versions ON conversation_visibility(version)";

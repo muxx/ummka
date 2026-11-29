@@ -357,7 +357,12 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
                 "read_saved_profiles",
                 json!({"rid":0,"query":{"ids":[],"usernames":[]}}),
             ),
-            ("store_channel_profiles", json!({"rid":0,"profiles":[]})),
+            ("begin_channel_profile_load", json!({"rid":0})),
+            (
+                "store_channel_profiles",
+                json!({"rid":0,"load":0,"profiles":[]}),
+            ),
+            ("cancel_channel_profile_load", json!({"rid":0,"load":0})),
             (
                 "read_saved_post",
                 json!({"rid":0,"channelId":"x","postId":"y"}),

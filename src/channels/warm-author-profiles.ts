@@ -17,6 +17,33 @@ function strictlyNewer(first: ChannelProfile, second: ChannelProfile) {
   );
 }
 
+function withLatestName(row: ChannelProfile, other: ChannelProfile) {
+  if (
+    row.updateAt === null ||
+    row.updateAt !== other.updateAt ||
+    other.nameObservation === undefined ||
+    BigInt(row.nameObservation ?? "0") >= BigInt(other.nameObservation)
+  )
+    return row;
+  const { firstName, lastName, nameObservation } = other;
+  return { ...row, firstName, lastName, nameObservation };
+}
+
+function canReplaceWithSaved(
+  prior: Entry | null | undefined,
+  candidate: ChannelProfile | undefined,
+  crossed: boolean | undefined,
+) {
+  if (!candidate || !prior) return !crossed;
+  if (strictlyNewer(candidate, prior.profile)) return true;
+  return (
+    !crossed &&
+    prior.source !== "server" &&
+    !strictlyNewer(prior.profile, candidate) &&
+    !(candidate.updateAt === null && prior.profile.updateAt !== null)
+  );
+}
+
 export function createWarmAuthorProfiles() {
   // Null records a server omission or refusal. A saved row cannot replace it.
   const rows = new Map<string, Entry | null>();
@@ -93,33 +120,38 @@ export function createWarmAuthorProfiles() {
           const applied = new Map<string, boolean>();
           let replaced = false;
           for (const id of observed) {
-            if (!pending[source].has(id)) continue;
             const prior = rows.get(id);
             if (source === "saved" && prior === null) continue;
             const candidate = profile(id);
             if (
-              source === "saved" &&
-              pending.saved.get(id) &&
-              (!candidate || !prior || !strictlyNewer(candidate, prior.profile))
-            )
+              !pending[source].has(id) ||
+              (source === "saved" &&
+                !canReplaceWithSaved(prior, candidate, pending.saved.get(id)))
+            ) {
+              if (prior && candidate) {
+                // A known same-version name follows the device's dispatch
+                // order even when this particular view has a newer full row.
+                const profile = withLatestName(prior.profile, candidate);
+                if (profile !== prior.profile) {
+                  rows.set(id, { ...prior, profile });
+                  replaced = true;
+                }
+              }
               continue;
+            }
             let next: Entry | null | undefined;
             if (candidate) {
-              if (
-                source === "saved" &&
-                prior &&
-                ((candidate.updateAt === null &&
-                  prior.profile.updateAt !== null) ||
-                  strictlyNewer(prior.profile, candidate) ||
-                  (prior.source === "server" &&
-                    !strictlyNewer(candidate, prior.profile)))
-              )
-                continue;
               const verifiedBy = prior?.verifiedBy ?? new WeakSet<object>();
               next =
                 prior && strictlyNewer(prior.profile, candidate)
                   ? prior
-                  : { profile: candidate, source, verifiedBy };
+                  : {
+                      profile: prior
+                        ? withLatestName(candidate, prior.profile)
+                        : candidate,
+                      source,
+                      verifiedBy,
+                    };
               if (receipt) verifiedBy.add(receipt);
             } else if (source === "server") next = null;
             rows.delete(id);

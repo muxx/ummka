@@ -1,3 +1,21 @@
+export function refreshNavigation<
+  T,
+  Load extends NonNullable<unknown>,
+  Published = boolean,
+>(
+  signal: AbortSignal | undefined,
+  begin: () => Promise<Load>,
+  fetchRows: (load: Load) => Promise<T>,
+  publish: (load: Load, rows: T) => Promise<Published>,
+  cancel: (load: Load) => Promise<void>,
+): Promise<Published>;
+export function refreshNavigation<T, Load, Published = boolean>(
+  signal: AbortSignal | undefined,
+  begin: () => Promise<Load | null>,
+  fetchRows: (load: Load) => Promise<T>,
+  publish: (load: Load, rows: T) => Promise<Published>,
+  cancel: (load: Load) => Promise<void>,
+): Promise<Published | false>;
 export async function refreshNavigation<T, Load, Published = boolean>(
   signal: AbortSignal | undefined,
   begin: () => Promise<Load | null>,

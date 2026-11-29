@@ -866,15 +866,23 @@ export async function openAccountRestConnection(
       );
     },
     refreshSavedProfiles(query: VisibleProfileQuery, signal?: AbortSignal) {
-      return readWhileOpen(async () => {
-        const profiles = await loadVisibleProfiles(config, query, signal);
-        signal?.throwIfAborted();
-        if (retired) throw "cancelled";
-        if (profiles.length)
-          await invoke<void>("store_channel_profiles", { rid, profiles });
-        signal?.throwIfAborted();
-        return profiles;
-      });
+      return withAccountLifetime(
+        (active) =>
+          refreshNavigation(
+            active,
+            () => invoke<number>("begin_channel_profile_load", { rid }),
+            () => loadVisibleProfiles(config, query, active),
+            (load, profiles) =>
+              invoke<ChannelProfile[]>("store_channel_profiles", {
+                rid,
+                load,
+                profiles,
+              }),
+            (load) =>
+              invoke<void>("cancel_channel_profile_load", { rid, load }),
+          ),
+        signal,
+      );
     },
     readProfileImage(profile: ProfileImageIdentity, signal?: AbortSignal) {
       return readWhileOpen(
