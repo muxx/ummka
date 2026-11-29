@@ -7,12 +7,25 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 
 // Exercise the same Binder client and binary pipe on Android 24 and the current target.
 internal fun checkImageService(context: Context, png: ByteArray) {
     val file = File.createTempFile("sample-image", null, context.cacheDir)
     try {
         file.writeBytes(png)
+        val client = PdfClient(context)
+        val (abandoned, brokenOutput) = ParcelFileDescriptor.createPipe()
+        abandoned.close()
+        val brokenResult = brokenOutput.use {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { input ->
+                client.image(input.fd, 200, 200, brokenOutput.fd)
+            }
+        }
+        check(brokenResult != "null" && JSONObject(brokenResult).getString("error") == "storage") {
+            "Expected an image storage error when the consumer closed the pipe, received $brokenResult"
+        }
+
         val (source, output) = ParcelFileDescriptor.createPipe()
         val read = FutureTask {
             ParcelFileDescriptor.AutoCloseInputStream(source).use { it.readBytes() }
@@ -20,7 +33,7 @@ internal fun checkImageService(context: Context, png: ByteArray) {
         Thread(read, "test-attachment-image").start()
         val result = output.use {
             ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { input ->
-                PdfClient(context).image(input.fd, 200, 200, output.fd)
+                client.image(input.fd, 200, 200, output.fd)
             }
         }
         check(result == "null") { "Image service returned $result" }
