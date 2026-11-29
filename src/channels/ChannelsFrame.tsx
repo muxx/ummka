@@ -475,8 +475,13 @@ export function ChannelsFrame({
             type="button"
             onClick={(event) => onTeam(event.currentTarget)}
             aria-label={`${labels.chooseTeam}, ${teamName}`}
+            aria-haspopup="dialog"
+            title={teamName}
           >
-            <span>{teamName}</span>
+            <span className="channels-team__icon" aria-hidden="true">
+              {Array.from(teamName)[0]}
+            </span>
+            <span className="channels-team__name">{teamName}</span>
             <Chevron direction="down" />
           </button>
           {dismissNavigation && (
