@@ -123,7 +123,7 @@ import { checkRoleReads } from "./role-reads.ts";
 import { checkSparseSavedPages } from "./saved-page-access.ts";
 import { checkSearchScopePolicy } from "./search-scope.ts";
 import { expectedNavigationPost } from "./search-target.ts";
-import { checkSidebarReads } from "./sidebar.ts";
+import { checkChannelFavorites, checkSidebarReads } from "./sidebar.ts";
 import { checkSidebarCounters } from "./sidebar-counters.ts";
 import { checkSyncedDrafts } from "./synced-drafts.ts";
 import { checkTeamChannelChanges } from "./team-channel-changes.ts";
@@ -1452,6 +1452,18 @@ for (const groupTeam of [team, emptyTeam]) {
     assert.equal(linked.channelId, group.id);
   }
 }
+await checkChannelFavorites(
+  groupReader,
+  reader.id,
+  team.id,
+  emptyTeam.id,
+  channelId,
+  dm.id,
+  group.id,
+);
+console.log(
+  `Mattermost ${version} verified favorite and unfavorite for a channel, DM, and the same group in two teams.`,
+);
 assert.deepEqual(
   await readGroupLinkDestination(outsider, observer.id, team.name, group.name),
   { kind: "unavailable" },

@@ -157,7 +157,7 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
     async function verifyGroup() {
       async function visitSource() {
         openChannelNavigation(host, "Channels");
-        click(await ui.findByRole("button", { name: /north, south/ }));
+        click(await ui.findByRole("button", { name: "north, south" }));
         await ui.findByText("Original group history");
         return ui.findByRole<HTMLTextAreaElement>("textbox", {
           name: /^Message .*north, south/,

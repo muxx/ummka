@@ -5131,3 +5131,86 @@ test.each(["same account", "different account"])(
     expect(account.openRecipientConversation).toHaveBeenCalledTimes(1);
   },
 );
+
+test("adding a favorite after a cross-team system reply link preserves the anchored thread and draft", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly callback: () => void) {}
+      observe(node: HTMLElement) {
+        if (!node.classList.contains("workspace-window")) return;
+        Object.defineProperty(node, "clientWidth", {
+          configurable: true,
+          get: () => 1180,
+        });
+        this.callback();
+      }
+      disconnect() {}
+    },
+  );
+  const { account } = namedPost({ cross: true });
+  const original = account.readTeamSidebar.getMockImplementation();
+  let confirmed = false;
+  account.readTeamSidebar.mockImplementation(async (teamId) => {
+    const snapshot = await original?.(teamId);
+    if (!snapshot) return null;
+    const moved = confirmed && teamId === summer;
+    return {
+      ...snapshot,
+      data: {
+        channels: snapshot.data.channels,
+        categories: [
+          {
+            id: `favorites-${teamId}`,
+            kind: "favorites",
+            displayName: "Favorites",
+            sorting: "manual",
+            muted: false,
+            collapsed: false,
+            channelIds: moved ? [design] : [],
+          },
+          ...snapshot.data.categories.map((row) => ({
+            ...row,
+            channelIds: row.channelIds.filter((id) => !moved || id !== design),
+          })),
+        ],
+      },
+    };
+  });
+  account.moveSidebarChannels.mockImplementation(async () => {
+    confirmed = true;
+  });
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  act(() => enqueue("favorite-link", namedHref(reply.id, "summer")));
+  const opened = await screen.findByText(reply.message);
+  await waitFor(() =>
+    expect(acks).toEqual([
+      { id: "favorite-link", row: reply.id, thread: true },
+    ]),
+  );
+  const draft =
+    await screen.findByDisplayValue<HTMLTextAreaElement>("Unfinished reply");
+  fireEvent.change(draft, { target: { value: "Draft after the signed link" } });
+  const star = await screen.findByRole("button", { name: "Add to favorites" });
+  star.focus();
+  await userEvent.keyboard("{Enter}");
+  await screen.findByText("Channel added to favorites");
+  expect(
+    within(screen.getByRole("region", { name: "Favorites" })).getByRole(
+      "button",
+      { name: "Design" },
+    ),
+  ).toBeTruthy();
+  expect(star.getAttribute("aria-pressed")).toBe("true");
+  expect(document.activeElement).toBe(star);
+  expect(opened.isConnected).toBe(true);
+  expect(draft.isConnected && draft.value).toBe("Draft after the signed link");
+  expect(account.moveSidebarChannels).toHaveBeenCalledExactlyOnceWith(
+    summer,
+    `favorites-${summer}`,
+    [design],
+    "menu",
+    expect.any(AbortSignal),
+  );
+  expect(acks).toEqual([{ id: "favorite-link", row: reply.id, thread: true }]);
+});

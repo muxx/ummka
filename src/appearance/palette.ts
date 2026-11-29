@@ -25,6 +25,7 @@ export const auroraColors: Readonly<Record<PaletteMode, ThemeColors>> = {
   },
 };
 
+const lightAccent = "#22706a";
 const surfaces = {
   light: {
     canvas: "#ffffff",
@@ -39,7 +40,9 @@ const surfaces = {
     divider: "#dde3ea",
     "strong-divider": "#bfc9d4",
     "field-border": "#7d8a99",
-    accent: "#22706a",
+    accent: lightAccent,
+    "feedback-check": auroraColors.light.presence,
+    "feedback-shadow": "0 12px 42px #0618392b",
     "accent-tint": "#e1f1e9",
     focus: "#2b7f78",
     link: "#176156",
@@ -61,7 +64,9 @@ const surfaces = {
     divider: "#273345",
     "strong-divider": "#3a4a5e",
     "field-border": "#5f7086",
-    accent: "#81c79d",
+    accent: auroraColors.dark.presence,
+    "feedback-check": lightAccent,
+    "feedback-shadow": "0 12px 40px #00000073",
     "accent-tint": "#1b3332",
     focus: "#81c79d",
     link: "#8fd9bd",

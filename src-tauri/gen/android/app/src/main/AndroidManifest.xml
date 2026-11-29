@@ -39,6 +39,8 @@
 
         <activity android:name=".BrowserSignInActivity" android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <service android:name=".PdfReaderService" android:process=":pdf"
+            android:exported="false" android:isolatedProcess="true" />
         <provider
             android:name=".OriginalViewerProvider"
             android:authorities="${applicationId}.original-viewer"

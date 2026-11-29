@@ -17,6 +17,7 @@ import {
   openChannelNavigation,
 } from "./account-team-window.tsx";
 import { checkAvailableDirectoryWindow } from "./available-directory-window.ts";
+import { checkChannelFavorite } from "./channel-favorite.ts";
 import {
   checkChannelFilePicker,
   checkThreadFilePicker,
@@ -400,6 +401,9 @@ async function checkBrowserWorkspace(
     throw Error(
       "A compact conversation with no replies must open its thread from the message menu",
     );
+  await fixtureStep("channel-favorite", () =>
+    checkChannelFavorite(host, townDraft, true),
+  );
   openThreadFromMessageMenu(townActions);
   const thread = await ui.findByRole("complementary", { name: "Thread" });
   const reply = await within(thread).findByText(

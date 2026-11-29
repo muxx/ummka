@@ -2279,7 +2279,7 @@ test.each([
     const dialog = await screen.findByRole("dialog", { name: "Home" });
     const action = await within(dialog).findByRole(role, { name: item });
     if (role === "button") {
-      expect(within(dialog).getAllByRole("button")).toHaveLength(2);
+      expect(within(dialog).getAllByRole("button")).toHaveLength(3);
       expect(within(dialog).queryByRole("menu")).toBeNull();
       expect(dialog.querySelector(".collection-sheet-mark")).toBeNull();
     } else {

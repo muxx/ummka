@@ -1,0 +1,361 @@
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import "../empty-link-inbox.test-utils.ts";
+import { fixture, home, summer, winter } from "./navigation-app.test-utils.tsx";
+
+vi.mock("../mattermost/device-launch.ts", () => ({
+  getDeviceLaunchContext: vi.fn(),
+}));
+vi.mock("../mattermost/native-rest.ts", () => ({
+  openAccountRestConnection: vi.fn(),
+}));
+
+const add = "Add to favorites";
+const remove = "Remove from favorites";
+const managed = "Channels in managed categories cannot be added to favorites";
+const updated = "Channel added to favorites";
+
+function start(width = 1180, archivedHome = false) {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly callback: () => void) {}
+      observe(node: HTMLElement) {
+        if (!node.classList.contains("workspace-window")) return;
+        Object.defineProperty(node, "clientWidth", {
+          configurable: true,
+          get: () => width,
+        });
+        this.callback();
+      }
+      disconnect() {}
+    },
+  );
+  const { account } = fixture({ archivedHome });
+  let remote = false;
+  let saved = false;
+  const base = account.readTeamSidebar.getMockImplementation();
+  const originalRefresh = account.refreshTeamSidebar.getMockImplementation();
+  account.readTeamSidebar.mockImplementation(async (team) => {
+    const snapshot = await base?.(team);
+    if (!snapshot) return null;
+    return {
+      ...snapshot,
+      data: {
+        ...snapshot.data,
+        categories: [
+          {
+            id: `favorites-${team}`,
+            kind: "favorites",
+            displayName: "Personal stars",
+            sorting: "manual",
+            collapsed: false,
+            muted: false,
+            channelIds: saved && team === winter ? [home] : [],
+          },
+          ...snapshot.data.categories.map((item) => ({
+            ...item,
+            channelIds: item.channelIds.filter(
+              (channel) => team !== winter || !saved || channel !== home,
+            ),
+          })),
+        ],
+      },
+    };
+  });
+  account.refreshTeamSidebar.mockImplementation(async (...args) => {
+    saved = remote;
+    return originalRefresh?.(...args);
+  });
+  account.moveSidebarChannels.mockImplementation(async (_team, destination) => {
+    remote = destination.startsWith("favorites-");
+  });
+  return {
+    account,
+    setRemote(value: boolean) {
+      remote = value;
+    },
+  };
+}
+
+function deferred() {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { release, promise };
+}
+
+const star = () =>
+  document.querySelector<HTMLButtonElement>(".channel-favorite-star");
+const inFavorites = () =>
+  within(screen.getByRole("region", { name: "Favorites" })).getByRole(
+    "button",
+    { name: "Home" },
+  );
+
+test("the header and sidebar wait for the catalog, preserve the editor and keep focus on the chosen surface", async () => {
+  const { account } = start();
+  const user = userEvent.setup();
+  await waitFor(() => expect(star()?.title).toBe(add));
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Home…",
+  });
+  const feed = screen.getByRole("region", { name: "Channel messages" });
+  fireEvent.change(field, { target: { value: "Unsent text" } });
+  feed.scrollTop = 137;
+  account.refreshTeamSidebar.mockClear();
+  const write = deferred();
+  const submit = account.moveSidebarChannels.getMockImplementation();
+  account.moveSidebarChannels.mockImplementationOnce(async (...args) => {
+    await write.promise;
+    await submit?.(...args);
+  });
+
+  star()?.focus();
+  await user.keyboard("{Enter}{Enter}");
+  expect(document.activeElement).toBe(star());
+  expect(star()?.getAttribute("aria-pressed")).toBe("false");
+  expect(star()?.getAttribute("aria-busy")).toBe("true");
+  expect(account.moveSidebarChannels).toHaveBeenCalledExactlyOnceWith(
+    winter,
+    `favorites-${winter}`,
+    [home],
+    "menu",
+    expect.any(AbortSignal),
+  );
+  expect(screen.queryByRole("region", { name: "Favorites" })).toBeNull();
+  expect(account.refreshTeamSidebar).not.toHaveBeenCalled();
+
+  const opener = () => screen.getByRole("button", { name: "Actions for Home" });
+  fireEvent.click(opener());
+  const pending = within(
+    screen.getByRole("dialog", { name: "Home" }),
+  ).getByRole("button", { name: "Adding to favorites…" });
+  expect(pending.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(pending);
+  expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+  await act(async () => write.release());
+  await screen.findByText(updated);
+  expect(inFavorites()).toBeTruthy();
+  expect(star()?.getAttribute("aria-pressed")).toBe("true");
+  expect(
+    within(screen.getByRole("dialog")).getByRole("button", { name: remove }),
+  ).toBe(pending);
+  expect(document.activeElement).toBe(pending);
+  fireEvent(
+    screen.getByRole("dialog"),
+    new Event("cancel", { cancelable: true }),
+  );
+  expect(document.activeElement).toBe(opener());
+  expect(account.refreshTeamSidebar).toHaveBeenCalledExactlyOnceWith(
+    winter,
+    expect.any(AbortSignal),
+  );
+  expect(field.isConnected && field.value).toBe("Unsent text");
+  expect(feed.isConnected && feed.scrollTop).toBe(137);
+
+  fireEvent.click(opener());
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: remove }),
+  );
+  await screen.findByText("Channel removed from favorites");
+  expect(account.moveSidebarChannels).toHaveBeenLastCalledWith(
+    winter,
+    "channels",
+    [home],
+    "menu",
+    expect.any(AbortSignal),
+  );
+  expect(document.activeElement).toBe(opener());
+  expect(account.readManagedChannelCategories).toHaveBeenCalledOnce();
+});
+
+test("mobile verification after a lost response reads only, waits for confirmation and returns to the conversation menu", async () => {
+  const { account, setRemote } = start(390);
+  const quick = await screen.findByRole("button", { name: "Channel actions" });
+  await waitFor(() =>
+    expect(account.readManagedChannelCategories).toHaveBeenCalledOnce(),
+  );
+  const opener = screen.getByRole("button", { name: "Channel menu, Home" });
+  expect(star()).toBeNull();
+  account.refreshTeamSidebar.mockClear();
+  account.moveSidebarChannels.mockImplementationOnce(async () => {
+    setRemote(true);
+    throw new TypeError("Network", { cause: "network" });
+  });
+  account.refreshTeamSidebar.mockRejectedValueOnce(
+    new TypeError("Network", { cause: "network" }),
+  );
+  fireEvent.click(quick);
+  const dialog = () => within(screen.getByRole("dialog", { name: "Home" }));
+  fireEvent.click(await dialog().findByRole("button", { name: add }));
+  await screen.findByText("It is unclear whether this channel is in favorites");
+  expect(document.activeElement).toBe(opener);
+  expect(screen.queryByRole("region", { name: "Favorites" })).toBeNull();
+
+  fireEvent.click(quick);
+  const check = dialog().getByRole("button", { name: "Check favorites" });
+  expect(check.getAttribute("aria-pressed")).toBe("mixed");
+  fireEvent.click(check);
+  await screen.findByText(updated);
+  expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+  expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(2);
+  expect(document.activeElement).toBe(opener);
+  expect(inFavorites()).toBeTruthy();
+});
+
+test("opening the same menu retries failed assignments and keeps its focus; 403 confirms an assignment only by reading it", async () => {
+  const { account } = start();
+  const ready = deferred();
+  account.readManagedChannelCategories.mockRejectedValueOnce(
+    new TypeError("Network", { cause: "network" }),
+  );
+  account.readManagedChannelCategories.mockImplementationOnce(
+    async (teamId) => {
+      await ready.promise;
+      return { kind: "available", teamId, assignments: new Map() };
+    },
+  );
+  await waitFor(() =>
+    expect(star()?.title).toBe("Could not load categories: no connection"),
+  );
+  const opener = screen.getByRole("button", { name: "Actions for Home" });
+  fireEvent.click(opener);
+  const dialog = within(screen.getByRole("dialog", { name: "Home" }));
+  const item = dialog.getByRole("button", {
+    name: "Could not load categories: no connection",
+  });
+  expect(document.activeElement).toBe(item);
+  expect(item.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => ready.release());
+  expect(dialog.getByRole("button", { name: add })).toBe(item);
+  expect(document.activeElement).toBe(item);
+  expect(dialog.getByRole("status").textContent).toBe(add);
+  expect(account.moveSidebarChannels).not.toHaveBeenCalled();
+
+  account.moveSidebarChannels.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
+  account.readManagedChannelCategories.mockImplementationOnce(
+    async (teamId) => ({
+      kind: "available",
+      teamId,
+      assignments: new Map([[home, "Owners"]]),
+    }),
+  );
+  fireEvent.click(item);
+  await screen.findByText(managed);
+  expect(star()?.title).toBe(managed);
+  expect(star()?.getAttribute("aria-disabled")).toBe("true");
+  expect(account.readManagedChannelCategories).toHaveBeenCalledTimes(3);
+  expect(document.activeElement).toBe(opener);
+});
+
+test("the archive omits the favorite action on the header, row and phone", async () => {
+  start(390, true);
+  const quick = await screen.findByRole("button", { name: "Channel actions" });
+  fireEvent.click(quick);
+  const sheet = screen.getByRole("dialog", { name: "Home" });
+  expect(sheet.querySelector("[data-favorite-action]")).toBeNull();
+  expect(star()).toBeNull();
+  expect(screen.queryByRole("button", { name: "Actions for Home" })).toBeNull();
+});
+
+test("a successful late response from a previous team cannot publish a catalog or toast", async () => {
+  const { account } = start();
+  await waitFor(() => expect(star()?.title).toBe(add));
+  const write = deferred();
+  account.moveSidebarChannels.mockReturnValueOnce(write.promise);
+  fireEvent.click(screen.getByRole("button", { name: add }));
+  const signal = account.moveSidebarChannels.mock.calls[0]?.at(-1);
+  fireEvent.click(screen.getByRole("button", { name: "Switch team, Winter" }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Summer" }),
+  );
+  await screen.findByRole("heading", { name: "Other", level: 1 });
+  await waitFor(() =>
+    expect(account.readManagedChannelCategories).toHaveBeenLastCalledWith(
+      summer,
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(signal).toBeInstanceOf(AbortSignal);
+  expect((signal as AbortSignal).aborted).toBe(true);
+  const readCount = account.refreshTeamSidebar.mock.calls.length;
+  await act(async () => write.release());
+  expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(readCount);
+  expect(screen.queryByText(updated)).toBeNull();
+});
+
+test("the normal catalog read on reconnection resolves a changed favorite without any repeat write", async () => {
+  let online = true;
+  const network = vi
+    .spyOn(navigator, "onLine", "get")
+    .mockImplementation(() => online);
+  try {
+    const { account, setRemote } = start();
+    await waitFor(() => expect(star()?.title).toBe(add));
+    account.moveSidebarChannels.mockImplementationOnce(async () => {
+      setRemote(true);
+      throw new TypeError("Network", { cause: "network" });
+    });
+    account.refreshTeamSidebar.mockRejectedValueOnce(
+      new TypeError("Network", { cause: "network" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: add }));
+    await waitFor(() =>
+      expect(star()?.getAttribute("aria-pressed")).toBe("mixed"),
+    );
+    online = false;
+    act(() => window.dispatchEvent(new Event("offline")));
+    online = true;
+    act(() => window.dispatchEvent(new Event("online")));
+    await waitFor(() =>
+      expect(star()?.getAttribute("aria-pressed")).toBe("true"),
+    );
+    expect(inFavorites()).toBeTruthy();
+    expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+    expect(account.readManagedChannelCategories).toHaveBeenCalledOnce();
+  } finally {
+    network.mockRestore();
+  }
+});
+
+test("refusal or an unconfirmed write that did not apply keeps the previous favorite and waits for a new click", async () => {
+  const { account } = start();
+  await waitFor(() => expect(star()?.title).toBe(add));
+  const button = screen.getByRole("button", { name: add });
+  account.refreshTeamSidebar.mockClear();
+  account.moveSidebarChannels.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
+  fireEvent.click(button);
+  await screen.findByText(
+    "Could not add to favorites: the server declined the request",
+  );
+  expect(button.getAttribute("aria-pressed")).toBe("false");
+  expect(account.refreshTeamSidebar).not.toHaveBeenCalled();
+  expect(account.readManagedChannelCategories).toHaveBeenCalledOnce();
+
+  account.moveSidebarChannels.mockRejectedValueOnce(
+    new TypeError("Response lost", { cause: "network" }),
+  );
+  fireEvent.click(button);
+  await screen.findByText("Channel was not added to favorites");
+  expect(button.getAttribute("aria-pressed")).toBe("false");
+  expect(button.hasAttribute("aria-disabled")).toBe(false);
+  expect(account.moveSidebarChannels).toHaveBeenCalledTimes(2);
+  expect(account.refreshTeamSidebar).toHaveBeenCalledOnce();
+  fireEvent.click(button);
+  await screen.findByText(updated);
+  expect(account.moveSidebarChannels).toHaveBeenCalledTimes(3);
+});

@@ -26,7 +26,7 @@ import {
   type SwipeAndroid,
   type TapAndroid,
 } from "./android-webview.ts";
-import { cachedImageRestart } from "./cached-image-restart.ts";
+import { cachedFileRestart } from "./cached-file-restart.ts";
 import { respondToChannelMembers } from "./channel-members.ts";
 import { respondToChannelView } from "./channel-view.ts";
 import { collectionWindowFixture } from "./collection-window.ts";
@@ -48,6 +48,7 @@ import { respondToPostContext } from "./post-context.ts";
 import { respondToPostMutation } from "./post-mutations.ts";
 import { recipientWindowFixture } from "./recipient-window.ts";
 import { submissionFixture } from "./submit-post.ts";
+import { syncedDraftsFixture } from "./synced-drafts.ts";
 import { threadInboxWindowFixture } from "./thread-inbox-window.ts";
 import { respondToThreadList } from "./thread-list.ts";
 import { respondToThreadRead } from "./thread-read-state.ts";
@@ -119,6 +120,8 @@ export function webviewServers(
     "typing-cancel",
     "typing-stale",
     "typing-retired",
+    "synced-draft-user-abort",
+    "synced-draft-owner-close",
   ];
   const events = new EventEmitter();
   // Each fixture signal fires once and has no error event.
@@ -327,6 +330,7 @@ export function webviewServers(
   const settings = new Map<string, ServerResponse>();
   const entrySettings = new Map<string, ServerResponse>();
   const userId = "Abc01234567890123456789012";
+  const syncedDrafts = syncedDraftsFixture(events, userId);
   const channelMutationId = "teamchannelcontract".padEnd(26, "0");
   let teamChannelArchived = false;
   const remoteRecipient = "z".repeat(26);
@@ -848,6 +852,7 @@ export function webviewServers(
       return;
     }
     const url = new URL(req.url ?? "/", "https://localhost");
+    if (await syncedDrafts.handle(req, res, url)) return;
     const desktopExport =
       /^\/team\/chat\/desktop-export\/api\/v4\/files\/([qrzx])\1{25}$/u.exec(
         url.pathname,
@@ -2847,6 +2852,7 @@ export function webviewServers(
   });
   const windowEvents = windowEventsFixture();
   data.on("upgrade", (request, socket) => {
+    if (syncedDrafts.upgrade(request, socket)) return;
     if (eventWindow.upgrade(request, socket)) return;
     const url = new URL(request.url ?? "/", "https://localhost");
     if (url.pathname === "/team/chat/api/v4/websocket") {
@@ -3319,9 +3325,9 @@ export function webviewServers(
     untrustedRequests++;
     res.end();
   });
-  const imageRestart = cachedImageRestart(trusted);
+  const cacheRestart = cachedFileRestart(trusted);
   return {
-    servers: [data, control, foreign, imageRestart.server],
+    servers: [data, control, foreign, cacheRestart.server],
     progress: () =>
       `control=${controlProgress}, window data=${windowDataProgress}, data visits=${visits.length} [${visits.slice(-6).join(", ")}], completed Back steps=${stepIndex}`,
     onMacInputReady: ((send, completed?: (stage: string) => void) => {
@@ -3368,7 +3374,7 @@ export function webviewServers(
       sendEnter = () => send("KEYCODE_ENTER");
     },
     verify(platform: "macos" | "android") {
-      imageRestart.verify(platform === "android");
+      cacheRestart.verify(platform);
       viewer.verify(platform);
       assert.deepEqual(
         exportRequests,
@@ -3466,6 +3472,7 @@ export function webviewServers(
           "Missing native system-link request " + read,
         );
       windowEvents.verify();
+      syncedDrafts.verify();
       eventWindow.verify();
       assert.equal(
         offlineHistoryRequests,
@@ -3970,6 +3977,23 @@ export function webviewServers(
         "browser-action-confirmed",
         "live-categories",
         "live-channels",
+        "live-members",
+      );
+      assert.equal(liveVisibility.favoriteWrites, 2);
+      assert.equal(liveVisibility.townFavorite, false);
+      expected.push(
+        // The signed favorite controller reads the team's assignments on entry.
+        "live-config/client",
+        "live-favorite-write",
+        "live-favorite-write",
+        "live-categories",
+        "live-categories",
+        "live-categories",
+        "live-categories",
+        "live-channels",
+        "live-channels",
+        "live-channels",
+        "live-members",
         "live-members",
       );
       assert.equal(stepIndex, backSteps.length);

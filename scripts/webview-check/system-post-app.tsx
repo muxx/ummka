@@ -100,7 +100,7 @@ export async function checkSystemPostApp(
       return [x, y, width, height].map(Math.round).join(",");
     }
     return Error(
-      `system-post-flow expected=${expected} seen=${shown} focused=${active === post} active=${active?.tagName} workspace=${Boolean(host.querySelector(".workspace-window"))} pane=${host.querySelector<HTMLElement>(".channels-panes")?.dataset.page} notice=${notice?.textContent?.trim() || "none"} page=${document.visibilityState} windowFocus=${document.hasFocus()} row=${bounds(post)} feed=${bounds(feed)} channel=${feed?.dataset.channelId ?? "none"}`,
+      `system-post-flow expected=${expected} seen=${shown} focused=${active === post} active=${active?.tagName} workspace=${Boolean(host.querySelector(".workspace-window"))} pane=${host.querySelector<HTMLElement>(".channels-panes")?.dataset.page} notice=${JSON.stringify(notice?.textContent?.trim() || "none")} page=${document.visibilityState} windowFocus=${document.hasFocus()} row=${bounds(post)} feed=${bounds(feed)} channel=${feed?.dataset.channelId ?? "none"}`,
     );
   }
   function focusedTarget(id: string) {

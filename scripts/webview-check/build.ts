@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { cp, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "vite";
@@ -27,6 +28,9 @@ export async function buildWebviewFixture(
       "import.meta.env.VITE_UMMKA_CHECK_PORTS": JSON.stringify(
         ports.slice(0, 3).join(","),
       ),
+      "import.meta.env.VITE_UMMKA_CHECK_CACHE_RESTART_PORT": JSON.stringify(
+        ports[3],
+      ),
       "import.meta.env.VITE_UMMKA_CHECK_WORKSPACE_BACK":
         JSON.stringify(workspaceBackOnly),
     },
@@ -54,9 +58,17 @@ export async function buildWebviewFixture(
       ),
   );
   return JSON.stringify({
+    ...(platform === "macos" && {
+      identifier: "io.github.muxx.ummka.http-check",
+      productName: "ummka-http-check",
+    }),
     build: { frontendDist, beforeBuildCommand: null },
     plugins: {
-      ummkaFixture: { dataPort: ports[0], cacheRestartPort: ports[3] },
+      ummkaFixture: {
+        dataPort: ports[0],
+        cacheRestartPort: ports[3],
+        ...(platform === "macos" && { webkitStore: randomUUID() }),
+      },
     },
     app: {
       windows: [

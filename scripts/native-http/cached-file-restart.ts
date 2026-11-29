@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import https from "node:https";
+import { pdfFixture } from "./pdf.ts";
 
 // Three distinct, valid PNGs for the same File ID, including Mattermost's image/jpeg header.
 const pngs = {
@@ -10,10 +11,12 @@ const pngs = {
   preview:
     "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGOwqTgBRAwQCgAnbgXx/DpSjgAAAABJRU5ErkJggg==",
 };
-export function cachedImageRestart(trusted: https.ServerOptions) {
+export function cachedFileRestart(trusted: https.ServerOptions) {
+  const pdfs = pdfFixture();
   const calls: string[] = [];
   const file = "/image-restart/api/v4/files/CacheRestart01234567890123";
   const server = https.createServer(trusted, (req, res) => {
+    if (pdfs.handle(req, res)) return;
     assert.equal(req.method, "GET");
     assert.equal(req.headers.authorization, "Bearer fixture-cached-images");
     assert.equal(req.headers.cookie, undefined);
@@ -41,14 +44,16 @@ export function cachedImageRestart(trusted: https.ServerOptions) {
   });
   return {
     server,
-    verify(android: boolean) {
-      assert(!server.listening);
+    verify(platform: "macos" | "android") {
+      assert(!server.listening, "The cached file source is still reachable");
+      pdfs.verify(platform);
       assert.deepEqual(calls, [
-        ...(android ? ["policy"] : []),
+        ...(platform === "android" ? ["policy"] : []),
         "original",
         "thumbnail",
         "preview",
       ]);
+      console.log("Verified cached PDFs after stopping their HTTPS source.");
     },
   };
 }

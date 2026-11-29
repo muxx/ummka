@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { JoinedTeam, JoinedTeams } from "../mattermost/joined-teams.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import type { SidebarPreferences } from "../mattermost/workspace-preferences.ts";
@@ -26,6 +32,11 @@ export function useWorkspaceRead<T>(
   refresh: (signal: AbortSignal) => Promise<unknown>,
 ) {
   const [attempt, setAttempt] = useState(0);
+  const observer = useRef<{
+    scope: string;
+    attempt: number;
+    controller: AbortController;
+  } | null>(null);
   const [result, setResult] = useState<{
     scope: string;
     attempt: number;
@@ -34,6 +45,7 @@ export function useWorkspaceRead<T>(
   useEffect(() => {
     if (scope === null) return;
     const controller = new AbortController();
+    observer.current = { scope, attempt, controller };
     void observeWorkspaceRead({
       signal: controller.signal,
       online,
@@ -41,8 +53,26 @@ export function useWorkspaceRead<T>(
       refresh,
       publish: (state) => setResult({ scope, attempt, state }),
     });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      observer.current = null;
+    };
   }, [scope, online, read, refresh, attempt]);
+  // Reuse a fresh snapshot stored by another request for this workspace. The
+  // ordinary observer may still be reading a snapshot from before that write.
+  const publish = useCallback(
+    (value: T) => {
+      const active = observer.current;
+      if (!active || active.scope !== scope) return;
+      active.controller.abort();
+      setResult({
+        scope,
+        attempt: active.attempt,
+        state: { value, status: "ready" },
+      });
+    },
+    [scope],
+  );
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   const state: WorkspaceRead<T> =
     result && scope === result.scope
@@ -50,7 +80,7 @@ export function useWorkspaceRead<T>(
         ? result.state
         : { ...result.state, status: "refreshing" }
       : { value: null, status: "loading" };
-  return { state, retry };
+  return { state, retry, publish };
 }
 
 export function useAccountPolicy(

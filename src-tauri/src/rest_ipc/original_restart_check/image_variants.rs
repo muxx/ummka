@@ -8,10 +8,10 @@ use tauri::{Manager, Runtime};
 use tokio_util::sync::CancellationToken;
 
 fn site<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<String, &'static str> {
-    let port = app.config().plugins.0["ummkaFixture"]["cacheRestartPort"]
-        .as_u64()
-        .ok_or("image port")?;
-    Ok(format!("https://127.0.0.1:{port}/image-restart"))
+    Ok(format!(
+        "{}/image-restart",
+        super::origin(app, "cacheRestartPort")?
+    ))
 }
 
 pub(super) async fn seed<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), &'static str> {

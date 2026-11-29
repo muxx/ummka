@@ -24,6 +24,7 @@ pub(crate) mod mobile_file_policy_check;
 pub(crate) mod original_acquisition;
 #[cfg(target_os = "android")]
 pub(crate) mod original_viewer;
+pub(crate) mod pdf;
 pub(crate) mod profiles;
 mod response;
 pub(crate) mod settings;
@@ -284,6 +285,11 @@ pub(crate) fn seed_check_sessions(
                 secondary.as_str(),
                 "bbbbbbbbbbbbbbbbbbbbbbbbbb",
                 "fixture-second-session",
+            ),
+            (
+                &format!("{root}/synced-drafts"),
+                "Abc01234567890123456789012",
+                "fixture-synced-drafts",
             ),
             (
                 &format!("{root}/inbox-window"),

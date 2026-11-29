@@ -507,6 +507,10 @@ function offlineWorkspace() {
       },
     }),
     refreshWorkspaceServerPolicy: vi.fn(),
+    readManagedChannelCategories: vi.fn(async (teamId: string) => ({
+      kind: "unavailable",
+      teamId,
+    })),
     readTeamSidebar: vi.fn(async () => ({
       selectedChannel: selected,
       data: {
