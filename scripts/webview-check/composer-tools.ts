@@ -112,9 +112,12 @@ export async function checkComposerTools({
     { timeout: 8000 },
   );
   flushSync(() => fireEvent.click(item));
-  const withEmoji = `**:fixture_wave:${selected}**${start.slice(6)}`;
+  const withEmoji = `**:fixture_wave:**${start.slice(6)}`;
+  const caret = "**:fixture_wave:".length;
   if (
     reply.value !== withEmoji ||
+    Number(reply.selectionStart) !== caret ||
+    Number(reply.selectionEnd) !== caret ||
     document.activeElement !== reply ||
     channel.value !== neighbor
   )
@@ -124,6 +127,9 @@ export async function checkComposerTools({
 
   reply.setSelectionRange(3, 8, "backward");
   const next = await open();
+  await within(
+    within(next.dialog).getByRole("rowgroup", { name: "Recent" }),
+  ).findByRole("gridcell", { name: "fixture_wave" });
   if (dismissKeyboard) {
     await dismissKeyboard(next.search);
     if (!next.dialog.open || document.activeElement !== next.search)

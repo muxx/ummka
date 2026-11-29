@@ -52,6 +52,12 @@ function storage(rid = 1) {
       },
     ),
     submitDraft: vi.fn(),
+    readRecentEmoji: vi
+      .fn<ComposerEmojiAccount["readRecentEmoji"]>()
+      .mockResolvedValue([]),
+    rememberRecentEmoji: vi
+      .fn<ComposerEmojiAccount["rememberRecentEmoji"]>()
+      .mockResolvedValue(),
     readCustomEmojiPage: vi
       .fn<ComposerEmojiAccount["readCustomEmojiPage"]>()
       .mockResolvedValue({ kind: "ready", emoji: [] }),
@@ -290,6 +296,9 @@ test("the emoji picker preserves both drafts and aborts a closed account’s sea
     name: "Ответить…",
   });
   const opener = inside.getByRole("button", { name: "Вставить эмодзи" });
+  vi.spyOn(replyField, "getClientRects").mockReturnValue([
+    new DOMRect(),
+  ] as unknown as DOMRectList);
   replyField.focus();
   replyField.setSelectionRange(0, 5);
   fireEvent.click(opener);
@@ -299,10 +308,16 @@ test("the emoji picker preserves both drafts and aborts a closed account’s sea
   fireEvent.change(search, { target: { value: "thumbsup" } });
   await within(picker).findByRole("gridcell", { name: "+1" });
   fireEvent.keyDown(search, { key: "Enter" });
-  expect(replyField.value).toBe("👍Будет ответ");
-  expect(replyField.selectionStart).toBe(7);
+  expect(replyField.value).toBe("👍 ответ");
+  expect(replyField.selectionStart).toBe(2);
   expect(document.activeElement).toBe(replyField);
   expect(channel.value).toBe("Канал");
+  await waitFor(() =>
+    expect(connection.rememberRecentEmoji).toHaveBeenCalledExactlyOnceWith({
+      kind: "standard",
+      name: "+1",
+    }),
+  );
 
   let release!: (
     value: Awaited<ReturnType<ComposerEmojiAccount["searchCustomEmoji"]>>,
@@ -353,6 +368,8 @@ test("the emoji picker preserves both drafts and aborts a closed account’s sea
   expect(screen.queryByRole("dialog", { name: "Вставить эмодзи" })).toBeNull();
   expect((await field()).value).toBe("");
   expect(next.searchCustomEmoji).not.toHaveBeenCalled();
+  expect(connection.rememberRecentEmoji).toHaveBeenCalledOnce();
+  expect(next.rememberRecentEmoji).not.toHaveBeenCalled();
 });
 
 test("leaving a channel with the emoji picker open leaves the next draft alone", async () => {
@@ -391,6 +408,64 @@ test("leaving a channel with the emoji picker open leaves the next draft alone",
   expect(next.value).toBe("Черновик канала B");
   expect(next.selectionDirection).not.toBe("backward");
   expect(screen.queryByRole("dialog", { name: "Вставить эмодзи" })).toBeNull();
+});
+
+test("a stale or unavailable draft does not record a choice, and a history refusal keeps an accepted insertion", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: false })),
+  );
+  const { connection } = storage();
+  connection.readRecentEmoji.mockResolvedValue([
+    { kind: "standard", name: "clap" },
+  ]);
+  connection.rememberRecentEmoji.mockRejectedValue(
+    "history_storage_unavailable",
+  );
+  render(<DraftComposer {...inputs(connection)} />);
+  const draft = await field();
+  const geometry = vi
+    .spyOn(draft, "getClientRects")
+    .mockReturnValue([new DOMRect()] as unknown as DOMRectList);
+  const opener = screen.getByRole("button", { name: "Вставить эмодзи" });
+  async function chooseWave() {
+    fireEvent.click(opener);
+    const dialog = within(
+      screen.getByRole("dialog", { name: "Вставить эмодзи" }),
+    );
+    fireEvent.change(dialog.getByRole("combobox"), {
+      target: { value: "wave" },
+    });
+    return dialog.findByRole("gridcell", { name: "wave" });
+  }
+  fireEvent.change(draft, { target: { value: "old draft" } });
+  draft.setSelectionRange(0, 3);
+  const stale = await chooseWave();
+  fireEvent.change(draft, { target: { value: "updated text" } });
+  fireEvent.click(stale);
+  expect(draft.value).toBe("updated text");
+  expect(connection.rememberRecentEmoji).not.toHaveBeenCalled();
+
+  const hidden = await chooseWave();
+  geometry.mockReturnValue([] as unknown as DOMRectList);
+  fireEvent.click(hidden);
+  expect(draft.value).toBe("updated text");
+  expect(connection.rememberRecentEmoji).not.toHaveBeenCalled();
+
+  geometry.mockReturnValue([new DOMRect()] as unknown as DOMRectList);
+  draft.setSelectionRange(0, 7);
+  fireEvent.click(await chooseWave());
+  await waitFor(() =>
+    expect(connection.rememberRecentEmoji).toHaveBeenCalledExactlyOnceWith({
+      kind: "standard",
+      name: "wave",
+    }),
+  );
+  expect(draft.value).toBe("👋 text");
+  fireEvent.click(opener);
+  const recent = within(screen.getByRole("rowgroup", { name: "Недавние" }));
+  expect(await recent.findByRole("gridcell", { name: "clap" })).toBeTruthy();
+  expect(recent.queryByRole("gridcell", { name: "wave" })).toBeNull();
 });
 
 test("switching the signed editor revokes the old image even if the new catalog reuses its ID", async () => {

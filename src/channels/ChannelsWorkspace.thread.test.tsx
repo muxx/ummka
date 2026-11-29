@@ -16,6 +16,7 @@ import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
 import { accountPresence } from "../mattermost/account-presence.ts";
+import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
 import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
 import { channelPostChange } from "../mattermost/channel-post-records.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
@@ -337,6 +338,12 @@ function mount(
     ),
     refreshChannelHistory: vi.fn(),
     readPostFiles: vi.fn<Connection["readPostFiles"]>().mockResolvedValue([]),
+    readRecentEmoji: vi
+      .fn<Connection["readRecentEmoji"]>()
+      .mockResolvedValue([]),
+    rememberRecentEmoji: vi
+      .fn<Connection["rememberRecentEmoji"]>()
+      .mockResolvedValue(),
     readCustomEmojiPage: vi
       .fn<Connection["readCustomEmojiPage"]>()
       .mockResolvedValue({ kind: "ready", emoji: [] }),
@@ -5344,16 +5351,71 @@ test("own post mutation keeps the pending write proof when leaving after a compe
   expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
 });
 
-test("own post tools edit only the published reply while the channel and ordinary reply keep their drafts", async () => {
+test("channel, reply and published edit share only accepted emoji insertions", async () => {
   vi.stubGlobal(
     "matchMedia",
     vi.fn(() => ({ matches: false })),
   );
   const account = mount(true, true, { directoryPermissions: ownPostRights });
+  const standard = { kind: "standard", name: "+1_dark_skin_tone" } as const;
+  const custom = {
+    kind: "custom",
+    id: "m".repeat(26),
+    name: "fixture_party",
+  } as const;
+  const latest: RecentEmoji[] = [];
+  account.readRecentEmoji.mockImplementation(async () => latest.slice());
+  account.rememberRecentEmoji.mockImplementation(async (choice) => {
+    const previous = latest.findIndex(
+      (entry) => entry.kind === choice.kind && entry.name === choice.name,
+    );
+    if (previous >= 0) latest.splice(previous, 1);
+    latest.unshift(choice);
+  });
+  account.searchCustomEmoji.mockImplementation(async (term) => ({
+    kind: "ready",
+    emoji:
+      term === custom.name
+        ? [
+            {
+              ...custom,
+              creatorId: "u".repeat(26),
+              createAt: 1,
+              updateAt: 1,
+              deleteAt: 0,
+            },
+          ]
+        : [],
+  }));
+  function openPicker(input: HTMLTextAreaElement) {
+    const container = input.closest<HTMLElement>(
+      ".draft-box, .own-post-editor",
+    );
+    if (!container) throw Error("The emoji button lost its source field");
+    fireEvent.click(
+      within(container).getByRole("button", { name: "Insert emoji" }),
+    );
+    return within(screen.getByRole("dialog", { name: "Insert emoji" }));
+  }
+  async function pick(
+    picker: ReturnType<typeof within>,
+    term: string,
+    name: string,
+  ) {
+    fireEvent.change(picker.getByRole("combobox"), { target: { value: term } });
+    fireEvent.click(await picker.findByRole("gridcell", { name }));
+  }
   const ordinary = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Message #General…",
   });
+  vi.spyOn(ordinary, "getClientRects").mockReturnValue([
+    new DOMRect(),
+  ] as unknown as DOMRectList);
   fireEvent.change(ordinary, { target: { value: "Unsent channel draft" } });
+  ordinary.setSelectionRange(0, 6);
+  await pick(openPicker(ordinary), "thumbsup_dark_skin_tone", standard.name);
+  expect(ordinary.value).toBe("👍🏿 channel draft");
+  expect(ordinary.selectionStart).toBe(4);
   fireEvent.click(
     await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
   );
@@ -5363,7 +5425,19 @@ test("own post tools edit only the published reply while the channel and ordinar
   const replyDraft = await pane.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Reply in thread…",
   });
+  vi.spyOn(replyDraft, "getClientRects").mockReturnValue([
+    new DOMRect(),
+  ] as unknown as DOMRectList);
   fireEvent.change(replyDraft, { target: { value: "Unsent reply draft" } });
+  replyDraft.setSelectionRange(0, 6);
+  const replyPicker = openPicker(replyDraft);
+  const replyRecents = within(
+    replyPicker.getByRole("rowgroup", { name: "Recent" }),
+  );
+  await replyRecents.findByRole("gridcell", { name: standard.name });
+  await pick(replyPicker, custom.name, custom.name);
+  expect(replyDraft.value).toBe(":fixture_party: reply draft");
+  expect(replyDraft.selectionEnd).toBe(":fixture_party:".length);
   await invokeOwnAction(reply.message, "Edit", pane);
   const changed = await pane.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Edit message",
@@ -5371,6 +5445,9 @@ test("own post tools edit only the published reply while the channel and ordinar
   const editor = changed.closest("form");
   if (!editor) throw Error("No editor for the published reply");
   const tools = within(editor);
+  vi.spyOn(changed, "getClientRects").mockReturnValue([
+    new DOMRect(),
+  ] as unknown as DOMRectList);
   changed.setSelectionRange(0, "Selected".length, "backward");
   fireEvent.click(tools.getByRole("button", { name: "Formatting" }));
   fireEvent.click(tools.getByRole("button", { name: "Bold" }));
@@ -5388,6 +5465,12 @@ test("own post tools edit only the published reply while the channel and ordinar
   ]).toEqual([2, 10, "backward"]);
   fireEvent.click(tools.getByRole("button", { name: "Insert emoji" }));
   const picker = screen.getByRole("dialog", { name: "Insert emoji" });
+  const editRecents = within(
+    within(picker).getByRole("rowgroup", { name: "Recent" }),
+  );
+  expect(
+    editRecents.getAllByRole("gridcell").map((cell) => cell.dataset.name),
+  ).toEqual([custom.name, standard.name]);
   const search = within(picker).getByRole("combobox");
   fireEvent.change(search, { target: { value: "no-such-emoji" } });
   await within(picker).findByText("No emoji found.");
@@ -5397,9 +5480,25 @@ test("own post tools edit only the published reply while the channel and ordinar
   fireEvent.change(search, { target: { value: "clap" } });
   const option = await within(picker).findByRole("gridcell", { name: "clap" });
   fireEvent.click(option);
-  expect(changed.value).toBe("**👏Selected** reply");
-  expect(ordinary.value).toBe("Unsent channel draft");
-  expect(replyDraft.value).toBe("Unsent reply draft");
+  expect(changed.value).toBe("**👏** reply");
+  expect(changed.selectionStart).toBe(4);
+  await pick(openPicker(changed), "thumbsup_dark_skin_tone", standard.name);
+  expect(changed.value).toBe("**👏👍🏿** reply");
+  expect(ordinary.value).toBe("👍🏿 channel draft");
+  expect(replyDraft.value).toBe(":fixture_party: reply draft");
+  await waitFor(() =>
+    expect(latest).toEqual([
+      standard,
+      { kind: "standard", name: "clap" },
+      custom,
+    ]),
+  );
+  expect(account.rememberRecentEmoji.mock.calls.flat()).toEqual([
+    standard,
+    custom,
+    { kind: "standard", name: "clap" },
+    standard,
+  ]);
   expect(account.editOwnPostMessage).not.toHaveBeenCalled();
   expect(account.submitDraft).not.toHaveBeenCalled();
 });

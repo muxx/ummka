@@ -10,6 +10,10 @@ import {
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { StandardEmojiTone } from "../mattermost/standard-emoji-picker.ts";
+import {
+  type ComposerEmojiHistoryAccount,
+  composerEmojiHistory,
+} from "./composer-emoji-history.ts";
 import { EmojiCategoryNav } from "./EmojiCategoryNav.tsx";
 import { EmojiPaletteDialog } from "./EmojiPaletteDialog.tsx";
 import {
@@ -17,7 +21,6 @@ import {
   type EmojiGridEntry,
   type EmojiGridGroup,
   type EmojiGridPosition,
-  type EmojiPaletteReference,
   emojiCell,
   emojiFindCell,
   emojiGridLayout,
@@ -29,12 +32,14 @@ import {
   emojiWindow,
 } from "./emoji-grid-layout.ts";
 import { openEmojiPaletteResults } from "./emoji-palette-results.ts";
+import type { EmojiInsertion } from "./use-composer-tools.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 export type ComposerEmojiAccount = Pick<
   WorkspaceConnection,
   "readCustomEmojiPage" | "searchCustomEmoji" | "readCustomEmojiImage"
->;
+> &
+  ComposerEmojiHistoryAccount;
 
 const labels = {
   en: {
@@ -159,6 +164,7 @@ const noSubscription = () => () => {};
 
 type StandardCatalog = typeof import("../mattermost/standard-emoji.ts") &
   typeof import("../mattermost/standard-emoji-picker.ts");
+let standardCatalog: StandardCatalog | undefined;
 type CellKey = { group: string; key: string };
 const emptyEntries: readonly never[] = [];
 const navigationKeys = new Set([
@@ -177,7 +183,6 @@ export function ComposerEmojiPicker({
   anchor,
   keyboard,
   language,
-  recent = emptyEntries,
   tone = "default",
   close,
 }: {
@@ -185,9 +190,8 @@ export function ComposerEmojiPicker({
   anchor: HTMLButtonElement;
   keyboard: boolean;
   language: EntryLanguage;
-  recent?: readonly EmojiPaletteReference[];
   tone?: StandardEmojiTone;
-  close: (value?: string) => void;
+  close: (choice?: EmojiInsertion) => boolean;
 }) {
   const text = labels[language];
   const id = useId();
@@ -224,14 +228,19 @@ export function ComposerEmojiPicker({
     results?.subscribe ?? noSubscription,
     results?.getSnapshot ?? emptySnapshot,
   );
-  const [local, setLocal] = useState<StandardCatalog | "failed">();
+  const [local, setLocal] = useState<StandardCatalog | "failed" | undefined>(
+    standardCatalog,
+  );
+  const history = composerEmojiHistory(account);
+  const recent = useSyncExternalStore(history.subscribe, history.getSnapshot);
 
   useEffect(() => {
     const next = openEmojiPaletteResults(account);
     setModel(next);
     void next.readNext();
+    void history.refresh();
     return next.close;
-  }, [account]);
+  }, [account, history]);
 
   useEffect(() => {
     if (!results) return;
@@ -268,13 +277,15 @@ export function ComposerEmojiPicker({
   }, [browseNext, results]);
 
   useEffect(() => {
+    if (local) return;
     let live = true;
     void Promise.all([
       import("../mattermost/standard-emoji.ts"),
       import("../mattermost/standard-emoji-picker.ts"),
     ]).then(
       ([directory, picker]) => {
-        if (live) setLocal({ ...directory, ...picker });
+        standardCatalog ??= { ...directory, ...picker };
+        if (live) setLocal(standardCatalog);
       },
       () => {
         if (live) setLocal("failed");
@@ -283,7 +294,7 @@ export function ComposerEmojiPicker({
     return () => {
       live = false;
     };
-  }, []);
+  }, [local]);
 
   useLayoutEffect(() => {
     const scroller = list.current;
@@ -457,7 +468,17 @@ export function ComposerEmojiPicker({
   }
 
   function choose(entry: EmojiGridEntry) {
-    close(entry.kind === "standard" ? entry.glyph : `:${entry.name}:`);
+    const choice: EmojiInsertion =
+      entry.kind === "standard"
+        ? {
+            text: entry.glyph,
+            reference: { kind: "standard", name: entry.name },
+          }
+        : {
+            text: `:${entry.name}:`,
+            reference: { kind: "custom", id: entry.id, name: entry.name },
+          };
+    if (close(choice)) history.remember(choice.reference);
   }
 
   function select(cell?: EmojiCell) {

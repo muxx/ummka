@@ -69,6 +69,12 @@ test("preserves the browse position and selection while a late page arrives duri
     finishPage = resolve;
   });
   const account = {
+    readRecentEmoji: vi
+      .fn<ComposerEmojiAccount["readRecentEmoji"]>()
+      .mockResolvedValue([]),
+    rememberRecentEmoji: vi
+      .fn<ComposerEmojiAccount["rememberRecentEmoji"]>()
+      .mockResolvedValue(),
     readCustomEmojiPage: vi
       .fn<ComposerEmojiAccount["readCustomEmojiPage"]>()
       .mockResolvedValueOnce({
@@ -167,7 +173,7 @@ test("preserves the browse position and selection while a late page arrives duri
   expect(account.readCustomEmojiImage).not.toHaveBeenCalled();
 });
 
-test("uses supplied history as recorded and applies the preferred tone without replacing explicit search matches", async () => {
+test("reads account history as recorded and applies the preferred tone without replacing explicit search matches", async () => {
   vi.stubGlobal(
     "matchMedia",
     vi.fn(() => ({ matches: false })),
@@ -180,6 +186,15 @@ test("uses supplied history as recorded and applies the preferred tone without r
     },
   );
   const account = {
+    readRecentEmoji: vi
+      .fn<ComposerEmojiAccount["readRecentEmoji"]>()
+      .mockResolvedValue([
+        { kind: "standard", name: "thumbsup" },
+        { kind: "custom", id: "c".repeat(26), name: "from_history" },
+      ]),
+    rememberRecentEmoji: vi
+      .fn<ComposerEmojiAccount["rememberRecentEmoji"]>()
+      .mockResolvedValue(),
     readCustomEmojiPage: vi
       .fn<ComposerEmojiAccount["readCustomEmojiPage"]>()
       .mockResolvedValue({ kind: "disabled" }),
@@ -190,17 +205,13 @@ test("uses supplied history as recorded and applies the preferred tone without r
       .fn<ComposerEmojiAccount["readCustomEmojiImage"]>()
       .mockResolvedValue({ kind: "missing" }),
   };
-  const close = vi.fn();
+  const close = vi.fn(() => true);
   render(
     <ComposerEmojiPicker
       account={account}
       anchor={document.createElement("button")}
       keyboard
       language="en"
-      recent={[
-        { kind: "standard", name: "thumbsup" },
-        { kind: "custom", id: "c".repeat(26), name: "from_history" },
-      ]}
       tone="1F3FF"
       close={close}
     />,
@@ -224,5 +235,11 @@ test("uses supplied history as recorded and applies the preferred tone without r
   });
   expect(exact.textContent).toContain("👍🏻");
   fireEvent.keyDown(search, { key: "Enter" });
-  expect(close).toHaveBeenCalledExactlyOnceWith("👍🏻");
+  const reference = { kind: "standard", name: "+1_light_skin_tone" };
+  expect(close).toHaveBeenCalledExactlyOnceWith({ text: "👍🏻", reference });
+  await waitFor(() =>
+    expect(account.rememberRecentEmoji).toHaveBeenCalledExactlyOnceWith(
+      reference,
+    ),
+  );
 });
