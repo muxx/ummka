@@ -16,7 +16,29 @@ export async function checkOwnPublishedReply(
   const thread = within(pane);
   const body = within(document.body);
   const draftText = "Draft independent of the published reply";
-  flushSync(() => fireEvent.input(draft, { target: { value: draftText } }));
+  flushSync(() => {
+    draft.focus({ preventScroll: true });
+    fireEvent.input(draft, { target: { value: draftText } });
+    draft.blur();
+  });
+
+  async function savedDraft() {
+    const account = await openAccountRestConnection(server, "f".repeat(26));
+    try {
+      return await waitFor(async () => {
+        const stored = await account.readDraft({
+          channelId: "c".repeat(26),
+          rootId: systemRoot,
+        });
+        if (stored.message !== draftText || !stored.revision)
+          throw Error("The ordinary reply draft is not yet saved on disk");
+        return stored;
+      });
+    } finally {
+      await account.close();
+    }
+  }
+  const before = await savedDraft();
 
   function click(button: HTMLElement) {
     flushSync(() => fireEvent.click(button));
@@ -95,17 +117,7 @@ export async function checkOwnPublishedReply(
   });
   if (draft.value !== draftText)
     throw Error("Changing a published reply overwrote its ordinary draft");
-  const account = await openAccountRestConnection(server, "f".repeat(26));
-  try {
-    await waitFor(async () => {
-      const stored = await account.readDraft({
-        channelId: "c".repeat(26),
-        rootId: systemRoot,
-      });
-      if (stored.message !== draftText)
-        throw Error("Deleting a reply did not preserve its draft on disk");
-    });
-  } finally {
-    await account.close();
-  }
+  const after = await savedDraft();
+  if (after.revision !== before.revision)
+    throw Error("Deleting a reply changed its draft's saved revision");
 }
