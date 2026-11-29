@@ -30,6 +30,10 @@
   padding: 10px 8px 8px;
   text-align: center;
 }
+.inbox-tabs .panel-tabs__tab:hover {
+  background: var(--row-hover);
+  color: var(--text);
+}
 .inbox-tabs .panel-tabs__label {
   min-width: 0;
   overflow-wrap: anywhere;
