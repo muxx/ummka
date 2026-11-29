@@ -2,13 +2,20 @@ import { type ReactNode, useContext, useMemo } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
+import {
+  OwnPostInlineEditor,
+  PostVerificationLine,
+} from "./OwnPublishedPost.tsx";
+import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import { PublishedAttachments } from "./PublishedAttachments.tsx";
 import { PublishedPostActions } from "./PublishedPostActions.tsx";
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import { initials } from "./profile-initials.ts";
+import { formatReplyCount } from "./reply-count.ts";
 import { SearchPostHighlight } from "./search-post-highlight.ts";
 import { useTimelinePostTouchLayout } from "./timeline-post-touch.ts";
+import { OwnPublishedPost } from "./use-own-published-post.ts";
 import "./grouped-posts.css";
 
 const copy = {
@@ -21,7 +28,6 @@ const copy = {
     urgent: "Urgent",
     bot: "Bot",
     open: "Open thread",
-    replies: { one: "reply", few: "replies", other: "replies" },
     last: "Last reply",
   },
   ru: {
@@ -33,14 +39,9 @@ const copy = {
     urgent: "Срочно",
     bot: "Бот",
     open: "Открыть тред",
-    replies: { one: "ответ", few: "ответа", other: "ответов" },
     last: "Последний ответ",
   },
 } as const;
-const plurals = {
-  en: new Intl.PluralRules("en"),
-  ru: new Intl.PluralRules("ru"),
-};
 export function useTimelinePostFormat(
   locale: EntryLanguage,
   timeZone?: string,
@@ -76,10 +77,7 @@ export type TimelineAuthor = (
 
 type ThreadSummary = NonNullable<LocalPost["threadSummary"]>;
 
-export function formatReplyCount(count: number, locale: EntryLanguage) {
-  const form = plurals[locale].select(count);
-  return `${count} ${copy[locale].replies[form === "one" || form === "few" ? form : "other"]}`;
-}
+export { formatReplyCount } from "./reply-count.ts";
 
 function ReplyCount({
   summary,
@@ -152,7 +150,7 @@ function ReplyCount({
 }
 
 export function TimelinePost({
-  post,
+  post: stored,
   locale,
   time,
   menuDate,
@@ -186,8 +184,57 @@ export function TimelinePost({
   children?: ReactNode;
 }) {
   const text = copy[locale];
-  const person = author(post.userId);
   const search = useContext(SearchPostHighlight);
+  const own = useContext(OwnPublishedPost);
+  const ownText = ownPublishedPostCopy[locale];
+  const reading =
+    !stored.outgoing && own ? own.readings.get(stored.id) : undefined;
+  const surface = inThread ? "thread" : "channel";
+  const edited = own?.form;
+  const edit =
+    edited?.post.id === stored.id &&
+    edited.surface === surface &&
+    (edited.kind === "edit" || edited.fromEdit)
+      ? edited
+      : null;
+  const editor = own && edit && (
+    <OwnPostInlineEditor
+      key={edit.key}
+      form={edit}
+      language={locale}
+      actions={own}
+      workspace={own.files}
+      upload={own.upload(edit.post.channelId)}
+      readFiles={own.readFiles}
+    />
+  );
+  const verification =
+    !stored.outgoing && own ? own.verifications.get(stored.id) : undefined;
+  if (reading?.kind === "removed") return null;
+  if (reading?.kind === "deleted" || reading?.kind === "unavailable") {
+    return (
+      <article
+        className="timeline-post own-post-unavailable"
+        tabIndex={-1}
+        data-post-id={stored.id}
+      >
+        <div className="timeline-post-body">
+          <p className="own-post-removed" role="status">
+            {reading.kind === "deleted" ? ownText.deleted : ownText.unavailable}
+          </p>
+          {editor}
+        </div>
+      </article>
+    );
+  }
+  const post: TimelineMessage =
+    !stored.outgoing &&
+    reading?.kind === "post" &&
+    reading.post.updateAt >= stored.updateAt
+      ? { ...reading.post, localId: stored.localId }
+      : stored;
+  const showHistory = !post.outgoing && own?.controls(post).history;
+  const person = author(post.userId);
   const name = person?.name || (post.outgoing && ownName) || text.unknown;
   const avatar =
     person?.avatar ??
@@ -218,11 +265,14 @@ export function TimelinePost({
       data-post-version={
         !post.outgoing && post.cards?.length ? post.updateAt : undefined
       }
+      data-editing={Boolean(edit) || undefined}
       data-navigation-target={addressed || undefined}
       data-continuation={continuation || undefined}
       data-local-id={post.localId}
       data-outgoing={post.outgoing ? "" : undefined}
-      tabIndex={focusable || post.outgoing || hasAttachments ? -1 : undefined}
+      tabIndex={
+        focusable || post.outgoing || hasAttachments || edit ? -1 : undefined
+      }
     >
       {continuation ? (
         stamp && (
@@ -254,7 +304,26 @@ export function TimelinePost({
             <time dateTime={stamp.dateTime}>{stamp.label}</time>
           )}
           {post.editAt > 0 && (
-            <small className="timeline-edited">{text.edited}</small>
+            <small className="timeline-edited">
+              {showHistory && own && !post.outgoing ? (
+                <button
+                  type="button"
+                  className="own-post-history-link"
+                  title={ownText.history}
+                  onClick={(event) =>
+                    own.start("history", {
+                      post,
+                      surface,
+                      origin: event.currentTarget,
+                    })
+                  }
+                >
+                  {text.edited}
+                </button>
+              ) : (
+                text.edited
+              )}
+            </small>
           )}
           {!continuation && post.isPinned && (
             <span className="timeline-pin">{text.pinned}</span>
@@ -291,6 +360,7 @@ export function TimelinePost({
                 author={name}
                 avatar={avatar}
                 language={locale}
+                surface={surface}
                 openThread={inThread ? undefined : open}
                 editedLabel={post.editAt > 0 ? text.edited : undefined}
                 postTime={
@@ -334,31 +404,37 @@ export function TimelinePost({
             {text[priority]}
           </div>
         )}
-        {post.outgoing ? (
-          <p className="timeline-attempt-text">{post.message}</p>
-        ) : (
-          <PostBodyDisclosure locale={locale}>
-            <PublishedPostBody
-              message={post.message}
-              highlight={
-                addressed && search?.postId === post.id ? search.pattern : null
-              }
-              inlineEmoji
+        {editor ||
+          (post.outgoing ? (
+            <p className="timeline-attempt-text">{post.message}</p>
+          ) : (
+            <PostBodyDisclosure locale={locale}>
+              <PublishedPostBody
+                message={post.message}
+                highlight={
+                  addressed && search?.postId === post.id
+                    ? search.pattern
+                    : null
+                }
+                inlineEmoji
+                locale={locale}
+                authorName={name}
+                inThread={inThread}
+              />
+            </PostBodyDisclosure>
+          ))}
+        {!edit &&
+          !post.outgoing &&
+          Boolean(post.cards?.length) &&
+          post.cards && (
+            <PublishedPostCards
+              cards={post.cards}
               locale={locale}
               authorName={name}
               inThread={inThread}
             />
-          </PostBodyDisclosure>
-        )}
-        {!post.outgoing && Boolean(post.cards?.length) && post.cards && (
-          <PublishedPostCards
-            cards={post.cards}
-            locale={locale}
-            authorName={name}
-            inThread={inThread}
-          />
-        )}
-        {Boolean(hasAttachments) && !post.outgoing && (
+          )}
+        {!edit && Boolean(hasAttachments) && !post.outgoing && (
           <PublishedAttachments
             post={post}
             authorName={name}
@@ -375,6 +451,16 @@ export function TimelinePost({
             expanded={expanded}
           />
         )}
+        {verification &&
+          own &&
+          edit === null &&
+          !(own.form?.kind === "delete" && own.form.post.id === post.id) && (
+            <PostVerificationLine
+              entry={verification}
+              language={locale}
+              check={() => void own.check(post.id)}
+            />
+          )}
         {children}
       </div>
     </article>

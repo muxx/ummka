@@ -24,6 +24,7 @@ import {
 import { fixtureStep } from "./fixture-step.ts";
 import { systemReply, systemRoot } from "./link-examples.ts";
 import { checkModalScroll } from "./modal-scroll.ts";
+import { checkOwnPublishedReply } from "./own-published-post.ts";
 import { checkPendingCommandActions } from "./pending-command-actions.ts";
 import { verifySearchAttachment } from "./published-attachments.ts";
 import {
@@ -173,6 +174,9 @@ async function checkThreadReply(
   );
   await fixtureStep("thread-file-picker", () =>
     checkThreadFilePicker(field, server, controlPort),
+  );
+  await fixtureStep("own-published-reply", () =>
+    checkOwnPublishedReply(pane, field, server),
   );
   flushSync(() =>
     fireEvent.click(thread.getByRole("button", { name: "Close thread" })),

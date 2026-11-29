@@ -46,7 +46,7 @@ import { threadInboxWindowFixture } from "./thread-inbox-window.ts";
 import { respondToThreadList } from "./thread-list.ts";
 import { respondToThreadRead } from "./thread-read-state.ts";
 import { windowEventsFixture } from "./window-events.ts";
-import { respondToWorkspace } from "./workspace.ts";
+import { respondToWorkspace, type WorkspaceFixtureState } from "./workspace.ts";
 
 export function webviewServers(
   trusted: https.ServerOptions,
@@ -361,7 +361,7 @@ export function webviewServers(
   const channelId = "c".repeat(26);
   const groupId = "g".repeat(26);
   let groupOpenedAt: string | undefined;
-  const liveVisibility: { selfOpenedAt?: string } = {};
+  const liveVisibility: WorkspaceFixtureState = {};
   const collections = collectionFixture(channelId, userId);
   const teamReads = new Map<
     string,
@@ -3509,6 +3509,11 @@ export function webviewServers(
           "live-window-thread",
           "live-window-send-reply",
           "live-window-follow-source",
+          "own-reply-patch-lost",
+          "own-reply-verify",
+          "own-reply-patch-confirmed",
+          "own-reply-edits",
+          "own-reply-delete",
           "live-window-command-repeat",
           "browser-action-confirmed",
           "live-search-posts",

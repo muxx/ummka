@@ -1,0 +1,791 @@
+import {
+  type ContextType,
+  type Ref,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { createPortal } from "react-dom";
+import { isMobile } from "../build-platform.ts";
+import type { EntryLanguage } from "../entry/language.ts";
+import type { LocalPost } from "../mattermost/local-history.ts";
+import type { ReceivedFile } from "../mattermost/received-file.ts";
+import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
+import type { channelUploadCapability } from "./channel-upload-policy.ts";
+import { composerEnter } from "./composer-enter.ts";
+import {
+  composerFileCopy,
+  draftFileAnnouncement,
+  draftFileSize,
+} from "./composer-file-copy.ts";
+import type {
+  ComposerDraftFiles,
+  ComposerFiles,
+} from "./composer-file-workspace.ts";
+import { composerPostMentions } from "./composer-mentions.ts";
+import { DraftAttachmentList, DraftFileIcon } from "./DraftAttachmentList.tsx";
+import { postFileIds } from "./own-post-presentation.ts";
+import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
+import { PublishedPostBody } from "./PublishedPostBody.tsx";
+import { attachmentExcerpt } from "./post-attachment-cards.ts";
+import { publishedPostSummary } from "./published-post-summary.ts";
+import { formatReplyCount } from "./reply-count.ts";
+import {
+  OwnPublishedPost,
+  type PostForm,
+  type PostVerification,
+} from "./use-own-published-post.ts";
+import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import "./own-published-post.css";
+
+type Actions = NonNullable<ContextType<typeof OwnPublishedPost>>;
+type Upload = ReturnType<typeof channelUploadCapability>;
+type EditorFiles = ComposerDraftFiles | undefined;
+const nothing = () => undefined;
+const unsubscribe = () => () => {};
+
+export function PostVerificationLine({
+  entry,
+  language,
+  check,
+  checkRef,
+  statusId,
+}: {
+  entry: PostVerification;
+  language: EntryLanguage;
+  check: () => void;
+  checkRef?: Ref<HTMLButtonElement>;
+  statusId?: string;
+}) {
+  const text = ownPublishedPostCopy[language];
+  const generated = useId();
+  const id = statusId ?? generated;
+  const message =
+    entry.result === "local"
+      ? entry.kind === "edit"
+        ? text.localEdit
+        : text.localDelete
+      : entry.kind === "edit"
+        ? text.unknownEdit
+        : text.unknownDelete;
+  return (
+    <div className="own-post-check">
+      <p id={id} role="status">
+        {message}
+        {entry.failed && ` · ${text.checkFailed}`}
+      </p>
+      <button
+        ref={checkRef}
+        type="button"
+        aria-describedby={id}
+        aria-disabled={entry.reading || undefined}
+        onClick={() => {
+          if (!entry.reading) check();
+        }}
+      >
+        {entry.reading
+          ? text.checking
+          : entry.result === "local"
+            ? text.update
+            : text.check}
+      </button>
+    </div>
+  );
+}
+
+export function OwnPostDeleteUpdates({
+  channelId,
+  rootId,
+  language,
+}: {
+  channelId?: string;
+  rootId?: string;
+  language: EntryLanguage;
+}) {
+  const actions = useContext(OwnPublishedPost);
+  if (!actions || !channelId) return null;
+  return [...actions.verifications.values()]
+    .filter((entry) => {
+      const { post, surface } = entry.opening;
+      return (
+        entry.kind === "delete" &&
+        entry.result === "local" &&
+        post.channelId === channelId &&
+        (rootId
+          ? surface === "thread" && rootId === post.rootId
+          : surface === "channel" || !post.rootId)
+      );
+    })
+    .map((entry) => (
+      <PostVerificationLine
+        key={entry.opening.post.id}
+        entry={entry}
+        language={language}
+        check={() => void actions.check(entry.opening.post.id)}
+      />
+    ));
+}
+
+export function OwnPostInlineEditor({
+  form,
+  language,
+  actions,
+  workspace,
+  upload,
+  readFiles,
+}: {
+  form: PostForm;
+  language: EntryLanguage;
+  actions: Actions;
+  workspace: ComposerFiles | null;
+  upload: Upload;
+  readFiles: WorkspaceConnection["readPostFiles"];
+}) {
+  const [files, setFiles] = useState<ComposerDraftFiles>();
+  const { post } = form;
+  const copyOnly = form.problem === "deleted" || form.problem === "unavailable";
+  useLayoutEffect(() => {
+    if (!workspace || copyOnly) return;
+    const placed = workspace.edit(
+      { channelId: post.channelId, rootId: post.rootId ?? undefined },
+      post.id,
+      postFileIds(post),
+    );
+    setFiles(placed);
+    return () => placed.close();
+  }, [post, workspace, copyOnly]);
+  return (
+    <OwnPostEditor
+      form={form}
+      language={language}
+      actions={actions}
+      files={copyOnly ? undefined : files}
+      upload={upload}
+      readFiles={readFiles}
+    />
+  );
+}
+
+function OwnPostEditor({
+  form,
+  language,
+  actions,
+  files,
+  upload,
+  readFiles,
+}: {
+  form: PostForm;
+  language: EntryLanguage;
+  actions: Actions;
+  files: EditorFiles;
+  upload: Upload;
+  readFiles: WorkspaceConnection["readPostFiles"];
+}) {
+  const text = ownPublishedPostCopy[language];
+  const fileText = composerFileCopy[language];
+  const field = useRef<HTMLTextAreaElement>(null);
+  const save = useRef<HTMLButtonElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const check = useRef<HTMLButtonElement>(null);
+  const fileCheck = useRef<HTMLButtonElement>(null);
+  const help = useId();
+  const description = useId();
+  const [attachmentStatus, setAttachmentStatus] = useState("");
+  const [message, setMessage] = useState(actions.draftText);
+  const fileView = useSyncExternalStore(
+    files?.subscribe ?? unsubscribe,
+    files?.snapshot ?? nothing,
+  );
+  const held = actions.verifications.get(form.post.id);
+  const remote = actions.readings.get(form.post.id);
+  const unavailable =
+    form.problem === "deleted" || form.problem === "unavailable";
+  const locking = form.busy || Boolean(held) || unavailable;
+  const blockedByFiles = Boolean(
+    fileView?.busy ||
+      fileView?.syncFailed ||
+      fileView?.files.some(({ upload }) => upload.kind !== "ready"),
+  );
+  const retained = fileView?.retainedFileIds ?? postFileIds(form.post);
+  const [metadata, setMetadata] = useState(form.post.attachments?.files ?? []);
+  const hidden = form.kind === "delete";
+  const { focus, post } = form;
+  const mentions = composerPostMentions(message);
+  const quiet = Boolean(
+    mentions.channel.length || mentions.groupCandidates.length,
+  );
+  const conflict = form.problem === "changed" && remote?.kind === "post";
+  useLayoutEffect(() => {
+    if (hidden) return;
+    const control = { field, confirm: save, cancel, check }[focus.target]
+      .current;
+    control?.focus({ preventScroll: true });
+    if (control instanceof HTMLTextAreaElement)
+      control.setSelectionRange(control.value.length, control.value.length);
+  }, [focus, hidden]);
+  useEffect(() => {
+    if (!files) return;
+    return files.observe("", {
+      visible: () => Boolean(field.current?.getClientRects().length),
+      notify: (notice) =>
+        setAttachmentStatus(draftFileAnnouncement(notice, language)),
+      beforeResyncPublish: () => {
+        if (document.activeElement === fileCheck.current)
+          field.current?.focus({ preventScroll: true });
+      },
+    });
+  }, [files, language]);
+  useEffect(() => {
+    const known = new Set(post.attachments?.files?.map(({ id }) => id));
+    if (postFileIds(post).every((id) => known.has(id))) return;
+    const controller = new AbortController();
+    void readFiles(post.channelId, post.id, controller.signal).then(
+      (rows) => {
+        if (!controller.signal.aborted) setMetadata(rows);
+      },
+      () => {},
+    );
+    return () => controller.abort();
+  }, [post, readFiles]);
+  useEffect(() => {
+    if (!files) return;
+    function focused() {
+      void files?.resync();
+    }
+    window.addEventListener("focus", focused);
+    return () => window.removeEventListener("focus", focused);
+  }, [files]);
+  function submit(text = message) {
+    if (locking || blockedByFiles) return;
+    const ready =
+      fileView?.files.flatMap(({ upload }) =>
+        upload.kind === "ready" ? [upload.id] : [],
+      ) ?? [];
+    void actions.submit(form, {
+      message: text.trim(),
+      fileIds: [...retained, ...ready],
+    });
+  }
+  const problems = {
+    refused: text.editRefused,
+    expired: text.editExpired,
+    offline: text.editOffline,
+    kept: text.kept,
+    changed: "",
+    otherWindow: text.changed,
+    unavailable: text.unavailable,
+    deleted: text.deleted,
+  };
+  return (
+    <form
+      className="own-post-editor"
+      hidden={hidden}
+      aria-busy={form.busy || undefined}
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit();
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        actions.close();
+      }}
+    >
+      <p
+        className="own-post-editor__caption"
+        role={form.problem && problems[form.problem] ? "status" : undefined}
+      >
+        {(form.problem && problems[form.problem]) || text.editing}
+      </p>
+      <textarea
+        ref={field}
+        rows={Math.min(12, Math.max(2, message.split("\n").length))}
+        value={message}
+        readOnly={locking}
+        aria-label={text.editField}
+        aria-describedby={held ? description : quiet ? help : undefined}
+        onChange={(event) => {
+          const value = event.currentTarget.value;
+          if (actions.editMessage(form, value)) setMessage(value);
+        }}
+        onKeyDown={(event) => {
+          const decision = composerEnter(event.nativeEvent, {
+            message: event.currentTarget.value,
+            caret: event.currentTarget.selectionStart,
+            mobile: isMobile,
+            preferences: undefined,
+          });
+          if (decision.kind === "native") return;
+          event.preventDefault();
+          if (decision.kind === "submit" && !event.repeat)
+            submit(decision.message);
+        }}
+      />
+      {!unavailable && (
+        <>
+          {fileView?.syncFailed && (
+            <div className="draft-attachment-hold">
+              <span>{fileText[fileView.syncFailed]}</span>
+              <button
+                ref={fileCheck}
+                className="draft-check-files"
+                type="button"
+                disabled={fileView.busy}
+                onClick={() => void files?.resync()}
+              >
+                {fileView.busy ? fileText.checking : fileText.check}
+              </button>
+            </div>
+          )}
+          {retained.length > 0 && (
+            <ul
+              className="draft-attachments"
+              aria-label={fileText.messageFiles}
+            >
+              {retained.map((id, index) => (
+                <RetainedFile
+                  key={id}
+                  id={id}
+                  file={metadata.find((item) => item.id === id)}
+                  language={language}
+                  remove={
+                    files
+                      ? async (origin) => {
+                          const owner = origin.closest("ul");
+                          const active = document.activeElement === origin;
+                          const adjacent =
+                            retained[index + 1] ?? retained[index - 1];
+                          if (
+                            (await files.removeRetained(id)) &&
+                            active &&
+                            field.current?.isConnected
+                          ) {
+                            const next =
+                              adjacent &&
+                              owner?.querySelector<HTMLButtonElement>(
+                                `[data-retained-file="${CSS.escape(adjacent)}"] button`,
+                              );
+                            (next || field.current).focus({
+                              preventScroll: true,
+                            });
+                          }
+                        }
+                      : undefined
+                  }
+                  disabled={
+                    locking || Boolean(fileView?.busy || fileView?.syncFailed)
+                  }
+                />
+              ))}
+            </ul>
+          )}
+          {files && fileView && (
+            <DraftAttachmentList
+              language={language}
+              thread={form.surface === "thread"}
+              online={
+                actions.online && upload.kind === "allowed" && !fileView.denied
+              }
+              disabled={
+                locking || fileView.busy || Boolean(fileView.syncFailed)
+              }
+              files={fileView.files}
+              notice={fileView.notice}
+              field={field}
+              remove={files.remove}
+              retry={(file) =>
+                upload.kind === "allowed"
+                  ? files.retry(file, upload)
+                  : Promise.resolve(false)
+              }
+            />
+          )}
+          <div className="own-post-editor__tools">
+            {files && upload.kind === "allowed" && !fileView?.denied && (
+              <button
+                className="draft-attach"
+                type="button"
+                aria-label={fileText.attach}
+                title={fileText.attach}
+                disabled={
+                  !actions.online ||
+                  locking ||
+                  Boolean(fileView?.busy || fileView?.syncFailed)
+                }
+                onClick={() => void files.choose(upload)}
+              >
+                <DraftFileIcon name="attachment" />
+              </button>
+            )}
+          </div>
+          {quiet && (
+            <p id={help} className="own-post-quiet" role="note">
+              {text.quiet}
+            </p>
+          )}
+          <span className="draft-announcement" role="status">
+            {attachmentStatus}
+          </span>
+        </>
+      )}
+      {conflict && (
+        <div className="own-post-server">
+          <strong>{text.onServer}</strong>
+          <PublishedPostBody
+            message={remote.post.message}
+            locale={language}
+            authorName=""
+          />
+        </div>
+      )}
+      {held && (
+        <PostVerificationLine
+          language={language}
+          entry={held}
+          checkRef={check}
+          statusId={description}
+          check={() => void actions.check(form.post.id)}
+        />
+      )}
+      <div className="own-post-editor__footer">
+        <button
+          ref={cancel}
+          type="button"
+          disabled={form.busy}
+          onClick={actions.close}
+        >
+          {unavailable ? text.close : text.cancel}
+        </button>
+        {!unavailable && (
+          <button
+            ref={save}
+            type="submit"
+            className="own-post-primary"
+            aria-disabled={locking || blockedByFiles || undefined}
+            aria-describedby={held ? description : undefined}
+          >
+            {form.busy ? text.saving : conflict ? text.saveMine : text.save}
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+function RetainedFile({
+  id,
+  file,
+  language,
+  remove,
+  disabled,
+}: {
+  id: string;
+  file: ReceivedFile | undefined;
+  language: EntryLanguage;
+  remove?: (button: HTMLButtonElement) => void;
+  disabled: boolean;
+}) {
+  const name = file?.name ?? ownPublishedPostCopy[language].file;
+  return (
+    <li
+      className="draft-attachment draft-attachment--ready"
+      data-retained-file={id}
+    >
+      <span className="draft-attachment__icon">
+        <DraftFileIcon
+          name={file?.mimeType?.startsWith("image/") ? "image" : "document"}
+        />
+      </span>
+      <div className="draft-attachment__name" dir="auto">
+        <span>{name}</span>
+        {file?.size !== undefined && (
+          <small>{draftFileSize(String(file.size), language)}</small>
+        )}
+      </div>
+      {remove && (
+        <button
+          type="button"
+          className="draft-attachment__remove"
+          disabled={disabled}
+          aria-label={composerFileCopy[language].remove(name)}
+          onClick={(event) => remove(event.currentTarget)}
+        >
+          <DraftFileIcon name="close" />
+        </button>
+      )}
+    </li>
+  );
+}
+
+export function OwnPostDialogs({
+  language,
+  connection,
+  hasDraftFiles,
+}: {
+  language: EntryLanguage;
+  connection: Pick<WorkspaceConnection, "readDraft">;
+  hasDraftFiles: (post: LocalPost) => boolean;
+}) {
+  const actions = useContext(OwnPublishedPost);
+  const form = actions?.form;
+  if (!actions || !form || form.kind === "edit") return null;
+  return (
+    <OwnPostDialog
+      key={form.key}
+      actions={actions}
+      form={form}
+      language={language}
+      connection={connection}
+      hasDraftFiles={hasDraftFiles}
+    />
+  );
+}
+
+function OwnPostDialog({
+  actions,
+  form,
+  language,
+  connection,
+  hasDraftFiles,
+}: {
+  actions: Actions;
+  form: PostForm;
+  language: EntryLanguage;
+  connection: Pick<WorkspaceConnection, "readDraft">;
+  hasDraftFiles: (post: LocalPost) => boolean;
+}) {
+  const text = ownPublishedPostCopy[language];
+  const title = useId();
+  const description = useId();
+  const modal = useRef<HTMLDialogElement>(null);
+  const confirm = useRef<HTMLButtonElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const check = useRef<HTMLButtonElement>(null);
+  const historyRetry = useRef<HTMLButtonElement>(null);
+  const [draft, setDraft] = useState(false);
+  const { post, kind, focus } = form;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const root = post.rootId === null;
+  const versions = kind === "history";
+  const held = actions.verifications.get(post.id);
+  const remote = actions.readings.get(post.id);
+  const unavailable =
+    form.problem === "unavailable" || form.problem === "deleted";
+  const allowDelete =
+    !versions && !unavailable && actions.controls(post).remove;
+  useLayoutEffect(() => {
+    const target = modal.current;
+    target?.showModal();
+    return () => target?.close();
+  }, []);
+  useLayoutEffect(() => {
+    const field =
+      focus.target === "check"
+        ? check
+        : focus.target === "confirm"
+          ? confirm
+          : cancel;
+    (versions ? heading.current : field.current)?.focus({
+      preventScroll: true,
+    });
+  }, [focus, versions]);
+  useLayoutEffect(() => {
+    if (versions && form.problem)
+      historyRetry.current?.focus({ preventScroll: true });
+  }, [form.problem, versions]);
+  useEffect(() => {
+    if (!root || versions) return;
+    let active = true;
+    void connection
+      .readDraft({ channelId: post.channelId, rootId: post.id })
+      .then(
+        (reading) => {
+          if (active) setDraft(Boolean(reading.message.trim()));
+        },
+        () => {},
+      );
+    return () => {
+      active = false;
+    };
+  }, [connection, post.channelId, post.id, root, versions]);
+  const excerpt = unavailable
+    ? ""
+    : (publishedPostSummary(remote?.kind === "post" ? remote.post : post) ??
+      attachmentExcerpt(post.attachments, language));
+  const count = post.threadSummary?.replyCount ?? 0;
+  const note = unavailable
+    ? ""
+    : [
+        excerpt?.slice(0, 160),
+        root &&
+          count > 0 &&
+          text.repliesWillGo(formatReplyCount(count, language)),
+        root && (draft || hasDraftFiles(post)) && text.draftWillGo,
+      ]
+        .filter(Boolean)
+        .join(" ");
+  function dismiss() {
+    if (versions) actions.close();
+    else actions.cancelDelete();
+  }
+  function remove() {
+    if (!form.busy && !held && allowDelete) void actions.submit(form);
+  }
+  const problems = {
+    refused: text.deleteRefused,
+    expired: text.deleteRefused,
+    offline: text.deleteOffline,
+    kept: text.keptDelete,
+    changed: text.changedDelete,
+    otherWindow: text.changedDelete,
+    unavailable: text.unavailable,
+    deleted: text.alreadyDeleted,
+  };
+  const date = new Intl.DateTimeFormat(language, {
+    dateStyle: "short",
+    timeStyle: "short",
+  });
+  return createPortal(
+    <dialog
+      className="own-post-dialog"
+      ref={modal}
+      aria-labelledby={title}
+      onCancel={(event) => {
+        event.preventDefault();
+        dismiss();
+      }}
+      onKeyDown={(event) => {
+        if (event.repeat && (event.key === "Enter" || event.key === " "))
+          event.preventDefault();
+      }}
+    >
+      <ContextPanelHeader
+        id={title}
+        heading={versions ? heading : undefined}
+        dialog
+        title={
+          versions
+            ? text.history
+            : form.problem === "unavailable"
+              ? text.unavailableTitle
+              : root
+                ? text.deletePost
+                : text.deleteReply
+        }
+        back={{ label: text.back, run: dismiss }}
+        close={{ label: text.close, run: dismiss, compact: true }}
+      />
+      <div className="own-post-dialog__body">
+        {versions ? (
+          <>
+            {form.busy && (
+              <p className="own-post-dialog__wait" role="status">
+                {text.loadingHistory}
+              </p>
+            )}
+            {form.problem && (
+              <div role="alert">
+                <p>
+                  {form.problem === "refused"
+                    ? text.historyRefused
+                    : text.historyOffline}
+                </p>
+                <button
+                  type="button"
+                  ref={historyRetry}
+                  onClick={() => void actions.readVersions(form)}
+                >
+                  {text.retry}
+                </button>
+              </div>
+            )}
+            {form.versions && (
+              <ol>
+                <li className="own-post-version-current">
+                  <small>
+                    {text.currentVersion} {date.format(post.editAt)}
+                  </small>
+                  <PublishedPostBody
+                    message={post.message}
+                    locale={language}
+                    authorName=""
+                  />
+                </li>
+                {form.versions.map((version) => (
+                  <li key={version.id}>
+                    <time dateTime={new Date(version.timestamp).toISOString()}>
+                      {date.format(version.timestamp)}
+                    </time>
+                    <PublishedPostBody
+                      message={version.message}
+                      locale={language}
+                      authorName=""
+                    />
+                    {version.fileIds.length > 0 && (
+                      <p>
+                        {composerFileCopy[language].messageFiles} ·{" "}
+                        {version.fileIds.length}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            )}
+          </>
+        ) : (
+          <>
+            {note && (
+              <p className="own-post-dialog__note" dir="auto">
+                {note}
+              </p>
+            )}
+            {form.problem && (
+              <p className="own-post-dialog__problem" role="status">
+                {problems[form.problem]}
+              </p>
+            )}
+            {held && (
+              <PostVerificationLine
+                entry={held}
+                language={language}
+                checkRef={check}
+                statusId={description}
+                check={() => void actions.check(post.id)}
+              />
+            )}
+          </>
+        )}
+      </div>
+      {!versions && (
+        <div className="own-post-dialog__footer">
+          <button
+            ref={cancel}
+            type="button"
+            aria-disabled={(form.busy && !versions) || undefined}
+            onClick={dismiss}
+          >
+            {unavailable ? text.close : text.cancel}
+          </button>
+          {allowDelete && (
+            <button
+              className="own-post-danger"
+              ref={confirm}
+              type="button"
+              aria-disabled={Boolean(form.busy || held) || undefined}
+              aria-describedby={held ? description : undefined}
+              onClick={remove}
+            >
+              {form.busy ? text.deleting : text.remove}
+            </button>
+          )}
+        </div>
+      )}
+    </dialog>,
+    document.body,
+  );
+}

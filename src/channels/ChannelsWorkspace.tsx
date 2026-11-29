@@ -77,7 +77,9 @@ import { DraftComposer, type DraftSelection } from "./DraftComposer.tsx";
 import { draftCopy } from "./draft-copy.ts";
 import { createLiveUnread } from "./live-unread.ts";
 import { MentionMark, MentionsPane, mentionCopy } from "./MentionsPane.tsx";
+import { OwnPostDeleteUpdates, OwnPostDialogs } from "./OwnPublishedPost.tsx";
 import { applyOpenChannelEvents } from "./open-channel-events.ts";
+import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
 import { CollectionMark, PostCollectionPane } from "./PostCollectionPane.tsx";
 import {
   AttachmentWindow,
@@ -129,6 +131,10 @@ import {
 import { useChannelTimeline } from "./use-channel-timeline.ts";
 import { useComposerFileWorkspace } from "./use-composer-file-workspace.ts";
 import { useInfoRead } from "./use-info-read.ts";
+import {
+  OwnPublishedPost,
+  useOwnPublishedPost,
+} from "./use-own-published-post.ts";
 import { useReopenConversation } from "./use-reopen-conversation.ts";
 import { useResultChannelIdentities } from "./use-result-channel-identities.ts";
 import { useWorkspaceBack } from "./use-workspace-back.ts";
@@ -2296,6 +2302,10 @@ export function ChannelsWorkspace({
     !directoryOpen &&
     Boolean(readingReturn?.previous);
   function workspaceBack() {
+    if (ownPublished.form?.kind === "edit")
+      return () => {
+        ownPublished.close();
+      };
     if (appearanceOpen) return () => setAppearanceOpen(false);
     if (channelMenuOpen)
       return () => {
@@ -2430,6 +2440,100 @@ export function ChannelsWorkspace({
   const [composerEmoji, setComposerEmoji] = useState<HTMLDialogElement | null>(
     null,
   );
+  const ownText = ownPublishedPostCopy[language];
+  const [ownNotice, setOwnNotice] = useState("");
+  function ownPostRoom(id: string) {
+    if (
+      directoryDenied ||
+      (id === chosen && historyDenied) ||
+      channelHistoryAccess.get(id)?.revoked
+    )
+      return undefined;
+    if (id === channel?.id) return channel;
+    return id === inboxRoom?.id ? inboxRoom : undefined;
+  }
+  const ownPublished = useOwnPublishedPost({
+    route: presentationScope,
+    connection,
+    userId,
+    server: policy.server.value,
+    online,
+    files: composerFiles,
+    upload: (id) =>
+      channelUploadCapability(policy.server.value, permission, ownPostRoom(id)),
+    channelIds: [chosen, panePost?.channelId].filter((id): id is string =>
+      Boolean(id),
+    ),
+    getChannel(id) {
+      const room = ownPostRoom(id);
+      return (
+        room && {
+          archived: room.deleteAt !== 0,
+          edit: permission(room, "edit_post"),
+          remove: permission(room, "delete_post"),
+        }
+      );
+    },
+    sessionIssue,
+    composerField: (surface) =>
+      surface === "thread" ? replyField.current : draftField.current,
+    visiblePost(id) {
+      const frame = host.current;
+      const selector = `article[data-post-id="${CSS.escape(id)}"]`;
+      const threadRow = frame?.querySelector<HTMLElement>(
+        `.channels-thread ${selector}`,
+      );
+      const channelRow = frame?.querySelector<HTMLElement>(
+        `.channels-conversation ${selector}`,
+      );
+      const root = eventThread.current?.getSnapshot();
+      const inThread =
+        root?.root?.id === id
+          ? root.root
+          : root?.replies.find((row) => row.id === id);
+      if (inThread?.userId === userId && threadRow)
+        return { post: inThread, origin: threadRow, surface: "thread" };
+      const inChannel = timeline.page?.posts.find((row) => row.id === id);
+      if (inChannel?.userId === userId && channelRow)
+        return { post: inChannel, origin: channelRow, surface: "channel" };
+      return undefined;
+    },
+    onDeleteRoot(post) {
+      if ((panePost?.rootId ?? panePost?.id) !== post.id) return;
+      if (selection) closeInboxThread();
+      else closeThread();
+    },
+    notify: (notice) =>
+      setOwnNotice(notice === "edited" ? ownText.saved : ownText[notice]),
+  });
+  function editLast(
+    field: HTMLTextAreaElement,
+    rootId?: string,
+    reader?: ReturnType<typeof openThreadReplyWindow>,
+  ) {
+    const visible = rootId
+      ? [...(reader?.getSnapshot().replies ?? [])].reverse()
+      : timeline.page?.posts;
+    const post = visible?.find(
+      (candidate) =>
+        candidate.userId === userId && !candidate.type.startsWith("system_"),
+    );
+    if (!post) return false;
+    const pane = field.closest(
+      rootId ? ".channels-thread" : ".channels-conversation",
+    );
+    const row = pane?.querySelector<HTMLElement>(
+      `article[data-post-id="${CSS.escape(post.id)}"] .timeline-post-actions`,
+    );
+    return row
+      ? ownPublished.start("edit", {
+          post,
+          origin: row,
+          surface: rootId ? "thread" : "channel",
+          field,
+        })
+      : false;
+  }
   const overlayOpen =
     accountOverlay !== null ||
     recipientOpener !== null ||
@@ -2439,7 +2543,8 @@ export function ChannelsWorkspace({
     Boolean(attachments.selected) ||
     Boolean(reader.opening) ||
     Boolean(actions.anchor) ||
-    composerEmoji !== null;
+    composerEmoji !== null ||
+    Boolean(ownPublished.form && ownPublished.form.kind !== "edit");
   const readingBlocked = overlayOpen || Boolean(workspace.systemPost);
   function backToReading() {
     if (settings && !readingBlocked)
@@ -2450,6 +2555,7 @@ export function ChannelsWorkspace({
     overlayOpen,
     backWorkspace,
     readingBackVisible &&
+      !ownPublished.form &&
       !appearanceOpen &&
       !channelMenuOpen &&
       !search.dialog &&
@@ -2858,6 +2964,7 @@ export function ChannelsWorkspace({
         sessionIssue={sessionIssue}
         fieldRef={rootId ? replyField : draftField}
         selections={rootId ? undefined : draftSelections.current}
+        editLast={(field) => editLast(field, rootId, reader)}
       />
     );
   }
@@ -3700,6 +3807,10 @@ export function ChannelsWorkspace({
                 : undefined
             }
           >
+            <OwnPostDeleteUpdates
+              channelId={chosen ?? undefined}
+              language={language}
+            />
             {composer()}
           </div>
         }
@@ -3953,7 +4064,23 @@ export function ChannelsWorkspace({
         <PublishedReaderWindow value={reader.value}>
           <SearchPostHighlight value={searchHighlight}>
             <ComposerEmojiModal value={setComposerEmoji}>
-              <PostActionScope value={actions}>{content}</PostActionScope>
+              <OwnPublishedPost value={ownPublished}>
+                <PostActionScope value={actions}>{content}</PostActionScope>
+                <OwnPostDialogs
+                  language={language}
+                  connection={connection}
+                  hasDraftFiles={(post) =>
+                    Boolean(
+                      composerFiles
+                        ?.draft({ channelId: post.channelId, rootId: post.id })
+                        .snapshot().files.length,
+                    )
+                  }
+                />
+                <span className="draft-announcement" role="status">
+                  {ownNotice}
+                </span>
+              </OwnPublishedPost>
             </ComposerEmojiModal>
           </SearchPostHighlight>
           {composerFiles && (

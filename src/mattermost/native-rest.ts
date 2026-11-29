@@ -421,7 +421,9 @@ export async function openAccountRestConnection(
               ? change
               : null;
         if (!saved) throw new ConfirmedPostHistoryError("unavailable");
-        historyChanges.notify(channelId, active, [saved]);
+        // The caller correlates its publication with the write it opened.
+        // The combined signal still owns transport and SQLite cancellation.
+        historyChanges.notify(channelId, signal ?? active, [saved]);
         return saved;
       });
     }, signal);
