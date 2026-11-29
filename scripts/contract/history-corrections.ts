@@ -156,6 +156,33 @@ export function correctRedactedFileCount(
   });
 }
 
+// Both Post models serialize HasReactions with omitempty, independently of metadata.
+// https://github.com/mattermost/mattermost/blob/v10.10.1/server/public/model/post.go#L107-L115
+// https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/post.go#L157-L166
+export function correctPostReactionPresence(
+  baseline: Fields,
+  newer: Fields,
+): Fields {
+  const name = "Post";
+  const schemas = object(
+    object(newer.components, "components").schemas,
+    "schemas",
+  );
+  for (const schema of [baseline, object(schemas[name], name)]) {
+    const properties = object(schema.properties, name);
+    if (
+      schema.type !== "object" ||
+      Object.hasOwn(properties, "has_reactions") ||
+      Object.hasOwn(schema, "required") ||
+      !isDeepStrictEqual(properties.metadata, {
+        $ref: "#/components/schemas/PostMetadata",
+      })
+    )
+      throw Error("Review the Post reaction presence against both tags");
+  }
+  return addProperties(name, baseline, { has_reactions: { type: "boolean" } });
+}
+
 export function correctHistorySchema(name: string, schema: Fields): Fields {
   // https://github.com/mattermost/mattermost/blob/v10.10.1/server/public/model/post_list.go#L12-L22
   if (name === "PostList")
