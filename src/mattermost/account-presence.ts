@@ -10,12 +10,29 @@ import {
 } from "./account-directory-error.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 
+export type OwnPresenceChoice =
+  | { status: "online" | "away" | "offline"; dndEndTime?: never }
+  | { status: "dnd"; dndEndTime?: number };
+
 type UserPresence = Readonly<Required<Status>>;
 type Issue = "network" | "failed" | "unauthorized" | "session";
 type Watch = { ids: Set<string>; changed: (issue?: Issue) => void };
+type Readback = {
+  controller: AbortController;
+  signal: AbortSignal;
+  finish: (outcome: { row: UserPresence } | { error: unknown }) => void;
+};
 
 const batchSize = 200;
 const refreshInterval = 60_000;
+
+function notify(watch: Watch, issue?: Issue) {
+  try {
+    watch.changed(issue);
+  } catch (error) {
+    console.error("Mattermost presence subscriber failed.", error);
+  }
+}
 
 function userPresence(row: Status): UserPresence {
   if (
@@ -36,20 +53,25 @@ function userPresence(row: Status): UserPresence {
   };
 }
 
-export function accountPresence(config: Configuration) {
+export function accountPresence(config: Configuration, ownerId: string) {
   const api = new StatusApi(config);
   const watches = new Set<Watch>();
   const cache = new Map<string, UserPresence>();
   let wanted = new Set<string>();
   const queued = new Set<string>();
-  let running: { ids: string[]; controller: AbortController } | undefined;
+  let running:
+    | { ids: string[]; controller: AbortController; explicit: boolean }
+    | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
   let active = false;
   let closed = false;
+  let ownRevision = 0;
+  let writing: AbortController | undefined;
+  let readback: Readback | undefined;
 
   function cancelRead() {
     // Native fetch acknowledges cancellation before releasing the request slot.
-    running?.controller.abort();
+    if (!running?.explicit) running?.controller.abort();
   }
 
   function stop() {
@@ -62,25 +84,42 @@ export function accountPresence(config: Configuration) {
   function close(issue?: Issue) {
     if (closed) return;
     closed = true;
+    writing?.abort();
+    readback?.controller.abort();
+    running?.controller.abort();
     stop();
     cache.clear();
     wanted.clear();
     const previous = [...watches];
     watches.clear();
-    for (const watch of previous) watch.changed(issue);
+    for (const watch of previous) notify(watch, issue);
   }
 
   async function readNext() {
-    if (!active || closed || running || !queued.size) return;
+    const verify = readback;
+    if (closed || running || (!verify && (!active || !queued.size))) return;
     const ids: string[] = [];
-    for (const id of queued) {
-      queued.delete(id);
-      ids.push(id);
-      if (ids.length === batchSize) break;
+    if (verify) {
+      queued.delete(ownerId);
+      ids.push(ownerId);
+    } else {
+      for (const id of queued) {
+        queued.delete(id);
+        ids.push(id);
+        if (ids.length === batchSize) break;
+      }
     }
-    const request = { ids, controller: new AbortController() };
+    const readRevision = ownRevision;
+    // A completed PUT supersedes only the owner's row in an earlier batch.
+    const relevant = (id: string) =>
+      id !== ownerId || readRevision === ownRevision;
+    const request = {
+      ids,
+      controller: verify?.controller ?? new AbortController(),
+      explicit: Boolean(verify),
+    };
     running = request;
-    const { signal } = request.controller;
+    const signal = verify?.signal ?? request.controller.signal;
     let issue: Issue | undefined;
     try {
       const rows = await api.getUsersStatusesByIds(
@@ -93,17 +132,33 @@ export function accountPresence(config: Configuration) {
       for (const row of rows) {
         if (!row?.userId || !requested.has(row.userId))
           throw TypeError("Unexpected Mattermost presence owner.");
-        values.set(row.userId, userPresence(row));
+        if (verify || relevant(row.userId))
+          values.set(row.userId, userPresence(row));
       }
+      if (verify && (rows.length !== 1 || !values.has(ownerId)))
+        throw TypeError("Mattermost did not return the owning user's status.");
       for (const id of ids) {
+        if (!relevant(id)) continue;
         const value = values.get(id);
         if (value) cache.set(id, value);
         else cache.delete(id);
       }
+      if (verify) {
+        // A PUT that completed after this request started owns the newer row.
+        const current = cache.get(ownerId);
+        if (!current)
+          throw TypeError("Mattermost did not confirm own presence.");
+        verify.finish({ row: current });
+      }
     } catch (error) {
       // The generated client rejects a non-2xx reply as soon as it reads headers.
       if (error instanceof ResponseError) await releaseErrorBody(error);
-      if (signal.aborted) return;
+      verify?.finish({ error });
+      if (
+        signal.aborted &&
+        !(error instanceof ResponseError && error.response.status === 401)
+      )
+        return;
       const problem = directoryProblem(error);
       if (problem === "unauthorized" || problem === "session") {
         close(problem);
@@ -115,7 +170,8 @@ export function accountPresence(config: Configuration) {
       queueMicrotask(() => void readNext());
     }
     for (const watch of watches) {
-      if (ids.some((id) => watch.ids.has(id))) watch.changed(issue);
+      if (ids.some((id) => relevant(id) && watch.ids.has(id)))
+        notify(watch, issue);
     }
   }
 
@@ -148,6 +204,96 @@ export function accountPresence(config: Configuration) {
   }
 
   return {
+    async refreshOwn(signal?: AbortSignal) {
+      signal?.throwIfAborted();
+      if (closed) throw "unknown_connection";
+      if (readback) throw Error("A presence check is already in progress.");
+      const controller = new AbortController();
+      const cancel = signal
+        ? AbortSignal.any([signal, controller.signal])
+        : controller.signal;
+      return new Promise<UserPresence>((resolve, reject) => {
+        function onAbort() {
+          pending.finish({ error: cancel.reason });
+        }
+        const pending: Readback = {
+          controller,
+          signal: cancel,
+          finish(outcome) {
+            if (readback !== pending) return;
+            readback = undefined;
+            cancel.removeEventListener("abort", onAbort);
+            if ("row" in outcome) resolve(outcome.row);
+            else reject(outcome.error);
+          },
+        };
+        readback = pending;
+        cancel.addEventListener("abort", onAbort, { once: true });
+        queueMicrotask(() => void readNext());
+      });
+    },
+    async setOwn(choice: OwnPresenceChoice, signal?: AbortSignal) {
+      signal?.throwIfAborted();
+      if (closed) throw "unknown_connection";
+      if (
+        !choice ||
+        !["online", "away", "offline", "dnd"].includes(choice.status) ||
+        (choice.dndEndTime !== undefined &&
+          (choice.status !== "dnd" || !isMattermostTime(choice.dndEndTime, 0)))
+      )
+        throw TypeError("Invalid Mattermost presence choice.");
+      if (writing) throw Error("A presence update is already in progress.");
+      const request = new AbortController();
+      writing = request;
+      const cancel = signal
+        ? AbortSignal.any([signal, request.signal])
+        : request.signal;
+      let row: UserPresence;
+      try {
+        const response = await api.updateUserStatus(
+          {
+            userId: ownerId,
+            updateUserStatusRequest: {
+              userId: ownerId,
+              status: choice.status,
+              dndEndTime: choice.dndEndTime,
+            },
+          },
+          { signal: cancel },
+        );
+        cancel.throwIfAborted();
+        row = userPresence(response);
+        if (row.userId !== ownerId || row.status !== choice.status)
+          throw TypeError("Mattermost confirmed a different presence update.");
+      } catch (error) {
+        if (
+          !closed &&
+          error instanceof ResponseError &&
+          error.response.status === 401
+        ) {
+          close("unauthorized");
+          throw error;
+        }
+        if (cancel.aborted && error instanceof ResponseError)
+          void releaseErrorBody(error);
+        cancel.throwIfAborted();
+        // Keep ordinary HTTP error bodies available to the caller.
+        if (
+          !(error instanceof ResponseError) &&
+          directoryProblem(error) === "session"
+        )
+          close("session");
+        throw error;
+      } finally {
+        writing = undefined;
+      }
+      ownRevision++;
+      cache.set(ownerId, row);
+      for (const watch of [...watches]) {
+        if (watches.has(watch) && watch.ids.has(ownerId)) notify(watch);
+      }
+      return row;
+    },
     get(userId: string) {
       return cache.get(userId);
     },
