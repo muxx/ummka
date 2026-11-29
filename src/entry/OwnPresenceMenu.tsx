@@ -14,6 +14,7 @@ import {
   type OwnPresenceSource,
 } from "../channels/use-own-presence.ts";
 import { workspaceCopy } from "../channels/workspace-copy.ts";
+import { WindowSelect } from "../controls/WindowSelect.tsx";
 import { directoryProblem } from "../mattermost/account-directory-error.ts";
 import type { OwnPresenceChoice } from "../mattermost/account-presence.ts";
 import type { EntryLanguage } from "./language.ts";
@@ -86,7 +87,7 @@ export function OwnPresenceMenu({
   const pending = useRef<AbortController>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const duration = useRef<HTMLSelectElement>(null);
+  const durationField = useRef<HTMLDivElement>(null);
   const durationApply = useRef<HTMLButtonElement>(null);
   const safe = useRef<HTMLButtonElement>(null);
   const apply = useRef<HTMLButtonElement>(null);
@@ -124,11 +125,11 @@ export function OwnPresenceMenu({
     movedFocus.current = false;
     const target = returnToDuration.current
       ? durationApply.current
-      : duration.current;
+      : durationField.current?.querySelector<HTMLButtonElement>(
+          'button[aria-haspopup="listbox"]',
+        );
     returnToDuration.current = false;
-    (target && !target.disabled ? target : heading.current)?.focus({
-      preventScroll: true,
-    });
+    (target ?? heading.current)?.focus({ preventScroll: true });
   }, [step]);
   useLayoutEffect(() => {
     if (step !== "list" || movedFocus.current) return;
@@ -283,13 +284,17 @@ export function OwnPresenceMenu({
     buttons[move].focus();
   }
 
-  const feedback = !available ? (
-    <p role="status">{text.unavailable}</p>
-  ) : busy ? (
-    <p role="status">{text.pending}</p>
-  ) : failed ? (
-    <p role="alert">{text.failed}</p>
-  ) : null;
+  const durationDisabled = !available || !live || busy;
+  const feedback =
+    step === "duration" && !live ? (
+      <p role="status">{confirmation.offline}</p>
+    ) : !available ? (
+      <p role="status">{text.unavailable}</p>
+    ) : busy ? (
+      <p role="status">{text.pending}</p>
+    ) : failed ? (
+      <p role="alert">{text.failed}</p>
+    ) : null;
   return (
     <dialog
       ref={dialog}
@@ -379,22 +384,20 @@ export function OwnPresenceMenu({
             choose("dnd");
           }}
         >
-          <div className="modal-scroll workspace-presence-fields">
-            <label>
-              {text.duration}
-              <select
-                ref={duration}
-                value={minutes}
-                onChange={(event) => setMinutes(Number(event.target.value))}
-                disabled={!available || busy}
-              >
-                {durations.map((value, i) => (
-                  <option key={value} value={value}>
-                    {text.times[i]}
-                  </option>
-                ))}
-              </select>
-            </label>
+          <div
+            className="modal-scroll workspace-presence-fields"
+            ref={durationField}
+          >
+            <WindowSelect
+              label={text.duration}
+              value={String(minutes)}
+              options={durations.map((value, index) => ({
+                value: String(value),
+                label: text.times[index],
+              }))}
+              onChange={(value) => setMinutes(Number(value))}
+              disabled={durationDisabled}
+            />
             {feedback}
           </div>
           <footer>
@@ -405,7 +408,7 @@ export function OwnPresenceMenu({
               className="entry-primary"
               ref={durationApply}
               type="submit"
-              aria-disabled={!available || busy || undefined}
+              aria-disabled={durationDisabled || undefined}
             >
               {text.enable}
             </button>
