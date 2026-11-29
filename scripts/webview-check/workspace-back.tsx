@@ -22,6 +22,7 @@ import {
   checkRowPermalink,
   openThreadFromMessageMenu,
 } from "./published-post-actions.ts";
+import { withVisibleTestWindow } from "./visible-window.ts";
 
 export function inspectChannelTable(table: ReturnType<typeof within>) {
   const score = table.getByRole("columnheader", { name: "Score" });
@@ -545,7 +546,7 @@ export async function checkDesktopBack(port: string, server: string) {
     }),
   );
   await fixtureStep("browser-set-own-presence", () =>
-    checkOwnPresenceMenu(host, channel, port),
+    withVisibleTestWindow(() => checkOwnPresenceMenu(host, channel, port)),
   );
   const opener = within(town).getByRole("button", { name: "Message actions" });
   await fixtureStep("open-desktop-thread", () =>

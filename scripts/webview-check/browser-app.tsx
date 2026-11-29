@@ -883,12 +883,13 @@ export async function checkBrowserApp(server: string, controlPort: string) {
     await fixtureStep("browser-own-presence", async () => {
       const account = await within(host).findByRole("button", {
         name: "Account",
-        description: "Do not disturb",
+        description: "Out of office",
       });
-      const badge = account.querySelector('[data-presence="dnd"]');
+      const badge = account.querySelector('[data-presence="ooo"]');
       if (
         !badge ||
-        getComputedStyle(badge, "::after").borderTopLeftRadius !== "2px"
+        getComputedStyle(badge, "::after").borderTopLeftRadius !== "50%" ||
+        getComputedStyle(badge, "::after").width !== "7px"
       )
         throw Error(
           "The signed Channels header did not show the confirmed status",
