@@ -33,6 +33,7 @@ import {
   checkRowPermalink,
   openThreadFromMessageMenu,
 } from "./published-post-actions.ts";
+import { checkSidebarCategory } from "./sidebar-category.ts";
 import {
   findThreadDraft,
   inspectChannelTable,
@@ -403,6 +404,9 @@ async function checkBrowserWorkspace(
     );
   await fixtureStep("channel-favorite", () =>
     checkChannelFavorite(host, townDraft, true),
+  );
+  await fixtureStep("sidebar-custom-category", () =>
+    checkSidebarCategory(host, townDraft, true),
   );
   openThreadFromMessageMenu(townActions);
   const thread = await ui.findByRole("complementary", { name: "Thread" });

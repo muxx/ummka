@@ -60,6 +60,19 @@ const publicRoom = {
 };
 
 const category = `channels_${member}_${team}`;
+const categoryPath = `users/me/teams/${team}/channels/categories`;
+const customCategory = {
+  id: "x".repeat(26),
+  user_id: member,
+  team_id: team,
+  type: "custom",
+  display_name: "Release plans",
+  sorting: "manual",
+  sort_order: 1,
+  muted: false,
+  collapsed: false,
+  channel_ids: [],
+};
 
 function latest(url: URL) {
   assert.deepEqual(Object.fromEntries(url.searchParams), {
@@ -136,6 +149,9 @@ export type WorkspaceFixtureState = {
   groupOpenedAt?: string;
   ownPresence?: "away";
   favoriteWrites?: number;
+  customCategoryWrites?: number;
+  customCategoryPresent?: boolean;
+  customCategoryStaleRead?: boolean;
   townFavorite?: boolean;
   checkedOwnPresence?: boolean;
   ownEarlierReply?: "lost" | "confirmed" | "deleted";
@@ -193,6 +209,42 @@ export async function respondToWorkspace(
   const base = "/browser-action-check/api/v4/";
   if (!url.pathname.startsWith(base)) return;
   const path = url.pathname.slice(base.length);
+  if (visible && path === categoryPath && req.method === "POST") {
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    assert.equal(req.headers.cookie, undefined);
+    assert.equal(url.search, "");
+    assert.deepEqual(await readJson(req), {
+      user_id: member,
+      team_id: team,
+      display_name: customCategory.display_name,
+      channel_ids: [],
+    });
+    assert.equal(visible.customCategoryWrites, undefined);
+    visible.customCategoryWrites = 1;
+    visible.customCategoryPresent = true;
+    visible.customCategoryStaleRead = true;
+    return json(customCategory, "live-category-create");
+  }
+  if (visible && path === `${categoryPath}/${customCategory.id}`) {
+    assert.equal(req.method, "DELETE");
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    assert.equal(req.headers.cookie, undefined);
+    assert.equal(url.search, "");
+    assert.equal(visible.customCategoryWrites, 1);
+    assert.equal(visible.customCategoryPresent, true);
+    visible.customCategoryWrites = 2;
+    visible.customCategoryPresent = false;
+    return json({ status: "OK" }, "live-category-delete");
+  }
+  const showCustom =
+    visible?.customCategoryPresent && !visible.customCategoryStaleRead;
+  if (
+    visible?.customCategoryStaleRead &&
+    path === categoryPath &&
+    req.method === "GET"
+  )
+    visible.customCategoryStaleRead = false;
+
   const groupPreferences = groups
     .filter(({ shown }) => shown !== false)
     .map(({ id }) => ({
@@ -390,9 +442,14 @@ export async function respondToWorkspace(
       })),
     ],
     [
-      `users/me/teams/${team}/channels/categories`,
+      categoryPath,
       {
-        order: [favoritesCategory, category, directCategory],
+        order: [
+          favoritesCategory,
+          ...(showCustom ? [customCategory.id] : []),
+          category,
+          directCategory,
+        ],
         categories: [
           {
             id: favoritesCategory,
@@ -406,6 +463,7 @@ export async function respondToWorkspace(
             collapsed: false,
             channel_ids: visible?.townFavorite ? [town] : [],
           },
+          ...(showCustom ? [customCategory] : []),
           {
             id: category,
             user_id: member,

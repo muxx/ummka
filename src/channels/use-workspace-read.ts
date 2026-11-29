@@ -60,18 +60,26 @@ export function useWorkspaceRead<T>(
   }, [scope, online, read, refresh, attempt]);
   // Reuse a fresh snapshot stored by another request for this workspace. The
   // ordinary observer may still be reading a snapshot from before that write.
-  const publish = useCallback(
-    (value: T) => {
+  const replace = useCallback(
+    (state: WorkspaceRead<T>) => {
       const active = observer.current;
       if (!active || active.scope !== scope) return;
       active.controller.abort();
       setResult({
         scope,
         attempt: active.attempt,
-        state: { value, status: "ready" },
+        state,
       });
     },
     [scope],
+  );
+  const publish = useCallback(
+    (value: T) => replace({ value, status: "ready" }),
+    [replace],
+  );
+  const deny = useCallback(
+    () => replace({ value: null, status: "forbidden" }),
+    [replace],
   );
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   const state: WorkspaceRead<T> =
@@ -80,7 +88,7 @@ export function useWorkspaceRead<T>(
         ? result.state
         : { ...result.state, status: "refreshing" }
       : { value: null, status: "loading" };
-  return { state, retry, publish };
+  return { state, retry, publish, deny };
 }
 
 export function useAccountPolicy(

@@ -9,20 +9,12 @@ import {
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
-import { directoryProblem } from "../mattermost/account-directory-error.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { channelFavoriteCopy } from "./channel-favorite-copy.ts";
+import type { SidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
-type Connection = Pick<
-  WorkspaceConnection,
-  | "moveSidebarChannels"
-  | "readManagedChannelCategories"
-  | "readTeamSidebar"
-  | "refreshTeamSidebar"
->;
-type Managed = Awaited<ReturnType<Connection["readManagedChannelCategories"]>>;
-type Cause = "network" | "server" | "unavailable";
+type Connection = Pick<WorkspaceConnection, "moveSidebarChannels">;
 type Operation = {
   step: "writing" | "checking" | "unknown";
   before: boolean;
@@ -32,11 +24,7 @@ type Owner = {
   connection: Connection;
   teamId: string;
   controller: AbortController | null;
-  managed: Managed | null;
-  reading: boolean;
-  issue: Cause | null;
   operations: Map<string, Operation>;
-  catalog: Promise<unknown>;
 };
 
 export type FavoriteControl = {
@@ -62,55 +50,44 @@ export function useChannelFavorites({
   teamId,
   online,
   snapshot,
-  catalogUnavailable,
+  catalog,
   confirmedCatalog,
   language,
-  publish,
-  sessionIssue,
 }: {
   connection: Connection;
   teamId: string;
   online: boolean;
   snapshot: TeamSidebar | null;
-  catalogUnavailable: boolean;
+  catalog: SidebarCategoryCatalog;
   confirmedCatalog: TeamSidebar | null;
   language: EntryLanguage;
-  publish: (sidebar: TeamSidebar) => void;
-  sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const text = channelFavoriteCopy[language];
-  const { memberships, destinations, managedRows } = useMemo(() => {
+  const { memberships, destinations } = useMemo(() => {
     const memberships = new Map<string, string>();
     const destinations = new Map<string, string>();
-    const managedRows = new Set<string>();
     for (const row of snapshot?.data.categories ?? []) {
-      if (row.kind === "managed") {
-        for (const channel of row.channelIds) managedRows.add(channel);
-      } else {
+      if (row.kind !== "managed") {
         destinations.set(row.kind, row.id);
         for (const channel of row.channelIds)
           memberships.set(channel, row.kind);
       }
     }
-    return { memberships, destinations, managedRows };
+    return { memberships, destinations };
   }, [snapshot?.data.categories]);
   const owner = useMemo<Owner>(
     () => ({
       connection,
       teamId,
       controller: null,
-      managed: null,
-      reading: false,
-      issue: null,
       operations: new Map(),
-      catalog: Promise.resolve(),
     }),
     [connection, teamId],
   );
   const [, repaint] = useReducer((n: number) => n + 1, 0);
-  const current = useRef({ publish, sessionIssue, online, text });
+  const current = useRef({ online, text });
   useLayoutEffect(() => {
-    current.current = { publish, sessionIssue, online, text };
+    current.current = { online, text };
   });
   const [notice, setNotice] = useState<{
     owner: Owner;
@@ -149,61 +126,9 @@ export function useChannelFavorites({
     return () => {
       controller.abort();
       owner.controller = null;
-      owner.reading = false;
       owner.operations.clear();
     };
   }, [owner]);
-
-  const consume = useCallback((error: unknown, signal: AbortSignal) => {
-    if (signal.aborted) {
-      if (error instanceof ResponseError) directoryProblem(error);
-      return "closed";
-    }
-    const issue = directoryProblem(error);
-    if (issue === "session" || issue === "unauthorized") {
-      current.current.sessionIssue(issue);
-      return "closed";
-    }
-    return issue.issue === "network" || issue.issue === "server"
-      ? issue.issue
-      : "unavailable";
-  }, []);
-
-  const readAssignments = useCallback(() => {
-    const signal = owner.controller?.signal;
-    if (!signal || owner.reading || owner.managed) return;
-    if (!online) {
-      if (!owner.issue) {
-        owner.issue = "network";
-        repaint();
-      }
-      return;
-    }
-    owner.reading = true;
-    void owner.connection
-      .readManagedChannelCategories(owner.teamId, signal)
-      .then(
-        (managed) => {
-          if (signal.aborted) return;
-          owner.reading = false;
-          owner.managed = managed;
-          owner.issue = null;
-          repaint();
-        },
-        (error) => {
-          const issue = consume(error, signal);
-          if (signal.aborted) return;
-          owner.reading = false;
-          if (issue !== "closed") {
-            owner.issue = issue;
-            repaint();
-          }
-        },
-      );
-  }, [owner, online, consume]);
-  useEffect(() => {
-    readAssignments();
-  }, [readAssignments]);
 
   useLayoutEffect(() => {
     if (!confirmedCatalog) return;
@@ -220,37 +145,11 @@ export function useChannelFavorites({
     }
   }, [owner, confirmedCatalog, notify]);
 
-  function isManaged(channel: string) {
-    return (
-      (owner.managed?.kind === "available" &&
-        owner.managed.assignments.has(channel)) ||
-      managedRows.has(channel)
-    );
-  }
-
-  // A second channel may finish a write while the previous read is in flight.
-  // Start each confirmation after its write and after the preceding catalog read.
-  function refreshCatalog(signal: AbortSignal) {
-    const work = owner.catalog.then(async () => {
-      signal.throwIfAborted();
-      if (!(await connection.refreshTeamSidebar(teamId, signal))) return null;
-      const sidebar = await connection.readTeamSidebar(teamId);
-      signal.throwIfAborted();
-      if (sidebar) current.current.publish(sidebar);
-      return sidebar;
-    });
-    owner.catalog = work.then(
-      () => {},
-      () => {},
-    );
-    return work;
-  }
-
   async function verify(channel: string, op: Operation, signal: AbortSignal) {
     try {
       if (!current.current.online)
         throw new TypeError("No connection.", { cause: "network" });
-      const sidebar = await refreshCatalog(signal);
+      const sidebar = await catalog.refresh(signal);
       signal.throwIfAborted();
       const category = categoryFor(channel, sidebar);
       if (
@@ -269,7 +168,7 @@ export function useChannelFavorites({
         return;
       }
     } catch (error) {
-      if (consume(error, signal) === "closed") return;
+      if (catalog.failure(error, signal) === "closed") return;
     }
     op.step = "unknown";
     repaint();
@@ -293,26 +192,18 @@ export function useChannelFavorites({
     } catch (error) {
       const status =
         error instanceof ResponseError ? error.response.status : null;
-      const issue = consume(error, signal);
+      const issue = catalog.failure(error, signal);
       if (issue === "closed") return;
       if (status !== null && status >= 400 && status < 500 && status !== 408) {
-        if (status === 403 && owner.managed?.kind === "available") {
-          try {
-            const assignments = await connection.readManagedChannelCategories(
-              teamId,
-              signal,
-            );
-            signal.throwIfAborted();
-            owner.managed = assignments;
-          } catch (error) {
-            if (consume(error, signal) === "closed") return;
-          }
-        }
+        if (status === 403 && !(await catalog.recheckAssignments(signal)))
+          return;
         owner.operations.delete(channel);
         repaint();
         const t = current.current.text;
         notify(
-          isManaged(channel) ? t.managed : t.rejected(op.desired, t.server),
+          catalog.isManaged(channel)
+            ? t.managed
+            : t.rejected(op.desired, t.server),
         );
         return;
       }
@@ -363,23 +254,28 @@ export function useChannelFavorites({
           pressed: op.before,
         };
       }
-      if (owner.managed && !catalogUnavailable && isManaged(channel))
+      const access = catalog.movement([channel]);
+      if (access === "managed")
         return {
           label: simple,
           title: text.managed,
           detail: text.managed,
           disabled: true,
         };
-      if (!owner.managed || !category || !destination || catalogUnavailable) {
+      if (access !== "allowed" || !category || !destination) {
         const cause =
-          owner.issue ?? (catalogUnavailable ? "unavailable" : null);
+          access === "network" ||
+          access === "server" ||
+          access === "unavailable"
+            ? access
+            : null;
         const label = cause ? text.failed(text[cause]) : text.loading;
         return {
           label,
           title: label,
           disabled: true,
           waiting: true,
-          pressed: owner.managed && category ? favorite : undefined,
+          pressed: catalog.assignmentsKnown && category ? favorite : undefined,
         };
       }
       return { label: simple, title, pressed: favorite };
@@ -414,7 +310,7 @@ export function useChannelFavorites({
   }
   return {
     action,
-    openMenu: readAssignments,
+    openMenu: catalog.readAssignments,
     notice: notice?.owner === owner ? notice : null,
   };
 }
