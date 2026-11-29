@@ -5,7 +5,7 @@ use crate::{
     rest::is_mattermost_id,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
 };
 use tauri::{Resource, ResourceId, Runtime, Webview};
@@ -28,6 +28,7 @@ const MAX_FILES: usize = 10;
 pub struct DraftAddress {
     channel_id: String,
     root_id: Option<String>,
+    edit: Option<EditAddress>,
 }
 
 impl DraftAddress {
@@ -40,8 +41,26 @@ impl DraftAddress {
         Ok(Self {
             channel_id,
             root_id,
+            edit: None,
         })
     }
+
+    fn for_edit(channel_id: String, edit: EditAddress) -> Result<Self, DraftFilesError> {
+        if !is_mattermost_id(&edit.post_id) {
+            return Err(DraftFilesError::InvalidDraft);
+        }
+        Ok(Self {
+            edit: Some(edit),
+            ..Self::new(channel_id, None)?
+        })
+    }
+}
+
+#[derive(Clone, Eq, Hash, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EditAddress {
+    post_id: String,
+    owner: Uuid,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -65,6 +84,7 @@ pub enum AddResult {
 pub enum DraftFilesError {
     AccountUnavailable,
     UnknownWorkspace,
+    UnknownEditOwner,
     InvalidDraft,
     UnknownFile,
     SourceUnavailable,
@@ -98,10 +118,28 @@ type Drafts = HashMap<DraftAddress, Vec<Entry>>;
 #[derive(Default)]
 struct WorkspaceState {
     drafts: Drafts,
+    edits: HashMap<DraftAddress, EditOwner>,
     channel_denials: HashMap<String, ChannelUploadDenial>,
 }
 
+struct EditOwner {
+    lifetime: CancellationToken,
+    retained: Vec<String>,
+}
+
 impl WorkspaceState {
+    fn edit(&self, draft: &DraftAddress) -> Result<Option<&EditOwner>, DraftFilesError> {
+        draft
+            .edit
+            .as_ref()
+            .map(|_| {
+                self.edits
+                    .get(draft)
+                    .ok_or(DraftFilesError::UnknownEditOwner)
+            })
+            .transpose()
+    }
+
     fn files(&self, draft: &DraftAddress) -> Vec<DraftFile> {
         self.drafts
             .get(draft)
@@ -118,6 +156,19 @@ struct Workspace {
 }
 
 impl Resource for Workspace {}
+
+impl Workspace {
+    fn file_lifetime(
+        &self,
+        state: &WorkspaceState,
+        draft: &DraftAddress,
+    ) -> Result<CancellationToken, DraftFilesError> {
+        Ok(state
+            .edit(draft)?
+            .map_or(&self.lifetime, |edit| &edit.lifetime)
+            .clone())
+    }
+}
 
 impl Drop for Workspace {
     fn drop(&mut self) {
@@ -204,6 +255,77 @@ fn with_workspace<T>(
     }
 }
 
+fn open_edit(
+    account: &Session,
+    workspace: ResourceId,
+    channel_id: String,
+    post_id: String,
+    retained: Vec<String>,
+) -> Result<Uuid, DraftFilesError> {
+    let owner = Uuid::new_v4();
+    let draft = DraftAddress::for_edit(channel_id, EditAddress { post_id, owner })?;
+    let mut seen = HashSet::new();
+    if retained
+        .iter()
+        .any(|id| !is_mattermost_id(id) || !seen.insert(id))
+    {
+        return Err(DraftFilesError::InvalidDraft);
+    }
+    with_workspace(account, workspace, |workspace| {
+        let mut state = workspace.state.lock().unwrap();
+        if workspace.lifetime.is_cancelled() {
+            return Err(DraftFilesError::Cancelled);
+        }
+        state.edits.insert(
+            draft,
+            EditOwner {
+                lifetime: workspace.lifetime.child_token(),
+                retained,
+            },
+        );
+        Ok(owner)
+    })?
+}
+
+fn close_edit(
+    account: &Session,
+    workspace: ResourceId,
+    draft: &DraftAddress,
+) -> Result<(), DraftFilesError> {
+    with_workspace(account, workspace, |workspace| {
+        let mut state = workspace.state.lock().unwrap();
+        let edit = state
+            .edits
+            .remove(draft)
+            .ok_or(DraftFilesError::UnknownEditOwner)?;
+        edit.lifetime.cancel();
+        state.drafts.remove(draft);
+        Ok(())
+    })?
+}
+
+fn remove_retained(
+    account: &Session,
+    workspace: ResourceId,
+    draft: &DraftAddress,
+    file: &str,
+) -> Result<(), DraftFilesError> {
+    with_workspace(account, workspace, |workspace| {
+        let mut state = workspace.state.lock().unwrap();
+        let edit = state
+            .edits
+            .get_mut(draft)
+            .ok_or(DraftFilesError::UnknownEditOwner)?;
+        let index = edit
+            .retained
+            .iter()
+            .position(|id| id == file)
+            .ok_or(DraftFilesError::UnknownFile)?;
+        edit.retained.remove(index);
+        Ok(())
+    })?
+}
+
 /// Resolve the selected documents in chooser order, then publish them as one batch.
 pub async fn add<R: Runtime>(
     view: &Webview<R>,
@@ -228,7 +350,9 @@ async fn add_to_workspace(
         Item = impl Future<Output = Result<Arc<SelectedDocument>, DocumentUnavailable>>,
     >,
 ) -> Result<Vec<AddResult>, DraftFilesError> {
-    let lifetime = with_workspace(account, workspace, |owner| owner.lifetime.clone())?;
+    let lifetime = with_workspace(account, workspace, |owner| {
+        owner.file_lifetime(&owner.state.lock().unwrap(), draft)
+    })??;
     let prepare = async {
         let mut prepared = Vec::new();
         let mut usable = 0;
@@ -257,10 +381,12 @@ async fn add_to_workspace(
         prepared = prepare => prepared,
     };
     let result = with_workspace(account, workspace, |owner| {
+        let mut state = owner.state.lock().unwrap();
         if lifetime.is_cancelled() {
             return Err(DraftFilesError::Cancelled);
         }
-        let mut state = owner.state.lock().unwrap();
+        let retained = state.edit(draft)?.map_or(0, |edit| edit.retained.len());
+        let limit = MAX_FILES.saturating_sub(retained);
         Ok(prepared
             .into_iter()
             .map(|source| {
@@ -268,10 +394,10 @@ async fn add_to_workspace(
                     Ok(source) => source,
                     Err(result) => return result,
                 };
-                let entries = state.drafts.entry(draft.clone()).or_default();
-                if entries.len() == MAX_FILES {
+                if state.drafts.get(draft).map_or(0, Vec::len) >= limit {
                     return AddResult::LimitReached(source.info().clone());
                 }
+                let entries = state.drafts.entry(draft.clone()).or_default();
                 let entry = Entry {
                     id: Uuid::new_v4(),
                     document: source.info().clone(),
@@ -304,8 +430,10 @@ fn list_workspace(
     draft: &DraftAddress,
 ) -> Result<Vec<DraftFile>, DraftFilesError> {
     with_workspace(account, workspace, |owner| {
-        owner.state.lock().unwrap().files(draft)
-    })
+        let state = owner.state.lock().unwrap();
+        state.edit(draft)?;
+        Ok(state.files(draft))
+    })?
 }
 
 pub fn source<R: Runtime>(
@@ -351,6 +479,7 @@ fn remove_from_workspace(
 ) -> Result<(), DraftFilesError> {
     let removed = with_workspace(account, workspace, |owner| {
         let mut state = owner.state.lock().unwrap();
+        state.edit(draft)?;
         let drafts = &mut state.drafts;
         let entries = drafts.get_mut(draft).ok_or(DraftFilesError::UnknownFile)?;
         let index = entries

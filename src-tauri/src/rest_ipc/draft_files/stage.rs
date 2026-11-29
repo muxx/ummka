@@ -43,7 +43,7 @@ pub(super) async fn stage_in_workspace(
     revision: Option<String>,
     selected: Vec<Uuid>,
 ) -> Result<StagePost, DraftFilesError> {
-    if !(1..=MAX_FILES).contains(&selected.len()) {
+    if draft.edit.is_some() || !(1..=MAX_FILES).contains(&selected.len()) {
         return Err(DraftFilesError::InvalidDraft);
     }
     let connection = account.clone();

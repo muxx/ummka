@@ -36,7 +36,10 @@ import { checkChannelRefresh } from "./channel-refresh.ts";
 import { checkCollectionWindow } from "./collection-window.tsx";
 import { checkDraftWrites } from "./composer-drafts.ts";
 import { checkConnectServer } from "./connect-server.tsx";
-import { checkDraftFileWorkspace } from "./draft-file-workspace.ts";
+import {
+  checkDraftFileWorkspace,
+  checkPostEditFileOwnership,
+} from "./draft-file-workspace.ts";
 import { androidFixtureStep, fixtureStep } from "./fixture-step.ts";
 import { checkChannelHistory } from "./history.ts";
 import { prepareHistoryLoads } from "./history-loads.ts";
@@ -226,6 +229,18 @@ export async function checkGeneratedRequests(ports: string[]) {
     );
   }
   try {
+    await fixtureStep("draft-file-workspace", () =>
+      checkDraftFileWorkspace(
+        accountPrefix,
+        accountRoot,
+        root.rid,
+        userId,
+        observed,
+      ),
+    );
+    await fixtureStep("post-edit-file-ownership", () =>
+      checkPostEditFileOwnership(accountPrefix, userId, observed),
+    );
     const signed = new Configuration(accountPrefix);
     await fixtureStep("create-channel-bookmark", async () => {
       const channelId = "c".repeat(26);
@@ -627,6 +642,20 @@ export async function checkGeneratedRequests(ports: string[]) {
       "generated-user",
     );
     const rootSession = new Configuration(accountRoot);
+    await checkTeamLoadOwnership(accountPrefix.rid, accountRoot.rid);
+    check(
+      (await accountPrefix.readJoinedTeams()) === null,
+      "cold-team-directory",
+    );
+    const cold = await accountPrefix.readWorkspaceSettings();
+    check(
+      cold.preferences === null && cold.server === null,
+      "cold-workspace-settings",
+    );
+    check(await accountPrefix.refreshJoinedTeams(), "team-directory-published");
+    await androidFixtureStep("workspace-settings", () =>
+      checkWorkspaceSettings(accountPrefix, accountRoot, userId, observed),
+    );
     // The account responses below retire this disposable second login.
     await androidFixtureStep("open-channel-events", () =>
       checkOpenChannelEvents(`${prefixed.basePath}/secondary`, observed),
@@ -666,20 +695,6 @@ export async function checkGeneratedRequests(ports: string[]) {
         customEmoji.emoji.id === "e".repeat(26),
       "account custom emoji",
     );
-    await checkTeamLoadOwnership(accountPrefix.rid, accountRoot.rid);
-    check(
-      (await accountPrefix.readJoinedTeams()) === null,
-      "cold-team-directory",
-    );
-    const cold = await accountPrefix.readWorkspaceSettings();
-    check(
-      cold.preferences === null && cold.server === null,
-      "cold-workspace-settings",
-    );
-    check(await accountPrefix.refreshJoinedTeams(), "team-directory-published");
-    await androidFixtureStep("workspace-settings", () =>
-      checkWorkspaceSettings(accountPrefix, accountRoot),
-    );
     await androidFixtureStep("draft-writes", () =>
       checkDraftWrites(accountPrefix, accountRoot, userId),
     );
@@ -688,15 +703,6 @@ export async function checkGeneratedRequests(ports: string[]) {
     );
     await fixtureStep("file-submissions", () =>
       checkFileSubmissions(accountPrefix, userId, observed),
-    );
-    await fixtureStep("draft-file-workspace", () =>
-      checkDraftFileWorkspace(
-        accountPrefix,
-        accountRoot,
-        root.rid,
-        userId,
-        observed,
-      ),
     );
     const cached = await accountPrefix.readJoinedTeams();
     check(

@@ -97,6 +97,8 @@ export function webviewServers(
     "submit-file-retry",
     "submit-file-retire",
     "bridge-slow-1",
+    "bridge-slow-2",
+    "bridge-hold-3",
     "bridge-hold-1",
     "bridge-hold-2",
     "composer-slow-1",
@@ -104,12 +106,16 @@ export function webviewServers(
     "recipient-hold",
     "remote-recipient",
     "remote-recipient-cancel",
+    "typing-cancel",
+    "typing-stale",
+    "typing-retired",
   ];
   const events = new EventEmitter();
   // Each fixture signal fires once and has no error event.
   const signal = (event: string) =>
     new Promise<void>((resolve) => events.once(event, resolve));
   const releaseRemoteRecipient = signal("release-remote-recipient");
+  const releaseTypingStale = signal("release-typing-stale");
   const held = new Map(
     cases.map((name) => [
       name,
@@ -121,8 +127,36 @@ export function webviewServers(
   );
   const visits: string[] = [];
   let composerReply: "awaiting-follow-source" | "following" | undefined;
-  const guestTagValues = [undefined, "false", "true", "TRUE", "false"];
+  const typingDisabled = {
+    EnableUserTypingMessages: "false",
+    TimeBetweenUserTypingUpdatesMilliseconds: "1375",
+    MaxNotificationsPerChannel: "9223372036854775807",
+  };
+  const typingEnabled = {
+    EnableUserTypingMessages: "true",
+    TimeBetweenUserTypingUpdatesMilliseconds: "1000",
+    MaxNotificationsPerChannel: "1",
+  };
+  const typingIncomplete = {
+    ...typingDisabled,
+    TimeBetweenUserTypingUpdatesMilliseconds: undefined,
+  };
+  const workspaceReads = [
+    { hideGuestTags: undefined, typing: typingDisabled },
+    { hideGuestTags: "false", typing: typingIncomplete },
+    { hideGuestTags: "true", typing: typingEnabled },
+    { hideGuestTags: "TRUE", typing: typingEnabled },
+    { hideGuestTags: "false", typing: typingDisabled },
+    { hideGuestTags: "true", typing: typingEnabled, hold: "typing-cancel" },
+    { hideGuestTags: "true", typing: typingEnabled, hold: "typing-stale" },
+    { hideGuestTags: "false", typing: typingIncomplete },
+    { hideGuestTags: "true", typing: typingEnabled, hold: "typing-retired" },
+  ];
+  const workspacePairs = workspaceReads.map((_, index) =>
+    signal(`workspace-pair-${index}`),
+  );
   let workspaceConfigReads = 0;
+  let workspaceLicenseReads = 0;
   const systemPostReads = new Set<string>();
   const collectionWindow = collectionWindowFixture();
   const recipientWindow = recipientWindowFixture();
@@ -721,7 +755,35 @@ export function webviewServers(
       res.writeHead(200, { "Content-Length": "100" }).write("A");
   }
   const eventWindow = openChannelEventFixture();
+  const originalRestartRequests: string[] = [];
+  const originalRestartFile =
+    "/original-restart/api/v4/files/CacheRestart01234567890123";
+  const originalRestartPolicy =
+    "/original-restart/api/v4/config/client?format=old";
+  let originalNetworkAvailable = true;
   const data = https.createServer(trusted, async (req, res) => {
+    if (req.url?.startsWith("/original-restart/api/v4/")) {
+      assert.equal(req.method, "GET");
+      assert.equal(
+        req.headers.authorization,
+        "Bearer fixture-restart-original",
+      );
+      assert.equal(req.headers.cookie, undefined);
+      originalRestartRequests.push(req.url);
+      if (!originalNetworkAvailable) {
+        req.destroy();
+      } else if (req.url === originalRestartPolicy) {
+        res.setHeader("Content-Type", "application/json");
+        res.end('{"EnableMobileFileDownload":"true"}');
+      } else {
+        assert.equal(req.url, originalRestartFile);
+        originalNetworkAvailable = false;
+        const bytes = Buffer.alloc(2 * 1024 * 1024 + 9);
+        for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
+        res.end(bytes);
+      }
+      return;
+    }
     const url = new URL(req.url ?? "/", "https://localhost");
     const roomPath = `/team/chat/api/v4/channels/${channelMutationId}`;
     if (url.pathname === roomPath || url.pathname === `${roomPath}/restore`) {
@@ -2310,14 +2372,29 @@ export function webviewServers(
       assert.equal(req.headers.cookie, undefined);
       assert.equal(url.search, "?format=old");
       visits.push(`workspace-${setting[2]}`);
-      const hideGuestTags =
-        setting[2] === "config"
-          ? guestTagValues[workspaceConfigReads++]
-          : undefined;
+      const isConfig = setting[2] === "config";
+      const index = isConfig ? workspaceConfigReads++ : workspaceLicenseReads++;
+      const reading = workspaceReads[index];
+      assert(reading, "unexpected signed workspace settings request");
+      const { hideGuestTags, typing, hold } = reading;
+      if (workspaceConfigReads > index && workspaceLicenseReads > index) {
+        events.emit(`workspace-pair-${index}`);
+        if (hold) events.emit(`${hold}-received`);
+      }
+      if (isConfig) {
+        if (hold) res.once("close", () => events.emit(`${hold}-closed`));
+        // A malformed configuration can cancel its sibling request before it
+        // reaches the server. Wait for both requests before answering.
+        await workspacePairs[index];
+        if (hold) {
+          if (hold !== "typing-stale") return;
+          await releaseTypingStale;
+        }
+      }
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify(
-          setting[2] === "config"
+          isConfig
             ? {
                 CollapsedThreads: "always_on",
                 RestrictDirectMessage: "team",
@@ -2325,7 +2402,7 @@ export function webviewServers(
                 EnableConfirmNotificationsToChannel: "false",
                 WebsocketURL: "",
                 WebsocketSecurePort: "443",
-                MaxNotificationsPerChannel: "9223372036854775807",
+                ...typing,
                 UniqueEmojiReactionLimitPerPost: "-2",
                 EnableUserStatuses: "false",
                 HideGuestTags: hideGuestTags,
@@ -2830,6 +2907,8 @@ export function webviewServers(
         );
     } else if (step === "release-remote-recipient") {
       events.emit("release-remote-recipient");
+    } else if (step === "release-typing-stale") {
+      events.emit("release-typing-stale");
     } else if (step === "release-history") {
       if (name && name !== "refresh-late") cardRace.release(name);
       else refresh.release();
@@ -2910,6 +2989,10 @@ export function webviewServers(
       sendEnter = () => send("KEYCODE_ENTER");
     },
     verify(platform: "macos" | "android") {
+      assert.deepEqual(originalRestartRequests, [
+        ...(platform === "android" ? [originalRestartPolicy] : []),
+        originalRestartFile,
+      ]);
       if (platform === "android") {
         assert(systemPostReads.has("dismissed"), "Missing system-link Back");
         assert(searchImeClosed, "Missing Android search keyboard Back");
@@ -3061,7 +3144,7 @@ export function webviewServers(
         "directory-teams",
         "my-team-members",
         "sidebar-preferences",
-        ...guestTagValues.flatMap(() => [
+        ...workspaceReads.flatMap(() => [
           "workspace-config",
           "workspace-license",
         ]),
@@ -3108,6 +3191,14 @@ export function webviewServers(
         "bridge-denied-1",
         "bridge-hold-1",
         "bridge-hold-2",
+        "edit-owned-read",
+        "edit-owned-read",
+        "edit-owned-read",
+        "bridge-fast-2",
+        "edit-owned-published-files",
+        "bridge-denied-2",
+        "bridge-slow-2",
+        "bridge-hold-3",
         "composer-slow-1",
         "composer-ready-1",
         "composer-reply-1",

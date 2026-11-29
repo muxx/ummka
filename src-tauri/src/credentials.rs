@@ -81,6 +81,7 @@ fn allow_account(account: &Account, stored_ids: &[String]) -> Result<(), Credent
 // The platform writer is held until both the current credential and the SQLite generation agree.
 fn bind_history(
     root: &std::path::Path,
+    cache: &std::path::Path,
     account: &Account,
     expected: &SessionToken,
     current: Option<SessionToken>,
@@ -88,7 +89,7 @@ fn bind_history(
     if current.is_none_or(|token| token.secret() != expected.secret()) {
         return Err(CredentialError::SessionUnavailable);
     }
-    Ok(AccountHistory::open(root, account)?)
+    Ok(AccountHistory::open_with_cache(root, cache, account)?)
 }
 
 /// A conditional removal never removes a new credential for the same account.

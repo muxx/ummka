@@ -1,12 +1,13 @@
 //! The local WebView can address files by their draft and native IDs.
 use super::{
-    self as files, AddResult, DraftAddress, DraftFile, DraftFilesError, UploadFailure,
+    self as files, AddResult, DraftAddress, DraftFile, DraftFilesError, EditAddress, UploadFailure,
     UploadPolicy, UploadState, account, with_workspace,
 };
 use crate::{
     device_document::{DocumentInfo, picker},
     history::StagePost,
     rest::file_upload::{FileUploadError, SourceError},
+    rest::is_mattermost_id,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{ResourceId, Runtime, Webview, WebviewWindow};
@@ -17,11 +18,16 @@ use uuid::Uuid;
 pub(crate) struct Draft {
     channel_id: String,
     root_id: Option<String>,
+    edit: Option<EditAddress>,
 }
 
 impl Draft {
     fn address(self) -> Result<DraftAddress, DraftFilesError> {
-        DraftAddress::new(self.channel_id, self.root_id)
+        match (self.root_id, self.edit) {
+            (None, Some(edit)) => DraftAddress::for_edit(self.channel_id, edit),
+            (Some(_), Some(_)) => Err(DraftFilesError::InvalidDraft),
+            (root, None) => DraftAddress::new(self.channel_id, root),
+        }
     }
 }
 
@@ -244,6 +250,8 @@ struct Denial {
 pub(crate) struct Snapshot {
     files: Vec<FileSnapshot>,
     channel_denial: Option<Denial>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retained_file_ids: Option<Vec<String>>,
 }
 
 #[tauri::command]
@@ -252,6 +260,38 @@ pub(crate) fn open_draft_file_workspace<R: Runtime>(
     rid: ResourceId,
 ) -> Result<ResourceId, DraftFilesError> {
     files::open(&webview, rid)
+}
+
+#[tauri::command]
+pub(crate) fn open_post_edit_files<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    workspace: ResourceId,
+    channel_id: String,
+    post_id: String,
+    retained_file_ids: Vec<String>,
+) -> Result<Uuid, DraftFilesError> {
+    files::open_edit(
+        account(&webview, rid)?.as_ref(),
+        workspace,
+        channel_id,
+        post_id,
+        retained_file_ids,
+    )
+}
+
+#[tauri::command]
+pub(crate) fn close_post_edit_files<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    workspace: ResourceId,
+    draft: Draft,
+) -> Result<(), DraftFilesError> {
+    files::close_edit(
+        account(&webview, rid)?.as_ref(),
+        workspace,
+        &draft.address()?,
+    )
 }
 
 #[tauri::command]
@@ -266,16 +306,12 @@ pub(crate) async fn choose_draft_files<R: Runtime>(
     let account = account(webview, rid)?;
     let draft = draft.address()?;
     let lifetime = with_workspace(&account, workspace, |owner| {
-        if owner
-            .state
-            .lock()
-            .unwrap()
-            .channel_denials
-            .contains_key(&draft.channel_id)
-        {
+        let state = owner.state.lock().unwrap();
+        let lifetime = owner.file_lifetime(&state, &draft)?;
+        if state.channel_denials.contains_key(&draft.channel_id) {
             Err(DraftFilesError::PermissionDenied)
         } else {
-            Ok(owner.lifetime.clone())
+            Ok(lifetime)
         }
     })??;
     let max_file_bytes = match policy.native()? {
@@ -312,7 +348,7 @@ pub(crate) async fn read_draft_files<R: Runtime>(
     let draft = draft.address()?;
     with_workspace(&account, workspace, |owner| {
         let state = owner.state.lock().unwrap();
-        Snapshot {
+        Ok(Snapshot {
             files: state
                 .files(&draft)
                 .into_iter()
@@ -325,8 +361,9 @@ pub(crate) async fn read_draft_files<R: Runtime>(
                     revision: denial.revision,
                     status: denial.response.status_code,
                 }),
-        }
-    })
+            retained_file_ids: state.edit(&draft)?.map(|edit| edit.retained.clone()),
+        })
+    })?
 }
 
 #[tauri::command]
@@ -355,9 +392,14 @@ pub(crate) async fn remove_draft_file<R: Runtime>(
     rid: ResourceId,
     workspace: ResourceId,
     draft: Draft,
-    file: Uuid,
+    file: String,
 ) -> Result<(), DraftFilesError> {
-    files::remove(&webview, rid, workspace, &draft.address()?, file)
+    let draft = draft.address()?;
+    if draft.edit.is_some() && is_mattermost_id(&file) {
+        return files::remove_retained(account(&webview, rid)?.as_ref(), workspace, &draft, &file);
+    }
+    let id = Uuid::parse_str(&file).map_err(|_| DraftFilesError::UnknownFile)?;
+    files::remove(&webview, rid, workspace, &draft, id)
 }
 
 #[tauri::command]

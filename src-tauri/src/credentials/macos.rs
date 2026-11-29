@@ -1,5 +1,5 @@
 use super::{CredentialError, CredentialStore, Removal};
-use crate::history::{AccountHistory, HistoryDatabase};
+use crate::history::{AccountHistory, HistoryDatabase, originals::OriginalLocations};
 use crate::rest::is_mattermost_id;
 use crate::sessions::{Account, SessionToken, validate_installation};
 use core_foundation::base::TCFType;
@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 pub struct MacCredentialStore {
     writer: PathBuf,
+    cache: PathBuf,
     keychain: SecKeychain,
     application_id: String,
 }
@@ -30,6 +31,7 @@ impl MacCredentialStore {
     pub(crate) fn at_keychain(path: &Path, application_id: &str) -> Result<Self, CredentialError> {
         let keychain = SecKeychain::open(path).map_err(|_| CredentialError::StorageUnavailable)?;
         Ok(Self {
+            cache: path.with_extension("cache"),
             writer: path.with_extension("writers.lock"),
             keychain,
             application_id: application_id.into(),
@@ -47,10 +49,21 @@ impl MacCredentialStore {
         let keychain = SecKeychain::default_for_domain(SecPreferencesDomain::User)
             .map_err(|_| CredentialError::StorageUnavailable)?;
         Ok(Self {
+            cache: dirs::cache_dir()
+                .ok_or(CredentialError::StorageUnavailable)?
+                .join(application_id),
             writer,
             keychain,
             application_id: application_id.into(),
         })
+    }
+
+    fn originals(&self, account: &Account) -> Result<OriginalLocations, CredentialError> {
+        Ok(OriginalLocations::new(
+            self.private_root()?,
+            &self.cache,
+            account,
+        ))
     }
 
     fn private_root(&self) -> Result<&Path, CredentialError> {
@@ -92,6 +105,9 @@ impl MacCredentialStore {
             }
             Ok((_, item)) => {
                 HistoryDatabase::purge_account(self.private_root()?, account)?;
+                self.originals(account)?
+                    .purge()
+                    .map_err(|_| CredentialError::HistoryStorageUnavailable)?;
                 // The safe item's delete method discards OSStatus. The owned item is live through the call.
                 unsafe { SecKeychainItemDelete(item.as_concrete_TypeRef()) }
             }
@@ -122,6 +138,14 @@ impl CredentialStore for MacCredentialStore {
         let ids = self.account_ids(account.installation())?;
         super::allow_account(account, &ids)?;
         HistoryDatabase::retire_existing(self.private_root()?, account, !ids.is_empty())?;
+        // The platform writer excludes a new history binding until old reservations are retired.
+        let originals = self.originals(account)?;
+        if ids.is_empty() {
+            originals.purge()
+        } else {
+            originals.retire()
+        }
+        .map_err(|_| CredentialError::HistoryStorageUnavailable)?;
         let service = self.service(account.installation());
         match self
             .keychain
@@ -147,7 +171,13 @@ impl CredentialStore for MacCredentialStore {
     ) -> Result<AccountHistory, CredentialError> {
         let _guard = self.write_guard()?;
         super::allow_account(account, &self.account_ids(account.installation())?)?;
-        super::bind_history(self.private_root()?, account, expected, self.read(account)?)
+        super::bind_history(
+            self.private_root()?,
+            &self.cache,
+            account,
+            expected,
+            self.read(account)?,
+        )
     }
 
     fn read(&self, account: &Account) -> Result<Option<SessionToken>, CredentialError> {
