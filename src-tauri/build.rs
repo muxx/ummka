@@ -10,6 +10,7 @@ fn main() {
         "sign_out_account",
         "sign_out_on_device",
         "close_rest_connection",
+        "has_cached_original",
         "prepare_original_acquisition",
         "receive_original_acquisition",
         "cancel_original_acquisition",
