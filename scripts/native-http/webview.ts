@@ -245,6 +245,7 @@ export function webviewServers(
     },
   );
   let emptyBrowserTeams = false;
+  let reconnectingDesignRoles = false;
   let scopedChannelJoined = false;
   let offlineHistoryRequests = 0;
   let categoryStage: "absent" | "created" | "edited" | "moved" | "ordered" =
@@ -2650,6 +2651,16 @@ export function webviewServers(
       },
     );
     if (workspace) {
+      if (workspace === "live-roles" && reconnectingDesignRoles) {
+        assert.equal(
+          visits.filter((visit) => visit === "design-reconnect-profile").length,
+          1,
+          "the Design reconnect must read its profile once before its role definitions",
+        );
+        visits.push("design-reconnect-roles");
+        reconnectingDesignRoles = false;
+        return;
+      }
       if (workspace === "composer-send-reply")
         composerReply = "awaiting-follow-source";
       if (
@@ -2682,7 +2693,13 @@ export function webviewServers(
       { multipleBrowserTeams: true, emptyBrowserTeams },
     );
     if (account) {
-      if (account !== "workspace-command-catalog") visits.push(account);
+      if (account !== "workspace-command-catalog") {
+        visits.push(
+          reconnectingDesignRoles && account === "browser-action-confirmed"
+            ? "design-reconnect-profile"
+            : account,
+        );
+      }
       return;
     }
     if (url.pathname === "/team/chat/api/v4/commands/execute") {
@@ -3461,6 +3478,7 @@ export function webviewServers(
           "first-team-empty",
           "first-team-back",
           "first-team-invite",
+          "reconnect-design-roles",
         ].includes(step));
     const name = url.searchParams.get("case") ?? "";
     const marker =
@@ -3533,6 +3551,10 @@ export function webviewServers(
       if (!(await press(pressWorkspaceBack))) return;
     } else if (step === "allow-design-posts") {
       assert(visits.includes("live-roles") && !visits.includes(step));
+      visits.push(step);
+    } else if (step === "reconnect-design-roles") {
+      assert(visits.includes("allow-design-posts") && !visits.includes(step));
+      reconnectingDesignRoles = true;
       visits.push(step);
     } else if (step?.startsWith("copy-")) {
       const action = clipboardPolicySteps.find(
@@ -4527,8 +4549,9 @@ export function webviewServers(
           "browser-action-confirmed",
           "browser-action-confirmed",
           "browser-action-confirmed",
-          "browser-action-confirmed",
-          "live-roles",
+          "reconnect-design-roles",
+          "design-reconnect-profile",
+          "design-reconnect-roles",
           "live-roles",
           "browser-entry-unconfirmed",
           "browser-entry-unconfirmed",

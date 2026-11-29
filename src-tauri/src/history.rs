@@ -24,6 +24,8 @@ pub use attempts::{PostRefusal, RefusalScope, RetryPost};
 mod departure;
 pub use departure::ChannelMembershipUpdate;
 mod directory;
+mod recent_emoji;
+pub(crate) use recent_emoji::RecentEmoji;
 mod recent_searches;
 pub use directory::{DirectoryTeam, TeamDirectory, TeamDirectoryLoad};
 mod drafts;
@@ -72,6 +74,7 @@ pub enum HistoryError {
     InvalidPost,
     InvalidDirectory,
     InvalidDraft,
+    InvalidRecentEmoji,
     UnsupportedSchema,
     OwnerConflict,
     StaleOwner,
@@ -84,6 +87,7 @@ impl fmt::Display for HistoryError {
         f.write_str(match self {
             Self::InvalidInstallation => "Invalid canonical HTTPS installation",
             Self::InvalidDraft => "Invalid composer draft key or revision",
+            Self::InvalidRecentEmoji => "Invalid recent emoji identity",
             Self::InvalidDirectory => "Invalid directory data",
             Self::InvalidPost => "Invalid channel history record",
             Self::UnsupportedSchema => "Unsupported local history database",
