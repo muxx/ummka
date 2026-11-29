@@ -66,7 +66,7 @@ const customCategory = {
   user_id: member,
   team_id: team,
   type: "custom",
-  display_name: "Release plans",
+  display_name: "Teams",
   sorting: "manual",
   sort_order: 1,
   muted: false,
@@ -152,6 +152,7 @@ export type WorkspaceFixtureState = {
   customCategoryWrites?: number;
   customCategoryPresent?: boolean;
   customCategoryStaleRead?: boolean;
+  customCategoryMove?: boolean;
   townFavorite?: boolean;
   checkedOwnPresence?: boolean;
   ownEarlierReply?: "lost" | "confirmed" | "deleted";
@@ -234,6 +235,7 @@ export async function respondToWorkspace(
     assert.equal(visible.customCategoryPresent, true);
     visible.customCategoryWrites = 2;
     visible.customCategoryPresent = false;
+    visible.customCategoryMove = undefined;
     return json({ status: "OK" }, "live-category-delete");
   }
   const showCustom =
@@ -461,7 +463,14 @@ export async function respondToWorkspace(
             collapsed: false,
             channel_ids: visible?.townFavorite ? [town] : [],
           },
-          ...(showCustom ? [customCategory] : []),
+          ...(showCustom
+            ? [
+                {
+                  ...customCategory,
+                  channel_ids: visible?.customCategoryMove ? [town] : [],
+                },
+              ]
+            : []),
           {
             id: category,
             user_id: member,
@@ -473,7 +482,9 @@ export async function respondToWorkspace(
             muted: false,
             collapsed: false,
             channel_ids: joinedIds.filter(
-              (id) => !visible?.townFavorite || id !== town,
+              (id) =>
+                id !== town ||
+                (!visible?.townFavorite && !visible?.customCategoryMove),
             ),
           },
           {
@@ -774,6 +785,23 @@ export async function respondToWorkspace(
       sorting: string;
     }>;
     assert.equal(rows.length, 2);
+    const custom = rows.find((row) => row.id === customCategory.id);
+    if (custom) {
+      assert.equal(visible.customCategoryPresent, true);
+      assert.equal(visible.customCategoryMove, undefined);
+      assert.deepEqual(custom, { ...customCategory, channel_ids: [town] });
+      const ordinary = rows.find((row) => row.id === category);
+      assert(ordinary);
+      assert.deepEqual(
+        ordinary.channel_ids,
+        joinedIds.filter((id) => id !== town),
+      );
+      assert.equal(ordinary.user_id, member);
+      assert.equal(ordinary.team_id, team);
+      assert.equal(ordinary.sorting, "manual");
+      visible.customCategoryMove = true;
+      return json(rows, "live-category-move");
+    }
     const favorites = rows.find((row) => row.id === favoritesCategory);
     const others = rows.find((row) => row.id === category);
     assert(favorites && others);

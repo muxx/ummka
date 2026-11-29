@@ -1105,11 +1105,18 @@ export function ChannelsWorkspace({
       document.activeElement !== document.body
     )
       return;
-    host.current
-      ?.querySelector<HTMLButtonElement>(
-        `[data-sidebar-favorite="${CSS.escape(pending.channel)}"]`,
-      )
-      ?.focus({ preventScroll: true });
+    const opener = host.current?.querySelector<HTMLButtonElement>(
+      `[data-sidebar-favorite="${CSS.escape(pending.channel)}"]`,
+    );
+    const section = snapshot?.data.categories.find(({ channelIds }) =>
+      channelIds.includes(pending.channel),
+    );
+    const heading =
+      section &&
+      host.current?.querySelector<HTMLElement>(
+        `[data-sidebar-category-id="${CSS.escape(section.id)}"] > h2`,
+      );
+    (opener ?? heading)?.focus({ preventScroll: true });
   });
   useLayoutEffect(() => {
     closeRoute.current = {

@@ -551,7 +551,7 @@ export async function checkDesktopBack(port: string, server: string) {
     checkChannelFavorite(host, channel, false),
   );
   await fixtureStep("sidebar-custom-category", () =>
-    checkSidebarCategory(host, channel, false),
+    checkSidebarCategory(host, channel, "macos"),
   );
   await fixtureStep("browser-set-own-presence", () =>
     withVisibleTestWindow(() => checkOwnPresenceMenu(host, channel, port)),

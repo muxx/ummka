@@ -12,6 +12,8 @@ const paths = {
   logout: "M10 4H4v16h6m4-4 4-4-4-4m4 4H8",
   trash: "M3 6h18M8 6V3h8v3m3 0-1 15H6L5 6m5 4v7m4-7v7",
   chat: "M3 6h18v12H7l-4 3z",
+  check: "m5 12 4 4L19 6",
+  star: "M12 17.75 5.82 21l1.18-6.88-5-4.87 6.91-1L12 2l3.09 6.25 6.91 1-5 4.87L18.18 21z",
 };
 
 export function SidebarActionIcon({ name }: { name: keyof typeof paths }) {
@@ -52,12 +54,15 @@ export function SidebarActionMenu({
   compact: boolean;
   language: EntryLanguage;
   anchor: () => HTMLButtonElement | null;
-  focus?: "create" | "delete" | "move";
+  focus?: "create" | "delete" | "move" | "destination" | "check";
   dismiss: () => void;
   back?: () => void;
   children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const lastFocused = useRef<HTMLElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   function close() {
     dialog.current?.close();
     dismiss();
@@ -121,11 +126,32 @@ export function SidebarActionMenu({
       window.visualViewport?.removeEventListener("resize", position);
     };
   }, [anchor, compact]);
+  useLayoutEffect(() => {
+    const box = dialog.current;
+    const previous = lastFocused.current;
+    if (
+      box?.open &&
+      previous &&
+      !box.contains(previous) &&
+      (document.activeElement === document.body ||
+        document.activeElement === box)
+    )
+      (backButton.current ?? closeButton.current)?.focus({
+        preventScroll: true,
+      });
+  });
   return (
     <dialog
       ref={dialog}
       id={id}
       aria-label={title}
+      onFocusCapture={(event) => {
+        if (
+          event.target instanceof HTMLElement &&
+          event.target !== dialog.current
+        )
+          lastFocused.current = event.target;
+      }}
       className="collection-channel-popover sidebar-favorite-menu sidebar-action-menu"
       onCancel={(event) => {
         event.preventDefault();
@@ -174,6 +200,7 @@ export function SidebarActionMenu({
             type="button"
             className="channels-icon-action"
             aria-label={sidebarCategoryCopy[language].back}
+            ref={backButton}
             onClick={back}
           >
             <SidebarActionIcon name="back" />
@@ -189,6 +216,7 @@ export function SidebarActionMenu({
           type="button"
           className="channels-icon-action"
           aria-label={sidebarCategoryCopy[language].close}
+          ref={closeButton}
           onClick={close}
         >
           <svg
