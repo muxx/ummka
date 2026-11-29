@@ -50,6 +50,18 @@ export function respondToAccount(
     const teamId = "Team0123456789012345678901";
     const secondTeam = "b".repeat(26);
     const userId = "f".repeat(26);
+    if (
+      path === `teams/${teamId}/commands/autocomplete` ||
+      (multipleBrowserTeams &&
+        path === `teams/${secondTeam}/commands/autocomplete`)
+    ) {
+      assert.equal(request.method, "GET");
+      assert.equal(request.headers.authorization, `Bearer ${browserToken}`);
+      assert.equal(request.headers.cookie, undefined);
+      assert.equal(url.search, "");
+      response.writeHead(200, { "Content-Type": "application/json" }).end("[]");
+      return "workspace-command-catalog";
+    }
     const replies: Record<string, unknown> = {
       "config/client": {
         Version: "10.10.1",

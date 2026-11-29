@@ -862,8 +862,26 @@ pub(super) const MIGRATIONS: &[Migration] = &[
             VISIBILITY_VERSION_INDEX
         ),
     },
+    Migration {
+        statements: &[TEAM_COMMAND_CATALOG],
+        objects: &card_objects!(
+            @profiles CHANNEL_PROFILE_V39; SIDEBAR_TEAM_V37;
+            COMPOSER_DRAFT_V36,
+            PENDING_POST_FILE,
+            TEXT_DRAFT_ORDER,
+            ACTIVE_DIRECT_BY_CHANNEL,
+            SERVER_DRAFT,
+            SERVER_DRAFT_TEAM,
+            SERVER_DRAFT_STATE,
+            SERVER_DRAFT_ORDER,
+            CONVERSATION_VISIBILITY,
+            VISIBILITY_VERSION_INDEX,
+            TEAM_COMMAND_CATALOG
+        ),
+    },
 ];
 
+const TEAM_COMMAND_CATALOG: &str = include_str!("migrations/0040_team_command_catalog.sql");
 const CHANNEL_PROFILE_V39: &str = include_str!("migrations/0039_channel_profile_schema.sql");
 const CONVERSATION_VISIBILITY: &str = include_str!("migrations/0038_conversation_visibility.sql");
 const VISIBILITY_VERSION_INDEX: &str =
