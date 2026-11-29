@@ -105,6 +105,7 @@ test.each([true, false])(
     open.mockResolvedValue({
       readJoinedTeams: async () => ({ teams: [], selectedTeam: null }),
       refreshJoinedTeams: async () => true,
+      subscribeToWorkspacePreferences: () => () => {},
       readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
       readWorkspaceSettings: async () => ({ preferences: null, server: null }),
       refreshWorkspaceServerPolicy: async () => false,
@@ -146,6 +147,7 @@ test("the empty first choice returns from saved servers to the same account and 
   open.mockResolvedValue({
     readJoinedTeams: async () => ({ teams: [], selectedTeam: null }),
     refreshJoinedTeams: async () => true,
+    subscribeToWorkspacePreferences: () => () => {},
     readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
     readWorkspaceSettings: async () => ({ preferences: null, server: null }),
     refreshWorkspaceServerPolicy: async () => false,
@@ -251,6 +253,7 @@ test.each([true, false])(
     open.mockResolvedValue({
       readJoinedTeams: async () => ({ teams: [], selectedTeam: null }),
       refreshJoinedTeams: async () => true,
+      subscribeToWorkspacePreferences: () => () => {},
       readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
       readWorkspaceSettings: async () => ({ preferences: null, server: null }),
       refreshWorkspaceServerPolicy: async () => false,
@@ -640,6 +643,7 @@ function offlineWorkspace() {
     refreshCommandCatalog: vi.fn().mockResolvedValue(true),
     readStoredCommandCatalog: vi.fn().mockResolvedValue(null),
     refreshJoinedTeams: vi.fn(),
+    subscribeToWorkspacePreferences: vi.fn(() => () => {}),
     close: vi.fn().mockResolvedValue(undefined),
   };
   vi.mocked(openAccountRestConnection).mockResolvedValue(

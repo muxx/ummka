@@ -2,6 +2,7 @@ import { type ReactNode, useContext, useMemo } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
+import { useAccountHourCycle } from "./display-preferences.ts";
 import {
   OwnPostInlineEditor,
   PostVerificationLine,
@@ -47,11 +48,13 @@ export function useTimelinePostFormat(
   timeZone?: string,
 ) {
   const touch = useTimelinePostTouchLayout();
+  const hourCycle = useAccountHourCycle();
   const format = useMemo(
     () => ({
       clock: new Intl.DateTimeFormat(locale, {
         hour: "numeric",
         minute: "2-digit",
+        hourCycle,
         timeZone,
       }),
       date: new Intl.DateTimeFormat(locale, {
@@ -66,7 +69,7 @@ export function useTimelinePostFormat(
         timeZone,
       }),
     }),
-    [locale, timeZone],
+    [hourCycle, locale, timeZone],
   );
   return { ...format, today: touch ? format.dayKey.format(Date.now()) : null };
 }
@@ -154,6 +157,7 @@ export function TimelinePost({
   locale,
   time,
   menuDate,
+  titleDate,
   author,
   ownName,
   focusable,
@@ -172,6 +176,7 @@ export function TimelinePost({
     ReturnType<typeof useTimelinePostFormat>,
     "date" | "dayKey" | "today"
   >;
+  titleDate?: Intl.DateTimeFormat;
   author: TimelineAuthor;
   ownName?: string;
   focusable?: boolean;
@@ -244,6 +249,10 @@ export function TimelinePost({
     dateTime: when.toISOString(),
     label: time.format(when),
   };
+  const stampTitle =
+    stamp && titleDate
+      ? `${titleDate.format(when)} · ${stamp.label}`
+      : undefined;
   const priority = post.outgoing ? undefined : post.displayPriority;
   const open =
     !post.outgoing && onOpenThread ? () => onOpenThread(post) : undefined;
@@ -279,6 +288,7 @@ export function TimelinePost({
           <time
             className="timeline-continuation-time"
             dateTime={stamp.dateTime}
+            title={stampTitle}
           >
             {stamp.label}
           </time>
@@ -301,7 +311,9 @@ export function TimelinePost({
             <span className="timeline-bot">{text.bot}</span>
           )}
           {!continuation && stamp && (
-            <time dateTime={stamp.dateTime}>{stamp.label}</time>
+            <time dateTime={stamp.dateTime} title={stampTitle}>
+              {stamp.label}
+            </time>
           )}
           {post.editAt > 0 && (
             <small className="timeline-edited">

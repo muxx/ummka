@@ -1306,6 +1306,7 @@ export async function respondToWorkspace(
                   "join_public_channels",
                   ...(creation
                     ? [
+                        "create_public_channel",
                         "create_private_channel",
                         "manage_private_channel_properties",
                         "delete_private_channel",

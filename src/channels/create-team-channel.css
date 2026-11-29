@@ -24,7 +24,7 @@
   font-weight: 600;
   line-height: 1.25;
 }
-.create-channel-fields :is(input, select, textarea) {
+.create-channel-fields :is(input, textarea) {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -39,11 +39,6 @@
 .create-channel-fields :is(input, textarea) {
   min-height: 37px;
   padding: 8px 10px;
-}
-.create-channel-fields select {
-  min-height: 23px;
-  padding-inline: 5px;
-  opacity: 1;
 }
 .create-channel-fields textarea {
   min-height: 86px;
@@ -114,11 +109,8 @@
   background: var(--row-hover);
 }
 @media (max-width: 740px) {
-  .create-channel-fields :is(input, select, textarea) {
+  .create-channel-fields :is(input, textarea) {
     font-size: 1rem;
-  }
-  .create-channel-fields select:not(:disabled) {
-    min-height: 44px;
   }
   .create-channel-status {
     flex-basis: 100%;

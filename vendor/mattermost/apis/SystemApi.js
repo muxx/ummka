@@ -65,6 +65,39 @@ export class SystemApi extends runtime.BaseAPI {
     async getClientLicense(requestParameters, initOverrides) {
         await this.getClientLicenseRaw(requestParameters, initOverrides);
     }
+    async getImageByUrlRequestOpts(requestParameters) {
+        if (requestParameters['url'] == null) {
+            throw new runtime.RequiredError('url', 'Required parameter "url" was null or undefined when calling getImageByUrl().');
+        }
+        const queryParameters = {};
+        if (requestParameters['url'] != null) {
+            queryParameters['url'] = requestParameters['url'];
+        }
+        const headerParameters = {};
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/image`;
+        return {
+            path: urlPath,
+            method: 'GET',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+    async getImageByUrlRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.getImageByUrlRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.BlobApiResponse(response);
+    }
+    async getImageByUrl(requestParameters, initOverrides) {
+        const response = await this.getImageByUrlRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
     async getPingRequestOpts(requestParameters) {
         const queryParameters = {};
         if (requestParameters['getServerStatus'] != null) {

@@ -5,7 +5,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { JoinedTeam, JoinedTeams } from "../mattermost/joined-teams.ts";
+import type { JoinedTeam } from "../mattermost/joined-teams.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import type { SidebarPreferences } from "../mattermost/workspace-preferences.ts";
 import { observeWorkspaceRead, type WorkspaceRead } from "./workspace-data.ts";
@@ -96,7 +96,6 @@ export function useWorkspaceRead<T, Confirmation>(
 
 export function useAccountPolicy(
   connection: WorkspaceConnection | null,
-  directory: JoinedTeams | null,
   online: boolean,
 ) {
   const scope = connection ? String(connection.rid) : null;
@@ -115,10 +114,10 @@ export function useAccountPolicy(
   const server = useWorkspaceRead(scope, online, loadServer, refreshServer);
   const readUser = useCallback(
     async () =>
-      connection && directory
+      connection
         ? (await connection.readWorkspaceSettings()).preferences
         : null,
-    [connection, directory],
+    [connection],
   );
   const user = useWorkspaceRead<SidebarPreferences, void>(
     scope,
@@ -126,11 +125,16 @@ export function useAccountPolicy(
     readUser,
     noRefresh,
   );
+  const reloadUser = user.retry;
+  useEffect(
+    () => connection?.subscribeToWorkspacePreferences(reloadUser),
+    [connection, reloadUser],
+  );
   return {
     server: server.state,
     user: user.state.value,
     userReadFailed: user.state.status === "storage",
-    reloadUser: user.retry,
+    reloadUser,
     retry: () => {
       server.retry();
       user.retry();

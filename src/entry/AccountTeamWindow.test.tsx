@@ -73,6 +73,7 @@ function fixture(snapshot: JoinedTeams | null) {
     refreshJoinedTeams: vi
       .fn<(signal?: AbortSignal) => Promise<boolean>>()
       .mockResolvedValue(true),
+    subscribeToWorkspacePreferences: vi.fn(() => () => {}),
     signOutOnDevice: vi.fn().mockResolvedValue("removed"),
     close: vi.fn().mockResolvedValue(undefined),
   };

@@ -203,7 +203,6 @@ function AccountWindow({
   const online = useDeviceOnline();
   const policy = useAccountPolicy(
     directory ? connection.current : null,
-    directory,
     online,
   );
   const invalidation = useRef<

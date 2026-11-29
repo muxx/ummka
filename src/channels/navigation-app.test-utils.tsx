@@ -205,6 +205,10 @@ export function fixture({
   ]);
   const changes = createChannelHistoryChanges();
   const savedPosts = createSavedPostState();
+  const workspacePreferenceListeners = new Set<() => void>();
+  function publishWorkspacePreferences() {
+    for (const listener of workspacePreferenceListeners) listener();
+  }
   const writeSavedPost = vi
     .fn<Account["setPostSaved"]>()
     .mockResolvedValue(undefined);
@@ -218,6 +222,7 @@ export function fixture({
     isSavedPostPending: savedPosts.isPending,
     subscribeToSavedPostState: savedPosts.subscribe,
     subscribeToChannelHistory: changes.subscribe,
+    refreshLivePostReactions: vi.fn<Account["refreshLivePostReactions"]>(),
     notifyChannelHistoryChanged: changes.notify,
     rid: 9,
     close: vi.fn().mockResolvedValue(undefined),
@@ -233,7 +238,16 @@ export function fixture({
     readCommandSuggestions: vi
       .fn<Account["readCommandSuggestions"]>()
       .mockResolvedValue([]),
-    refreshJoinedTeams: vi.fn().mockResolvedValue(true),
+    refreshJoinedTeams: vi.fn(async () => {
+      publishWorkspacePreferences();
+      return true;
+    }),
+    subscribeToWorkspacePreferences: vi.fn((listener: () => void) => {
+      workspacePreferenceListeners.add(listener);
+      return () => {
+        workspacePreferenceListeners.delete(listener);
+      };
+    }),
     readFollowedThreadTotals: vi
       .fn<Account["readFollowedThreadTotals"]>()
       .mockResolvedValue({
@@ -509,7 +523,7 @@ export function fixture({
     account as unknown as Account,
   );
   const view = render(<App language="en" />);
-  return { account, targetInfo, view };
+  return { account, targetInfo, view, publishWorkspacePreferences };
 }
 export async function search(allTeams = false) {
   const trigger = await screen.findByRole("button", { name: "Search" });

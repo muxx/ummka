@@ -65,6 +65,7 @@ async function fixture() {
     refreshCommandCatalog: vi.fn().mockResolvedValue(true),
     readStoredCommandCatalog: vi.fn().mockResolvedValue(null),
     refreshJoinedTeams,
+    subscribeToWorkspacePreferences: () => () => {},
     refreshWorkspaceServerPolicy: async () => true,
     observeChannelEvents: async () => {},
     close: async () => {},
