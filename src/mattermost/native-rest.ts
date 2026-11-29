@@ -226,7 +226,7 @@ export async function openAccountRestConnection(
   const channels = new ChannelsApi(config);
   const files = new FilesApi(config);
   const activity = createPostActivity();
-  const presence = accountPresence(config);
+  const presence = accountPresence(config, userId);
   const historyChanges = createChannelHistoryChanges();
   const savedPosts = createSavedPostState();
   const accountLifetime = new AbortController();

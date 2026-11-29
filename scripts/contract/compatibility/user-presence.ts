@@ -68,6 +68,7 @@ export async function checkUserPresence(
   }
   const observed = accountPresence(
     new Configuration({ basePath, accessToken: reader.token }),
+    reader.id,
   );
   try {
     await new Promise<void>((resolve, reject) => {
@@ -84,6 +85,20 @@ export async function checkUserPresence(
     assert.ok(Number.isSafeInteger(peerPresence.lastActivityAt));
     assert.equal(observed.get(unknown)?.status, "offline");
     assert.equal(observed.get(reader.id)?.userId, reader.id);
+    const changed = await observed.setOwn({
+      status: "dnd",
+      dndEndTime: minute + 29,
+    });
+    assert.equal(changed.userId, reader.id);
+    assert.equal(observed.get(reader.id)?.dndEndTime, minute);
+    const [verified] = await peerApi.getUsersStatusesByIds({
+      requestBody: [reader.id],
+    });
+    assert.deepEqual(verified, changed);
+    assert.equal((await observed.setOwn({ status: "online" })).manual, false);
+    console.log(
+      "Confirmed account status write and independent readback matched.",
+    );
   } finally {
     observed.close();
   }

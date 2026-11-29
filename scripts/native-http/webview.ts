@@ -85,6 +85,7 @@ export function webviewServers(
     "ping-body",
     "batch-headers",
     "presence-headers",
+    "presence-write-headers",
     "batch-body",
     "observe-thread-headers",
     "observe-thread-body",
@@ -2288,8 +2289,15 @@ export function webviewServers(
       visits.push(history);
       return;
     }
-    if (await respondToOwnStatusWrite(req, res, url, userId)) {
-      visits.push("update-own-presence");
+    const statusWrite = await respondToOwnStatusWrite(
+      req,
+      res,
+      url,
+      userId,
+      () => hold("presence-write-headers", req, res),
+    );
+    if (statusWrite) {
+      visits.push(statusWrite);
       return;
     }
     if (url.pathname === "/team/chat/api/v4/users/status/ids") {
@@ -3445,7 +3453,9 @@ export function webviewServers(
         "batch-presence",
         "update-own-presence",
         "batch-presence",
+        "account-own-presence",
         "presence-headers",
+        "presence-write-headers",
         "batch-anonymous",
         "batch-text",
         "batch-headers",

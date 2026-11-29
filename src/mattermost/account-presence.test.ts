@@ -43,6 +43,7 @@ function fixture() {
         );
       },
     }),
+    id(1),
   );
   return { presence, visits };
 }
@@ -217,4 +218,163 @@ test("a malformed response never inserts a different person or partially replace
   expect(changed).toHaveBeenLastCalledWith("failed");
   expect(() => presence.watch(["bad"], vi.fn())).toThrow(TypeError);
   presence.close();
+});
+function editablePresence() {
+  const ownerId = id(1);
+  const peerId = id(2);
+  const visits: {
+    path: string;
+    method: string;
+    body: unknown;
+    signal: AbortSignal;
+    finish(body: unknown, status?: number): void;
+  }[] = [];
+  const presence = accountPresence(
+    new Configuration({
+      basePath: "https://server.example.test/mm",
+      accessToken: "synthetic",
+      fetchApi: async (url, init) =>
+        new Promise((resolve) => {
+          expect(new Headers(init?.headers).get("Authorization")).toBe(
+            "Bearer synthetic",
+          );
+          visits.push({
+            path: new URL(String(url)).pathname,
+            method: String(init?.method),
+            body: JSON.parse(String(init?.body)),
+            signal: init?.signal as AbortSignal,
+            finish: (body, status = 200) =>
+              resolve(Response.json(body, { status })),
+          });
+        }),
+    }),
+    ownerId,
+  );
+  return { presence, ownerId, peerId, visits };
+}
+
+test.each(["row", "missing", "network"])(
+  "a late batch (%s) cannot overwrite a confirmed own update; peers still receive their result",
+  async (stale) => {
+    const { ownerId, peerId, visits, presence } = editablePresence();
+    const own = vi.fn(),
+      peer = vi.fn();
+    presence.watch([ownerId], own);
+    presence.watch([peerId], peer);
+    presence.setActive(true);
+    await flush();
+    expect(visits.map((r) => r.body)).toEqual([[ownerId, peerId]]);
+    const pending = presence.setOwn({ status: "dnd", dndEndTime: 1700003609 });
+    await flush();
+    expect(visits[1]).toMatchObject({
+      method: "PUT",
+      path: `/mm/api/v4/users/${ownerId}/status`,
+      body: { user_id: ownerId, status: "dnd", dnd_end_time: 1700003609 },
+    });
+    expect(presence.get(ownerId)).toBeUndefined();
+    await expect(presence.setOwn({ status: "away" })).rejects.toThrow(
+      "in progress",
+    );
+    visits[1].finish(row(ownerId, "dnd"));
+    expect((await pending).dndEndTime).toBe(1700003580);
+    expect(own).toHaveBeenCalledTimes(1);
+    expect(peer).not.toHaveBeenCalled();
+    visits[0].finish(
+      stale === "row"
+        ? [row(ownerId, "away"), row(peerId, "online")]
+        : stale === "missing"
+          ? [row(peerId, "online")]
+          : {},
+      stale === "network" ? 503 : 200,
+    );
+    await flush();
+    expect(presence.get(ownerId)?.status).toBe("dnd");
+    expect(own).toHaveBeenCalledTimes(1);
+    expect(peer).toHaveBeenCalledTimes(1);
+    if (stale === "network") expect(peer).toHaveBeenCalledWith("failed");
+    else expect(presence.get(peerId)?.status).toBe("online");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(visits).toHaveLength(3);
+    visits[2].finish([row(ownerId, "away"), row(peerId, "online")]);
+    await flush();
+    expect(presence.get(ownerId)?.status).toBe("away");
+    presence.close();
+  },
+);
+
+test("the read may complete before the PUT; a different owner, mismatched status or malformed acknowledgement cannot replace it", async () => {
+  const { ownerId, peerId, visits, presence } = editablePresence();
+  const changed = vi.fn();
+  presence.watch([ownerId], changed);
+  presence.setActive(true);
+  await flush();
+  const change = presence.setOwn({ status: "offline" });
+  await flush();
+  visits[0].finish([row(ownerId, "away")]);
+  await flush();
+  expect(presence.get(ownerId)?.status).toBe("away");
+  visits[1].finish(row(ownerId, "offline"));
+  expect((await change).status).toBe("offline");
+  for (const wire of [
+    row(peerId, "away"),
+    row(ownerId, "dnd"),
+    { ...row(ownerId, "away"), manual: "bad" },
+  ]) {
+    const rejected = presence.setOwn({ status: "away" });
+    await flush();
+    visits.at(-1)?.finish(wire);
+    await expect(rejected).rejects.toThrow();
+  }
+  const denied = presence.setOwn({ status: "away" });
+  await flush();
+  visits.at(-1)?.finish({ message: "unavailable" }, 403);
+  await expect(denied).rejects.toMatchObject({ response: { status: 403 } });
+  expect(changed).toHaveBeenCalledTimes(2);
+  expect(presence.get(ownerId)?.status).toBe("offline");
+  const retry = presence.setOwn({ status: "online" });
+  await flush();
+  visits.at(-1)?.finish({ ...row(ownerId, "online"), manual: false });
+  expect((await retry).manual).toBe(false);
+  const lost = presence.setOwn({ status: "away" });
+  await flush();
+  visits.at(-1)?.finish({ message: "expired" }, 401);
+  await expect(lost).rejects.toMatchObject({ response: { status: 401 } });
+  expect(changed).toHaveBeenLastCalledWith("unauthorized");
+  expect(presence.get(ownerId)).toBeUndefined();
+  await expect(presence.setOwn({ status: "online" })).rejects.toBe(
+    "unknown_connection",
+  );
+  presence.close();
+});
+
+test("cancelling or closing a connection discards a late PUT; invalid choices never make a request", async () => {
+  const { ownerId, visits, presence } = editablePresence();
+  await expect(
+    presence.setOwn({ status: "dnd", dndEndTime: -1 }),
+  ).rejects.toThrow();
+  // @ts-expect-error An untyped caller cannot turn presence into an arbitrary user update.
+  await expect(presence.setOwn({ status: "ooo" })).rejects.toThrow();
+  await expect(
+    // @ts-expect-error Only DND has a deadline.
+    presence.setOwn({ status: "away", dndEndTime: 120 }),
+  ).rejects.toThrow();
+  expect(visits).toHaveLength(0);
+  const controller = new AbortController();
+  const cancelled = presence.setOwn({ status: "dnd" }, controller.signal);
+  await flush();
+  controller.abort();
+  expect(visits[0].signal.aborted).toBe(true);
+  visits[0].finish(row(ownerId));
+  await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+  const pending = presence.setOwn({ status: "away" });
+  await flush();
+  presence.close();
+  expect(visits[1].signal.aborted).toBe(true);
+  visits[1].finish(row(ownerId, "away"));
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  expect(presence.get(ownerId)).toBeUndefined();
+  await expect(presence.setOwn({ status: "online" })).rejects.toBe(
+    "unknown_connection",
+  );
+  expect(visits).toHaveLength(2);
 });
