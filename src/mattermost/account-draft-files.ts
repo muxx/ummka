@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { StagePost } from "./account-delivery.ts";
-import type { DraftLocation } from "./native-rest.ts";
+import type { SyncedServerDraft } from "./account-synced-drafts.ts";
+import type { ComposerDraft, DraftLocation } from "./native-rest.ts";
+import type { StoredSyncedDrafts } from "./stored-synced-drafts.ts";
 
 type UploadPolicy =
   | { kind: "allowed"; maxFileBytes: string }
@@ -47,6 +49,38 @@ type DraftCollectionEntry = {
   files: { name: string; size: string | null }[];
 };
 
+type WorkingServerState =
+  | Exclude<StoredSyncedDrafts, { kind: "available" }>
+  | { kind: "available" };
+type DraftOrigin = "empty" | "local" | "server";
+type DraftPreview = {
+  message: string;
+  fileCount: number;
+  editedAt: number | null;
+};
+
+type WorkingDraftRead = {
+  kind: "address";
+  server: WorkingServerState;
+  draft: {
+    origin: DraftOrigin;
+    local: ComposerDraft;
+    serverDraft: SyncedServerDraft | null;
+    serverVersion: string | null;
+  } | null;
+  files: DraftFile[];
+};
+type WorkingDraftList = {
+  kind: "list";
+  server: WorkingServerState;
+  drafts: (DraftPreview & {
+    channelId: string;
+    rootId: string | null;
+    origin: DraftOrigin;
+    serverAlternative: DraftPreview | null;
+  })[];
+};
+
 export function readDraftCollection(
   rid: number,
   teamId: string,
@@ -56,6 +90,48 @@ export function readDraftCollection(
     rid,
     teamId,
     workspace,
+  });
+}
+
+export function readWorkingDrafts(
+  rid: number,
+  teamId: string,
+  workspace?: number,
+) {
+  return invoke<WorkingDraftList>("read_working_drafts", {
+    rid,
+    teamId,
+    workspace,
+  });
+}
+
+export function readWorkingDraft(
+  rid: number,
+  teamId: string,
+  draft: DraftLocation,
+  workspace?: number,
+) {
+  return invoke<WorkingDraftRead>("read_working_drafts", {
+    rid,
+    teamId,
+    address: address(draft),
+    workspace,
+  });
+}
+
+export function clearWorkingServerDraft(
+  rid: number,
+  teamId: string,
+  draft: DraftLocation,
+  expectedLocalRevision: string | null,
+  serverVersion: string,
+) {
+  return invoke<boolean>("clear_working_server_draft", {
+    rid,
+    teamId,
+    address: address(draft),
+    expectedLocalRevision,
+    serverVersion,
   });
 }
 
@@ -121,6 +197,12 @@ export async function openDraftFileWorkspace(
   return {
     readDraftCollection(teamId: string) {
       return whileOpen(() => readDraftCollection(rid, teamId, workspace));
+    },
+    readWorkingDrafts(teamId: string) {
+      return whileOpen(() => readWorkingDrafts(rid, teamId, workspace));
+    },
+    readWorkingDraft(teamId: string, draft: DraftLocation) {
+      return whileOpen(() => readWorkingDraft(rid, teamId, draft, workspace));
     },
     choose: (draft: DraftLocation, policy: UploadPolicy) =>
       files.choose(address(draft), policy),

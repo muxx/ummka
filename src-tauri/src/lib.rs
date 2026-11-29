@@ -94,6 +94,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::server_drafts::publish_server_drafts,
             rest_ipc::server_drafts::cancel_server_draft_load,
             rest_ipc::draft_files::collection::read_draft_collection,
+            rest_ipc::draft_files::working::read_working_drafts,
+            rest_ipc::draft_files::working::clear_working_server_draft,
             #[cfg(any(target_os = "android", target_os = "macos"))]
             rest_ipc::draft_files::bridge::open_draft_file_workspace,
             #[cfg(any(target_os = "android", target_os = "macos"))]

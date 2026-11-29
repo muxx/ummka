@@ -19,6 +19,7 @@ pub(crate) mod bridge;
 pub(crate) mod collection;
 mod stage;
 mod transfer;
+pub(crate) mod working;
 pub use stage::stage_post;
 use transfer::EntryState;
 pub use transfer::{

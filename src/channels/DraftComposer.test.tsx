@@ -181,6 +181,8 @@ test("preview shows only ready files without transferring or submitting any atta
     }),
     remove: vi.fn(),
     readDraftCollection: vi.fn(),
+    readWorkingDraft: vi.fn(),
+    readWorkingDrafts: vi.fn(),
     close: vi.fn(),
     stage: vi.fn(),
     submit: vi.fn(),

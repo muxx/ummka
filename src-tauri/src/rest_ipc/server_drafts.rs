@@ -22,8 +22,8 @@ impl Resource for PendingServerDrafts {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct DraftAddress {
-    channel_id: String,
-    root_id: Option<String>,
+    pub(super) channel_id: String,
+    pub(super) root_id: Option<String>,
 }
 
 #[tauri::command]

@@ -153,6 +153,11 @@ export function syncedDraftsFixture(events: EventEmitter, userId: string) {
             { id: "api.context.permissions.app_error", status_code: 403 },
             403,
           );
+        } else if (index === 8) {
+          respond(res, [
+            fullDraft(channel, "", "New public A", 403),
+            fullDraft(channel, root, "Reply A", 204),
+          ]);
         } else {
           const name = held[index - 2];
           assert.ok(name);
@@ -272,18 +277,18 @@ export function syncedDraftsFixture(events: EventEmitter, userId: string) {
       const bList = `GET /users/me/teams/${other}/drafts`;
       assert.deepEqual(
         storage.filter((request) => request.endsWith("/drafts")),
-        [aList, aList, bList, aList, bList],
+        [aList, aList, bList, aList, bList, aList],
       );
       assert.equal(
         storage.filter((request) => request === "GET /config/client").length,
-        5,
+        6,
       );
       assert.equal(
         storage.filter((request) => request === "GET /users/me/preferences")
           .length,
-        6,
+        7,
       );
-      assert.equal(storage.length, 27);
+      assert.equal(storage.length, 30);
       assert.equal(sockets, 1);
       console.log(
         "Signed WebView drafts verified the active socket ID, cancellation, retirement, and zero draft requests during local edits.",

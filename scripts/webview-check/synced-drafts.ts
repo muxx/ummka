@@ -137,6 +137,7 @@ async function checkStoredSnapshot(
   const channelId = "c".repeat(26);
   const rootId = "r".repeat(26);
   const source = { channelId, rootId };
+  const fileOnly = { channelId, rootId: "z".repeat(26) };
   const group = { channelId: "g".repeat(26) };
   check(
     await account.refreshJoinedTeams(),
@@ -172,6 +173,47 @@ async function checkStoredSnapshot(
       "Could not select a local source for the draft",
     );
     const selection = await workspace.read(source);
+    await invoke<void>("prepare_draft_picker_fixture", { choice: "fast" });
+    check(
+      (
+        await workspace.choose(fileOnly, {
+          kind: "allowed",
+          maxFileBytes: "10000000",
+        })
+      )[0]?.kind === "added",
+      "The work source needs a real selected file at its second address",
+    );
+    const localAddress = await workspace.readWorkingDraft(team, source);
+    const publicAddress = { channelId };
+    const oldPublic = (await fresh.readWorkingDraft(team, publicAddress)).draft;
+    check(
+      oldPublic?.origin === "server" && oldPublic.serverVersion,
+      "Expected a specific version of the first public draft",
+    );
+    const localList = await workspace.readWorkingDrafts(team);
+    const reply = localList.drafts.find((row) => row.rootId === rootId);
+    check(
+      localAddress.draft?.origin === "local" &&
+        localAddress.draft.local.message === composer.message &&
+        localAddress.files.length === 1 &&
+        localAddress.draft.serverDraft?.message === "Reply A" &&
+        reply?.origin === "local" &&
+        reply.serverAlternative?.fileCount === 1,
+      "Conflict and selected file must agree at the same address in both views",
+    );
+    check(
+      (await fresh.readWorkingDraft(team, fileOnly)).draft?.origin ===
+        "empty" &&
+        (await workspace.readWorkingDraft(team, fileOnly)).draft?.origin ===
+          "local" &&
+        localList.drafts.some(
+          (row) =>
+            row.rootId === fileOnly.rootId &&
+            row.origin === "local" &&
+            row.fileCount === 1,
+        ),
+      "A file-only draft is visible to the selecting workspace",
+    );
     const snapshot = await fresh.readStoredSyncedDrafts(team);
     check(
       snapshot.kind === "available" &&
@@ -228,6 +270,39 @@ async function checkStoredSnapshot(
       "The late other-team response replaced a shared draft or revived an absent one",
     );
     check(
+      !(await fresh.clearWorkingServerDraft(
+        team,
+        publicAddress,
+        oldPublic.local.revision,
+        oldPublic.serverVersion,
+      )),
+      "A stale clear could discard a replacement observed in another connection",
+    );
+    const newPublic = (await fresh.readWorkingDraft(team, publicAddress)).draft;
+    check(
+      newPublic?.origin === "server" &&
+        newPublic.serverDraft?.message === "New public A" &&
+        newPublic.serverVersion &&
+        (await fresh.clearWorkingServerDraft(
+          team,
+          publicAddress,
+          newPublic.local.revision,
+          newPublic.serverVersion,
+        )),
+      "An explicit clear must apply to the exact current version",
+    );
+    const observedPublic = await account.readStoredSyncedDrafts(
+      team,
+      publicAddress,
+    );
+    check(
+      (await account.readWorkingDraft(team, publicAddress)).draft?.origin ===
+        "empty" &&
+        observedPublic.kind === "available" &&
+        observedPublic.drafts[0]?.message === "New public A",
+      "Confirmed clear changes the working projection and keeps the observation",
+    );
+    check(
       await account.refreshStoredSyncedDrafts(team),
       "Team denial was not persisted",
     );
@@ -248,6 +323,16 @@ async function checkStoredSnapshot(
       disabled.kind === "disabled" && disabled.scope === "installation",
       "A confirmed installation disable must revoke cold access",
     );
+    const workingAfterDenial = await workspace.readWorkingDraft(team, source);
+    check(
+      workingAfterDenial.server.kind === "disabled" &&
+        workingAfterDenial.draft?.origin === "local" &&
+        workingAfterDenial.draft.local.message === "" &&
+        workingAfterDenial.draft.serverDraft === null &&
+        workingAfterDenial.files.length === 1 &&
+        (await workspace.readWorkingDraft(other, source)).draft === null,
+      "A disabled server source retains only current local work in scope",
+    );
     check(
       JSON.stringify(await account.readDraft(source)) ===
         JSON.stringify(cleared.draft),
@@ -258,10 +343,51 @@ async function checkStoredSnapshot(
         JSON.stringify(selection),
       "The server snapshot changed the local selected file",
     );
+    check(
+      await account.refreshStoredSyncedDrafts(team),
+      "Could not restore the accepted source before process restart",
+    );
+    await checkWorkingDraftRestart(account);
     console.log(
       "Signed stored drafts verified two scopes, delayed reads, cold storage, typed refusal and disablement.",
     );
   } finally {
     await Promise.all([workspace?.close(), fresh.close()]);
   }
+}
+
+export async function checkRestoredWorkingDrafts(
+  basePath: string,
+  userId: string,
+) {
+  const account = await openAccountRestConnection(basePath, userId);
+  try {
+    await checkWorkingDraftRestart(account);
+  } finally {
+    await account.close();
+  }
+}
+
+async function checkWorkingDraftRestart(account: Account) {
+  const team = "t".repeat(26);
+  const channelId = "c".repeat(26);
+  const rootId = "r".repeat(26);
+  const list = await account.readWorkingDrafts(team);
+  const root = await account.readWorkingDraft(team, { channelId, rootId });
+  const channel = await account.readWorkingDraft(team, { channelId });
+  check(
+    list.server.kind === "available" &&
+      list.drafts.length === 1 &&
+      list.drafts[0].rootId === rootId &&
+      list.drafts[0].origin === "empty" &&
+      list.drafts[0].serverAlternative?.fileCount === 1 &&
+      root.draft?.origin === "empty" &&
+      root.draft.local.message === "" &&
+      root.draft.serverDraft?.message === "Reply A" &&
+      root.draft.serverDraft.fileIds.join() === "i".repeat(26) &&
+      root.files.length === 0 &&
+      channel.draft?.origin === "empty" &&
+      channel.draft.serverDraft === null,
+    "The working source lost its signed snapshot or restored an already cleared version",
+  );
 }

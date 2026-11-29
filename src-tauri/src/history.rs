@@ -38,7 +38,9 @@ pub(crate) use posts::{
 pub use posts::{ChannelPostLoad, PageWrite, PostChange, StoredPost};
 mod schema;
 mod server_drafts;
-pub(crate) use server_drafts::{ServerDraftLoad, ServerDraftPublication, StoredServerDrafts};
+pub(crate) use server_drafts::{
+    ServerDraftLoad, ServerDraftPublication, ServerDraftState, StoredServerDrafts,
+};
 mod settings;
 pub use settings::{ServerPolicy, ServerPolicyLoad, SidebarPreferences, WorkspaceSettings};
 mod sidebar;
@@ -47,6 +49,7 @@ mod team_roles;
 pub use team_roles::{TeamRoleLoad, TeamRoleSnapshot};
 mod windows;
 pub use windows::{ChannelHistoryPage, WindowEdge, WindowSlice, WindowSource};
+pub(crate) mod working_drafts;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum HistoryError {

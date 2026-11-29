@@ -7,6 +7,7 @@ use crate::rest::is_mattermost_id;
 use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
 type VisibleChannels = HashMap<String, (bool, Option<String>)>;
@@ -38,13 +39,13 @@ impl DisabledScope {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ServerDraft {
     user_id: String,
-    channel_id: String,
-    root_id: Option<String>,
-    message: String,
+    pub(super) channel_id: String,
+    pub(super) root_id: Option<String>,
+    pub(super) message: String,
     create_at: i64,
-    update_at: i64,
+    pub(super) update_at: i64,
     delete_at: i64,
-    file_ids: Vec<String>,
+    pub(super) file_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     r#type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -56,6 +57,36 @@ pub(crate) struct ServerDraft {
 }
 
 impl ServerDraft {
+    pub(super) fn fingerprint(&self) -> [u8; 32] {
+        let mut content = serde_json::json!([
+            self.user_id,
+            self.channel_id,
+            self.root_id,
+            self.create_at,
+            self.message,
+            self.r#type.as_deref().unwrap_or_default(),
+            nonempty_fields(self.props.as_ref()),
+            nonempty_fields(self.priority.as_ref()),
+            self.file_ids,
+        ]);
+        content.sort_all_objects();
+        Sha256::digest(serde_json::to_vec(&content).expect("JSON value serializes")).into()
+    }
+
+    pub(super) fn matches_local<'a>(
+        &self,
+        message: &str,
+        file_ids: impl IntoIterator<Item = &'a str>,
+    ) -> bool {
+        self.message == message
+            && file_ids
+                .into_iter()
+                .eq(self.file_ids.iter().map(String::as_str))
+            && self.r#type.as_deref().unwrap_or_default().is_empty()
+            && nonempty_fields(self.props.as_ref()).is_none()
+            && nonempty_fields(self.priority.as_ref()).is_none()
+    }
+
     fn valid(&self, user: &str) -> bool {
         const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
         self.user_id == user
@@ -69,6 +100,10 @@ impl ServerDraft {
             && self.delete_at == 0
             && self.file_ids.iter().all(|id| is_mattermost_id(id))
     }
+}
+
+fn nonempty_fields(fields: Option<&Map<String, Value>>) -> Option<&Map<String, Value>> {
+    fields.filter(|fields| !fields.is_empty())
 }
 
 #[derive(Deserialize)]
@@ -86,6 +121,15 @@ pub(crate) enum StoredServerDrafts {
     Forbidden,
     Disabled { scope: DisabledScope },
     Available { drafts: Vec<ServerDraft> },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum ServerDraftState {
+    Unloaded,
+    Forbidden,
+    Disabled { scope: DisabledScope },
+    Available,
 }
 
 const TEAM_JOINED: &str = "SELECT EXISTS(SELECT 1 FROM joined_team WHERE team_id=?1)";
@@ -109,7 +153,7 @@ const ORDERED: &str = concat!(
      SELECT payload, updated, channel_id, root_id FROM visible_drafts WHERE team_id=''
      ORDER BY updated DESC, channel_id, root_id"
 );
-const ADDRESSED: &str = concat!(
+pub(super) const ADDRESSED: &str = concat!(
     "SELECT payload FROM server_draft AS draft WHERE channel_id=?2 AND root_id=?3
      AND team_id IN (?1,'') AND ",
     visible_draft_channel!()
@@ -121,9 +165,75 @@ fn visible(tx: &Transaction<'_>, team: &str) -> rusqlite::Result<VisibleChannels
         .collect()
 }
 
-fn row_draft(row: &Row<'_>) -> rusqlite::Result<ServerDraft> {
+pub(super) fn row_draft(row: &Row<'_>) -> rusqlite::Result<ServerDraft> {
     serde_json::from_str(&row.get::<_, String>(0)?).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
+    })
+}
+
+pub(super) fn addressed(
+    tx: &Transaction<'_>,
+    team: &str,
+    channel: &str,
+    root: &str,
+) -> rusqlite::Result<Option<ServerDraft>> {
+    tx.prepare_cached(ADDRESSED)?
+        .query_row(params![team, channel, root], row_draft)
+        .optional()
+}
+
+pub(super) fn matching_fingerprint<'a>(
+    tx: &Transaction<'_>,
+    channel: &str,
+    root: &str,
+    message: &str,
+    file_ids: impl IntoIterator<Item = &'a str>,
+) -> rusqlite::Result<Option<[u8; 32]>> {
+    let row = tx
+        .prepare_cached(
+            "SELECT json_remove(payload, '$.metadata')
+         FROM server_draft WHERE channel_id=?1 AND root_id=?2",
+        )?
+        .query_row([channel, root], row_draft)
+        .optional()?;
+    // A local write is authority for its actual send content only.
+    Ok(row
+        .filter(|draft| draft.matches_local(message, file_ids))
+        .map(|draft| draft.fingerprint()))
+}
+
+pub(super) fn state(tx: &Transaction<'_>, team: &str) -> rusqlite::Result<ServerDraftState> {
+    if !tx.query_row(TEAM_JOINED, [team], |row| row.get::<_, bool>(0))? {
+        return Ok(ServerDraftState::Forbidden);
+    }
+    let disabled: Option<String> = tx
+        .query_row(
+            "SELECT disabled FROM server_draft_state WHERE owner=1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    if let Some(disabled) = disabled {
+        let scope = match disabled.as_str() {
+            "installation" => DisabledScope::Installation,
+            "user" => DisabledScope::User,
+            _ => return Err(rusqlite::Error::InvalidQuery),
+        };
+        return Ok(ServerDraftState::Disabled { scope });
+    }
+    let available: Option<bool> = tx
+        .query_row(
+            "SELECT available FROM server_draft_team WHERE team_id=?1",
+            [team],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(match available {
+        None => ServerDraftState::Unloaded,
+        Some(false) => ServerDraftState::Forbidden,
+        Some(true) => ServerDraftState::Available,
     })
 }
 
@@ -277,51 +387,19 @@ impl AccountHistory {
                 super::drafts::root_key(channel, root).map(|root| (channel, root))
             })
             .transpose()?;
-        self.read(|tx| {
-            if !tx.query_row(TEAM_JOINED, [team], |row| row.get::<_, bool>(0))? {
-                return Ok(StoredServerDrafts::Forbidden);
-            }
-            let disabled: Option<String> = tx
-                .query_row(
-                    "SELECT disabled FROM server_draft_state WHERE owner=1",
-                    [],
-                    |row| row.get(0),
-                )
-                .optional()?
-                .flatten();
-            if let Some(disabled) = disabled {
-                let scope = match disabled.as_str() {
-                    "installation" => DisabledScope::Installation,
-                    "user" => DisabledScope::User,
-                    _ => return Err(rusqlite::Error::InvalidQuery),
+        self.read(|tx| match state(tx, team)? {
+            ServerDraftState::Unloaded => Ok(StoredServerDrafts::Unloaded),
+            ServerDraftState::Forbidden => Ok(StoredServerDrafts::Forbidden),
+            ServerDraftState::Disabled { scope } => Ok(StoredServerDrafts::Disabled { scope }),
+            ServerDraftState::Available => {
+                let drafts = if let Some((channel, root)) = address {
+                    addressed(tx, team, channel, root)?.into_iter().collect()
+                } else {
+                    tx.prepare_cached(ORDERED)?
+                        .query_map([team], row_draft)?
+                        .collect::<rusqlite::Result<_>>()?
                 };
-                return Ok(StoredServerDrafts::Disabled { scope });
-            }
-            let available: Option<bool> = tx
-                .query_row(
-                    "SELECT available FROM server_draft_team WHERE team_id=?1",
-                    [team],
-                    |row| row.get(0),
-                )
-                .optional()?
-                .flatten();
-            match available {
-                None => Ok(StoredServerDrafts::Unloaded),
-                Some(false) => Ok(StoredServerDrafts::Forbidden),
-                Some(true) => {
-                    let drafts = if let Some((channel, root)) = address {
-                        tx.prepare_cached(ADDRESSED)?
-                            .query_row(params![team, channel, root], row_draft)
-                            .optional()?
-                            .into_iter()
-                            .collect()
-                    } else {
-                        tx.prepare_cached(ORDERED)?
-                            .query_map([team], row_draft)?
-                            .collect::<rusqlite::Result<_>>()?
-                    };
-                    Ok(StoredServerDrafts::Available { drafts })
-                }
+                Ok(StoredServerDrafts::Available { drafts })
             }
         })
     }

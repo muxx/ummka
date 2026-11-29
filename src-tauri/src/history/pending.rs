@@ -241,8 +241,16 @@ impl AccountHistory {
                             ])?;
                         }
                     }
+                    let discarded = super::server_drafts::matching_fingerprint(
+                        tx,
+                        channel,
+                        root,
+                        &draft.message,
+                        files.iter().map(|file| file.id.as_str()),
+                    )?;
                     post.files = files;
-                    let draft = drafts::write_draft(tx, channel, root, "", Some(true), false)?;
+                    let draft =
+                        drafts::write_draft(tx, channel, root, "", Some(true), false, discarded)?;
                     Ok((StagePost::Created { post, draft }, claim))
                 })?;
         Ok(staged)

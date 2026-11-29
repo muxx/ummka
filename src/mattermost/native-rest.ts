@@ -26,8 +26,11 @@ import {
 import { accountDelivery } from "./account-delivery.ts";
 import { atDirectoryStep } from "./account-directory-error.ts";
 import {
+  clearWorkingServerDraft,
   openDraftFileWorkspace,
   readDraftCollection,
+  readWorkingDraft,
+  readWorkingDrafts,
 } from "./account-draft-files.ts";
 import { accountFollowedThreads } from "./account-followed-threads.ts";
 import { readManagedChannelCategories } from "./account-managed-channel-categories.ts";
@@ -1064,6 +1067,28 @@ export async function openAccountRestConnection(
     ...delivery,
     readDraftCollection(teamId: string) {
       return readWhileOpen(() => readDraftCollection(rid, teamId));
+    },
+    readWorkingDrafts(teamId: string) {
+      return readWhileOpen(() => readWorkingDrafts(rid, teamId));
+    },
+    readWorkingDraft(teamId: string, draft: DraftLocation) {
+      return readWhileOpen(() => readWorkingDraft(rid, teamId, draft));
+    },
+    clearWorkingServerDraft(
+      teamId: string,
+      draft: DraftLocation,
+      expectedLocalRevision: string | null,
+      serverVersion: string,
+    ) {
+      return readWhileOpen(() =>
+        clearWorkingServerDraft(
+          rid,
+          teamId,
+          draft,
+          expectedLocalRevision,
+          serverVersion,
+        ),
+      );
     },
     async openDraftFileWorkspace() {
       const workspace = await openDraftFileWorkspace(rid, readWhileOpen);
