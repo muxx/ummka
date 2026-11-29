@@ -232,6 +232,65 @@ fn names_follow_dispatch_order_per_author_across_two_connections_and_restarts() 
 }
 
 #[test]
+fn reports_the_accepted_row_when_an_older_revision_arrives_late() {
+    let root = tempdir().unwrap();
+    let mut first = open(root.path());
+    let mut second = open(root.path());
+    let old = person(1, Some(100));
+    let delayed = first.begin_profile_load().unwrap();
+    let mut hidden = person(1, Some(101));
+    hidden.username = "new-login".into();
+    hidden.first_name.clear();
+    hidden.last_name.clear();
+    hidden.nickname = "New nickname".into();
+    hidden.position = "New position".into();
+    hidden.is_guest = false;
+    hidden.is_bot = true;
+    let accepted = store(&mut second, std::slice::from_ref(&hidden))
+        .unwrap()
+        .remove(0);
+
+    let neighbor = person(2, Some(8));
+    let returned = first
+        .store_profiles(delayed, vec![old.clone(), neighbor.clone()])
+        .unwrap();
+    assert_eq!(returned[0], accepted);
+    assert_eq!(fields(returned[1].clone()), neighbor);
+    assert_eq!(
+        store(&mut first, std::slice::from_ref(&old)).unwrap(),
+        vec![accepted.clone()]
+    );
+
+    let earlier_same = first.begin_profile_load().unwrap();
+    let mut fresh = hidden.clone();
+    fresh.nickname = "Current signed nickname".into();
+    let fresh = store(&mut second, &[fresh]).unwrap().remove(0);
+    let mut same = hidden.clone();
+    same.first_name = old.first_name.clone();
+    same.last_name = old.last_name.clone();
+    same.position = "Same revision signed position".into();
+    let same_result = first
+        .store_profiles(earlier_same, vec![same.clone()])
+        .unwrap()
+        .remove(0);
+    assert_eq!(same_result.first_name, "");
+    assert_eq!(same_result.last_name, "");
+    assert_eq!(same_result.position, same.position);
+    assert_eq!(same_result.name_observation, fresh.name_observation);
+
+    let undated = person(1, None);
+    assert_eq!(
+        store(&mut first, std::slice::from_ref(&undated)).unwrap(),
+        vec![undated]
+    );
+    let cold = open(root.path())
+        .read_profiles(&lookup(&[&hidden.id, &neighbor.id], &[]))
+        .unwrap();
+    assert_eq!(fields(cold.profiles[&hidden.id].clone()), hidden);
+    assert_eq!(fields(cold.profiles[&neighbor.id].clone()), neighbor);
+}
+
+#[test]
 fn validates_batches_and_expires_old_accounts_and_views() {
     let root = tempdir().unwrap();
     let mut old = open(root.path());

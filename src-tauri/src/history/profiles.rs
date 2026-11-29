@@ -59,7 +59,6 @@ const UPSERT: &str = "INSERT INTO channel_profile(id, username, first_name, last
 const UPDATE_NAME: &str =
     "UPDATE channel_profile SET first_name=?3,last_name=?4,name_observation=?5
     WHERE id=?1 AND update_at=?2 AND (name_observation IS NULL OR name_observation < ?5)";
-const OBSERVED_NAME: &str = "SELECT first_name,last_name,name_observation FROM channel_profile WHERE id=?1 AND update_at=?2";
 
 impl ChannelProfile {
     fn valid(&self) -> bool {
@@ -124,7 +123,7 @@ impl AccountHistory {
         self.write(|tx| {
             let mut insert = tx.prepare_cached(UPSERT)?;
             let mut update_name = tx.prepare_cached(UPDATE_NAME)?;
-            let mut observed_name = tx.prepare_cached(OBSERVED_NAME)?;
+            let mut by_id = tx.prepare_cached(BY_ID)?;
             let mut observed = Vec::with_capacity(rows.len());
             for mut profile in rows {
                 let order = profile.update_at.map(|_| load.order);
@@ -155,15 +154,15 @@ impl AccountHistory {
                         ])? != 0
                     {
                         profile.name_observation = Some(order.to_string());
-                    } else if let Some((first, last, accepted)) = observed_name
-                        .query_row(params![profile.id, revision], |row| {
-                            Ok((row.get(0)?, row.get(1)?, row.get::<_, Option<i64>>(2)?))
-                        })
-                        .optional()?
-                    {
-                        profile.first_name = first;
-                        profile.last_name = last;
-                        profile.name_observation = accepted.map(|order| order.to_string());
+                    } else {
+                        let accepted = by_id.query_row([&profile.id], ChannelProfile::from_row)?;
+                        if accepted.update_at == Some(revision) {
+                            profile.first_name = accepted.first_name;
+                            profile.last_name = accepted.last_name;
+                            profile.name_observation = accepted.name_observation;
+                        } else {
+                            profile = accepted;
+                        }
                     }
                 }
                 observed.push(profile);
