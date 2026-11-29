@@ -67,6 +67,11 @@ export function webviewServers(
     ["98", "profile-image-retire"],
     ["99", "profile-image-network"],
   ]);
+  const pendingTeamImages = new Map<string, readonly [string, string]>([
+    ["24", ["stale-team-image", "25"]],
+    ["25", ["removed-team-image", "0"]],
+    ["26", ["retired-team-image", "26"]],
+  ]);
   const exactProfiles = new Map([
     ["/team/chat/api/v4/users/username/fixture", "exact-username"],
     ["/team/chat/api/v4/users/username/fixture%3Aremote", "remote-username"],
@@ -105,6 +110,7 @@ export function webviewServers(
     "account-error-body",
     "account-retire",
     ...pendingProfileImages.values(),
+    ...Array.from(pendingTeamImages.values(), ([name]) => name),
     "refresh-late",
     "card-race-thread",
     "card-race-point",
@@ -1784,6 +1790,55 @@ export function webviewServers(
             ),
           ),
         );
+      return;
+    }
+    const teamImage = url.pathname.match(
+      /^\/team\/chat(\/command-suggestions-peer)?\/api\/v4\/teams\/([A-Za-z0-9]{26})\/image$/,
+    );
+    if (teamImage) {
+      const [, peer, team] = teamImage;
+      assert.equal(team, teamId);
+      assert.equal(req.method, "GET");
+      assert.equal(
+        req.headers.authorization,
+        peer
+          ? "Bearer fixture-command-suggestions-peer"
+          : "Bearer fixture-prefixed-session",
+      );
+      assert.equal(req.headers.cookie, undefined);
+      assert.equal(await text(req), "");
+      const version = url.searchParams.get("_");
+      assert.equal(url.search, `?_=${version}`);
+      if (peer) {
+        assert.equal(version, "23");
+        visits.push("denied-team-image");
+        res
+          .writeHead(403, { "Content-Type": "application/json" })
+          .end(JSON.stringify({ status_code: 403 }));
+        return;
+      }
+      if (version === "23") {
+        visits.push("signed-team-image");
+        res
+          .writeHead(200, { "Content-Type": "image/png", ETag: version })
+          .end(
+            readFileSync(
+              new URL(
+                "../../src-tauri/icons/linux/hicolor/48x48/apps/ummka.png",
+                import.meta.url,
+              ),
+            ),
+          );
+        return;
+      }
+      const pending = pendingTeamImages.get(version ?? "");
+      assert.ok(pending);
+      const [name, etag] = pending;
+      visits.push(name);
+      hold(name, req, res);
+      res
+        .writeHead(200, { "Content-Type": "image/png", ETag: etag })
+        .write(Buffer.from([0x89, 0x50]));
       return;
     }
     if (refresh.handle(req, res, url)) return;
@@ -4125,6 +4180,11 @@ export function webviewServers(
         "profile-image-cancel",
         "profile-image-retire",
         "profile-image-network",
+        "signed-team-image",
+        "denied-team-image",
+        "stale-team-image",
+        "removed-team-image",
+        "retired-team-image",
         "account-logout-confirmed",
         "account-logout-unconfirmed",
         "account-first",

@@ -70,6 +70,7 @@ import { checkSidebarDisplaySettings } from "./sidebar-display-settings.ts";
 import { checkSubmissions } from "./submission.ts";
 import { checkFileSubmissions } from "./submission-files.ts";
 import { checkStoredSyncedDrafts, checkSyncedDrafts } from "./synced-drafts.ts";
+import { checkTeamImage } from "./team-image.ts";
 import {
   checkManagedCategoryAssignments,
   checkTeamReads,
@@ -633,6 +634,9 @@ export async function checkGeneratedRequests(ports: string[]) {
       "profile-image-network",
     );
     await observed("closed", "profile-image-network");
+    await fixtureStep("signed-team-image", () =>
+      checkTeamImage(accountPrefix, userId, observed),
+    );
     const batch = { requestBody: [userId, "b".repeat(26)], since: 123 };
     const profiles = await (await users.getUsersByIdsRaw(batch)).value();
     check(
