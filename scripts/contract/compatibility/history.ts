@@ -65,6 +65,7 @@ import { checkCollectionActions } from "./collection-actions.ts";
 import { checkCommands } from "./commands.ts";
 import { checkConversationCreation } from "./conversation-creation.ts";
 import { checkCustomEmojiLookup } from "./custom-emoji.ts";
+import { checkDirectConversationLink } from "./direct-conversation-link.ts";
 import { checkEventActions } from "./event-actions.ts";
 import { checkEventConfiguration } from "./event-configuration.ts";
 import { checkEventStream } from "./event-stream.ts";
@@ -1437,6 +1438,20 @@ await checkGroupLink(
 console.log(
   `Mattermost ${version} opened a linked group reply in its addressed team and rejected a post from another channel.`,
 );
+await checkDirectConversationLink(
+  groupReader,
+  reader.id,
+  emptyTeam,
+  { id: user.id, username },
+  dm.id,
+  dmPost.id,
+  { id: observer.id, username: observerName },
+  groupReply.id,
+);
+console.log(
+  `Mattermost ${version} verified a known personal link, a foreign message, a new conversation and a link to oneself.`,
+);
+
 // Mattermost reserves real group hashes even in the separate namespace of a team.
 assert.match(group.name, /^[a-f0-9]{40}$/u);
 const duplicateGroupName = await fetch(`${base}/api/v4/channels`, {
@@ -1805,7 +1820,11 @@ assert.equal(
   collision.id,
 );
 assert.deepEqual(await classify(hidden.id, 403), { kind: "unavailable" });
-assert.deepEqual(await classify(dm.id, 200), { kind: "user-id", id: user.id });
+assert.deepEqual(await classify(dm.id, 200), {
+  kind: "user-id",
+  id: user.id,
+  channelId: dm.id,
+});
 assert.deepEqual(await classify(group.id, 200), {
   kind: "group-name",
   name: group.name,

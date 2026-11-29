@@ -5,6 +5,8 @@ import {
   deniedPost,
   systemChannel,
   systemClassicChannel,
+  systemDirect,
+  systemGroup,
   systemRequestChannel,
   systemReply as townReply,
   systemRoot as townRoot,
@@ -130,6 +132,7 @@ function postList(
 
 export type WorkspaceFixtureState = {
   selfOpenedAt?: string;
+  groupOpenedAt?: string;
   ownPresence?: "away";
   checkedOwnPresence?: boolean;
   ownEarlierReply?: "lost" | "confirmed" | "deleted";
@@ -147,7 +150,9 @@ export async function respondToWorkspace(
     acceptedThreadReply = false,
     ordinaryReadingThread = false,
     directoryQueryPurpose,
-    browserToken = "fixture-browser-action",
+    browserToken = systemLinks
+      ? "fixture-system-post"
+      : "fixture-browser-action",
     creation,
     visible,
     groups = [],
@@ -245,22 +250,22 @@ export async function respondToWorkspace(
   if (
     visible &&
     path === "users/me/preferences" &&
-    (req.method === "PUT" || visible.selfOpenedAt)
+    (req.method === "PUT" || visible.selfOpenedAt || visible.groupOpenedAt)
   ) {
     assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
     assert.equal(req.headers.cookie, undefined);
     assert.equal(url.search, "");
-    const ownRows = (stamp: string) => [
+    const ownRows = (id: string, stamp: string) => [
       {
         user_id: member,
-        category: "direct_channel_show",
-        name: member,
+        category: id === self ? "direct_channel_show" : "group_channel_show",
+        name: id === self ? member : id,
         value: "true",
       },
       {
         user_id: member,
         category: "channel_open_time",
-        name: self,
+        name: id,
         value: stamp,
       },
     ];
@@ -271,15 +276,37 @@ export async function respondToWorkspace(
       const stamp = rows[1]?.value;
       assert.equal(typeof stamp, "string");
       assert.match(stamp, /^[1-9]\d+$/);
-      assert.deepEqual(rows, ownRows(stamp));
-      visible.selfOpenedAt = stamp;
-      return json({ status: "OK" }, "live-show-personal-conversation");
+      const id = rows[1]?.name;
+      assert.ok(id === self || (systemLinks && id === systemGroup.id));
+      assert.deepEqual(rows, ownRows(id, stamp));
+      if (id === self) {
+        if (systemLinks) assert.equal(visible.selfOpenedAt, undefined);
+        visible.selfOpenedAt = stamp;
+      } else {
+        assert.equal(visible.groupOpenedAt, undefined);
+        visible.groupOpenedAt = stamp;
+      }
+      return json(
+        { status: "OK" },
+        systemLinks
+          ? id === self
+            ? "system-show-direct"
+            : "system-show-group"
+          : "live-show-personal-conversation",
+      );
     }
     assert.equal(req.method, "GET");
-    assert.ok(visible.selfOpenedAt);
     return json(
-      [...ownRows(visible.selfOpenedAt), ...groupPreferences],
-      "browser-entry-users/me/preferences",
+      [
+        ...(visible.selfOpenedAt ? ownRows(self, visible.selfOpenedAt) : []),
+        ...(visible.groupOpenedAt
+          ? ownRows(systemGroup.id, visible.groupOpenedAt)
+          : []),
+        ...groupPreferences,
+      ],
+      systemLinks && visible.selfOpenedAt && visible.groupOpenedAt
+        ? "system-visible-personal-preferences"
+        : "browser-entry-users/me/preferences",
     );
   }
   if (groups.length && path === "users/me/preferences") {
@@ -551,6 +578,70 @@ export async function respondToWorkspace(
       [reply, systemLinks ? "system-reply-anchor" : "live-search-reply-anchor"],
     ],
   ]);
+  if (
+    systemLinks &&
+    [
+      `teams/name/browser/channels/name/${systemGroup.name}`,
+      `channels/${systemGroup.id}`,
+      `channels/${systemGroup.id}/members/${member}`,
+    ].includes(path)
+  ) {
+    assert.equal(req.method, "GET");
+    assert.equal(req.headers.authorization, "Bearer fixture-system-post");
+    assert.equal(req.headers.cookie, undefined);
+    if (path.endsWith(`/members/${member}`)) {
+      assert.equal(url.search, "");
+      return json(
+        { channel_id: systemGroup.id, user_id: member },
+        "system-group-membership",
+      );
+    }
+    assert.equal(
+      url.search,
+      path.startsWith("teams/") ? "?include_deleted=true" : "",
+    );
+    return json(
+      {
+        id: systemGroup.id,
+        name: systemGroup.name,
+        display_name: systemGroup.display_name,
+        type: "G",
+        team_id: "",
+        delete_at: 0,
+      },
+      "system-group-identity",
+    );
+  }
+  if (systemLinks && path === "users/usernames") {
+    assert.equal(req.method, "POST");
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    assert.equal(req.headers.cookie, undefined);
+    assert.equal(url.search, "");
+    const usernames = await readJson(req);
+    assert(Array.isArray(usernames) && usernames.length > 0);
+    assert.equal(new Set(usernames).size, usernames.length);
+    return json(
+      usernames.map((username) => {
+        assert(username === "fixture-author" || username === "guest");
+        return {
+          id: username === "guest" ? "u".repeat(26) : member,
+          username,
+          update_at: 100,
+        };
+      }),
+      "system-group-profiles",
+    );
+  }
+  if (systemLinks && path === `users/${systemDirect.recipient}`) {
+    assert.equal(req.method, "GET");
+    assert.equal(req.headers.authorization, "Bearer fixture-system-post");
+    assert.equal(req.headers.cookie, undefined);
+    assert.equal(url.search, "");
+    return json(
+      { id: member, username: "fixture-author", update_at: 100 },
+      "system-direct-profile",
+    );
+  }
   const channelId =
     path === `channels/${town}/posts`
       ? town
@@ -616,14 +707,22 @@ export async function respondToWorkspace(
     !post
   )
     return;
-  assert.equal(
-    req.headers.authorization,
-    systemLinks ? "Bearer fixture-system-post" : `Bearer ${browserToken}`,
-  );
+  assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
   assert.equal(req.headers.cookie, undefined);
   assert.equal(req.method, post ? "POST" : "GET");
   if (groupPosts) {
     latest(url);
+    if (systemLinks)
+      return json(
+        {
+          order: [],
+          posts: {},
+          next_post_id: "",
+          prev_post_id: "",
+          first_inaccessible_post_time: 0,
+        },
+        "system-empty-group",
+      );
     return json(
       postList(groupPosts.id, member, groupPosts.message, groupPosts.postId),
       `live-posts-${groupPosts.id}`,
@@ -813,6 +912,13 @@ export async function respondToWorkspace(
   }
   if (channelId) {
     if (systemLinks) {
+      if (channelId === self) {
+        latest(url);
+        return json(
+          postList(self, member, "Personal fixture message"),
+          "system-personal-history",
+        );
+      }
       if (channelId === design) {
         latest(url);
         return json(

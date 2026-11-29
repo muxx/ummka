@@ -22,11 +22,13 @@ export function groupConversationNavigation(
   async function inspectDestination(signal: AbortSignal) {
     signal.throwIfAborted();
     if (
-      scope.channel &&
-      (scope.channel.type !== "G" ||
-        (knownId !== undefined && scope.channel.id !== knownId))
+      (scope.personalKind !== undefined && scope.personalKind !== "G") ||
+      (scope.channel &&
+        (scope.channel.type !== "G" ||
+          (knownId !== undefined && scope.channel.id !== knownId)))
     )
       return changed;
+    scope.personalKind = "G";
     const destination = await account.readGroupLinkDestination(
       teamName,
       groupName,

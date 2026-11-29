@@ -5,7 +5,9 @@ import { inspectPostTarget } from "./inspect-post-target.ts";
 type Named = Awaited<ReturnType<typeof inspectConversationTarget>>;
 export type ConversationLinkScope = {
   teamId?: string;
-  channel?: { id: string; type: "O" | "P" | "G" };
+  channel?: { id: string; type: "O" | "P" | "G" | "D" };
+  personalKind?: "G" | "D";
+  recipientId?: string;
 };
 
 // The server may expose the channel only after the user joins its team.
@@ -29,7 +31,10 @@ export function namedChannelNavigation(
       return { kind: "unsupported" } as const;
     if (current.kind !== "channel" && current.kind !== "join-team")
       return { kind: "unavailable" } as const;
-    if (scope.teamId !== undefined && current.team.id !== scope.teamId)
+    if (
+      scope.personalKind !== undefined ||
+      (scope.teamId !== undefined && current.team.id !== scope.teamId)
+    )
       return { kind: "destinationChanged" } as const;
     scope.teamId = current.team.id;
     if (current.kind === "join-team")

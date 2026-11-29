@@ -642,9 +642,11 @@ export async function checkWebviewProcesses(
   assert.match(restart, /^INSTRUMENTATION_RESULT: checkpoint=permalink\r?$/mu);
   await waitForStop(adb, app);
   const posts = postLinks(dataPort);
-  const systemPid = await openSystemLink(adb, app, activity, posts.channel, 1);
+  const systemPid = await openSystemLink(adb, app, activity, posts.group, 1);
   assert.notEqual(systemPid, seeded);
   const following = [
+    posts.direct,
+    posts.channel,
     posts.cold,
     posts.channel,
     posts.warmNamedReply,
@@ -665,7 +667,7 @@ export async function checkWebviewProcesses(
       systemPid,
     );
   console.log(
-    `Android displayed the empty channel at cold launch and again in process ${systemPid}; seven deliveries were acknowledged, including submitting and withdrawing a private access request.`,
+    `Android opened the group at cold launch and a personal conversation in process ${systemPid}. Nine deliveries were acknowledged, including submitting and withdrawing a private access request.`,
   );
   // Android protects the device owner from force-stop. TLS checks have finished
   // using its test CA, so release ownership before testing process restarts.

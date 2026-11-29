@@ -21,8 +21,10 @@ export type KnownChannelName = {
 };
 const unavailable = { kind: "unavailable" } as const;
 
-function user(id: string | null) {
-  return isMattermostId(id) ? { kind: "user-id" as const, id } : unavailable;
+function user(id: string | null, channelId?: string) {
+  return isMattermostId(id)
+    ? { kind: "user-id" as const, id, ...(channelId && { channelId }) }
+    : unavailable;
 }
 
 const groupName = /^[0-9a-f]{40}$/u;
@@ -59,7 +61,7 @@ async function byChannelId(
     if (channel.teamId === "") {
       if (channel.type === "D") {
         const id = directPartnerId(channel.name, userId);
-        if (id) return { kind: "user-id" as const, id };
+        if (id) return user(id, channel.id);
       }
       if (channel.type === "G" && groupName.test(channel.name))
         return group(channel.name, channel.id);

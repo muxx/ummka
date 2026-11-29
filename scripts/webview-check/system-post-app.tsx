@@ -14,6 +14,8 @@ import {
 import {
   type SystemPostWindowMode,
   systemChannel,
+  systemDirect,
+  systemGroup,
   systemReply,
   systemRoot,
 } from "./link-examples.ts";
@@ -68,7 +70,14 @@ export async function checkSystemPostApp(
   const root = createRoot(host);
   const sequence = windowMode
     ? [systemRoot, systemReply]
-    : [systemChannel, systemRoot, systemChannel, systemReply];
+    : [
+        systemGroup.id,
+        systemDirect.id,
+        systemChannel,
+        systemRoot,
+        systemChannel,
+        systemReply,
+      ];
   let shown = 0;
   function diagnostic() {
     const expected = sequence[shown];
@@ -77,7 +86,9 @@ export async function checkSystemPostApp(
     );
     const active = document.activeElement;
     const feed =
-      expected === systemChannel
+      expected === systemChannel ||
+      expected === systemGroup.id ||
+      expected === systemDirect.id
         ? host.querySelector<HTMLElement>(
             ".channels-conversation .timeline-scroll",
           )
@@ -113,17 +124,22 @@ export async function checkSystemPostApp(
         Math.max(feed.top, box.top, 0)
     );
   }
-  function visibleEmptyChannel() {
+  function visibleConversation(id: string) {
     if (document.visibilityState !== "visible" || !document.hasFocus())
       return false;
     const feed = host.querySelector<HTMLElement>(
       '.channels-panes[data-page="conversation"] .channels-conversation .timeline-scroll',
     );
     if (
-      feed?.dataset.channelId !== systemChannel ||
+      feed?.dataset.channelId !== id ||
       feed.closest("[inert], [hidden]") ||
-      feed.querySelector("[data-post-id]") ||
-      !within(feed).queryByText("There are no messages in this channel yet.")
+      (id === systemDirect.id
+        ? !within(feed).queryByText("Personal fixture message") ||
+          !host.querySelector(".channels-conversation textarea:not(:disabled)")
+        : feed.querySelector("[data-post-id]") ||
+          !within(feed).queryByText(
+            "There are no messages in this channel yet.",
+          ))
     )
       return false;
     const box = feed.getBoundingClientRect();
@@ -136,7 +152,11 @@ export async function checkSystemPostApp(
     const next = sequence[shown];
     if (
       next &&
-      (next === systemChannel ? visibleEmptyChannel() : focusedTarget(next))
+      (next === systemChannel ||
+      next === systemGroup.id ||
+      next === systemDirect.id
+        ? visibleConversation(next)
+        : focusedTarget(next))
     )
       shown++;
   }
@@ -173,6 +193,27 @@ export async function checkSystemPostApp(
       { timeout: 40_000, interval: 25, onTimeout: diagnostic },
     );
     if (!windowMode) {
+      const account = await openAccountRestConnection(
+        server,
+        systemDirect.recipient,
+      );
+      try {
+        await waitFor(
+          async () => {
+            const { preferences } = await account.readWorkspaceSettings();
+            if (
+              !preferences?.directShown[systemDirect.recipient] ||
+              !preferences.groupShown[systemGroup.id]
+            )
+              throw Error(
+                "The signed conversation visibility has not reached the sidebar",
+              );
+          },
+          { timeout: 10_000 },
+        );
+      } finally {
+        await account.close();
+      }
       const page = within(host);
       const getDialog = async (name: string) =>
         within(await page.findByRole("dialog", { name }, { timeout: 10_000 }));

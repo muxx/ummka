@@ -243,6 +243,26 @@ const channelCopy = {
     label: "Ссылка на канал",
   },
 };
+const conversationCopy = {
+  en: {
+    target: "This link opens a conversation on",
+    wait: "Sign in to open the conversation on",
+    paused: "The conversation link is waiting.",
+    failed: "Couldn’t confirm the linked conversation. Retry to check.",
+    unavailable: "This conversation is unavailable.",
+    archived: "The linked conversation’s history is unavailable.",
+    label: "Conversation link",
+  },
+  ru: {
+    target: "Ссылка ведёт в беседу на",
+    wait: "Войдите, чтобы открыть беседу на",
+    paused: "Переход в беседу приостановлен.",
+    failed: "Открытие беседы не подтверждено. Повторите, чтобы проверить.",
+    unavailable: "Беседа недоступна.",
+    archived: "История беседы по ссылке недоступна.",
+    label: "Ссылка на беседу",
+  },
+};
 export function useSystemPermalink(
   language: EntryLanguage,
   reopen: () => void,
@@ -394,14 +414,18 @@ export function useSystemPermalink(
             return;
           }
         }
-        let userId =
-          (first || gate.source) && gate.route?.status === "ready"
+        let userId = gate.conversationScope.personalKind
+          ? gate.membershipUserId
+          : (first || gate.source) && gate.route?.status === "ready"
             ? gate.route.userId
             : undefined;
         const target = gate.route?.target;
         if (
-          !isPostTarget(target) &&
-          (gate.source || !isChannelTarget(target))
+          (!isPostTarget(target) &&
+            (gate.source || !isChannelTarget(target))) ||
+          (gate.source &&
+            target?.kind === "conversation" &&
+            target.route === "messages")
         ) {
           setState({
             ...describeRejectedLink(target),
@@ -699,11 +723,14 @@ export function useSystemPermalink(
       : undefined;
   function notice(needsSignIn: boolean, otherServer: boolean) {
     if (!state) return null;
-    const channel =
-      state.kind !== "inbox" && !gate?.source && isChannelTarget(route?.target);
-    const text = channel
-      ? { ...copy[language], ...channelCopy[language] }
-      : copy[language];
+    const target = route?.target;
+    const place =
+      state.kind !== "inbox" && !gate?.source && isChannelTarget(target)
+        ? (target.route === "messages" || gate?.conversationScope.personalKind
+            ? conversationCopy
+            : channelCopy)[language]
+        : undefined;
+    const text = { ...copy[language], ...place };
     const canRetry =
       state.kind === "failed" ||
       state.kind === "external" ||
@@ -723,11 +750,9 @@ export function useSystemPermalink(
         : state.kind === "unsupported" && source
           ? text.publishedUnsupported
           : text[state.kind];
-    const label = channel
-      ? channelCopy[language].label
-      : language === "ru"
-        ? "Ссылка на сообщение"
-        : "Message link";
+    const label =
+      place?.label ??
+      (language === "ru" ? "Ссылка на сообщение" : "Message link");
     const content = (
       <>
         <p role="status">

@@ -122,6 +122,7 @@ const copy = {
     failed: "Couldn’t open the message. Try again.",
     channelChanged: "The channel in this link has changed.",
     openChannel: "Open channel",
+    openConversation: "Open conversation",
     savedReturnFailed: "Couldn’t return to saved messages. Try again.",
     resultsReturnFailed: "Couldn’t return to the results. Try again.",
     unconfirmed: "The server hasn’t confirmed membership.",
@@ -138,6 +139,7 @@ const copy = {
     failed: "Не удалось открыть сообщение. Попробуйте ещё раз.",
     channelChanged: "Теперь ссылка ведёт в другой канал.",
     openChannel: "Переход в канал",
+    openConversation: "Переход в беседу",
     savedReturnFailed:
       "Не удалось вернуться к сохранённым. Попробуйте ещё раз.",
     resultsReturnFailed:
@@ -173,6 +175,10 @@ function failureMessage(target: Outcome, language: EntryLanguage) {
       return text.unattached;
     case "membershipUnconfirmed":
       return text.unconfirmed;
+    case "directFailed":
+      return target.result.kind === "refused"
+        ? target.result.refusal.message || text.forbidden
+        : text.failed;
     case "membershipFailed":
       return target.result.kind === "refused"
         ? target.result.refusal.message || text.forbidden
@@ -455,7 +461,12 @@ export function useMessageNavigation(
         kind: "error",
         text: [membershipDetail(), message].filter(Boolean).join(" "),
         close: restore,
-        ...(bareLink && { heading: text.openChannel }),
+        ...(bareLink && {
+          heading:
+            source?.kind === "direct" || source?.kind === "group"
+              ? text.openConversation
+              : text.openChannel,
+        }),
         ...(system && !system.request.published && { closeLabel: true }),
         ...details,
       });
@@ -574,7 +585,8 @@ export function useMessageNavigation(
         }
         if (
           ((target.kind === "readFailed" && target.reason !== "forbidden") ||
-            (target.kind === "membershipFailed" &&
+            ((target.kind === "membershipFailed" ||
+              target.kind === "directFailed") &&
               target.result.kind === "unconfirmed")) &&
           system
         ) {
@@ -585,7 +597,8 @@ export function useMessageNavigation(
         if (target.kind === "cancelled") {
           restore();
         } else if (
-          target.kind === "membershipFailed" &&
+          (target.kind === "membershipFailed" ||
+            target.kind === "directFailed") &&
           target.result.kind === "unauthorized"
         ) {
           setModal(null);
@@ -597,7 +610,9 @@ export function useMessageNavigation(
             target.kind === "unattachedFile"
               ? "unattached"
               : target.kind === "archived" ||
-                  target.kind === "destinationChanged"
+                  target.kind === "destinationChanged" ||
+                  (target.kind === "directFailed" &&
+                    target.result.kind === "refused")
                 ? "unavailable"
                 : undefined;
           const step = acceptedConsent?.step;
@@ -660,6 +675,7 @@ export function useMessageNavigation(
       );
       if (
         !room ||
+        (source.kind === "direct" && !source.matchesRoom(room)) ||
         (source.kind === "group" &&
           (room.kind !== "G" ||
             room.name !== source.groupName ||
@@ -680,7 +696,9 @@ export function useMessageNavigation(
         },
         sidebar,
         membership: membershipDetail(),
-        ...(source.kind === "group" && { reopenConversation: true }),
+        ...((source.kind === "group" || source.kind === "direct") && {
+          reopenConversation: true,
+        }),
         ...(source.kind === "file" &&
           source.result && { resultFile: source.id }),
         ...(source.result?.arrow && { resultArrow: source.result.arrow }),

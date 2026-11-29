@@ -414,6 +414,9 @@ export function fixture({
     })),
     resolveConversationIdentifier:
       vi.fn<Account["resolveConversationIdentifier"]>(),
+    readLinkTeamDestination: vi.fn<Account["readLinkTeamDestination"]>(),
+    readConversationRecipient: vi.fn<Account["readConversationRecipient"]>(),
+    readTeamDirectory: vi.fn<Account["readTeamDirectory"]>(),
     readGroupLinkDestination: vi.fn<Account["readGroupLinkDestination"]>(
       async (teamName) => ({
         kind: "group",

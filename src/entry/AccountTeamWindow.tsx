@@ -12,6 +12,7 @@ import {
   type ChannelBookmarkWrites,
   createChannelBookmarkWrites,
 } from "../channels/channel-bookmark-writes.ts";
+import { directConversationNavigation } from "../channels/direct-conversation-navigation.ts";
 import { groupConversationNavigation } from "../channels/group-conversation-navigation.ts";
 import { inspectConversationTarget } from "../channels/inspect-conversation-target.ts";
 import { namedChannelNavigation } from "../channels/named-channel-navigation.ts";
@@ -650,16 +651,30 @@ function AccountWindow({
                 const first = await inspect(target, active);
                 if (
                   first.kind === "conversation-address" &&
-                  first.address.kind === "group-name"
-                )
-                  return groupConversationNavigation(
-                    owner,
-                    target.team,
-                    first.address.name,
-                    target.postId,
-                    request.conversationScope,
-                    first.address.id,
-                  );
+                  !request.published
+                ) {
+                  const { address } = first;
+                  return address.kind === "group-name"
+                    ? groupConversationNavigation(
+                        owner,
+                        target.team,
+                        address.name,
+                        target.postId,
+                        request.conversationScope,
+                        address.id,
+                      )
+                    : directConversationNavigation(
+                        owner,
+                        userId,
+                        target.team,
+                        address,
+                        target.postId,
+                        request.conversationScope,
+                        address.kind === "user-id"
+                          ? address.channelId
+                          : undefined,
+                      );
+                }
                 let initial = true;
                 return namedChannelNavigation(
                   owner,

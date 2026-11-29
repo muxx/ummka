@@ -133,7 +133,7 @@ describe("conversation link identifiers", () => {
     expect(cancel).toHaveBeenCalledTimes(1);
   });
   it.each([
-    ["D", `${me}__${peer}`, { kind: "user-id", id: peer }],
+    ["D", `${me}__${peer}`, { kind: "user-id", id: peer, channelId: room }],
     ["G", hash, { kind: "group-name", name: hash, id: room }],
   ] as const)(
     "reads %s from the same by-ID response",

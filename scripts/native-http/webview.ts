@@ -8,6 +8,7 @@ import type { Socket } from "node:net";
 import { json, text } from "node:stream/consumers";
 import {
   deniedPost,
+  systemGroup,
   systemReply,
   systemRequestChannel,
   systemRoot,
@@ -398,6 +399,7 @@ export function webviewServers(
   const groupId = "g".repeat(26);
   let groupOpenedAt: string | undefined;
   const liveVisibility: WorkspaceFixtureState = {};
+  const systemVisibility: WorkspaceFixtureState = {};
   let presenceBack = false;
   const collections = collectionFixture(channelId, userId);
   const teamReads = new Map<
@@ -1218,6 +1220,15 @@ export function webviewServers(
       const seen =
         (await respondToWorkspace(req, res, url, userId, false, {
           systemLinks: true,
+          visible: systemVisibility,
+          groups: [
+            {
+              ...systemGroup,
+              message: "",
+              postId: "a".repeat(26),
+              shown: false,
+            },
+          ],
           ordinaryReadingThread: systemPostReads.has(
             "published-link-reading-return-back",
           ),
@@ -3367,6 +3378,15 @@ export function webviewServers(
         "system-design-channel",
         "system-classic-channel",
         "system-empty-history",
+        "system-group-identity",
+        "system-group-membership",
+        "system-group-profiles",
+        "system-empty-group",
+        "system-direct-profile",
+        "system-personal-history",
+        "system-show-direct",
+        "system-show-group",
+        "system-visible-personal-preferences",
         "system-named-team",
         "system-named-channel",
         "system-reply-destination",

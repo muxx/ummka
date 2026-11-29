@@ -2,6 +2,7 @@ import type { LocalPending } from "../mattermost/account-membership.ts";
 import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import type { MembershipTarget } from "../mattermost/own-membership.ts";
+import type { directConversationNavigation } from "./direct-conversation-navigation.ts";
 import type { groupConversationNavigation } from "./group-conversation-navigation.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
 import type { namedChannelNavigation } from "./named-channel-navigation.ts";
@@ -16,7 +17,8 @@ type Account = Pick<
 >;
 type ConversationRoute =
   | ReturnType<typeof namedChannelNavigation>
-  | ReturnType<typeof groupConversationNavigation>;
+  | ReturnType<typeof groupConversationNavigation>
+  | ReturnType<typeof directConversationNavigation>;
 export type MembershipReceipt = MembershipTarget & { name?: string };
 type Source = Parameters<typeof inspectPostTarget>[1] | ConversationRoute;
 type Step = Awaited<

@@ -151,7 +151,7 @@ export async function checkMacSystemLinks(
       "--stderr",
       stderr,
       ...extra,
-      (windowMode ? posts?.cold : posts?.channel) ?? coldLink,
+      (windowMode ? posts?.cold : posts?.group) ?? coldLink,
     ]);
     pid = await acknowledged(1);
     if (windowMode) {
@@ -182,6 +182,8 @@ export async function checkMacSystemLinks(
     const following =
       posts && !windowMode
         ? [
+            posts.direct,
+            posts.channel,
             posts.cold,
             posts.channel,
             posts.warmNamedReply,

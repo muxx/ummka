@@ -15,6 +15,11 @@ type Source =
       namedChannel?:
         | { kind: "G"; channelId: string }
         | {
+            kind: "D";
+            channelId?: string;
+            verify: (id: string) => Promise<boolean>;
+          }
+        | {
             teamId: string;
             channelId: string;
             kind: "O" | "P";
@@ -57,7 +62,8 @@ export async function inspectPostTarget(
     const namedChannel = source.kind === "post" ? source.namedChannel : null;
     if (
       namedChannel &&
-      (destination.channel.id !== namedChannel.channelId ||
+      ((namedChannel.channelId !== undefined &&
+        destination.channel.id !== namedChannel.channelId) ||
         destination.channel.kind !== namedChannel.kind ||
         ("teamId" in namedChannel
           ? destination.team?.id !== namedChannel.teamId ||
@@ -66,6 +72,12 @@ export async function inspectPostTarget(
           : destination.team !== null || !destination.channel.joined))
     )
       return { kind: "unavailable" } as const;
+    if (
+      namedChannel?.kind === "D" &&
+      !(await namedChannel.verify(destination.channel.id))
+    )
+      return { kind: "unavailable" } as const;
+    signal?.throwIfAborted();
     const step = nextPostDestinationStep(destination, selectedTeamId);
     if (step.kind === "joinTeam")
       return { ...step, channel: destination.channel };

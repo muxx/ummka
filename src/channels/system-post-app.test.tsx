@@ -16,6 +16,7 @@ import {
   cancelBrowserSignIn,
   signInWithBrowser,
 } from "../mattermost/browser-sign-in.ts";
+import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { inspectInstallation } from "../mattermost/inspect-installation.ts";
 import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import {
@@ -4155,25 +4156,6 @@ test("an already joined archived channel reaches the shared sidebar selection ga
   expect(account.changeOwnMembership).not.toHaveBeenCalled();
 });
 
-test.each([{ kind: "user-id", id: "p".repeat(26) }] as const)(
-  "a decoded $kind on a channels URL still reports unsupported",
-  async (target) => {
-    const { account } = boot();
-    await screen.findByRole("textbox", { name: "Message #Home…" });
-    account.resolveConversationIdentifier.mockResolvedValue(target);
-    const identifier = target.id;
-    act(() => enqueue("other", `${base}/winter/channels/${identifier}`));
-    await screen.findByText("This type of system link is not supported yet.", {
-      exact: false,
-    });
-    expect(queue.map((entry) => entry.id)).toEqual(["other"]);
-    expect(account.selectSidebarChannel).not.toHaveBeenCalled();
-    expect(account.openRecipientConversation).not.toHaveBeenCalled();
-    closeLink();
-    await waitFor(() => expect(queue).toHaveLength(0));
-  },
-);
-
 const namedPublic = {
   kind: "channel",
   team: { id: winter, name: "winter", displayName: "Winter" },
@@ -4882,7 +4864,270 @@ test("a failed local group selection leaves visibility untouched", async () => {
   account.selectSidebarChannel.mockResolvedValueOnce(false);
   act(() => enqueue("storage", `${base}/winter/messages/${groupSlug}`));
   await waitFor(() => expect(account.selectSidebarChannel).toHaveBeenCalled());
-  await screen.findByText(/couldn.t open.*channel/i);
+  await screen.findByText(/Couldn’t confirm the linked conversation/);
   expect(account.reopenKnownConversation).not.toHaveBeenCalled();
   expect(acks).toHaveLength(0);
 });
+
+test("a bare group link loses its destination after consent without treating it as a message", async () => {
+  const { account } = groupWindow();
+  const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Home…",
+  });
+  const sidebar = await account.readTeamSidebar(winter);
+  if (!sidebar?.data.channels.some(({ id }) => id === design))
+    throw Error("Expected the group in the original sidebar");
+  account.readGroupLinkDestination
+    .mockResolvedValueOnce(joinNamedTeam)
+    .mockResolvedValueOnce(joinNamedTeam);
+  account.changeOwnMembership.mockResolvedValue({ kind: "applied" });
+  act(() => enqueue("missing-group", `${base}/winter/channels/${groupSlug}`));
+  const prompt = within(
+    await screen.findByRole("dialog", { name: "Join the team “Winter”?" }),
+  );
+  account.readTeamSidebar.mockResolvedValue({
+    ...sidebar,
+    data: {
+      ...sidebar.data,
+      channels: sidebar.data.channels.filter(({ id }) => id !== design),
+    },
+  });
+  fireEvent.click(prompt.getByRole("button", { name: "Join and open" }));
+  const notice = within(
+    await screen.findByRole("complementary", { name: "Conversation link" }),
+  );
+  expect(notice.getByRole("status").textContent).toContain(
+    "You joined the team “Winter”. This conversation is unavailable.",
+  );
+  expect(notice.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(account.changeOwnMembership).toHaveBeenCalledTimes(1);
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+  expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+  expect(account.reopenKnownConversation).not.toHaveBeenCalled();
+  expect(draft.value).toBe("Original unfinished draft");
+  expect(acks).toHaveLength(0);
+  fireEvent.click(notice.getByRole("button", { name: "Don’t open this link" }));
+  await waitFor(() =>
+    expect(acks.map(({ id }) => id)).toEqual(["missing-group"]),
+  );
+});
+
+function directWindow() {
+  const { account } = boot({ cross: true, direct: true });
+  const row = {
+    channel: {
+      id: design,
+      name: [user, otherUser].sort().join("__"),
+      type: "D",
+      teamId: "",
+      deleteAt: 0,
+    },
+    membership: { userId: user, channelId: design },
+  };
+  account.resolveConversationIdentifier.mockResolvedValue({
+    kind: "username",
+    name: "polar-bear",
+  });
+  account.readLinkTeamDestination.mockResolvedValue({
+    kind: "joined-team",
+    team: { id: summer, name: "summer", displayName: "Summer" },
+  });
+  account.readConversationRecipient.mockResolvedValue(
+    channelProfile({ id: otherUser, username: "polar-bear" }),
+  );
+  account.readTeamDirectory.mockResolvedValue({
+    teamId: summer,
+    channels: [row],
+    categories: [],
+  });
+  account.readPostDestination.mockImplementation(async (postId) => ({
+    postId,
+    team: null,
+    channel: { id: design, kind: "D", joined: true, displayName: "" },
+  }));
+  return account;
+}
+
+test("a warm personal link focuses the exact reply in the addressed team", async () => {
+  const account = directWindow();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  act(() =>
+    enqueue(
+      "personal-reply",
+      `${base}/summer/messages/@polar-bear/${reply.id}`,
+    ),
+  );
+  await waitFor(() =>
+    expect(acks).toEqual([
+      { id: "personal-reply", row: reply.id, thread: true },
+    ]),
+  );
+  expect(account.selectJoinedTeam).toHaveBeenCalledWith(summer);
+  expect(account.readConversationRecipient).toHaveBeenCalledWith(
+    { kind: "username", name: "polar-bear" },
+    expect.any(AbortSignal),
+  );
+  expect(account.openRecipientConversation).not.toHaveBeenCalled();
+  expect(account.reopenKnownConversation).toHaveBeenCalledExactlyOnceWith(
+    summer,
+    design,
+    expect.any(AbortSignal),
+  );
+});
+test("an invisible recipient leaves the original draft in place", async () => {
+  const account = directWindow();
+  account.resolveConversationIdentifier.mockResolvedValue({
+    kind: "email",
+    email: "hidden@example.test",
+  });
+  account.readConversationRecipient.mockResolvedValue(null);
+  const origin = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Home…",
+  });
+  act(() =>
+    enqueue("hidden-peer", `${base}/summer/messages/hidden@example.test`),
+  );
+  await screen.findByText(/unavailable|no longer available/i);
+  expect(origin.value).toBe("Original unfinished draft");
+  expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+  expect(account.openRecipientConversation).not.toHaveBeenCalled();
+  expect(account.reopenKnownConversation).not.toHaveBeenCalled();
+  expect(acks).toHaveLength(0);
+});
+test.each(["applied", "unconfirmed"] as const)(
+  "one new personal link has one creation attempt on %s",
+  async (kind) => {
+    const account = directWindow();
+    account.readTeamDirectory.mockResolvedValue({
+      teamId: summer,
+      channels: [],
+      categories: [],
+    });
+    account.openRecipientConversation.mockResolvedValue(
+      kind === "applied"
+        ? { kind, channelKind: "D", channelId: design }
+        : { kind },
+    );
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    act(() => enqueue("new-peer", `${base}/summer/messages/@polar-bear`));
+    if (kind === "applied") {
+      await waitFor(() => expect(acks).toHaveLength(1));
+      expect(account.reopenKnownConversation).toHaveBeenCalledTimes(1);
+    } else {
+      await screen.findByText(/Couldn’t confirm the linked conversation/);
+      expect(acks).toHaveLength(0);
+      expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+      expect(account.reopenKnownConversation).not.toHaveBeenCalled();
+    }
+    expect(account.openRecipientConversation).toHaveBeenCalledExactlyOnceWith(
+      [otherUser],
+      expect.any(AbortSignal),
+    );
+  },
+);
+
+test("a cold link by personal channel ID reads the exact pair and lands in the existing conversation", async () => {
+  queue.push({ id: "cold-direct", href: `${base}/summer/channels/${design}` });
+  const account = directWindow();
+  account.resolveConversationIdentifier.mockResolvedValue({
+    kind: "user-id",
+    id: otherUser,
+    channelId: design,
+  });
+  await waitFor(() =>
+    expect(acks.map(({ id }) => id)).toEqual(["cold-direct"]),
+  );
+  expect(account.readConversationRecipient).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ kind: "user-id", id: otherUser }),
+    expect.any(AbortSignal),
+  );
+  expect(account.selectSidebarChannel).toHaveBeenCalledExactlyOnceWith(
+    summer,
+    design,
+  );
+  expect(account.openRecipientConversation).not.toHaveBeenCalled();
+  expect(account.changeOwnMembership).not.toHaveBeenCalled();
+});
+
+test("an unpublished sidebar leaves a bare personal link retryable as a conversation", async () => {
+  const account = directWindow();
+  const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Home…",
+  });
+  account.resolveConversationIdentifier.mockResolvedValue({
+    kind: "user-id",
+    id: otherUser,
+    channelId: design,
+  });
+  const read = account.readTeamSidebar.getMockImplementation();
+  if (!read) throw Error("Expected a sidebar reader");
+  account.readTeamSidebar.mockImplementation((teamId) =>
+    teamId === summer ? Promise.resolve(null) : read(teamId),
+  );
+  act(() =>
+    enqueue("no-personal-sidebar", `${base}/summer/channels/${design}`),
+  );
+  const notice = within(
+    await screen.findByRole("complementary", { name: "Conversation link" }),
+  );
+  expect(notice.getByRole("status").textContent).toContain(
+    "Couldn’t confirm the linked conversation.",
+  );
+  expect(draft.value).toBe("Original unfinished draft");
+  expect(acks).toHaveLength(0);
+  expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+  account.readTeamSidebar.mockImplementation(read);
+  fireEvent.click(notice.getByRole("button", { name: "Try again" }));
+  await waitFor(() =>
+    expect(acks.map(({ id }) => id)).toEqual(["no-personal-sidebar"]),
+  );
+  expect(account.openRecipientConversation).not.toHaveBeenCalled();
+  expect(account.reopenKnownConversation).toHaveBeenCalledTimes(1);
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+});
+
+test.each(["same account", "different account"])(
+  "a lost direct creation response on Retry checks the original scope (%s)",
+  async (identity) => {
+    const account = directWindow();
+    account.readTeamDirectory.mockResolvedValueOnce({
+      teamId: summer,
+      channels: [],
+      categories: [],
+    });
+    account.openRecipientConversation.mockResolvedValue({
+      kind: "unconfirmed",
+    });
+    const origin = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message #Home…",
+    });
+    act(() =>
+      enqueue("uncertain-personal", `${base}/summer/messages/@polar-bear`),
+    );
+    await screen.findByText(/Couldn’t confirm the linked conversation/);
+    expect(origin.value).toBe("Original unfinished draft");
+    expect(account.openRecipientConversation).toHaveBeenCalledTimes(1);
+    if (identity === "different account") sessions.set(base, otherUser);
+    fireEvent.click(
+      within(
+        screen.getByRole("complementary", { name: "Conversation link" }),
+      ).getByRole("button", { name: "Try again" }),
+    );
+    if (identity === "same account") {
+      await waitFor(() =>
+        expect(acks.map(({ id }) => id)).toEqual(["uncertain-personal"]),
+      );
+      expect(account.readTeamDirectory).toHaveBeenCalledTimes(2);
+      expect(account.selectSidebarChannel).toHaveBeenCalledExactlyOnceWith(
+        summer,
+        design,
+      );
+    } else {
+      await screen.findByText(/The conversation link is waiting/);
+      expect(account.readTeamDirectory).toHaveBeenCalledTimes(1);
+      expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+      expect(acks).toEqual([]);
+    }
+    expect(account.openRecipientConversation).toHaveBeenCalledTimes(1);
+  },
+);
