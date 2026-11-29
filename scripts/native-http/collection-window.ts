@@ -37,6 +37,7 @@ export function collectionWindowFixture() {
   const links = new Map([[foreignLink, initialLink]]);
   let pinned = true;
   let failPinRefresh = false;
+  let denyTraversalOrigin = false;
   let markBoundary: (() => void) | undefined;
   const boundaryArrived = new Promise<void>((resolve) => {
     markBoundary = resolve;
@@ -102,6 +103,17 @@ export function collectionWindowFixture() {
       assert.equal(req.headers.authorization, undefined);
       assert.equal(failPinRefresh, false);
       failPinRefresh = true;
+      res.writeHead(204).end();
+      return true;
+    }
+    if (
+      path === "system/ping" &&
+      url.searchParams.get("step") === "traversal-deny-origin"
+    ) {
+      assert.equal(req.method, "GET");
+      assert.equal(req.headers.authorization, undefined);
+      assert.equal(denyTraversalOrigin, false);
+      denyTraversalOrigin = true;
       res.writeHead(204).end();
       return true;
     }
@@ -272,7 +284,26 @@ export function collectionWindowFixture() {
       });
     } else if (path === "posts/search") {
       const query = await requestJson(req);
-      assert(query && typeof query === "object" && "page" in query);
+      assert(
+        query &&
+          typeof query === "object" &&
+          "page" in query &&
+          "terms" in query,
+      );
+      if (query.terms === "walk targets") {
+        assert.deepEqual(query, {
+          terms: "walk targets",
+          is_or_search: false,
+          include_deleted_channels: false,
+          time_zone_offset: 0,
+          page: 0,
+          per_page: 20,
+        });
+        const page = posts([reply, outsidePost]);
+        page.posts[outsidePost].channel_id = outside;
+        send({ ...page, matches: null }, "POST");
+        return true;
+      }
       assert.deepEqual(query, {
         terms: '"@reader"',
         is_or_search: true,
@@ -378,18 +409,33 @@ export function collectionWindowFixture() {
       pinned = false;
       send({ status: "OK" }, "POST");
     } else if (path === `posts/${reply}/info`) {
+      const joined = !denyTraversalOrigin;
+      denyTraversalOrigin = false;
       send({
         channel_id: channel,
         channel_type: "O",
         channel_display_name: "Town Square",
-        has_joined_channel: true,
+        has_joined_channel: joined,
         team_id: team,
         team_type: "O",
         team_display_name: "Browser team",
-        has_joined_team: true,
+        has_joined_team: joined,
       });
     } else if (path === `posts/${reply}`) {
       send(item(reply));
+    } else if (path === `posts/${outsidePost}/info`) {
+      send({
+        channel_id: outside,
+        channel_type: "P",
+        channel_display_name: "Outside releases",
+        has_joined_channel: true,
+        team_id: "s".repeat(26),
+        team_type: "O",
+        team_display_name: "Other team",
+        has_joined_team: true,
+      });
+    } else if (path === `posts/${outsidePost}`) {
+      send({ ...item(outsidePost), channel_id: outside });
     } else if (
       path === `channels/${channel}/posts` &&
       (url.searchParams.has("before") || url.searchParams.has("after"))

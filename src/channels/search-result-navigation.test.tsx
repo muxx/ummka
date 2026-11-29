@@ -383,6 +383,75 @@ test("search continuation keeps rows, waits before announcing and retries the sa
   ).toEqual([0, 1, 1]);
 });
 
+const firstSearchPage = {
+  items: [
+    {
+      id: root.id,
+      channelId: design,
+      message: "Search root snippet",
+      cards: [],
+    },
+  ],
+  matches: null,
+  isEnd: false,
+  firstInaccessiblePostTime: 0,
+};
+
+test.each([403, 404])(
+  "a revoked search page clears the message count across tabs and can be searched again (%i)",
+  async (status) => {
+    const { account } = fixture();
+    account.readPostSearchPage
+      .mockResolvedValueOnce(firstSearchPage)
+      .mockRejectedValueOnce(new ResponseError(new Response(null, { status })));
+    const results = await search();
+    await results.findByRole("button", { name: "Search root snippet" });
+    fireEvent.click(results.getByRole("button", { name: "Load more" }));
+    await results.findByText("These results are no longer available.");
+    expect(
+      results.queryByRole("button", { name: "Search root snippet" }),
+    ).toBeNull();
+    expect(results.queryByRole("button", { name: "Try again" })).toBeNull();
+    const messages = results.getByRole("button", { name: /^Messages/ });
+    const unavailableCount = messages.textContent;
+    fireEvent.click(results.getByRole("button", { name: /^Files/ }));
+    await results.findByRole("button", {
+      name: "Show message with file first.pdf",
+    });
+    const inactiveCount = messages.textContent;
+    fireEvent.click(messages);
+    await results.findByText("These results are no longer available.");
+    expect(
+      results.queryByRole("button", { name: "Search root snippet" }),
+    ).toBeNull();
+    expect(
+      await (await search()).findByRole("button", {
+        name: "Search root snippet",
+      }),
+    ).toBeTruthy();
+    expect(
+      account.readPostSearchPage.mock.calls.map(([request]) => request.page),
+    ).toEqual([0, 1, 0]);
+    expect([unavailableCount, inactiveCount]).toEqual(["Messages", "Messages"]);
+  },
+);
+
+test("an active 401 during search continuation goes to the account session owner", async () => {
+  const { account } = fixture();
+  account.readPostSearchPage
+    .mockResolvedValueOnce(firstSearchPage)
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 401 })),
+    );
+  const results = await search();
+  await results.findByRole("button", { name: "Search root snippet" });
+  fireEvent.click(results.getByRole("button", { name: "Load more" }));
+  await waitFor(() => expect(account.signOutOnDevice).toHaveBeenCalledOnce());
+  expect(
+    screen.queryByRole("complementary", { name: "Search results" }),
+  ).toBeNull();
+});
+
 test("a result in another team survives replacement of the Channels workspace and closes its old search", async () => {
   const { account } = fixture({ cross: true });
   const results = await search();
