@@ -214,6 +214,33 @@ test("preview shows only ready files without transferring or submitting any atta
   }
 });
 
+test("horizontal arrows edit a nonempty emoji query without moving the active result", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: false })),
+  );
+  const { connection } = storage();
+  render(<DraftComposer {...inputs(connection)} />);
+  await field();
+  fireEvent.click(screen.getByRole("button", { name: "Вставить эмодзи" }));
+  const picker = within(
+    screen.getByRole("dialog", { name: "Вставить эмодзи" }),
+  );
+  const search = picker.getByRole<HTMLInputElement>("combobox");
+  fireEvent.change(search, { target: { value: "heart" } });
+  const options = await picker.findAllByRole("option");
+  expect(options.length).toBeGreaterThan(1);
+  for (const option of options) option.scrollIntoView = vi.fn();
+  fireEvent.pointerMove(options[1]);
+  const selected = search.getAttribute("aria-activedescendant");
+  expect(selected).toBe(options[1].id);
+  search.setSelectionRange(search.value.length, search.value.length);
+  for (const key of ["ArrowLeft", "ArrowRight"]) {
+    expect(fireEvent.keyDown(search, { key })).toBe(true);
+    expect(search.getAttribute("aria-activedescendant")).toBe(selected);
+  }
+});
+
 test("the emoji picker preserves both drafts and aborts a closed account’s search", async () => {
   vi.stubGlobal(
     "matchMedia",
@@ -290,7 +317,17 @@ test("the emoji picker preserves both drafts and aborts a closed account’s sea
   });
   const retiredSignal = connection.searchCustomEmoji.mock.lastCall?.[1];
   expect(retiredSignal?.aborted).toBe(false);
-  view.rerender(<DraftComposer {...inputs(next)} />);
+  const nextProps = inputs(next);
+  view.rerender(
+    <>
+      <section aria-label="Канал">
+        <DraftComposer {...nextProps} />
+      </section>
+      <section aria-label="Тред">
+        <DraftComposer {...reply} connection={next} />
+      </section>
+    </>,
+  );
   await field();
   expect(retiredSignal?.aborted).toBe(true);
   expect(retiring.isConnected).toBe(false);
@@ -298,6 +335,94 @@ test("the emoji picker preserves both drafts and aborts a closed account’s sea
   expect(screen.queryByRole("dialog", { name: "Вставить эмодзи" })).toBeNull();
   expect((await field()).value).toBe("");
   expect(next.searchCustomEmoji).not.toHaveBeenCalled();
+});
+
+test("switching the signed editor revokes the old image even if the new catalog reuses its ID", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: false })),
+  );
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private readonly changed: IntersectionObserverCallback) {}
+      observe(target: HTMLElement) {
+        const rect = target.getBoundingClientRect();
+        this.changed(
+          [
+            {
+              target,
+              isIntersecting: true,
+              time: 0,
+              rootBounds: null,
+              intersectionRatio: 1,
+              boundingClientRect: rect,
+              intersectionRect: rect,
+            },
+          ],
+          this as unknown as IntersectionObserver,
+        );
+      }
+      disconnect() {}
+    },
+  );
+  const createUrl = vi.fn(() => "blob:old-account-face");
+  const revokeUrl = vi.fn();
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = createUrl;
+      static revokeObjectURL = revokeUrl;
+    },
+  );
+  const { connection } = storage();
+  const { connection: next } = storage(2);
+  const sameEmoji = {
+    id: "e".repeat(26),
+    creatorId: "u".repeat(26),
+    name: "account_only_old",
+    createAt: 1,
+    updateAt: 1,
+    deleteAt: 0,
+  };
+  connection.readCustomEmojiPage.mockResolvedValue({
+    kind: "ready",
+    emoji: [sameEmoji],
+  });
+  next.readCustomEmojiPage.mockResolvedValue({
+    kind: "ready",
+    emoji: [{ ...sameEmoji, name: "account_only_new" }],
+  });
+  connection.readCustomEmojiImage.mockResolvedValue({
+    kind: "found",
+    image: new Blob(["signed face"]),
+  });
+  const view = render(<DraftComposer {...inputs(connection)} />);
+  await field();
+  const open = () =>
+    fireEvent.click(screen.getByRole("button", { name: "Вставить эмодзи" }));
+  open();
+  const old = await screen.findByRole("option", { name: "account_only_old" });
+  await waitFor(() =>
+    expect(old.querySelector("img")?.src).toBe("blob:old-account-face"),
+  );
+
+  view.rerender(<DraftComposer {...inputs(next)} />);
+  await field();
+  expect(old.isConnected).toBe(false);
+  expect(revokeUrl.mock.calls).toEqual([["blob:old-account-face"]]);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  open();
+  const replacement = await screen.findByRole("option", {
+    name: "account_only_new",
+  });
+  expect(next.readCustomEmojiImage).toHaveBeenCalledWith(
+    sameEmoji.id,
+    expect.any(AbortSignal),
+  );
+  expect(replacement.querySelector("img")).toBeNull();
+  expect(screen.queryByRole("option", { name: "account_only_old" })).toBeNull();
+  expect(createUrl).toHaveBeenCalledTimes(1);
 });
 
 test("Enter on a quick emoji in a thread reacts to its latest reply and clears only that editor", async () => {

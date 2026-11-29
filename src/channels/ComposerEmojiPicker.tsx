@@ -318,13 +318,10 @@ export function ComposerEmojiPicker({
       ...(list.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? []),
     ];
     const step = entries.indexOf(selected);
-    const input = event.currentTarget;
-    const end =
-      input.selectionStart === input.value.length &&
-      input.selectionEnd === input.value.length;
+    const browse = !event.currentTarget.value;
     let next = step;
-    if (end && event.key === "ArrowRight") next++;
-    else if (end && event.key === "ArrowLeft") next--;
+    if (browse && event.key === "ArrowRight") next++;
+    else if (browse && event.key === "ArrowLeft") next--;
     else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       const from = options[step]?.getBoundingClientRect();
       if (!from) return;
