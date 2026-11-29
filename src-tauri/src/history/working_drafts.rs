@@ -107,7 +107,7 @@ fn choose(
     server: Option<&ServerDraft>,
 ) -> (WorkingDraftOrigin, bool) {
     let current_server =
-        server.filter(|row| !discarded.is_some_and(|previous| row.fingerprint() == previous));
+        server.filter(|row| discarded.is_none_or(|previous| row.fingerprint() != previous));
     let origin = if files.count != 0 || local.is_some_and(|message| !message.is_empty()) {
         WorkingDraftOrigin::Local
     } else if local.is_none() && current_server.is_some() {

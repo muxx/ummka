@@ -32,7 +32,7 @@ pub(crate) enum WorkingDraftRead {
     },
     Address {
         server: ServerDraftState,
-        draft: Option<WorkingDraftDetail>,
+        draft: Option<Box<WorkingDraftDetail>>,
         files: Vec<FileSnapshot>,
     },
 }
@@ -95,7 +95,7 @@ fn read(
         )?;
         return Ok(WorkingDraftRead::Address {
             server,
-            draft: Some(draft),
+            draft: Some(Box::new(draft)),
             files,
         });
     }
