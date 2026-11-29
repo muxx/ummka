@@ -16,6 +16,7 @@ import {
   PaneSizeToggle,
   PaneWidthNotice,
 } from "./PaneWidthControls.tsx";
+import { firstGrapheme } from "./profile-initials.ts";
 import {
   type OwnPresence,
   type OwnPresenceSource,
@@ -475,8 +476,13 @@ export function ChannelsFrame({
             type="button"
             onClick={(event) => onTeam(event.currentTarget)}
             aria-label={`${labels.chooseTeam}, ${teamName}`}
+            aria-haspopup="dialog"
+            title={teamName}
           >
-            <span>{teamName}</span>
+            <span className="channels-team__icon" aria-hidden="true">
+              {firstGrapheme(teamName)}
+            </span>
+            <span className="channels-team__name">{teamName}</span>
             <Chevron direction="down" />
           </button>
           {dismissNavigation && (
