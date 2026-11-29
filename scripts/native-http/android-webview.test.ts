@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { get } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { promisify } from "node:util";
 import { waitForAndroidBoot } from "./android.ts";
 import { checkNativeInstrumentation } from "./android-instrumentation.ts";
@@ -16,6 +16,33 @@ import {
   type SendAndroidKey,
 } from "./android-webview.ts";
 import { startFixture } from "./fixture.ts";
+
+function trace(stage: string) {
+  return `11-29 05:25:09.739   125  2685 I RustStdoutStderr: UMMKA_WEBVIEW_STEP ${stage}`;
+}
+
+function runBrowserTimeline(
+  t: TestContext,
+  timeline: [elapsed: number, log: string][],
+  expected = "browser-checked",
+) {
+  let now = 0;
+  t.mock.method(Date, "now", () => now);
+  return launchWebview(
+    async (...args) => {
+      if (args[1] === "am") return "Status: ok";
+      if (args[1] === "pidof") return "125";
+      assert.equal(args[0], "logcat");
+      const [elapsed, log] =
+        timeline.shift() ?? assert.fail("checker read past the final poll");
+      now = elapsed;
+      return log;
+    },
+    "fixture",
+    "fixture/Main",
+    expected,
+  );
+}
 
 function fixture(logs: string[]) {
   let reads = 0;
@@ -73,8 +100,8 @@ test("a stalled launch reports the active browser step and fixture request", asy
     checks++;
     now += 65_000;
     return [
-      "RustStdoutStderr: UMMKA_WEBVIEW_STEP completed message-formatting",
-      "RustStdoutStderr: UMMKA_WEBVIEW_STEP started channel-refresh",
+      trace("completed message-formatting"),
+      trace("started channel-refresh"),
     ].join("\n");
   }
   await assert.rejects(
@@ -91,58 +118,85 @@ test("a stalled launch reports the active browser step and fixture request", asy
   assert.equal(checks, 1);
 });
 
-test("a progressing full Android run can finish past the startup budget", async (t) => {
-  let elapsed = 0;
-  t.mock.method(Date, "now", () => elapsed);
-  const stages = [
-    "UMMKA_WEBVIEW_STEP completed channel-timeline",
-    "UMMKA_WEBVIEW_STEP completed seed-offline-registry",
-    "UMMKA_WEBVIEW_CHECK browser-checked",
-  ];
-  const adb = async (...args: string[]) => {
-    if (args[1] === "am") return "Status: ok";
-    if (args[1] === "pidof") return "125";
-    elapsed += 40_000;
-    return stages.shift() ?? assert.fail("terminal marker was missed");
-  };
+test("a progressing full Android run can finish past the old 180-second limit", async (t) => {
   assert.equal(
-    await launchWebview(adb, "fixture", "fixture/Main", "browser-checked"),
+    await runBrowserTimeline(t, [
+      [40_000, trace("completed channel-timeline")],
+      [80_000, trace("completed result-traversal")],
+      [120_000, trace("completed thread-inbox-window")],
+      [160_000, trace("started browser-directory")],
+      [178_876, trace("completed seed-offline-registry")],
+      [180_719, trace("completed seed-offline-registry")],
+      [181_456, "UMMKA_WEBVIEW_CHECK browser-checked"],
+    ]),
     "125",
   );
 });
 
 test("replaying the same Android phases cannot renew the deadline", async (t) => {
-  let elapsed = 0;
-  t.mock.method(Date, "now", () => elapsed);
-  const stages = ["started directory", "completed directory"];
-  let reads = 0;
-  const adb = async (...args: string[]) => {
-    if (args[1] === "am") return "Status: ok";
-    if (args[1] === "pidof") return "125";
-    elapsed += 25_000;
-    assert.ok(reads < 5);
-    return "UMMKA_WEBVIEW_STEP " + stages[reads++ % stages.length];
-  };
   await assert.rejects(
-    launchWebview(adb, "fixture", "fixture/Main", "browser-checked"),
+    runBrowserTimeline(t, [
+      [25_000, trace("started browser-directory")],
+      [50_000, trace("completed browser-directory")],
+      [75_000, trace("started browser-directory")],
+      [100_000, trace("completed browser-directory")],
+      [125_000, trace("started browser-directory")],
+    ]),
     /timed out after 125000 ms/u,
   );
 });
 
-test("even continuous Android progress has a total time limit", async (t) => {
-  let elapsed = 0;
-  t.mock.method(Date, "now", () => elapsed);
-  const stages = ["directory", "messages", "thread", "history"];
-  const adb = async (...args: string[]) => {
-    if (args[1] === "am") return "Status: ok";
-    if (args[1] === "pidof") return "125";
-    elapsed += 45_000;
-    const stage = stages.shift() ?? assert.fail("full run exceeded its cap");
-    return `UMMKA_WEBVIEW_STEP completed ${stage}`;
-  };
+test("a stalled final Android step expires despite unrelated log text", async (t) => {
   await assert.rejects(
-    launchWebview(adb, "fixture", "fixture/Main", "browser-checked"),
-    /timed out after 180000 ms/u,
+    runBrowserTimeline(t, [
+      [40_000, trace("started seed-offline-registry")],
+      [85_000, trace("completed seed-offline-registry")],
+      [140_000, `${trace("started invented-stage")} appeared inside a string`],
+      [
+        145_000,
+        "AndroidRuntime: UMMKA_WEBVIEW_STEP completed another-invented-stage",
+      ],
+      [150_000, trace("completed seed-offline-registry")],
+    ]),
+    /timed out after 150000 ms; completed seed-offline-registry/u,
+  );
+});
+
+test("even continuous Android progress has a total time limit", async (t) => {
+  await assert.rejects(
+    runBrowserTimeline(t, [
+      [45_000, trace("completed channel-timeline")],
+      [90_000, trace("completed result-traversal")],
+      [135_000, trace("completed thread-inbox-window")],
+      [180_000, trace("completed browser-search-and-channels")],
+      [225_000, trace("completed browser-directory")],
+      [240_000, "UMMKA_WEBVIEW_CHECK browser-checked"],
+    ]),
+    /timed out after 240000 ms/u,
+  );
+});
+
+test("a fresh stage after idle expiry cannot renew the Android deadline", async (t) => {
+  await assert.rejects(
+    runBrowserTimeline(t, [
+      [40_000, trace("completed channel-timeline")],
+      [105_000, trace("started result-traversal")],
+    ]),
+    /timed out after 105000 ms; started result-traversal/u,
+  );
+});
+
+test("a short Android restart does not renew its startup budget", async (t) => {
+  await assert.rejects(
+    runBrowserTimeline(
+      t,
+      [
+        [40_000, trace("started seed-offline-registry")],
+        [65_000, trace("completed seed-offline-registry")],
+      ],
+      "registry-confirmed",
+    ),
+    /timed out after 65000 ms; completed seed-offline-registry/u,
   );
 });
 
