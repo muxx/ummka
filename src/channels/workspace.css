@@ -177,3 +177,215 @@
     border-radius: 16px 16px 0 0;
   }
 }
+
+.workspace-presence-menu {
+  box-sizing: border-box;
+  width: min(560px, calc(100% - 24px));
+  max-width: none;
+  max-height: min(82dvh, 780px);
+  padding: 0;
+  border: 1px solid var(--divider);
+  border-radius: 14px;
+  background: var(--canvas);
+  color: var(--text);
+  box-shadow: 0 12px 40px #08152c33;
+}
+.workspace-presence-menu::backdrop {
+  background: #06183966;
+}
+.workspace-presence-menu .context-panel-header--dialog {
+  min-height: 57px;
+  gap: 12px;
+  padding: 15px 18px 10px;
+  border-bottom: 0;
+  box-shadow: inset 0 -1px var(--divider);
+}
+.workspace-presence-menu[data-step="list"] .context-panel-header--dialog {
+  gap: 8px;
+}
+.workspace-presence-menu .context-panel-header__actions[data-compact-close] {
+  display: flex;
+}
+.workspace-presence-menu
+  .context-panel-header--dialog
+  :is(.context-panel-header__back, .context-panel-header__close) {
+  width: 32px;
+  height: 32px;
+}
+.workspace-presence-menu ul {
+  list-style: none;
+  padding: 4px 5px 5px;
+  margin: 0;
+}
+.workspace-presence-menu li button {
+  width: 100%;
+  min-height: 35px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  padding: 7px 10px;
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 510;
+  text-align: start;
+  cursor: pointer;
+}
+.workspace-presence-menu li button:not([aria-disabled]):is(:hover, :active) {
+  background: var(--row-hover);
+}
+.workspace-presence-menu li svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+.workspace-presence-menu
+  .context-panel-header--dialog
+  :is(.context-panel-header__back, .context-panel-header__close)
+  svg {
+  width: 18px;
+  height: 18px;
+}
+.workspace-presence-menu li button:not([aria-disabled]):hover svg,
+:root[data-keyboard-navigation]
+  .workspace-presence-menu
+  li
+  button:not([aria-disabled]):focus-visible
+  svg {
+  color: var(--accent);
+}
+.workspace-presence-menu button[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
+}
+.workspace-presence-menu .workspace-presence-fields {
+  padding: 8px 20px 14px;
+}
+.workspace-presence-menu label {
+  display: grid;
+  gap: 6px;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+.workspace-presence-menu p {
+  margin: 8px 15px;
+  font-size: 0.85rem;
+}
+.workspace-presence-menu .workspace-presence-fields p {
+  margin-inline: 0;
+}
+.workspace-presence-menu select {
+  height: max(44px, 2.75em);
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 9px 10px;
+  border: 1px solid var(--field-border);
+  border-radius: 6px;
+  background: var(--canvas);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 400;
+}
+.workspace-presence-menu footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px 16px;
+}
+.workspace-presence-menu footer button {
+  min-height: 0;
+  width: auto;
+  padding: 8px 13px;
+  border-radius: 6px;
+  font-size: 0.83rem;
+  font-weight: 600;
+}
+.workspace-presence-menu footer .entry-primary {
+  padding: 7px 11px;
+  border-radius: 7px;
+  font-size: 0.81rem;
+  font-weight: 650;
+}
+.workspace-presence-menu[data-step="confirm"] .context-panel-header h2 > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.workspace-presence-menu[data-step="confirm"] footer {
+  display: grid;
+  justify-content: stretch;
+}
+.presence-confirm-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.workspace-presence-menu .presence-confirm-note,
+.workspace-presence-menu .presence-confirm-message {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.48;
+  overflow-wrap: anywhere;
+}
+.workspace-presence-menu .presence-confirm-message[role="alert"] {
+  color: var(--error);
+}
+.workspace-presence-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (max-width: 740px) {
+  .workspace-presence-menu {
+    max-height: 89dvh;
+  }
+  .workspace-presence-menu[data-step="list"] {
+    inset: 0;
+    margin: auto auto 0;
+    width: 100%;
+    border-radius: 16px 16px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .workspace-presence-menu li button,
+  .workspace-presence-menu footer button {
+    min-height: 44px;
+  }
+  .workspace-presence-menu :is(.workspace-presence-fields, footer) {
+    padding-inline: 15px;
+  }
+  .workspace-presence-menu
+    .context-panel-header--dialog
+    :is(.context-panel-header__back, .context-panel-header__close) {
+    position: relative;
+  }
+  .workspace-presence-menu
+    .context-panel-header--dialog
+    :is(.context-panel-header__back, .context-panel-header__close)::before {
+    content: "";
+    position: absolute;
+    inset: -6px;
+  }
+  .workspace-presence-menu select {
+    font-size: 1rem;
+  }
+  .presence-confirm-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .presence-confirm-actions .entry-primary {
+    order: -1;
+  }
+}

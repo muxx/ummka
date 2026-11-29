@@ -24,6 +24,7 @@ import {
 import { fixtureStep } from "./fixture-step.ts";
 import { systemReply, systemRoot } from "./link-examples.ts";
 import { checkModalScroll } from "./modal-scroll.ts";
+import { checkOwnPresenceMenu } from "./own-presence-menu.ts";
 import { checkPendingCommandActions } from "./pending-command-actions.ts";
 import { verifySearchAttachment } from "./published-attachments.ts";
 import {
@@ -344,6 +345,9 @@ async function checkBrowserWorkspace(
     fireEvent.input(townDraft, {
       target: { value: "Draft from the channel window" },
     }),
+  );
+  await fixtureStep("browser-set-own-presence", () =>
+    checkOwnPresenceMenu(host, townDraft, controlPort),
   );
   const town = ui.getByText("Town fixture message").closest("article");
   if (!town) throw Error("Town post is outside its timeline row");
@@ -875,6 +879,21 @@ export async function checkBrowserApp(server: string, controlPort: string) {
     await fixtureStep("browser-entry", () => {
       flushSync(() => root.render(<App language="en" />));
       return checkBrowserEntry(host, server, otherServer, controlPort);
+    });
+    await fixtureStep("browser-own-presence", async () => {
+      const account = await within(host).findByRole("button", {
+        name: "Account",
+        description: "Out of office",
+      });
+      const badge = account.querySelector('[data-presence="ooo"]');
+      if (
+        !badge ||
+        getComputedStyle(badge, "::after").borderTopLeftRadius !== "50%" ||
+        getComputedStyle(badge, "::after").width !== "7px"
+      )
+        throw Error(
+          "The signed Channels header did not show the confirmed status",
+        );
     });
     const townDraft = await fixtureStep("browser-workspace", () =>
       checkBrowserWorkspace(host, server, controlPort),
