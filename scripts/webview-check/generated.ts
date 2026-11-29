@@ -665,24 +665,33 @@ export async function checkGeneratedRequests(ports: string[]) {
     await fixtureStep("signed-own-channel-join-request", async () => {
       const api = new ChannelsApi(signed);
       const target = { channelId: "q".repeat(26) };
-      const request = await api.submitChannelJoinRequest({
-        ...target,
-        submitChannelJoinRequestRequest: { message: "Fixture request" },
-      });
-      const current = await api.getMyChannelJoinRequest(target);
-      const withdrawn = await api.withdrawMyChannelJoinRequest(target);
-      check(
-        request.status === "pending" &&
-          request.channelId === target.channelId &&
-          request.userId === userId &&
-          current.id === request.id &&
-          current.status === "pending" &&
-          current.message === "Fixture request" &&
-          withdrawn.id === request.id &&
-          withdrawn.status === "withdrawn" &&
-          withdrawn.message === "",
-        "signed own channel join request lifecycle",
+      if (
+        (await accountPrefix.readOwnChannelJoinRequest(target.channelId)) !==
+        null
+      )
+        throw Error("signed empty own channel join request");
+      const request = await accountPrefix.submitOwnChannelJoinRequest(
+        target.channelId,
+        "Fixture request",
       );
+      const current = await accountPrefix.readOwnChannelJoinRequest(
+        target.channelId,
+      );
+      const withdrawn = await accountPrefix.withdrawOwnChannelJoinRequest(
+        target.channelId,
+      );
+      if (
+        request.kind !== "pending" ||
+        request.request.userId !== "Abc01234567890123456789012" ||
+        current?.id !== request.request.id ||
+        current.status !== "pending" ||
+        current.channelId !== target.channelId ||
+        current.message !== "Fixture request" ||
+        withdrawn.kind !== "withdrawn" ||
+        withdrawn.request.id !== current.id ||
+        withdrawn.request.message !== ""
+      )
+        throw Error("signed own channel join request lifecycle");
       for (const [read, status, empty] of [
         [() => api.getMyChannelJoinRequest(target), 404, true],
         [() => api.withdrawMyChannelJoinRequest(target), 404, false],

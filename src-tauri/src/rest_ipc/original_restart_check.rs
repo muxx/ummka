@@ -10,6 +10,7 @@ use tokio_util::sync::CancellationToken;
 const USER: &str = "Abc01234567890123456789012";
 const ID: &str = "CacheRestart01234567890123";
 const ACQUIRED_ID: &str = "kkkkkkkkkkkkkkkkkkkkkkkkkk";
+const OBSERVED_ID: &str = "vvvvvvvvvvvvvvvvvvvvvvvvvv";
 const SIZE: usize = 2 * 1024 * 1024 + 9;
 
 async fn seed(sessions: &AccountSessions, origin: &str) -> Result<(), TransportError> {
@@ -59,9 +60,15 @@ pub(super) fn finish_online<R: Runtime>(view: &Webview<R>) {
 async fn verify_then_remove<R: Runtime>(
     app: &tauri::AppHandle<R>,
     site: &str,
-    file_id: &str,
+    files: &[&str],
 ) -> Result<(), &'static str> {
-    let result = verify(app, site, file_id).await;
+    let result = async {
+        for file_id in files {
+            verify(app, site, file_id).await?;
+        }
+        Ok(())
+    }
+    .await;
     let cleanup = app
         .state::<AccountSessions>()
         .forget(site, USER)
@@ -120,10 +127,14 @@ pub(super) fn finish_restart<R: Runtime>(webview: &Webview<R>) {
     tauri::async_runtime::spawn(async move {
         let result = async {
             let origin = origin(&app)?;
-            let restart = verify_then_remove(&app, &format!("{origin}/original-restart"), ID).await;
-            let acquired =
-                verify_then_remove(&app, &format!("{origin}/original-acquisition"), ACQUIRED_ID)
-                    .await;
+            let restart =
+                verify_then_remove(&app, &format!("{origin}/original-restart"), &[ID]).await;
+            let acquired = verify_then_remove(
+                &app,
+                &format!("{origin}/original-acquisition"),
+                &[ACQUIRED_ID, OBSERVED_ID],
+            )
+            .await;
             restart.and(acquired)
         }
         .await;
