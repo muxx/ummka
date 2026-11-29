@@ -195,7 +195,16 @@ async function checkDirectoryForAccount(
   } finally {
     await control.close();
   }
-  click(await catalog.findByRole("button", { name: "Release Notes" }));
+  // Android reopened the Directory. Wait for its new result before a join
+  // can close the panel and cancel the renewed request.
+  click(
+    await catalog.findByRole("button", {
+      name: "Release Notes",
+      description: isAndroid
+        ? "Updated release announcements"
+        : "Release announcements",
+    }),
+  );
   click(
     within(await catalog.findByRole("dialog")).getByRole("button", {
       name: "Join",
