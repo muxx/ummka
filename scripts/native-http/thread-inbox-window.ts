@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { json, text } from "node:stream/consumers";
 import { respondToAccount } from "./account.ts";
+import type { AndroidImeBack } from "./android-webview.ts";
 import { respondToWorkspace } from "./workspace.ts";
 
 export function threadInboxWindowFixture(
   isAndroid: () => boolean,
   back: () => Promise<void>,
+  imeBack: AndroidImeBack,
 ) {
   const prefix = "/inbox-window/api/v4/",
     team = "Team0123456789012345678901",
@@ -43,6 +45,18 @@ export function threadInboxWindowFixture(
     other,
   );
   const visits: string[] = [];
+  const creationRequests: string[] = [];
+  const createdRoom = {
+    id: "CreatedReleaseRehearsal".padEnd(26, "0"),
+    team_id: team,
+    type: "P",
+    name: "release-rehearsal-2",
+    display_name: "Release rehearsal",
+    header: "Weekly status",
+    purpose: "Release team",
+    delete_at: 0,
+  };
+  let published = false;
   let viewed = 561;
   let following = true;
   async function serve(req: IncomingMessage, res: ServerResponse, url: URL) {
@@ -51,14 +65,20 @@ export function threadInboxWindowFixture(
       query = Object.fromEntries(url.searchParams);
     const unread = following && viewed < 563 ? 1 : 0;
     const mark = `users/me/teams/${team}/threads/${root}/read/`;
-    function send(body: object, label: string, method = "GET") {
+    function send(
+      body: object,
+      label: string,
+      method = "GET",
+      status = 200,
+      requests = visits,
+    ) {
       assert.equal(req.method, method);
       assert.equal(req.headers.authorization, "Bearer fixture-browser-action");
       assert.equal(req.headers.cookie, undefined);
       res
-        .writeHead(200, { "Content-Type": "application/json" })
+        .writeHead(status, { "Content-Type": "application/json" })
         .end(JSON.stringify(body));
-      visits.push(label);
+      requests.push(label);
     }
     if (path === "system/ping" && query.step === "inbox-hidden") {
       assert(!isAndroid());
@@ -103,6 +123,101 @@ export function threadInboxWindowFixture(
       assert(visits.lastIndexOf("totals") > visits.indexOf("follow"));
       console.log("Authenticated inbox requests:", visits.join(", "));
       res.writeHead(204).end();
+    } else if (path === "system/ping" && query.step?.startsWith("directory-")) {
+      assert.equal(req.method, "GET");
+      assert.equal(req.headers.authorization, undefined);
+      if (query.step === "directory-create-ime-back") {
+        assert.ok(isAndroid());
+        const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(query.point);
+        assert.ok(point);
+        await imeBack(Number(point[1]), Number(point[2]));
+        creationRequests.push("ime-back");
+      } else if (query.step === "directory-create-back") {
+        assert.ok(isAndroid());
+        await back();
+        creationRequests.push("modal-back");
+      } else if (query.step === "directory-create-release") {
+        assert.ok(!published);
+        assert.ok(creationRequests.includes("created"));
+        assert.ok(creationRequests.includes("before-publication-channels"));
+        assert.ok(creationRequests.includes("before-publication-members"));
+        published = true;
+      } else {
+        assert.equal(query.step, "directory-create-verify");
+        assert.ok(published);
+        assert.deepEqual(
+          creationRequests.filter((request) => request.endsWith("-back")),
+          isAndroid() ? ["ime-back", "modal-back"] : [],
+        );
+        assert.equal(
+          creationRequests.filter((request) => request === "occupied").length,
+          1,
+        );
+        assert.equal(
+          creationRequests.filter((request) => request === "created").length,
+          1,
+        );
+        assert.equal(
+          creationRequests.filter((request) => request === "history").length,
+          1,
+        );
+        console.log(
+          "Authenticated directory requests:",
+          creationRequests.join(", "),
+        );
+      }
+      res.writeHead(204).end();
+    } else if (path === "channels" && req.method === "POST") {
+      const body = await json(req);
+      assert(body && typeof body === "object" && "name" in body);
+      const taken = body.name === "release-rehearsal";
+      const { id: _id, delete_at: _deletedAt, ...properties } = createdRoom;
+      assert.deepEqual(query, {});
+      assert.deepEqual(body, {
+        ...properties,
+        name: taken ? "release-rehearsal" : createdRoom.name,
+      });
+      if (taken)
+        send(
+          {
+            id: "store.sql_channel.save_channel.exists.app_error",
+            message: "Name is taken",
+            status_code: 400,
+          },
+          "occupied",
+          "POST",
+          400,
+          creationRequests,
+        );
+      else send(createdRoom, "created", "POST", 201, creationRequests);
+    } else if (path === `channels/${createdRoom.id}/posts`) {
+      assert.ok(creationRequests.includes("published-channels"));
+      assert.ok(creationRequests.includes("published-members"));
+      assert.deepEqual(query, {
+        page: "0",
+        per_page: "60",
+        skipFetchThreads: "false",
+        collapsedThreads: "true",
+        collapsedThreadsExtended: "false",
+      });
+      const post = {
+        ...make("e".repeat(26), "Created channel history", 563, me),
+        channel_id: createdRoom.id,
+        root_id: "",
+      };
+      send(
+        {
+          order: [post.id],
+          posts: { [post.id]: post },
+          first_inaccessible_post_time: 0,
+          prev_post_id: "",
+          next_post_id: "",
+        },
+        "history",
+        "GET",
+        200,
+        creationRequests,
+      );
     } else if (path === `users/me/teams/${team}/threads`) {
       if (query.totalsOnly) {
         assert.deepEqual(query, { totalsOnly: "true" });
@@ -229,10 +344,18 @@ export function threadInboxWindowFixture(
     } else {
       const common = new URL(url);
       common.pathname = "/browser-action-check/api/v4/" + path;
+      const membershipState = published ? "published" : "before-publication";
       const shared =
-        (await respondToWorkspace(req, res, common, me, true)) ??
-        respondToAccount(req, res, common, me, () => {});
+        (await respondToWorkspace(req, res, common, me, true, {
+          creation: published ? { channel: createdRoom } : {},
+        })) ?? respondToAccount(req, res, common, me, () => {});
       assert(shared, "Unhandled thread inbox request " + path);
+      if (
+        creationRequests.includes("created") &&
+        (path === `users/me/teams/${team}/channels` ||
+          path === `users/me/teams/${team}/channels/members`)
+      )
+        creationRequests.push(`${membershipState}-${path.split("/").at(-1)}`);
     }
     return true;
   }

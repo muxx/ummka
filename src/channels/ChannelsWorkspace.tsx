@@ -56,6 +56,7 @@ import {
   createListReadings,
   discardListReadings,
 } from "./channel-list-reading.ts";
+import { channelManagementAccess } from "./channel-management-access.ts";
 import { collectionCopy } from "./collection-copy.ts";
 import { channelComposerAccess } from "./composer-access.ts";
 import {
@@ -275,6 +276,7 @@ export function ChannelsWorkspace({
   const host = useRef<HTMLDivElement>(null);
   const accountButton = useRef<HTMLButtonElement>(null);
   const draftField = useRef<HTMLTextAreaElement>(null);
+  const createdComposer = useRef<string | null>(null);
   const replyField = useRef<HTMLTextAreaElement>(null);
   const [threadControls, setThreadControls] = useState<HTMLSpanElement | null>(
     null,
@@ -495,6 +497,7 @@ export function ChannelsWorkspace({
     () => savedChannelPermissions(roles.state.value, team.roles),
     [roles.state.value, team.roles],
   );
+  const { createPublic, createPrivate } = channelManagementAccess(permission);
   // The verified sidebar may contain a newly joined channel. Yield to the next
   // publication from the team's existing observer, including loss of access.
   const published = directory.state.value;
@@ -1000,6 +1003,7 @@ export function ChannelsWorkspace({
     returning = false,
     quick?: { origin: HTMLElement | null; afterSaved?: () => void },
   ) {
+    createdComposer.current = null;
     const main = inbox.visible ? inboxMain.current : undefined;
     const switchingChannel = id !== chosen;
     const keepCurrentReading = !switchingChannel && !position && !inbox.visible;
@@ -1061,6 +1065,22 @@ export function ChannelsWorkspace({
       );
     } else chooseChannel(id, undefined, undefined, quick?.afterSaved);
   }
+  function chooseCreated(id: string) {
+    choose(id);
+    createdComposer.current = id;
+  }
+  useLayoutEffect(() => {
+    if (
+      !createdComposer.current ||
+      directoryOpen ||
+      createdComposer.current !== chosen ||
+      !draftField.current
+    )
+      return;
+    draftField.current.focus({ preventScroll: true });
+    if (document.activeElement === draftField.current)
+      createdComposer.current = null;
+  });
   function chooseChannel(
     id: string,
     outcome?: (accepted: boolean) => void,
@@ -3419,6 +3439,12 @@ export function ChannelsWorkspace({
               permission("team", "list_team_channels") === "allowed" &&
               permission("team", "join_public_channels") === "allowed"
             }
+            creation={{
+              account: connection,
+              createPublic: createPublic === "allowed",
+              createPrivate: createPrivate === "allowed",
+              choose: chooseCreated,
+            }}
             online={online}
             choose={choose}
             refresh={directory.retry}

@@ -123,6 +123,13 @@ export function webviewServers(
       assert(pressWorkspaceBack, "The workspace needs the native Back driver");
       await pressWorkspaceBack();
     },
+    async (x, y) => {
+      assert(
+        pressSearchImeBack,
+        "The workspace needs the native keyboard driver",
+      );
+      await pressSearchImeBack(x, y);
+    },
   );
   let emptyBrowserTeams = false;
   let offlineHistoryRequests = 0;

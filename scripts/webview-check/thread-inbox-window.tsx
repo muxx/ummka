@@ -16,15 +16,31 @@ import {
   openNativeRestConnection,
 } from "../../src/mattermost/native-rest.ts";
 import { openChannelNavigation } from "./account-team-window.tsx";
+import { checkCreateChannelWindow } from "./create-channel-window.ts";
 
 async function controlStep(
   url: string,
-  name: "inbox-hidden" | "inbox-back" | "inbox-verify",
+  name:
+    | "inbox-hidden"
+    | "inbox-back"
+    | "inbox-verify"
+    | "directory-create-ime-back"
+    | "directory-create-back"
+    | "directory-create-release"
+    | "directory-create-verify",
+  field?: HTMLInputElement,
 ) {
   const control = await openNativeRestConnection(url);
   try {
+    const query = new URLSearchParams({ step: name });
+    if (field) {
+      const { left, top, width, height } = field.getBoundingClientRect();
+      const x = Math.round((left + width / 2) * devicePixelRatio);
+      const y = Math.round((top + height / 2) * devicePixelRatio);
+      query.set("point", `${x},${y}`);
+    }
     const result = await control.fetchApi(
-      `${control.basePath}/api/v4/system/ping?step=${name}`,
+      `${control.basePath}/api/v4/system/ping?${query}`,
     );
     if (result.status !== 204)
       throw Error(`The native fixture did not confirm ${name}`);
@@ -185,6 +201,18 @@ export async function checkThreadInboxWindow(url: string) {
       await account.close();
     }
     await controlStep(url, "inbox-verify");
+    await checkCreateChannelWindow(
+      host,
+      android
+        ? {
+            dismissKeyboard: (field) =>
+              controlStep(url, "directory-create-ime-back", field),
+            back: () => controlStep(url, "directory-create-back"),
+          }
+        : undefined,
+      () => controlStep(url, "directory-create-release"),
+    );
+    await controlStep(url, "directory-create-verify");
   } finally {
     if (shown) await present?.hide();
     flushSync(() => root.unmount());
