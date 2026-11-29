@@ -412,10 +412,12 @@
   line-height: 1.35;
 }
 .composer-emoji-tone-status[data-error] {
-  color: var(--danger);
+  color: var(--error);
 }
 .composer-emoji-tone-check {
   flex: none;
+  color: var(--accent);
+  font-weight: 650;
 }
 .composer-emoji-tone-sr {
   position: absolute;
