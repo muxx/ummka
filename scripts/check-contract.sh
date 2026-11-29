@@ -64,7 +64,7 @@ download definitions.yaml "$upstream/definitions.yaml" 5c0f1f17fc06f6d7d105f59fd
 download "$generator" "https://repo.maven.apache.org/maven2/org/openapitools/openapi-generator-cli/7.27.0/$generator" db9c4b738727698748746144394cb7ee96512fe50166555baaeeca9311ee1dba
 
 mkdir "$work/sources"
-ln "$cache"/*.yaml "$work/sources/"
+cp "$cache"/*.yaml "$work/sources/"
 cp contracts/mattermost/own-channel-join-request.yaml "$work/sources/"
 npm run contract:build -- "$work/sources" "$work/openapi.json" "$work/native-auth.json"
 "$JAVA_HOME/bin/java" -jar "$cache/$generator" validate -i "$work/openapi.json"
