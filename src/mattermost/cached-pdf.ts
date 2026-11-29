@@ -73,20 +73,25 @@ export async function openCachedPdf(
     if (!Number.isSafeInteger(number) || number < 1 || number > pages)
       throw new CachedPdfError("page");
   }
+  async function describe<T>(number: number, command: string) {
+    checkPage(number);
+    const result = await whileOpen(() =>
+      pdfCommand<T>(command, { rid, document, number }),
+    );
+    if (closing) throw new CachedPdfError("closed");
+    return result;
+  }
+  type PageSize = { number: number; width: number; height: number };
   return {
     pages,
-    async readPage(number: number) {
-      checkPage(number);
-      const result = await whileOpen(() =>
-        pdfCommand<{
-          number: number;
-          width: number;
-          height: number;
-          text: string;
-        }>("read_cached_pdf_page", { rid, document, number }),
+    readPageSize(number: number) {
+      return describe<PageSize>(number, "read_cached_pdf_page_size");
+    },
+    readPage(number: number) {
+      return describe<PageSize & { text: string }>(
+        number,
+        "read_cached_pdf_page",
       );
-      if (closing) throw new CachedPdfError("closed");
-      return result;
     },
     async renderPageRegion(number: number, region: PageRegion) {
       checkPage(number);

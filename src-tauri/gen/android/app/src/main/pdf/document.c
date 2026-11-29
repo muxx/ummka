@@ -172,7 +172,7 @@ static jstring page_text(JNIEnv *env, FPDF_TEXTPAGE page) {
 }
 
 JNIEXPORT jstring JNICALL Java_io_github_muxx_ummka_dev_IsolatedPdf_read(
-    JNIEnv *env, jclass type, jlong handle, jint number, jfloatArray dimensions) {
+    JNIEnv *env, jclass type, jlong handle, jint number, jfloatArray dimensions, jboolean include_text) {
     (void)type;
     OpenPdf *pdf = (OpenPdf *)(intptr_t)handle;
     if (number <= 0 || number > FPDF_GetPageCount(pdf->doc)) {
@@ -187,7 +187,8 @@ JNIEXPORT jstring JNICALL Java_io_github_muxx_ummka_dev_IsolatedPdf_read(
     }
     jfloat size[] = {FPDF_GetPageWidthF(page), FPDF_GetPageHeightF(page)};
     jstring result = NULL;
-    if (isfinite(size[0]) && isfinite(size[1]) && size[0] > 0 && size[1] > 0) {
+    int valid = isfinite(size[0]) && isfinite(size[1]) && size[0] > 0 && size[1] > 0;
+    if (valid && include_text) {
         FPDF_TEXTPAGE text = FPDFText_LoadPage(page);
         if (text != NULL) {
             result = page_text(env, text);
@@ -198,7 +199,7 @@ JNIEXPORT jstring JNICALL Java_io_github_muxx_ummka_dev_IsolatedPdf_read(
     if ((*env)->ExceptionCheck(env)) {
         return NULL;
     }
-    if (pdf->read_error || result == NULL) {
+    if (pdf->read_error || !valid || (include_text && result == NULL)) {
         fail(env, pdf->read_error ? "storage" : "invalid");
         return NULL;
     }

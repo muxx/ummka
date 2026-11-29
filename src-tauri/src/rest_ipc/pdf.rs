@@ -3,7 +3,7 @@ use super::{
     session,
 };
 use crate::{
-    pdf::{Document, Page, PdfError, Region},
+    pdf::{Document, Page, PageSize, PdfError, Region},
     rest::{TransportError, is_mattermost_id, original_cache::OriginalError},
     sessions::AccountSessions,
 };
@@ -78,10 +78,10 @@ pub(crate) struct OpenResult {
     pages: i32,
 }
 #[derive(Serialize)]
-pub(crate) struct PageResult {
+pub(crate) struct PageResult<T> {
     number: i32,
     #[serde(flatten)]
-    page: Page,
+    page: T,
 }
 
 #[tauri::command]
@@ -157,8 +157,19 @@ pub(crate) async fn read_cached_pdf_page<R: Runtime>(
     rid: ResourceId,
     document: ResourceId,
     number: i32,
-) -> Result<PageResult, PdfError> {
+) -> Result<PageResult<Page>, PdfError> {
     let page = at_page(&webview, rid, document, number, move |doc| doc.read(number)).await?;
+    Ok(PageResult { number, page })
+}
+
+#[tauri::command]
+pub(crate) async fn read_cached_pdf_page_size<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    document: ResourceId,
+    number: i32,
+) -> Result<PageResult<PageSize>, PdfError> {
+    let page = at_page(&webview, rid, document, number, move |doc| doc.size(number)).await?;
     Ok(PageResult { number, page })
 }
 

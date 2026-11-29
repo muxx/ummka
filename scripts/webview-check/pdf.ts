@@ -148,6 +148,40 @@ export async function checkCachedPdf(root: string) {
     if (doc.pages !== 5 || other.pages !== 1)
       throw Error("PDF cached account page counts");
     try {
+      for (const [number, width, height] of [
+        [1, 320, 480],
+        [2, 200, 300],
+        [3, 200, 300],
+        [4, 14000, 200],
+        [5, 14000, 200],
+      ]) {
+        const size = await doc.readPageSize(number);
+        if (
+          size.number !== number ||
+          size.width !== width ||
+          size.height !== height ||
+          "text" in size
+        )
+          throw Error(`PDF wrong page size ${JSON.stringify(size)}`);
+        if (number !== 4) {
+          const page = await doc.readPage(number);
+          if (size.width !== page.width || size.height !== page.height)
+            throw Error("PDF size and accessible page disagree");
+        }
+      }
+      const textLimitRaster = await doc.renderPageRegion(4, {
+        pageWidth: 14000,
+        x: 0,
+        y: 0,
+        width: 2,
+        height: 2,
+      });
+      if (
+        textLimitRaster.length !== 16 ||
+        textLimitRaster.some((byte) => byte !== 255)
+      )
+        throw Error("PDF text limit affected the image");
+      await rejects(doc.readPageSize(6), "page");
       const rotated = await doc.readPage(2);
       if (
         rotated.number !== 2 ||
@@ -201,6 +235,14 @@ export async function checkCachedPdf(root: string) {
         }),
         "page",
       );
+      await rejects(
+        invoke("read_cached_pdf_page_size", {
+          rid: second.rid,
+          document: native.document,
+          number: 2,
+        }),
+        "closed",
+      );
       await invoke("close_cached_pdf", {
         rid: first.rid,
         document: native.document,
@@ -217,9 +259,19 @@ export async function checkCachedPdf(root: string) {
         invoke("render_cached_pdf_region", { ...args, rid: first.rid }),
         "closed",
       );
+      await rejects(
+        invoke("read_cached_pdf_page_size", {
+          rid: first.rid,
+          document: native.document,
+          number: 2,
+        }),
+        "closed",
+      );
+      const size = doc.readPageSize(4);
       const reading = doc.readPage(5);
       const rendering = doc.renderPageRegion(2, region);
       await Promise.all([
+        rejects(size, "closed"),
         rejects(reading, "closed"),
         rejects(rendering, "closed"),
         doc.close(),
@@ -237,6 +289,7 @@ export async function checkCachedPdf(root: string) {
       if ((await signout.signOutOnDevice()) !== "removed")
         throw Error("PDF fixture sign-out");
       await rejects(other.readPage(1), "closed");
+      await rejects(other.readPageSize(1), "closed");
       await rejects(
         other.renderPageRegion(1, {
           pageWidth: 20,

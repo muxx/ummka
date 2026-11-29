@@ -44,13 +44,16 @@ int32_t ummka_pdf_read(void *handle, int32_t page, double *width, double *height
     @autoreleasepool {
         NSXPCConnection *connection = (__bridge NSXPCConnection *)handle;
         __block UmmkaPdfStatus status = UmmkaPdfClosed;
-        [proxy(connection) readPage:page reply:^(UmmkaPdfStatus code, double w, double h, NSString *text) {
+        [proxy(connection) readPage:page includeText:(utf8 != NULL) reply:^(UmmkaPdfStatus code, double w, double h, NSString *text) {
             status = code;
             if (code != UmmkaPdfOK) return;
             if (!isfinite(w) || !isfinite(h) || w <= 0 || h <= 0 || !text) {
                 status = UmmkaPdfInvalid;
                 return;
             }
+            *width = w;
+            *height = h;
+            if (!utf8) return;
             if (text.length > 65536) {
                 status = UmmkaPdfTextLimit;
                 return;
@@ -60,8 +63,6 @@ int32_t ummka_pdf_read(void *handle, int32_t page, double *width, double *height
                 status = UmmkaPdfInvalid;
                 return;
             }
-            *width = w;
-            *height = h;
             *length = bytes.length;
             if (bytes.length) {
                 *utf8 = malloc(bytes.length);

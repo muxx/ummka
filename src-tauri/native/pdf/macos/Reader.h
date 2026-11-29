@@ -13,7 +13,7 @@ typedef NS_ENUM(int32_t, UmmkaPdfStatus) {
 
 @protocol UmmkaPdfReader
 - (void)openFile:(NSFileHandle *)file reply:(void (^)(UmmkaPdfStatus, int32_t))reply;
-- (void)readPage:(int32_t)number reply:(void (^)(UmmkaPdfStatus, double, double, NSString *))reply;
+- (void)readPage:(int32_t)number includeText:(BOOL)includeText reply:(void (^)(UmmkaPdfStatus, double, double, NSString *))reply;
 - (void)renderPage:(int32_t)number pageWidth:(int32_t)pageWidth x:(int32_t)x y:(int32_t)y
              width:(int32_t)width height:(int32_t)height output:(NSFileHandle *)output
              reply:(void (^)(UmmkaPdfStatus))reply;
