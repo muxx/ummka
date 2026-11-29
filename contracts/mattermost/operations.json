@@ -638,7 +638,8 @@
     "file": "own-channel-join-request.yaml",
     "method": "GET",
     "path": "/api/v4/channels/{channel_id}/join_request",
-    "id": "GetMyChannelJoinRequest"
+    "id": "GetMyChannelJoinRequest",
+    "errorBody": "preserveEmptyNotFound"
   },
   {
     "file": "own-channel-join-request.yaml",

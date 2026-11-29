@@ -3438,3 +3438,19 @@ test("channel archive and restore use only their channel ID and an empty body", 
     }
   }
 });
+
+test("only the signed GET of the current join request treats an empty 404 as data", () => {
+  const marked = catalog.filter(
+    (operation) => operation.errorBody !== undefined,
+  );
+  assert.deepEqual(
+    marked.map(({ method, path, errorBody }) => [method, path, errorBody]),
+    [
+      [
+        "GET",
+        "/api/v4/channels/{channel_id}/join_request",
+        "preserveEmptyNotFound",
+      ],
+    ],
+  );
+});

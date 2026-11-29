@@ -1,5 +1,5 @@
 use crate::app_error;
-use crate::rest::TransportError;
+use crate::rest::{ErrorBodyPolicy, TransportError};
 use crate::sessions::{AccountSession, SessionToken, is_credential_header};
 use reqwest::{Response, StatusCode};
 use serde::Serialize;
@@ -15,13 +15,18 @@ pub(crate) struct ResponseHead {
 
 pub(super) enum ResponseBody {
     Wire(Response),
-    AccountError(Response, Arc<AccountSession>),
+    AccountError {
+        response: Response,
+        account: Arc<AccountSession>,
+        allow_empty: bool,
+    },
     End,
 }
 
 pub(super) fn split(
     response: Response,
     auth: Option<(&Arc<AccountSession>, &SessionToken)>,
+    policy: ErrorBodyPolicy,
 ) -> (ResponseHead, ResponseBody) {
     let status = response.status();
     let account_error = auth.is_some() && (status.is_client_error() || status.is_server_error());
@@ -56,7 +61,12 @@ pub(super) fn split(
     let body = match auth {
         Some((account, _)) if account_error => {
             headers.push(("content-type".into(), "application/json".into()));
-            ResponseBody::AccountError(response, account.clone())
+            ResponseBody::AccountError {
+                response,
+                account: account.clone(),
+                allow_empty: status == StatusCode::NOT_FOUND
+                    && policy == ErrorBodyPolicy::PreserveEmptyNotFound,
+            }
         }
         _ => ResponseBody::Wire(response),
     };
@@ -85,13 +95,21 @@ impl ResponseBody {
                     None => return Ok(Vec::new()),
                 }
             },
-            Self::AccountError(response, account) => {
-                let public = account
+            Self::AccountError {
+                response,
+                account,
+                allow_empty,
+            } => {
+                let preserve_empty = *allow_empty;
+                let (public, empty) = account
                     .dispatch(|token| async move {
-                        Ok(app_error::read(response, |b| token.appears_in(b)).await)
+                        Ok(app_error::read_with_presence(response, |b| token.appears_in(b)).await)
                     })
                     .await?;
                 *self = Self::End;
+                if preserve_empty && empty {
+                    return Ok(Vec::new());
+                }
                 Ok(serde_json::to_vec(&public)
                     .expect("public strings and HTTP status serialize as JSON"))
             }
@@ -130,7 +148,11 @@ mod tests {
                     .header(name, value)
                     .body(Vec::<u8>::new())
                     .unwrap();
-                let (head, _) = split(Response::from(response), Some((&account, &token)));
+                let (head, _) = split(
+                    Response::from(response),
+                    Some((&account, &token)),
+                    ErrorBodyPolicy::PublicError,
+                );
                 let marker = head.headers.iter().find(|(key, _)| key == name);
                 assert_eq!(
                     marker.map(|(_, value)| value.as_str()),
@@ -162,7 +184,8 @@ mod tests {
                 .header(name, "private-two");
         }
         let response = Response::from(response.body(Vec::<u8>::new()).unwrap());
-        let head = serde_json::to_value(split(response, None).0).unwrap();
+        let head =
+            serde_json::to_value(split(response, None, ErrorBodyPolicy::PublicError).0).unwrap();
         let headers = head["headers"].as_array().unwrap();
         assert_eq!(headers.len(), 2);
         assert!(headers.contains(&serde_json::json!(["x-request-id", "request-1"])));
