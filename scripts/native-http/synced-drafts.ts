@@ -157,6 +157,8 @@ export function syncedDraftsFixture(events: EventEmitter, userId: string) {
           respond(res, [
             fullDraft(channel, "", "New public A", 403),
             fullDraft(channel, root, "Reply A", 204),
+            { ...draft(" \t\n\u00a0\uFEFF"), root_id: "y".repeat(26) },
+            { ...draft(""), root_id: "x".repeat(26), file_ids: [file] },
           ]);
         } else {
           const name = held[index - 2];

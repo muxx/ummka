@@ -154,9 +154,9 @@ fn known_clear_survives_late_and_repeated_remote_snapshots_without_touching_pend
     );
     assert_eq!(summary.unwrap()["serverAlternative"]["fileCount"], 3);
 
-    for (root, exact) in [(ROOT, pending), (SECOND_ROOT, unknown)] {
+    for (root, exact) in [(ROOT, &pending), (SECOND_ROOT, &unknown)] {
         let queued = cold.pending_posts(ROOM, Some(root), 0, 10).unwrap();
-        assert_eq!(serde_json::to_value(&queued[0]).unwrap(), exact);
+        assert_eq!(&serde_json::to_value(&queued[0]).unwrap(), exact);
     }
     cold.read(|tx| {
         let mark: (String, Vec<u8>) = tx.query_row(
@@ -167,6 +167,33 @@ fn known_clear_survives_late_and_repeated_remote_snapshots_without_touching_pend
         assert_eq!((mark.0.as_str(), mark.1.len()), ("", 32));
         Ok(())
     }).unwrap();
+    let previous = cold.read_draft(ROOM, Some(ROOT)).unwrap();
+    let next = saved(
+        cold.save_draft(
+            ROOM,
+            Some(ROOT),
+            previous.revision.as_deref(),
+            "New input while the first post is on the wire",
+        )
+        .unwrap(),
+    );
+    let pending_id = pending["pendingId"].as_str().unwrap();
+    assert!(
+        a.confirm_delivery(
+            crate::history::DeliverySource::Response {
+                request_pending_id: pending_id.to_owned()
+            },
+            Some(pending_id),
+            &crate::history::DeliveryPost {
+                id: FILE.into(),
+                user_id: USER.into(),
+                channel_id: ROOM.into(),
+                root_id: Some(ROOT.into()),
+            },
+        )
+        .unwrap()
+    );
+    assert_eq!(cold.read_draft(ROOM, Some(ROOT)).unwrap(), next);
 }
 
 #[test]
@@ -897,4 +924,92 @@ fn an_explicit_clear_compares_both_observations_and_preserves_an_edited_or_hidde
         a.clear_working_server_draft(TEAM, ROOM, Some(ROOT), None, changed_version),
         Err(HistoryError::StaleOwner)
     );
+}
+
+#[test]
+fn working_list_requires_text_or_file_ids_without_erasing_the_exact_address() {
+    let dir = tempdir().unwrap();
+    let mut view = open(dir.path());
+    seed(&mut view);
+    let whitespace = " \t\n\u{00a0}\u{feff}";
+    let load = begin(&mut view, TEAM);
+    let mut priority_only = plain(ROOM, Some(ROOT), 200, "");
+    priority_only.priority = Some(json!({"priority":"important"}).as_object().unwrap().clone());
+    let mut file_only = plain(ROOM, Some(SECOND_ROOT), 200, "");
+    file_only.file_ids = vec![FILE.into()];
+    publish(
+        &mut view,
+        load,
+        vec![
+            plain(ROOM, None, 200, whitespace),
+            priority_only,
+            file_only,
+            plain(DIRECT, None, 200, ""),
+        ],
+    );
+
+    let (spaces, row) = address(&mut view, ROOM, None);
+    assert_eq!(spaces["serverDraft"]["message"], whitespace);
+    assert!(row.is_none());
+    let (empty, row) = address(&mut view, DIRECT, None);
+    assert_eq!(empty["serverDraft"]["message"], "");
+    assert!(row.is_none());
+    let (priority, row) = address(&mut view, ROOM, Some(ROOT));
+    assert_eq!(priority["serverDraft"]["priority"]["priority"], "important");
+    assert!(row.is_none());
+    let (missing_description, row) = address(&mut view, ROOM, Some(SECOND_ROOT));
+    assert_eq!(missing_description["serverDraft"]["fileIds"], json!([FILE]));
+    assert!(missing_description["serverDraft"]["metadata"].is_null());
+    assert_eq!(row.unwrap()["fileCount"], 1);
+}
+
+#[test]
+fn a_confirmed_clear_boundary_survives_disabling_and_reenabling_synced_drafts() {
+    let dir = tempdir().unwrap();
+    let mut a = open(dir.path());
+    let mut b = open(dir.path());
+    seed(&mut a);
+    let load = begin(&mut a, TEAM);
+    publish(
+        &mut a,
+        load,
+        vec![plain(ROOM, Some(ROOT), 200, "Already dismissed")],
+    );
+    let observed = address(&mut a, ROOM, Some(ROOT)).0;
+    let version = observed["serverVersion"].as_str().unwrap();
+    assert!(
+        b.clear_working_server_draft(TEAM, ROOM, Some(ROOT), None, version)
+            .unwrap()
+    );
+
+    for scope in [DisabledScope::Installation, DisabledScope::User] {
+        let load = begin(&mut a, TEAM);
+        assert!(
+            a.publish_server_drafts(load, ServerDraftPublication::Disabled { scope }, || false)
+                .unwrap()
+        );
+        assert_eq!(
+            b.read(|tx| state(tx, TEAM)).unwrap(),
+            ServerDraftState::Disabled { scope }
+        );
+        assert!(address(&mut b, ROOM, Some(ROOT)).1.is_none());
+        let load = begin(&mut a, TEAM);
+        publish(
+            &mut a,
+            load,
+            vec![plain(ROOM, Some(ROOT), 400, "Already dismissed")],
+        );
+        let (detail, row) = address(&mut b, ROOM, Some(ROOT));
+        assert_eq!(detail["origin"], "empty");
+        assert!(detail["serverDraft"].is_null());
+        assert!(row.is_none());
+    }
+    let load = begin(&mut a, TEAM);
+    let mut recreated = plain(ROOM, Some(ROOT), 400, "Already dismissed");
+    recreated.create_at = 500;
+    publish(&mut a, load, vec![recreated]);
+    let (detail, row) = address(&mut b, ROOM, Some(ROOT));
+    assert_eq!(detail["origin"], "empty");
+    assert_eq!(detail["serverDraft"]["createAt"], 500);
+    assert!(row.is_some());
 }

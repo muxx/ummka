@@ -279,6 +279,12 @@ async function checkStoredSnapshot(
       "A stale clear could discard a replacement observed in another connection",
     );
     const newPublic = (await fresh.readWorkingDraft(team, publicAddress)).draft;
+    await invoke<void>("prepare_draft_picker_fixture", { choice: "fast" });
+    const [lateFile] = await workspace.choose(publicAddress, {
+      kind: "allowed",
+      maxFileBytes: "10000000",
+    });
+    check(lateFile?.kind === "added", "Expected a file chosen after the read");
     check(
       newPublic?.origin === "server" &&
         newPublic.serverDraft?.message === "New public A" &&
@@ -301,6 +307,17 @@ async function checkStoredSnapshot(
         observedPublic.kind === "available" &&
         observedPublic.drafts[0]?.message === "New public A",
       "Confirmed clear changes the working projection and keeps the observation",
+    );
+    const selectionAfterClear = await workspace.readWorkingDraft(
+      team,
+      publicAddress,
+    );
+    check(
+      selectionAfterClear.draft?.origin === "local" &&
+        selectionAfterClear.draft.serverDraft === null &&
+        selectionAfterClear.files.length === 1 &&
+        selectionAfterClear.files[0].id === lateFile.file.id,
+      "Explicitly clearing the observed server version changed the file chosen in another workspace",
     );
     check(
       await account.refreshStoredSyncedDrafts(team),
@@ -375,12 +392,26 @@ async function checkWorkingDraftRestart(account: Account) {
   const list = await account.readWorkingDrafts(team);
   const root = await account.readWorkingDraft(team, { channelId, rootId });
   const channel = await account.readWorkingDraft(team, { channelId });
+  const spaces = await account.readWorkingDraft(team, {
+    channelId,
+    rootId: "y".repeat(26),
+  });
   check(
     list.server.kind === "available" &&
-      list.drafts.length === 1 &&
-      list.drafts[0].rootId === rootId &&
-      list.drafts[0].origin === "empty" &&
-      list.drafts[0].serverAlternative?.fileCount === 1 &&
+      list.drafts.length === 2 &&
+      list.drafts.some(
+        (row) =>
+          row.rootId === rootId &&
+          row.origin === "empty" &&
+          row.serverAlternative?.fileCount === 1,
+      ) &&
+      list.drafts.some(
+        (row) =>
+          row.rootId === "x".repeat(26) &&
+          row.origin === "server" &&
+          row.fileCount === 1,
+      ) &&
+      spaces.draft?.serverDraft?.message === " \t\n\u00a0\uFEFF" &&
       root.draft?.origin === "empty" &&
       root.draft.local.message === "" &&
       root.draft.serverDraft?.message === "Reply A" &&

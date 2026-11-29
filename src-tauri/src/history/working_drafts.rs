@@ -295,6 +295,12 @@ pub(crate) fn working_drafts(
                 draft.server.as_ref(),
             );
             let server = draft.server.filter(|_| include_server);
+            let server_has_content = server
+                .as_ref()
+                .is_some_and(|row| has_text(&row.message) || !row.file_ids.is_empty());
+            if !has_text(&draft.local_message) && draft.files.count == 0 && !server_has_content {
+                return None;
+            }
             let server_alternative = server
                 .as_ref()
                 .filter(|_| origin != WorkingDraftOrigin::Server)
@@ -308,9 +314,6 @@ pub(crate) fn working_drafts(
                 ),
                 WorkingDraftOrigin::Empty => preview("", 0, None),
             };
-            if !has_text(&draft.local_message) && preview.file_count == 0 && server.is_none() {
-                return None;
-            }
             Some(WorkingDraftSummary {
                 channel_id,
                 root_id,
