@@ -24,6 +24,8 @@ type Account = ComposerEmojiHistoryAccount &
     | "addOwnReaction"
     | "removeOwnReaction"
     | "readCustomEmoji"
+    | "refreshAcknowledgedPostReactions"
+    | "verifySelectedPostReactions"
   >;
 type Context = { account: Account; channelId: string; userId: string };
 type Selection = {
@@ -58,6 +60,7 @@ export async function submitSelectedPostReaction(
 ) {
   const { id, rootId, type } = selection.post;
   const target = { id, channelId, rootId };
+  const address = { channelId, postId: id };
   const access = { ...selection.access };
   const { action, emoji } = selection;
   const choice = typeof emoji === "string" ? undefined : { ...emoji };
@@ -130,6 +133,7 @@ export async function submitSelectedPostReaction(
       if (decision === "remove") {
         await account.removeOwnReaction(id, emojiName, signal);
         signal?.throwIfAborted();
+        account.refreshAcknowledgedPostReactions(address);
         return {
           kind: "applied",
           action: "remove",
@@ -148,6 +152,7 @@ export async function submitSelectedPostReaction(
         throw new TypeError(
           "Mattermost confirmed a different selected reaction.",
         );
+      account.refreshAcknowledgedPostReactions(address);
       if (recent) composerEmojiHistory(account).remember(recent);
       return { kind: "applied", action: "add", target, reaction } as const;
     } catch (error) {
@@ -162,7 +167,10 @@ export async function submitSelectedPostReaction(
         action: decision,
         emojiName,
         async check(checkSignal?: AbortSignal) {
-          const reactions = await readReactions(checkSignal);
+          const reactions = await account.verifySelectedPostReactions(
+            address,
+            checkSignal,
+          );
           const own = reactions.some(
             (row) => row.userId === userId && row.emojiName === emojiName,
           );

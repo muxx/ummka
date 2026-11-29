@@ -387,18 +387,20 @@ fn live_invalidation_keeps_high_version_old_pages_out_of_both_known_and_unknown_
     assert_eq!(stored(&mut first, ROOT)?, Some(before));
     assert_eq!(stored(&mut first, REPLY)?, None);
 
-    let ReactionRead::Needed { load: stopped } = first.begin_live_reaction_load(root.clone())?
+    let ReactionRead::Needed { load: stopped } =
+        first.begin_live_reaction_load(root.clone(), false)?
     else {
         panic!("visible root stayed dirty");
     };
     second.invalidate_post_reactions(vec![root.clone()])?;
     assert!(first.store_live_reactions(stopped, vec![])?.is_none());
-    let ReactionRead::Needed { load: winning } = second.begin_live_reaction_load(root.clone())?
+    let ReactionRead::Needed { load: winning } =
+        second.begin_live_reaction_load(root.clone(), false)?
     else {
         panic!("new event requires a fresh scoped read");
     };
     let ReactionRead::Needed { load: overlapping } =
-        first.begin_live_reaction_load(root.clone())?
+        first.begin_live_reaction_load(root.clone(), false)?
     else {
         panic!("two windows can share the stored winner");
     };
@@ -413,14 +415,14 @@ fn live_invalidation_keeps_high_version_old_pages_out_of_both_known_and_unknown_
     first.apply_channel_window(earlier_body, &stale)?;
     assert_eq!(stored(&mut first, ROOT)?, Some(json!([])));
     assert!(matches!(
-        first.begin_live_reaction_load(root.clone())?,
+        first.begin_live_reaction_load(root.clone(), false)?,
         ReactionRead::Confirmed { .. }
     ));
 
     let unchanged = first.read(crate::history::reactions::projection)?;
     for _ in 0..3 {
         assert!(matches!(
-            first.begin_live_reaction_load(root.clone())?,
+            first.begin_live_reaction_load(root.clone(), false)?,
             ReactionRead::Confirmed { .. }
         ));
     }
@@ -433,7 +435,8 @@ fn live_invalidation_keeps_high_version_old_pages_out_of_both_known_and_unknown_
         reaction(REPLY, ALICE, "wave", CHANNEL),
         reaction(REPLY, BOB, "tada", CHANNEL)
     ]);
-    let ReactionRead::Needed { load } = first.begin_live_reaction_load(reply.clone())? else {
+    let ReactionRead::Needed { load } = first.begin_live_reaction_load(reply.clone(), false)?
+    else {
         panic!("partial reply must be read before it can become complete");
     };
     assert!(
@@ -466,7 +469,7 @@ fn live_invalidation_keeps_high_version_old_pages_out_of_both_known_and_unknown_
     );
 
     cold.invalidate_post_reactions(vec![reply.clone()])?;
-    let ReactionRead::Needed { load } = cold.begin_live_reaction_load(reply.clone())? else {
+    let ReactionRead::Needed { load } = cold.begin_live_reaction_load(reply.clone(), false)? else {
         panic!("reply unexpectedly clean");
     };
     let removal = cold.begin_channel_load(CHANNEL)?;
@@ -479,9 +482,93 @@ fn live_invalidation_keeps_high_version_old_pages_out_of_both_known_and_unknown_
     )?;
     assert!(cold.store_live_reactions(load, vec![])?.is_none());
     assert!(matches!(
-        cold.begin_live_reaction_load(reply)?,
+        cold.begin_live_reaction_load(reply, false)?,
         ReactionRead::Unavailable
     ));
+    Ok(())
+}
+
+#[test]
+fn exact_reactions_commit_without_socket_and_fence_previous_window_reads()
+-> Result<(), HistoryError> {
+    use crate::{history::ReactionRead, realtime::PostReactionAddress};
+
+    let dir = tempfile::tempdir().unwrap();
+    let identity = account(BASE, ALICE);
+    let mut first = AccountHistory::open(dir.path(), &identity)?;
+    let mut second = AccountHistory::open(dir.path(), &identity)?;
+    let address = PostReactionAddress {
+        channel_id: CHANNEL.into(),
+        post_id: ROOT.into(),
+    };
+    let stale = json!([reaction(ROOT, BOB, "wave", CHANNEL)]);
+    let current = json!([reaction(ROOT, ALICE, "heart", CHANNEL)]);
+    let latest = json!({"kind": "latest"});
+    let seed = first.begin_channel_load(CHANNEL)?;
+    first.apply_channel_window(
+        seed,
+        &window(latest.clone(), &[ROOT], &[post(ROOT, 10, Some(json!([])))]),
+    )?;
+    let older_page = first.begin_channel_load(CHANNEL)?;
+    let ReactionRead::Needed { load: older } =
+        first.begin_live_reaction_load(address.clone(), true)?
+    else {
+        panic!("the selected post requires a signed exact read without an event");
+    };
+    let ReactionRead::Needed { load: held } =
+        first.begin_live_reaction_load(address.clone(), false)?
+    else {
+        panic!("an event reader can also have the previous watermark");
+    };
+    let ReactionRead::Needed { load: later } =
+        second.begin_live_reaction_load(address.clone(), true)?
+    else {
+        panic!("a subsequent exact observation needs its own ticket");
+    };
+    assert!(first.store_live_reactions(older, vec![])?.is_none());
+    let newer = second
+        .store_live_reactions(later, serde_json::from_value(current.clone()).unwrap())?
+        .expect("the latest window has committed the exact projection");
+    assert_eq!(
+        first.store_live_reactions(held, serde_json::from_value(stale.clone()).unwrap())?,
+        Some(newer)
+    );
+    first.apply_channel_window(
+        older_page,
+        &window(latest, &[ROOT], &[post(ROOT, 50, Some(stale))]),
+    )?;
+    assert!(matches!(
+        first.begin_live_reaction_load(address.clone(), false)?,
+        ReactionRead::Confirmed { snapshot } if serde_json::to_value(&snapshot.reactions).unwrap() == current
+    ));
+    drop(first);
+    drop(second);
+    let mut cold = AccountHistory::open(dir.path(), &identity)?;
+    assert_eq!(stored(&mut cold, ROOT)?, Some(current));
+    assert!(matches!(
+        AccountHistory::open(dir.path(), &account(BASE, BOB)),
+        Err(HistoryError::OwnerConflict)
+    ));
+
+    let ReactionRead::Needed { load } = cold.begin_live_reaction_load(address.clone(), true)?
+    else {
+        panic!("the post was visible before the response was held");
+    };
+    let remove = cold.begin_channel_load(CHANNEL)?;
+    cold.apply_channel_page(
+        remove,
+        &[PostChange::Remove {
+            id: ROOT.into(),
+            channel_id: CHANNEL.into(),
+        }],
+    )?;
+    assert!(cold.store_live_reactions(load, vec![])?.is_none());
+    let before = cold.read(crate::history::reactions::projection)?;
+    assert!(matches!(
+        cold.begin_live_reaction_load(address, true)?,
+        ReactionRead::Unavailable
+    ));
+    assert_eq!(cold.read(crate::history::reactions::projection)?, before);
     Ok(())
 }
 

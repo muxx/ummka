@@ -8,14 +8,18 @@ export type ReactionSnapshot = {
 export type ReactionPublication = PostReactionAddress & ReactionSnapshot;
 
 type Job = {
-  next?: { address: PostReactionAddress; scope: AbortSignal };
+  next?: { address: PostReactionAddress; scope: AbortSignal; exact: boolean };
 };
 
 // Merge adjacent WebSocket deliveries, including groups split by their receipt.
 const mergeWindowMs = 40;
 
 export function queueLiveReactionReads(
-  read: (address: PostReactionAddress, signal: AbortSignal) => Promise<void>,
+  read: (
+    address: PostReactionAddress,
+    signal: AbortSignal,
+    exact: boolean,
+  ) => Promise<unknown>,
   lifetime: AbortSignal,
 ) {
   const jobs = new Map<string, Job>();
@@ -29,12 +33,12 @@ export function queueLiveReactionReads(
           !next ||
           lifetime.aborted ||
           next.scope.aborted ||
-          document.visibilityState === "hidden" ||
-          !navigator.onLine
+          (!next.exact &&
+            (document.visibilityState === "hidden" || !navigator.onLine))
         )
           return;
         const signal = AbortSignal.any([lifetime, next.scope]);
-        await read(next.address, signal);
+        await read(next.address, signal, next.exact);
       })()
         .catch(() => {
           // A failed confirmation leaves the durable marker for the next
@@ -47,14 +51,18 @@ export function queueLiveReactionReads(
     }, mergeWindowMs);
   }
 
-  return (addresses: readonly PostReactionAddress[], scope: AbortSignal) => {
+  return (
+    addresses: readonly PostReactionAddress[],
+    scope: AbortSignal,
+    exact = false,
+  ) => {
     if (scope.aborted || lifetime.aborted) return;
     for (const address of addresses) {
       const key = address.channelId + address.postId;
-      const next = { address, scope };
+      const next = { address, scope, exact };
       const queued = jobs.get(key);
       if (queued) {
-        queued.next = next;
+        if (exact || !queued.next?.exact) queued.next = next;
       } else {
         const job = { next };
         jobs.set(key, job);

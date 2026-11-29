@@ -36,6 +36,11 @@ export async function checkReactionActions(
     ...accountPostReactions(memberConfig, member.id, (operation) =>
       operation(),
     ),
+    refreshAcknowledgedPostReactions() {},
+    verifySelectedPostReactions: (
+      { postId }: { postId: string },
+      signal?: AbortSignal,
+    ) => account.readPostReactions(postId, signal),
     readCustomEmoji: (name: string, signal?: AbortSignal) =>
       readCustomEmoji(memberConfig, name, signal),
     async readRecentEmoji() {

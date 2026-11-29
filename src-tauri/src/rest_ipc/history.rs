@@ -437,11 +437,12 @@ pub(crate) async fn begin_live_reaction_load<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     address: PostReactionAddress,
+    exact: Option<bool>,
 ) -> Result<ReactionRead<ResourceId>, ExchangeError> {
     let owner = super::session(&webview, rid)?;
     let read = owner
         .with_history(&webview.state::<AccountSessions>(), move |view| {
-            view.begin_live_reaction_load(address)
+            view.begin_live_reaction_load(address, exact.unwrap_or(false))
         })
         .await?;
     Ok(match read {
