@@ -50,6 +50,7 @@ import { checkObservedPresence } from "./observed-presence.ts";
 import { checkOpenChannelEvents } from "./open-channel-events.tsx";
 import { checkOpenTimelineCommits } from "./open-timeline-commits.tsx";
 import { checkOriginalAcquisition } from "./original-acquisition.ts";
+import { checkOwnDraftEvents } from "./own-draft-events.ts";
 import { checkOwnMembershipEvents } from "./own-membership-events.ts";
 import { checkOwnPresenceIndicator } from "./own-presence-indicator.tsx";
 import { checkOwnStatusWrite } from "./own-status-write.ts";
@@ -1181,6 +1182,11 @@ export async function checkGeneratedRequests(ports: string[]) {
     await fixtureStep("signed-synced-drafts", () =>
       withVisibleTestWindow(() =>
         checkSyncedDrafts(`${origin}/synced-drafts`, userId, observed),
+      ),
+    );
+    await fixtureStep("own-draft-events", () =>
+      withVisibleTestWindow(() =>
+        checkOwnDraftEvents(origin, userId, "b".repeat(26)),
       ),
     );
     await checkRoleStorage(accountPrefix, accountRoot, userId);

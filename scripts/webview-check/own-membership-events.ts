@@ -68,7 +68,8 @@ export async function checkOwnMembershipEvents(account: Account) {
         throw Error("Misplaced post after own membership change");
       return "done";
     }
-    if (!previousPost) throw Error("Unexpected membership recipient or order");
+    if (notice.kind !== "ownChannelMembership" || !previousPost)
+      throw Error("Unexpected membership recipient or order");
     if (notice.change === "left") {
       if (
         notice.channelId !== channelId ||

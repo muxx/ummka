@@ -25,7 +25,7 @@ impl ServerEvent {
         if self.name != "posted" {
             return Ok(false);
         }
-        let post: Posted = self.decode_post()?;
+        let post: Posted = self.decode_object("post")?;
         let channel = self.broadcast_address("channel_id")?;
         let recipient = self.broadcast_address("user_id")?;
         if post.pending_post_id.is_empty()

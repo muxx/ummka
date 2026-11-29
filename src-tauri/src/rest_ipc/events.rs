@@ -1,7 +1,7 @@
 use super::{Session, exchange::ExchangeError, session};
 use crate::realtime::{
     ChannelPostChange, Continuity, EventActivity, EventAvailability, EventConnectionError,
-    EventRoute, EventSettings,
+    EventRoute, EventSettings, OwnDraftChange,
 };
 use crate::sessions::Account;
 use serde::Serialize;
@@ -17,6 +17,7 @@ use uuid::Uuid;
 pub(crate) enum Notice {
     Posts { changes: Vec<ChannelPostChange> },
     OwnChannelMembership(OwnChannelMembership),
+    OwnDraftChange(OwnDraftChange),
     Reconcile,
 }
 
@@ -267,6 +268,7 @@ async fn deliver(
 enum Address {
     Post(ChannelPostChange),
     Membership(OwnChannelMembership),
+    Draft(OwnDraftChange),
     Reconcile,
 }
 
@@ -300,6 +302,9 @@ impl crate::realtime::EventConsumer for WindowSink {
         if let Some(change) = OwnChannelMembership::project(&event, &self.account)? {
             return Ok(Some(Address::Membership(change)));
         }
+        if let Some(change) = event.own_draft_change(self.account.user_id())? {
+            return Ok(Some(Address::Draft(change)));
+        }
         event
             .channel_post_change(self.account.user_id())
             .map(|change| change.map(Address::Post))
@@ -313,6 +318,7 @@ impl crate::realtime::EventConsumer for WindowSink {
                     continue;
                 }
                 Address::Membership(change) => Notice::OwnChannelMembership(change),
+                Address::Draft(change) => Notice::OwnDraftChange(change),
                 Address::Reconcile => Notice::Reconcile,
             };
             if !changes.is_empty() {

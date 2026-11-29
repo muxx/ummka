@@ -41,6 +41,7 @@ import { integrationCardRaceFixture } from "./integration-card-race.ts";
 import { openChannelEventFixture } from "./open-channel-event-fixture.ts";
 import { originalAcquisitionServer } from "./original-acquisition-server.ts";
 import { originalViewerServer } from "./original-viewer-server.ts";
+import { ownDraftEventsFixture } from "./own-draft-events.ts";
 import { ownPresenceFixture } from "./own-presence-indicator.ts";
 import { respondToOwnStatusWrite } from "./own-status-write.ts";
 import { collectionFixture } from "./post-collections.ts";
@@ -331,6 +332,7 @@ export function webviewServers(
   const entrySettings = new Map<string, ServerResponse>();
   const userId = "Abc01234567890123456789012";
   const syncedDrafts = syncedDraftsFixture(events, userId);
+  const draftEvents = ownDraftEventsFixture(userId, "b".repeat(26));
   const channelMutationId = "teamchannelcontract".padEnd(26, "0");
   let teamChannelArchived = false;
   const remoteRecipient = "z".repeat(26);
@@ -853,6 +855,7 @@ export function webviewServers(
     }
     const url = new URL(req.url ?? "/", "https://localhost");
     if (await syncedDrafts.handle(req, res, url)) return;
+    if (draftEvents.handle(req, res, url)) return;
     const desktopExport =
       /^\/team\/chat\/desktop-export\/api\/v4\/files\/([qrzx])\1{25}$/u.exec(
         url.pathname,
@@ -2853,6 +2856,7 @@ export function webviewServers(
   const windowEvents = windowEventsFixture();
   data.on("upgrade", (request, socket) => {
     if (syncedDrafts.upgrade(request, socket)) return;
+    if (draftEvents.upgrade(request, socket)) return;
     if (eventWindow.upgrade(request, socket)) return;
     const url = new URL(request.url ?? "/", "https://localhost");
     if (url.pathname === "/team/chat/api/v4/websocket") {
@@ -3473,6 +3477,7 @@ export function webviewServers(
         );
       windowEvents.verify();
       syncedDrafts.verify();
+      draftEvents.verify();
       eventWindow.verify();
       assert.equal(
         offlineHistoryRequests,

@@ -292,6 +292,16 @@ pub(crate) fn seed_check_sessions(
                 "fixture-synced-drafts",
             ),
             (
+                &format!("{root}/draft-event-window"),
+                "Abc01234567890123456789012",
+                "fixture-draft-event-owner",
+            ),
+            (
+                &format!("{root}/draft-event-peer"),
+                "bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "fixture-draft-event-peer",
+            ),
+            (
                 &format!("{root}/inbox-window"),
                 "ffffffffffffffffffffffffff",
                 "fixture-browser-action",

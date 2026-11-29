@@ -12,16 +12,18 @@ mod connection;
 mod route;
 pub(crate) use route::{ClientEventAddress, EventRoute};
 mod delivery;
+mod draft_change;
 mod membership;
 mod post_change;
 mod typing;
 pub use connection::{EventConnectionError, EventReader, EventSettings};
+pub use draft_change::{DraftChangeKind, OwnDraftChange};
 pub use membership::{ChannelMembershipEvent, MembershipChange};
 pub use post_change::{ChannelPostChange, PostChangeKind};
 pub use typing::TypingEvent;
 
 use crate::rest::is_mattermost_id;
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
@@ -60,6 +62,30 @@ pub struct ServerEvent {
 pub enum ReplyStatus {
     Ok,
     Fail,
+}
+
+impl ServerEvent {
+    fn decode_object<T: DeserializeOwned>(&self, key: &str) -> Result<T, EventConnectionError> {
+        let malformed = || EventConnectionError::Protocol(StreamError::InvalidFrame);
+        let text = self
+            .data
+            .get(key)
+            .and_then(Value::as_str)
+            .ok_or_else(malformed)?;
+        // Serde also accepts positional arrays for structs. The server sends objects.
+        if !text.trim_start().starts_with('{') {
+            return Err(malformed());
+        }
+        serde_json::from_str(text).map_err(|_| malformed())
+    }
+
+    fn broadcast_address(&self, key: &str) -> Result<&str, EventConnectionError> {
+        self.broadcast.get(key).map_or(Ok(""), |value| {
+            value
+                .as_str()
+                .ok_or(EventConnectionError::Protocol(StreamError::InvalidFrame))
+        })
+    }
 }
 
 pub enum IncomingFrame {
