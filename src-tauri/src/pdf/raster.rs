@@ -99,8 +99,12 @@ fn transfer(
         let produced = render(writer.as_fd());
         drop(writer);
         let image = receive.join().map_err(|_| PdfError::Storage)?;
-        produced?;
-        image
+        match (produced, image) {
+            // Rejecting a frame can close the pipe before the writer finishes.
+            (Err(PdfError::Storage), Err(error @ (PdfError::Invalid | PdfError::RasterBounds)))
+            | (Err(error), _) => Err(error),
+            (Ok(()), image) => image,
+        }
     })
 }
 
@@ -171,6 +175,20 @@ mod tests {
         assert_eq!(read(2, 1, &[3; 8]).unwrap().len(), 16);
         for (w, h) in [(-1, -1), (0, 1), (5001, 1), (1, 1025), (4096, 1024)] {
             assert_eq!(read(w, h, &[]), Err(PdfError::RasterBounds));
+        }
+        let oversized = vec![3; 512 * 1024];
+        assert_eq!(read(5001, 1, &oversized), Err(PdfError::RasterBounds));
+        assert_eq!(read(2, 1, &oversized), Err(PdfError::Invalid));
+        for error in [PdfError::Closed, PdfError::Invalid] {
+            assert_eq!(
+                receive_image(5000, 1024, |fd| {
+                    File::from(fd.try_clone_to_owned().unwrap())
+                        .write_all(&[5001i32.to_le_bytes(), 1i32.to_le_bytes()].concat())
+                        .unwrap();
+                    Err(error)
+                }),
+                Err(error)
+            );
         }
         assert_eq!(read(2, 1, &[3; 7]), Err(PdfError::Storage));
         assert_eq!(read(2, 1, &[3; 9]), Err(PdfError::Invalid));
