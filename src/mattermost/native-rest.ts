@@ -169,6 +169,7 @@ import {
   type SidebarDisplaySetting,
   updateSidebarDisplaySetting,
 } from "./sidebar-display-settings.ts";
+import { storedCommandCatalog } from "./stored-command-catalog.ts";
 import { storedConversationVisibility } from "./stored-conversation-visibility.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
 import {
@@ -497,6 +498,10 @@ export async function openAccountRestConnection(
     withAccountLifetime,
     () => invoke<string | null>("read_account_event_connection_id", { rid }),
   );
+  const commandSuggestions = accountCommandSuggestions(
+    commands,
+    withAccountLifetime,
+  );
   return {
     ...connection,
     presence,
@@ -813,7 +818,12 @@ export async function openAccountRestConnection(
     },
     ...accountChannelAudience(config, readWhileOpen),
     ...accountTeamChannelChanges(channels, withAccountLifetime),
-    ...accountCommandSuggestions(commands, withAccountLifetime),
+    ...commandSuggestions,
+    ...storedCommandCatalog(
+      rid,
+      commandSuggestions.readCommandCatalog,
+      withAccountLifetime,
+    ),
     readChannelBookmarks(channelId: string, signal?: AbortSignal) {
       return readWhileOpen(
         () => readChannelBookmarks(config, channelId, signal),
