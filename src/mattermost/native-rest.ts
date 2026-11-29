@@ -114,8 +114,9 @@ import {
   assertOwnPostTarget,
   ConfirmedPostHistoryError,
   deleteOwnPost,
-  editOwnPostMessage,
+  type OwnPostEdit,
   type OwnPostTarget,
+  prepareOwnPostEdit,
 } from "./own-post.ts";
 import { createPostActivity } from "./post-activity.ts";
 import { readPostFiles } from "./post-attachments.ts";
@@ -385,13 +386,13 @@ export async function openAccountRestConnection(
     },
     async editOwnPostMessage(
       target: OwnPostTarget,
-      message: string,
+      edit: OwnPostEdit,
       signal?: AbortSignal,
     ) {
+      signal?.throwIfAborted();
       const change = await changeOwnPostHistory(
         target,
-        (address, active) =>
-          editOwnPostMessage(posts, userId, address, message, active),
+        prepareOwnPostEdit(posts, userId, edit),
         signal,
       );
       if (change.kind !== "save")

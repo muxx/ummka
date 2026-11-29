@@ -42,6 +42,11 @@ export async function checkPostMutations(
   )
     throw Error("reply creation lost its root or message");
   const siblingId = "ownpostsibling".padEnd(26, "0");
+  const firstFile = "f".repeat(26);
+  const keptFile = "g".repeat(26);
+  const addedFile = "h".repeat(26);
+  const declinedFile = "i".repeat(26);
+  const originalFiles = [firstFile, keptFile];
   const savedPost = {
     userId,
     channelId,
@@ -78,6 +83,7 @@ export async function checkPostMutations(
       id: reply.id,
       rootId: post.id,
       message,
+      fileIds: originalFiles,
     }),
     channelPostChange(channelId, siblingId, {
       ...savedPost,
@@ -126,6 +132,14 @@ export async function checkPostMutations(
     channelId,
     rootId: post.id,
   };
+  const draftLocation = { channelId, rootId: post.id };
+  const previousDraft = await account.readDraft(draftLocation);
+  const draft = await account.saveDraft({
+    ...draftLocation,
+    expectedRevision: previousDraft.revision,
+    message: "Unsent reply to the same root",
+  });
+  if (draft.kind !== "saved") throw Error("Could not save the ordinary draft");
   const revisions = await account.readPostEditHistory(target);
   if (
     revisions.length !== 2 ||
@@ -159,7 +173,9 @@ export async function checkPostMutations(
       changed.messageSource !== "Правка **через аккаунт**\nСо второй строки" ||
       changed.editAt !== 302 ||
       edited?.message !== changed.message ||
-      edited.messageSource !== changed.messageSource
+      edited.messageSource !== changed.messageSource ||
+      !sameFiles(changed.attachments?.fileIds, originalFiles) ||
+      !sameFiles(edited.attachments?.fileIds, originalFiles)
     )
       throw Error(
         "The signed account did not store the canonical edit before notifying",
@@ -171,14 +187,50 @@ export async function checkPostMutations(
         rootId: post.id,
         updateAt: changed.updateAt,
         message: "Different text with the same server timestamp",
+        fileIds: originalFiles,
       }),
     ]);
     const last = event.kind === "applied" ? event.changes[0] : undefined;
     if (last?.kind !== "save" || last.message !== changed.message)
       throw Error("The channel event receipt replaced the confirmed text");
+    for (const [message, requested, confirmed] of [
+      ["Replace published file", [keptFile, addedFile], [addedFile, keptFile]],
+      ["Confirm partial edit", [addedFile, declinedFile], [addedFile]],
+      ["Clear published files", [], []],
+    ] as const) {
+      const updated = await account.editOwnPostMessage(target, {
+        message,
+        fileIds: requested,
+      });
+      const persisted = await savedAtNotification.at(-1);
+      if (
+        updated.message !== message ||
+        updated.rootId !== post.id ||
+        !sameFiles(updated.attachments?.fileIds, confirmed) ||
+        persisted?.message !== message ||
+        !sameFiles(persisted.attachments?.fileIds, confirmed)
+      )
+        throw Error(
+          `SQLite did not publish the server's file set for "${message}"`,
+        );
+    }
+    const reopened = await openAccountRestConnection(account.basePath, userId);
+    try {
+      const edited = await reopened.readSavedPost(channelId, reply.id);
+      const unsent = await reopened.readDraft(draftLocation);
+      if (
+        edited?.message !== "Clear published files" ||
+        !sameFiles(edited.attachments?.fileIds, []) ||
+        unsent.message !== draft.draft.message ||
+        unsent.revision !== draft.draft.revision
+      )
+        throw Error("Reopening SQLite lost the file edit or the unsent draft");
+    } finally {
+      await reopened.close();
+    }
     await account.deleteOwnPost(target);
     if (
-      (await savedAtNotification[1]) !== null ||
+      (await savedAtNotification[4]) !== null ||
       (await account.readSavedPost(channelId, siblingId))?.message !==
         "Sibling" ||
       (await account.readSavedPost(channelId, post.id))?.rootId !== null
@@ -192,9 +244,9 @@ export async function checkPostMutations(
       channelId,
       rootId: null,
     });
-    if (savedAtNotification.length !== 3)
+    if (savedAtNotification.length !== 6)
       throw Error("Missing notification after root deletion");
-    if ((await savedAtNotification[2]) !== null)
+    if ((await savedAtNotification[5]) !== null)
       throw Error("The root still existed when subscribers were notified");
   } finally {
     stop();
@@ -207,4 +259,14 @@ export async function checkPostMutations(
   } finally {
     await restored.close();
   }
+}
+
+function sameFiles(
+  actual: readonly string[] | undefined,
+  expected: readonly string[],
+) {
+  return (
+    actual?.length === expected.length &&
+    expected.every((id, index) => actual[index] === id)
+  );
 }
