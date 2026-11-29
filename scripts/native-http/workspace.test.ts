@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { parseChannelsLink } from "../../src/mattermost/channels-link.ts";
+import { accountChannelAudience } from "../../src/mattermost/channel-audience.ts";
 import {
   readGroupLinkDestination,
   readNamedChannelDestination,
@@ -168,6 +169,8 @@ test("the native system-link fixture binds the signed named channel and its exac
   );
   assert.equal(group.kind, "group");
   assert.equal(group.channelId, systemGroup.id);
+  const audience = accountChannelAudience(api, (read) => read());
+  assert.equal(await audience.readChannelMemberCount(group.channelId), 3);
   const profiles = await loadVisibleProfiles(api, {
     ids: [],
     usernames: ["fixture-author", "guest"],
@@ -181,6 +184,7 @@ test("the native system-link fixture binds the signed named channel and its exac
     "browser-entry-users/me/teams/members",
     "system-group-identity",
     "system-group-membership",
+    "info-channel-members",
     "system-group-profiles",
   ]);
 

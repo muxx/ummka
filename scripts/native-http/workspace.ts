@@ -650,7 +650,11 @@ export async function respondToWorkspace(
         : path === `channels/${self}/posts`
           ? self
           : null;
-  const countRoom = joinedIds.find((id) => path === `channels/${id}/stats`);
+  const systemGroupCount =
+    systemLinks && path === `channels/${systemGroup.id}/stats`;
+  const countRoom = systemGroupCount
+    ? systemGroup.id
+    : joinedIds.find((id) => path === `channels/${id}/stats`);
   const groupPosts = groups.find(({ id }) => path === `channels/${id}/posts`);
   const listRooms = path === `teams/${team}/channels`;
   const queryRooms = path === `teams/${team}/channels/autocomplete`;
@@ -731,7 +735,10 @@ export async function respondToWorkspace(
   if (countRoom) {
     assert.equal(url.search, "?exclude_files_count=true");
     return json(
-      { channel_id: countRoom, member_count: countRoom === town ? 30 : 7 },
+      {
+        channel_id: countRoom,
+        member_count: systemGroupCount ? 3 : countRoom === town ? 30 : 7,
+      },
       "info-channel-members",
     );
   }
