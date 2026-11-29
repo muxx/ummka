@@ -6,7 +6,9 @@ import {
   useRef,
   useState,
 } from "react";
+import type { ConversationLinkScope } from "../channels/named-channel-navigation.ts";
 import type { BookmarkLinkTarget } from "../channels/PublishedPostLink.tsx";
+import type { MembershipReceipt } from "../channels/post-navigation.ts";
 import type { PublishedReadingProposal } from "../channels/published-reading-history.ts";
 import type { ChannelsTarget } from "../mattermost/channels-link.ts";
 import { openExternalPostLink } from "../mattermost/external-post-link.ts";
@@ -30,17 +32,22 @@ import { membershipConfirmationText } from "./use-message-navigation";
 type Target =
   | Extract<ChannelsTarget, { kind: "permalink" }>
   | (Extract<ChannelsTarget, { kind: "conversation" }> & {
-      route: "channels";
       postId: string;
     });
-type RejectedTarget = Exclude<ChannelsTarget, Target>;
+
+type ChannelTarget = Extract<ChannelsTarget, { kind: "conversation" }> & {
+  postId: null;
+};
+type RejectedTarget = Exclude<ChannelsTarget, { kind: "permalink" }>;
+
+function isChannelTarget(target?: ChannelsTarget): target is ChannelTarget {
+  return target?.kind === "conversation" && target.postId === null;
+}
 
 function isPostTarget(target: ChannelsTarget | undefined): target is Target {
   return (
     target?.kind === "permalink" ||
-    (target?.kind === "conversation" &&
-      target.route === "channels" &&
-      target.postId !== null)
+    (target?.kind === "conversation" && target.postId !== null)
   );
 }
 type RejectedLink =
@@ -54,17 +61,18 @@ export type EntryLinkResult = RejectedLink & {
   waiting?: number;
   close: () => void;
 };
-type Stop = "paused" | "unavailable" | "archived" | "failed";
+type Stop = "paused" | "unavailable" | "archived" | "failed" | "unsupported";
 export type SystemPostRequest = {
   deliveryId: string;
-  target: Target;
+  target: Target | ChannelTarget;
   published?: true;
   publishedFromTeam?: string;
   signal: AbortSignal;
   matchesUser: (userId: string) => boolean;
-  readonly confirmedMembership: readonly MembershipTarget["kind"][];
-  rememberMembership: (membership: MembershipTarget) => void;
-  positioned: () => void;
+  readonly conversationScope: ConversationLinkScope;
+  readonly confirmedMembership: readonly MembershipReceipt[];
+  rememberMembership: (membership: MembershipReceipt) => void;
+  positioned: (channelId?: string) => void;
   shown: (postId: string) => void;
   dismiss: () => void;
   stop: (reason: Stop, connection?: "offline") => void;
@@ -78,9 +86,9 @@ export type SignedLinkOpening = {
 };
 type State =
   | {
-      kind: "switching" | "external" | Stop;
+      kind: "switching" | "external" | Exclude<Stop, "unsupported">;
       serverUrl?: string;
-      memberships?: readonly MembershipTarget["kind"][];
+      memberships?: readonly MembershipReceipt[];
       offline?: boolean;
     }
   | (RejectedLink & { id: string; close: () => void })
@@ -97,7 +105,8 @@ type PublishedSource =
 type Gate = {
   deliveryId: string;
   route: AccountChannelsLink | null;
-  memberships: Set<MembershipTarget["kind"]>;
+  memberships: Map<MembershipTarget["kind"], MembershipReceipt>;
+  conversationScope: ConversationLinkScope;
   membershipUserId?: string;
   source?: PublishedSource;
   stopWatchingSource?: () => void;
@@ -118,7 +127,15 @@ function makeGate(
   const settled = new Promise<void>((resolve) => {
     finish = resolve;
   });
-  return { deliveryId, route, source, settled, finish, memberships: new Set() };
+  return {
+    deliveryId,
+    route,
+    source,
+    settled,
+    finish,
+    memberships: new Map(),
+    conversationScope: {},
+  };
 }
 
 function TableLinkNotice({
@@ -205,6 +222,47 @@ const copy = {
     close: "Не открывать ссылку",
   },
 };
+
+const channelCopy = {
+  en: {
+    target: "This link opens a channel on",
+    wait: "Sign in to open the channel on",
+    paused: "The channel link is waiting.",
+    failed: "Couldn’t open the linked channel.",
+    unavailable: "This channel is unavailable.",
+    archived: "The linked channel’s history is unavailable.",
+    label: "Channel link",
+  },
+  ru: {
+    target: "Ссылка ведёт в канал на",
+    wait: "Войдите, чтобы открыть канал на",
+    paused: "Переход в канал приостановлен.",
+    failed: "Не удалось открыть канал по ссылке.",
+    unavailable: "Канал недоступен.",
+    archived: "История канала по ссылке недоступна.",
+    label: "Ссылка на канал",
+  },
+};
+const conversationCopy = {
+  en: {
+    target: "This link opens a conversation on",
+    wait: "Sign in to open the conversation on",
+    paused: "The conversation link is waiting.",
+    failed: "Couldn’t confirm the linked conversation. Retry to check.",
+    unavailable: "This conversation is unavailable.",
+    archived: "The linked conversation’s history is unavailable.",
+    label: "Conversation link",
+  },
+  ru: {
+    target: "Ссылка ведёт в беседу на",
+    wait: "Войдите, чтобы открыть беседу на",
+    paused: "Переход в беседу приостановлен.",
+    failed: "Открытие беседы не подтверждено. Повторите, чтобы проверить.",
+    unavailable: "Беседа недоступна.",
+    archived: "История беседы по ссылке недоступна.",
+    label: "Ссылка на беседу",
+  },
+};
 export function useSystemPermalink(
   language: EntryLanguage,
   reopen: () => void,
@@ -243,14 +301,13 @@ export function useSystemPermalink(
     const target = gate?.route?.target;
     if (
       gate &&
-      target?.kind === "permalink" &&
+      (isPostTarget(target) || isChannelTarget(target)) &&
       target.serverUrl !== serverUrl
     ) {
       gate.controller?.abort();
       setState({
         kind: "paused",
         serverUrl: target.serverUrl,
-        memberships: [...gate.memberships],
       });
     }
   }, []);
@@ -330,7 +387,11 @@ export function useSystemPermalink(
       let launchingExternal = false;
       try {
         // A completed manual selection determines which account the next link sees.
-        if (gate.source || isPostTarget(gate.route?.target))
+        if (
+          gate.source ||
+          isPostTarget(gate.route?.target) ||
+          isChannelTarget(gate.route?.target)
+        )
           await lastSelection.current.catch(() => {});
         signal.throwIfAborted();
         if (gate.source && !gate.route) {
@@ -353,12 +414,19 @@ export function useSystemPermalink(
             return;
           }
         }
-        let userId =
-          (first || gate.source) && gate.route?.status === "ready"
+        let userId = gate.conversationScope.personalKind
+          ? gate.membershipUserId
+          : (first || gate.source) && gate.route?.status === "ready"
             ? gate.route.userId
             : undefined;
         const target = gate.route?.target;
-        if (!isPostTarget(target)) {
+        if (
+          (!isPostTarget(target) &&
+            (gate.source || !isChannelTarget(target))) ||
+          (gate.source &&
+            target?.kind === "conversation" &&
+            target.route === "messages")
+        ) {
           setState({
             ...describeRejectedLink(target),
             id: gate.deliveryId,
@@ -412,6 +480,8 @@ export function useSystemPermalink(
           gate.stopWatchingSource = () =>
             sameAccount.signal.removeEventListener("abort", cancel);
         }
+        let expected = target.postId;
+        let matchedAccount = false;
         const request: SystemPostRequest = {
           deliveryId: gate.deliveryId,
           target,
@@ -421,28 +491,32 @@ export function useSystemPermalink(
           matchesUser: (id) => {
             userId ??= id;
             if (userId !== id) return false;
+            matchedAccount = true;
             if (gate.membershipUserId !== id) {
               gate.membershipUserId = id;
               gate.memberships.clear();
+              gate.conversationScope = {};
             }
             return true;
           },
+          get conversationScope() {
+            return gate.conversationScope;
+          },
           get confirmedMembership() {
-            return [...gate.memberships];
+            return [...gate.memberships.values()];
           },
           rememberMembership: (membership) => {
-            if (!signal.aborted && current.current === gate)
-              gate.memberships.add(membership.kind);
+            if (matchedAccount && !signal.aborted && current.current === gate)
+              gate.memberships.set(membership.kind, membership);
           },
-          positioned: () => {
-            if (!signal.aborted) gate.positioned = true;
+          positioned: (channelId) => {
+            if (signal.aborted || current.current !== gate) return;
+            if (isChannelTarget(target) && expected === null && channelId)
+              expected = channelId;
+            gate.positioned = true;
           },
           shown: (id) => {
-            if (
-              signal.aborted ||
-              current.current !== gate ||
-              id !== target.postId
-            )
+            if (signal.aborted || current.current !== gate || id !== expected)
               return;
             sameAccount?.shown();
             finish(gate, "shown");
@@ -457,12 +531,24 @@ export function useSystemPermalink(
               return;
             }
             controller.abort();
-            setState({
-              kind,
-              serverUrl: target.serverUrl,
-              memberships: [...gate.memberships],
-              offline: connection === "offline",
-            });
+            if (kind === "unsupported")
+              setState({
+                kind,
+                serverUrl: target.serverUrl,
+                place:
+                  target.kind === "conversation" ? target.route : "channels",
+                id: gate.deliveryId,
+                close: () => finish(gate, "dismissed"),
+              });
+            else
+              setState({
+                kind,
+                serverUrl: target.serverUrl,
+                ...(matchedAccount && {
+                  memberships: [...gate.memberships.values()],
+                }),
+                offline: connection === "offline",
+              });
           },
         };
         setState({ kind: "target", request, installations });
@@ -478,7 +564,6 @@ export function useSystemPermalink(
             setState({
               kind: launchingExternal ? "external" : "failed",
               serverUrl: gate.route?.target.serverUrl,
-              memberships: [...gate.memberships],
             });
           }
         }
@@ -636,9 +721,16 @@ export function useSystemPermalink(
           dismiss,
         }
       : undefined;
-  const text = copy[language];
   function notice(needsSignIn: boolean, otherServer: boolean) {
     if (!state) return null;
+    const target = route?.target;
+    const place =
+      state.kind !== "inbox" && !gate?.source && isChannelTarget(target)
+        ? (target.route === "messages" || gate?.conversationScope.personalKind
+            ? conversationCopy
+            : channelCopy)[language]
+        : undefined;
+    const text = { ...copy[language], ...place };
     const canRetry =
       state.kind === "failed" ||
       state.kind === "external" ||
@@ -658,7 +750,9 @@ export function useSystemPermalink(
         : state.kind === "unsupported" && source
           ? text.publishedUnsupported
           : text[state.kind];
-    const label = language === "ru" ? "Ссылка на сообщение" : "Message link";
+    const label =
+      place?.label ??
+      (language === "ru" ? "Ссылка на сообщение" : "Message link");
     const content = (
       <>
         <p role="status">

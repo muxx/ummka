@@ -3,14 +3,22 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
+import { accountChannelAudience } from "../../src/mattermost/channel-audience.ts";
 import { parseChannelsLink } from "../../src/mattermost/channels-link.ts";
-import { readNamedChannelDestination } from "../../src/mattermost/named-channel-destination.ts";
+import {
+  readGroupLinkDestination,
+  readNamedChannelDestination,
+} from "../../src/mattermost/named-channel-destination.ts";
+import { loadTeamDirectory } from "../../src/mattermost/navigation-data.ts";
 import { readPostDestination } from "../../src/mattermost/post-destination.ts";
+import { loadVisibleProfiles } from "../../src/mattermost/visible-profiles.ts";
 import { Configuration, PostsApi } from "../../vendor/mattermost/index.js";
 import {
   postLinks,
   systemReply as reply,
   systemRoot as root,
+  systemDirect,
+  systemGroup,
 } from "../webview-check/link-examples.ts";
 import { respondToAccount } from "./account.ts";
 import { respondToWorkspace } from "./workspace.ts";
@@ -87,6 +95,15 @@ test("the native system-link fixture binds the signed named channel and its exac
       const visit =
         (await respondToWorkspace(req, res, url, userId, false, {
           systemLinks: true,
+          visible: {},
+          groups: [
+            {
+              ...systemGroup,
+              message: "",
+              postId: "a".repeat(26),
+              shown: false,
+            },
+          ],
         })) ??
         respondToAccount(req, res, url, userId, () => {}, {
           browserToken: "fixture-system-post",
@@ -140,6 +157,51 @@ test("the native system-link fixture binds the signed named channel and its exac
     "live-members",
     "system-reply-destination",
     "system-reply-anchor",
+  ]);
+
+  visits.length = 0;
+  const group = await readGroupLinkDestination(
+    api,
+    userId,
+    warm.team,
+    systemGroup.name,
+    systemGroup.id,
+  );
+  assert.equal(group.kind, "group");
+  assert.equal(group.channelId, systemGroup.id);
+  const audience = accountChannelAudience(api, (read) => read());
+  assert.equal(await audience.readChannelMemberCount(group.channelId), 3);
+  const profiles = await loadVisibleProfiles(api, {
+    ids: [],
+    usernames: ["fixture-author", "guest"],
+  });
+  assert.deepEqual(
+    profiles.map(({ username }) => username),
+    ["fixture-author", "guest"],
+  );
+  assert.deepEqual(visits, [
+    "system-named-team",
+    "browser-entry-users/me/teams/members",
+    "system-group-identity",
+    "system-group-membership",
+    "info-channel-members",
+    "system-group-profiles",
+  ]);
+
+  visits.length = 0;
+  const directory = await loadTeamDirectory(api, userId, group.team.id);
+  assert.ok(
+    directory.channels.some(
+      ({ channel, membership }) =>
+        channel.id === systemDirect.id &&
+        channel.type === "D" &&
+        membership.userId === userId,
+    ),
+  );
+  assert.deepEqual(visits.sort(), [
+    "live-categories",
+    "live-channels",
+    "live-members",
   ]);
 
   const nameRoute = `${basePath}/api/v4/teams/name/browser`;

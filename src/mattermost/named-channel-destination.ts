@@ -179,6 +179,9 @@ export async function readNamedChannelDestination(
       archived: channel.deleteAt > 0,
       membership,
       ...(privateAdmission && { privateAdmission }),
+      ...(privateAdmission === "request" &&
+        typeof channel.purpose === "string" &&
+        channel.purpose && { purpose: channel.purpose }),
     },
   } as const;
 }

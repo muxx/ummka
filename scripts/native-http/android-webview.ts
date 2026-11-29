@@ -642,18 +642,32 @@ export async function checkWebviewProcesses(
   assert.match(restart, /^INSTRUMENTATION_RESULT: checkpoint=permalink\r?$/mu);
   await waitForStop(adb, app);
   const posts = postLinks(dataPort);
-  const systemPid = await openSystemLink(adb, app, activity, posts.cold, 1);
+  const systemPid = await openSystemLink(adb, app, activity, posts.group, 1);
   assert.notEqual(systemPid, seeded);
-  assert.equal(
-    await openSystemLink(adb, app, activity, posts.warmNamedReply, 2),
-    systemPid,
-  );
-  assert.equal(
-    await openSystemLink(adb, app, activity, posts.denied, 3, true),
-    systemPid,
-  );
+  const following = [
+    posts.direct,
+    posts.channel,
+    posts.cold,
+    posts.channel,
+    posts.warmNamedReply,
+    posts.classic,
+    posts.request,
+    posts.denied,
+  ];
+  for (const [index, href] of following.entries())
+    assert.equal(
+      await openSystemLink(
+        adb,
+        app,
+        activity,
+        href,
+        index + 2,
+        href === posts.denied,
+      ),
+      systemPid,
+    );
   console.log(
-    `Android focused the permalink and named-channel reply in process ${systemPid}; both deliveries were acknowledged.`,
+    `Android opened the group at cold launch and a personal conversation in process ${systemPid}. Nine deliveries were acknowledged, including submitting and withdrawing a private access request.`,
   );
   // Android protects the device owner from force-stop. TLS checks have finished
   // using its test CA, so release ownership before testing process restarts.

@@ -343,6 +343,7 @@ class TimelineScroller extends Component<ScrollProps> {
       <div className="timeline-frame" ref={this.frame}>
         <section
           className="timeline-scroll"
+          data-channel-id={this.props.channelId}
           {...this.postTouch}
           data-latest={
             (!this.props.historical && this.props.hasRows) || undefined
