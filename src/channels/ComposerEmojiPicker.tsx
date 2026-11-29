@@ -14,8 +14,15 @@ import {
   type ComposerEmojiHistoryAccount,
   composerEmojiHistory,
 } from "./composer-emoji-history.ts";
+import {
+  type ComposerEmojiToneAccount,
+  composerEmojiTone,
+  toneIsSaving,
+  toneNeedsVerification,
+} from "./composer-emoji-tone.ts";
 import { EmojiCategoryNav } from "./EmojiCategoryNav.tsx";
 import { EmojiPaletteDialog } from "./EmojiPaletteDialog.tsx";
+import { EmojiToneControls, emojiToneMessages } from "./EmojiToneControls.tsx";
 import {
   type EmojiCell,
   type EmojiGridEntry,
@@ -39,7 +46,8 @@ export type ComposerEmojiAccount = Pick<
   WorkspaceConnection,
   "readCustomEmojiPage" | "searchCustomEmoji" | "readCustomEmojiImage"
 > &
-  ComposerEmojiHistoryAccount;
+  ComposerEmojiHistoryAccount &
+  ComposerEmojiToneAccount;
 
 const labels = {
   en: {
@@ -183,14 +191,14 @@ export function ComposerEmojiPicker({
   anchor,
   keyboard,
   language,
-  tone = "default",
+  online,
   close,
 }: {
   account: ComposerEmojiAccount;
   anchor: HTMLButtonElement;
   keyboard: boolean;
   language: EntryLanguage;
-  tone?: StandardEmojiTone;
+  online: boolean;
   close: (choice?: EmojiInsertion) => boolean;
 }) {
   const text = labels[language];
@@ -233,14 +241,127 @@ export function ComposerEmojiPicker({
   );
   const history = composerEmojiHistory(account);
   const recent = useSyncExternalStore(history.subscribe, history.getSnapshot);
+  const toneStore = composerEmojiTone(account);
+  const confirmedTone = useSyncExternalStore(
+    toneStore.subscribe,
+    toneStore.getSnapshot,
+  );
+  const tone = confirmedTone ?? "default";
+  const attempt = useSyncExternalStore(
+    toneStore.subscribe,
+    toneStore.getAttempt,
+  );
+  const [toneOpen, setToneOpen] = useState(false);
+  const [toneSource] = useState(() => Symbol());
+  const [restoreToneFocus, setRestoreToneFocus] = useState(true);
+  const [toneFocus, setToneFocus] = useState<{ choice?: StandardEmojiTone }>();
+  const [announcement, setAnnouncement] = useState<{
+    text: string;
+    count: number;
+  }>();
+  const mounted = useRef(false);
+  const verifyTone = useRef<HTMLButtonElement>(null);
+  const toneGroupId = `${id}-tones`;
+  const toneDescriptionId = `${id}-tone-description`;
+  const writingTone = toneIsSaving(attempt);
+  const uncertainTone = toneNeedsVerification(attempt);
+  const checkingTone = attempt?.kind === "checking";
+  const toneText = emojiToneMessages[language];
+  const visibleAttempt =
+    toneOpen &&
+    attempt &&
+    (attempt.source === toneSource ||
+      writingTone ||
+      uncertainTone ||
+      checkingTone)
+      ? attempt.kind
+      : null;
+  const toneStatus =
+    visibleAttempt && visibleAttempt !== "saving"
+      ? toneText[visibleAttempt]
+      : null;
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!toneOpen || !toneFocus) return;
+    if (toneFocus.choice)
+      document
+        .getElementById(toneGroupId)
+        ?.querySelector<HTMLButtonElement>(`[data-tone="${toneFocus.choice}"]`)
+        ?.focus({ preventScroll: true });
+    else verifyTone.current?.focus({ preventScroll: true });
+  }, [toneFocus, toneGroupId, toneOpen]);
+
+  function dismissTones(restore = true) {
+    setToneFocus(undefined);
+    setRestoreToneFocus(restore);
+    setToneOpen(false);
+  }
+
+  function ownsToneFocus() {
+    const active = document.activeElement;
+    return (
+      document.getElementById(toneGroupId)?.contains(active) ||
+      (active != null && verifyTone.current === active)
+    );
+  }
+
+  function announceTone(message: string) {
+    setAnnouncement((previous) => ({
+      text: message,
+      count: (previous?.count ?? 0) + 1,
+    }));
+  }
+
+  async function saveTone(value: StandardEmojiTone) {
+    const result = await toneStore.choose(value, toneSource, online);
+    if (!mounted.current || result === "ignored" || result === "cancelled")
+      return;
+    const group = document.getElementById(toneGroupId);
+    if (result === "confirmed" || result === "same") {
+      if (group) dismissTones(ownsToneFocus());
+      if (result === "confirmed") announceTone(toneText.confirmed);
+      return;
+    }
+    announceTone(toneText[result]);
+    if (group && result === "unknown" && ownsToneFocus()) setToneFocus({});
+  }
+
+  async function checkTone() {
+    const requested = attempt?.requested;
+    const action = verifyTone.current;
+    const focusedAction = action === document.activeElement;
+    const result = await toneStore.verify(toneSource, online);
+    if (!mounted.current || result === "ignored" || result === "cancelled")
+      return;
+    announceTone(toneText[result]);
+    const restore =
+      ownsToneFocus() ||
+      (focusedAction &&
+        action &&
+        !action.isConnected &&
+        document.activeElement === document.body);
+    if (result === "confirmed") {
+      if (document.getElementById(toneGroupId)) dismissTones(Boolean(restore));
+    } else if ((result === "previous" || result === "different") && restore) {
+      setToneFocus({ choice: requested });
+    }
+  }
 
   useEffect(() => {
     const next = openEmojiPaletteResults(account);
     setModel(next);
     void next.readNext();
     void history.refresh();
+    void toneStore.refresh();
     return next.close;
-  }, [account, history]);
+  }, [account, history, toneStore]);
 
   useEffect(() => {
     if (!results) return;
@@ -359,6 +480,7 @@ export function ComposerEmojiPicker({
               return {
                 kind: "standard" as const,
                 name: resolved?.primaryName ?? primaryName,
+                catalogName: primaryName,
                 glyph: resolved?.glyph ?? glyph,
                 aliases: [],
               };
@@ -398,6 +520,7 @@ export function ComposerEmojiPicker({
           standard.set(name, {
             kind: "standard",
             name,
+            catalogName: primaryName,
             glyph: resolved?.glyph ?? glyph,
             aliases,
           });
@@ -667,68 +790,88 @@ export function ComposerEmojiPicker({
       search={search}
       composing={composing}
       close={close}
-      closeLabel={text.close}
+      cancel={toneOpen ? () => dismissTones() : undefined}
+      closeLabel={toneOpen ? undefined : text.close}
       header={
-        <div className="composer-emoji-search">
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 24 24"
-            width="16"
-            height="16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.7"
-            strokeLinecap="round"
-          >
-            <circle cx="10.5" cy="10.5" r="6.5" />
-            <path d="m16 16 4 4" />
-          </svg>
-          <input
-            ref={search}
-            role="combobox"
-            aria-label={text.search}
-            aria-autocomplete="list"
-            aria-controls={`${id}-options`}
-            aria-expanded="true"
-            aria-activedescendant={selected && optionId(selected)}
-            aria-haspopup="grid"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder={text.search}
-            value={query}
-            onChange={(event) => searchFor(event.currentTarget.value)}
-            onCompositionStart={() => setComposing(true)}
-            onCompositionEnd={(event) => {
-              setComposing(false);
-              searchFor(event.currentTarget.value, true);
-            }}
-            onKeyDown={(event) => move(event, true)}
-          />
-          {query && (
-            <button
-              type="button"
-              aria-label={text.clear}
-              title={text.clear}
-              onClick={() => {
-                searchFor("", true);
-                search.current?.focus({ preventScroll: true });
-              }}
+        <>
+          <div className="composer-emoji-search" hidden={toneOpen}>
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
             >
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 24 24"
-                width="16"
-                height="16"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.7"
-                strokeLinecap="round"
+              <circle cx="10.5" cy="10.5" r="6.5" />
+              <path d="m16 16 4 4" />
+            </svg>
+            <input
+              ref={search}
+              role="combobox"
+              aria-label={text.search}
+              aria-autocomplete="list"
+              aria-controls={`${id}-options`}
+              aria-expanded="true"
+              aria-activedescendant={selected && optionId(selected)}
+              aria-haspopup="grid"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={text.search}
+              value={query}
+              onChange={(event) => searchFor(event.currentTarget.value)}
+              onCompositionStart={() => setComposing(true)}
+              onCompositionEnd={(event) => {
+                setComposing(false);
+                searchFor(event.currentTarget.value, true);
+              }}
+              onKeyDown={(event) => move(event, true)}
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label={text.clear}
+                title={text.clear}
+                onClick={() => {
+                  searchFor("", true);
+                  search.current?.focus({ preventScroll: true });
+                }}
               >
-                <path d="m6 6 12 12m0-12-12 12" />
-              </svg>
-            </button>
-          )}
-        </div>
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  width="16"
+                  height="16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                >
+                  <path d="m6 6 12 12m0-12-12 12" />
+                </svg>
+              </button>
+            )}
+          </div>
+          <EmojiToneControls
+            id={toneGroupId}
+            language={language}
+            tone={confirmedTone}
+            requested={writingTone ? attempt?.requested : undefined}
+            blocked={writingTone || uncertainTone || checkingTone}
+            description={uncertainTone ? toneDescriptionId : undefined}
+            restoreFocus={restoreToneFocus}
+            expanded={toneOpen}
+            open={() => {
+              if (composing) return;
+              setToneOpen(true);
+              if (uncertainTone) setToneFocus({});
+            }}
+            dismiss={() => dismissTones()}
+            choose={(value) => void saveTone(value)}
+          />
+        </>
       }
     >
       {!term && (
@@ -870,37 +1013,85 @@ export function ComposerEmojiPicker({
           </p>
         )}
       </div>
-      <div aria-hidden="true" className="composer-emoji-preview">
-        {selected && (
+      <div
+        aria-hidden={toneStatus == null}
+        data-tone-choice={toneOpen || undefined}
+        className="composer-emoji-preview"
+      >
+        {toneStatus ? (
           <>
-            <span className="composer-emoji-face">
-              <EmojiFace
-                key={emojiKey(selected.entry)}
-                entry={selected.entry}
-                account={account}
-              />
-            </span>
-            <div>
-              <strong title={selected.entry.name}>
-                :{selected.entry.name}:
-              </strong>
-              <small>
-                {selected.entry.kind === "standard" &&
-                selected.entry.aliases.length
-                  ? selected.entry.aliases
-                      .map((alias) => `:${alias}:`)
-                      .join(" ")
-                  : selected.entry.kind === "custom"
-                    ? text.custom
-                    : selected.section.id === "recent" ||
-                        selected.section.id === "results"
-                      ? text.standard
-                      : selected.section.title}
-              </small>
-            </div>
+            <p
+              className="composer-emoji-tone-status"
+              data-error={
+                [
+                  "forbidden",
+                  "refused",
+                  "unauthorized",
+                  "offline",
+                  "unknown",
+                  "unreachable",
+                ].includes(visibleAttempt ?? "") || undefined
+              }
+            >
+              {toneStatus}
+            </p>
+            {(uncertainTone || checkingTone) && (
+              <button
+                type="button"
+                className="composer-emoji-more composer-emoji-tone-check"
+                ref={verifyTone}
+                aria-disabled={checkingTone || undefined}
+                aria-busy={checkingTone || undefined}
+                onClick={(event) => {
+                  if (checkingTone) return;
+                  event.currentTarget.focus({ preventScroll: true });
+                  void checkTone();
+                }}
+              >
+                {toneText.verify}
+              </button>
+            )}
           </>
+        ) : (
+          selected && (
+            <>
+              <span className="composer-emoji-face">
+                <EmojiFace
+                  key={emojiKey(selected.entry)}
+                  entry={selected.entry}
+                  account={account}
+                />
+              </span>
+              <div>
+                <strong title={selected.entry.name}>
+                  :{selected.entry.name}:
+                </strong>
+                <small>
+                  {selected.entry.kind === "standard" &&
+                  selected.entry.aliases.length
+                    ? selected.entry.aliases
+                        .map((alias) => `:${alias}:`)
+                        .join(" ")
+                    : selected.entry.kind === "custom"
+                      ? text.custom
+                      : selected.section.id === "recent" ||
+                          selected.section.id === "results"
+                        ? text.standard
+                        : selected.section.title}
+                </small>
+              </div>
+            </>
+          )
         )}
       </div>
+      <span id={toneDescriptionId} className="composer-emoji-tone-sr">
+        {uncertainTone ? toneText.unknown : ""}
+      </span>
+      <span role="status" className="composer-emoji-tone-sr">
+        {announcement && (
+          <span key={announcement.count}>{announcement.text}</span>
+        )}
+      </span>
     </EmojiPaletteDialog>
   );
 }

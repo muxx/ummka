@@ -3,8 +3,10 @@ use crate::{
     history::{
         AccountHistory, CachedPostObservation, CachedPostRead, ChannelHistoryPage, ChannelPostLoad,
         HistoryError, OwnPostLoad, OwnPostTarget, OwnPostWrite, PageWrite, PostChange,
-        PostEventWrite, PostObservation, StoredPost, WindowSlice,
+        PostEventWrite, PostObservation, PostReaction, ReactionLoad, ReactionRead,
+        ReactionSnapshot, StoredPost, WindowSlice,
     },
+    realtime::PostReactionAddress,
     rest::TransportError,
     sessions::AccountSessions,
 };
@@ -158,7 +160,7 @@ impl Session {
     fn take_history_load(&self, load: ResourceId) -> Result<ChannelPostLoad, ExchangeError> {
         match self.take_pending::<PendingLoad>(load, ExchangeError::UnknownHistoryLoad)? {
             PendingLoad::Page(load) => Ok(load),
-            PendingLoad::Own(_) => Err(ExchangeError::UnknownHistoryLoad),
+            _ => Err(ExchangeError::UnknownHistoryLoad),
         }
     }
 
@@ -182,6 +184,7 @@ impl Session {
 enum PendingLoad {
     Page(ChannelPostLoad),
     Own(OwnPostLoad),
+    Reaction(ReactionLoad),
 }
 impl Resource for PendingLoad {}
 
@@ -427,6 +430,49 @@ pub(crate) fn cancel_channel_history_load<R: Runtime>(
     } else {
         Err(ExchangeError::UnknownHistoryLoad)
     }
+}
+
+#[tauri::command]
+pub(crate) async fn begin_live_reaction_load<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    address: PostReactionAddress,
+) -> Result<ReactionRead<ResourceId>, ExchangeError> {
+    let owner = super::session(&webview, rid)?;
+    let read = owner
+        .with_history(&webview.state::<AccountSessions>(), move |view| {
+            view.begin_live_reaction_load(address)
+        })
+        .await?;
+    Ok(match read {
+        ReactionRead::Needed { load } => ReactionRead::Needed {
+            load: owner.open_resources()?.add(PendingLoad::Reaction(load)),
+        },
+        ReactionRead::Confirmed { snapshot } => ReactionRead::Confirmed { snapshot },
+        ReactionRead::Unavailable => ReactionRead::Unavailable,
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn store_live_reactions<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    load: ResourceId,
+    rows: serde_json::Value,
+) -> Result<Option<ReactionSnapshot>, ExchangeError> {
+    let owner = super::session(&webview, rid)?;
+    let PendingLoad::Reaction(load) =
+        owner.take_pending(load, ExchangeError::UnknownHistoryLoad)?
+    else {
+        return Err(ExchangeError::UnknownHistoryLoad);
+    };
+    owner
+        .with_history(&webview.state::<AccountSessions>(), move |view| {
+            let rows: Vec<PostReaction> =
+                serde_json::from_value(rows).map_err(|_| HistoryError::InvalidPost)?;
+            view.store_live_reactions(load, rows)
+        })
+        .await
 }
 
 #[tauri::command]

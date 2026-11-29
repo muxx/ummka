@@ -8,13 +8,17 @@ import {
 import type {
   ChannelEventNotice,
   ChannelHistoryNotice,
+  ChannelReactionNotice,
 } from "../mattermost/account-channel-events.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
 export type OpenEventTarget = {
   signal: AbortSignal;
-  apply: (notice: ChannelHistoryNotice, signal: AbortSignal) => Promise<void>;
+  apply: (
+    notice: ChannelHistoryNotice | ChannelReactionNotice,
+    signal: AbortSignal,
+  ) => Promise<void>;
 };
 export const ChannelEventTargetContext = createContext<{
   active: RefObject<OpenEventTarget | null>;
@@ -32,7 +36,12 @@ export function useAccountPostObserver(
     if (!account) return;
     const owner = new AbortController();
     async function apply(notice: ChannelEventNotice, delivery: AbortSignal) {
-      if (notice.kind !== "posts" && notice.kind !== "reconcile") return;
+      if (
+        notice.kind !== "posts" &&
+        notice.kind !== "reconcile" &&
+        notice.kind !== "reactions"
+      )
+        return;
       while (active.current) {
         delivery.throwIfAborted();
         const target = active.current;

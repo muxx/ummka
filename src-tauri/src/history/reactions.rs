@@ -1,6 +1,6 @@
-use super::HistoryError;
-use crate::rest::is_mattermost_id;
-use rusqlite::{Row, Transaction, params, types::Type};
+use super::{AccountHistory, HistoryError, HistoryOwner, departure, posts::reserve_observation};
+use crate::{realtime::PostReactionAddress, rest::is_mattermost_id};
+use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior, params, types::Type};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -8,7 +8,7 @@ const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct PostReaction {
+pub(crate) struct PostReaction {
     user_id: String,
     post_id: String,
     channel_id: String,
@@ -110,18 +110,187 @@ pub(super) fn store(
     update_at: i64,
     observation: i64,
     payload: &str,
-) -> rusqlite::Result<()> {
-    tx.prepare_cached(
-        "UPDATE history_post SET reactions=?5, reaction_update_at=?3, reaction_observation=?4
+) -> rusqlite::Result<bool> {
+    let changed = tx
+        .prepare_cached(
+            "UPDATE history_post SET reactions=?5, reaction_update_at=?3, reaction_observation=?4
          WHERE id=?1 AND channel_id=?2
+           AND coalesce(reaction_event_observation,0) < ?4
            AND (reaction_update_at IS NULL OR (reaction_update_at,reaction_observation)<(?3,?4))",
-    )?
-    .execute(params![
-        post_id,
-        channel_id,
-        update_at,
-        observation,
-        payload
-    ])?;
-    Ok(())
+        )?
+        .execute(params![
+            post_id,
+            channel_id,
+            update_at,
+            observation,
+            payload
+        ])?;
+    Ok(changed != 0)
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReactionSnapshot {
+    pub(super) reactions: Vec<PostReaction>,
+    observation: String,
+}
+
+impl ReactionSnapshot {
+    pub(super) fn at(reactions: Vec<PostReaction>, projection: i64) -> Self {
+        Self {
+            reactions,
+            observation: projection.to_string(),
+        }
+    }
+}
+
+fn read_confirmed(
+    tx: &Transaction<'_>,
+    post_id: &str,
+    channel_id: &str,
+) -> Result<Option<ReactionSnapshot>, HistoryError> {
+    let rows = tx
+        .prepare_cached(CONFIRMED)?
+        .query_row(params![post_id, channel_id], |row| {
+            from_row(row, 0, post_id, channel_id)
+        })
+        .optional()?
+        .flatten();
+    let Some(rows) = rows else {
+        return Ok(None);
+    };
+    // Publish in disk observation order. A newly accepted higher Post.updateAt
+    // can come from an earlier dispatch in the normal history ordering.
+    Ok(Some(ReactionSnapshot::at(rows, projection(tx)?)))
+}
+
+pub(super) fn projection(tx: &Transaction<'_>) -> rusqlite::Result<i64> {
+    tx.prepare_cached("SELECT priority FROM history_post_observation WHERE owner=1")?
+        .query_row([], |row| row.get(0))
+}
+
+pub(crate) struct ReactionLoad {
+    owner: HistoryOwner,
+    address: PostReactionAddress,
+    event: i64,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum ReactionRead<T> {
+    Unavailable,
+    Confirmed { snapshot: ReactionSnapshot },
+    Needed { load: T },
+}
+
+const CONFIRMED: &str = "SELECT reactions FROM history_post WHERE id=?1 AND channel_id=?2
+       AND reaction_event_observation <= coalesce(reaction_observation,0)";
+const DIRTY: &str =
+    "SELECT reaction_event_observation FROM history_post WHERE id=?1 AND channel_id=?2
+       AND reaction_event_observation > coalesce(reaction_observation,0)";
+
+fn dirty_event(
+    tx: &Transaction<'_>,
+    post_id: &str,
+    channel_id: &str,
+) -> rusqlite::Result<Option<i64>> {
+    tx.prepare_cached(DIRTY)?
+        .query_row(params![post_id, channel_id], |row| row.get(0))
+        .optional()
+}
+
+impl AccountHistory {
+    pub(crate) fn invalidate_post_reactions(
+        &mut self,
+        changes: Vec<PostReactionAddress>,
+    ) -> Result<Vec<PostReactionAddress>, HistoryError> {
+        self.database.access(&self.owner, TransactionBehavior::Immediate, |tx| {
+            let mut existing = tx.prepare_cached(
+                "SELECT 1 FROM history_post WHERE id=?1 AND channel_id=?2",
+            )?;
+            let mut marked = Vec::new();
+            let mut seen = HashSet::new();
+            for address in changes {
+                if !seen.insert(address.clone()) || departure::is_departed(tx, &address.channel_id)? {
+                    continue;
+                }
+                if existing.exists(params![address.post_id, address.channel_id])? {
+                    marked.push(address);
+                }
+            }
+            if !marked.is_empty() {
+                let order = reserve_observation(tx)?;
+                let mut write = tx.prepare_cached(
+                    "UPDATE history_post SET reaction_event_observation=?3 WHERE id=?1 AND channel_id=?2",
+                )?;
+                for address in &marked {
+                    write.execute(params![address.post_id, address.channel_id, order])?;
+                }
+            }
+            Ok(marked)
+        })
+    }
+
+    pub(crate) fn begin_live_reaction_load(
+        &mut self,
+        address: PostReactionAddress,
+    ) -> Result<ReactionRead<ReactionLoad>, HistoryError> {
+        if !is_mattermost_id(&address.post_id) || !is_mattermost_id(&address.channel_id) {
+            return Err(HistoryError::InvalidPost);
+        }
+        self.database
+            .access(&self.owner, TransactionBehavior::Deferred, |tx| {
+                if departure::is_departed(tx, &address.channel_id)? {
+                    return Ok(ReactionRead::Unavailable);
+                }
+                let Some(event) = dirty_event(tx, &address.post_id, &address.channel_id)? else {
+                    return Ok(
+                        match read_confirmed(tx, &address.post_id, &address.channel_id)? {
+                            Some(snapshot) => ReactionRead::Confirmed { snapshot },
+                            None => ReactionRead::Unavailable,
+                        },
+                    );
+                };
+                Ok(ReactionRead::Needed {
+                    load: ReactionLoad {
+                        owner: self.owner.clone(),
+                        address,
+                        event,
+                    },
+                })
+            })
+    }
+
+    pub(crate) fn store_live_reactions(
+        &mut self,
+        load: ReactionLoad,
+        rows: Vec<PostReaction>,
+    ) -> Result<Option<ReactionSnapshot>, HistoryError> {
+        if load.owner != self.owner {
+            return Err(HistoryError::StaleOwner);
+        }
+        let PostReactionAddress {
+            channel_id,
+            post_id,
+        } = load.address;
+        let payload = encode(&rows, &post_id, &channel_id)?;
+        self.database.access(&self.owner, TransactionBehavior::Immediate, |tx| {
+            if departure::is_departed(tx, &channel_id)? {
+                return Ok(None);
+            }
+            if dirty_event(tx, &post_id, &channel_id)? != Some(load.event) {
+                // Another window or a complete signed page may have won.
+                return read_confirmed(tx, &post_id, &channel_id);
+            }
+            let order = reserve_observation(tx)?;
+            tx.prepare_cached(
+                "UPDATE history_post SET reactions=?4,reaction_observation=?3,reaction_event_observation=?3
+                  WHERE id=?1 AND channel_id=?2",
+            )?.execute(params![post_id, channel_id, order, payload])?;
+            // The exact GET has no Post.updateAt. Retain that floor and fence
+            // history loads that started before the exact result was accepted.
+            Ok(Some(ReactionSnapshot::at(rows, order)))
+
+        })
+    }
 }

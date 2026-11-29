@@ -127,17 +127,19 @@ pub(super) fn read(
     channel_id: &str,
 ) -> rusqlite::Result<Option<Option<CardSnapshot>>> {
     statement
-        .query_row(params![post_id, channel_id], |row| {
-            let Some(cards) = from_row(row, 0)? else {
-                return Ok(None);
-            };
-            Ok(Some(CardSnapshot {
-                cards,
-                update_at: row.get(1)?,
-                dispatch: row.get(2)?,
-            }))
-        })
+        .query_row(params![post_id, channel_id], snapshot)
         .optional()
+}
+
+pub(super) fn snapshot(row: &Row<'_>) -> rusqlite::Result<Option<CardSnapshot>> {
+    let Some(cards) = from_row(row, 0)? else {
+        return Ok(None);
+    };
+    Ok(Some(CardSnapshot {
+        cards,
+        update_at: row.get(1)?,
+        dispatch: row.get(2)?,
+    }))
 }
 
 /// A point read can confirm newer cards without advancing the stored post or its window.

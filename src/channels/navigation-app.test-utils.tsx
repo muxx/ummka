@@ -218,6 +218,7 @@ export function fixture({
     isSavedPostPending: savedPosts.isPending,
     subscribeToSavedPostState: savedPosts.subscribe,
     subscribeToChannelHistory: changes.subscribe,
+    refreshLivePostReactions: vi.fn<Account["refreshLivePostReactions"]>(),
     notifyChannelHistoryChanged: changes.notify,
     rid: 9,
     close: vi.fn().mockResolvedValue(undefined),

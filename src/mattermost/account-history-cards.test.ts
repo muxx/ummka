@@ -66,6 +66,7 @@ test("one thread commit delivers the accepted root and reply cards instead of th
     .mockResolvedValueOnce({
       kind: "thread",
       cards: [current, snapshot("", 20, 2)],
+      reactions: [null, null],
     })
     .mockResolvedValueOnce({ profiles: {}, usernames: {} });
   const started = deferred<void>();

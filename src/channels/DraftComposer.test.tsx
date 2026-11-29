@@ -52,6 +52,21 @@ function storage(rid = 1) {
       },
     ),
     submitDraft: vi.fn(),
+    refreshComposerPreferences: vi
+      .fn<ComposerEmojiAccount["refreshComposerPreferences"]>()
+      .mockResolvedValue({
+        formattingBarHidden: { post: null, comment: null, edit: null },
+        emojiTone: "default",
+      }),
+    readSavedComposerPreferences: vi
+      .fn<ComposerEmojiAccount["readSavedComposerPreferences"]>()
+      .mockResolvedValue({
+        formattingBarHidden: { post: null, comment: null, edit: null },
+        emojiTone: "default",
+      }),
+    updateEmojiTonePreference: vi
+      .fn<ComposerEmojiAccount["updateEmojiTonePreference"]>()
+      .mockResolvedValue("confirmed"),
     readRecentEmoji: vi
       .fn<ComposerEmojiAccount["readRecentEmoji"]>()
       .mockResolvedValue([]),
@@ -577,6 +592,50 @@ test("switching the signed editor revokes the old image even if the new catalog 
     screen.queryByRole("gridcell", { name: "account_only_old" }),
   ).toBeNull();
   expect(createUrl).toHaveBeenCalledTimes(1);
+});
+
+test("a late tone ACK from the previous editor owner cannot change the new signed palette", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: false })),
+  );
+  const { connection: first } = storage();
+  const { connection: second } = storage(2);
+  second.readSavedComposerPreferences.mockResolvedValue({
+    formattingBarHidden: { post: null, comment: null, edit: null },
+    emojiTone: "1F3FB",
+  });
+  let complete!: (result: "confirmed") => void;
+  first.updateEmojiTonePreference.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        complete = resolve;
+      }),
+  );
+  const view = render(<DraftComposer {...inputs(first)} online />);
+  await field();
+  const open = () =>
+    fireEvent.click(screen.getByRole("button", { name: "Вставить эмодзи" }));
+  open();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Тон кожи: по умолчанию" }),
+  );
+  const old = screen.getByRole("radio", { name: "Тёмный" });
+  fireEvent.click(old);
+
+  view.rerender(<DraftComposer {...inputs(second)} online />);
+  await field();
+  expect(old.isConnected).toBe(false);
+  open();
+  const newTone = await screen.findByRole("button", {
+    name: "Тон кожи: светлый",
+  });
+  await act(async () => complete("confirmed"));
+  expect(newTone.textContent).toBe("👋🏻");
+  expect(screen.queryByRole("button", { name: "Тон кожи: тёмный" })).toBeNull();
+  expect(second.updateEmojiTonePreference).not.toHaveBeenCalled();
+  expect(first.rememberRecentEmoji).not.toHaveBeenCalled();
+  expect(second.rememberRecentEmoji).not.toHaveBeenCalled();
 });
 
 test("Enter on a quick emoji in a thread reacts to its latest reply and clears only that editor", async () => {
