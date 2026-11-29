@@ -190,6 +190,39 @@ async function checkStoredSnapshot(
       oldPublic?.origin === "server" && oldPublic.serverVersion,
       "Expected a specific version of the first public draft",
     );
+    const countBeforeLocalEdit = (await fresh.readWorkingDrafts(team)).drafts
+      .length;
+    const whitespace = " \t\n\u00a0\uFEFF";
+    const blank = await account.saveDraft({
+      ...group,
+      expectedRevision: (await account.readDraft(group)).revision,
+      message: whitespace,
+    });
+    check(blank.kind === "saved", "Could not save the later local input");
+    const [groupList, groupRead, groupLocal, legacyList] = await Promise.all([
+      fresh.readWorkingDrafts(team),
+      fresh.readWorkingDraft(team, group),
+      fresh.readDraft(group),
+      fresh.readDraftCollection(team),
+    ]);
+    const [groupRow, duplicateGroup] = groupList.drafts.filter(
+      (row) => row.channelId === group.channelId && row.rootId === null,
+    );
+    check(
+      groupList.drafts.length === countBeforeLocalEdit &&
+        duplicateGroup === undefined &&
+        groupRow?.origin === "local" &&
+        groupRow.message === whitespace &&
+        groupRow.serverAlternative?.message === "Shared group A" &&
+        groupRead.draft?.origin === "local" &&
+        groupRead.draft.local.message === whitespace &&
+        groupRead.draft.local.revision === blank.draft.revision &&
+        groupRead.draft.serverDraft?.message === "Shared group A" &&
+        groupLocal.message === whitespace &&
+        groupLocal.revision === blank.draft.revision &&
+        !legacyList.some((row) => row.channelId === group.channelId),
+      "One working row must carry the meaningful alternative and keep the literal local input",
+    );
     const localList = await workspace.readWorkingDrafts(team);
     const reply = localList.drafts.find((row) => row.rootId === rootId);
     check(
