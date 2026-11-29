@@ -2,7 +2,7 @@ import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App.tsx";
-import { isAndroid } from "../../src/build-platform.ts";
+import { isAndroid, usesMacOSOverlay } from "../../src/build-platform.ts";
 import {
   forgetInstallation,
   rememberInstallation,
@@ -55,6 +55,8 @@ async function workspaceFixtureStep(
   controlPort: string,
   step:
     | "search-result-back"
+    | "arm-search-step"
+    | "search-step-pending-back"
     | "allow-design-posts"
     | "table-back"
     | "attachment-search-input"
@@ -479,6 +481,53 @@ async function checkBrowserSearchAndChannels(
     },
     { timeout: 10_000 },
   );
+  const traversal = await ui.findByRole("group", { name: "«window fixture»" });
+  const controls = within(traversal);
+  const compact =
+    (host.querySelector(".channels-frame")?.clientWidth ?? 0) <= 740;
+  if (
+    controls.getByRole("status").textContent !== "1 of 2+" ||
+    controls
+      .getByRole<HTMLButtonElement>("button", {
+        name: "Previous result",
+      })
+      .getAttribute("aria-disabled") !== "true" ||
+    compact !== Boolean(traversal.closest(".channels-thread"))
+  )
+    throw Error("The search reply has the wrong traversal position or host");
+  const shortcut = new KeyboardEvent("keydown", {
+    key: "G",
+    code: "KeyG",
+    shiftKey: true,
+    ctrlKey: !usesMacOSOverlay,
+    metaKey: usesMacOSOverlay,
+    bubbles: true,
+    cancelable: true,
+  });
+  flushSync(() => document.activeElement?.dispatchEvent(shortcut));
+  if (
+    !shortcut.defaultPrevented ||
+    !controls.queryByText("This is the first result.") ||
+    !addressedThread.isConnected
+  )
+    throw Error(
+      "The first search boundary must leave the addressed reply open",
+    );
+  if (isAndroid) {
+    await workspaceFixtureStep(controlPort, "arm-search-step");
+    const next = controls.getByRole("button", { name: "Next result" });
+    flushSync(() => fireEvent.click(next));
+    await controls.findByText("Opening 2 of 2+…");
+    await workspaceFixtureStep(controlPort, "search-step-pending-back");
+    await waitFor(() => {
+      if (
+        controls.getByRole("status").textContent !== "1 of 2+" ||
+        next.hasAttribute("aria-busy") ||
+        !addressedThread.isConnected
+      )
+        throw Error("Cancelling a pending step lost the confirmed reply");
+    });
+  }
   await workspaceFixtureStep(controlPort, "search-result-back");
   results = within(
     await ui.findByRole(
@@ -713,7 +762,7 @@ async function checkBrowserSearchAndChannels(
         box.top >= feed.bottom ||
         document.activeElement !== row ||
         ui.queryByRole("dialog") ||
-        ui.queryByRole("button", { name: "Back to results" })
+        ui.queryByRole("button", { name: /^Back to results/ })
       ) {
         throw Error(
           "The pasted address did not focus the confirmed post in the app",

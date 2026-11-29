@@ -1,5 +1,6 @@
 import {
   type CSSProperties,
+  type FocusEvent,
   lazy,
   Suspense,
   useCallback,
@@ -19,6 +20,8 @@ import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { TeamSwitchDialog } from "../entry/TeamSwitchDialog.tsx";
 import { teamChoiceText } from "../entry/team-choice-text.ts";
+import type { MessageNavigation } from "../entry/use-message-navigation.tsx";
+import type { ResultSource } from "../entry/use-result-browser.ts";
 import type { SystemPostRequest } from "../entry/use-system-permalink.tsx";
 import { savedChannelPermissions } from "../mattermost/channel-permissions.ts";
 import type { ChannelPostChange } from "../mattermost/channel-post-records.ts";
@@ -99,9 +102,13 @@ import {
   type PublishedReadingOrigin,
   publishedOriginLink,
 } from "./published-reading-history.ts";
+import { ResultTraversalBar } from "./ResultTraversalBar.tsx";
 import { SidebarConversationRow } from "./SidebarConversationRow.tsx";
 import { StartConversationCategoryMenu } from "./StartConversationCategoryMenu.tsx";
 import { StartConversationDialog } from "./StartConversationDialog.tsx";
+import { searchCopy } from "./search-copy.ts";
+import { SearchPostHighlight } from "./search-post-highlight.ts";
+import { searchResultPatterns } from "./search-result-text.ts";
 import { TeamChannelDirectory } from "./TeamChannelDirectory.tsx";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
 import { ThreadPane } from "./ThreadPane.tsx";
@@ -317,6 +324,7 @@ export function ChannelsWorkspace({
     return () => window.clearTimeout(timeout);
   }, [appearanceNotice]);
   const archivePolicy = policy.server.value?.search?.archivedChannels;
+  const browser = workspace.messages.browser;
   const { closeSavedSurface } = workspace.messages;
   const closeWorkspaceSaved = useCallback(
     () => closeSavedSurface(team.id),
@@ -806,10 +814,20 @@ export function ChannelsWorkspace({
       },
     },
     {
-      channelId: chosen,
       clear: workspace.messages.clear,
-      open: (source, signal, origin) =>
-        workspace.messages.open(source, signal, origin),
+      open: (source, id, origin, scroll) => {
+        void browser.start(
+          { ...source, reading: readChannelPlace() },
+          id,
+          chosen,
+          scroll,
+          (target, signal) =>
+            openTraversalResult(source, target, signal, origin),
+        );
+      },
+      release: browser.releaseSearch,
+      cancelOpening: browser.cancelOpening,
+      stop: browser.stop,
       beforeOpen: () => {
         setInfoChannel(null);
         collections.close(false);
@@ -1050,7 +1068,7 @@ export function ChannelsWorkspace({
         restoreConversation(id, main?.channelId === id ? main.reading : null);
     }
     setChannelMenuOpen(null);
-    if (!returning && (position || search.origin)) search.dismiss();
+    if (!returning && (position || search.panel)) search.dismiss();
     workspace.messages.clear();
     if (switchingChannel) closeThread();
     if (retained) {
@@ -1218,7 +1236,7 @@ export function ChannelsWorkspace({
       collections.close();
       return;
     }
-    if (search.back || search.origin) search.dismiss();
+    if (search.back) search.dismiss();
     workspace.messages.clear();
     setDirectoryOpen(false);
     collectionReading.current = readChannelPlace();
@@ -1272,11 +1290,24 @@ export function ChannelsWorkspace({
       : null;
   }
   const collectionOrigin = collections.origin.current;
+  const browsingCollection = Boolean(
+    browser.source &&
+      browser.source.kind !== "search" &&
+      collections.view?.model === browser.source.model,
+  );
+  const liveCollection = browsingCollection ? browser.position : null;
   const collectionIndex =
     position && !position.system && collectionOrigin
-      ? collectionOrigin.ids.indexOf(position.request.post.id)
+      ? liveCollection
+        ? liveCollection.number - 1
+        : collections.view?.kind === "mentions" || position.readingReturn
+          ? collectionOrigin.ids.indexOf(position.request.post.id)
+          : -1
       : -1;
-  const collectionDestination = collectionIndex >= 0 ? collections.view : null;
+  const collectionDestination =
+    position && (browsingCollection || collectionIndex >= 0)
+      ? collections.view
+      : null;
   const savedSource = position?.saved;
   const savedRevoked = position?.savedRevoked;
   const [savedReminder, setSavedReminder] = useState<{
@@ -1340,7 +1371,7 @@ export function ChannelsWorkspace({
     collections.abort();
     const source = collections.restoreRow(id);
     restoreConversation(source?.channelId ?? null, source?.reading ?? null);
-    if (pinsFromInfo && search.origin) search.dismiss();
+    if (pinsFromInfo && search.panel) search.dismiss();
     if (source?.channelId) choose(source.channelId, true);
     else workspace.messages.clear();
   }
@@ -1356,22 +1387,48 @@ export function ChannelsWorkspace({
     openCollectionPost(postId, control);
   }
   function openCollectionPost(id: string, control: HTMLElement) {
+    void collections.activate(id, (signal) =>
+      workspace.messages.open({ kind: "post", id }, signal, control),
+    );
+  }
+  function openTraversalResult(
+    source: Pick<ResultSource, "kind" | "model">,
+    target: { kind: "post" | "file"; id: string },
+    signal: AbortSignal,
+    control: HTMLElement,
+    result: NonNullable<
+      Parameters<MessageNavigation["open"]>[0]["result"]
+    > = {},
+  ) {
     const from = collections.origin.current;
     const saved =
-      collections.view?.kind === "all" && from
+      source.kind === "saved" && from && collections.view?.kind === "all"
         ? {
             teamId: team.id,
-            teamName: team.displayName || team.name,
+            teamName,
             channelId: from.channelId,
-            index: from.ids.indexOf(id),
+            index: newestCollectionItems(
+              collections.view.model.getSnapshot().value?.items ?? [],
+            ).findIndex(({ id }) => id === target.id),
             scroll: from.scroll,
-            offset: from.offset,
+            offset: from.id === target.id ? from.offset : undefined,
             reading: from.reading,
           }
         : undefined;
-    void collections.activate(id, (signal) =>
-      workspace.messages.open({ kind: "post", id }, signal, control, saved),
-    );
+    return new Promise<boolean>((resolve, reject) => {
+      if (signal.aborted) return resolve(false);
+      const cancel = () => resolve(false);
+      signal.addEventListener("abort", cancel, { once: true });
+      void workspace.messages
+        .open(
+          { ...target, result, onAccepted: () => resolve(true) },
+          signal,
+          control,
+          saved,
+        )
+        .then(() => resolve(false), reject)
+        .finally(() => signal.removeEventListener("abort", cancel));
+    });
   }
   function returnToSaved() {
     const control = host.current?.querySelector<HTMLElement>(
@@ -1389,6 +1446,23 @@ export function ChannelsWorkspace({
     collections.close(false);
     if (savedSource) workspace.messages.endSaved();
     (visible ?? heading)?.focus({ preventScroll: true });
+  }
+  function endTraversal(control: HTMLButtonElement) {
+    const visible = visibleResult(position?.request.post.id);
+    browser.stop();
+    if (browser.source?.kind === "search") search.leaveResults();
+    else {
+      collections.close(false);
+      setInfoChannel(null);
+    }
+    (
+      visible ??
+      control
+        .closest(".channels-conversation, .channels-thread")
+        ?.querySelector<HTMLElement>(
+          ":is(.channels-pane-head, .context-panel-header) :is(h1, h2)",
+        )
+    )?.focus({ preventScroll: true });
   }
   function visibleResult(id?: string) {
     if (!id) return;
@@ -1839,7 +1913,7 @@ export function ChannelsWorkspace({
               (row) => row.id,
             )
           : [id];
-    collections.origin.current = {
+    const from = {
       id,
       channelId: chosen,
       scroll,
@@ -1854,16 +1928,136 @@ export function ChannelsWorkspace({
           ? null
           : (readChannelPlace() ?? collectionReading.current),
     };
-    openCollectionPost(id, origin);
+    collections.origin.current = from;
+    if (view.kind === "mentions") {
+      openCollectionPost(id, origin);
+      return;
+    }
+    const source = {
+      kind: view.kind === "all" ? ("saved" as const) : ("pins" as const),
+      model: view.model,
+      ...(view.kind === "pins" && { title: `# ${channelTitle}` }),
+      reading: from.reading,
+    };
+    void browser.start(source, id, chosen, scroll, (target, signal) =>
+      openTraversalResult(source, target, signal, origin),
+    );
   }
-  const visibleSearchPanel = position ? null : search.panel;
-  const canReturnToResults = Boolean(
-    position && !position.system && search.origin,
+  const visibleSearchPanel = position || browser.handoff ? null : search.panel;
+  const traversalSource = browser.source;
+  const traversal =
+    position && !position.system && !savedSource ? browser.position : null;
+  const canReturnToResults = Boolean(traversal);
+  const traversedRow = traversal?.rowId;
+  const traversedFile = position?.resultFile;
+  const traversedPost = focusRequest?.post.id;
+  const traversedMatches =
+    traversedRow &&
+    traversalSource?.kind === "search" &&
+    traversalSource.tab === "posts"
+      ? traversalSource.model.getSnapshot().posts.matches?.[traversedRow]
+      : undefined;
+  const searchHighlight = useMemo(() => {
+    if (
+      traversalSource?.kind !== "search" ||
+      !traversedPost ||
+      !traversedRow ||
+      traversedRow !==
+        (traversalSource.tab === "files" ? traversedFile : traversedPost)
+    )
+      return null;
+    const pattern = searchResultPatterns(traversalSource.query.terms).post(
+      traversedMatches,
+    );
+    return pattern ? { pattern, postId: traversedPost } : null;
+  }, [
+    traversalSource,
+    traversedRow,
+    traversedFile,
+    traversedPost,
+    traversedMatches,
+  ]);
+  const resultRevocation = browser.revocation;
+  const focusRevokedResult = useEffectEvent(() =>
+    visibleResult(focusRequest?.post.id)?.focus({ preventScroll: true }),
   );
-  function returnToResults() {
-    const channelId = search.restoreRow();
-    if (channelId) choose(channelId, true);
+  useEffect(() => {
+    if (!resultRevocation) return;
+    const timer = window.setTimeout(browser.dismissRevocation, 2600);
+    return () => window.clearTimeout(timer);
+  }, [resultRevocation, browser.dismissRevocation]);
+  useLayoutEffect(() => {
+    if (resultRevocation?.focus) focusRevokedResult();
+  }, [resultRevocation]);
+  function returnToResults(control?: HTMLButtonElement) {
+    const back =
+      control ??
+      host.current?.querySelector<HTMLButtonElement>(
+        ".result-traversal .collection-step-back",
+      );
+    if (browser.attempt && !browser.attempt.failure) browser.cancelStep();
+    else if (back) void browser.back(back);
   }
+  const returnedStepControl = useRef<number>(0);
+  function retainResultControl(event: FocusEvent) {
+    const request = position?.request;
+    const arrow = position?.resultArrow;
+    const post = event.target;
+    if (
+      !request ||
+      !arrow ||
+      returnedStepControl.current === request.requestId ||
+      !(post instanceof HTMLElement) ||
+      post.dataset.postId !== request.post.id ||
+      !post.hasAttribute("data-navigation-target")
+    )
+      return;
+    returnedStepControl.current = request.requestId;
+    requestAnimationFrame(() => {
+      if (document.activeElement !== post || !post.isConnected) return;
+      const bar = host.current?.querySelector(".result-traversal");
+      const target = bar?.querySelector<HTMLButtonElement>(
+        `[data-result-step="${arrow}"]:enabled:not([aria-disabled="true"])`,
+      );
+      (
+        target ??
+        bar?.querySelector<HTMLButtonElement>(
+          '[data-result-step]:enabled:not([aria-disabled="true"]), .collection-step-back',
+        )
+      )?.focus({ preventScroll: true });
+    });
+  }
+  useLayoutEffect(() => {
+    const ticket = browser.handoff;
+    if (!ticket || ticket.teamId !== team.id || ticket.rid !== connection.rid)
+      return;
+    const { source, initial, rowId, scroll, channelId, index } = ticket;
+    if (source.kind === "search" && source.policy !== search.policyKey) {
+      browser.revoke();
+      return;
+    }
+    if (!browser.accept(ticket)) return;
+    if (source.kind === "search")
+      search.restoreSource(source, {
+        id: rowId,
+        scroll,
+        reveal: initial !== rowId,
+        index,
+      });
+    else collections.restoreRow(rowId, index);
+    if (channelId) {
+      setSelected({ id: channelId, focus: false });
+      restoreConversation(channelId, source.reading);
+    }
+    setPage("conversation");
+  });
+  useLayoutEffect(() => {
+    if (
+      traversalSource?.kind === "search" &&
+      traversalSource.policy !== search.policyKey
+    )
+      browser.revoke();
+  }, [traversalSource, search.policyKey, browser.revoke]);
   const manualThread =
     activeThread && closedRequest === position?.request.requestId;
   const currentMode = settings?.collapsedThreads;
@@ -2134,11 +2328,12 @@ export function ChannelsWorkspace({
       return () => setPage("navigation");
     if (readingBackVisible && !activeThread) return null;
     if (readingBackVisible) return closeThread;
+    if (browser.attempt && !browser.attempt.failure) return browser.cancelStep;
     if (manualThread) return closeThread;
     if (savedSource) return returnToSaved;
+    if (canReturnToResults) return returnToResults;
     if (collectionDestination) return returnToCollection;
     if (collections.view && !position) return () => collections.close();
-    if (canReturnToResults) return returnToResults;
     if (visibleSearchPanel) return search.back;
     return activeThread ? closeThread : null;
   }
@@ -2214,6 +2409,7 @@ export function ChannelsWorkspace({
     workspace,
     presentationScope,
     displayedTitle,
+    browser.position ? position?.resultFile : undefined,
   );
   const reader = usePublishedReaderWindow(
     presentationScope,
@@ -2727,7 +2923,11 @@ export function ChannelsWorkspace({
       </div>
     ) : null;
   const content = (
-    <div ref={host} className="workspace-window">
+    <div
+      ref={host}
+      className="workspace-window"
+      onFocusCapture={retainResultControl}
+    >
       <ChannelsFrame
         language={language}
         standalonePanel={
@@ -3057,9 +3257,10 @@ export function ChannelsWorkspace({
                   : undefined
               }
             />
-          ) : position &&
-            (!pinsFromInfo ||
-              collectionDestination) ? null : collections.view &&
+          ) : browser.handoff ||
+            (position &&
+              (!pinsFromInfo ||
+                collectionDestination)) ? null : collections.view &&
             collections.mentionState &&
             !mentionPolicyChanged &&
             collections.view.kind === "mentions" ? (
@@ -3121,7 +3322,7 @@ export function ChannelsWorkspace({
               close={closeCollection}
             />
           ) : (
-            search.panel
+            visibleSearchPanel
           )
         }
         threadReturn={readingInThread ? readingBar : undefined}
@@ -3170,7 +3371,41 @@ export function ChannelsWorkspace({
                     {collectionReadingStatus}
                   </CollectionResultSteps>
                 )}
-                {collectionOrigin &&
+                {traversal && traversalSource && (
+                  <ResultTraversalBar
+                    source={traversalSource}
+                    position={traversal}
+                    language={language}
+                    team={teamName}
+                    attempt={browser.attempt}
+                    open={(delta, control, fromButton) => {
+                      void browser.step(delta, (target, signal, refuse) =>
+                        openTraversalResult(
+                          traversalSource,
+                          target,
+                          signal,
+                          control,
+                          traversalSource.kind === "search"
+                            ? { refuse, arrow: fromButton ? delta : undefined }
+                            : {},
+                        ),
+                      );
+                    }}
+                    blocked={
+                      !online ||
+                      workspace.messages.dialogOpen ||
+                      Boolean(attachments.selected) ||
+                      Boolean(reader.opening) ||
+                      Boolean(actions.anchor)
+                    }
+                    back={returnToResults}
+                    end={endTraversal}
+                  >
+                    {collectionReadingStatus}
+                  </ResultTraversalBar>
+                )}
+                {!browsingCollection &&
+                  collectionOrigin &&
                   collectionDestination &&
                   (collectionDestination.kind === "pins" ? (
                     <button
@@ -3219,15 +3454,6 @@ export function ChannelsWorkspace({
                       {collectionReadingStatus}
                     </CollectionResultSteps>
                   ))}
-                {search.origin && !position.system && (
-                  <button
-                    type="button"
-                    className="search-return"
-                    onClick={returnToResults}
-                  >
-                    {search.backLabel}
-                  </button>
-                )}
               </>
             )
           )
@@ -3683,10 +3909,19 @@ export function ChannelsWorkspace({
           onClose={closeTeamChoice}
         />
       )}
-      {actions.notice && !revocationActive && (
+      {actions.notice && !revocationActive && !resultRevocation && (
         <div className="post-action-notice" role="status">
           {actions.notice.message}
         </div>
+      )}
+      {resultRevocation && (
+        <span className="post-action-notice saved-return-notice" role="status">
+          {resultRevocation.team
+            ? searchCopy[language].revokedOrigin(resultRevocation.team)
+            : resultRevocation.row
+              ? searchCopy[language].rowUnavailable
+              : searchCopy[language].returnUnavailable}
+        </span>
       )}
       {(savedSource || savedRevoked) && (
         <div role="status">
@@ -3711,7 +3946,9 @@ export function ChannelsWorkspace({
     <PublishedLinkNavigation.Provider value={linkNavigation}>
       <AttachmentWindow value={attachments}>
         <PublishedReaderWindow value={reader.value}>
-          <PostActionScope value={actions}>{content}</PostActionScope>
+          <SearchPostHighlight value={searchHighlight}>
+            <PostActionScope value={actions}>{content}</PostActionScope>
+          </SearchPostHighlight>
           {composerFiles && (
             <span className="draft-announcement" role="status">
               {fileAnnouncement}

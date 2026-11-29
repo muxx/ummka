@@ -1,6 +1,15 @@
-import { type ReactNode, useEffect, useEffectEvent } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { usesMacOSOverlay } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { ResultStepFailure } from "../entry/use-result-browser.ts";
+import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
 import { collectionCopy } from "./collection-copy.ts";
 import "./collection-result-steps.css";
 
@@ -11,6 +20,21 @@ const copy = {
     end: "Finish browsing the list",
     position: (index: number, total: number) => `${index} of ${total}`,
     partial: "The rest of the list hasn’t loaded yet.",
+    first: "This is the first result.",
+    last: "This is the last result.",
+    more: "The next results haven’t loaded yet.",
+    searchPrevious: "Previous result",
+    searchNext: "Next result",
+    searchEnd: "Finish browsing results",
+    opening: (number: number, total: string) =>
+      `Opening ${number} of ${total}…`,
+    failures: {
+      unavailable: (n: number) => `Result ${n} is unavailable`,
+      deleted: (n: number) => `Result ${n} was deleted`,
+      unattached: (n: number) =>
+        `File ${n} is no longer attached to its message`,
+      failed: (n: number) => `Couldn’t open result ${n}`,
+    },
   },
   ru: {
     previous: "Предыдущее в списке",
@@ -18,6 +42,20 @@ const copy = {
     end: "Закончить просмотр списка",
     position: (index: number, total: number) => `${index} из ${total}`,
     partial: "Список загружен не до конца",
+    first: "Это первый результат",
+    last: "Это последний результат",
+    more: "Дальше результаты ещё не загружены",
+    searchPrevious: "Предыдущий результат",
+    searchNext: "Следующий результат",
+    searchEnd: "Закончить просмотр результатов",
+    opening: (number: number, total: string) =>
+      `Открываем ${number} из ${total}…`,
+    failures: {
+      unavailable: (n: number) => `Результат ${n} недоступен`,
+      deleted: (n: number) => `Результат ${n} удалён`,
+      unattached: (n: number) => `Файл ${n} больше не в сообщении`,
+      failed: (n: number) => `Не удалось открыть результат ${n}`,
+    },
   },
 };
 
@@ -30,6 +68,7 @@ export function CollectionResultSteps({
   sourceTeam,
   remind,
   blocked,
+  search,
   back,
   end,
   children,
@@ -39,7 +78,18 @@ export function CollectionResultSteps({
   backLabel: string;
   language: EntryLanguage;
   blocked: boolean;
-  back: () => void;
+  search?: {
+    query: string;
+    tab: string;
+    backName: string;
+    team?: string;
+    attempt?: {
+      direction: -1 | 1;
+      number: number;
+      failure?: ResultStepFailure;
+    } | null;
+  };
+  back: (control: HTMLButtonElement) => void;
   end: (control: HTMLButtonElement) => void;
   children?: ReactNode;
 } & (
@@ -48,7 +98,9 @@ export function CollectionResultSteps({
         index: number;
         count: number;
         partial: boolean;
-        open: (delta: -1 | 1, control: HTMLElement) => void;
+        rowId?: string;
+        pending?: boolean;
+        open: (delta: -1 | 1, control: HTMLElement, button: boolean) => void;
       };
       sourceTeam?: never;
       remind?: never;
@@ -57,6 +109,47 @@ export function CollectionResultSteps({
 )) {
   const text = copy[language];
   const saved = collectionCopy[language];
+  const [notice, setNotice] = useState<{ text: string }>();
+  const controls = useRef<HTMLFieldSetElement>(null);
+  const focusedStep = useRef<{
+    rowId: string;
+    control: HTMLButtonElement;
+  }>(null);
+  const rowId = steps?.rowId;
+  const attempt = search?.attempt;
+  const waiting = useCollectionRefreshVisibility(
+    Boolean(attempt && !attempt.failure && steps?.pending),
+  );
+  useLayoutEffect(() => {
+    const previous = focusedStep.current;
+    if (!previous || !rowId || rowId === previous.rowId) return;
+    focusedStep.current = null;
+    const active = document.activeElement;
+    if (
+      (!previous.control.disabled && previous.control.isConnected) ||
+      (active !== previous.control && active !== document.body)
+    )
+      return;
+    controls.current
+      ?.querySelector<HTMLButtonElement>(
+        "button[data-result-step]:enabled, .collection-step-back:enabled",
+      )
+      ?.focus({ preventScroll: true });
+  }, [rowId]);
+  function move(delta: -1 | 1, control: HTMLElement, button = false) {
+    if (!steps || steps.pending || blocked) return;
+    const next = steps.index + delta;
+    if (next >= 0 && next < steps.count) {
+      setNotice(undefined);
+      if (!search && rowId && button && control instanceof HTMLButtonElement)
+        focusedStep.current = { rowId, control };
+      steps.open(delta, control, button);
+    } else if (rowId) {
+      setNotice({
+        text: next < 0 ? text.first : steps.partial ? text.more : text.last,
+      });
+    }
+  }
   const onStepKey = useEffectEvent((event: KeyboardEvent) => {
     if (
       blocked ||
@@ -75,14 +168,12 @@ export function CollectionResultSteps({
       remind();
       return;
     }
-    const delta = event.shiftKey ? -1 : 1;
-    if (steps.index + delta >= 0 && steps.index + delta < steps.count)
-      steps.open(
-        delta,
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : document.body,
-      );
+    move(
+      event.shiftKey ? -1 : 1,
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : document.body,
+    );
   });
   useEffect(() => {
     const handle = (event: KeyboardEvent) => onStepKey(event);
@@ -90,45 +181,99 @@ export function CollectionResultSteps({
     return () => window.removeEventListener("keydown", handle);
   }, []);
   const shortcut = usesMacOSOverlay ? "Meta+G" : "Control+G";
+  const prev = search ? text.searchPrevious : text.previous;
+  const next = search ? text.searchNext : text.next;
+  const finish = search ? text.searchEnd : text.end;
+  const total = steps && `${steps.count}${steps.partial ? "+" : ""}`;
+  const failed =
+    attempt?.failure && text.failures[attempt.failure](attempt.number);
+  const progress =
+    waiting && attempt && total
+      ? text.opening(attempt.number, total)
+      : undefined;
   return (
     <fieldset
-      className="collection-result-steps"
+      className={
+        search
+          ? "collection-result-steps result-traversal result-traversal-search"
+          : rowId
+            ? "collection-result-steps result-traversal"
+            : "collection-result-steps"
+      }
+      ref={controls}
       aria-label={name}
+      aria-busy={(search && steps?.pending) || undefined}
       data-cross-team={Boolean(sourceTeam) || undefined}
     >
       <span className="collection-step-source" aria-hidden="true">
         {icon}
-        <span>{name}</span>
+        <span>{search?.query ?? name}</span>
       </span>
       {steps ? (
         <>
-          <span
-            className="collection-step-count"
-            role="status"
-            title={steps.partial ? text.partial : undefined}
-          >
-            {text.position(steps.index + 1, steps.count)}
-            {steps.partial ? "+" : ""}
+          <span className="collection-step-position">
+            {search && (
+              <span className="collection-step-tab">· {search.tab} </span>
+            )}
+            <span
+              className="collection-step-count"
+              role="status"
+              data-failed={failed ? true : undefined}
+              data-waiting={progress ? true : undefined}
+              title={steps.partial ? text.partial : undefined}
+              aria-label={
+                search?.team && !failed && !progress && !notice
+                  ? `${text.position(steps.index + 1, steps.count)}${steps.partial ? "+" : ""}, ${saved.sourceTeam(search.team)}`
+                  : undefined
+              }
+            >
+              {failed ??
+                progress ??
+                (search ? notice?.text : undefined) ??
+                `${text.position(steps.index + 1, steps.count)}${steps.partial ? "+" : ""}`}
+            </span>
           </span>
           <button
             type="button"
             className="channels-icon-action"
-            aria-label={text.previous}
-            title={text.previous}
+            data-result-step="-1"
+            aria-label={prev}
+            title={search && steps.index === 0 ? text.first : prev}
             aria-keyshortcuts={`Shift+${shortcut}`}
-            disabled={blocked || steps.index === 0}
-            onClick={(event) => steps.open(-1, event.currentTarget)}
+            disabled={!search && (blocked || steps.index === 0)}
+            aria-disabled={
+              steps.pending ||
+              Boolean(search && (blocked || steps.index === 0)) ||
+              undefined
+            }
+            aria-busy={
+              (steps.pending && attempt?.direction === -1) || undefined
+            }
+            onClick={(event) => move(-1, event.currentTarget, true)}
           >
             <StepIcon path="m14 5-7 7 7 7" />
           </button>
           <button
             type="button"
             className="channels-icon-action"
-            aria-label={text.next}
-            title={text.next}
+            data-result-step="1"
+            aria-label={next}
+            title={
+              search && steps.index === steps.count - 1
+                ? steps.partial
+                  ? text.more
+                  : text.last
+                : next
+            }
             aria-keyshortcuts={shortcut}
-            disabled={blocked || steps.index === steps.count - 1}
-            onClick={(event) => steps.open(1, event.currentTarget)}
+            disabled={!search && (blocked || steps.index === steps.count - 1)}
+            aria-disabled={
+              steps.pending ||
+              Boolean(search && (blocked || steps.index === steps.count - 1)) ||
+              undefined
+            }
+            aria-busy={(steps.pending && attempt?.direction === 1) || undefined}
+            onClick={(event) => move(1, event.currentTarget, true)}
           >
             <StepIcon path="m10 5 7 7-7 7" />
           </button>
@@ -141,21 +286,31 @@ export function CollectionResultSteps({
       <button
         type="button"
         className="collection-step-back"
-        aria-label={sourceTeam && saved.savedBackIn(sourceTeam)}
+        aria-label={
+          search?.backName ?? (sourceTeam && saved.savedBackIn(sourceTeam))
+        }
         disabled={Boolean(sourceTeam) && blocked}
-        onClick={back}
+        aria-disabled={(!search && steps?.pending) || undefined}
+        onClick={(event) => {
+          if (search || !steps?.pending) back(event.currentTarget);
+        }}
       >
         {backLabel}
       </button>
       <button
         type="button"
         className="channels-icon-action"
-        aria-label={text.end}
-        title={text.end}
+        aria-label={finish}
+        title={finish}
         onClick={(event) => end(event.currentTarget)}
       >
         <StepIcon path="m6 6 12 12M18 6 6 18" />
       </button>
+      {!search && notice && (
+        <span className="post-action-notice saved-return-notice" role="status">
+          {notice.text}
+        </span>
+      )}
       {children}
     </fieldset>
   );

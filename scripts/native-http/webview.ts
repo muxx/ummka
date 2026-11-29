@@ -6,7 +6,11 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import https from "node:https";
 import type { Socket } from "node:net";
 import { json, text } from "node:stream/consumers";
-import { deniedPost, systemReply } from "../webview-check/link-examples.ts";
+import {
+  deniedPost,
+  systemReply,
+  systemRoot,
+} from "../webview-check/link-examples.ts";
 import type { SendMacKey } from "../webview-check/macos.ts";
 import { respondToAccount } from "./account.ts";
 import {
@@ -218,6 +222,17 @@ export function webviewServers(
   ];
   let stepIndex = 0;
   let pressWorkspaceBack: (() => Promise<void>) | undefined;
+  function fixtureReceipt() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  }
+  let searchStep: {
+    arrival: ReturnType<typeof fixtureReceipt>;
+    close: ReturnType<typeof fixtureReceipt>;
+  } | null = null;
   let androidIme: AndroidIme | undefined;
   const directoryImeSteps = [
     "directory-ime-back",
@@ -1762,6 +1777,19 @@ export function webviewServers(
       }
       return;
     }
+    if (
+      searchStep &&
+      url.pathname === `/browser-action-check/api/v4/posts/${systemRoot}/info`
+    ) {
+      assert.equal(req.method, "GET");
+      assert.equal(req.headers.authorization, "Bearer fixture-browser-action");
+      assert.equal(url.search, "");
+      assert(!visits.includes("search-step-pending-read"));
+      visits.push("search-step-pending-read");
+      res.once("close", searchStep.close.resolve);
+      searchStep.arrival.resolve();
+      return;
+    }
     const workspace = await respondToWorkspace(
       req,
       res,
@@ -2443,6 +2471,20 @@ export function webviewServers(
       );
       assert(clipboard && action);
       await clipboard(action);
+      visits.push(step);
+    } else if (step === "arm-search-step") {
+      assert(!searchStep && !visits.includes(step));
+      searchStep = {
+        arrival: fixtureReceipt(),
+        close: fixtureReceipt(),
+      };
+      visits.push(step);
+    } else if (step === "search-step-pending-back") {
+      assert(searchStep && pressWorkspaceBack && !visits.includes(step));
+      await searchStep.arrival.promise;
+      if (!(await press(pressWorkspaceBack))) return;
+      await searchStep.close.promise;
+      searchStep = null;
       visits.push(step);
     } else if (step === "search-result-back") {
       const marker = "android-" + step;
@@ -3199,6 +3241,9 @@ export function webviewServers(
           "copy-false",
           "copy-unset",
           "android-search-result-back",
+          "arm-search-step",
+          "search-step-pending-read",
+          "search-step-pending-back",
           "browser-action-confirmed",
           "live-search-posts",
           "live-window-thread",

@@ -76,7 +76,8 @@ export async function inspectPostTarget(
       throw new TypeError(
         "Post and destination belong to different Mattermost channels.",
       );
-    if (!anchor.post) return { kind: "unavailable" } as const;
+    if (!anchor.post)
+      return { kind: anchor.deleted ? "deleted" : "unavailable" } as const;
     return { kind: "ready", teamId: step.teamId, ...anchor } as const;
   } catch (error) {
     signal?.throwIfAborted();

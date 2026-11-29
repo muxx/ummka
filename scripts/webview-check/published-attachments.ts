@@ -1,6 +1,6 @@
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
-
+import { searchHighlightName } from "../../src/channels/search-post-highlight.ts";
 import { openNativeRestConnection } from "../../src/mattermost/native-rest.ts";
 
 export async function verifyAttachmentReturn(
@@ -82,6 +82,22 @@ export async function verifySearchAttachment(
     },
     { timeout: 10_000 },
   );
+  const highlighted = CSS.highlights?.get(searchHighlightName);
+  if (!highlighted?.size)
+    throw Error("The native WebView did not paint Search match ranges");
+  const ranges = Array.from(highlighted);
+  if (
+    !ranges.some(
+      (range) =>
+        range instanceof Range &&
+        range.toString() === "fixture" &&
+        matchedPost.contains(range.startContainer) &&
+        matchedPost.contains(range.endContainer),
+    )
+  )
+    throw Error(
+      "The Search match did not belong to the confirmed published post",
+    );
   const backDriver = await openNativeRestConnection(
     `https://127.0.0.1:${controlPort}`,
   );
@@ -102,7 +118,7 @@ export async function verifySearchAttachment(
     await backDriver.close();
   }
   flushSync(() =>
-    fireEvent.click(ui.getByRole("button", { name: "Back to results" })),
+    fireEvent.click(ui.getByRole("button", { name: /^Back to results/ })),
   );
   results = within(
     await ui.findByRole("complementary", { name: "Search results" }),
@@ -110,7 +126,8 @@ export async function verifySearchAttachment(
   await waitFor(() => {
     if (
       document.activeElement !== results.getByRole("button", fileAction) ||
-      channel.value !== draft
+      channel.value !== draft ||
+      CSS.highlights.has(searchHighlightName)
     )
       throw Error(
         "Returning did not restore the original file and channel draft",

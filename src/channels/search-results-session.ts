@@ -27,6 +27,10 @@ export function searchRowsDenied(error: unknown) {
   );
 }
 
+export function searchRowsUnauthorized(error: unknown) {
+  return error instanceof ResponseError && error.response.status === 401;
+}
+
 function resultTab<Row extends { id: string }>(
   read: (page: number, signal: AbortSignal) => Promise<Page<Row>>,
   changed: () => void,

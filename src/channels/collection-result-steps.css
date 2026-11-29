@@ -39,6 +39,41 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.collection-step-position {
+  display: contents;
+}
+.result-traversal-search .collection-step-position {
+  display: inline;
+  flex: 0 1 auto;
+  overflow-wrap: anywhere;
+}
+.result-traversal-search .collection-step-tab {
+  font-weight: 500;
+}
+.result-traversal-search .collection-step-count {
+  white-space: normal;
+}
+.result-traversal-search .collection-step-count[data-failed] {
+  color: var(--error);
+}
+.result-traversal-search .collection-step-count[data-waiting] {
+  color: var(--muted);
+}
+.result-traversal-search .channels-icon-action:hover {
+  background: transparent;
+}
+@media (hover: hover) {
+  .result-traversal-search
+    .channels-icon-action:not([aria-disabled="true"]):hover {
+    background: var(--row-hover);
+  }
+}
+.result-traversal-search .channels-icon-action[aria-disabled="true"],
+.result-traversal-search .channels-icon-action[aria-disabled="true"]:hover {
+  color: var(--muted);
+  background: transparent;
+  cursor: default;
+}
 .collection-result-steps .channels-icon-action {
   width: 32px;
   height: 32px;
@@ -48,7 +83,8 @@
   color: var(--muted);
   opacity: 0.6;
 }
-.collection-result-steps .channels-icon-action:not(:disabled):hover {
+.collection-result-steps:not(.result-traversal-search)
+  .channels-icon-action:not(:disabled):hover {
   background: var(--canvas);
 }
 .collection-result-steps .collection-step-back {
@@ -66,6 +102,7 @@
 .collection-step-back:hover {
   text-decoration: underline;
 }
+.result-traversal-search .collection-step-back,
 .collection-result-steps[data-cross-team] .collection-step-back {
   white-space: nowrap;
 }
@@ -88,6 +125,24 @@
   }
   .collection-result-steps .collection-step-back {
     min-height: 44px;
+  }
+  .result-traversal-search {
+    min-height: 49px;
+  }
+  .result-traversal-search .channels-icon-action {
+    flex: 0 0 44px;
+    width: 44px;
+    height: 44px;
+  }
+  .result-traversal-search .collection-step-source {
+    display: flex;
+  }
+  .result-traversal-search .collection-step-tab,
+  .result-traversal-search .collection-step-source svg {
+    display: none;
+  }
+  .result-traversal-search .collection-step-position {
+    max-width: 42%;
   }
 }
 @container (width <= 420px) {

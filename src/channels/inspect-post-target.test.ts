@@ -107,7 +107,7 @@ test("a standalone file stops before a membership read", async () => {
   expect(account.readPostAnchor).not.toHaveBeenCalled();
 });
 
-test("a deleted post is unavailable through either its permalink or its file", async () => {
+test("a locally withheld anchor is unavailable through either its permalink or its file", async () => {
   for (const input of [source, fileSource]) {
     const account = fixture();
     account.readPostAnchor.mockResolvedValueOnce({
@@ -118,6 +118,26 @@ test("a deleted post is unavailable through either its permalink or its file", a
     expect(await inspectPostTarget(account, input, teamId)).toEqual({
       kind: "unavailable",
     });
+  }
+});
+
+test("a signed deleted anchor is distinguished from a refusal or unclassified absence", async () => {
+  const account = fixture();
+  account.readPostAnchor.mockResolvedValueOnce({
+    postId,
+    channelId,
+    post: null,
+    deleted: true,
+  });
+  expect(await inspectPostTarget(account, source, teamId)).toEqual({
+    kind: "deleted",
+  });
+  for (const status of [403, 404]) {
+    const response = new ResponseError(new Response(null, { status }));
+    account.readPostAnchor.mockRejectedValueOnce(response);
+    const target = inspectPostTarget(account, source, teamId);
+    if (status === 403) await expect(target).rejects.toBe(response);
+    else await expect(target).resolves.toEqual({ kind: "unavailable" });
   }
 });
 
