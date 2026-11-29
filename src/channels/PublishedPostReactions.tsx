@@ -25,6 +25,7 @@ import type { EmojiGridEntry } from "./emoji-grid-layout.ts";
 import {
   postReactionBadges,
   postReactionDecision,
+  selectedReactionName,
 } from "./post-reaction-actions.ts";
 import { firstGrapheme } from "./profile-initials.ts";
 import { useStandardEmojiLookup } from "./standard-emoji-lookup.ts";
@@ -162,6 +163,7 @@ function ReactionToolbar({
 }) {
   const history = composerEmojiHistory(scope.account);
   const recent = useSyncExternalStore(history.subscribe, history.getSnapshot);
+  const standard = useStandardEmojiLookup();
   const showQuick =
     useContext(DisplayPreferences)?.oneClickReactionsEnabled !== false;
   const access = scope.getAccess(post.channelId);
@@ -198,22 +200,41 @@ function ReactionToolbar({
       {showQuick &&
         recent.slice(0, 3).map((entry) => {
           const name = entry.name;
-          const mine = Boolean(badges.get(name)?.own);
+          const target =
+            entry.kind === "standard"
+              ? selectedReactionName(
+                  badges,
+                  name,
+                  (alias) => standard?.(alias)?.primaryName,
+                )
+              : name;
+          const mine = Boolean(badges.get(target)?.own);
+          const unavailable =
+            Boolean(blocked) || access[mine ? "remove" : "add"] !== "allowed";
           return (
             <button
               key={name}
               type="button"
               className="post-reaction-quick"
               aria-pressed={mine}
-              aria-disabled={Boolean(blocked) || undefined}
+              aria-disabled={unavailable || undefined}
               aria-busy={blocked?.kind === "pending" || undefined}
-              aria-label={`${scope.text.add} :${name}:`}
+              aria-label={`${mine ? scope.text.remove : scope.text.add} :${name}:`}
               title={`:${name}:`}
               onClick={(event) => {
-                if (blocked) return;
+                if (unavailable) return;
                 const anchor = menuAnchor ?? event.currentTarget;
                 dismiss?.();
-                void scope.submit({ post, surface, anchor }, entry);
+                void scope.submit(
+                  { post, surface, anchor },
+                  entry,
+                  undefined,
+                  post.reactions === undefined
+                    ? "toggle"
+                    : mine
+                      ? "remove"
+                      : "add",
+                );
               }}
             >
               <ReactionFace
@@ -317,9 +338,11 @@ function Badge({
       const ownsRow = current.current;
       requestAnimationFrame(() => {
         if (!ownsRow(row) || document.activeElement !== document.body) return;
-        const action = row.querySelector<HTMLElement>(
-          ".post-reaction-palette, .timeline-post-actions",
-        );
+        const action = [
+          ...row.querySelectorAll<HTMLElement>(
+            ".post-reaction-palette, .timeline-post-actions",
+          ),
+        ].find((control) => control.getClientRects().length > 0);
         (action ?? row).focus({ preventScroll: true });
       });
     };
@@ -585,13 +608,11 @@ function ReactionPalette({
         ? lookup?.(entry.name)?.primaryName
         : undefined;
     if (canonical) {
-      const aliases = names.filter(
-        (name) => lookup?.(name)?.primaryName === canonical,
+      target = selectedReactionName(
+        badges,
+        canonical,
+        (name) => lookup?.(name)?.primaryName,
       );
-      target =
-        aliases.find((name) => badges.get(name)?.own) ??
-        aliases[0] ??
-        canonical;
     }
     const result = postReactionDecision(badges, target, "toggle", access);
     if (result === "add" || result === "remove") return undefined;

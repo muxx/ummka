@@ -3090,6 +3090,7 @@ export function ChannelsWorkspace({
     language,
     route: presentationScope,
     threadRootId: panePost?.rootId ?? panePost?.id,
+    preferThread: compact || inbox.visible,
     getAccess(id) {
       const room = ownPostRoom(id);
       const limit = policy.server.value?.uniqueReactionLimit;

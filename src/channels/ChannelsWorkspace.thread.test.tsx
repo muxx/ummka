@@ -148,7 +148,7 @@ function mount(
     coordination?: ReturnType<typeof createThreadReadCoordination>;
     directoryPermissions?: string[];
     reactions?: Reaction[];
-    quickReactions?: boolean;
+    quickReactions?: boolean | null;
     editWindowSeconds?: string;
     eventSlot?: { current: OpenEventTarget | null };
   } = {},
@@ -434,6 +434,24 @@ function mount(
     subscribeToPostActivity: vi.fn(() => () => {}),
   };
   const viewer = options.viewer ?? userId;
+  function reactionPreferences(value?: boolean | null) {
+    const preferences = sidebarPreferences(
+      viewer,
+      typeof value === "boolean"
+        ? [
+            {
+              userId: viewer,
+              category: "display_settings",
+              name: "one_click_reactions_enabled",
+              value: String(value),
+            },
+          ]
+        : [],
+    );
+    return value === null
+      ? { ...preferences, display: undefined }
+      : preferences;
+  }
   const coordination = options.coordination ?? createThreadReadCoordination();
   const workspace: TeamWorkspace = {
     commandCatalog: null,
@@ -500,19 +518,7 @@ function mount(
           { IsLicensed: options.editWindowSeconds ? "true" : "false" },
         ),
       },
-      user: sidebarPreferences(
-        viewer,
-        options.quickReactions === undefined
-          ? []
-          : [
-              {
-                userId: viewer,
-                category: "display_settings",
-                name: "one_click_reactions_enabled",
-                value: String(options.quickReactions),
-              },
-            ],
-      ),
+      user: reactionPreferences(options.quickReactions),
       userReadFailed: false,
       reloadUser: vi.fn(),
       retry: vi.fn(),
@@ -535,6 +541,17 @@ function mount(
     saved,
     writeSavedPost,
     unmount: view.unmount,
+    confirmQuickReactions(value?: boolean) {
+      view.rerender(
+        <ChannelsWorkspace
+          language="en"
+          workspace={{
+            ...workspace,
+            policy: { ...workspace.policy, user: reactionPreferences(value) },
+          }}
+        />,
+      );
+    },
     publishReaction(postId: string, reactions: Reaction[]) {
       const row = rows.find((row) => row.id === postId);
       if (row) rows[rows.indexOf(row)] = { ...row, reactions };
@@ -4134,7 +4151,14 @@ test("published counters keep exact names and the prior own state during removal
   const badge = await shown.findByRole("button", {
     name: /^Reaction eyes, 1: You/,
   });
-  await shown.findByRole("button", { name: "Add reaction :eyes:" });
+  await shown.findByRole("button", { name: "Remove reaction :eyes:" });
+  const palette = row.querySelector<HTMLButtonElement>(
+    ".post-reaction-palette",
+  );
+  if (!palette) throw Error("Missing channel palette action");
+  vi.spyOn(palette, "getClientRects").mockReturnValue([
+    new DOMRect(0, 0, 28, 28),
+  ] as unknown as DOMRectList);
   expect(
     shown.getByRole("button", { name: /^Reaction thumbsup, 1/ }),
   ).toBeTruthy();
@@ -4164,6 +4188,38 @@ test("published counters keep exact names and the prior own state during removal
       row.querySelector(".post-reaction-palette"),
     ),
   );
+});
+
+test("confirmed one-click preference updates the legacy default in an already open workspace", async () => {
+  const recorded = fixtureReaction(root.id, "thumbsup");
+  const account = mount(true, true, {
+    quickReactions: null,
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [recorded],
+  });
+  account.readRecentEmoji.mockResolvedValue([{ kind: "standard", name: "+1" }]);
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing ordinary channel message");
+  const shown = within(row);
+  const quick = await shown.findByRole("button", {
+    name: "Remove reaction :+1:",
+  });
+  expect(quick.getAttribute("aria-pressed")).toBe("true");
+  account.confirmQuickReactions(false);
+  expect(
+    shown.queryByRole("button", { name: "Remove reaction :+1:" }),
+  ).toBeNull();
+  expect(
+    shown.getByRole("button", { name: /^Reaction thumbsup,/ }),
+  ).toBeTruthy();
+  expect(
+    shown.getAllByRole("button", { name: "Add reaction" }).length,
+  ).toBeGreaterThan(0);
+  account.confirmQuickReactions();
+  expect(
+    await shown.findByRole("button", { name: "Remove reaction :+1:" }),
+  ).toBeTruthy();
+  expect(account.readPostReactions).not.toHaveBeenCalled();
 });
 
 test("a lost reply reaction keeps its original thread and retries only the read", async () => {

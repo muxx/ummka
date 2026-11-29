@@ -32,6 +32,7 @@ type Operation =
   | { kind: "pending" }
   | {
       kind: "unconfirmed";
+      surface: PostSurface;
       receipt: Unconfirmed;
       reading?: boolean;
       failed?: "network" | "forbidden";
@@ -59,6 +60,7 @@ type Owner = {
 const publishedReactionText = {
   en: {
     add: "Add reaction",
+    remove: "Remove reaction",
     more: "Other emoji",
     check: "Check",
     participants: "Reaction participants",
@@ -97,6 +99,7 @@ const publishedReactionText = {
   },
   ru: {
     add: "Добавить реакцию",
+    remove: "Снять реакцию",
     more: "Другие",
     check: "Проверить",
     participants: "Реакции",
@@ -143,6 +146,7 @@ export function usePublishedReactions({
   language,
   route,
   threadRootId,
+  preferThread,
   getAccess,
   participant,
   sessionIssue,
@@ -152,6 +156,7 @@ export function usePublishedReactions({
   language: EntryLanguage;
   route: string;
   threadRootId?: string;
+  preferThread: boolean;
   getAccess(channelId: string): PostReactionAccess | undefined;
   participant(userId: string): { name: string; username: string } | undefined;
   sessionIssue(issue: "session" | "unauthorized"): void;
@@ -281,7 +286,11 @@ export function usePublishedReactions({
       );
       if (!owns(active)) return;
       if (result.kind === "unconfirmed") {
-        unconfirmed = { kind: "unconfirmed", receipt: result };
+        unconfirmed = {
+          kind: "unconfirmed",
+          surface: source.surface,
+          receipt: result,
+        };
         if (palette) dismiss(palette);
         return;
       }
@@ -408,8 +417,14 @@ export function usePublishedReactions({
     account,
     getAccess,
     operation: (postId: string) => operations.get(postId),
-    statusSurface: (post: Post) =>
-      threadRootId === (post.rootId || post.id) ? "thread" : "channel",
+    statusSurface(post: Post) {
+      const operation = operations.get(post.id);
+      return threadRootId === (post.rootId || post.id) &&
+        (preferThread ||
+          (operation?.kind === "unconfirmed" && operation.surface === "thread"))
+        ? "thread"
+        : "channel";
+    },
     participant(id: string) {
       const person = participant(id);
       return id === userId

@@ -309,6 +309,10 @@ button.post-reaction,
     min-inline-size: 36px;
     border-radius: 18px;
   }
+  .post-reaction-add {
+    min-inline-size: 44px;
+    border-color: var(--divider);
+  }
   .post-reaction-people-heading button,
   .post-reaction-status button {
     min-block-size: 44px;

@@ -25,6 +25,20 @@ export function postReactionBadges(
   return badges;
 }
 
+export function selectedReactionName(
+  badges: ReadonlyMap<string, Readonly<Badge>>,
+  canonical: string,
+  standardName: (name: string) => string | undefined,
+) {
+  let first: string | undefined;
+  for (const [name, badge] of badges) {
+    if (standardName(name) !== canonical) continue;
+    if (badge.own) return name;
+    first ??= name;
+  }
+  return first ?? canonical;
+}
+
 export type PostReactionAccess = {
   online: boolean;
   archived: boolean;
