@@ -107,6 +107,10 @@ import {
 } from "./sidebar-corrections.ts";
 import { correctSinglePost } from "./single-post-correction.ts";
 import { readSource, snapshotSources } from "./sources.ts";
+import {
+  correctTeamIcon,
+  correctTeamIconVersion,
+} from "./team-icon-correction.ts";
 import { correctTeamMemberRequest } from "./team-member-correction.ts";
 import {
   correctThreadListModel,
@@ -1410,6 +1414,11 @@ test("retains the catalog operations, security and transitive models", () => {
     if (source.operationId === "CanUserDirectMessage")
       expected = correctDmCapability(source, read("sharedchannels.yaml"), path);
     if (path === profileImage) expected = correctProfileImage(source);
+    if (id === "GetTeamIcon")
+      expected = correctTeamIcon(
+        source,
+        object(at(read("teams-12.1.0.yaml"), key), id),
+      );
     if (customEmojiReadOps.has(id)) {
       expected = correctCustomEmojiRead(
         source,
@@ -1505,6 +1514,11 @@ test("retains the catalog operations, security and transitive models", () => {
     if (name === "User") expected = correctUserProfile(object(source, name));
     if (["Channel", "ChannelMember", "TeamMember"].includes(name))
       expected = correctSidebarSchema(name, object(source, name));
+    if (name === "Team")
+      expected = correctTeamIconVersion(
+        object(source, name),
+        read("definitions-12.1.0.yaml"),
+      );
     if (name === "Channel" || name === "Team")
       expected = correctDirectoryFlags(
         name,
@@ -2406,6 +2420,7 @@ const {
   Configuration,
   DraftsApi,
   SystemApi,
+  TeamsApi,
   FilesApi,
   FileInfoListToJSON,
   PostsApi,
@@ -2427,6 +2442,95 @@ const {
   TeamMemberFromJSON,
   TeamMemberToJSON,
 } = await import(pathToFileURL(resolve(work, "compiled/index.js")).href);
+test("pins both source versions before correcting team icon metadata and binary content", () => {
+  const path = "/api/v4/teams/{team_id}/image";
+  const source = object(at(read("teams.yaml"), [path, "get"]), path);
+  const reference = object(at(read("teams-12.1.0.yaml"), [path, "get"]), path);
+  const model = ["components", "schemas", "Team"];
+  const team = object(at(definitions, model), "Team");
+  const newer = read("definitions-12.1.0.yaml");
+  const wireVersion = { type: "integer", format: "int64" };
+  assert.deepEqual(
+    at(contract, [
+      "components",
+      "schemas",
+      "Team",
+      "properties",
+      "last_team_icon_update",
+    ]),
+    wireVersion,
+  );
+  assert.deepEqual(
+    at(contract, ["paths", path, "get", "responses", "200", "content"]),
+    { "image/png": { schema: { type: "string", format: "binary" } } },
+  );
+  for (const target of ["baseline", "reference"]) {
+    const legacy = structuredClone(source);
+    const updated = structuredClone(reference);
+    const operation = target === "baseline" ? legacy : updated;
+    object(at(operation, ["responses", "200"]), path).content = {};
+    assert.throws(() => correctTeamIcon(legacy, updated), /Review GetTeamIcon/);
+
+    const legacyTeam = structuredClone(team);
+    const updatedDefinitions = structuredClone(newer);
+    const updatedTeam = object(at(updatedDefinitions, model), "Team");
+    const candidate = target === "baseline" ? legacyTeam : updatedTeam;
+    object(candidate.properties, "Team properties").last_team_icon_update =
+      wireVersion;
+    assert.throws(
+      () => correctTeamIconVersion(legacyTeam, updatedDefinitions),
+      /Review Team\.last_team_icon_update/,
+    );
+  }
+});
+
+test("the team icon SDK keeps absent and numeric versions and streams PNG at the install prefix", async () => {
+  const teamId = "t".repeat(26);
+  const stamp = 1577934245000;
+  const bytes = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
+  const wire: Request[] = [];
+  const client = new TeamsApi(
+    new Configuration({
+      basePath: "https://fixture.invalid/mattermost/install",
+      accessToken: "team-fixture",
+      fetchApi: async (url: string, init: RequestInit) => {
+        wire.push(new Request(url, init));
+        return new Response(bytes, {
+          headers: { "Content-Type": "image/png" },
+        });
+      },
+    }),
+  );
+  for (const u of [stamp, undefined]) {
+    const result = await client.getTeamIcon({ teamId, u });
+    assert.ok(result instanceof Blob);
+    assert.equal(result.type, "image/png");
+    assert.deepEqual(new Uint8Array(await result.arrayBuffer()), bytes);
+    const request = wire.pop();
+    assert.ok(request);
+    assert.equal(request.method, "GET");
+    assert.equal(request.headers.get("Authorization"), "Bearer team-fixture");
+    const url = new URL(request.url);
+    assert.equal(
+      url.pathname,
+      `/mattermost/install/api/v4/teams/${teamId}/image`,
+    );
+    assert.equal(url.search, u === undefined ? "" : `?_=${u}`);
+    assert.equal(request.body, null);
+  }
+  for (const value of [undefined, 0, stamp]) {
+    const input =
+      value === undefined
+        ? { id: teamId }
+        : { id: teamId, last_team_icon_update: value };
+    assert.equal(TeamFromJSON(input).lastTeamIconUpdate, value);
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(TeamToJSON(TeamFromJSON(input)))),
+      input,
+    );
+  }
+});
+
 test("draft SDK keeps nullable acknowledgements and sends the exact writes", async () => {
   const writes: Request[] = [];
   const drafts = new DraftsApi(
