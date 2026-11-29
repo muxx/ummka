@@ -83,10 +83,6 @@
   cursor: pointer;
   --focus-offset: -2px;
 }
-.panel-tabs .panel-tabs__tab:hover {
-  background: var(--row-hover);
-  color: var(--text);
-}
 .panel-tabs .panel-tabs__tab[aria-selected="true"] {
   border-block-end-color: var(--accent);
   color: var(--text);
