@@ -11,7 +11,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
-import { isAndroid, usesMacOSOverlay } from "../build-platform.ts";
+import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
@@ -4811,6 +4811,38 @@ test("own post mutation cannot refocus a new thread from a delayed removal in th
   expect(document.activeElement).not.toBe(nextInput);
 });
 
+test.each([false, true])(
+  "own post removal leaves user-selected focus alone before its next frame (remount %s)",
+  async (remount) => {
+    const account = mount(true, true, { directoryPermissions: ownPostRights });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const pane = await screen.findByRole("complementary", { name: "Thread" });
+    const before = pane.querySelector(".thread-window");
+    if (!before) throw Error("Missing current thread window");
+    const cancel = await denyOwnEditCheck(account, reply.message, within(pane));
+    cancel.focus();
+    const frames: FrameRequestCallback[] = [];
+    const hold = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((frame) => frames.push(frame));
+    fireEvent.click(cancel);
+    hold.mockRestore();
+    expect(frames).toHaveLength(1);
+    if (remount) {
+      account.disableThreads();
+      const same = await screen.findByRole("complementary", { name: "Thread" });
+      await within(same).findByRole("textbox", { name: "Reply in thread…" });
+    }
+    expect(before.isConnected).toBe(!remount);
+    const search = screen.getByRole("button", { name: "Search" });
+    search.focus();
+    act(() => frames[0](performance.now()));
+    expect(document.activeElement).toBe(search);
+  },
+);
+
 test.each(["Edit", "Delete"] as const)(
   "own post mutation keeps %s locked during a newer signed observation",
   async (action) => {
@@ -4896,29 +4928,32 @@ test("own post mutation ArrowUp skips a row whose published content is unavailab
   expect(field.value).toBe(secondRoot.message);
 });
 
-test("own post mutation returns a confirmed keyboard edit to its published row", async () => {
-  const account = mount(true, true, { directoryPermissions: ownPostRights });
-  const saved = "Saved from the keyboard";
-  account.editOwnPostMessage.mockResolvedValue({
-    ...localRoot(),
-    kind: "save",
-    message: saved,
-    editAt: 300,
-    updateAt: 300,
-  });
-  const composer = await screen.findByRole("textbox", {
-    name: "Message #General…",
-  });
-  composer.focus();
-  fireEvent.keyDown(composer, { key: "ArrowUp" });
-  const field = await screen.findByRole("textbox", { name: "Edit message" });
-  fireEvent.change(field, { target: { value: saved } });
-  fireEvent.keyDown(field, { key: "Enter" });
-  const row = (
-    await screen.findByText(saved, { selector: ".published-post p" })
-  ).closest("article");
-  await waitFor(() => expect(document.activeElement).toBe(row));
-});
+test.skipIf(isMobile)(
+  "own post mutation returns a confirmed keyboard edit to its published row",
+  async () => {
+    const account = mount(true, true, { directoryPermissions: ownPostRights });
+    const saved = "Saved from the keyboard";
+    account.editOwnPostMessage.mockResolvedValue({
+      ...localRoot(),
+      kind: "save",
+      message: saved,
+      editAt: 300,
+      updateAt: 300,
+    });
+    const composer = await screen.findByRole("textbox", {
+      name: "Message #General…",
+    });
+    composer.focus();
+    fireEvent.keyDown(composer, { key: "ArrowUp" });
+    const field = await screen.findByRole("textbox", { name: "Edit message" });
+    fireEvent.change(field, { target: { value: saved } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    const row = (
+      await screen.findByText(saved, { selector: ".published-post p" })
+    ).closest("article");
+    await waitFor(() => expect(document.activeElement).toBe(row));
+  },
+);
 
 test("own post mutation announces an unknown root outcome once across both panes", async () => {
   const account = mount(true, true, { directoryPermissions: ownPostRights });

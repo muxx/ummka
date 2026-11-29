@@ -244,8 +244,15 @@ export function useOwnPublishedPost(settings: Settings) {
         ? []
         : [...elements.slice(index + 1), ...elements.slice(0, index).reverse()];
     const route = current.current.route;
+    const initialFocus = document.activeElement;
     requestAnimationFrame(() => {
-      if (route !== current.current.route) return;
+      const focus = document.activeElement;
+      if (
+        route !== current.current.route ||
+        feed?.isConnected === false ||
+        (focus !== initialFocus && focus !== document.body)
+      )
+        return;
       const target =
         next.find((node) => node.isConnected) ??
         current.current.composerField(value.surface) ??
