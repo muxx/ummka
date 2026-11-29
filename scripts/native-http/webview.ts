@@ -3379,6 +3379,30 @@ export function webviewServers(
       if (step === "composer-ime-back") composerImeClosed = true;
       if (step === "emoji-ime-back") emojiImeClosed = true;
       if (directory) directoryImeStep++;
+    } else if (
+      step === "quick-switch-ime-show" ||
+      step === "quick-switch-ime-back"
+    ) {
+      const ime = androidIme;
+      assert(
+        ime &&
+          backSteps[stepIndex] === "quick-switch" &&
+          !visits.includes(step),
+      );
+      if (step === "quick-switch-ime-show") {
+        const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
+        assert(point);
+        if (
+          !(await press(() =>
+            ime.show(Number(point[1]), Number(point[2]), "docked"),
+          ))
+        )
+          return;
+      } else {
+        assert(visits.includes("quick-switch-ime-show"));
+        if (!(await press(() => ime.back()))) return;
+      }
+      visits.push(step);
     } else if (step === "directory-tap-result") {
       const tap = tapAndroid;
       const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
@@ -4253,6 +4277,8 @@ export function webviewServers(
           "copy-true",
           "copy-false",
           "copy-unset",
+          "quick-switch-ime-show",
+          "quick-switch-ime-back",
           "android-search-result-back",
           "arm-search-step",
           "search-step-pending-read",

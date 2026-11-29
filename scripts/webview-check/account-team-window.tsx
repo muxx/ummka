@@ -183,8 +183,7 @@ export async function checkSavedTeamWindow(
     const checkWorkspaceViewport = (stage: string) => {
       const viewport = document.scrollingElement;
       if (
-        !viewport ||
-        viewport.scrollTop !== 0 ||
+        viewport?.scrollTop !== 0 ||
         viewport.scrollHeight !== viewport.clientHeight
       )
         throw Error(

@@ -325,9 +325,42 @@ export async function verifyWorkspaceBack(
           ctrlKey: !mac,
         }),
       );
-      const picker = await ui.findByRole("dialog", { name: "Find a channel" });
-      // Keep the keyboard hidden so Android sends this Back to the app.
-      if (!mac) within(picker).getByRole("button", { name: "Close" }).focus();
+      const picker = await ui.findByRole<HTMLDialogElement>("dialog", {
+        name: "Find a channel",
+      });
+      if (!mac) {
+        const field = within(picker).getByRole("combobox");
+        // A trusted tap must show the docked keyboard before measuring the field.
+        const before = window.visualViewport?.height ?? window.innerHeight;
+        const { left, top, width, height } = field.getBoundingClientRect();
+        const x = Math.round((left + width / 2) * devicePixelRatio);
+        const y = Math.round((top + height / 2) * devicePixelRatio);
+        const endpoint = `${control.basePath}/api/v4/system/ping`;
+        const shown = await control.fetchApi(
+          `${endpoint}?step=quick-switch-ime-show&case=${x},${y}`,
+        );
+        if (shown.status !== 204) throw Error("Could not show the search IME");
+        await waitFor(() => {
+          const viewport = window.visualViewport;
+          const box = field.getBoundingClientRect();
+          if (
+            !viewport ||
+            viewport.height >= before - 40 ||
+            box.top < viewport.offsetTop ||
+            box.bottom > viewport.offsetTop + viewport.height ||
+            document.activeElement !== field ||
+            window.scrollY !== 0
+          )
+            throw Error(
+              `Quick switch input with the docked IME: field=${box.top}..${box.bottom}, viewport=${viewport?.offsetTop}+${viewport?.height} (before ${before}), focus=${document.activeElement === field}, rootY=${window.scrollY}`,
+            );
+        });
+        const closed = await control.fetchApi(
+          `${endpoint}?step=quick-switch-ime-back`,
+        );
+        if (closed.status !== 204 || !picker.open)
+          throw Error("Android keyboard Back closed Quick Switch");
+      }
       await press("quick-switch");
       await waitFor(
         () => {
