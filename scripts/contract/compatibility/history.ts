@@ -1992,6 +1992,7 @@ await checkChannelArchive(
   create,
   { id: reader.id, token: readerToken },
   { id: otherSaver.id, token: otherSaverToken },
+  token,
   version,
 );
 await checkIntegrationCards(
