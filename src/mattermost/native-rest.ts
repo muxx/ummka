@@ -16,6 +16,7 @@ import {
 } from "./account-channel-events.ts";
 import { accountChannelJoinRequests } from "./account-channel-join-request.ts";
 import { accountChannelReadState } from "./account-channel-read-state.ts";
+import { accountCommandSuggestions } from "./account-command-suggestions.ts";
 import {
   type CustomEmojiPage,
   readCustomEmoji,
@@ -812,6 +813,7 @@ export async function openAccountRestConnection(
     },
     ...accountChannelAudience(config, readWhileOpen),
     ...accountTeamChannelChanges(channels, withAccountLifetime),
+    ...accountCommandSuggestions(commands, withAccountLifetime),
     readChannelBookmarks(channelId: string, signal?: AbortSignal) {
       return readWhileOpen(
         () => readChannelBookmarks(config, channelId, signal),

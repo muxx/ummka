@@ -295,6 +295,11 @@ pub(crate) fn seed_check_sessions(
                 "fixture-second-session",
             ),
             (
+                &format!("{prefixed}/command-suggestions-peer"),
+                "bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "fixture-command-suggestions-peer",
+            ),
+            (
                 &format!("{root}/synced-drafts"),
                 "Abc01234567890123456789012",
                 "fixture-synced-drafts",

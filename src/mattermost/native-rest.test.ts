@@ -999,6 +999,8 @@ test("opens a native account by installation and user ID", async () => {
     "readChannelNotifications",
     "readChannelTimezoneCount",
     "readChannelWindow",
+    "readCommandCatalog",
+    "readCommandSuggestions",
     "readConversationRecipient",
     "readConversationRecipients",
     "readCustomEmoji",
