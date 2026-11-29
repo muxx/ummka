@@ -160,6 +160,7 @@ export function webviewServers(
   const workspacePairs = workspaceReads.map((_, index) =>
     signal(`workspace-pair-${index}`),
   );
+  let awaitingAdmissionConfig = false;
   let workspaceConfigReads = 0;
   let workspaceLicenseReads = 0;
   const systemPostReads = new Set<string>();
@@ -423,6 +424,21 @@ export function webviewServers(
           name: "release",
           team_id: teamId,
           type: "O",
+        },
+      },
+    ],
+    [
+      "/team/chat/api/v4/teams/name/fixture-team/channels/name/by-request?include_deleted=true",
+      {
+        name: "signed-requestable-channel",
+        body: {
+          id: "q".repeat(26),
+          team_id: teamId,
+          name: "by-request",
+          display_name: "By request",
+          type: "P",
+          delete_at: 0,
+          discoverable: true,
         },
       },
     ],
@@ -2420,6 +2436,8 @@ export function webviewServers(
         assert.equal(await text(req), "");
       }
       visits.push(teamRead.name);
+      if (teamRead.name === "signed-requestable-channel")
+        awaitingAdmissionConfig = true;
       assert.equal(
         req.headers.authorization,
         url.pathname.startsWith("/team/chat/")
@@ -2487,6 +2505,13 @@ export function webviewServers(
       );
       assert.equal(req.headers.cookie, undefined);
       assert.equal(url.search, "?format=old");
+      if (awaitingAdmissionConfig && setting[2] === "config") {
+        awaitingAdmissionConfig = false;
+        visits.push("private-admission-config");
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ FeatureFlagDiscoverableChannels: "true" }));
+        return;
+      }
       visits.push(`workspace-${setting[2]}`);
       const isConfig = setting[2] === "config";
       const index = isConfig ? workspaceConfigReads++ : workspaceLicenseReads++;
@@ -3207,6 +3232,11 @@ export function webviewServers(
         "signed-named-team",
         "signed-named-team",
         "my-team-members",
+        "signed-named-team",
+        "my-team-members",
+        "signed-requestable-channel",
+        "directory-channel-members",
+        "private-admission-config",
         "signed-named-channel",
         "directory-channel-members",
         "public-directory-page",
