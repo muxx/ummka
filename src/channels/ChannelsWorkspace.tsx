@@ -3551,6 +3551,11 @@ export function ChannelsWorkspace({
         connection={connection}
         channelId={target.id}
         rootId={rootId}
+        commands={{
+          teamId: team.id,
+          catalog: workspace.commandCatalog,
+          read: connection.readCommandSuggestions,
+        }}
         attachments={composerFiles?.draft({ channelId: target.id, rootId })}
         upload={channelUploadCapability(
           policy.server.value,

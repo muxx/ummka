@@ -638,6 +638,7 @@ function offlineWorkspace() {
       >(),
     selectJoinedTeam: vi.fn().mockResolvedValue(true),
     refreshCommandCatalog: vi.fn().mockResolvedValue(true),
+    readStoredCommandCatalog: vi.fn().mockResolvedValue(null),
     refreshJoinedTeams: vi.fn(),
     close: vi.fn().mockResolvedValue(undefined),
   };

@@ -7,7 +7,10 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { ResponseError } from "../../vendor/mattermost/index.js";
+import {
+  type AutocompleteCommand,
+  ResponseError,
+} from "../../vendor/mattermost/index.js";
 import { isMobile } from "../build-platform";
 import { atDirectoryStep } from "../mattermost/account-directory-error";
 import { channelProfile } from "../mattermost/channel-profiles";
@@ -64,6 +67,9 @@ function fixture(snapshot: JoinedTeams | null) {
       .fn<(id: string) => Promise<boolean>>()
       .mockResolvedValue(true),
     refreshCommandCatalog: vi.fn().mockResolvedValue(true),
+    readStoredCommandCatalog: vi
+      .fn<() => Promise<AutocompleteCommand[] | null>>()
+      .mockResolvedValue(null),
     refreshJoinedTeams: vi
       .fn<(signal?: AbortSignal) => Promise<boolean>>()
       .mockResolvedValue(true),
@@ -92,6 +98,7 @@ function view(onSessionEnded = vi.fn(), account = user, siteName?: string) {
         userId,
         directoryNotice,
         directoryCode,
+        commandCatalog,
       }: TeamWorkspace) => (
         <>
           <button
@@ -99,6 +106,9 @@ function view(onSessionEnded = vi.fn(), account = user, siteName?: string) {
             data-user={userId}
             data-notice={directoryNotice ?? ""}
             data-code={directoryCode ?? ""}
+            data-catalog={commandCatalog
+              ?.map(({ trigger }) => trigger)
+              .join(",")}
           >
             Открыта {team.displayName}
           </button>
@@ -204,6 +214,23 @@ test("refreshes command catalog once for the chosen team and cancels the precedi
     oldCatalog.reject(new ResponseError(new Response(null, { status: 401 }))),
   );
   expect(connection.signOutOnDevice).not.toHaveBeenCalled();
+});
+
+test("a delayed initial catalog read cannot restore triggers after a confirmed replacement", async () => {
+  const connection = fixture({ teams: [first], selectedTeam: first.id });
+  const initial = deferred<AutocompleteCommand[]>();
+  connection.readStoredCommandCatalog
+    .mockReturnValueOnce(initial.promise)
+    .mockResolvedValueOnce([]);
+  render(view());
+  const workspace = await screen.findByRole("button", {
+    name: "Открыта Альфа",
+  });
+  await waitFor(() => expect(workspace.getAttribute("data-catalog")).toBe(""));
+  expect(connection.readStoredCommandCatalog).toHaveBeenCalledTimes(2);
+  await act(async () => initial.resolve([{ trigger: "formerly-visible" }]));
+  expect(workspace.getAttribute("data-catalog")).toBe("");
+  expect(connection.refreshCommandCatalog).toHaveBeenCalledOnce();
 });
 
 test("first choice stays on the same team through a refused write and retry", async () => {

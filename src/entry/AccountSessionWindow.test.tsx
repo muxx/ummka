@@ -63,6 +63,7 @@ async function fixture() {
     readJoinedTeams: async () => ({ teams: [team], selectedTeam: team.id }),
     readWorkspaceSettings: async () => ({ server: null, preferences: null }),
     refreshCommandCatalog: vi.fn().mockResolvedValue(true),
+    readStoredCommandCatalog: vi.fn().mockResolvedValue(null),
     refreshJoinedTeams,
     refreshWorkspaceServerPolicy: async () => true,
     observeChannelEvents: async () => {},

@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { AutocompleteCommand } from "../../vendor/mattermost/index.js";
 import {
   type ChannelBookmarkWrites,
   createChannelBookmarkWrites,
@@ -67,6 +68,7 @@ export type TeamWorkspace = {
   userId: string;
   team: JoinedTeam;
   connection: Connection;
+  commandCatalog: readonly AutocompleteCommand[] | null;
   bookmarkWrites: ChannelBookmarkWrites;
   threadReads: AccountThreadReads;
   directoryNotice: Issue | null;
@@ -730,17 +732,39 @@ function AccountWindow({
     (!systemPost || messages.position?.system !== systemPost);
   const catalogOwner = connection.current;
   const catalogTeam = waitingForLink ? undefined : selected?.id;
+  const [catalog, setCatalog] = useState<{
+    owner: Connection;
+    teamId: string;
+    rows: AutocompleteCommand[] | null;
+  } | null>(null);
   useEffect(() => {
-    if (!catalogOwner || !catalogTeam || !online) return;
+    if (!catalogOwner || !catalogTeam) return;
+    const owner = catalogOwner;
+    const teamId = catalogTeam;
     const lifetime = new AbortController();
-    void catalogOwner
-      .refreshCommandCatalog(catalogTeam, lifetime.signal)
-      .catch((error) => {
-        if (lifetime.signal.aborted) return;
-        const issue = directoryProblem(error);
-        if (issue === "session" || issue === "unauthorized")
-          sessionIssue(issue);
-      });
+    const { signal } = lifetime;
+    let readRevision = 0;
+    function failed(error: unknown) {
+      if (signal.aborted) return;
+      const issue = directoryProblem(error);
+      if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
+    }
+    async function read() {
+      const revision = ++readRevision;
+      let rows: AutocompleteCommand[] | null = null;
+      try {
+        rows = await owner.readStoredCommandCatalog(teamId);
+      } catch (error) {
+        if (revision === readRevision) failed(error);
+      }
+      if (!signal.aborted && revision === readRevision)
+        setCatalog({ owner, teamId, rows });
+    }
+    void read();
+    if (online)
+      void owner.refreshCommandCatalog(teamId, signal).then(() => {
+        if (!signal.aborted) return read();
+      }, failed);
     return () => lifetime.abort();
   }, [catalogOwner, catalogTeam, online, sessionIssue]);
   useWorkspaceBack(
@@ -801,6 +825,11 @@ function AccountWindow({
           userId,
           team: selected,
           connection: connection.current,
+          commandCatalog:
+            catalog?.owner === connection.current &&
+            catalog.teamId === selected.id
+              ? catalog.rows
+              : null,
           bookmarkWrites,
           threadReads: readScope.current,
           online,
