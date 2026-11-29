@@ -71,7 +71,11 @@
   color: var(--text);
   padding: 5px 10px;
 }
-.create-channel-dialog footer {
+.create-channel-status[data-problem] {
+  font-size: 0.84rem;
+  padding-block: 7px;
+}
+.directory-join-dialog.create-channel-dialog footer {
   padding: 12px var(--dialog-inset) 16px;
 }
 .create-channel-status {

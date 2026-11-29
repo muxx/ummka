@@ -67,6 +67,8 @@ import {
 } from "./DirectorySurface.tsx";
 import { DraftComposer, type DraftSelection } from "./DraftComposer.tsx";
 import { draftCopy } from "./draft-copy.ts";
+import { EditTeamChannelDialog } from "./EditTeamChannelDialog.tsx";
+import { editTeamChannelCopy } from "./edit-team-channel-copy.ts";
 import { createLiveUnread } from "./live-unread.ts";
 import { MentionMark, MentionsPane, mentionCopy } from "./MentionsPane.tsx";
 import { applyOpenChannelEvents } from "./open-channel-events.ts";
@@ -361,11 +363,18 @@ export function ChannelsWorkspace({
     opener: HTMLButtonElement;
   } | null>(null);
   const [notificationRevision, setNotificationRevision] = useState(0);
+  const [propertyEditor, setPropertyEditor] = useState<{
+    room: string;
+    scope: string;
+    opener: HTMLButtonElement;
+  } | null>(null);
+  const [editUnavailable, setEditUnavailable] = useState<string | null>(null);
   const focusAfterClose = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
     const target = focusAfterClose.current;
     if (
       notification ||
+      propertyEditor ||
       !target ||
       (infoChannel && target === infoButton.current)
     )
@@ -374,7 +383,7 @@ export function ChannelsWorkspace({
     (target.isConnected ? target : infoButton.current)?.focus({
       preventScroll: true,
     });
-  }, [notification, infoChannel]);
+  }, [notification, infoChannel, propertyEditor]);
   function closeInfo() {
     focusAfterClose.current = infoChannel?.opener ?? null;
     setInfoChannel(null);
@@ -2051,6 +2060,57 @@ export function ChannelsWorkspace({
     page === "conversation" &&
     !directoryOpen &&
     Boolean(readingReturn?.previous);
+  const editableChannel =
+    channel &&
+    channel.id === chosen &&
+    !directoryOpen &&
+    !inbox.visible &&
+    !historyDenied &&
+    (!confirmedChannelIds || confirmedChannelIds.has(channel.id)) &&
+    channelManagementAccess(permission, channel).editProperties === "allowed"
+      ? channel
+      : null;
+  const editingChannel =
+    propertyEditor?.scope === directoryScope &&
+    editableChannel?.id === propertyEditor.room
+      ? editableChannel
+      : null;
+  function closePropertyEditor(reason: "closed" | "unavailable") {
+    focusAfterClose.current = propertyEditor?.opener ?? null;
+    setEditUnavailable(reason === "unavailable" ? chosen : null);
+    setPropertyEditor(null);
+  }
+  useLayoutEffect(() => {
+    if (!propertyEditor || editingChannel) return;
+    if (
+      propertyEditor.scope === directoryScope &&
+      propertyEditor.room === chosen &&
+      !directoryOpen &&
+      !inbox.visible
+    ) {
+      const issue = directory.state.status;
+      if (issue !== "session" && issue !== "unauthorized") {
+        focusAfterClose.current = propertyEditor.opener;
+        setEditUnavailable(chosen);
+      }
+    }
+    setPropertyEditor(null);
+  }, [
+    propertyEditor,
+    editingChannel,
+    directoryScope,
+    directory.state.status,
+    chosen,
+    directoryOpen,
+    inbox.visible,
+  ]);
+  useLayoutEffect(() => {
+    if (
+      editUnavailable &&
+      (editUnavailable !== chosen || directoryOpen || inbox.visible)
+    )
+      setEditUnavailable(null);
+  }, [editUnavailable, chosen, directoryOpen, inbox.visible]);
   function workspaceBack() {
     if (appearanceOpen) return () => setAppearanceOpen(false);
     if (channelMenuOpen)
@@ -2186,6 +2246,7 @@ export function ChannelsWorkspace({
     accountOverlay !== null ||
     recipientOpener !== null ||
     Boolean(quickSwitch.dialog) ||
+    Boolean(editingChannel) ||
     notification !== null ||
     workspace.messages.dialogOpen ||
     Boolean(attachments.selected) ||
@@ -2840,6 +2901,19 @@ export function ChannelsWorkspace({
                                 source: "menu",
                                 opener,
                               });
+                          }
+                        : undefined
+                    }
+                    onEdit={
+                      editableChannel
+                        ? (opener) => {
+                            setChannelMenuOpen(null);
+                            setEditUnavailable(null);
+                            setPropertyEditor({
+                              room: editableChannel.id,
+                              scope: directoryScope,
+                              opener,
+                            });
                           }
                         : undefined
                     }
@@ -3562,6 +3636,19 @@ export function ChannelsWorkspace({
         />
       )}
       {search.dialog}
+      {editingChannel && (
+        <EditTeamChannelDialog
+          account={connection}
+          teamId={team.id}
+          channel={editingChannel}
+          state={directory.state}
+          language={language}
+          online={online}
+          refresh={directory.retry}
+          dismiss={closePropertyEditor}
+          sessionIssue={sessionIssue}
+        />
+      )}
       {notification && notification.room === chosen && notificationKind && (
         <ChannelNotificationsDialog
           account={connection}
@@ -3626,6 +3713,11 @@ export function ChannelsWorkspace({
       {actions.notice && !revocationActive && (
         <div className="post-action-notice" role="status">
           {actions.notice.message}
+        </div>
+      )}
+      {editUnavailable && (
+        <div className="post-action-notice" role="status">
+          {editTeamChannelCopy[language].unavailable}
         </div>
       )}
       {(savedSource || savedRevoked) && (

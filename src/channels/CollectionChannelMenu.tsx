@@ -6,6 +6,7 @@ import { FileIcon, filePanelCopy } from "./ChannelFilesPanel.tsx";
 import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
 import { notificationCopy } from "./channel-notification-copy.ts";
 import { collectionCopy } from "./collection-copy.ts";
+import { editTeamChannelCopy } from "./edit-team-channel-copy.ts";
 import "./conversation-heading.css";
 
 // These Tabler icons are shared with the interactive channel menu prototype.
@@ -17,6 +18,7 @@ const sheetIconPaths = {
   members:
     "M9 6a3 3 0 1 0 0 6a3 3 0 0 0 0-6M3 20v-1a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v1M17 6a3 3 0 0 1 0 6M21 20v-1a4 4 0 0 0-4-4",
   info: "M12 7.5v.2M12 11v6M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0",
+  pencil: "M4 20h4L20 8l-4-4L4 16v4M14 6l4 4",
   pin: "M15 4.5l-4 4-4 1.5-1.5 1.5 7 7 1.5-1.5 1.5-4 4-4 M9 15l-4.5 4.5 M14.5 4l5.5 5.5",
 } as const;
 
@@ -126,6 +128,7 @@ export function CollectionChannelMenu({
   onFiles,
   onBookmarks,
   onNotifications,
+  onEdit,
 }: {
   headingId: string;
   headingRef: RefObject<HTMLHeadingElement | null>;
@@ -145,6 +148,7 @@ export function CollectionChannelMenu({
   onFiles?: (trigger: HTMLButtonElement) => void;
   onBookmarks?: (trigger: HTMLButtonElement) => void;
   onNotifications?: () => void;
+  onEdit?: (trigger: HTMLButtonElement) => void;
 }) {
   const text = collectionCopy[language],
     id = useId();
@@ -182,6 +186,12 @@ export function CollectionChannelMenu({
       icon: "bell",
       label: notificationCopy[language].title,
       run: onNotifications,
+    },
+    {
+      key: "edit",
+      icon: "pencil",
+      label: editTeamChannelCopy[language].edit,
+      run: onEdit,
     },
   ] as const;
   useLayoutEffect(() => {

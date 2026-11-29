@@ -17,6 +17,7 @@ import {
 } from "../../src/mattermost/native-rest.ts";
 import { openChannelNavigation } from "./account-team-window.tsx";
 import { checkCreateChannelWindow } from "./create-channel-window.ts";
+import { checkEditChannelWindow } from "./edit-channel-window.ts";
 
 async function controlStep(
   url: string,
@@ -27,7 +28,11 @@ async function controlStep(
     | "directory-create-ime-back"
     | "directory-create-back"
     | "directory-create-release"
-    | "directory-create-verify",
+    | "directory-create-verify"
+    | "channel-edit-menu-back"
+    | "channel-edit-ime-back"
+    | "channel-edit-form-back"
+    | "channel-edit-verify",
   field?: HTMLInputElement,
 ) {
   const control = await openNativeRestConnection(url);
@@ -213,6 +218,22 @@ export async function checkThreadInboxWindow(url: string) {
       () => controlStep(url, "directory-create-release"),
     );
     await controlStep(url, "directory-create-verify");
+    await checkEditChannelWindow(host, async (step, field) => {
+      if (!android) {
+        const target = document.activeElement;
+        if (!(target instanceof HTMLElement))
+          throw Error("No edit focus for Escape");
+        flushSync(() => fireEvent.keyDown(target, { key: "Escape" }));
+        return;
+      }
+      if (field) {
+        await controlStep(url, "channel-edit-ime-back", field);
+        if (!field.closest("dialog")?.open || document.activeElement !== field)
+          throw Error("The keyboard Back closed the edit dialog");
+      }
+      await controlStep(url, step);
+    });
+    await controlStep(url, "channel-edit-verify");
   } finally {
     if (shown) await present?.hide();
     flushSync(() => root.unmount());

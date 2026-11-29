@@ -722,7 +722,12 @@ export async function respondToWorkspace(
               ? [
                   "list_team_channels",
                   "join_public_channels",
-                  ...(creation ? ["create_private_channel"] : []),
+                  ...(creation
+                    ? [
+                        "create_private_channel",
+                        "manage_private_channel_properties",
+                      ]
+                    : []),
                 ]
               : name === "channel_user" ||
                   (name === "fixture_reader" && restoredPosting)

@@ -46,6 +46,7 @@ export function threadInboxWindowFixture(
   );
   const visits: string[] = [];
   const creationRequests: string[] = [];
+  const editRequests: string[] = [];
   const createdRoom = {
     id: "CreatedReleaseRehearsal".padEnd(26, "0"),
     team_id: team,
@@ -57,6 +58,7 @@ export function threadInboxWindowFixture(
     delete_at: 0,
   };
   let published = false;
+  let currentRoom = createdRoom;
   let viewed = 561;
   let following = true;
   async function serve(req: IncomingMessage, res: ServerResponse, url: URL) {
@@ -167,6 +169,45 @@ export function threadInboxWindowFixture(
         );
       }
       res.writeHead(204).end();
+    } else if (
+      path === "system/ping" &&
+      query.step?.startsWith("channel-edit-")
+    ) {
+      assert.equal(req.method, "GET");
+      assert.equal(req.headers.authorization, undefined);
+      if (query.step === "channel-edit-verify") {
+        assert.equal(editRequests.filter((step) => step === "patch").length, 1);
+        assert.ok(
+          editRequests.indexOf("channels") > editRequests.indexOf("patch"),
+        );
+        assert.ok(
+          editRequests.indexOf("members") > editRequests.indexOf("patch"),
+        );
+        assert.deepEqual(
+          editRequests.filter((step) => step.endsWith("-back")),
+          isAndroid() ? ["menu-back", "ime-back", "form-back"] : [],
+        );
+        console.log(
+          "Authenticated channel edit requests:",
+          editRequests.join(", "),
+        );
+      } else {
+        assert.ok(isAndroid());
+        if (query.step === "channel-edit-ime-back") {
+          const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(query.point);
+          assert.ok(point);
+          await imeBack(Number(point[1]), Number(point[2]));
+          editRequests.push("ime-back");
+        } else {
+          assert(
+            query.step === "channel-edit-menu-back" ||
+              query.step === "channel-edit-form-back",
+          );
+          await back();
+          editRequests.push(query.step.slice("channel-edit-".length));
+        }
+      }
+      res.writeHead(204).end();
     } else if (path === "channels" && req.method === "POST") {
       const body = await json(req);
       assert(body && typeof body === "object" && "name" in body);
@@ -190,6 +231,17 @@ export function threadInboxWindowFixture(
           creationRequests,
         );
       else send(createdRoom, "created", "POST", 201, creationRequests);
+    } else if (path === `channels/${createdRoom.id}/patch`) {
+      assert.ok(published);
+      assert.deepEqual(query, {});
+      const changes = { display_name: "Release runway", header: "" };
+      assert.deepEqual(await json(req), changes);
+      currentRoom = {
+        ...currentRoom,
+        ...changes,
+        purpose: "Description from a teammate",
+      };
+      send(currentRoom, "patch", "PUT", 200, editRequests);
     } else if (path === `channels/${createdRoom.id}/posts`) {
       assert.ok(creationRequests.includes("published-channels"));
       assert.ok(creationRequests.includes("published-members"));
@@ -347,15 +399,18 @@ export function threadInboxWindowFixture(
       const membershipState = published ? "published" : "before-publication";
       const shared =
         (await respondToWorkspace(req, res, common, me, true, {
-          creation: published ? { channel: createdRoom } : {},
+          creation: published ? { channel: currentRoom } : {},
         })) ?? respondToAccount(req, res, common, me, () => {});
       assert(shared, "Unhandled thread inbox request " + path);
       if (
         creationRequests.includes("created") &&
         (path === `users/me/teams/${team}/channels` ||
           path === `users/me/teams/${team}/channels/members`)
-      )
+      ) {
         creationRequests.push(`${membershipState}-${path.split("/").at(-1)}`);
+        if (editRequests.includes("patch"))
+          editRequests.push(path.endsWith("/members") ? "members" : "channels");
+      }
     }
     return true;
   }
