@@ -21,16 +21,46 @@ type Connection = Pick<
   WorkspaceConnection,
   "createCustomCategory" | "removeCustomCategory" | "moveSidebarChannels"
 >;
+type Placement = Parameters<Connection["moveSidebarChannels"]>[3];
+type Category = TeamSidebar["data"]["categories"][number];
 type PickedRoom = { id: string; name: string };
 type Move = {
   id: string;
   name: string;
   rooms: readonly string[];
+  placement: Placement;
+  positioned: boolean;
   phase: "writing" | "checking" | "unknown";
   acknowledged: boolean;
   readAfter: number;
   moved: (rooms: readonly string[]) => void;
 };
+
+function acceptsChannel(category: Category, kind: string) {
+  if (category.kind === "managed") return false;
+  if (kind === "O" || kind === "P") return category.kind !== "direct_messages";
+  if (kind === "D" || kind === "G") return category.kind !== "channels";
+  return false;
+}
+
+function positionsChannels(category: Category) {
+  return (
+    category.kind !== "direct_messages" &&
+    (category.sorting === "" || category.sorting === "manual")
+  );
+}
+
+function hasPlacement(
+  category: Category,
+  rooms: readonly string[],
+  after: string | null,
+) {
+  const at = after === null ? 0 : category.channelIds.indexOf(after) + 1;
+  return (
+    (after === null || at > 0) &&
+    rooms.every((id, index) => category.channelIds[at + index] === id)
+  );
+}
 
 type CategoryEdit =
   | {
@@ -386,13 +416,7 @@ export function useCustomSidebarCategories({
     )
       return [];
     return sidebar.data.categories.flatMap((row) => {
-      if (
-        row.kind === "managed" ||
-        (row.kind === "channels" &&
-          !rooms.every((room) => room?.kind === "O" || room?.kind === "P")) ||
-        (row.kind === "direct_messages" &&
-          !rooms.every((room) => room?.kind === "D" || room?.kind === "G"))
-      )
+      if (!rooms.every((room) => room && acceptsChannel(row, room.kind)))
         return [];
       return [
         {
@@ -405,6 +429,38 @@ export function useCustomSidebarCategories({
     });
   }
 
+  function dragDestination(
+    target: string,
+    ids: readonly string[],
+    sidebar: TeamSidebar | null,
+    catalog: SidebarCategoryCatalog,
+  ) {
+    const category = sidebar?.data.categories.find(({ id }) => id === target);
+    if (!sidebar || !category || category.kind === "managed") return null;
+    const compatible = ids.filter((id) => {
+      const room = sidebar.data.channels.find((room) => room.id === id);
+      return (
+        room &&
+        room.deleteAt === 0 &&
+        !catalog.isManaged(id) &&
+        acceptsChannel(category, room.kind)
+      );
+    });
+    if (!compatible.length) return null;
+    const positioned = positionsChannels(category);
+    const alreadyHere = compatible.every((id) =>
+      category.channelIds.includes(id),
+    );
+    return {
+      category,
+      compatible,
+      positioned,
+      unchanged: (after: string | null) =>
+        alreadyHere &&
+        (!positioned || hasPlacement(category, compatible, after)),
+    };
+  }
+
   function settleMove(move: Move, saved: TeamSidebar) {
     const category = saved.data.categories.find(
       (row) => row.id === move.id && row.kind !== "managed",
@@ -412,12 +468,19 @@ export function useCustomSidebarCategories({
     const placed = move.rooms.filter((id) => category?.channelIds.includes(id));
     const t = context.current.text;
     owner.move = null;
-    move.moved(placed);
-    const complete = placed.length === move.rooms.length;
+    const samePosition =
+      !move.positioned ||
+      (category &&
+        move.placement !== "menu" &&
+        category.sorting === "manual" &&
+        hasPlacement(category, move.rooms, move.placement.after));
+    const complete = placed.length === move.rooms.length && samePosition;
+    const partial = placed.length > 0 && placed.length < move.rooms.length;
+    if (complete || partial) move.moved(placed);
     notify(
       complete
         ? t.movedTo(placed.length, move.name)
-        : placed.length
+        : partial
           ? t.partlyMovedTo(placed.length, move.rooms.length, move.name)
           : move.acknowledged
             ? t.movePlacementChanged
@@ -453,7 +516,7 @@ export function useCustomSidebarCategories({
         owner.teamId,
         move.id,
         move.rooms,
-        "menu",
+        move.placement,
         signal,
       );
       move.acknowledged = true;
@@ -484,19 +547,42 @@ export function useCustomSidebarCategories({
     target: string,
     ids: readonly string[],
     moved: Move["moved"],
+    placement: Placement = "menu",
   ) {
     const signal = owner.controller?.signal;
     if (!signal || signal.aborted || owner.move) return false;
     const { catalog, online, text, sidebar, language } = context.current;
-    const destination = destinations(origin, ids, sidebar, language).find(
-      ({ id }) => id === target,
-    );
-    if (!destination) {
-      notify(text.unavailable, true);
-      return false;
+    let name: string;
+    let rooms = ids;
+    let positioned = false;
+    if (placement === "menu") {
+      const destination = destinations(origin, ids, sidebar, language).find(
+        ({ id }) => id === target,
+      );
+      if (!destination) {
+        notify(text.unavailable, true);
+        return false;
+      }
+      if (destination.current) return true;
+      name = destination.title;
+    } else {
+      const destination = dragDestination(target, ids, sidebar, catalog);
+      if (!destination) return false;
+      const { category, compatible, unchanged } = destination;
+      positioned = destination.positioned;
+      if (positioned && placement.after !== null) {
+        if (
+          !category.channelIds.includes(placement.after) ||
+          compatible.includes(placement.after)
+        )
+          return false;
+      } else if (!positioned && placement.after !== null) return false;
+      if (unchanged(placement.after)) return false;
+      if (catalog.movement([origin]) !== "allowed") return false;
+      rooms = compatible;
+      name = sidebarCategoryName(category, language);
     }
-    if (destination.current) return true;
-    const access = catalog.movement(ids);
+    const access = catalog.movement(rooms);
     if (!online || access !== "allowed") {
       notify(
         !online
@@ -510,8 +596,10 @@ export function useCustomSidebarCategories({
     }
     const move: Move = {
       id: target,
-      name: destination.title,
-      rooms: ids,
+      name,
+      rooms,
+      placement,
+      positioned,
       moved,
       phase: "writing",
       acknowledged: false,
@@ -650,6 +738,11 @@ export function useCustomSidebarCategories({
     destinations: (origin: string, ids: readonly string[]) =>
       destinations(origin, ids, sidebar, language),
     moveTo,
+    dragReady: online && !denied && owner.move === null,
+    dragDestination: (target: string, ids: readonly string[]) =>
+      dragDestination(target, ids, sidebar, catalog),
+    dragNeedsCheck:
+      owner.move?.phase === "unknown" && owner.move.placement !== "menu",
     checkMove,
     movePhase: owner.move?.phase,
     open(form: Edit) {

@@ -884,6 +884,115 @@ function moveInsideCatalog(
   );
 }
 
+function dragBounds(element: Element, top: number, height: number) {
+  vi.spyOn(element, "getBoundingClientRect").mockReturnValue(
+    DOMRect.fromRect({ x: 0, y: top, width: 250, height }),
+  );
+}
+
+function dragPointer(node: Element, type: string, y: number) {
+  fireEvent(
+    node,
+    new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      isPrimary: true,
+      pointerId: 1,
+      pointerType: "mouse",
+      button: 0,
+      clientX: 24,
+      clientY: y,
+    }),
+  );
+}
+
+test("a drag only confirms the exact predecessor and never repeats the PUT while checking", async () => {
+  const teamsId = "t".repeat(26);
+  const { account, remote } = start({
+    extra: [category(teamsId, "Teams", [other])],
+  });
+  const editor = await draft();
+  const teams = await screen.findByRole("region", { name: "Teams" });
+  const source = within(
+    screen.getByRole("region", { name: "Studio" }),
+  ).getByRole("button", { name: "Home" });
+  const heading = within(teams).getByRole("heading", { name: "Teams" });
+  const neighbor = teams.querySelector("button[data-sidebar-room-id]");
+  const scroll = teams.closest(".channels-pane-body");
+  if (!neighbor || !scroll || !heading.parentElement)
+    throw Error("The sidebar geometry fixture is incomplete");
+  dragBounds(scroll, 0, 500);
+  dragBounds(teams, 120, 80);
+  dragBounds(heading.parentElement, 120, 30);
+  dragBounds(neighbor, 150, 34);
+  dragBounds(source, 234, 33);
+  account.moveSidebarChannels.mockImplementation(async (team, id, ids) => {
+    // The read sees the intended member, but from a different write position.
+    moveInsideCatalog(remote, team, id, ids);
+    throw new TypeError("Lost response", { cause: "network" });
+  });
+  account.refreshTeamSidebar.mockResolvedValueOnce(false);
+  fireEvent.change(editor, { target: { value: "Unsent draft" } });
+
+  dragPointer(source, "pointerdown", 250);
+  dragPointer(neighbor, "pointermove", 179);
+  expect(document.querySelector(".sidebar-drop-line")).not.toBeNull();
+  dragPointer(neighbor, "pointerup", 179);
+  expect(account.moveSidebarChannels).toHaveBeenCalledExactlyOnceWith(
+    winter,
+    teamsId,
+    [home],
+    { after: other },
+    expect.any(AbortSignal),
+  );
+  const check = await screen.findByRole("button", { name: "Check the list" });
+  dragPointer(source, "pointerdown", 250);
+  dragPointer(neighbor, "pointermove", 179);
+  expect(document.querySelector(".sidebar-drag-ghost")).toBeNull();
+  dragPointer(neighbor, "pointerup", 179);
+  fireEvent.click(check);
+  await screen.findAllByText("The move was not confirmed.");
+  expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+  expect(await draft()).toBe(editor);
+  expect(editor.value).toBe("Unsent draft");
+});
+
+test("a pointer release after Escape or after leaving the sidebar never opens or moves a channel", async () => {
+  const teamsId = "t".repeat(26);
+  const { account } = start({ extra: [category(teamsId, "Teams")] });
+  const editor = await draft();
+  const teams = await screen.findByRole("region", { name: "Teams" });
+  const town = within(screen.getByRole("region", { name: "Studio" })).getByRole(
+    "button",
+    { name: "Home" },
+  );
+  const source = within(
+    screen.getByRole("region", { name: "Favorites" }),
+  ).getByRole("button", { name: "Third channel" });
+  const scroll = teams.closest(".channels-pane-body");
+  const heading = within(teams).getByRole("heading", {
+    name: "Teams",
+  }).parentElement;
+  if (!scroll || !heading)
+    throw Error("The sidebar geometry fixture is incomplete");
+  dragBounds(scroll, 0, 500);
+  dragBounds(teams, 120, 45);
+  dragBounds(heading, 120, 45);
+  for (const pressEscape of [true, false]) {
+    dragPointer(source, "pointerdown", 75);
+    dragPointer(heading, "pointermove", 145);
+    expect(document.querySelector(".sidebar-drop-line")).not.toBeNull();
+    if (pressEscape) fireEvent.keyDown(source, { key: "Escape" });
+    else dragPointer(editor, "pointermove", 600);
+    dragPointer(editor, "pointerup", 600);
+    fireEvent.click(source, { detail: 1 });
+    expect(document.querySelector(".sidebar-drag-ghost")).toBeNull();
+    expect(town.getAttribute("aria-current")).toBe("page");
+  }
+  expect(account.moveSidebarChannels).not.toHaveBeenCalled();
+  expect(await draft()).toBe(editor);
+});
+
 test("an empty new category is available by keyboard, confirmed by ID, and remembered on reopening", async () => {
   const { account, remote, view } = start();
   const editorBefore = await draft();

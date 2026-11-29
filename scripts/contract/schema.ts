@@ -101,6 +101,10 @@ import {
 } from "./sidebar-corrections.ts";
 import { correctSinglePost } from "./single-post-correction.ts";
 import { snapshotSources } from "./sources.ts";
+import {
+  correctTeamIcon,
+  correctTeamIconVersion,
+} from "./team-icon-correction.ts";
 import { correctTeamMemberRequest } from "./team-member-correction.ts";
 import {
   correctThreadListModel,
@@ -338,13 +342,16 @@ export function buildSpecification(
       );
     else if (name === "ChannelUnreadAt")
       group[name] = correctUnreadAt(source, read("definitions-12.1.0.yaml"));
-    else if (name === "Channel" || name === "Team")
+    else if (name === "Channel" || name === "Team") {
+      const newer = read("definitions-12.1.0.yaml");
+      const base =
+        name === "Team" ? correctTeamIconVersion(source, newer) : source;
       group[name] = correctDirectoryFlags(
         name,
-        correctSidebarSchema(name, correctHistorySchema(name, source)),
-        read("definitions-12.1.0.yaml"),
+        correctSidebarSchema(name, correctHistorySchema(name, base)),
+        newer,
       );
-    else if (name === "AutocompleteSuggestion")
+    } else if (name === "AutocompleteSuggestion")
       group[name] = checkAutocompleteSuggestion(
         source,
         read("definitions-12.1.0.yaml"),
@@ -645,6 +652,11 @@ export function buildSpecification(
       );
     else if (id === "GetProfileImage")
       paths[path][method] = correctProfileImage(operation);
+    else if (id === "GetTeamIcon")
+      paths[path][method] = correctTeamIcon(
+        operation,
+        object(object(read("teams-12.1.0.yaml")[path], path)[method], id),
+      );
     else if (customEmojiReadOps.has(id))
       paths[path][method] = correctCustomEmojiRead(
         operation,

@@ -10,32 +10,19 @@ import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import type { SavedProfiles } from "../mattermost/native-rest.ts";
 import type { VisibleProfileQuery } from "../mattermost/visible-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
-import { createWarmAuthorProfiles } from "./warm-author-profiles.ts";
+import { authorsFor } from "./warm-author-profiles.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
 type ProfileConnection = Pick<
   WorkspaceConnection,
   "readSavedProfiles" | "refreshSavedProfiles"
 >;
-const warm = new WeakMap<
-  ProfileConnection,
-  ReturnType<typeof createWarmAuthorProfiles>
->();
-
-function authorsFor(connection: ProfileConnection) {
-  let authors = warm.get(connection);
-  if (!authors) {
-    authors = createWarmAuthorProfiles();
-    warm.set(connection, authors);
-  }
-  return authors;
-}
-
 export function useWorkspaceProfiles(
   connection: ProfileConnection,
   query: VisibleProfileQuery,
   online: boolean,
   sessionIssue: (issue: "session" | "unauthorized") => void,
+  savedAuthorsPrepared = false,
 ) {
   const key = JSON.stringify([query.ids, query.usernames]);
   const keys = useMemo<VisibleProfileQuery>(() => {
@@ -92,10 +79,16 @@ export function useWorkspaceProfiles(
     }
 
     async function load() {
-      const saved = await connection.readSavedProfiles(keys);
-      if (signal.aborted) return;
-      read.publish(ids, (id) => saved.profiles[id], "saved");
-      publishNames(saved);
+      const savedIds = savedAuthorsPrepared ? [] : ids;
+      if (!savedAuthorsPrepared || usernames.length) {
+        const saved = await connection.readSavedProfiles({
+          ids: savedIds,
+          usernames,
+        });
+        if (signal.aborted) return;
+        read.publish(savedIds, (id) => saved.profiles[id], "saved");
+        publishNames(saved);
+      }
       if (!online) return;
 
       const missing = {
@@ -142,7 +135,7 @@ export function useWorkspaceProfiles(
       controller.abort();
       read.stop();
     };
-  }, [connection, authors, keys, online, sessionIssue]);
+  }, [connection, authors, keys, online, sessionIssue, savedAuthorsPrepared]);
 
   return useMemo(() => {
     const profiles: SavedProfiles["profiles"] = {};

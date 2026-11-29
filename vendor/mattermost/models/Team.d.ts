@@ -12,6 +12,7 @@ export interface Team {
     inviteId?: string;
     allowOpenInvite?: boolean;
     policyId?: string;
+    lastTeamIconUpdate?: number;
     groupConstrained?: boolean | null;
 }
 export declare function instanceOfTeam(value: object): value is Team;

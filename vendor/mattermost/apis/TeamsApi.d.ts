@@ -10,6 +10,10 @@ export interface AddTeamMemberOperationRequest {
 export interface GetTeamByNameRequest {
     name: string;
 }
+export interface GetTeamIconRequest {
+    teamId: string;
+    u?: number;
+}
 export interface GetTeamMembersForUserRequest {
     userId: string;
 }
@@ -27,6 +31,9 @@ export declare class TeamsApi extends runtime.BaseAPI {
     getTeamByNameRequestOpts(requestParameters: GetTeamByNameRequest): Promise<runtime.RequestOpts>;
     getTeamByNameRaw(requestParameters: GetTeamByNameRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Team>>;
     getTeamByName(requestParameters: GetTeamByNameRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Team>;
+    getTeamIconRequestOpts(requestParameters: GetTeamIconRequest): Promise<runtime.RequestOpts>;
+    getTeamIconRaw(requestParameters: GetTeamIconRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<runtime.HttpFile>>;
+    getTeamIcon(requestParameters: GetTeamIconRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.HttpFile>;
     getTeamMembersForUserRequestOpts(requestParameters: GetTeamMembersForUserRequest): Promise<runtime.RequestOpts>;
     getTeamMembersForUserRaw(requestParameters: GetTeamMembersForUserRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Array<TeamMember>>>;
     getTeamMembersForUser(requestParameters: GetTeamMembersForUserRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<TeamMember>>;
