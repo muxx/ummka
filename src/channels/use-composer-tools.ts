@@ -42,7 +42,7 @@ export function useComposerTools({
   const selection = useRef<{ text: string; range: ComposerSelection } | null>(
     null,
   );
-  const focus = useRef<"field" | "preview" | null>(null);
+  const focus = useRef<"field" | "preview" | HTMLButtonElement | null>(null);
   const canPreview = Boolean(message.trim()) || readyFiles;
   if (disabled && emoji) setEmoji(null);
   if (!canPreview && preview) setPreview(false);
@@ -56,6 +56,9 @@ export function useComposerTools({
     const input = field.current;
     if (!input || input.hidden || !input.isConnected) return;
     input.focus({ preventScroll: true });
+    restoreSelection(input);
+  }
+  function restoreSelection(input: HTMLTextAreaElement) {
     if (selection.current?.text === input.value)
       input.setSelectionRange(...selection.current.range);
   }
@@ -63,6 +66,11 @@ export function useComposerTools({
     if (focus.current === "preview")
       previewRef.current?.focus({ preventScroll: true });
     else if (focus.current === "field") focusField();
+    else if (focus.current?.isConnected) {
+      focus.current.focus({ preventScroll: true });
+      const input = field.current;
+      if (input?.isConnected) restoreSelection(input);
+    }
     focus.current = null;
   });
   function toggleFormatting() {
@@ -106,10 +114,14 @@ export function useComposerTools({
     if (!emoji) return;
     setEmoji(null);
     if (disabled) return;
+    if (value === undefined) {
+      focus.current = emoji.anchor;
+      return;
+    }
     focus.current = "field";
     const input = field.current;
     const saved = selection.current;
-    if (value === undefined || !input || saved?.text !== input.value) return;
+    if (!input || saved?.text !== input.value) return;
     const [start, end] = saved.range;
     const caret = end + value.length;
     apply({

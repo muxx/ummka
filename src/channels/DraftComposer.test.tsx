@@ -289,9 +289,10 @@ test("the emoji picker preserves both drafts and aborts a closed account’s sea
   const replyField = await inside.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Ответить…",
   });
+  const opener = inside.getByRole("button", { name: "Вставить эмодзи" });
   replyField.focus();
   replyField.setSelectionRange(0, 5);
-  fireEvent.click(inside.getByRole("button", { name: "Вставить эмодзи" }));
+  fireEvent.click(opener);
   const picker = screen.getByRole("dialog", { name: "Вставить эмодзи" });
   const search = within(picker).getByRole("combobox");
   expect(document.activeElement).toBe(search);
@@ -312,7 +313,7 @@ test("the emoji picker preserves both drafts and aborts a closed account’s sea
     }),
   );
   replyField.setSelectionRange(3, 8, "backward");
-  fireEvent.click(inside.getByRole("button", { name: "Вставить эмодзи" }));
+  fireEvent.click(opener);
   const opened = screen.getByRole("dialog", { name: "Вставить эмодзи" });
   fireEvent.change(within(opened).getByRole("combobox"), {
     target: { value: "server_only" },
@@ -321,13 +322,13 @@ test("the emoji picker preserves both drafts and aborts a closed account’s sea
   expect(signal?.aborted).toBe(false);
   fireEvent(opened, new Event("cancel", { cancelable: true }));
   expect(signal?.aborted).toBe(true);
-  expect(document.activeElement).toBe(replyField);
+  expect(document.activeElement).toBe(opener);
   expect([
     replyField.selectionStart,
     replyField.selectionEnd,
     replyField.selectionDirection,
   ]).toEqual([3, 8, "backward"]);
-  fireEvent.click(inside.getByRole("button", { name: "Вставить эмодзи" }));
+  fireEvent.click(opener);
   const retiring = screen.getByRole("dialog", { name: "Вставить эмодзи" });
   fireEvent.change(within(retiring).getByRole("combobox"), {
     target: { value: "old_account_only" },
@@ -352,6 +353,44 @@ test("the emoji picker preserves both drafts and aborts a closed account’s sea
   expect(screen.queryByRole("dialog", { name: "Вставить эмодзи" })).toBeNull();
   expect((await field()).value).toBe("");
   expect(next.searchCustomEmoji).not.toHaveBeenCalled();
+});
+
+test("leaving a channel with the emoji picker open leaves the next draft alone", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: false })),
+  );
+  const { connection, rows } = storage();
+  rows.set("A/", { message: "Черновик канала A", revision: "1" });
+  rows.set("B/", { message: "Черновик канала B", revision: "2" });
+  let answer!: (
+    value: Awaited<ReturnType<ComposerEmojiAccount["searchCustomEmoji"]>>,
+  ) => void;
+  connection.searchCustomEmoji.mockReturnValue(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  const props = inputs(connection);
+  const view = render(<DraftComposer {...props} />);
+  const original = await field();
+  original.focus();
+  original.setSelectionRange(2, 7, "backward");
+  fireEvent.click(screen.getByRole("button", { name: "Вставить эмодзи" }));
+  const picker = screen.getByRole("dialog", { name: "Вставить эмодзи" });
+  fireEvent.change(within(picker).getByRole("combobox"), {
+    target: { value: "pending_search" },
+  });
+  const signal = connection.searchCustomEmoji.mock.lastCall?.[1];
+  view.rerender(<DraftComposer {...props} channelId="B" />);
+  const next = await field();
+  await waitFor(() => expect(next.value).toBe("Черновик канала B"));
+  expect(picker.isConnected).toBe(false);
+  expect(signal?.aborted).toBe(true);
+  await act(async () => answer({ kind: "ready", emoji: [] }));
+  expect(next.value).toBe("Черновик канала B");
+  expect(next.selectionDirection).not.toBe("backward");
+  expect(screen.queryByRole("dialog", { name: "Вставить эмодзи" })).toBeNull();
 });
 
 test("switching the signed editor revokes the old image even if the new catalog reuses its ID", async () => {
