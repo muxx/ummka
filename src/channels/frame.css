@@ -299,6 +299,11 @@
 }
 .channels-mobile-back {
   display: none;
+  color: var(--quote-text);
+}
+.channels-mobile-back:hover {
+  color: var(--accent);
+  background: var(--accent-tint);
 }
 @container (width > 740px) {
   .channels-panes {

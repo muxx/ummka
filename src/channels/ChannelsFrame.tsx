@@ -48,7 +48,6 @@ type FrameProps = {
   onAccount: () => void;
   navigation: ReactNode;
   children: ReactNode;
-  navigationIcon?: ReactNode;
   searchTrigger?: ReactNode;
   toolbar?: ReactNode;
   channelHeading?: (
@@ -118,6 +117,24 @@ export function Chevron({ direction }: { direction: "back" | "down" }) {
   );
 }
 
+function ChannelListIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.65"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12 M9 4v16" />
+    </svg>
+  );
+}
+
 export function ChannelsFrame({
   labels,
   teamName,
@@ -134,7 +151,6 @@ export function ChannelsFrame({
   onAccount,
   navigation,
   children,
-  navigationIcon,
   searchTrigger,
   toolbar,
   channelHeading,
@@ -488,7 +504,7 @@ export function ChannelsFrame({
               aria-label={labels.navigation}
               onClick={onNavigation}
             >
-              {navigationIcon ?? <Chevron direction="back" />}
+              <ChannelListIcon />
             </button>
             {channelHeading ? (
               channelHeading(headingId, heading)
