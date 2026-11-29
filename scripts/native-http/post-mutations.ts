@@ -62,11 +62,48 @@ export async function respondToPostMutation(
       assert.equal(req.headers["content-type"], "application/json");
       const payload = JSON.parse(body.toString("utf8"));
       const accountText = "Правка **через аккаунт**\nСо второй строки";
-      const accountEdit = payload.message === accountText;
-      const expected = accountEdit
-        ? { message: accountText }
-        : { message: "Отредактировано ✎", props: { note: true } };
+      const first = "f".repeat(26);
+      const kept = "g".repeat(26);
+      const added = "h".repeat(26);
+      const declined = "i".repeat(26);
+      const signedEdits = [
+        {
+          label: "signed-patch-post",
+          request: { message: accountText },
+          rendered: "Rendered edit",
+          fileIds: [first, kept],
+        },
+        {
+          label: "signed-replace-post-files",
+          request: {
+            message: "Replace published file",
+            file_ids: [kept, added],
+          },
+          fileIds: [added, kept],
+        },
+        {
+          label: "signed-partial-post-files",
+          request: {
+            message: "Confirm partial edit",
+            file_ids: [added, declined],
+          },
+          fileIds: [added],
+        },
+        {
+          label: "signed-clear-post-files",
+          request: { message: "Clear published files", file_ids: [] },
+          fileIds: [],
+        },
+      ];
+      const edit = signedEdits.find(
+        ({ request }) => request.message === payload.message,
+      );
+      const expected = edit?.request ?? {
+        message: "Отредактировано ✎",
+        props: { note: true },
+      };
       assert.deepEqual(payload, expected);
+      const revision = edit ? 302 + signedEdits.indexOf(edit) : 0;
       res.writeHead(200, { "Content-Type": "application/json" }).end(
         JSON.stringify({
           id: replyId,
@@ -74,12 +111,13 @@ export async function respondToPostMutation(
           user_id: user,
           channel_id: channel,
           ...expected,
-          ...(accountEdit && {
-            message: "Rendered edit",
-            message_source: accountText,
+          ...(edit && {
+            message: edit.rendered ?? edit.request.message,
+            ...(edit.rendered && { message_source: edit.request.message }),
+            file_ids: edit.fileIds,
             create_at: 100,
-            update_at: 302,
-            edit_at: 302,
+            update_at: revision,
+            edit_at: revision,
             delete_at: 0,
             type: "",
             hashtags: "",
@@ -87,7 +125,7 @@ export async function respondToPostMutation(
           }),
         }),
       );
-      return accountEdit ? "signed-patch-post" : "patch-post";
+      return edit?.label ?? "patch-post";
     }
     assert.equal(body.length, 0);
     res

@@ -154,7 +154,10 @@ test.each(["edit", "delete"])(
       });
     const run = () =>
       action === "edit"
-        ? account.editOwnPostMessage(target, "changed")
+        ? account.editOwnPostMessage(target, {
+            message: "changed",
+            fileIds: ["f".repeat(26)],
+          })
         : account.deleteOwnPost(target);
     try {
       const operation = run();

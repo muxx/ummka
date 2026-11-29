@@ -131,6 +131,86 @@ fn confirmed_own_changes_are_durable_and_do_not_claim_a_surrounding_page()
 }
 
 #[test]
+fn confirmed_own_file_edits_reopen_and_do_not_replace_later_observations()
+-> Result<(), HistoryError> {
+    use crate::history::{DraftSave, OwnPostWrite};
+    use serde_json::json;
+
+    let path = tempfile::tempdir().unwrap();
+    let alice = account(URL, ALICE);
+    let mut view = AccountHistory::open(path.path(), &alice)?;
+    let first = "f".repeat(26);
+    let second = "g".repeat(26);
+    let third = "h".repeat(26);
+    let file_edit = |version, message, files: &[&str]| {
+        let mut change = save(REPLY, CHANNEL, Some(ROOT), version, message);
+        let PostChange::Save(row) = &mut change else {
+            unreachable!()
+        };
+        row.attachments = serde_json::from_value(json!({ "fileIds": files })).unwrap();
+        change
+    };
+    let attachment_ids = |row: &StoredPost| serde_json::to_value(&row.attachments).unwrap();
+    let draft = view.read_draft(CHANNEL, Some(ROOT))?;
+    let DraftSave::Saved(draft) = view.save_draft(
+        CHANNEL,
+        Some(ROOT),
+        draft.revision.as_deref(),
+        "unsent reply",
+    )?
+    else {
+        panic!("Expected a saved draft");
+    };
+    apply(
+        &mut view,
+        CHANNEL,
+        &[
+            save(ROOT, CHANNEL, None, 50, "root"),
+            file_edit(50, "original reply", &[&first, &second]),
+        ],
+    )?;
+    for (version, files) in [(51, vec![third.as_str()]), (52, vec![])] {
+        let edit = view.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
+        let OwnPostWrite::Current { post } =
+            view.store_own_post_change(edit, &file_edit(version, "confirmed", &files))?
+        else {
+            panic!("Expected the confirmed edit");
+        };
+        let expected = json!({ "fileIds": files });
+        assert_eq!(attachment_ids(&post), expected);
+        drop(view);
+        view = AccountHistory::open(path.path(), &alice)?;
+        assert_eq!(attachment_ids(&view.read_post(REPLY)?.unwrap()), expected);
+        assert_eq!(view.read_draft(CHANNEL, Some(ROOT))?, draft);
+    }
+
+    let held = view.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
+    let mut observer = AccountHistory::open(path.path(), &alice)?;
+    apply(
+        &mut observer,
+        CHANNEL,
+        &[file_edit(54, "newer", &[&second])],
+    )?;
+    let OwnPostWrite::Current { post } =
+        view.store_own_post_change(held, &file_edit(53, "older", &[&first]))?
+    else {
+        panic!("Expected the stored winner");
+    };
+    assert_eq!(post.message, "newer");
+    assert_eq!(attachment_ids(&post), json!({ "fileIds": [&second] }));
+
+    let held = view.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
+    apply(&mut observer, CHANNEL, &[remove(REPLY)])?;
+    assert_eq!(
+        view.store_own_post_change(held, &file_edit(55, "late", &[&third]))?,
+        OwnPostWrite::Unavailable
+    );
+    assert!(view.read_post(REPLY)?.is_none());
+    assert_eq!(view.read_draft(CHANNEL, Some(ROOT))?, draft);
+    Ok(())
+}
+
+#[test]
 fn confirmed_own_edit_returns_the_stored_winner_or_respects_deletion() -> Result<(), HistoryError> {
     use crate::history::{OwnPostWrite, PostEventWrite};
 
