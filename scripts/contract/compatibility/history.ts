@@ -68,6 +68,7 @@ import { checkCommands } from "./commands.ts";
 import { checkConversationCreation } from "./conversation-creation.ts";
 import { checkCustomEmojiLookup } from "./custom-emoji.ts";
 import { checkDirectConversationLink } from "./direct-conversation-link.ts";
+import { checkAccountEmojiTone } from "./emoji-tone.ts";
 import { checkEventActions } from "./event-actions.ts";
 import { checkEventConfiguration } from "./event-configuration.ts";
 import { checkEventStream } from "./event-stream.ts";
@@ -1601,6 +1602,18 @@ await checkSidebarDisplaySettings(
   version,
 );
 await checkFormattingBarPreferences(
+  {
+    write: new Configuration({ basePath: base, accessToken: readerToken }),
+    read: new Configuration({ basePath: base, accessToken: sidebarReadToken }),
+    id: reader.id,
+  },
+  {
+    config: new Configuration({ basePath: base, accessToken: observerToken }),
+    id: observer.id,
+  },
+  version,
+);
+await checkAccountEmojiTone(
   {
     write: new Configuration({ basePath: base, accessToken: readerToken }),
     read: new Configuration({ basePath: base, accessToken: sidebarReadToken }),

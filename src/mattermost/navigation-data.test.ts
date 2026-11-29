@@ -71,6 +71,7 @@ test("joins active teams by ID in server order, independently from membership or
     teams: [],
     preferences: [],
     formattingBarHidden: { post: false, comment: false, edit: false },
+    emojiTone: "default",
   });
 });
 
@@ -121,6 +122,7 @@ test("keeps joined teams when Mattermost returns null for an empty preference st
   );
   expect(result.teams.map(({ team }) => team.id)).toEqual([id]);
   expect(result.preferences).toEqual([]);
+  expect(result.emojiTone).toBe("default");
   expect(result.formattingBarHidden).toEqual({
     post: false,
     comment: false,
@@ -170,6 +172,77 @@ test("projects the formatting bar from the same signed directory preferences", a
       user,
     ),
   ).rejects.toMatchObject({ field: "preferences.owner" });
+});
+
+test("projects the exact tone with the same signed directory read and preserves unknown rows", async () => {
+  const adjacent = {
+    ...pref,
+    category: "advanced_text_editor",
+    name: "edit",
+    value: "true",
+  };
+  const row = {
+    ...pref,
+    category: "emoji",
+    name: "emoji_skintone",
+    value: "future-tone",
+  };
+  const routes: string[] = [];
+  const config = configuration(async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    routes.push(path);
+    expect(init?.method).toBe("GET");
+    return Response.json(path.endsWith("/preferences") ? [row, adjacent] : []);
+  });
+  const snapshot = await loadAccountDirectory(config, user);
+  expect(snapshot.emojiTone).toBeNull();
+  expect(snapshot.formattingBarHidden.edit).toBe(true);
+  expect(snapshot.preferences).toContainEqual({
+    userId: user,
+    category: row.category,
+    name: row.name,
+    value: row.value,
+  });
+  expect(routes.sort()).toEqual([
+    "/sub/api/v4/users/me/preferences",
+    "/sub/api/v4/users/me/teams",
+    "/sub/api/v4/users/me/teams/members",
+  ]);
+  await expect(
+    loadAccountDirectory(
+      directory([], [], [{ ...row, name: "other", value: "1F3FC" }]),
+      user,
+    ),
+  ).resolves.toMatchObject({ emojiTone: "default" });
+  await expect(
+    loadAccountDirectory(directory([], [], [{ ...row, value: "1F3FC" }]), user),
+  ).resolves.toMatchObject({ emojiTone: "1F3FC" });
+  await expect(
+    loadAccountDirectory(
+      directory([], [], [{ ...row, user_id: teamId("b") }]),
+      user,
+    ),
+  ).rejects.toMatchObject({ field: "preferences.owner" });
+  await expect(
+    loadAccountDirectory(
+      configuration(async (input) =>
+        String(input).endsWith("/preferences")
+          ? new Response(null, { status: 503 })
+          : Response.json([]),
+      ),
+      user,
+    ),
+  ).rejects.toMatchObject({ response: { status: 503 } });
+  await expect(
+    loadAccountDirectory(
+      configuration(async (input) =>
+        String(input).endsWith("/preferences")
+          ? new Response(null, { status: 204 })
+          : Response.json([]),
+      ),
+      user,
+    ),
+  ).rejects.toThrow(SyntaxError);
 });
 
 test("rejects duplicate identities, another account and malformed navigation data", async () => {
