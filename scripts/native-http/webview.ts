@@ -2366,6 +2366,7 @@ export function webviewServers(
           "table-swipe",
           "table-rotation",
           "table-back",
+          "thread-reply-ime",
           "table-selection",
           "code-tap",
           "code-back",
@@ -2465,6 +2466,12 @@ export function webviewServers(
       );
       visits.push(marker);
       if (!(await press(pressWorkspaceBack))) return;
+    } else if (step === "thread-reply-ime") {
+      const ime = androidIme;
+      const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
+      assert(ime && point);
+      if (!(await press(() => ime.show(Number(point[1]), Number(point[2])))))
+        return;
     } else if (step === "table-back") {
       assert(swipeAndroid && pressWorkspaceBack && !tableBack);
       if (!(await press(pressWorkspaceBack))) return;

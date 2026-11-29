@@ -54,6 +54,7 @@ export async function waitForAppForeground() {
 async function workspaceFixtureStep(
   controlPort: string,
   step:
+    | "thread-reply-ime"
     | "search-result-back"
     | "allow-design-posts"
     | "table-back"
@@ -139,7 +140,28 @@ async function checkThreadReply(
     throw Error("Opening the compact thread focused or populated its editor");
   await thread.findByRole("button", { name: "Follow", pressed: false });
   const message = "Posted from the thread window";
-  field.focus();
+  const keyboardClosedHeight = isAndroid ? window.innerHeight : undefined;
+  if (keyboardClosedHeight !== undefined) {
+    await workspaceFixtureStep(controlPort, "thread-reply-ime", field);
+    await waitFor(
+      () => {
+        const feed = pane.querySelector(".thread-feed");
+        const height = feed?.getBoundingClientRect().height;
+        const frame = feed?.parentElement?.getBoundingClientRect().height;
+        if (
+          !height ||
+          !frame ||
+          Math.abs(height - frame) >= 1 ||
+          window.innerHeight >= keyboardClosedHeight ||
+          document.activeElement !== field
+        )
+          throw Error(
+            "The Android keyboard did not resize the thread viewport",
+          );
+      },
+      { timeout: 5000 },
+    );
+  } else field.focus();
   flushSync(() => fireEvent.input(field, { target: { value: message } }));
   flushSync(() =>
     fireEvent.click(thread.getByRole("button", { name: "Send message" })),
@@ -152,6 +174,8 @@ async function checkThreadReply(
       if (
         !rect?.height ||
         !feed ||
+        (keyboardClosedHeight !== undefined &&
+          window.innerHeight >= keyboardClosedHeight) ||
         rect.bottom <= feed.top ||
         rect.top >= feed.bottom ||
         row?.querySelector(".timeline-delivery") ||

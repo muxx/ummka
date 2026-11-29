@@ -1003,6 +1003,82 @@ test.each(["burn_on_read", "system_fake_parent_deleted"])(
   },
 );
 
+test.each([
+  { reading: "at the end", before: 400, resized: 520, delivered: 560 },
+  { reading: "above the end", before: 160, resized: 160, delivered: 160 },
+])(
+  "retains the reader’s position $reading when the thread shrinks and a reply arrives",
+  async ({ before, resized, delivered }) => {
+    type Fit = (entries: Pick<ResizeObserverEntry, "contentRect">[]) => void;
+    const fits = new Map<Element, Fit>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly fit: Fit) {}
+        observe(target: Element) {
+          fits.set(target, this.fit);
+        }
+        disconnect() {}
+      },
+    );
+    const connection = mount(true);
+    const pending: PendingPost = {
+      pendingId: "local-resized-thread",
+      channelId: general,
+      rootId: root.id,
+      sequence: 1,
+      createdAt: 300,
+      previousLogin: false,
+      attempt: 1,
+      refusal: null,
+      confirmedPostId: "m".repeat(26),
+      files: [],
+      message: "Delivered while the keyboard is open",
+    };
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const thread = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    const pane = thread.getByRole("region", { name: "Replies" });
+    const row = (await thread.findByText(reply.message)).closest("article");
+    if (!row) throw Error("Missing reply row");
+    const fit = pane.parentElement && fits.get(pane.parentElement);
+    if (!fit) throw Error("The thread viewport should observe its frame");
+    let top = before;
+    const scrollHeight = () =>
+      700 + (thread.queryByText(pending.message) ? 40 : 0);
+    Object.defineProperties(pane, {
+      clientHeight: { get: () => Number.parseFloat(pane.style.height) || 300 },
+      scrollHeight: { get: scrollHeight },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = Math.min(value, scrollHeight() - pane.clientHeight);
+        },
+      },
+    });
+
+    vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 0, 390, pane.clientHeight),
+    );
+    vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 220 - pane.scrollTop, 390, 40),
+    );
+
+    act(() => fit([{ contentRect: new DOMRect(0, 0, 390, 180) }]));
+    expect(pane.scrollTop).toBe(resized);
+
+    connection.readPendingPosts.mockImplementation(async ({ rootId }) =>
+      rootId === root.id ? [pending] : [],
+    );
+    fireEvent.focus(window);
+    await thread.findByText(pending.message);
+    expect(pane.scrollTop).toBe(delivered);
+  },
+);
+
 test.each([0, 86400000])(
   "a confirmed own reply across a gap of %i ms keeps its day, row and focus",
   async (dayOffset) => {
