@@ -149,8 +149,11 @@ test("a temporary error keeps another queued batch eligible", async () => {
 test("a new batch waits for the prior HTTP error body to close", async () => {
   const { presence, visits } = fixture();
   const changed = vi.fn();
-  const { promise, resolve } = Promise.withResolvers<void>();
-  const cancel = vi.fn(() => promise);
+  let finishCancellation!: () => void;
+  const cancellation = new Promise<void>((resolve) => {
+    finishCancellation = resolve;
+  });
+  const cancel = vi.fn(() => cancellation);
   presence.watch([id(1)], changed);
   presence.setActive(true);
   await flush();
@@ -161,7 +164,7 @@ test("a new batch waits for the prior HTTP error body to close", async () => {
   await flush();
   expect(cancel).toHaveBeenCalledOnce();
   expect(visits).toHaveLength(1);
-  resolve();
+  finishCancellation();
   await flush();
   expect(changed).toHaveBeenCalledWith("failed");
   expect(visits[1].ids).toEqual([id(2)]);
