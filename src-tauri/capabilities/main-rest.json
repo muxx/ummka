@@ -59,6 +59,8 @@
     "allow-store-workspace-policy",
     "allow-cancel-workspace-policy-load",
     "allow-read-joined-teams",
+    "allow-read-recent-emoji",
+    "allow-remember-recent-emoji",
     "allow-read-recent-team-searches",
     "allow-remember-team-search",
     "allow-forget-team-search",
