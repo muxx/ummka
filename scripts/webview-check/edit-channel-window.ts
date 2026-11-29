@@ -1,6 +1,7 @@
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
 import { openChannelNavigation } from "./account-team-window.tsx";
+import { findChannelMenuTrigger } from "./channel-menu-trigger.ts";
 
 export async function checkEditChannelWindow(
   host: HTMLElement,
@@ -26,10 +27,7 @@ export async function checkEditChannelWindow(
   }
   const navigation = () =>
     within(ui.getByRole("navigation", { name: "Channels" }));
-  const title = async (name: string) =>
-    within(await ui.findByRole("heading", { name, level: 1 })).getByRole(
-      "button",
-    );
+  const title = (name: string) => findChannelMenuTrigger(ui, name);
   const roomName = "Release rehearsal";
   const newName = "Release runway";
   openChannelNavigation(host, "Channels");

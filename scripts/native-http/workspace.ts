@@ -29,7 +29,8 @@ const townMessage =
   "Town fixture message\n\n| Name | Score |\n| :- | -: |\n| Aurora | 17 |";
 const cardEmbed = { embeds: [{ type: "message_attachment" }] };
 const self = "s".repeat(26);
-const directCategory = "m".repeat(26);
+const directCategory = `direct_messages_${member}_${team}`;
+const favoritesCategory = `favorites_${member}_${team}`;
 type FixtureGroup = {
   id: string;
   name: string;
@@ -58,7 +59,7 @@ const publicRoom = {
   delete_at: 0,
 };
 
-const category = "k".repeat(26);
+const category = `channels_${member}_${team}`;
 
 function latest(url: URL) {
   assert.deepEqual(Object.fromEntries(url.searchParams), {
@@ -134,6 +135,8 @@ export type WorkspaceFixtureState = {
   selfOpenedAt?: string;
   groupOpenedAt?: string;
   ownPresence?: "away";
+  favoriteWrites?: number;
+  townFavorite?: boolean;
   checkedOwnPresence?: boolean;
   ownEarlierReply?: "lost" | "confirmed" | "deleted";
 };
@@ -389,8 +392,20 @@ export async function respondToWorkspace(
     [
       `users/me/teams/${team}/channels/categories`,
       {
-        order: [category, directCategory],
+        order: [favoritesCategory, category, directCategory],
         categories: [
+          {
+            id: favoritesCategory,
+            user_id: member,
+            team_id: team,
+            type: "favorites",
+            display_name: "Favorites",
+            sorting: "manual",
+            sort_order: 0,
+            muted: false,
+            collapsed: false,
+            channel_ids: visible?.townFavorite ? [town] : [],
+          },
           {
             id: category,
             user_id: member,
@@ -398,10 +413,12 @@ export async function respondToWorkspace(
             type: "channels",
             display_name: "Channels",
             sorting: "manual",
-            sort_order: 0,
+            sort_order: 1,
             muted: false,
             collapsed: false,
-            channel_ids: joinedIds,
+            channel_ids: joinedIds.filter(
+              (id) => !visible?.townFavorite || id !== town,
+            ),
           },
           {
             id: directCategory,
@@ -410,7 +427,7 @@ export async function respondToWorkspace(
             type: "direct_messages",
             display_name: "Direct Messages",
             sorting: "recent",
-            sort_order: 1,
+            sort_order: 2,
             muted: false,
             collapsed: false,
             channel_ids: directIds,
@@ -684,6 +701,42 @@ export async function respondToWorkspace(
     visible.ownPresence = "away";
     truncateStatusAcknowledgement(res);
     return "live-own-presence-write";
+  }
+  if (
+    visible &&
+    path === `users/me/teams/${team}/channels/categories` &&
+    req.method === "PUT"
+  ) {
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    assert.equal(req.headers.cookie, undefined);
+    assert.equal(url.search, "");
+    const rows = (await readJson(req)) as Array<{
+      id: string;
+      user_id: string;
+      team_id: string;
+      channel_ids: string[];
+      sorting: string;
+    }>;
+    assert.equal(rows.length, 2);
+    const favorites = rows.find((row) => row.id === favoritesCategory);
+    const others = rows.find((row) => row.id === category);
+    assert(favorites && others);
+    const next = !visible.townFavorite;
+    assert.deepEqual(favorites.channel_ids, next ? [town] : []);
+    assert.deepEqual(
+      others.channel_ids,
+      next
+        ? joinedIds.filter((id) => id !== town)
+        : [town, ...joinedIds.filter((id) => id !== town)],
+    );
+    for (const row of rows) {
+      assert.equal(row.user_id, member);
+      assert.equal(row.team_id, team);
+      assert.equal(row.sorting, "manual");
+    }
+    visible.townFavorite = next;
+    visible.favoriteWrites = (visible.favoriteWrites ?? 0) + 1;
+    return json(rows, "live-favorite-write");
   }
   const ownPresence = path === "users/status/ids";
   const post =

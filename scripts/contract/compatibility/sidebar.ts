@@ -620,3 +620,68 @@ export async function checkSidebarReads(
     denied,
   );
 }
+
+export async function checkChannelFavorites(
+  config: Configuration,
+  accountId: string,
+  firstTeam: string,
+  secondTeam: string,
+  channel: string,
+  direct: string,
+  group: string,
+) {
+  const actions = accountSidebarCategories(
+    config,
+    accountId,
+    (operation, signal) => operation(signal ?? new AbortController().signal),
+  );
+  async function catalog(teamId: string) {
+    return projectTeamSidebar(
+      await loadTeamDirectory(config, accountId, teamId),
+    );
+  }
+  async function move(teamId: string, id: string, kind: string) {
+    const from = await catalog(teamId);
+    const target = from.categories.find((item) => item.kind === kind);
+    assert.ok(target);
+    await actions.moveSidebarChannels(teamId, target.id, [id], "menu");
+    const confirmed = await catalog(teamId);
+    const destination = confirmed.categories.find((item) => item.kind === kind);
+    assert.equal(destination?.sorting, target.sorting);
+    assert.deepEqual(
+      confirmed.categories
+        .filter((item) => item.channelIds.includes(id))
+        .map((item) => item.kind),
+      [kind],
+    );
+  }
+  for (const [id, ordinary] of [
+    [channel, "channels"],
+    [direct, "direct_messages"],
+  ] as const) {
+    await move(firstTeam, id, "favorites");
+    await move(firstTeam, id, ordinary);
+  }
+  await move(firstTeam, group, "favorites");
+  assert.equal(
+    (await catalog(secondTeam)).categories
+      .find((row) => row.kind === "favorites")
+      ?.channelIds.includes(group),
+    false,
+  );
+  await move(secondTeam, group, "favorites");
+  assert.equal(
+    (await catalog(firstTeam)).categories
+      .find((row) => row.kind === "favorites")
+      ?.channelIds.includes(group),
+    true,
+  );
+  await move(firstTeam, group, "direct_messages");
+  assert.equal(
+    (await catalog(secondTeam)).categories
+      .find((row) => row.kind === "favorites")
+      ?.channelIds.includes(group),
+    true,
+  );
+  await move(secondTeam, group, "direct_messages");
+}

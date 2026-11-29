@@ -307,7 +307,10 @@ export function CollectionResultSteps({
         <StepIcon path="m6 6 12 12M18 6 6 18" />
       </button>
       {!search && notice && (
-        <span className="post-action-notice saved-return-notice" role="status">
+        <span
+          className="post-action-notice workspace-feedback saved-return-notice"
+          role="status"
+        >
           {notice.text}
         </span>
       )}
