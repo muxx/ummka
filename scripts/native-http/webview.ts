@@ -136,6 +136,7 @@ export function webviewServers(
     "conversation-visibility-stale",
     "conversation-visibility-busy",
     "conversation-visibility-open-time",
+    "command-suggestions-held",
     ...duplicateVisibilityStages,
   ];
   const events = new EventEmitter();
@@ -1789,6 +1790,91 @@ export function webviewServers(
           "Content-Type": "application/json",
         })
         .end(JSON.stringify(fixture.body));
+      return;
+    }
+    const commandRead = url.pathname.match(
+      /^\/team\/chat(\/secondary)?\/api\/v4\/teams\/([A-Za-z0-9]{26})\/commands\/(autocomplete|autocomplete_suggestions)$/,
+    );
+    if (commandRead) {
+      const [, secondary, team, operation] = commandRead;
+      assert.equal(req.method, "GET");
+      assert.equal(
+        req.headers.authorization,
+        secondary
+          ? "Bearer fixture-second-session"
+          : "Bearer fixture-prefixed-session",
+      );
+      assert.equal(req.headers.cookie, undefined);
+      assert.equal(await text(req), "");
+      const reply = (body: unknown, code = 200) =>
+        res
+          .writeHead(code, { "Content-Type": "application/json" })
+          .end(JSON.stringify(body));
+      if (operation === "autocomplete") {
+        assert.equal(url.search, "");
+        if (secondary) {
+          assert.equal(team, teamId);
+          visits.push("command-catalog-secondary");
+          reply([{ trigger: "secondary" }]);
+        } else if (team === "n".repeat(26)) {
+          visits.push("command-catalog-refused");
+          reply(
+            { id: "api.context.permissions.app_error", status_code: 403 },
+            403,
+          );
+        } else {
+          assert.equal(team, teamId);
+          visits.push("command-catalog-readable");
+          reply([
+            { trigger: "help", id: "", auto_complete: true },
+            {
+              trigger: "release",
+              icon_url: "https://example.test/command.png",
+              autocomplete_icon_data: "catalog-icon",
+            },
+          ]);
+        }
+        return;
+      }
+      const input = url.searchParams.get("user_input");
+      const rootId = url.searchParams.get("root_id");
+      assert.equal(team, teamId);
+      assert.equal(secondary, undefined);
+      assert.deepEqual(
+        [...url.searchParams],
+        [
+          ["user_input", input],
+          ["channel_id", "c".repeat(26)],
+          ...(rootId === null ? [] : [["root_id", "r".repeat(26)]]),
+        ],
+      );
+      if (input === "/held") {
+        visits.push("command-suggestions-cancelled");
+        hold("command-suggestions-held", req, res);
+        return;
+      }
+      if (input === "/missing") {
+        visits.push("command-suggestions-empty");
+        reply([]);
+        return;
+      }
+      assert.equal(input, "/Release  N+✓  ");
+      const note = { Complete: "Release  N+✓  notes ", Suggestion: "notes" };
+      visits.push(
+        rootId ? "command-suggestions-thread" : "command-suggestions-channel",
+      );
+      reply(
+        rootId
+          ? [
+              {
+                ...note,
+                Description: "Notes in the current thread",
+                IconData: "suggestion-icon",
+              },
+              { Complete: "Release  N+✓  ", Suggestion: "", Hint: "[text]" },
+            ]
+          : [note],
+      );
       return;
     }
     const visibilityRoute = "/team/chat/api/v4/users/me/preferences/";
@@ -3793,6 +3879,13 @@ export function webviewServers(
       assert.equal(entrySettings.size, 2);
       assert.equal(untrustedRequests, 0);
       const expected = [
+        "command-catalog-readable",
+        "command-catalog-refused",
+        "command-catalog-secondary",
+        "command-suggestions-channel",
+        "command-suggestions-thread",
+        "command-suggestions-empty",
+        "command-suggestions-cancelled",
         "signed-link-identifier",
         ...collectionBackSteps,
         "create-channel-bookmark",
