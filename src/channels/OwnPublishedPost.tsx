@@ -36,6 +36,7 @@ import type {
 } from "./composer-file-workspace.ts";
 import { composerPostMentions } from "./composer-mentions.ts";
 import { DraftAttachmentList, DraftFileIcon } from "./DraftAttachmentList.tsx";
+import { useAccountHourCycle } from "./display-preferences.ts";
 import { postFileIds } from "./own-post-presentation.ts";
 import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
@@ -748,9 +749,11 @@ function OwnPostDialog({
     unavailable: text.unavailable,
     deleted: text.alreadyDeleted,
   };
+  const hourCycle = useAccountHourCycle();
   const date = new Intl.DateTimeFormat(language, {
     dateStyle: "short",
     timeStyle: "short",
+    hourCycle,
   });
   return createPortal(
     <dialog

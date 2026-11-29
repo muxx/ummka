@@ -22,6 +22,36 @@ const display = (name: string, value: string) =>
 const sidebar = (name: string, value: string) =>
   pref("sidebar_settings", name, value);
 
+test("distinguishes confirmed display defaults from a snapshot saved before display preferences", () => {
+  const confirmed = sidebarPreferences(me, []);
+  expect(confirmed.display).toEqual({
+    useMilitaryTime: false,
+    oneClickReactionsEnabled: true,
+  });
+  expect(
+    sidebarPreferences(me, [
+      display("use_military_time", "true"),
+      display("one_click_reactions_enabled", "false"),
+    ]).display,
+  ).toEqual({ useMilitaryTime: true, oneClickReactionsEnabled: false });
+  expect(
+    sidebarPreferences(me, [
+      display("use_military_time", "false"),
+      display("one_click_reactions_enabled", "true"),
+    ]).display,
+  ).toEqual(confirmed.display);
+  const { display: _unknown, ...legacy } = confirmed;
+  expect(
+    effectiveWorkspacePreferences(legacy, workspaceServerPolicy({}, {}))
+      .display,
+  ).toBeUndefined();
+  expect(() =>
+    sidebarPreferences(me, [
+      { ...display("use_military_time", "true"), userId: other },
+    ]),
+  ).toThrow("account preference");
+});
+
 test("honours independent Mattermost keyboard settings on the signed-in account", () => {
   const advanced = (name: string, value: string) =>
     pref("advanced_settings", name, value);

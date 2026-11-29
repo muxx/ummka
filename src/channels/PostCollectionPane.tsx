@@ -22,6 +22,7 @@ import {
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import { collectionCopy } from "./collection-copy.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
+import { useAccountHourCycle } from "./display-preferences.ts";
 import { PanelState } from "./PanelState.tsx";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
@@ -223,6 +224,7 @@ export function PostCollectionPane({
       void model.refresh(place?.id);
     else void model.revalidate(reading?.anchor());
   }
+  const hourCycle = useAccountHourCycle();
   const dates = useMemo(
     () => ({
       short: new Intl.DateTimeFormat(language, {
@@ -232,9 +234,10 @@ export function PostCollectionPane({
       full: new Intl.DateTimeFormat(language, {
         dateStyle: "full",
         timeStyle: "short",
+        hourCycle,
       }),
     }),
-    [language],
+    [hourCycle, language],
   );
   useLayoutEffect(() => {
     if (!removeFocus.current) return;

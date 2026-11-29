@@ -2,6 +2,7 @@ import { type ReactNode, useContext, useMemo } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
+import { useAccountHourCycle } from "./display-preferences.ts";
 import {
   OwnPostInlineEditor,
   PostVerificationLine,
@@ -47,11 +48,13 @@ export function useTimelinePostFormat(
   timeZone?: string,
 ) {
   const touch = useTimelinePostTouchLayout();
+  const hourCycle = useAccountHourCycle();
   const format = useMemo(
     () => ({
       clock: new Intl.DateTimeFormat(locale, {
         hour: "numeric",
         minute: "2-digit",
+        hourCycle,
         timeZone,
       }),
       date: new Intl.DateTimeFormat(locale, {
@@ -66,7 +69,7 @@ export function useTimelinePostFormat(
         timeZone,
       }),
     }),
-    [locale, timeZone],
+    [hourCycle, locale, timeZone],
   );
   return { ...format, today: touch ? format.dayKey.format(Date.now()) : null };
 }

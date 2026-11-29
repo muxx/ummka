@@ -85,6 +85,7 @@ import {
   directoryCopy,
 } from "./DirectorySurface.tsx";
 import { DraftComposer, type DraftSelection } from "./DraftComposer.tsx";
+import { DisplayPreferences } from "./display-preferences.ts";
 import { draftCopy } from "./draft-copy.ts";
 import { EditTeamChannelDialog } from "./EditTeamChannelDialog.tsx";
 import { ComposerEmojiModal } from "./EmojiPaletteDialog.tsx";
@@ -4997,22 +4998,24 @@ export function ChannelsWorkspace({
         <PublishedReaderWindow value={reader.value}>
           <SearchPostHighlight value={searchHighlight}>
             <ComposerEmojiModal value={setComposerEmoji}>
-              <OwnPublishedPost value={ownPublished}>
-                <PostActionScope value={actions}>{content}</PostActionScope>
-                <OwnPostDialogs
-                  language={language}
-                  connection={connection}
-                  hasDraftFiles={(post) =>
-                    composerFiles?.hasDraftFiles({
-                      channelId: post.channelId,
-                      rootId: post.id,
-                    }) ?? false
-                  }
-                />
-                <span className="draft-announcement" role="status">
-                  {ownNotice}
-                </span>
-              </OwnPublishedPost>
+              <DisplayPreferences value={policy.user?.display}>
+                <OwnPublishedPost value={ownPublished}>
+                  <PostActionScope value={actions}>{content}</PostActionScope>
+                  <OwnPostDialogs
+                    language={language}
+                    connection={connection}
+                    hasDraftFiles={(post) =>
+                      composerFiles?.hasDraftFiles({
+                        channelId: post.channelId,
+                        rootId: post.id,
+                      }) ?? false
+                    }
+                  />
+                  <span className="draft-announcement" role="status">
+                    {ownNotice}
+                  </span>
+                </OwnPublishedPost>
+              </DisplayPreferences>
             </ComposerEmojiModal>
           </SearchPostHighlight>
           {composerFiles && (

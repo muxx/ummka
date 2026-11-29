@@ -14,6 +14,7 @@ import {
 import type { EntryLanguage } from "../entry/language.ts";
 import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
 import { collectionCopy } from "./collection-copy.ts";
+import { useAccountHourCycle } from "./display-preferences.ts";
 import { draftCopy } from "./draft-copy.ts";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
@@ -230,15 +231,17 @@ export function ThreadInboxPane({
     refreshing?: boolean;
   } | null>(null);
   const [notice, setNotice] = useState("");
+  const hourCycle = useAccountHourCycle();
   const dates = useMemo(
     () => ({
       day: new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }),
       time: new Intl.DateTimeFormat(locale, {
         hour: "numeric",
         minute: "2-digit",
+        hourCycle,
       }),
     }),
-    [locale],
+    [hourCycle, locale],
   );
   const rows = useMemo(
     () => (page.rows ?? []).filter((row) => row.post || row.removedRoot),

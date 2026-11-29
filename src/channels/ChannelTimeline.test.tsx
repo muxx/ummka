@@ -8,6 +8,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
+import { DisplayPreferences } from "./display-preferences.ts";
 import * as markdownDocument from "./published-post-document.ts";
 
 import "./workspace-dom.test-utils.ts";
@@ -47,6 +48,31 @@ function post(
 function page(...posts: LocalChannelWindow["posts"]): LocalChannelWindow {
   return { posts, older: end, newer: end, firstInaccessiblePostTime: 0 };
 }
+
+test("applies confirmed clock changes to the same open conversation across languages", () => {
+  const data = page(post("Afternoon", Date.UTC(2026, 10, 25, 15, 5)));
+  const view = (locale: "en" | "ru", useMilitaryTime?: boolean) => (
+    <DisplayPreferences
+      value={
+        useMilitaryTime === undefined
+          ? undefined
+          : { useMilitaryTime, oneClickReactionsEnabled: true }
+      }
+    >
+      <ChannelTimeline {...base} locale={locale} page={data} />
+    </DisplayPreferences>
+  );
+  const { rerender } = render(view("ru"));
+  const message = screen.getByText("Afternoon").closest("article");
+  const clock = message?.querySelector("time");
+  expect(clock?.textContent).toMatch(/^15:05/u);
+  rerender(view("ru", false));
+  expect(clock?.textContent).toMatch(/^3:05/u);
+  rerender(view("en", true));
+  expect(clock?.textContent).toBe("15:05");
+  expect(message?.querySelector("time")).toBe(clock);
+  expect(clock?.dateTime).toBe("2026-11-25T15:05:00.000Z");
+});
 
 test.each([
   [false, 1900],
