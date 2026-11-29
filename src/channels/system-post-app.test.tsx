@@ -683,7 +683,7 @@ test("the known outcome remains through browser wait and cancellation and leaves
   const server = screen.getByRole("heading", { name: "Sign in again" });
   expect(document.activeElement).toBe(isMobile ? server : action);
   const outcome = screen
-    .getByText("ummka can’t open this type of link yet")
+    .getByText("Ummka can’t open this type of link yet")
     .closest('[role="status"]');
   expect(outcome?.textContent).toContain("a thread list on “Winter”");
   expect(outcome?.textContent).not.toContain(unsupported);

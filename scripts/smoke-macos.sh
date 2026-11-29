@@ -2,7 +2,9 @@
 set -euo pipefail
 
 # The caller controls connectivity. This script only operates on the unpacked app.
-exe="$(cd -P "$1/Contents/MacOS" && pwd)/ummka"
+executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$1/Contents/Info.plist")
+exe="$(cd -P "$1/Contents/MacOS" && pwd)/$executable"
+test -x "$exe"
 pid=''
 cleanup() {
     if [[ -n "$pid" ]]; then kill -TERM "$pid" 2>/dev/null || true; fi

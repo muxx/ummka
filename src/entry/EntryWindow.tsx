@@ -51,8 +51,8 @@ export function EntryWindow({
         <img
           className="entry-brand-small"
           src={smallLockup}
-          alt="ummka"
-          width="80"
+          alt="Ummka"
+          width="81"
           height="24"
         />
       </header>
@@ -61,8 +61,8 @@ export function EntryWindow({
           <img
             className="entry-brand"
             src={lockup}
-            alt="ummka"
-            width="403"
+            alt="Ummka"
+            width="408"
             height="121"
           />
           <div className="entry-pane">

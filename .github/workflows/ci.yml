@@ -58,11 +58,12 @@ jobs:
       - name: Verify and open the unpacked development build twice offline
         shell: bash
         run: |
-          ditto -x -k artifacts/ummka-macos-arm64.zip "$RUNNER_TEMP/ummka-install"
-          codesign --verify --deep --strict "$RUNNER_TEMP/ummka-install/ummka.app"
+          install_dir=$(mktemp -d "$RUNNER_TEMP/ummka-install.XXXXXXXX")
+          ditto -x -k artifacts/ummka-macos-arm64.zip "$install_dir"
+          codesign --verify --deep --strict "$install_dir/Ummka.app"
           registry="$HOME/Library/Application Support/io.github.muxx.ummka.dev/installations.sqlite"
           test ! -e "$registry"
-          bash scripts/with-macos-offline.sh bash scripts/smoke-macos.sh "$RUNNER_TEMP/ummka-install/ummka.app"
+          bash scripts/with-macos-offline.sh bash scripts/smoke-macos.sh "$install_dir/Ummka.app"
           test ! -e "$registry"
       - name: Upload dependency report
         if: ${{ !cancelled() && hashFiles('artifacts/trivy.json') != '' }}
