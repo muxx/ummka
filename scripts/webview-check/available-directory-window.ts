@@ -94,7 +94,7 @@ export async function checkAvailableDirectoryWindow(
     await press("back-directory-dialog");
     await restored();
     if (isAndroid) {
-      await press(`directory-rapid-back&case=${point(filter)}`);
+      await press(`directory-handoff-back&case=${point(filter)}`);
       await waitFor(() => {
         const directoryOpen = Boolean(
           ui.queryByRole("main", { name: "Directory" }),
@@ -104,7 +104,7 @@ export async function checkAvailableDirectoryWindow(
         // Once Directory closes, Android may lay out the channel differently.
         if (directoryOpen || !launcherFocused)
           throw Error(
-            `Rapid Back did not return to the Directory launcher (open=${directoryOpen}, launcherFocused=${launcherFocused}, filterFocused=${document.activeElement === filter}, viewport=${viewport?.height}, resting=${restingHeight})`,
+            `Back after the IME handoff did not return to the Directory launcher (open=${directoryOpen}, launcherFocused=${launcherFocused}, filterFocused=${document.activeElement === filter}, viewport=${viewport?.height}, resting=${restingHeight})`,
           );
       });
       click(directory);

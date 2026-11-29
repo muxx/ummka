@@ -213,7 +213,7 @@ export function webviewServers(
   const directoryImeSteps = [
     "directory-ime-back",
     "directory-tap-result",
-    "directory-rapid-back",
+    "directory-handoff-back",
   ];
   let directoryImeStep = 0;
   let searchImeClosed = false;
@@ -2323,7 +2323,7 @@ export function webviewServers(
       step === "search-ime-back" ||
       step === "composer-ime-back" ||
       step === "directory-ime-back" ||
-      step === "directory-rapid-back"
+      step === "directory-handoff-back"
     ) {
       const ime = androidIme;
       const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
@@ -2333,16 +2333,16 @@ export function webviewServers(
       if (step === "composer-ime-back")
         assert(backSteps[stepIndex] === "post-actions" && !composerImeClosed);
       const directory =
-        step === "directory-ime-back" || step === "directory-rapid-back";
+        step === "directory-ime-back" || step === "directory-handoff-back";
       if (directory)
         assert(
-          backSteps[stepIndex - (step === "directory-rapid-back" ? 1 : 0)] ===
+          backSteps[stepIndex - (step === "directory-handoff-back" ? 1 : 0)] ===
             "directory-dialog" && directoryImeSteps[directoryImeStep] === step,
         );
       if (
         !(await press(async () => {
           await ime.show(Number(point[1]), Number(point[2]));
-          await ime.back(step === "directory-rapid-back" ? 2 : 1);
+          await ime.back(step === "directory-handoff-back" ? 2 : 1);
         }))
       )
         return;
@@ -2372,7 +2372,7 @@ export function webviewServers(
       if (step === "back-directory-dialog" && androidIme)
         assert.equal(
           directoryImeSteps[directoryImeStep],
-          "directory-rapid-back",
+          "directory-handoff-back",
         );
       if (!(await press(pressWorkspaceBack))) return;
       stepIndex++;

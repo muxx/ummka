@@ -60,7 +60,7 @@ export async function launchWebview(
   onAndroidInputReady?: OnAndroidInputReady,
   webviewProgress?: () => string,
 ) {
-  let rapidBackStart: number | undefined;
+  let handoffBackStart: number | undefined;
   async function waitForIme(shown: boolean, phase: string) {
     const deadline = Date.now() + 5_000;
     for (;;) {
@@ -77,6 +77,37 @@ export async function launchWebview(
   const keyevent = async (key: Parameters<SendAndroidKey>[0]) => {
     await adb("shell", "input", "keyevent", key);
   };
+  function componentName(component: string) {
+    const [pkg, name] = component.split("/");
+    return name?.startsWith(".") ? `${pkg}/${pkg}${name}` : component;
+  }
+  async function waitForDirectoryBackOwner(owner: "IME" | "Activity") {
+    const target = componentName(activity);
+    const deadline = Date.now() + 5_000;
+    for (;;) {
+      const dump = await adb("shell", "dumpsys", "activity", "top");
+      let selected = false;
+      let callback: string | undefined;
+      for (const line of dump.split("\n")) {
+        const component = /^\s*ACTIVITY\s+(\S+)/u.exec(line)?.[1];
+        if (component) selected = componentName(component) === target;
+        else if (selected) {
+          callback = /^\s*Top Callback:\s*(.+)/u.exec(line)?.[1];
+          if (callback) break;
+        }
+      }
+      if (callback && callback !== "null") {
+        const current = callback.startsWith("ImeCallback=")
+          ? "IME"
+          : "Activity";
+        if (owner === current) return callback;
+      }
+      assert(
+        Date.now() < deadline,
+        `Directory Back did not reach ${owner} in ${activity} (Top Callback: ${callback ?? "missing"})`,
+      );
+    }
+  }
   const send: SendAndroidKey = async (key) => {
     if (key === "KEYCODE_BACK")
       await waitForIme(false, "before app navigation");
@@ -202,25 +233,28 @@ export async function launchWebview(
       },
       async back(presses = 1) {
         if (presses === 2) {
-          rapidBackStart = Date.now();
+          handoffBackStart = Date.now();
           await adb(
             "shell",
             "log",
             "-t",
             "UmmkaDirectoryBack",
-            `directory-rapid-back-${rapidBackStart}`,
+            `directory-handoff-back-${handoffBackStart}`,
           );
         }
         await waitForIme(true, "before keyboard Back");
-        if (presses === 2)
-          await adb(
-            "shell",
-            "input",
-            "keyevent",
-            "KEYCODE_BACK",
-            "KEYCODE_BACK",
+        const firstOwner =
+          presses === 2 ? await waitForDirectoryBackOwner("IME") : null;
+        await keyevent("KEYCODE_BACK");
+        if (firstOwner) {
+          const firstBack = Date.now();
+          const secondOwner = await waitForDirectoryBackOwner("Activity");
+          const handoffMs = Date.now() - firstBack;
+          await keyevent("KEYCODE_BACK");
+          console.log(
+            `Directory Back owners: ${firstOwner} → ${secondOwner}. Observed the handoff after ${handoffMs} ms and sent the second Back immediately.`,
           );
-        else await keyevent("KEYCODE_BACK");
+        }
         await waitForIme(false, "after the keyboard's Back");
       },
     },
@@ -277,10 +311,10 @@ export async function launchWebview(
     if (result) {
       if (
         result[1] !== expected &&
-        rapidBackStart !== undefined &&
-        webviewProgress?.().includes("directory-rapid-back")
+        handoffBackStart !== undefined &&
+        webviewProgress?.().includes("directory-handoff-back")
       ) {
-        const marker = `directory-rapid-back-${rapidBackStart}`;
+        const marker = `directory-handoff-back-${handoffBackStart}`;
         const [ime, input] = await Promise.allSettled([
           adb(
             "logcat",
@@ -307,7 +341,7 @@ export async function launchWebview(
           }
         }
         if (input.status === "fulfilled") {
-          const elapsed = Date.now() - rapidBackStart;
+          const elapsed = Date.now() - handoffBackStart;
           const backKeys = input.value.split("\n").filter((line) => {
             const match =
               /\b(?:KeyEvent|KeyEntry)\b.*\b(?:KEYCODE_BACK|keyCode=(?:4|BACK\(4\)))(?=[,\s]|$).*\bage=(\d+)ms/u.exec(

@@ -281,6 +281,67 @@ for (const scenario of [
   });
 }
 
+test("Directory sends separate Back events to the owners of the activity window", async () => {
+  const snapshots = [
+    "ImeCallback=ImeOnBackInvokedCallback@42",
+    "ImeCallback=ImeOnBackInvokedCallback@42",
+    "null",
+    "ActivityCallback@24",
+  ];
+  const input: string[] = [];
+  let ime!: AndroidIme;
+  let imeVisible = true;
+  const adb = async (...args: string[]) => {
+    if (args[1] === "am") return "Status: ok";
+    if (args[1] === "pidof") return "125";
+    if (args[1] === "log") return "";
+    if (args[1] === "dumpsys" && args[2] === "input_method") {
+      input.push(`mInputShown=${imeVisible}`);
+      return input.at(-1) ?? "";
+    }
+    if (args[1] === "dumpsys" && args[2] === "activity") {
+      assert.deepEqual(args, ["shell", "dumpsys", "activity", "top"]);
+      const callback = snapshots.shift();
+      assert(callback, "the driver continued polling after the handoff");
+      input.push(callback);
+      return [
+        "  ACTIVITY launcher/.Launcher 456 pid=4",
+        "    Top Callback: LauncherCallback@56",
+        "  ACTIVITY app/app.MainActivity 123 pid=125",
+        `    Top Callback: ${callback}`,
+      ].join("\n");
+    }
+    if (args[1] === "input") {
+      assert.deepEqual(args, ["shell", "input", "keyevent", "KEYCODE_BACK"]);
+      input.push("BACK");
+      imeVisible = false;
+      return "";
+    }
+    assert.equal(args[0], "logcat");
+    await ime.back(2);
+    return "UMMKA_WEBVIEW_CHECK browser-checked";
+  };
+  await launchWebview(
+    adb,
+    "app",
+    "app/.MainActivity",
+    "browser-checked",
+    (_send, _swipe, _rotate, _clipboard, _swipePreview, _tap, inputMethod) => {
+      ime = inputMethod;
+    },
+  );
+  assert.deepEqual(input, [
+    "mInputShown=true",
+    "ImeCallback=ImeOnBackInvokedCallback@42",
+    "BACK",
+    "ImeCallback=ImeOnBackInvokedCallback@42",
+    "null",
+    "ActivityCallback@24",
+    "BACK",
+    "mInputShown=false",
+  ]);
+});
+
 test("rotation waits for WindowManager to finish the requested transition", async () => {
   let rotate!: RotateAndroid;
   let reads = 0;
