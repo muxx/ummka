@@ -115,7 +115,11 @@ export async function checkSidebarReads(
     assert.equal(await empty.raw.clone().json(), null);
     assert.equal(await empty.value(), null);
     const directory = await loadAccountDirectory(config, userId);
-    assert.deepEqual(directory, { teams: before.teams, preferences: [] });
+    assert.deepEqual(directory, {
+      teams: before.teams,
+      preferences: [],
+      formattingBarHidden: { post: false, comment: false, edit: false },
+    });
   } finally {
     await fixture("PUT", "users/me/preferences", existing);
   }

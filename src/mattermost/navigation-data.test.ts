@@ -66,7 +66,11 @@ test("joins active teams by ID in server order, independently from membership or
   ]);
   await expect(
     loadAccountDirectory(directory([], [], []), user),
-  ).resolves.toEqual({ teams: [], preferences: [] });
+  ).resolves.toEqual({
+    teams: [],
+    preferences: [],
+    formattingBarHidden: { post: false, comment: false, edit: false },
+  });
 });
 
 test("keeps joined teams when Mattermost returns null for an empty preference store", async () => {
@@ -77,6 +81,55 @@ test("keeps joined teams when Mattermost returns null for an empty preference st
   );
   expect(result.teams.map(({ team }) => team.id)).toEqual([id]);
   expect(result.preferences).toEqual([]);
+  expect(result.formattingBarHidden).toEqual({
+    post: false,
+    comment: false,
+    edit: false,
+  });
+});
+
+test("projects the formatting bar from the same signed directory preferences", async () => {
+  const setting = (name: string, value: string) => ({
+    user_id: user,
+    category: "advanced_text_editor",
+    name,
+    value,
+  });
+  const routes: string[] = [];
+  const rows = [
+    setting("post", "false"),
+    setting("comment", "true"),
+    setting("edit", "0"),
+    setting("unknown", "true"),
+    { ...pref, category: "irrelevant", name: "post", value: "true" },
+  ];
+  const config = configuration(async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    routes.push(path);
+    expect(init?.method).toBe("GET");
+    return Response.json(path.endsWith("/preferences") ? rows : []);
+  });
+  await expect(loadAccountDirectory(config, user)).resolves.toMatchObject({
+    formattingBarHidden: { post: false, comment: true, edit: true },
+  });
+  expect(routes.sort()).toEqual([
+    "/sub/api/v4/users/me/preferences",
+    "/sub/api/v4/users/me/teams",
+    "/sub/api/v4/users/me/teams/members",
+  ]);
+  for (const value of ["", "False", "legacy"]) {
+    await expect(
+      loadAccountDirectory(directory([], [], [setting("post", value)]), user),
+    ).resolves.toMatchObject({
+      formattingBarHidden: { post: true, comment: false, edit: false },
+    });
+  }
+  await expect(
+    loadAccountDirectory(
+      directory([], [], [{ ...rows[0], user_id: teamId("x") }]),
+      user,
+    ),
+  ).rejects.toMatchObject({ field: "preferences.owner" });
 });
 
 test("rejects duplicate identities, another account and malformed navigation data", async () => {
