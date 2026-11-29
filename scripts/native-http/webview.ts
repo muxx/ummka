@@ -4493,17 +4493,27 @@ export function webviewServers(
         visits
           .slice(categoryCreate, categoryDelete)
           .filter((visit) => visit === "live-categories").length,
-        platform === "macos" ? 4 : 2,
+        platform === "macos" ? 6 : 4,
         "each write matches the reads from the signed category catalog",
       );
       assert.equal(liveVisibility.customCategoryPresent, false);
+      const move = visits.indexOf("live-category-move");
+      assert.ok(move > categoryCreate && move < categoryDelete);
+      expected.push(
+        "live-category-move",
+        "live-categories",
+        "live-categories",
+        "live-channels",
+        "live-members",
+      );
       if (platform === "macos") {
-        const move = visits.indexOf("live-category-move");
-        assert.ok(move > categoryCreate && move < categoryDelete);
+        const drag = visits.indexOf("live-category-drag");
+        assert.ok(drag > move && drag < categoryDelete);
         expected.push(
-          "live-category-move",
+          "live-category-drag",
           "live-categories",
           "live-categories",
+          "live-channels",
           "live-channels",
           "live-members",
         );

@@ -9,6 +9,13 @@ export const sidebarCategoryCopy = {
     removeButton: "Delete",
     move: "Move to…",
     moving: "Moving…",
+    moveLifted: (name: string, count: number) =>
+      count > 1
+        ? `Lifted ${count} selected conversations.`
+        : `Lifted “${name}”.`,
+    movePosition: (name: string, at: number, total: number) =>
+      `${name}, ${at} of ${total}.`,
+    moveCancelled: "Move cancelled.",
     offlineMove:
       "No connection. Move the channels when the connection returns.",
     moveUnconfirmed: "Could not confirm the move. Check the category list.",
@@ -86,6 +93,11 @@ export const sidebarCategoryCopy = {
     removeButton: "Удалить",
     move: "Переместить в…",
     moving: "Перемещаем…",
+    moveLifted: (name: string, count: number) =>
+      count > 1 ? `Подняты выбранные: ${count}.` : `«${name}» поднят.`,
+    movePosition: (name: string, at: number, total: number) =>
+      `${name}, ${at} из ${total}.`,
+    moveCancelled: "Перемещение отменено.",
     offlineMove: "Нет подключения. Переместите каналы, когда связь вернётся.",
     moveUnconfirmed:
       "Не удалось подтвердить перенос. Проверьте список категорий.",
