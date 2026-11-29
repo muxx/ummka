@@ -1402,6 +1402,32 @@ assert.deepEqual(
   await readGroupLinkDestination(outsider, observer.id, team.name, group.name),
   { kind: "unavailable" },
 );
+// Mattermost reserves real group hashes even in the separate namespace of a team.
+assert.match(group.name, /^[a-f0-9]{40}$/u);
+const duplicateGroupName = await fetch(`${base}/api/v4/channels`, {
+  method: "POST",
+  headers: { ...authorization, "Content-Type": "application/json" },
+  body: JSON.stringify({
+    team_id: team.id,
+    name: group.name,
+    display_name: "Same name as group",
+    type: "O",
+  }),
+});
+assert.equal(duplicateGroupName.status, 400);
+assert.equal(
+  (await duplicateGroupName.json()).id,
+  "model.channel.is_valid.name.app_error",
+);
+assert.deepEqual(
+  await readGroupLinkDestination(
+    groupReader,
+    reader.id,
+    team.name,
+    "missing-".padEnd(40, "m"),
+  ),
+  { kind: "unavailable" },
+);
 const groupLikeName = "ordinary-".padEnd(40, "g");
 await create(
   "channels",
