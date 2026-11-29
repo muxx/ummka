@@ -834,6 +834,7 @@ test("opens a native account by installation and user ID", async () => {
     "moveSidebarChannels",
     "notifyChannelHistoryChanged",
     "observeChannelEvents",
+    "observeOriginal",
     "openDraftFileWorkspace",
     "openRecentMentions",
     "openRecipientConversation",

@@ -43,6 +43,7 @@ test("only the signed account exposes original acquisition and a pre-cancelled r
   ipc.mockResolvedValueOnce(17);
   const anonymous = await openNativeRestConnection(site);
   expect(anonymous).not.toHaveProperty("acquireOriginal");
+  expect(anonymous).not.toHaveProperty("observeOriginal");
   const account = await signed();
   ipc.mockClear();
   await expect(
@@ -177,4 +178,84 @@ test("presence uses only signed local IPC and drops a late positive result", asy
   await expect(account.hasCachedOriginal(file)).rejects.toBe(
     "unknown_connection",
   );
+});
+
+test("the signed connection owns a pending original inspection and retires it even if IPC answers late", async () => {
+  const account = await signed(),
+    pending = hold<boolean>(),
+    changed = vi.fn();
+  ipc
+    .mockClear()
+    .mockImplementationOnce(() => pending.promise)
+    .mockResolvedValueOnce(undefined);
+  const handle = account.observeOriginal(file, changed);
+  expect(ipc.mock.calls).toEqual([
+    ["has_cached_original", { rid: 7, fileId: file }],
+  ]);
+  await account.close();
+  pending.resolve(true);
+  await Promise.resolve();
+  handle.start();
+  expect(changed.mock.calls).toEqual([
+    [{ status: "checking" }],
+    [{ status: "closed" }],
+  ]);
+  expect(ipc.mock.calls.map(([action]) => action)).toEqual([
+    "has_cached_original",
+    "close_rest_connection",
+  ]);
+  handle.close();
+});
+
+test("device sign-out retires the observed native writer and ignores its late receipt", async () => {
+  const account = await signed();
+  const receiving = hold<{ status: "ready"; size: string }>();
+  const started = hold<void>();
+  const changed = vi.fn();
+  ipc.mockClear().mockImplementation(async (command) => {
+    switch (command) {
+      case "has_cached_original":
+        return false;
+      case "prepare_original_acquisition":
+        return 15;
+      case "receive_original_acquisition":
+        started.resolve();
+        return receiving.promise;
+      case "sign_out_on_device":
+        return "removed";
+      case "cancel_original_acquisition":
+        return;
+      default:
+        throw Error(command);
+    }
+  });
+  const observer = account.observeOriginal(file, changed);
+  observer.start();
+  await started.promise;
+  handles.progress?.({ writtenBytes: "16", totalBytes: "32" });
+  await expect(account.signOutOnDevice()).resolves.toBe("removed");
+  observer.start();
+  observer.cancel();
+  handles.progress?.({ writtenBytes: "32", totalBytes: "32" });
+  receiving.resolve({ status: "ready", size: "32" });
+  await ipc.mock.results[2].value;
+  await Promise.resolve();
+  expect(changed.mock.calls).toEqual([
+    [{ status: "checking" }],
+    [{ status: "receiving", writtenBytes: 0n, totalBytes: null }],
+    [{ status: "receiving", writtenBytes: 16n, totalBytes: 32n }],
+    [{ status: "closed" }],
+  ]);
+  expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+    "has_cached_original",
+    "prepare_original_acquisition",
+    "receive_original_acquisition",
+    "sign_out_on_device",
+    "cancel_original_acquisition",
+  ]);
+  expect(ipc).toHaveBeenLastCalledWith("cancel_original_acquisition", {
+    rid: 7,
+    operation: 15,
+  });
+  observer.close();
 });
