@@ -281,3 +281,53 @@ test("cancelling an in-flight request ignores a late native confirmation without
   ).resolves.toMatchObject({ id: row.id, status: "pending" });
   expect(native).toHaveBeenCalledTimes(2);
 });
+
+test.each(["submit", "withdraw"] as const)(
+  "aborting %s after dispatch never confirms the late server reply",
+  async (action) => {
+    vi.mocked(invoke).mockResolvedValueOnce(29);
+    const account = await openAccountRestConnection(
+      "https://chat.test/mm",
+      userId,
+    );
+    const controller = new AbortController();
+    let reply!: (response: Response) => void;
+    const wire = new Promise<Response>((resolve) => {
+      reply = resolve;
+    });
+    const method =
+      action === "submit"
+        ? "submitChannelJoinRequestRaw"
+        : "withdrawMyChannelJoinRequestRaw";
+    const confirmed = wire.then((raw) => ({
+      raw,
+      value: async () => {
+        throw Error("Unexpected generated model read");
+      },
+    }));
+    const send = vi
+      .spyOn(ChannelsApi.prototype, method)
+      .mockReturnValueOnce(confirmed);
+    try {
+      const result =
+        action === "submit"
+          ? account.submitOwnChannelJoinRequest(
+              channelId,
+              "Join",
+              controller.signal,
+            )
+          : account.withdrawOwnChannelJoinRequest(channelId, controller.signal);
+      expect(send.mock.calls[0]?.[1]).toEqual({ signal: controller.signal });
+      controller.abort();
+      reply(
+        action === "submit"
+          ? pending()
+          : Response.json({ ...row, message: "", status: "withdrawn" }),
+      );
+      await expect(result).rejects.toMatchObject({ name: "AbortError" });
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      await account.close();
+    }
+  },
+);
