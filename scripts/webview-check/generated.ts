@@ -1442,11 +1442,49 @@ export async function checkGeneratedRequests(ports: string[]) {
         collapsedCategory.channelIds?.[0] === channelId,
       "signed sidebar category with channels",
     );
-    const deletion = await categoryApi.removeSidebarCategoryForTeamForUser({
-      ...categoryScope,
-      categoryId: "m".repeat(26),
+    await fixtureStep("account-sidebar-categories", async () => {
+      const created = await accountPrefix.createCustomCategory(
+        teamId,
+        "Launch",
+        [channelId],
+      );
+      check(
+        created.id === "m".repeat(26) && created.channelIds[0] === channelId,
+        "signed personal category creation",
+      );
+      const changed = await accountPrefix.updateSidebarCategory(
+        teamId,
+        created.id,
+        {
+          field: "displayName",
+          value: "Updated launch",
+        },
+      );
+      check(
+        changed.displayName === "Updated launch" &&
+          changed.muted &&
+          changed.channelIds.join(",") ===
+            [channelId, "z".repeat(26)].join(","),
+        "signed category edit preserves a channel absent from the visible directory",
+      );
+      await accountPrefix.moveSidebarChannels(
+        teamId,
+        created.id,
+        ["x".repeat(26)],
+        { after: channelId },
+      );
+      const sourceCategory = "n".repeat(26);
+      const order = await accountPrefix.moveSidebarCategory(
+        teamId,
+        created.id,
+        sourceCategory,
+      );
+      check(
+        order.join(",") === [sourceCategory, created.id].join(","),
+        "signed personal category order",
+      );
+      await accountPrefix.removeCustomCategory(teamId, created.id);
     });
-    check(deletion.status === "OK", "signed sidebar category removal");
     for (const request of [
       () => guestThreads.getUserThreads({ userId: "me", teamId }),
       () => threads.getUserThreads({ userId: "b".repeat(26), teamId }),

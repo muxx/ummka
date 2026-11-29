@@ -27,6 +27,7 @@ import {
   readProfileImage,
 } from "./account-profile-image.ts";
 import { accountSearch } from "./account-search.ts";
+import { accountSidebarCategories } from "./account-sidebar-categories.ts";
 import { accountTeamChannelChanges } from "./account-team-channel-changes.ts";
 import { accountChannelAudience } from "./channel-audience.ts";
 import { readChannelBookmarks } from "./channel-bookmarks.ts";
@@ -360,6 +361,7 @@ export async function openAccountRestConnection(
     isSavedPostPending: savedPosts.isPending,
     subscribeToSavedPostState: savedPosts.subscribe,
     ...accountBookmarkChanges(config, userId, withAccountLifetime),
+    ...accountSidebarCategories(config, userId, withAccountLifetime),
     ...accountPostReactions(config, userId, readWhileOpen),
     ...search,
     openRecentMentions(includeDeletedChannels: boolean, signal?: AbortSignal) {
