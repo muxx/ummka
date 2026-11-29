@@ -4075,11 +4075,14 @@ test.each([
     const editor = pane.getByRole<HTMLTextAreaElement>("textbox", {
       name: "Reply in thread…",
     });
+    editor.focus();
     fireEvent.change(editor, { target: { value: draft } });
     await act(async () => {
       pending.reject(new ResponseError(new Response(null, { status })));
     });
     await pane.findByText("This thread is no longer available.");
+    expect(editor.isConnected).toBe(false);
+    expect(pane.queryByText("Message deleted")).toBeNull();
     expect(pane.queryByText(root.message)).toBeNull();
     expect(pane.queryByDisplayValue(draft)).toBeNull();
     account.applyChannelPostEvents.mockImplementation(async (_, changes) => ({
@@ -4107,10 +4110,25 @@ test.each([
         name: "Reply in thread…",
         description: "Message deleted",
       });
+      expect(locked === editor).toBe(false);
       expect(locked.readOnly).toBe(true);
-      expect(locked.value).toBe(draft);
+      expect(locked.disabled).toBe(false);
       expect(document.activeElement).not.toBe(locked);
       expect(pane.queryByText(root.message)).toBeNull();
+      expect(pane.queryByText(reply.message)).toBeNull();
+      locked.focus();
+      locked.select();
+      expect(document.activeElement).toBe(locked);
+      expect(
+        locked.value.slice(locked.selectionStart, locked.selectionEnd),
+      ).toBe(draft);
+      const send = pane.getByRole<HTMLButtonElement>("button", {
+        name: "Send message",
+      });
+      expect(send.disabled).toBe(true);
+      for (const modifiers of [{}, { ctrlKey: true }, { metaKey: true }])
+        fireEvent.keyDown(locked, { key: "Enter", ...modifiers });
+      send.click();
     } else {
       expect(pane.queryByDisplayValue(draft)).toBeNull();
       expect(pane.queryByText("Message deleted")).toBeNull();

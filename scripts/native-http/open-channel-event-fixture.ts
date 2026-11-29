@@ -52,6 +52,7 @@ export function openChannelEventFixture() {
   let scenario: "crt" | "flat" | "unread" = "crt";
   let channelDenied = false;
   let threadReads: { query: string; root: boolean; reply: boolean }[] = [];
+  let pendingRootDeletion = false;
   function emit(kind: string, post: ReturnType<typeof row>) {
     frames.push(
       eventTextFrame(
@@ -64,6 +65,10 @@ export function openChannelEventFixture() {
       ),
     );
     socket?.write(frames[frames.length - 1]);
+  }
+  function remove(post: ReturnType<typeof row>) {
+    removedAt.set(post.id, post.create_at);
+    rows.delete(post.id);
   }
   async function until(check: () => boolean, detail: string) {
     const until = Date.now() + 5000;
@@ -178,6 +183,7 @@ export function openChannelEventFixture() {
         separateLatest = false;
         channelDenied = false;
         threadReads = [];
+        pendingRootDeletion = false;
       } else if (op === "reply-diagnostic") {
         assert(detail);
         console.log("Open-channel browser snapshot:", detail);
@@ -340,28 +346,32 @@ export function openChannelEventFixture() {
         post.message = "Edited event reply";
         post.update_at++;
         emit("post_edited", post);
-      } else if (
-        op === "delete-reply" ||
-        op === "delete-root" ||
-        op === "delete-second"
-      ) {
-        const id =
-          op === "delete-reply" ? reply : op === "delete-root" ? one : two;
+      } else if (op === "delete-root") {
+        const post = rows.get(one);
+        assert(post && !pendingRootDeletion);
+        // Focus is tested on the signed deletion path. An overlapping exact
+        // HTTP 404 would instead retire the editor as unavailable.
+        pendingRootDeletion = true;
+        emit("post_deleted", post);
+      } else if (op === "root-deletion-observed") {
+        const post = rows.get(one);
+        assert(post && pendingRootDeletion);
+        pendingRootDeletion = false;
+        remove(post);
+        for (const reply of rows.values()) {
+          if (reply.root_id === one) remove(reply);
+        }
+      } else if (op === "delete-reply" || op === "delete-second") {
+        const id = op === "delete-reply" ? reply : two;
         const post = rows.get(id);
         assert(post);
-        removedAt.set(id, post.create_at);
-        rows.delete(id);
-        if (op === "delete-root")
-          for (const reply of rows.values()) {
-            if (reply.root_id !== id) continue;
-            removedAt.set(reply.id, reply.create_at);
-            rows.delete(reply.id);
-          }
+        remove(post);
         emit("post_deleted", post);
       } else if (op === "revoke") {
         channelDenied = true;
         emit("posted", row("k".repeat(26), "Now outside the old membership"));
       } else if (op === "complete") {
+        assert.equal(pendingRootDeletion, false);
         assert.equal(
           submitAttempts,
           0,
