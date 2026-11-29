@@ -6,12 +6,17 @@ import {
   within,
 } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { Configuration, ResponseError } from "../../vendor/mattermost/index.js";
+import {
+  Configuration,
+  PostsApi,
+  ResponseError,
+} from "../../vendor/mattermost/index.js";
 import { accountPostCollections } from "../mattermost/account-post-collections.ts";
 import { accountSearch } from "../mattermost/account-search.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import "../empty-link-inbox.test-utils.ts";
 import { listInstallations } from "../mattermost/installation-registry.ts";
+import { readPostAnchor } from "../mattermost/message-anchors.ts";
 import { getCurrentAccountId } from "../mattermost/native-rest.ts";
 import {
   bookmark,
@@ -852,6 +857,67 @@ test("manual channel selection cancels a delayed result, including a late 401", 
   expect(screen.queryByText(root.message)).toBeNull();
   expect(screen.getByRole("heading", { name: "Third channel" })).toBeTruthy();
 });
+
+test.each(["channel", "team"] as const)(
+  "manual %s selection cancels the signed GET for the next search result",
+  async (target) => {
+    const { account } = fixture();
+    const rows = await search();
+    fireEvent.click(
+      await rows.findByRole("button", { name: "Search root snippet" }),
+    );
+    await screen.findByText(root.message);
+    const bar = within(await screen.findByRole("group", { name: "«window»" }));
+    expect(bar.getByRole("status").textContent).toBe("1 of 2");
+
+    let replyToGet!: (response: Response) => void;
+    const fetchApi = vi.fn(
+      (input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((resolve) => {
+          expect(String(input)).toBe(
+            `https://search.example/api/v4/posts/${reply.id}`,
+          );
+          expect(init?.method).toBe("GET");
+          expect(new Headers(init?.headers).get("Authorization")).toBe(
+            "Bearer test-member",
+          );
+          replyToGet = resolve;
+        }),
+    );
+    const posts = new PostsApi(
+      new Configuration({
+        basePath: "https://search.example",
+        headers: { Authorization: "Bearer test-member" },
+        fetchApi,
+      }),
+    );
+    account.readPostAnchor.mockImplementationOnce((id, signal) =>
+      readPostAnchor(posts, id, signal),
+    );
+    const next = bar.getByRole("button", { name: "Next result" });
+    fireEvent.click(next);
+    await waitFor(() => expect(fetchApi).toHaveBeenCalledOnce());
+    expect(next.getAttribute("aria-busy")).toBe("true");
+    const signal = fetchApi.mock.calls[0]?.[1]?.signal;
+    expect(signal?.aborted).toBe(false);
+
+    if (target === "channel") {
+      fireEvent.click(screen.getByRole("button", { name: "Third channel" }));
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: /team, Winter/i }));
+      fireEvent.click(await screen.findByRole("button", { name: /Summer/i }));
+      await screen.findByRole("button", { name: /team, Summer/i });
+    }
+    const heading = target === "channel" ? "Third channel" : "Other";
+    await screen.findByRole("heading", { name: heading });
+    expect(signal?.aborted).toBe(true);
+    await act(async () => replyToGet(new Response(null, { status: 401 })));
+    expect(screen.getByRole("heading", { name: heading })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "«window»" })).toBeNull();
+    expect(screen.queryByText(reply.message)).toBeNull();
+    expect(account.signOutOnDevice).not.toHaveBeenCalled();
+  },
+);
 
 test("only the selected account’s joined direct conversation can open within its current team", async () => {
   const { account, targetInfo } = fixture({ direct: true });
@@ -2827,7 +2893,16 @@ test("steps between a saved channel post and reply, then Back opens the same sel
   const thread = await screen.findByRole("complementary", { name: "Thread" });
   await within(thread).findByText(reply.message);
   expect(group().getByRole("status").textContent).toBe("1 of 2");
-  await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalledTimes(2));
+  fireEvent.click(group().getByRole("button", { name: "Next in list" }));
+  await waitFor(() =>
+    expect(group().getByRole("status").textContent).toBe("2 of 2"),
+  );
+  expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
+  fireEvent.click(group().getByRole("button", { name: "Previous in list" }));
+  await within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  ).findByText(reply.message);
+  await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalledTimes(4));
   if (nativeBack) await act(async () => nativeBack?.());
   else fireEvent.keyDown(window, { key: "Escape" });
   const selected = await screen.findByRole("button", {
