@@ -47,6 +47,7 @@ import { accountSearch } from "./account-search.ts";
 import { accountSidebarCategories } from "./account-sidebar-categories.ts";
 import { accountSyncedDrafts } from "./account-synced-drafts.ts";
 import { accountTeamChannelChanges } from "./account-team-channel-changes.ts";
+import { readTeamImage, type TeamImageIdentity } from "./account-team-image.ts";
 import { openAndroidOriginal } from "./android-original-viewer.ts";
 import {
   type AttachmentImageRequest,
@@ -881,6 +882,12 @@ export async function openAccountRestConnection(
             (load) =>
               invoke<void>("cancel_channel_profile_load", { rid, load }),
           ),
+        signal,
+      );
+    },
+    readTeamImage(team: TeamImageIdentity, signal?: AbortSignal) {
+      return withAccountLifetime(
+        (active) => readTeamImage(config, team, active),
         signal,
       );
     },

@@ -1054,6 +1054,7 @@ test("opens a native account by installation and user ID", async () => {
     "readStoredSyncedDrafts",
     "readSyncedDrafts",
     "readTeamDirectory",
+    "readTeamImage",
     "readTeamSidebar",
     "readThreadPage",
     "readVisibleProfiles",
