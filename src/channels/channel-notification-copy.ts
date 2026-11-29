@@ -46,6 +46,7 @@ export const notificationCopy = {
     threadOff: "только при упоминании",
     replies: "Ответы в тредах, которые я отслеживаю",
     sound: "Звук",
+    soundUnavailable: "Мелодия недоступна",
     sounds: {
       off: "Без звука",
       Bing: "Звон",
@@ -107,6 +108,7 @@ export const notificationCopy = {
     threadOff: "only when mentioned",
     replies: "Replies in threads I follow",
     sound: "Sound",
+    soundUnavailable: "This sound is unavailable",
     sounds: {
       off: "No sound",
       Bing: "Bing",

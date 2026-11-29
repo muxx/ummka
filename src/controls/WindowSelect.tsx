@@ -78,6 +78,7 @@ export function WindowSelect<Value extends string>({
   options,
   disabled = false,
   disabledReason,
+  describedBy,
   onChange,
 }: {
   label: string;
@@ -85,6 +86,7 @@ export function WindowSelect<Value extends string>({
   options: readonly Option<Value>[];
   disabled?: boolean;
   disabledReason?: string;
+  describedBy?: string;
   onChange: (value: Value) => void;
 }) {
   const id = useId();
@@ -110,6 +112,9 @@ export function WindowSelect<Value extends string>({
       disabledReason,
     ]),
   );
+  const description = [describedBy, disabledReason && `${id}-reason`]
+    .filter(Boolean)
+    .join(" ");
 
   const previousChoices = useRef(choices);
   useLayoutEffect(() => {
@@ -229,7 +234,7 @@ export function WindowSelect<Value extends string>({
         aria-expanded={open}
         aria-controls={listId}
         aria-disabled={blocked || undefined}
-        aria-describedby={disabledReason ? `${id}-reason` : undefined}
+        aria-describedby={description || undefined}
         onClick={show}
         onKeyDown={(event) => {
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;

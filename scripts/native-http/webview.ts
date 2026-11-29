@@ -324,6 +324,7 @@ export function webviewServers(
     "thread",
     "reopened",
     "channel-menu",
+    "notification-sound",
     "notifications",
     "info-notifications",
     "info-panel",
@@ -2593,9 +2594,12 @@ export function webviewServers(
           JSON.stringify({
             channel_id: notificationRoom,
             user_id: "f".repeat(26),
-            notify_props: visits.includes("notification-save")
-              ? { push: "none" }
-              : {},
+            notify_props: {
+              desktop_notification_sound: "Starling",
+              ...(visits.includes("notification-save")
+                ? { push: "none", desktop_sound: "off" }
+                : { desktop_sound: "on" }),
+            },
           }),
         );
       } else {
@@ -2604,6 +2608,7 @@ export function webviewServers(
         for await (const chunk of req) body.push(chunk);
         assert.deepEqual(JSON.parse(Buffer.concat(body).toString()), {
           push: "none",
+          desktop_sound: "off",
         });
         const retry = visits.includes("notification-reject");
         assert(!visits.includes("notification-save"));
