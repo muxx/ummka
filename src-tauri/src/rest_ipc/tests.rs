@@ -221,6 +221,16 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
             ("open_draft_file_workspace", json!({"rid":0})),
             #[cfg(any(target_os = "android", target_os = "macos"))]
             (
+                "open_post_edit_files",
+                json!({"rid":0,"workspace":0,"channelId":"a".repeat(26),"postId":"b".repeat(26),"retainedFileIds":[]}),
+            ),
+            #[cfg(any(target_os = "android", target_os = "macos"))]
+            (
+                "close_post_edit_files",
+                json!({"rid":0,"workspace":0,"draft":{"channelId":"a".repeat(26),"edit":{"postId":"b".repeat(26),"owner":"00000000-0000-0000-0000-000000000000"}}}),
+            ),
+            #[cfg(any(target_os = "android", target_os = "macos"))]
+            (
                 "choose_draft_files",
                 json!({"rid":0,"workspace":0,"draft":file_draft,"policy":{"kind":"allowed","maxFileBytes":"10"}}),
             ),

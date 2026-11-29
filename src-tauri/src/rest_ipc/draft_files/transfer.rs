@@ -152,14 +152,10 @@ pub(super) fn workspace_upload_denial(
     draft: &DraftAddress,
 ) -> Result<Option<ChannelUploadDenial>, DraftFilesError> {
     with_workspace(account, workspace, |owner| {
-        owner
-            .state
-            .lock()
-            .unwrap()
-            .channel_denials
-            .get(&draft.channel_id)
-            .cloned()
-    })
+        let state = owner.state.lock().unwrap();
+        state.edit(draft)?;
+        Ok(state.channel_denials.get(&draft.channel_id).cloned())
+    })?
 }
 
 /// Apply a freshly checked policy to the denial observed before the check.
@@ -190,6 +186,7 @@ pub(super) fn confirm_workspace_upload(
     policy.validate()?;
     with_workspace(account, workspace, |owner| {
         let mut state = owner.state.lock().unwrap();
+        state.edit(draft)?;
         if matches!(policy, UploadPolicy::Allowed { .. })
             && state
                 .channel_denials
@@ -197,11 +194,11 @@ pub(super) fn confirm_workspace_upload(
                 .is_some_and(|denial| denial.revision == observed_denial)
         {
             state.channel_denials.remove(&draft.channel_id);
-            true
+            Ok(true)
         } else {
-            false
+            Ok(false)
         }
-    })
+    })?
 }
 
 /// Start an explicit attempt. The workspace owns it after this function returns.
@@ -226,9 +223,11 @@ pub(super) fn start_workspace_upload(
     policy.validate()?;
     with_workspace(account, workspace, |owner| {
         let mut state = owner.state.lock().unwrap();
+        let lifetime = owner.file_lifetime(&state, draft)?;
         let WorkspaceState {
             drafts,
             channel_denials,
+            ..
         } = &mut *state;
         let entry = drafts
             .get_mut(draft)
@@ -269,7 +268,7 @@ pub(super) fn start_workspace_upload(
         let (report, progress) = watch::channel(UploadProgress::Reading(0));
         let length = entry.document.size.map(OnceLock::from).unwrap_or_default();
         let attempt = Arc::new(Attempt {
-            cancel: owner.lifetime.child_token(),
+            cancel: lifetime.child_token(),
             progress,
             length,
         });
