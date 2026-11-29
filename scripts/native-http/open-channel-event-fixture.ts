@@ -426,6 +426,7 @@ export function openChannelEventFixture() {
         return send({
           CollapsedThreads: collapsed ? "always_on" : "disabled",
           TeammateNameDisplay: "username",
+          EnableUserStatuses: "false",
           WebsocketURL: "",
           WebsocketSecurePort: "443",
         });
