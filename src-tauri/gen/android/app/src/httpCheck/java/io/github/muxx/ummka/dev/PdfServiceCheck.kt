@@ -45,6 +45,10 @@ internal fun checkPdfService(context: Context, bytes: ByteArray, wideImage: Byte
             check(opened.getInt("pages") == 5 && tracked.bindings == 1)
             check(original.delete())
             original.writeText("different file")
+            for ((number, expected) in listOf(1 to (320 to 480), 2 to (200 to 300), 3 to (200 to 300), 4 to (14000 to 200), 5 to (14000 to 200))) {
+                val size = JSONObject(doc.read(number, false))
+                check(!size.has("text") && size.getDouble("width") == expected.first.toDouble() && size.getDouble("height") == expected.second.toDouble())
+            }
             val second = JSONObject(doc.read(2))
             check(second.getString("text") == "Polar page two")
             check(second.getDouble("width") == 200.0 && second.getDouble("height") == 300.0)

@@ -20,6 +20,7 @@ import {
 } from "../mattermost/installation-registry.ts";
 import { readPostAnchor } from "../mattermost/message-anchors.ts";
 import { getCurrentAccountId } from "../mattermost/native-rest.ts";
+import { createOriginalObservations } from "../mattermost/observed-original.ts";
 import { watchSystemChannelsLinks } from "../mattermost/system-channels-links.ts";
 import {
   bookmark,
@@ -376,6 +377,62 @@ test("restores the second file for one post and keeps bookmarks without a post a
   await waitFor(() => expect(document.activeElement).toBe(target));
   expect(account.readFileSearchPage).toHaveBeenCalledTimes(2);
   expect(account.rememberTeamSearch).toHaveBeenCalledTimes(1);
+});
+
+test("opens the PDF on the published card addressed from file search and returns to the same result", async () => {
+  const { account } = fixture();
+  const published = {
+    ...root,
+    attachments: {
+      fileIds: [firstFile],
+      files: [{ id: firstFile, name: "first.pdf", extension: "pdf" }],
+    },
+  };
+  account.readPostAnchor.mockResolvedValue({
+    postId: root.id,
+    channelId: design,
+    rootId: null,
+    post: published,
+  });
+  account.readChannelWindow.mockImplementation(async (query) => ({
+    posts: query.channelId === design ? [published] : [],
+    newer: { kind: "end" },
+    older: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  }));
+  const acquire = vi.fn();
+  const openCachedPdf = vi.fn().mockResolvedValue({
+    pages: 1,
+    readPageSize: vi.fn(),
+    readPage: vi.fn(),
+    renderPageRegion: vi.fn(),
+    close: vi.fn().mockResolvedValue(undefined),
+  });
+  Object.assign(account, {
+    observeOriginal: createOriginalObservations(async () => true, acquire)
+      .observe,
+    openCachedPdf,
+  });
+  const results = await search();
+  fireEvent.click(await results.findByRole("button", { name: "Files" }));
+  const resultName = "Show message with file first.pdf";
+  fireEvent.click(await results.findByRole("button", { name: resultName }));
+  const card = await screen.findByRole("button", {
+    name: "Open attachment first.pdf",
+  });
+  expect(card.getAttribute("data-navigation-file")).toBe("true");
+  expect(openCachedPdf).not.toHaveBeenCalled();
+  card.focus();
+  fireEvent.click(card);
+  await screen.findByRole("document", { name: /Pages of “first.pdf”/u });
+  expect(openCachedPdf).toHaveBeenCalledExactlyOnceWith(firstFile);
+  expect(acquire).not.toHaveBeenCalled();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("dialog", { name: "first.pdf" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /^Back to results/ }));
+  const returned = await screen.findByRole("button", { name: resultName });
+  await waitFor(() => expect(document.activeElement).toBe(returned));
+  expect(account.readFileSearchPage).toHaveBeenCalledTimes(1);
 });
 
 test("steps between independently listed files of the same post and restores the second file action", async () => {

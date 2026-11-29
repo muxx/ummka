@@ -16,7 +16,7 @@ private object IsolatedPdf {
     init { System.loadLibrary("ummka_pdf_reader") }
 
     @JvmStatic external fun open(fd: Int, pageCount: IntArray): Long
-    @JvmStatic external fun read(handle: Long, number: Int, dimensions: FloatArray): String
+    @JvmStatic external fun read(handle: Long, number: Int, dimensions: FloatArray, includeText: Boolean): String?
     @JvmStatic external fun render(handle: Long, number: Int, pageWidth: Int, x: Int, y: Int, width: Int, height: Int, output: Int)
     @JvmStatic external fun close(handle: Long)
 }
@@ -32,12 +32,12 @@ class PdfReaderService : Service() {
     }
 
     private inner class Document(private val handle: Long) : IPdfDocument.Stub() {
-        override fun readPage(number: Int): PdfPageResult = PdfPageResult().also { result ->
+        override fun readPage(number: Int, includeText: Boolean): PdfPageResult = PdfPageResult().also { result ->
             try {
                 withEngine {
                     if (this !in documents) throw PdfFailure("closed")
                     val dimensions = FloatArray(2)
-                    result.text = IsolatedPdf.read(handle, number, dimensions)
+                    result.text = IsolatedPdf.read(handle, number, dimensions, includeText)
                     result.width = dimensions[0]
                     result.height = dimensions[1]
                 }

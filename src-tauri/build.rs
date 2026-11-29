@@ -98,6 +98,7 @@ fn main() {
         "cancel_attachment_image",
         "open_cached_pdf",
         "read_cached_pdf_page",
+        "read_cached_pdf_page_size",
         "render_cached_pdf_region",
         "close_cached_pdf",
         "read_channel_window",

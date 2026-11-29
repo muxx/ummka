@@ -1,4 +1,4 @@
-use super::{Page, PdfError, Region, raster};
+use super::{Page, PageSize, PdfError, Region, raster};
 use std::{ffi::c_void, fs::File, os::fd::AsRawFd, ptr::NonNull};
 
 unsafe extern "C" {
@@ -79,6 +79,22 @@ impl Document {
         })
     }
 
+    pub(crate) fn size(&self, number: i32) -> Result<PageSize, PdfError> {
+        let (mut width, mut height) = (0.0, 0.0);
+        // A null text destination asks PDFKit for geometry alone.
+        status(unsafe {
+            ummka_pdf_read(
+                self.0.as_ptr(),
+                number,
+                &mut width,
+                &mut height,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        })?;
+        Ok(PageSize { width, height })
+    }
+
     pub(crate) fn read(&self, number: i32) -> Result<Page, PdfError> {
         let (mut width, mut height, mut length) = (0.0, 0.0, 0);
         let mut pointer = std::ptr::null_mut();
@@ -106,8 +122,7 @@ impl Document {
             None => return Err(PdfError::Invalid),
         };
         Ok(Page {
-            width,
-            height,
+            size: PageSize { width, height },
             text,
         })
     }

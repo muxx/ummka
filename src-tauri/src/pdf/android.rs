@@ -1,4 +1,4 @@
-use super::{Page, PdfError, Region, raster};
+use super::{Page, PageSize, PdfError, Region, raster};
 use jni::{
     Env, EnvUnowned, JavaVM,
     errors::{Result as JniResult, ThrowRuntimeExAndDefault},
@@ -128,14 +128,26 @@ impl Document {
         })
     }
 
+    pub(crate) fn size(&self, number: i32) -> Result<PageSize, PdfError> {
+        self.describe(number, false)
+    }
+
     pub(crate) fn read(&self, number: i32) -> Result<Page, PdfError> {
+        self.describe(number, true)
+    }
+
+    fn describe<T: serde::de::DeserializeOwned>(
+        &self,
+        number: i32,
+        include_text: bool,
+    ) -> Result<T, PdfError> {
         decode(attached(|env| {
             let answer = env
                 .call_method(
                     self.0.as_obj(),
                     jni_str!("read"),
-                    jni_sig!((int) -> JString),
-                    &[number.into()],
+                    jni_sig!((int, boolean) -> JString),
+                    &[number.into(), include_text.into()],
                 )?
                 .l()?;
             text(env, answer)

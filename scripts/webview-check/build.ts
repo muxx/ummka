@@ -25,6 +25,10 @@ export async function buildWebviewFixture(
       "import.meta.env.UMMKA_INBOX_FOCUS":
         platform === "macos" &&
         process.env.UMMKA_CHECK_MACOS_INBOX_FOCUS === "1",
+      "import.meta.env.UMMKA_VISIBLE_PDF_SCROLL":
+        platform === "android" ||
+        process.env.RUNNER_ENVIRONMENT === "github-hosted" ||
+        process.env.UMMKA_CHECK_MACOS_PDF_SCROLL === "1",
       "import.meta.env.VITE_UMMKA_PIXEL_PORT": JSON.stringify(ports[4]),
       "import.meta.env.VITE_UMMKA_CHECK_PORTS": JSON.stringify(
         ports.slice(0, 3).join(","),

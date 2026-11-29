@@ -15,6 +15,9 @@ import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { PdfReader, type ReaderConnection } from "./PdfReader.tsx";
+import { pdfCopy } from "./pdf-copy.ts";
+import type { PdfPlace } from "./pdf-layout.ts";
 import {
   attachmentCopy,
   attachmentName,
@@ -26,15 +29,18 @@ import {
 } from "./post-attachment-cards.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 import "./published-attachments.css";
+import "./pdf-reader.css";
 
 type Owner = Pick<TeamWorkspace, "online" | "sessionIssue"> & {
-  connection: Pick<TeamWorkspace["connection"], "readPostFiles">;
+  connection: Pick<TeamWorkspace["connection"], "readPostFiles"> &
+    ReaderConnection;
 };
 type Selection = {
   row: string;
   fileId: string;
   button: HTMLButtonElement;
   scope: string;
+  owner: Owner["connection"];
 };
 
 export function useAttachmentWindow(
@@ -43,15 +49,18 @@ export function useAttachmentWindow(
   roomTitle: string,
   resultFile?: string,
 ) {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Reading places belong to the signed workspace connection.
+  const places = useMemo(() => new Map<string, PdfPlace>(), [connection]);
   const [selected, setSelected] = useState<Selection | null>(null);
-  const activeScope = useRef<string | null>(null);
+  const activeScope = useRef<Pick<Selection, "scope" | "owner"> | null>(null);
   useLayoutEffect(() => {
-    activeScope.current = scope;
+    activeScope.current = { scope, owner: connection };
     return () => {
       activeScope.current = null;
     };
-  }, [scope]);
-  if (selected && selected.scope !== scope) setSelected(null);
+  }, [scope, connection]);
+  if (selected && (selected.scope !== scope || selected.owner !== connection))
+    setSelected(null);
   const close = useCallback(
     (row: string) =>
       setSelected((current) => (current?.row === row ? null : current)),
@@ -62,19 +71,21 @@ export function useAttachmentWindow(
       connection,
       roomTitle,
       resultFile,
+      places,
       online,
       sessionIssue,
       selected,
       activeScope,
       close,
       open(row: string, fileId: string, button: HTMLButtonElement) {
-        setSelected({ row, fileId, button, scope });
+        setSelected({ row, fileId, button, scope, owner: connection });
       },
     }),
     [
       connection,
       roomTitle,
       resultFile,
+      places,
       online,
       sessionIssue,
       selected,
@@ -90,6 +101,11 @@ export const AttachmentWindow = createContext<ReturnType<
 type DetailState =
   | { kind: "loading" | "unavailable" | "failure" | "idle" | "denied" | "gone" }
   | { kind: "ready"; file: PublishedFile; postId: string | null };
+
+function isReadablePdf(file: PublishedFile) {
+  return !file.archived && file.extension?.trim().toLowerCase() === "pdf";
+}
+
 function FileDetails({
   postId,
   read,
@@ -168,7 +184,10 @@ function FileDetails({
       button.closest<HTMLElement>("[data-channel-files]");
     const previousFocus = document.activeElement;
     modal.showModal();
-    closeButton.current?.focus();
+    (
+      modal.querySelector<HTMLElement>("[data-pdf-focus]") ??
+      closeButton.current
+    )?.focus({ preventScroll: true });
     return () => {
       const ownedFocus =
         modal.contains(document.activeElement) ||
@@ -177,7 +196,8 @@ function FileDetails({
       if (!ownedFocus) return;
       queueMicrotask(() => {
         if (
-          activeScope.current !== selection.scope ||
+          activeScope.current?.scope !== selection.scope ||
+          activeScope.current?.owner !== selection.owner ||
           !pane?.isConnected ||
           (document.activeElement !== document.body &&
             document.activeElement !== previousFocus &&
@@ -218,146 +238,169 @@ function FileDetails({
         ? "idle"
         : "ready"
       : state.kind;
+  const pdf = postId && displayed && isReadablePdf(displayed);
+  const context = inThread
+    ? `${text.inThread} ${window.roomTitle}`
+    : window.roomTitle;
   return createPortal(
     <dialog
       ref={dialog}
-      className="attachment-details modal-layout"
+      className={pdf ? "pdf-reader" : "attachment-details modal-layout"}
       aria-labelledby={heading}
       onCancel={(e) => {
         e.preventDefault();
         window.close(selection.row);
       }}
     >
-      <header>
-        <div>
-          <h2 id={heading}>{name}</h2>
-        </div>
-        <button
-          type="button"
-          ref={closeButton}
-          aria-label={text.close}
-          onClick={() => window.close(selection.row)}
-        >
-          <svg
-            aria-hidden="true"
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-          >
-            <path d="m6 6 12 12M18 6 6 18" />
-          </svg>
-        </button>
-      </header>
-      <section
-        className="modal-scroll attachment-body"
-        aria-label={text.details}
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: File metadata must remain keyboard-scrollable in a short window.
-        tabIndex={0}
-      >
-        <p className="attachment-room">
-          {authorName && `${authorName} · `}
-          {inThread ? `${text.inThread} ${window.roomTitle}` : window.roomTitle}
-        </p>
-        {displayed ? (
-          <>
-            <dl>
-              {displayed.name?.trim() && (
-                <>
-                  <dt>{text.name}</dt>
-                  <dd>{displayed.name}</dd>
-                </>
-              )}
-              {displayed.size !== undefined && (
-                <>
-                  <dt>{text.size}</dt>
-                  <dd>
-                    {displayed.size === 0
-                      ? text.emptySize
-                      : attachmentSize(displayed.size, language)}
-                  </dd>
-                </>
-              )}
-              {type && (
-                <>
-                  <dt>{text.type}</dt>
-                  <dd>{type}</dd>
-                </>
-              )}
-              {Boolean(displayed.width && displayed.height) && (
-                <>
-                  <dt>{text.dimensions}</dt>
-                  <dd>
-                    {displayed.width} × {displayed.height} px
-                  </dd>
-                </>
-              )}
-            </dl>
-            {displayed.archived && <p>{text.archived}</p>}
-          </>
-        ) : (
-          <div className="attachment-status">
-            <div role="status">
-              {status === "loading" ? (
-                <>
-                  <h3>{text.pending}</h3>
-                  <p>{text.serverDetail}</p>
-                </>
-              ) : status === "offline" ||
-                status === "ready" ||
-                status === "idle" ? (
-                <>
-                  <h3>
-                    {status === "idle" ? text.idleTitle : text.offlineTitle}
-                  </h3>
-                  <p>{text[status]}</p>
-                </>
-              ) : (
-                <p>{text[status]}</p>
-              )}
+      {pdf ? (
+        <PdfReader
+          connection={window.connection}
+          online={online}
+          places={window.places}
+          fileId={file.id}
+          postId={postId}
+          name={name}
+          author={authorName ?? ""}
+          context={context}
+          language={language}
+          heading={heading}
+          closeButton={closeButton}
+          close={() => window.close(selection.row)}
+        />
+      ) : (
+        <>
+          <header>
+            <div>
+              <h2 id={heading}>{name}</h2>
             </div>
-            {status === "loading" && (
-              <button
-                type="button"
-                onClick={() => {
-                  setAttempt(0);
-                  setState({ kind: "idle" });
-                }}
+            <button
+              type="button"
+              ref={closeButton}
+              aria-label={text.close}
+              onClick={() => window.close(selection.row)}
+            >
+              <svg
+                aria-hidden="true"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
               >
-                {text.cancel}
-              </button>
-            )}
-            {["offline", "ready", "idle", "failure"].includes(status) && (
-              <button
-                type="button"
-                disabled={!online}
-                onClick={() => {
-                  setState({ kind: "loading" });
-                  setAttempt((n) => n + 1);
-                }}
-              >
-                {status === "failure" ? text.retry : text.load}
-              </button>
-            )}
-          </div>
-        )}
-      </section>
-      {state.kind === "ready" && state.postId && showMessage && (
-        <footer>
-          <button
-            type="button"
-            onClick={() => {
-              if (!state.postId) return;
-              window.close(selection.row);
-              showMessage(state.postId, selection.button);
-            }}
+                <path d="m6 6 12 12M18 6 6 18" />
+              </svg>
+            </button>
+          </header>
+          <section
+            className="modal-scroll attachment-body"
+            aria-label={text.details}
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: File metadata must remain keyboard-scrollable in a short window.
+            tabIndex={0}
           >
-            {language === "ru" ? "К сообщению" : "Go to message"}
-          </button>
-        </footer>
+            <p className="attachment-room">
+              {authorName && `${authorName} · `}
+              {context}
+            </p>
+            {displayed ? (
+              <>
+                <dl>
+                  {displayed.name?.trim() && (
+                    <>
+                      <dt>{text.name}</dt>
+                      <dd>{displayed.name}</dd>
+                    </>
+                  )}
+                  {displayed.size !== undefined && (
+                    <>
+                      <dt>{text.size}</dt>
+                      <dd>
+                        {displayed.size === 0
+                          ? text.emptySize
+                          : attachmentSize(displayed.size, language)}
+                      </dd>
+                    </>
+                  )}
+                  {type && (
+                    <>
+                      <dt>{text.type}</dt>
+                      <dd>{type}</dd>
+                    </>
+                  )}
+                  {Boolean(displayed.width && displayed.height) && (
+                    <>
+                      <dt>{text.dimensions}</dt>
+                      <dd>
+                        {displayed.width} × {displayed.height} px
+                      </dd>
+                    </>
+                  )}
+                </dl>
+                {displayed.archived && <p>{text.archived}</p>}
+              </>
+            ) : (
+              <div className="attachment-status">
+                <div role="status">
+                  {status === "loading" ? (
+                    <>
+                      <h3>{text.pending}</h3>
+                      <p>{text.serverDetail}</p>
+                    </>
+                  ) : status === "offline" ||
+                    status === "ready" ||
+                    status === "idle" ? (
+                    <>
+                      <h3>
+                        {status === "idle" ? text.idleTitle : text.offlineTitle}
+                      </h3>
+                      <p>{text[status]}</p>
+                    </>
+                  ) : (
+                    <p>{text[status]}</p>
+                  )}
+                </div>
+                {status === "loading" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttempt(0);
+                      setState({ kind: "idle" });
+                    }}
+                  >
+                    {text.cancel}
+                  </button>
+                )}
+                {["offline", "ready", "idle", "failure"].includes(status) && (
+                  <button
+                    type="button"
+                    disabled={!online}
+                    onClick={() => {
+                      setState({ kind: "loading" });
+                      setAttempt((n) => n + 1);
+                    }}
+                  >
+                    {status === "failure" ? text.retry : text.load}
+                  </button>
+                )}
+              </div>
+            )}
+          </section>
+          {state.kind === "ready" && state.postId && showMessage && (
+            <footer>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!state.postId) return;
+                  window.close(selection.row);
+                  showMessage(state.postId, selection.button);
+                }}
+              >
+                {language === "ru" ? "К сообщению" : "Go to message"}
+              </button>
+            </footer>
+          )}
+        </>
       )}
     </dialog>,
     document.body,
@@ -386,8 +429,8 @@ export function PublishedAttachments({
   const close = window?.close;
   useLayoutEffect(() => () => close?.(row), [close, row]);
   useLayoutEffect(() => {
-    if (selected && !file) close?.(row);
-  }, [selected, file, close, row]);
+    if (selected && (!file || observation?.redactedFileCount)) close?.(row);
+  }, [selected, file, observation?.redactedFileCount, close, row]);
   if (observation?.redactedFileCount)
     return (
       <p className="attachment-hidden">
@@ -406,6 +449,7 @@ export function PublishedAttachments({
                 index={i}
                 language={language}
                 addressed={window.resultFile === item.id}
+                offlineOwner={window.online ? undefined : window.connection}
                 open={(button) => window.open(row, item.id, button)}
               />
             </li>
@@ -442,16 +486,34 @@ function AttachmentButton({
   index,
   language,
   addressed,
+  offlineOwner,
   open,
 }: {
   item: PublishedFile;
   index: number;
   language: EntryLanguage;
   addressed?: boolean;
+  offlineOwner?: ReaderConnection;
   open: (button: HTMLButtonElement) => void;
 }) {
   const text = attachmentCopy[language];
   const name = attachmentName(item, index + 1, language);
+  const [missing, setMissing] = useState<ReaderConnection>();
+  const pdf = isReadablePdf(item);
+  useEffect(() => {
+    if (!offlineOwner || !pdf) return;
+    try {
+      return offlineOwner.observeOriginal(item.id, (state) =>
+        setMissing(state.status === "missing" ? offlineOwner : undefined),
+      ).close;
+    } catch {
+      setMissing(undefined);
+    }
+  }, [item.id, offlineOwner, pdf]);
+  const cue =
+    pdf && missing && missing === offlineOwner
+      ? pdfCopy[language].offlineCard
+      : null;
   return (
     <button
       type="button"
@@ -464,6 +526,7 @@ function AttachmentButton({
         item.size !== undefined && attachmentSize(item.size, language),
         !hasDetails(item) && text.onServer,
         item.archived && text.archived,
+        cue,
       ]
         .filter(Boolean)
         .join(", ")}
@@ -494,6 +557,7 @@ function AttachmentButton({
       )}
       {!hasDetails(item) && <small>{text.onServer}</small>}
       {item.archived && <small>{text.archived}</small>}
+      {cue && <small>{cue}</small>}
     </button>
   );
 }

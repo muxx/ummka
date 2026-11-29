@@ -48,7 +48,7 @@ async fn obtain(
 
 async fn seed_pdfs(sessions: &AccountSessions, origin: &str) -> Result<(), TransportError> {
     for (scope, user, ids) in [
-        ("pdf-first", USER, &b"flbu"[..]),
+        ("pdf-first", USER, &b"flbus"[..]),
         ("pdf-second", "bbbbbbbbbbbbbbbbbbbbbbbbbb", &b"f"[..]),
     ] {
         let site = format!("{origin}/{scope}");

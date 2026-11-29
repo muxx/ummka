@@ -89,18 +89,22 @@ class PdfBinding(private val context: Context) : ServiceConnection {
     fun result(): String = failure?.let { errorJson(it) }
         ?: JSONObject().put("pages", count).toString()
 
-    fun read(number: Int): String {
+    fun read(number: Int, includeText: Boolean = true): String {
         val active = document ?: return errorJson("closed")
         if (number !in 1..count) return errorJson("page")
         return try {
-            val page = active.readPage(number)
+            val page = active.readPage(number, includeText)
             page.error?.let { return errorJson(fixedReason(it)) }
             val text = page.text
-            if (!page.width.isFinite() || page.width <= 0 || !page.height.isFinite() || page.height <= 0 || text == null)
+            if (!page.width.isFinite() || page.width <= 0 || !page.height.isFinite() || page.height <= 0)
                 return errorJson("invalid")
-            if (text.length > 65536) return errorJson("textLimit")
-            JSONObject().put("width", page.width.toDouble()).put("height", page.height.toDouble())
-                .put("text", text).toString()
+            val result = JSONObject().put("width", page.width.toDouble()).put("height", page.height.toDouble())
+            if (includeText) {
+                if (text == null) return errorJson("invalid")
+                if (text.length > 65536) return errorJson("textLimit")
+                result.put("text", text)
+            }
+            result.toString()
         } catch (_: RemoteException) {
             errorJson("closed")
         }

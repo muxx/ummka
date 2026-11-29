@@ -27,9 +27,15 @@ pub(crate) enum PdfError {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct Page {
+pub(crate) struct PageSize {
     pub(crate) width: f64,
     pub(crate) height: f64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Page {
+    #[serde(flatten)]
+    pub(crate) size: PageSize,
     pub(crate) text: String,
 }
 
@@ -42,6 +48,9 @@ impl Document {
     }
     pub(crate) fn render(&self, _: i32, region: Region) -> Result<Vec<u8>, PdfError> {
         region.byte_length()?;
+        Err(PdfError::Unsupported)
+    }
+    pub(crate) fn size(&self, _: i32) -> Result<PageSize, PdfError> {
         Err(PdfError::Unsupported)
     }
     pub(crate) fn read(&self, _: i32) -> Result<Page, PdfError> {

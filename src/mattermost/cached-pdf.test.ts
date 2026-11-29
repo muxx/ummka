@@ -182,3 +182,29 @@ test.each(["document", "account"])(
     }
   },
 );
+
+test("size-only reads use the signed document even when page text exceeds its limit", async () => {
+  const connection = await account();
+  ipc.mockResolvedValueOnce({ document: 11, pages: 4 });
+  const doc = await connection.openCachedPdf(file);
+  for (const invalid of [0, 1.5, 5])
+    await expect(doc.readPageSize(invalid)).rejects.toMatchObject({
+      reason: "page",
+    });
+  ipc.mockRejectedValueOnce("textLimit");
+  await expect(doc.readPage(4)).rejects.toMatchObject({ reason: "textLimit" });
+  const expected = { number: 4, width: 14000, height: 200 };
+  ipc.mockResolvedValueOnce(expected);
+  await expect(doc.readPageSize(4)).resolves.toEqual(expected);
+  expect(ipc).toHaveBeenLastCalledWith("read_cached_pdf_page_size", {
+    rid: 7,
+    document: 11,
+    number: 4,
+  });
+  const pending = deferred();
+  ipc.mockImplementationOnce(() => pending.promise);
+  const result = doc.readPageSize(4);
+  await doc.close();
+  pending.resolve(expected);
+  await expect(result).rejects.toMatchObject({ reason: "closed" });
+});

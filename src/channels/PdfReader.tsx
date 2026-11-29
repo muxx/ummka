@@ -1,0 +1,427 @@
+import {
+  type Ref,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
+import type { EntryLanguage } from "../entry/language.ts";
+import { CachedPdfError } from "../mattermost/cached-pdf.ts";
+import type { ObservedOriginal } from "../mattermost/observed-original.ts";
+import { DraftFileIcon } from "./DraftAttachmentList.tsx";
+import { PdfPages } from "./PdfPages.tsx";
+import { pdfCopy } from "./pdf-copy.ts";
+import type { PdfDocument, PdfPlace } from "./pdf-layout.ts";
+import { attachmentSize } from "./post-attachment-cards.ts";
+
+export type ReaderConnection = Pick<
+  TeamWorkspace["connection"],
+  | "observeOriginal"
+  | "openCachedPdf"
+  | "saveCachedAttachment"
+  | "openOriginalInViewer"
+>;
+type Props = {
+  connection: ReaderConnection;
+  online: boolean;
+  fileId: string;
+  postId: string;
+  name: string;
+  author: string;
+  context: string;
+  heading: string;
+  language: EntryLanguage;
+  closeButton: Ref<HTMLButtonElement>;
+  close: () => void;
+  places: Map<string, PdfPlace>;
+};
+type Problem =
+  | "password"
+  | "invalid"
+  | "size"
+  | "unsupported"
+  | "storage"
+  | "missing"
+  | "closed";
+function problem(error: unknown): Problem {
+  if (
+    error instanceof CachedPdfError &&
+    (error.reason === "password" ||
+      error.reason === "invalid" ||
+      error.reason === "size" ||
+      error.reason === "storage" ||
+      error.reason === "unsupported" ||
+      error.reason === "missing" ||
+      error.reason === "closed")
+  )
+    return error.reason;
+  return "storage";
+}
+function disabled(error: unknown) {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "kind" in error &&
+    error.kind === "mobile_download_disabled"
+  );
+}
+export function PdfReader({
+  connection,
+  online,
+  fileId,
+  postId,
+  name,
+  author,
+  context,
+  heading,
+  language,
+  closeButton,
+  close,
+  places,
+}: Props) {
+  const text = pdfCopy[language];
+  const [state, setState] = useState<ObservedOriginal>({ status: "checking" });
+  const [opened, setOpened] = useState<PdfDocument | null>(null);
+  const [failure, setFailure] = useState<Problem | null>(null);
+  const [notice, setNotice] = useState<
+    | "noViewer"
+    | "missing"
+    | "policy"
+    | "externalFailed"
+    | "externalOffline"
+    | null
+  >(null);
+  const [acting, setActing] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const subscriber = useRef<ReturnType<
+    ReaderConnection["observeOriginal"]
+  > | null>(null);
+  const controller = useRef<AbortController | null>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const followsContent = useRef(true);
+  const [downloaded, setDownloaded] = useState(false);
+  const closeSelection = useEffectEvent(close);
+  const onlineAtOpen = useRef(online);
+  const currentlyOnline = useRef(online);
+  useEffect(() => {
+    currentlyOnline.current = online;
+  }, [online]);
+  useEffect(() => {
+    let live = true,
+      initial = true;
+    let handle: ReturnType<ReaderConnection["observeOriginal"]>;
+    const changed = (observed: ObservedOriginal) => {
+      if (!live) return;
+      if (observed.status === "receiving") setDownloaded(true);
+      setState(observed);
+      if (observed.status === "checking") return;
+      if (
+        initial &&
+        observed.status === "missing" &&
+        onlineAtOpen.current &&
+        currentlyOnline.current
+      )
+        queueMicrotask(() => {
+          if (live && currentlyOnline.current) handle.start();
+        });
+      initial = false;
+    };
+    try {
+      handle = connection.observeOriginal(fileId, changed);
+    } catch (error) {
+      setState(
+        error === "unknown_connection"
+          ? { status: "closed" }
+          : { status: "failed", error },
+      );
+      return;
+    }
+    subscriber.current = handle;
+    return () => {
+      live = false;
+      handle.close();
+      controller.current?.abort();
+      subscriber.current = null;
+    };
+  }, [connection, fileId]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: An explicit retry opens a new native document for the same ready file.
+  useEffect(() => {
+    if (state.status !== "ready") return;
+    let live = true;
+    let current: PdfDocument | undefined;
+    setFailure(null);
+    void connection
+      .openCachedPdf(fileId)
+      .then(async (doc) => {
+        if (!live) {
+          await doc.close();
+          return;
+        }
+        current = doc;
+        setOpened(doc);
+      })
+      .catch((error: unknown) => {
+        if (live) setFailure(problem(error));
+      });
+    return () => {
+      live = false;
+      setOpened(null);
+      if (current) void current.close().catch(() => {});
+    };
+  }, [connection, fileId, state.status, attempt]);
+  const failedPage = useCallback(
+    (error: unknown) => setFailure(problem(error)),
+    [],
+  );
+  useEffect(() => {
+    if (state.status === "closed" || failure === "closed") closeSelection();
+  }, [state.status, failure]);
+  const save = connection.saveCachedAttachment,
+    show = connection.openOriginalInViewer;
+  const hasAction = Boolean(save || show);
+  async function systemAction() {
+    if (controller.current) return;
+    setNotice(null);
+    if (show && !online) {
+      setNotice("externalOffline");
+      return;
+    }
+    const active = new AbortController();
+    controller.current = active;
+    setActing(true);
+    try {
+      const outcome = save
+        ? await save(fileId, name, active.signal)
+        : await show?.(postId, fileId, active.signal);
+      if (
+        !active.signal.aborted &&
+        (outcome === "missing" || outcome === "no_viewer")
+      )
+        setNotice(outcome === "missing" ? "missing" : "noViewer");
+    } catch (error) {
+      if (!active.signal.aborted)
+        setNotice(disabled(error) ? "policy" : "externalFailed");
+    } finally {
+      if (controller.current === active) controller.current = null;
+      if (!active.signal.aborted) setActing(false);
+    }
+  }
+  function obtain() {
+    setFailure(null);
+    setNotice(null);
+    subscriber.current?.start();
+  }
+  const action = save ? text.save : text.external;
+  const systemButton = (inState: boolean) =>
+    hasAction && (
+      <button
+        type="button"
+        className={inState ? "pdf-state-action" : "pdf-platform-action"}
+        data-pdf-focus={inState || undefined}
+        aria-label={action}
+        aria-describedby={inState ? stateDetail : undefined}
+        aria-disabled={acting || undefined}
+        onClick={() => void systemAction()}
+      >
+        {!inState && (
+          <svg
+            aria-hidden="true"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path
+              d={
+                save
+                  ? "M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"
+                  : "M13 5h6v6m0-6-9 9m9 0v5H5V5h5"
+              }
+            />
+          </svg>
+        )}
+        {inState && action}
+      </button>
+    );
+  const receiving =
+    state.status === "receiving" || state.status === "cancelling";
+  const visible = state.status === "ready" && opened && !failure;
+  const canRetry =
+    state.status === "failed" ||
+    state.status === "cancelled" ||
+    state.status === "busy";
+  const canObtain =
+    canRetry || state.status === "missing" || failure === "missing";
+  const unreadable = failure && failure !== "missing" && failure !== "closed";
+  const stateTitle = useId();
+  const stateDetail = useId();
+  const stateKey = visible ? "reading" : (failure ?? state.status);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Only a changed stage can move focus. Network changes and progress leave it in place.
+  useLayoutEffect(() => {
+    const area = content.current;
+    if (!area?.closest("dialog[open]") || !followsContent.current) return;
+    area
+      .querySelector<HTMLElement>("[data-pdf-focus]")
+      ?.focus({ preventScroll: true });
+  }, [stateKey]);
+  const percent =
+    receiving && state.totalBytes !== null && state.totalBytes > 0n
+      ? Math.min(100, Number((100n * state.writtenBytes) / state.totalBytes))
+      : undefined;
+  let title: string = text.preparing;
+  let detail: string | undefined;
+  if (unreadable) {
+    title = text.unreadable;
+    detail = text[failure];
+    if (failure === "invalid" && hasAction)
+      detail += ` ${save ? text.saveDamaged : text.openDamaged}`;
+  } else if (receiving) {
+    title = state.status === "receiving" ? text.fetching : text.cancelling;
+    if (state.totalBytes !== null)
+      detail =
+        attachmentSize(Number(state.totalBytes), language) +
+        (percent === undefined ? "" : ` · ${percent} %`);
+  } else if (canObtain) {
+    title =
+      state.status === "failed"
+        ? text.failed
+        : state.status === "cancelled"
+          ? text.cancelled
+          : state.status === "busy"
+            ? text.busy
+            : text.missing;
+    if (state.status === "failed")
+      detail = disabled(state.error) ? text.disabled : text.interrupted;
+    else if (title === text.missing)
+      detail = online ? text.available : text.offline;
+  }
+  return (
+    <>
+      <header
+        className="pdf-header"
+        onFocusCapture={() => {
+          followsContent.current = false;
+        }}
+      >
+        <div className="pdf-title-row">
+          <h2 id={heading}>{name}</h2>
+          {visible && systemButton(false)}
+          <button
+            className="pdf-close"
+            ref={closeButton}
+            type="button"
+            aria-label={text.close}
+            onClick={close}
+          >
+            <DraftFileIcon name="close" />
+          </button>
+        </div>
+        <p className="pdf-meta">
+          {[author, context].filter(Boolean).join(" · ")}
+        </p>
+      </header>
+      <div
+        className="pdf-content"
+        ref={content}
+        onFocusCapture={() => {
+          followsContent.current = true;
+        }}
+      >
+        {visible ? (
+          <PdfPages
+            document={opened}
+            fileId={fileId}
+            name={name}
+            places={places}
+            language={language}
+            fail={failedPage}
+          />
+        ) : (
+          // biome-ignore lint/a11y/useSemanticElements: This group describes the document state, independent of form controls.
+          <div
+            className="pdf-state"
+            data-unreadable={unreadable || undefined}
+            data-pdf-focus={
+              (!receiving && !canObtain && !(unreadable && hasAction)) ||
+              undefined
+            }
+            tabIndex={-1}
+            role="group"
+            aria-labelledby={stateTitle}
+            aria-describedby={detail ? stateDetail : undefined}
+          >
+            <DraftFileIcon name={unreadable ? "failure" : "document"} />
+            <h3 id={stateTitle}>{title}</h3>
+            {detail && <p id={stateDetail}>{detail}</p>}
+            {receiving && (
+              <>
+                <progress
+                  aria-labelledby={stateTitle}
+                  value={percent}
+                  max={100}
+                />
+                <button
+                  type="button"
+                  data-pdf-focus
+                  className="pdf-state-action"
+                  aria-label={text.cancelNamed(name)}
+                  aria-describedby={detail ? stateDetail : undefined}
+                  aria-disabled={state.status === "cancelling" || undefined}
+                  onClick={() => {
+                    if (state.status === "receiving")
+                      subscriber.current?.cancel();
+                  }}
+                >
+                  {text.cancel}
+                </button>
+              </>
+            )}
+            {canObtain && (
+              <button
+                className="pdf-state-action pdf-fetch"
+                type="button"
+                data-pdf-focus
+                aria-disabled={!online || undefined}
+                aria-describedby={detail ? stateDetail : undefined}
+                onClick={() => {
+                  if (online) obtain();
+                }}
+              >
+                {canRetry ? text.retry : text.download}
+              </button>
+            )}
+            {unreadable && (
+              <>
+                {systemButton(true)}
+                {failure === "storage" && (
+                  <button
+                    type="button"
+                    onClick={() => setAttempt((v) => v + 1)}
+                  >
+                    {text.retry}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        )}
+        <span className="pdf-accessible" role="status">
+          {visible ? (downloaded ? text.received(opened.pages) : "") : title}
+        </span>
+      </div>
+      {notice && (
+        <p className="pdf-notice" role="status">
+          {text[notice]}
+        </p>
+      )}
+    </>
+  );
+}
