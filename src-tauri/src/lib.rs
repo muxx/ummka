@@ -57,6 +57,12 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             channels_links::pending_channels_link,
             channels_links::acknowledge_channels_link,
             rest_ipc::open_rest_connection,
+            #[cfg(target_os = "macos")]
+            rest_ipc::file_export::prepare_file_export,
+            #[cfg(target_os = "macos")]
+            rest_ipc::file_export::save_attachment,
+            #[cfg(target_os = "macos")]
+            rest_ipc::file_export::cancel_file_export,
             rest_ipc::get_current_account_id,
             rest_ipc::list_account_ids,
             rest_ipc::forget_local_account,
@@ -300,6 +306,8 @@ pub fn run() {
         authentication::system_browser::checks::run(config, &mode);
         return;
     }
+    #[cfg(all(feature = "webview-check", target_os = "macos"))]
+    let config = rest_ipc::file_export::panel_check::configure(config);
     build(Builder::default(), config)
         .expect("could not start ummka")
         .run(move |app, event| {

@@ -9,6 +9,7 @@ import { checkBrowserAction } from "./browser-action.ts";
 import { checkChannelTimeline } from "./channel-timeline.tsx";
 import { checkChannelsFrame } from "./channels-frame.tsx";
 import { checkClipboardPolicy } from "./clipboard-policy.ts";
+import { checkDesktopFileExport } from "./desktop-file-export.ts";
 import { checkEntryWindow } from "./entry-window.tsx";
 import { beginExchanges, finishExchangesAfterReload } from "./exchanges.ts";
 import { androidFixtureStep, fixtureStep } from "./fixture-step.ts";
@@ -89,7 +90,14 @@ async function checkResources() {
     );
   }
   const ports = String(import.meta.env.VITE_UMMKA_CHECK_PORTS).split(",");
-  const scenario = new URLSearchParams(location.search).get("fixture");
+  const parameters = new URLSearchParams(location.search);
+  const desktopExport = parameters.get("file-export");
+  if (desktopExport) {
+    await checkDesktopFileExport(desktopExport);
+    location.replace("/ipc-result.html?file-export");
+    return;
+  }
+  const scenario = parameters.get("fixture");
   if (scenario === "formatting-320" || scenario === "formatting-820") {
     await checkDesktopFormatting(
       scenario === "formatting-320" ? 320 : 820,

@@ -189,6 +189,11 @@ export async function checkGeneratedRequests(ports: string[]) {
     prefixed.basePath,
     userId,
   );
+  if (
+    navigator.userAgent.includes("Android") &&
+    "saveAttachment" in accountPrefix
+  )
+    throw Error("Android exposes a desktop file dialog");
   const query = { useRestSemantics: true };
   const api = new SystemApi(new Configuration(prefixed));
   function scenario(name: string, signal?: AbortSignal): InitOverrideFunction {

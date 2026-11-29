@@ -19,7 +19,7 @@ function membershipGate() {
 export function threadInboxWindowFixture(
   isAndroid: () => boolean,
   back: () => Promise<void>,
-  imeBack: (point?: readonly [number, number]) => Promise<void>,
+  imeBack: () => Promise<void>,
   editTouch: (
     action: "show-keyboard" | "tap-action",
     x: number,
@@ -219,8 +219,11 @@ export function threadInboxWindowFixture(
         assert.ok(isAndroid());
         if (query.step === "channel-edit-ime-diagnostics") {
           await inspectEditIme();
+        } else if (query.step === "channel-edit-ime-back") {
+          assert.equal(query.point, undefined);
+          await imeBack();
+          editRequests.push("ime-back");
         } else if (
-          query.step === "channel-edit-ime-back" ||
           query.step === "channel-edit-show-keyboard" ||
           query.step === "channel-edit-tap-action"
         ) {
@@ -228,18 +231,13 @@ export function threadInboxWindowFixture(
           assert.ok(point);
           const x = Number(point[1]),
             y = Number(point[2]);
-          if (query.step === "channel-edit-ime-back") {
-            await imeBack([x, y]);
-            editRequests.push("ime-back");
-          } else {
-            await editTouch(
-              query.step === "channel-edit-show-keyboard"
-                ? "show-keyboard"
-                : "tap-action",
-              x,
-              y,
-            );
-          }
+          await editTouch(
+            query.step === "channel-edit-show-keyboard"
+              ? "show-keyboard"
+              : "tap-action",
+            x,
+            y,
+          );
         } else {
           assert(
             query.step === "channel-edit-menu-back" ||
