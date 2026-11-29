@@ -1,0 +1,166 @@
+.destination-dialog {
+  box-sizing: border-box;
+  margin: auto;
+  padding: 0;
+  width: min(560px, calc(100vw - 24px));
+  max-width: none;
+  max-height: min(80dvh, 720px);
+  overflow: hidden;
+  border: 1px solid
+    color-mix(in srgb, var(--strong-divider) 60%, var(--divider));
+  border-radius: 14px;
+  --consent-shadow: 0 12px 42px #0618392b;
+  box-shadow:
+    0 1px 4px color-mix(in srgb, var(--text) 10%, transparent),
+    var(--consent-shadow);
+  background: var(--canvas);
+  color: var(--text);
+  font-family: -apple-system, system-ui, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.destination-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+[data-appearance="dark"] .destination-dialog {
+  --consent-shadow: 0 12px 40px #00000073;
+}
+/* The focused decision already describes the pending system link. */
+:root:has(.destination-dialog:modal) .system-post-notice {
+  visibility: hidden;
+}
+.destination-dialog::backdrop {
+  background: #06183966;
+}
+.destination-dialog header {
+  flex: none;
+  background: var(--surface);
+  box-shadow: inset 0 -1px var(--divider);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 15px 18px 10px;
+}
+.destination-dialog h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.35;
+}
+.destination-dialog button {
+  font-family: inherit;
+  cursor: pointer;
+}
+.destination-dialog button:disabled {
+  cursor: default;
+  opacity: 0.64;
+}
+.destination-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 6px;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+}
+.destination-close:hover:not(:disabled) {
+  background: var(--row-hover);
+}
+.destination-form {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 20px 0;
+}
+.destination-form p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.48;
+}
+.destination-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 26px 20px 16px;
+}
+.destination-dialog[data-layout="notice"] .destination-actions {
+  padding-block: 20px;
+}
+.destination-actions button {
+  border: 1px solid var(--strong-divider);
+  border-radius: 6px;
+  padding: 8px 13px;
+  background: var(--canvas);
+  color: var(--text);
+  font-size: 0.83rem;
+  font-weight: 600;
+}
+.destination-actions button:last-child {
+  border: 0;
+  border-radius: 7px;
+  padding: 7px 11px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 0.81rem;
+  font-weight: 650;
+}
+.destination-actions button:hover:not(:disabled) {
+  filter: brightness(0.94);
+}
+@media (max-width: 740px) {
+  .destination-dialog {
+    max-height: 89dvh;
+  }
+  .destination-form,
+  .destination-actions {
+    padding-inline: 15px;
+  }
+  .destination-actions button {
+    min-height: 44px;
+  }
+  .destination-close {
+    position: relative;
+  }
+  .destination-close::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+  }
+}
+@media (max-height: 300px) {
+  .destination-dialog[open] {
+    display: block;
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+  }
+  .destination-dialog header,
+  .destination-dialog .destination-actions {
+    padding-block: 8px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .destination-dialog[open] {
+    animation: destination-dialog-enter 0.12s ease-out;
+  }
+  @keyframes destination-dialog-enter {
+    from {
+      opacity: 0.2;
+      transform: translateY(3px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}

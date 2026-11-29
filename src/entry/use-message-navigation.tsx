@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -28,6 +27,12 @@ import { directoryProblem } from "../mattermost/account-directory-error.ts";
 import type { JoinedTeam, JoinedTeams } from "../mattermost/joined-teams.ts";
 import type { MembershipTarget } from "../mattermost/own-membership.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
+import {
+  type DestinationChoice,
+  type DestinationConsent,
+  DestinationDialog,
+  type DestinationModal,
+} from "./DestinationDialog.tsx";
 import type { EntryLanguage } from "./language.ts";
 import {
   type ResultStepFailure,
@@ -44,7 +49,6 @@ type Source = Parameters<typeof openPostNavigation>[1] & {
     arrow?: -1 | 1;
   };
 };
-type Consent = Parameters<Parameters<typeof openPostNavigation>[3]>[0];
 type Outcome = Awaited<
   ReturnType<ReturnType<typeof openPostNavigation>["open"]>
 >["target"];
@@ -92,26 +96,11 @@ type ReadingNotice =
 const noReading = () => undefined;
 const subscribeToNothing = () => () => {};
 type Queue = <T>(work: () => Promise<T>) => Promise<T>;
-type Choice =
-  | { kind: "consent"; step: Consent }
-  | { kind: "localPending"; text: string };
-type Modal =
-  | (Choice & { answer: (yes: boolean) => void })
-  | { kind: "waiting"; local: boolean }
-  | { kind: "error"; text: string; close: () => void };
 const copy = {
   en: {
-    private: "Join the private channel?",
-    team: "Join the team?",
-    join: "Join and open",
-    cancel: "Cancel",
-    ok: "OK",
-    working: "Joining…",
     device: "Changes still need to be saved on this device.",
-    save: "Save on this device",
-    saving: "Saving on this device…",
-    missing:
-      "Message unavailable. It was deleted or you may not have access to its channel.",
+    missing: "It was deleted or you may not have access to its channel.",
+    unavailable: "Message unavailable",
     archived: "This message is outside the available history.",
     unattached: "This file is no longer attached to a message.",
     failed: "Couldn’t open the message. Try again.",
@@ -121,21 +110,11 @@ const copy = {
     forbidden: "The server refused access.",
     joinedTeam: "You joined the team.",
     joinedChannel: "You joined the channel.",
-    privateDetail: (name: string) =>
-      `Members of ${name} will see that you joined.`,
   },
   ru: {
-    private: "Вступить в закрытый канал?",
-    team: "Вступить в команду?",
-    join: "Вступить и открыть",
-    cancel: "Отмена",
-    ok: "Понятно",
-    working: "Вступаем…",
     device: "Осталось сохранить изменение на этом устройстве.",
-    save: "Сохранить на устройстве",
-    saving: "Сохраняем на устройстве…",
-    missing:
-      "Сообщение недоступно. Его удалили, или у вас нет доступа к каналу, где оно было.",
+    missing: "Его удалили, или у вас нет доступа к каналу, где оно было.",
+    unavailable: "Сообщение недоступно",
     archived: "Сообщение за границей доступной истории.",
     unattached: "Этот файл больше не прикреплён к сообщению.",
     failed: "Не удалось открыть сообщение. Попробуйте ещё раз.",
@@ -147,8 +126,6 @@ const copy = {
     forbidden: "Сервер отказал в доступе.",
     joinedTeam: "Вы вступили в команду.",
     joinedChannel: "Вы вступили в канал.",
-    privateDetail: (name: string) =>
-      `Участники «${name}» увидят, что вы вступили.`,
   },
 };
 export function membershipConfirmationText(
@@ -167,9 +144,6 @@ function failureMessage(target: Outcome, language: EntryLanguage) {
       return text.archived;
     case "unattachedFile":
       return text.unattached;
-    case "deleted":
-    case "unavailable":
-      return text.missing;
     case "membershipUnconfirmed":
       return text.unconfirmed;
     case "membershipFailed":
@@ -181,119 +155,6 @@ function failureMessage(target: Outcome, language: EntryLanguage) {
     default:
       return text.failed;
   }
-}
-
-function DestinationDialog({
-  modal,
-  language,
-}: {
-  modal: Modal;
-  language: EntryLanguage;
-}) {
-  const node = useRef<HTMLDialogElement>(null),
-    primary = useRef<HTMLButtonElement>(null),
-    title = useId(),
-    description = useId();
-  const text = copy[language];
-  useLayoutEffect(() => {
-    const dialog = node.current;
-    dialog?.showModal();
-    return () => dialog?.close();
-  }, []);
-  useLayoutEffect(() => {
-    if (modal.kind !== "waiting") primary.current?.focus();
-  }, [modal.kind]);
-  const cancel = () => {
-    if ("answer" in modal) modal.answer(false);
-    if (modal.kind === "error") modal.close();
-  };
-  const waiting =
-    modal.kind === "waiting" && modal.local ? text.saving : text.working;
-  const step = modal.kind === "consent" ? modal.step : null;
-  return (
-    <dialog
-      className="channels-search-dialog message-destination-dialog modal-layout"
-      ref={node}
-      aria-labelledby={title}
-      aria-describedby={description}
-      onCancel={(event) => {
-        event.preventDefault();
-        cancel();
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" && event.repeat) event.preventDefault();
-      }}
-      onPointerDown={(event) => {
-        if (event.target === node.current) {
-          const bounds = node.current?.getBoundingClientRect();
-          if (
-            bounds &&
-            (event.clientX < bounds.left ||
-              event.clientX > bounds.right ||
-              event.clientY < bounds.top ||
-              event.clientY > bounds.bottom)
-          )
-            cancel();
-        }
-      }}
-    >
-      <h2 id={title}>
-        {step
-          ? step.kind === "joinTeam"
-            ? text.team
-            : text.private
-          : modal.kind === "waiting"
-            ? waiting
-            : language === "ru"
-              ? "Переход к сообщению"
-              : "Open message"}
-      </h2>
-      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users scroll this region even when it contains only text. */}
-      <section className="modal-scroll" aria-labelledby={title} tabIndex={0}>
-        <p id={description} role={modal.kind === "error" ? "alert" : "status"}>
-          {step
-            ? [
-                step.team.displayName,
-                step.channel.displayName,
-                step.channel.kind === "P"
-                  ? text.privateDetail(step.channel.displayName)
-                  : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")
-            : modal.kind === "error" || modal.kind === "localPending"
-              ? modal.text
-              : waiting}
-        </p>
-      </section>
-      <footer>
-        {"answer" in modal && (
-          <>
-            <button type="button" onClick={() => modal.answer(false)}>
-              {text.cancel}
-            </button>
-            <button
-              ref={primary}
-              type="button"
-              onClick={() => modal.answer(true)}
-            >
-              {modal.kind === "localPending" ? text.save : text.join}
-            </button>
-          </>
-        )}
-        {modal.kind === "error" && (
-          <button
-            type="button"
-            ref={primary}
-            aria-describedby={description}
-            onClick={modal.close}
-          >
-            {text.ok}
-          </button>
-        )}
-      </footer>
-    </dialog>
-  );
 }
 
 export type MessageNavigation = {
@@ -351,7 +212,7 @@ export function useMessageNavigation(
   const [savedReturn, setSavedReturn] = useState<SavedCollectionReturn | null>(
     null,
   );
-  const [modal, setModal] = useState<Modal | null>(null);
+  const [modal, setModal] = useState<DestinationModal | null>(null);
   const current = useRef<{
     controller: AbortController;
     kind: "open" | "return" | "reading";
@@ -533,13 +394,21 @@ export function useMessageNavigation(
     };
     const text = copy[language];
     let joined: MembershipTarget[] = [];
+    let acceptedConsent: DestinationConsent | undefined;
     function membershipDetail() {
       return membershipConfirmationText(
         system?.request.confirmedMembership ?? joined.map((row) => row.kind),
         language,
       );
     }
-    function error(message: string, reason?: ResultStepFailure) {
+    function error(
+      message: string,
+      reason?: ResultStepFailure,
+      details?: {
+        heading?: string;
+        consent?: DestinationConsent;
+      },
+    ) {
       if (reason && source.result?.refuse && !joined.length) {
         source.result.refuse(reason);
         return;
@@ -548,21 +417,28 @@ export function useMessageNavigation(
         kind: "error",
         text: [membershipDetail(), message].filter(Boolean).join(" "),
         close: restore,
+        ...(system && !system.request.published && { closeLabel: true }),
+        ...details,
       });
     }
-    function ask(choice: Choice) {
+    function unavailable(reason: "unavailable" | "deleted" = "unavailable") {
+      error(text.missing, reason, { heading: text.unavailable });
+    }
+    function ask(choice: DestinationChoice) {
       return new Promise<boolean>((resolve) => {
+        let settled = false;
         const onAbort = () => resolve(false);
         signal.addEventListener("abort", onAbort, { once: true });
         setModal({
           ...choice,
           answer: (yes) => {
+            if (settled || signal.aborted) return;
+            settled = true;
             signal.removeEventListener("abort", onAbort);
-            if (yes && !signal.aborted)
-              setModal({
-                kind: "waiting",
-                local: choice.kind === "localPending",
-              });
+            if (yes) {
+              if (choice.kind === "consent") acceptedConsent = choice;
+              setModal({ kind: "waiting", choice });
+            }
             resolve(yes);
           },
         });
@@ -580,14 +456,20 @@ export function useMessageNavigation(
         : directory;
       signal.throwIfAborted();
       if (!sourceDirectory) {
-        error(text.missing);
+        error(text.failed, "failed");
         return;
       }
       route = openPostNavigation(
         connection,
         source,
         sourceDirectory.selectedTeam,
-        (step) => ask({ kind: "consent", step }),
+        (step) =>
+          ask({
+            kind: "consent",
+            step,
+            hasPost: true,
+            previousMembership: membershipDetail(),
+          }),
         signal,
         system?.request.rememberMembership,
       );
@@ -632,18 +514,29 @@ export function useMessageNavigation(
         ) {
           setModal(null);
           sessionIssue("unauthorized");
+        } else if (target.kind === "deleted" || target.kind === "unavailable") {
+          unavailable(target.kind);
         } else {
           const reason =
-            target.kind === "deleted"
-              ? "deleted"
-              : target.kind === "unattachedFile"
-                ? "unattached"
-                : target.kind === "unavailable" ||
-                    target.kind === "archived" ||
-                    target.kind === "destinationChanged"
-                  ? "unavailable"
-                  : undefined;
-          error(failureMessage(target, language), reason);
+            target.kind === "unattachedFile"
+              ? "unattached"
+              : target.kind === "archived" ||
+                  target.kind === "destinationChanged"
+                ? "unavailable"
+                : undefined;
+          const step = acceptedConsent?.step;
+          const failed =
+            target.kind === "membershipFailed" ? target.membership : null;
+          const sameConsent =
+            failed &&
+            step &&
+            (failed.kind === "team"
+              ? step.kind === "joinTeam" && step.team.id === failed.id
+              : step.kind === "confirmPrivateChannel" &&
+                step.channel.id === failed.id);
+          error(failureMessage(target, language), reason, {
+            consent: sameConsent ? acceptedConsent : undefined,
+          });
         }
         return;
       }
@@ -654,14 +547,14 @@ export function useMessageNavigation(
         const published = await connection.readJoinedTeams();
         signal.throwIfAborted();
         if (!published) {
-          error(text.missing);
+          error(text.failed, "failed");
           return;
         }
         teams = published;
       }
       const team = teams.teams.find((row) => row.id === target.teamId);
       if (!team) {
-        error(text.missing, "unavailable");
+        unavailable();
         return;
       }
       let sidebar = await connection.readTeamSidebar(team.id);
@@ -672,8 +565,12 @@ export function useMessageNavigation(
         sidebar = await connection.readTeamSidebar(team.id);
         signal.throwIfAborted();
       }
-      if (!sidebar?.data.channels.some((row) => row.id === target.channelId)) {
-        error(text.missing, "unavailable");
+      if (!sidebar) {
+        error(text.failed, "failed");
+        return;
+      }
+      if (!sidebar.data.channels.some((row) => row.id === target.channelId)) {
+        unavailable();
         return;
       }
       const destination: Position = {
@@ -731,7 +628,7 @@ export function useMessageNavigation(
         system.request.stop("failed");
       } else
         error(
-          issue === "forbidden" ? text.missing : text.failed,
+          issue === "forbidden" ? text.forbidden : text.failed,
           issue === "forbidden" ? "unavailable" : "failed",
         );
     } finally {

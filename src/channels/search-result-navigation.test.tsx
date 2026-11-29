@@ -1042,6 +1042,70 @@ test.each(["channel", "team", "system permalink"] as const)(
   },
 );
 
+test.each([
+  [
+    "published without the channel",
+    "Message unavailable",
+    /may not have access/,
+  ],
+  ["not published", "Open message", /couldn’t open the message/i],
+  ["refused by the server", "Open message", /server refused access/i],
+] as const)(
+  "a search hit whose sidebar was %s describes what was confirmed",
+  async (snapshot, heading, description) => {
+    const { account } = fixture();
+    const results = await search();
+    const trigger = await results.findByRole("button", {
+      name: "Search root snippet",
+    });
+    const sidebar = await account.readTeamSidebar(winter);
+    const anchor = await account.readPostAnchor(root.id);
+    if (!sidebar?.data.channels.some(({ id }) => id === design))
+      throw Error("Expected the destination channel in the original sidebar");
+    account.readPostAnchor.mockClear();
+    account.refreshTeamSidebar.mockClear();
+    let publish: (value: typeof anchor) => void = () => {};
+    account.readPostAnchor.mockReturnValueOnce(
+      new Promise((resolve) => {
+        publish = resolve;
+      }),
+    );
+    fireEvent.click(trigger);
+    await waitFor(() =>
+      expect(account.readPostAnchor).toHaveBeenCalledExactlyOnceWith(
+        root.id,
+        expect.any(AbortSignal),
+      ),
+    );
+    account.readTeamSidebar.mockResolvedValue(
+      snapshot === "published without the channel"
+        ? {
+            ...sidebar,
+            data: {
+              ...sidebar.data,
+              channels: sidebar.data.channels.filter(({ id }) => id !== design),
+            },
+          }
+        : null,
+    );
+    if (snapshot === "refused by the server")
+      account.refreshTeamSidebar.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+    await act(async () => publish(anchor));
+    const refused = within(
+      await screen.findByRole("dialog", { name: heading }),
+    );
+    expect(refused.getByRole("alert").textContent).toMatch(description);
+    expect(account.refreshTeamSidebar).toHaveBeenCalledExactlyOnceWith(
+      winter,
+      expect.any(AbortSignal),
+    );
+    expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+    expect(screen.queryByText(root.message)).toBeNull();
+  },
+);
+
 test("only the selected account’s joined direct conversation can open within its current team", async () => {
   const { account, targetInfo } = fixture({ direct: true });
   const info = {
@@ -1055,8 +1119,10 @@ test("only the selected account’s joined direct conversation can open within i
       name: "Search root snippet",
     });
   fireEvent.click(button);
-  const deny = within(await screen.findByRole("dialog"));
-  expect(deny.getByRole("alert").textContent).toMatch(/unavailable/);
+  const deny = within(
+    await screen.findByRole("dialog", { name: "Message unavailable" }),
+  );
+  expect(deny.getByRole("alert").textContent).toMatch(/may not have access/);
   expect(account.readPostAnchor).not.toHaveBeenCalled();
   expect(account.changeOwnMembership).not.toHaveBeenCalled();
   await act(async () =>
@@ -1345,7 +1411,7 @@ test.each([root, reply])(
   },
 );
 
-test("Back while joining keeps ownership with the waiting dialog after the submit button disappears", async () => {
+test("Back while joining keeps ownership with the waiting dialog and keeps the controls disabled", async () => {
   const { account, targetInfo } = fixture();
   account.readPostDestination.mockResolvedValue({
     ...targetInfo,
@@ -1365,16 +1431,30 @@ test("Back while joining keeps ownership with the waiting dialog after the submi
   });
   button.focus();
   fireEvent.click(button);
-  const waiting = await screen.findByRole("dialog", { name: "Joining…" });
+  const waiting = await screen.findByRole("dialog", {
+    name: "Join the private channel?",
+  });
+  await within(waiting).findByText("Joining…");
   await waitFor(() =>
     expect(account.changeOwnMembership).toHaveBeenCalledTimes(1),
   );
-  expect(waiting.contains(document.activeElement)).toBe(false);
+  expect(document.activeElement).toBe(within(waiting).getByRole("heading"));
+  expect(
+    within(waiting).getByRole<HTMLButtonElement>("button", {
+      name: "Joining…",
+    }).disabled,
+  ).toBe(true);
+  expect(
+    within(waiting).getByRole<HTMLButtonElement>("button", { name: "Close" })
+      .disabled,
+  ).toBe(true);
   if (process.env.TAURI_ENV_PLATFORM === "android") {
     expect(nativeBack).toBeTypeOf("function");
     act(() => nativeBack?.());
   } else fireEvent.keyDown(document.body, { key: "Escape" });
-  expect(screen.getByRole("dialog", { name: "Joining…" })).toBe(waiting);
+  expect(
+    screen.getByRole("dialog", { name: "Join the private channel?" }),
+  ).toBe(waiting);
   expect(
     screen.getByRole("complementary", { name: "Search results" }),
   ).toBeTruthy();
@@ -4539,9 +4619,9 @@ test("refused pasted post returns to the source and its original draft", async (
   });
   fireEvent.click(picker.getByRole("option", { name: "Go to message" }));
   const error = within(
-    await screen.findByRole("dialog", { name: "Open message" }),
+    await screen.findByRole("dialog", { name: "Message unavailable" }),
   );
-  expect(error.getByRole("alert").textContent).toContain("Message unavailable");
+  expect(error.getByRole("alert").textContent).toContain("may not have access");
   fireEvent.click(error.getByRole("button", { name: "OK" }));
   await waitFor(() => expect(document.activeElement).toBe(original));
   expect(original.value).toBe("Original unfinished draft");
@@ -4572,7 +4652,7 @@ test("a pasted post keeps the active search source until it has a destination", 
   }
   await paste();
   const error = within(
-    await screen.findByRole("dialog", { name: "Open message" }),
+    await screen.findByRole("dialog", { name: "Message unavailable" }),
   );
   fireEvent.click(error.getByRole("button", { name: "OK" }));
   await waitFor(() => expect(document.activeElement).toBe(source));
