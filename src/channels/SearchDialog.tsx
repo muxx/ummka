@@ -173,6 +173,7 @@ export function SearchDialog({
   allTeams,
   teams,
   directoryError,
+  directoryKnown,
   files,
   initial,
   language,
@@ -186,6 +187,7 @@ export function SearchDialog({
   allTeams: boolean;
   teams: readonly JoinedTeam[];
   directoryError: boolean;
+  directoryKnown: boolean;
   files: boolean;
   initial: SearchInput;
   language: EntryLanguage;
@@ -206,6 +208,9 @@ export function SearchDialog({
     ? team
     : scope && teams.find((option) => option.id === scope.id);
   const [removed, setRemoved] = useState<string[]>([]);
+  const unavailable = allTeams && directoryKnown && selected === undefined;
+  const chooseScope =
+    allTeams && directoryKnown && (teams.length > 1 || unavailable);
   const text = searchCopy[language];
   useLayoutEffect(() => {
     const modal = dialog.current;
@@ -270,7 +275,7 @@ export function SearchDialog({
                 ))}
               </fieldset>
             )}
-            {allTeams && (
+            {chooseScope && (
               <SearchScopeSelect
                 teams={teams}
                 team={team}
@@ -282,7 +287,6 @@ export function SearchDialog({
                   setScope(next);
                   setTerms(change.terms);
                   setRemoved(change.removed);
-                  input.current?.focus();
                 }}
               />
             )}
@@ -333,6 +337,14 @@ export function SearchDialog({
             </div>
             {removed.length > 0 && (
               <SearchScopeNote removed={removed} language={language} />
+            )}
+            {unavailable && (
+              <p
+                className="search-scope-note search-scope-note--unavailable"
+                role="status"
+              >
+                {text.teamUnavailableChoose}
+              </p>
             )}
             {issue && <p role="alert">{issue}</p>}
           </form>

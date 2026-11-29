@@ -57,7 +57,10 @@ type SearchRun =
   | ({ owner: "results" } & SearchEdit);
 
 export function useWorkspaceSearch(
-  workspace: Pick<TeamWorkspace, "team" | "online" | "sessionIssue"> & {
+  workspace: Pick<
+    TeamWorkspace,
+    "team" | "teamChoice" | "online" | "sessionIssue"
+  > & {
     connection: SearchAccount;
     policy: {
       server: {
@@ -104,7 +107,8 @@ export function useWorkspaceSearch(
     {},
   );
   const [directory, setDirectory] = useState<{
-    teams: readonly JoinedTeam[];
+    account: SearchAccount;
+    teams: readonly JoinedTeam[] | null;
     failed: boolean;
   } | null>(null);
   const [entry, setEntry] = useState<
@@ -117,17 +121,33 @@ export function useWorkspaceSearch(
   >(null);
   const allTeams = settings?.allTeams === true;
   const loadTeams = allTeams && (open || entry !== null);
+  const membership = JSON.stringify(
+    workspace.teamChoice.teams.map(({ id, name, displayName }) => [
+      id,
+      name,
+      displayName,
+    ]),
+  );
   const teamRead = useRef<{
     connection: SearchAccount;
     team: JoinedTeam;
+    membership: string;
     token: AbortController;
   } | null>(null);
+  const observedDirectory =
+    directory?.account === connection ? directory : null;
+  const knownTeams = observedDirectory?.teams ?? null;
   const teams =
-    directory?.teams ??
+    knownTeams ??
     (form?.scope && form.scope.id !== team.id ? [team, form.scope] : [team]);
-  const canChooseResultScope =
+  const lostScope = Boolean(
     allTeams &&
-    (teams.length > 1 || (entry && entry.query.scope?.id !== team.id));
+      knownTeams &&
+      entry?.query.scope &&
+      !knownTeams.some(({ id }) => id === entry.query.scope?.id),
+  );
+  const canChooseResultScope =
+    allTeams && knownTeams && (knownTeams.length > 1 || lostScope);
   useEffect(() => () => teamRead.current?.token.abort(), []);
   useEffect(() => {
     const previous = teamRead.current;
@@ -141,26 +161,57 @@ export function useWorkspaceSearch(
       !open &&
       previous?.connection === connection &&
       previous.team === team &&
+      previous.membership === membership &&
       !previous.token.signal.aborted
     )
       return;
     previous?.token.abort();
     const read = new AbortController();
-    teamRead.current = { connection, team, token: read };
+    teamRead.current = { connection, team, membership, token: read };
     connection.readJoinedTeams().then(
       (saved) => {
         if (!read.signal.aborted && saved)
-          setDirectory({ teams: saved.teams, failed: false });
+          setDirectory({
+            account: connection,
+            teams: saved.teams,
+            failed: false,
+          });
       },
       () => {
-        if (!read.signal.aborted) setDirectory({ teams: [team], failed: true });
+        if (!read.signal.aborted)
+          setDirectory((current) => ({
+            account: connection,
+            teams: current?.account === connection ? current.teams : null,
+            failed: true,
+          }));
       },
     );
-  }, [loadTeams, open, connection, team]);
-  const request = useRef<{ token: AbortController; owner: SearchOwner } | null>(
-    null,
-  );
+  }, [loadTeams, open, connection, team, membership]);
+  const request = useRef<{
+    token: AbortController;
+    owner: SearchOwner;
+    teamId: string | null;
+  } | null>(null);
   const result = useRef<SearchSession | null>(null);
+  useLayoutEffect(() => {
+    if (!allTeams || !knownTeams) return;
+    const active = request.current;
+    if (active?.teamId && !knownTeams.some(({ id }) => id === active.teamId)) {
+      active.token.abort();
+      request.current = null;
+      setPending(null);
+    }
+    if (lostScope && entry?.result) {
+      const lost = entry.result;
+      lost.close();
+      if (result.current === lost) result.current = null;
+      setEntry((current) =>
+        current && current.result === lost
+          ? { ...current, result: null }
+          : current,
+      );
+    }
+  }, [allTeams, knownTeams, lostScope, entry?.result]);
   const [restore, setRestore] = useState<RestoredSearchRow | null>(null);
   const clearPosition = navigation.clear;
   const stop = navigation.stop;
@@ -255,7 +306,14 @@ export function useWorkspaceSearch(
     const { owner, removed = [] } = options;
     const panel = owner === "results";
     const origin = options.owner === "dialog" ? options.origin : undefined;
-    if ((!panel && request.current?.owner === "dialog") || origin?.aborted)
+    if (
+      (!panel && request.current?.owner === "dialog") ||
+      origin?.aborted ||
+      (allTeams &&
+        knownTeams &&
+        query.scope &&
+        !knownTeams.some(({ id }) => id === query.scope?.id))
+    )
       return false;
     abandonDestination();
     const focus = options.owner === "results" ? options.focus : undefined;
@@ -284,7 +342,7 @@ export function useWorkspaceSearch(
       if (request.current?.token === token) setForm(null);
     };
     origin?.addEventListener("abort", leaveOrigin, { once: true });
-    request.current = { token, owner };
+    request.current = { token, owner, teamId: query.scope?.id ?? null };
     setPending(owner);
     let source: "storage" | "network" = "storage";
     try {
@@ -340,7 +398,8 @@ export function useWorkspaceSearch(
       }
     }
   }
-  const session = entry?.policyKey === policyKey ? entry.result : null;
+  const session =
+    !lostScope && entry?.policyKey === policyKey ? entry.result : null;
   const state = useSyncExternalStore(
     session?.subscribe ?? noSubscription,
     session?.getSnapshot ?? noResults,
@@ -431,7 +490,8 @@ export function useWorkspaceSearch(
           initial={form}
           allTeams={allTeams}
           teams={teams}
-          directoryError={allTeams && directory?.failed === true}
+          directoryError={allTeams && observedDirectory?.failed === true}
+          directoryKnown={knownTeams !== null}
           files={settings?.files === true}
           language={language}
           issue={issues.dialog ?? null}
@@ -447,7 +507,7 @@ export function useWorkspaceSearch(
       <Suspense fallback={null}>
         <SearchResultsPanel
           key={JSON.stringify(entry.query)}
-          session={entry.result}
+          session={session}
           kind={entry.query.kind}
           pending={pending === "results"}
           issue={issues.results ?? null}
@@ -461,6 +521,7 @@ export function useWorkspaceSearch(
           removed={entry.removed}
           focus={entry.focus}
           scope={entry.query.scope}
+          scopeUnavailable={lostScope}
           team={team}
           teams={canChooseResultScope ? teams : undefined}
           changeScope={(scope) => {

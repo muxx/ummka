@@ -103,10 +103,19 @@ export function WindowSelect<Value extends string>({
   const open = showing && !blocked;
   const listId = `${id}-options`;
   const selectedLabel = options[selected]?.label;
+  const choices = JSON.stringify(
+    options.map(({ value, label, disabledReason }) => [
+      value,
+      label,
+      disabledReason,
+    ]),
+  );
 
+  const previousChoices = useRef(choices);
   useLayoutEffect(() => {
-    if (blocked) setShowing(false);
-  }, [blocked]);
+    if (blocked || choices !== previousChoices.current) setShowing(false);
+    previousChoices.current = choices;
+  }, [blocked, choices]);
   useLayoutEffect(() => {
     const modal = panel.current;
     const control = trigger.current;

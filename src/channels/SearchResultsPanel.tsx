@@ -63,6 +63,7 @@ export function SearchResultsPanel({
   removed,
   focus,
   scope,
+  scopeUnavailable,
   team,
   teams,
   changeScope,
@@ -87,6 +88,7 @@ export function SearchResultsPanel({
   removed: readonly string[];
   focus?: SearchPanelFocus;
   scope: JoinedTeam | null;
+  scopeUnavailable: boolean;
   team: JoinedTeam;
   teams?: readonly JoinedTeam[];
   changeScope: (value: JoinedTeam | null) => void;
@@ -137,7 +139,7 @@ export function SearchResultsPanel({
   const status =
     tab?.error instanceof ResponseError ? tab.error.response.status : null;
   const denied = status === 401 || status === 403 || status === 404;
-  const loading = pending || tab?.status === "loading";
+  const loading = !scopeUnavailable && (pending || tab?.status === "loading");
   const hasRows = !denied && Boolean(tab?.items.length);
   const failed = tab?.status === "error";
   const empty = tab?.status === "ready" && !hasRows;
@@ -178,7 +180,9 @@ export function SearchResultsPanel({
         );
       const next =
         target.kind === "scope"
-          ? controls.current?.querySelector("select")
+          ? controls.current?.querySelector<HTMLButtonElement>(
+              ".search-scope .window-select__trigger",
+            )
           : chips?.[Math.min(target.index, chips.length - 1)];
       (next ?? summary.current)?.focus({ preventScroll: true });
     } else heading.current?.focus();
@@ -353,7 +357,14 @@ export function SearchResultsPanel({
             message={text.emptyQueryHint}
           />
         )}
-        {(issue || retrying) && online && (
+        {scopeUnavailable && (
+          <PanelState
+            variant="error"
+            title={text.teamUnavailable}
+            message={text.teamUnavailableResults}
+          />
+        )}
+        {!scopeUnavailable && (issue || retrying) && online && (
           <PanelState
             variant="error"
             title={

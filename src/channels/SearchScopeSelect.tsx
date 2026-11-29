@@ -1,3 +1,4 @@
+import { WindowSelect } from "../controls/WindowSelect.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
 import { searchCopy } from "./search-copy.ts";
@@ -18,35 +19,40 @@ export function SearchScopeSelect({
   change: (scope: JoinedTeam | null) => void;
 }) {
   const text = searchCopy[language];
+  const options: { value: string; label: string; disabledReason?: string }[] =
+    teams.map((option) => {
+      const name = option.displayName || option.name;
+      return {
+        value: option.id,
+        label: option.id === team.id ? text.currentScope(name) : name,
+      };
+    });
+  const current = options.findIndex(({ value }) => value === team.id);
+  if (current > 0) options.unshift(...options.splice(current, 1));
+  if (scope && !teams.some(({ id }) => id === scope.id)) {
+    options.unshift({
+      value: scope.id,
+      label: scope.displayName || scope.name,
+      disabledReason: text.teamUnavailable,
+    });
+  }
+  options.push({ value: "", label: text.all });
   return (
-    <label className="search-scope">
-      <span>{text.scope}</span>
-      <select
+    <div className="search-scope">
+      <WindowSelect
+        label={text.scope}
+        options={options}
         value={scope?.id ?? ""}
         disabled={disabled}
-        onChange={(event) => {
-          change(
-            teams.find((option) => option.id === event.currentTarget.value) ??
-              null,
-          );
+        onChange={(value) => {
+          if (value === "") change(null);
+          else {
+            const found = teams.find((option) => option.id === value);
+            if (found) change(found);
+          }
         }}
-      >
-        {scope && !teams.some(({ id }) => id === scope.id) && (
-          <option value={scope.id} disabled>
-            {scope.displayName || scope.name} · {text.teamUnavailable}
-          </option>
-        )}
-        {teams.map((option) => {
-          const name = option.displayName || option.name;
-          return (
-            <option key={option.id} value={option.id}>
-              {option.id === team.id ? text.currentScope(name) : name}
-            </option>
-          );
-        })}
-        <option value="">{text.all}</option>
-      </select>
-    </label>
+      />
+    </div>
   );
 }
 
