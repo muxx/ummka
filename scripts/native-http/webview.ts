@@ -129,11 +129,10 @@ export function webviewServers(
       await pressWorkspaceBack();
     },
     async (x, y) => {
-      assert(
-        pressSearchImeBack,
-        "The workspace needs the native keyboard driver",
-      );
-      await pressSearchImeBack(x, y);
+      const ime = androidIme;
+      assert(ime, "The workspace needs the native keyboard driver");
+      await ime.show(x, y);
+      await ime.back();
     },
   );
   let emptyBrowserTeams = false;

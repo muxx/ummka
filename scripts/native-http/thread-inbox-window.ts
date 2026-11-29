@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { json, text } from "node:stream/consumers";
 import { respondToAccount } from "./account.ts";
-import type { AndroidImeBack } from "./android-webview.ts";
 import { respondToWorkspace } from "./workspace.ts";
 
 function membershipGate() {
@@ -20,7 +19,7 @@ function membershipGate() {
 export function threadInboxWindowFixture(
   isAndroid: () => boolean,
   back: () => Promise<void>,
-  imeBack: AndroidImeBack,
+  imeBack: (x: number, y: number) => Promise<void>,
 ) {
   const prefix = "/inbox-window/api/v4/",
     team = "Team0123456789012345678901",
