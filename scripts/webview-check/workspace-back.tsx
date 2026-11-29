@@ -23,6 +23,7 @@ import {
   checkRowPermalink,
   openThreadFromMessageMenu,
 } from "./published-post-actions.ts";
+import { tapQuickSwitchField } from "./quick-switch-touch.ts";
 import { checkSidebarCategory } from "./sidebar-category.ts";
 import { withVisibleTestWindow } from "./visible-window.ts";
 
@@ -89,11 +90,9 @@ async function checkQuickSwitchIme(
   const viewport = window.visualViewport;
   if (!results || !viewport) throw Error("Missing Quick Switch scroll surface");
   const devicePoint = (value: number) => Math.round(value * devicePixelRatio);
-  const { left, top, width, height } = field.getBoundingClientRect();
-  await nativeInput("quick-switch-ime-show", [
-    devicePoint(left + width / 2),
-    devicePoint(top + height / 2),
-  ]);
+  const tap = await tapQuickSwitchField(field, viewport, (point) =>
+    nativeInput("quick-switch-ime-show", point),
+  );
   const query = "Quick Switch fixture";
   flushSync(() => fireEvent.input(field, { target: { value: query } }));
   await waitFor(() => {
@@ -107,7 +106,7 @@ async function checkQuickSwitchIme(
       results.scrollHeight <= results.clientHeight
     )
       throw Error(
-        `Quick Switch with docked IME: field=${box.top}..${box.bottom}, viewport=${viewport.offsetTop}+${viewport.height} (before ${before}), rootY=${window.scrollY}, results=${results.clientHeight}/${results.scrollHeight}, focus=${document.activeElement === field}`,
+        `Quick Switch with docked IME: field=${box.top}..${box.bottom}, viewport=${viewport.offsetTop}+${viewport.height} (before ${before}), rootY=${window.scrollY}, results=${results.clientHeight}/${results.scrollHeight}, focus=${document.activeElement === field}; tap ${tap}`,
       );
   });
   const fixed = [

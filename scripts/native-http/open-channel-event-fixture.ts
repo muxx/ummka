@@ -403,6 +403,11 @@ export function openChannelEventFixture() {
           .end(JSON.stringify(result));
         return true;
       }
+      if (path === `teams/${team}/commands/autocomplete`) {
+        assert.equal(req.method, "GET");
+        assert.equal(url.search, "");
+        return send([]);
+      }
       const teamRoute = `users/me/teams/${team}`;
       if (path === "users/me/teams")
         return send([

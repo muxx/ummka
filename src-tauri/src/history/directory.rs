@@ -145,6 +145,7 @@ impl AccountHistory {
             tx.execute("DELETE FROM team_search WHERE team_id NOT IN (SELECT team_id FROM joined_team)", [])?;
             tx.execute("DELETE FROM server_draft_team WHERE team_id NOT IN (SELECT team_id FROM joined_team)", [])?;
             tx.execute("DELETE FROM server_draft WHERE team_id <> '' AND team_id NOT IN (SELECT team_id FROM joined_team)", [])?;
+            tx.execute("DELETE FROM team_command_catalog WHERE team_id NOT IN (SELECT team_id FROM joined_team)", [])?;
             Ok(true)
         })
     }
