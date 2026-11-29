@@ -121,6 +121,7 @@ export function PostCollectionPane({
     scroll: number;
     offset?: number;
     index?: number;
+    neighbor?: number;
   } | null;
   reading?: CollectionReading;
   openRow: (

@@ -3086,6 +3086,7 @@ test.each(["edited", "unavailable", "retry", "cancel"] as const)(
         throw new ResponseError(new Response(null, { status: 404 }));
       if (outcome === "retry") throw new TypeError("Network interrupted");
       const anchor = await read(id, signal);
+      if (!anchor.post) throw Error("Missing the verified fixture post");
       const message = "New verified text from the server";
       return {
         ...anchor,

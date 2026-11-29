@@ -1,0 +1,58 @@
+import { createContext } from "react";
+
+export const SearchPostHighlight = createContext<{
+  postId: string;
+  pattern: RegExp;
+} | null>(null);
+export const searchHighlightName = "ummka-search-result";
+
+const textBlock =
+  "address, blockquote, div, h1, h2, h3, h4, h5, h6, li, p, pre, td, th";
+
+export function searchPostRanges(body: HTMLElement, pattern: RegExp) {
+  const groups: { text: string; nodes: { node: Text; end: number }[] }[] = [];
+  const walker = document.createTreeWalker(
+    body,
+    NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
+  );
+  let previous: Element | null = null;
+  let group: (typeof groups)[number] | undefined;
+  while (walker.nextNode()) {
+    if (walker.currentNode instanceof Element) {
+      if (walker.currentNode.matches("br, hr")) group = undefined;
+      continue;
+    }
+    const node = walker.currentNode as Text;
+    if (!node.data.length) continue;
+    const element = node.parentElement;
+    if (element?.closest("button, [hidden], [aria-hidden=true]")) {
+      group = undefined;
+      continue;
+    }
+    const block = element?.closest(textBlock) ?? body;
+    if (!group || block !== previous) {
+      group = { text: "", nodes: [] };
+      groups.push(group);
+      previous = block;
+    }
+    group.text += node.data;
+    group.nodes.push({ node, end: group.text.length });
+  }
+  const ranges: Range[] = [];
+  for (const { text, nodes } of groups) {
+    let start = 0;
+    let end = 0;
+    for (const match of text.matchAll(pattern)) {
+      const from = match.index;
+      const through = from + match[0].length;
+      while (nodes[start].end <= from) start++;
+      end = Math.max(start, end);
+      while (nodes[end].end < through) end++;
+      const range = document.createRange();
+      range.setStart(nodes[start].node, from - (nodes[start - 1]?.end ?? 0));
+      range.setEnd(nodes[end].node, through - (nodes[end - 1]?.end ?? 0));
+      ranges.push(range);
+    }
+  }
+  return ranges;
+}

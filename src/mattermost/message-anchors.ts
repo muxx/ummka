@@ -4,6 +4,7 @@ import type {
   PostsApi,
 } from "../../vendor/mattermost/index.js";
 import { channelPostChange } from "./channel-post-records.ts";
+import type { LocalPost } from "./local-history.ts";
 import { isMattermostId } from "./model-fields.ts";
 import { receivedFileDetails } from "./received-file.ts";
 
@@ -12,6 +13,11 @@ export class PostObservationSuperseded extends Error {
     super("Post observation superseded by a local history change.");
   }
 }
+
+export type PostAnchor = { postId: string; channelId: string } & (
+  | { post: LocalPost; rootId: LocalPost["rootId"]; deleted?: never }
+  | { post: null; rootId?: never; deleted?: true }
+);
 
 export async function retryPostObservation<T>(
   read: () => Promise<T>,
@@ -31,7 +37,7 @@ export async function readPostAnchor(
   posts: Pick<PostsApi, "getPost">,
   postId: string,
   signal?: AbortSignal,
-) {
+): Promise<PostAnchor> {
   signal?.throwIfAborted();
   if (!isMattermostId(postId))
     throw new TypeError("Invalid Mattermost post ID.");
@@ -41,7 +47,12 @@ export async function readPostAnchor(
     throw new TypeError("Invalid Mattermost post anchor.");
   const change = channelPostChange(response.channelId, postId, response);
   if (change.kind === "remove")
-    return { postId, channelId: change.channelId, post: null };
+    return {
+      postId,
+      channelId: change.channelId,
+      post: null,
+      deleted: true as const,
+    };
   const { kind: _kind, ...post } = change;
   return { postId, channelId: post.channelId, rootId: post.rootId, post };
 }

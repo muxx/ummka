@@ -4,7 +4,11 @@ import {
   PostsApi,
   ResponseError,
 } from "../../vendor/mattermost/index.js";
-import { deleteOwnPost, editOwnPostMessage } from "./own-post.ts";
+import {
+  deleteOwnPost,
+  editOwnPostMessage,
+  type OwnPostEdit,
+} from "./own-post.ts";
 
 const accountId = "u".repeat(26);
 const target = {
@@ -14,6 +18,8 @@ const target = {
   rootId: "r".repeat(26),
 };
 const source = "  Сохрани **Markdown**\nещё строка  ";
+const firstFile = "a".repeat(26);
+const secondFile = "b".repeat(26);
 const wire = {
   id: target.id,
   user_id: accountId,
@@ -63,12 +69,64 @@ test("edits exactly the requested message and returns the server projection", as
 });
 
 test.each([
+  { requested: [firstFile, secondFile], confirmed: [secondFile] },
+  { requested: [], confirmed: [] },
+])(
+  "writes the full set, including [] and keeps only confirmed IDs ($confirmed)",
+  async ({ requested, confirmed }) => {
+    const fetchApi = vi.fn<typeof fetch>(async () =>
+      Response.json({ ...wire, file_ids: confirmed }),
+    );
+    const signal = new AbortController().signal;
+    const row = await editOwnPostMessage(
+      client(fetchApi),
+      accountId,
+      target,
+      { message: source, fileIds: requested },
+      signal,
+    );
+    expect(fetchApi).toHaveBeenCalledExactlyOnceWith(
+      `https://example.test/sub/api/v4/posts/${target.id}/patch`,
+      expect.objectContaining({
+        method: "PUT",
+        body: JSON.stringify({ message: source, file_ids: requested }),
+        signal,
+      }),
+    );
+    expect(row.attachments?.fileIds).toEqual(confirmed);
+  },
+);
+
+test.each([
+  { fileIds: null },
+  { fileIds: undefined },
+  { fileIds: firstFile },
+  { fileIds: ["bad"] },
+  { fileIds: [firstFile, firstFile] },
+  { fileIds: Array(1) },
+])(
+  "rejects an invalid explicit file list before issuing a write ($fileIds)",
+  async ({ fileIds }) => {
+    const fetchApi = vi.fn<typeof fetch>();
+    await expect(
+      editOwnPostMessage(client(fetchApi), accountId, target, {
+        message: source,
+        fileIds,
+      } as OwnPostEdit),
+    ).rejects.toThrow("Invalid Mattermost post file IDs.");
+    expect(fetchApi).not.toHaveBeenCalled();
+  },
+);
+
+test.each([
   { id: accountId },
   { user_id: target.id },
   { channel_id: target.id },
   { root_id: "" },
   { delete_at: 201 },
   { update_at: false },
+  { file_ids: [firstFile, firstFile] },
+  { file_ids: ["bad"] },
 ])(
   "rejects confirmation for a different or malformed post (%j)",
   async (changes) => {

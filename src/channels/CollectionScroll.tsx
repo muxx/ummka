@@ -105,15 +105,26 @@ export function restoreCollectionReadingPlace(
 
 export function restoreCollectionRow(
   pane: HTMLElement | null,
-  previous: { id: string; scroll: number; offset?: number } | null,
+  previous: {
+    id: string;
+    scroll: number;
+    offset?: number;
+    neighbor?: number;
+  } | null,
   notice?: HTMLElement | null,
 ) {
   if (!pane || !previous) return false;
-  const row = postRow(pane, previous.id);
+  const exact = postRow(pane, previous.id);
+  const rows =
+    !exact && previous.neighbor !== undefined
+      ? pane.querySelectorAll<HTMLButtonElement>(rowSelector)
+      : null;
+  const row =
+    exact ?? rows?.item(Math.min(previous.neighbor ?? 0, rows.length - 1));
   if (!row) return false;
   pane.scrollTop = previous.scroll;
   const bounds = pane.getBoundingClientRect();
-  if (previous.offset !== undefined)
+  if (exact && previous.offset !== undefined)
     pane.scrollTop +=
       row.getBoundingClientRect().top - bounds.top - previous.offset;
   const box = row.getBoundingClientRect();

@@ -25,6 +25,7 @@ type RestoredRow = {
   scroll: number;
   offset?: number;
   index?: number;
+  neighbor?: number;
 };
 type Source =
   | { kind: "all"; returnRow?: RestoredRow }
@@ -288,9 +289,14 @@ export function useWorkspaceCollections(
       if (activation.current?.controller === request) activation.current = null;
     }
   }
-  function restoreRow(id: string) {
+  function restoreRow(id: string, neighbor?: number) {
     if (!origin.current) return null;
-    const row = { ...origin.current, id };
+    const row = {
+      ...origin.current,
+      id,
+      neighbor,
+      offset: id === origin.current.id ? origin.current.offset : undefined,
+    };
     setRestore(row);
     origin.current = null;
     return row;

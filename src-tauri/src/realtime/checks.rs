@@ -1,5 +1,6 @@
 mod activity;
 mod applied;
+mod membership;
 
 use super::{
     Continuity, EventConnectionError, EventReader, EventSettings, IncomingFrame, StreamError,
@@ -89,6 +90,7 @@ pub(crate) async fn wire(client: &NativeHttp, base: &str) -> CheckResult {
     let sessions = using(Arc::new(TestVault::default()));
     applied::check(client, &sessions, base).await?;
     activity::check(client, &sessions, base).await?;
+    membership::check(client, &sessions, base).await?;
     let actions = signed(client, &sessions, base, "actions").await?;
     for check_typing in [true, false] {
         actions

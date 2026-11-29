@@ -450,10 +450,16 @@ export function fixture({
   const view = render(<App language="en" />);
   return { account, targetInfo, view };
 }
-export async function search() {
+export async function search(allTeams = false) {
   const trigger = await screen.findByRole("button", { name: "Search" });
   fireEvent.click(trigger);
   const form = within(await screen.findByRole("dialog"));
+  if (allTeams) {
+    const all = await form.findByRole("option", { name: "All teams" });
+    const select = all.closest("select");
+    if (!select) throw Error("Missing the search scope");
+    fireEvent.change(select, { target: { value: "" } });
+  }
   fireEvent.change(form.getByRole("searchbox"), {
     target: { value: "window" },
   });

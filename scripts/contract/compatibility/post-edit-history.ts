@@ -5,6 +5,7 @@ import {
 } from "../../../src/mattermost/own-post.ts";
 import { readPostEditHistory } from "../../../src/mattermost/post-edit-history.ts";
 import {
+  type Post,
   type PostsApi,
   ResponseError,
 } from "../../../vendor/mattermost/index.js";
@@ -16,10 +17,12 @@ export async function checkPostEditHistory(
   authorId: string,
   channelId: string,
   version: string,
+  files: readonly string[],
 ) {
   const texts = [
     "history-fixture first version",
     "history-fixture second version",
+    "history-fixture replaced file",
     "history-fixture current version",
   ];
   const root = await author.createPost({
@@ -27,7 +30,12 @@ export async function checkPostEditHistory(
   });
   assert.ok(root.id);
   const reply = await author.createPost({
-    createPostRequest: { channelId, rootId: root.id, message: texts[0] },
+    createPostRequest: {
+      channelId,
+      rootId: root.id,
+      message: texts[0],
+      fileIds: files.slice(0, 2),
+    },
   });
   assert.ok(reply.id);
   const query = { postId: reply.id };
@@ -62,17 +70,44 @@ export async function checkPostEditHistory(
     for (const text of texts) assert.ok(!body.includes(text));
   }
   await expectUnavailable(author, 404);
-  for (const message of texts.slice(1)) {
-    const edited = await editOwnPostMessage(author, authorId, target, message);
+  const initial = reply.fileIds ?? [];
+  assert.equal(initial.length, 2);
+  assert.deepEqual(new Set(initial), new Set(files.slice(0, 2)));
+  const unavailableFileId = "z".repeat(26);
+  for (const [message, fileIds, expected] of [
+    [texts[1], undefined, initial],
+    [texts[2], [...files.slice(1), unavailableFileId], files.slice(1)],
+    [texts[3], [], []],
+  ] as const) {
+    const edited = await editOwnPostMessage(
+      author,
+      authorId,
+      target,
+      fileIds === undefined ? message : { message, fileIds },
+    );
+    const observed: Post | undefined = (await peer.getPostThread(query))
+      .posts?.[reply.id];
+    assert.ok(observed);
+    const attached = edited.attachments?.fileIds ?? [];
     assert.equal(edited.message, message);
+    assert.equal(observed.message, message);
+    assert.equal(observed.rootId, root.id);
+    assert.deepEqual(new Set(attached), new Set(expected));
+    assert.deepEqual(observed.fileIds ?? [], attached);
+    if (fileIds === undefined) assert.deepEqual(attached, initial);
+    const metadata = await peer.getFileInfosForPost(query);
+    assert.deepEqual(
+      new Set((metadata ?? []).map(({ id }) => id)),
+      new Set(expected),
+    );
   }
   const current = await author.getPost(query);
   assert.equal(current.id, reply.id);
-  assert.equal(current.message, texts[2]);
+  assert.equal(current.message, texts[3]);
   const previous = await author.getEditHistoryForPost(query);
   assert.deepEqual(
     previous.map((row) => row.message),
-    [texts[1], texts[0]],
+    texts.slice(0, -1).reverse(),
   );
   const ids = new Set([reply.id]);
   for (const row of previous) {
@@ -85,7 +120,7 @@ export async function checkPostEditHistory(
     assert.ok(row.deleteAt && row.deleteAt > 0);
   }
   assert.ok(previous[0].editAt && previous[0].editAt > 0);
-  assert.equal(previous[1].editAt, 0);
+  assert.equal(previous.at(-1)?.editAt, 0);
   const revisions = await readPostEditHistory(author, authorId, {
     id: reply.id,
     userId: authorId,
@@ -115,6 +150,6 @@ export async function checkPostEditHistory(
   assert.equal(thread.posts?.[root.id]?.message, rootMessage);
   await expectUnavailable(author, 403);
   console.log(
-    `Mattermost ${version} verified the author's edit history, version order, no-history response and reader permissions.`,
+    `Mattermost ${version} verified the author's edit history and permissions, and the peer observed preserved, partially accepted, and cleared reply attachments.`,
   );
 }

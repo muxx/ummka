@@ -16,13 +16,16 @@ const target = {
   rootId: null,
 };
 const serverUrl = "https://chat.example.test";
+const requestedFile = "f".repeat(26);
+const acceptedFile = "g".repeat(26);
+const observedFile = "h".repeat(26);
 
 afterEach(() => {
   ipc.mockReset();
   vi.restoreAllMocks();
 });
 
-function post(message: string, updateAt: number) {
+function post(message: string, updateAt: number, fileIds?: string[]) {
   return {
     ...target,
     rootId: "",
@@ -34,6 +37,7 @@ function post(message: string, updateAt: number) {
     type: "",
     hashtags: "",
     isPinned: false,
+    fileIds,
   };
 }
 
@@ -59,6 +63,7 @@ function deferred<T>() {
 async function fixture(
   failCommit = false,
   afterOwnCommit?: () => Promise<void>,
+  beforeOwnWrite?: () => Promise<void>,
 ) {
   let saved: LocalPost | null = local("cached", 1);
   let deleted = false;
@@ -67,6 +72,8 @@ async function fixture(
       case "open_rest_connection":
         return 17;
       case "begin_own_post_history_change":
+        await beforeOwnWrite?.();
+        return 21;
       case "begin_channel_history_load":
         return 21;
       case "cancel_channel_history_load":
@@ -261,6 +268,7 @@ test.each(["newer", "equal", "deleted"] as const)(
   "an edit confirmation never publishes the old response after a %s WebSocket observation",
   async (observed) => {
     const { account, updates } = await fixture();
+    const winnerFile = observed === "equal" ? requestedFile : observedFile;
     const written = deferred<ReturnType<typeof post>>();
     const sent = deferred<void>();
     vi.spyOn(PostsApi.prototype, "patchPostRaw").mockImplementationOnce(
@@ -270,9 +278,12 @@ test.each(["newer", "equal", "deleted"] as const)(
       },
     );
     vi.spyOn(PostsApi.prototype, "getPost").mockResolvedValue(
-      post("other client", observed === "equal" ? 2 : 3),
+      post("other client", observed === "equal" ? 2 : 3, [winnerFile]),
     );
-    const pending = account.editOwnPostMessage(target, "first client");
+    const pending = account.editOwnPostMessage(target, {
+      message: "first client",
+      fileIds: [requestedFile],
+    });
     await sent.promise;
     await account.applyChannelPostEvents(
       channelId,
@@ -286,7 +297,7 @@ test.each(["newer", "equal", "deleted"] as const)(
       ],
       new AbortController().signal,
     );
-    written.resolve(post("first client", 2));
+    written.resolve(post("first client", 2, [requestedFile]));
     if (observed === "deleted") {
       await expect(pending).rejects.toMatchObject({
         name: "ConfirmedPostHistoryError",
@@ -298,15 +309,55 @@ test.each(["newer", "equal", "deleted"] as const)(
         account.readSavedPost(channelId, target.id),
       ).resolves.toBeNull();
     } else {
-      await expect(pending).resolves.toMatchObject({ message: "other client" });
+      const winner = {
+        message: "other client",
+        attachments: { fileIds: [winnerFile] },
+      };
+      await expect(pending).resolves.toMatchObject(winner);
       for (const { saved } of updates)
-        await expect(saved).resolves.toMatchObject({ message: "other client" });
+        await expect(saved).resolves.toMatchObject(winner);
       expect(updates.flatMap(({ changes }) => changes)).not.toContainEqual(
         expect.objectContaining({ message: "first client" }),
       );
     }
   },
 );
+
+test("the account holds the chosen IDs across its ticket and publishes the confirmed subset", async () => {
+  const ticket = deferred<void>();
+  const { account, updates } = await fixture(
+    false,
+    undefined,
+    () => ticket.promise,
+  );
+  const write = vi
+    .spyOn(PostsApi.prototype, "patchPostRaw")
+    .mockResolvedValue(confirm(post("confirmed", 2, [acceptedFile])));
+  const fileIds = [requestedFile, acceptedFile];
+  const pending = account.editOwnPostMessage(target, {
+    message: "chosen",
+    fileIds,
+  });
+  fileIds.splice(0, fileIds.length);
+  ticket.resolve();
+  const confirmed = {
+    message: "confirmed",
+    attachments: { fileIds: [acceptedFile] },
+  };
+  await expect(pending).resolves.toMatchObject(confirmed);
+  expect(write).toHaveBeenCalledExactlyOnceWith(
+    {
+      postId: target.id,
+      patchPostRequest: {
+        message: "chosen",
+        fileIds: [requestedFile, acceptedFile],
+      },
+    },
+    { signal: expect.any(AbortSignal) },
+  );
+  expect(updates).toHaveLength(1);
+  await expect(updates[0].saved).resolves.toMatchObject(confirmed);
+});
 
 test("a confirmed edit that cannot be saved can be distinguished from loss of the HTTP response", async () => {
   const { account, updates } = await fixture(true);
@@ -347,9 +398,9 @@ test("a response with a different address never reaches SQLite", async () => {
   vi.spyOn(PostsApi.prototype, "patchPostRaw").mockResolvedValue(
     confirm({ ...post("wrong thread", 2), rootId: "r".repeat(26) }),
   );
-  await expect(account.editOwnPostMessage(target, "reply")).rejects.toThrow(
-    "different published post",
-  );
+  await expect(
+    account.editOwnPostMessage(target, { message: "reply", fileIds: [] }),
+  ).rejects.toThrow("different published post");
   expect(ipc.mock.calls.map(([method]) => method)).not.toContain(
     "store_own_post_history_change",
   );

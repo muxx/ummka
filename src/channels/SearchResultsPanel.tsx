@@ -75,7 +75,6 @@ export function SearchResultsPanel({
   dismiss,
   channelName,
   authorName,
-  sessionIssue,
   activate,
   restore,
 }: {
@@ -103,13 +102,17 @@ export function SearchResultsPanel({
   dismiss: () => void;
   channelName: (id: string) => string | undefined;
   authorName: (id: string) => string | undefined;
-  sessionIssue: (issue: "unauthorized") => void;
   activate: (
     source: { kind: "post" | "file"; id: string },
     button: HTMLButtonElement,
     scroll: number,
   ) => void;
-  restore: { id: string; scroll: number } | null;
+  restore: {
+    id: string;
+    scroll: number;
+    reveal: boolean;
+    index: number;
+  } | null;
 }) {
   const state = useSyncExternalStore(
     session?.subscribe ?? subscribeNothing,
@@ -144,14 +147,30 @@ export function SearchResultsPanel({
   const canContinue = hasRows && online && !tab?.isEnd;
   useEffect(() => {
     const { restore: destination, focus: target } = opening.current;
-    const row =
+    const pane = list.current;
+    const options = pane?.querySelectorAll<HTMLButtonElement>(
+      "[data-search-result]",
+    );
+    const exact =
       destination &&
-      list.current?.querySelector<HTMLButtonElement>(
+      pane?.querySelector<HTMLButtonElement>(
         `[data-search-result="${CSS.escape(destination.id)}"]`,
       );
-    if (list.current && destination && row) {
-      list.current.scrollTop = destination.scroll;
+    const row =
+      exact ??
+      (destination &&
+        options?.item(Math.min(destination.index, options.length - 1)));
+    if (pane && destination && row) {
+      pane.scrollTop = destination.scroll;
       row.focus({ preventScroll: true });
+      if (destination.reveal || !exact) {
+        const rowBounds = row.getBoundingClientRect();
+        const area = pane.getBoundingClientRect();
+        pane.scrollTop +=
+          rowBounds.top < area.top
+            ? rowBounds.top - area.top
+            : Math.max(0, rowBounds.bottom - area.bottom);
+      }
     } else if (target) {
       const chips =
         controls.current?.querySelectorAll<HTMLButtonElement>(
@@ -164,9 +183,6 @@ export function SearchResultsPanel({
       (next ?? summary.current)?.focus({ preventScroll: true });
     } else heading.current?.focus();
   }, []);
-  useEffect(() => {
-    if (status === 401) sessionIssue("unauthorized");
-  }, [status, sessionIssue]);
   useLayoutEffect(() => {
     if (!retrying || pending) return;
     if (!issue && document.activeElement === retryControl.current)

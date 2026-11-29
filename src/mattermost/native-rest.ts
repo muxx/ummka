@@ -94,6 +94,7 @@ import type {
 } from "./local-history.ts";
 import { accountMentionGroups } from "./mention-group-reads.ts";
 import {
+  type PostAnchor,
   PostObservationSuperseded,
   readChannelFile,
   readFileAnchor,
@@ -114,8 +115,9 @@ import {
   assertOwnPostTarget,
   ConfirmedPostHistoryError,
   deleteOwnPost,
-  editOwnPostMessage,
+  type OwnPostEdit,
   type OwnPostTarget,
+  prepareOwnPostEdit,
 } from "./own-post.ts";
 import { createPostActivity } from "./post-activity.ts";
 import { readPostFiles } from "./post-attachments.ts";
@@ -385,13 +387,13 @@ export async function openAccountRestConnection(
     },
     async editOwnPostMessage(
       target: OwnPostTarget,
-      message: string,
+      edit: OwnPostEdit,
       signal?: AbortSignal,
     ) {
+      signal?.throwIfAborted();
       const change = await changeOwnPostHistory(
         target,
-        (address, active) =>
-          editOwnPostMessage(posts, userId, address, message, active),
+        prepareOwnPostEdit(posts, userId, edit),
         signal,
       );
       if (change.kind !== "save")
@@ -496,7 +498,7 @@ export async function openAccountRestConnection(
         signal,
       );
     },
-    readPostAnchor(postId: string, signal?: AbortSignal) {
+    readPostAnchor(postId: string, signal?: AbortSignal): Promise<PostAnchor> {
       return readWhileOpen(async () => {
         signal?.throwIfAborted();
         if (!isMattermostId(postId))

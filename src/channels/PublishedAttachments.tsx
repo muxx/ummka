@@ -41,6 +41,7 @@ export function useAttachmentWindow(
   { connection, online, sessionIssue }: Owner,
   scope: string,
   roomTitle: string,
+  resultFile?: string,
 ) {
   const [selected, setSelected] = useState<Selection | null>(null);
   const activeScope = useRef<string | null>(null);
@@ -60,6 +61,7 @@ export function useAttachmentWindow(
     () => ({
       connection,
       roomTitle,
+      resultFile,
       online,
       sessionIssue,
       selected,
@@ -69,7 +71,16 @@ export function useAttachmentWindow(
         setSelected({ row, fileId, button, scope });
       },
     }),
-    [connection, roomTitle, online, sessionIssue, selected, close, scope],
+    [
+      connection,
+      roomTitle,
+      resultFile,
+      online,
+      sessionIssue,
+      selected,
+      close,
+      scope,
+    ],
   );
 }
 export const AttachmentWindow = createContext<ReturnType<
@@ -394,6 +405,7 @@ export function PublishedAttachments({
                 item={item}
                 index={i}
                 language={language}
+                addressed={window.resultFile === item.id}
                 open={(button) => window.open(row, item.id, button)}
               />
             </li>
@@ -429,11 +441,13 @@ function AttachmentButton({
   item,
   index,
   language,
+  addressed,
   open,
 }: {
   item: PublishedFile;
   index: number;
   language: EntryLanguage;
+  addressed?: boolean;
   open: (button: HTMLButtonElement) => void;
 }) {
   const text = attachmentCopy[language];
@@ -443,6 +457,7 @@ function AttachmentButton({
       type="button"
       className="post-file"
       data-file-id={item.id}
+      data-navigation-file={addressed || undefined}
       data-unnamed={!hasDetails(item) || undefined}
       aria-label={[
         `${text.open} ${item.name?.trim() || index + 1}`,

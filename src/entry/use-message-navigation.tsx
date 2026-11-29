@@ -29,12 +29,20 @@ import type { JoinedTeam, JoinedTeams } from "../mattermost/joined-teams.ts";
 import type { MembershipTarget } from "../mattermost/own-membership.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import type { EntryLanguage } from "./language.ts";
+import {
+  type ResultStepFailure,
+  useResultBrowser,
+} from "./use-result-browser.ts";
 
 import type { SystemPostRequest } from "./use-system-permalink";
 
 type SystemOrigin = { request: SystemPostRequest; chooseTeam: () => void };
 type Source = Parameters<typeof openPostNavigation>[1] & {
   onAccepted?: () => void;
+  result?: {
+    refuse?: (reason: ResultStepFailure) => void;
+    arrow?: -1 | 1;
+  };
 };
 type Consent = Parameters<Parameters<typeof openPostNavigation>[3]>[0];
 type Outcome = Awaited<
@@ -63,6 +71,8 @@ type Position = {
   request: Extract<TimelineRequest, { kind: "focus" }>;
   sidebar: TeamSidebar;
   membership: string;
+  resultFile?: string;
+  resultArrow?: -1 | 1;
   system?: SystemPostRequest;
   saved?: SavedCollectionOrigin;
   savedRevoked?: { name: string; focusPost: boolean };
@@ -100,6 +110,7 @@ const copy = {
     unattached: "This file is no longer attached to a message.",
     failed: "Couldn’t open the message. Try again.",
     savedReturnFailed: "Couldn’t return to saved messages. Try again.",
+    resultsReturnFailed: "Couldn’t return to the results. Try again.",
     unconfirmed: "The server hasn’t confirmed membership.",
     forbidden: "The server refused access.",
     joinedTeam: "You joined the team.",
@@ -121,6 +132,8 @@ const copy = {
     failed: "Не удалось открыть сообщение. Попробуйте ещё раз.",
     savedReturnFailed:
       "Не удалось вернуться к сохранённым. Попробуйте ещё раз.",
+    resultsReturnFailed:
+      "Не удалось вернуться к результатам. Попробуйте ещё раз.",
     unconfirmed: "Сервер не подтвердил вступление.",
     forbidden: "Сервер отказал в доступе.",
     joinedTeam: "Вы вступили в команду.",
@@ -145,6 +158,7 @@ function failureMessage(target: Outcome, language: EntryLanguage) {
       return text.archived;
     case "unattachedFile":
       return text.unattached;
+    case "deleted":
     case "unavailable":
       return text.missing;
     case "membershipUnconfirmed":
@@ -289,6 +303,7 @@ export type MessageNavigation = {
     saved?: SavedCollectionOrigin,
   ) => Promise<void>;
   savedReturn: SavedCollectionReturn | null;
+  browser: ReturnType<typeof useResultBrowser>;
   returnToSaved: (control: HTMLElement | null) => Promise<void>;
   endSaved: () => void;
   completeChannelChoice: (id: number, accepted: boolean) => void;
@@ -334,6 +349,24 @@ export function useMessageNavigation(
   const savedSurfaces = useRef(new Set<string>());
   const external = useRef<SystemPostRequest | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
+  const clearDestination = useCallback(() => setPosition(null), []);
+  const browser = useResultBrowser(
+    connection,
+    directory,
+    selectTeam,
+    clearDestination,
+    (origin) =>
+      setModal({
+        kind: "error",
+        text: copy[language].resultsReturnFailed,
+        close: () => {
+          returnFocus.current = origin;
+          setModal(null);
+        },
+      }),
+    sessionIssue,
+  );
+  const stopBrowser = browser.stop;
   useLayoutEffect(() => {
     if (modal || !returnFocus.current) return;
     if (returnFocus.current.isConnected)
@@ -342,6 +375,7 @@ export function useMessageNavigation(
   }, [modal]);
   const clear = useCallback(
     (connection?: "offline") => {
+      stopBrowser();
       external.current?.stop("paused", connection);
       external.current = null;
       current.current?.controller.abort();
@@ -353,12 +387,13 @@ export function useMessageNavigation(
       publishedReading?.clear();
       setReadingNotice(undefined);
     },
-    [publishedReading],
+    [publishedReading, stopBrowser],
   );
   function captureTeamChange(teamId: string) {
     publishedReading?.interrupt();
     const previous = counter.current;
     return () => {
+      stopBrowser();
       if (counter.current === previous) clear();
       else {
         if (current.current?.kind === "return") {
@@ -430,8 +465,12 @@ export function useMessageNavigation(
     } else if (current.current.kind === "return") {
       current.current.controller.abort();
       current.current = null;
+    } else if (browser.position) {
+      current.current.controller.abort();
+      current.current = null;
+      setModal(null);
     } else clear("offline");
-  }, [online, clear]);
+  }, [online, browser.position, clear]);
   function endSaved() {
     if (current.current?.kind === "return") {
       current.current.controller.abort();
@@ -451,6 +490,7 @@ export function useMessageNavigation(
   ) {
     const system = origin instanceof HTMLElement ? undefined : origin;
     if (!connection || !directory || originSignal.aborted) return;
+    if (!source.result) stopBrowser();
     if (!online) {
       system?.request.stop("paused", "offline");
       return;
@@ -488,7 +528,11 @@ export function useMessageNavigation(
         language,
       );
     }
-    function error(message: string) {
+    function error(message: string, reason?: ResultStepFailure) {
+      if (reason && source.result?.refuse && !joined.length) {
+        source.result.refuse(reason);
+        return;
+      }
       setModal({
         kind: "error",
         text: [membershipDetail(), message].filter(Boolean).join(" "),
@@ -556,7 +600,19 @@ export function useMessageNavigation(
         ) {
           setModal(null);
           sessionIssue("unauthorized");
-        } else error(failureMessage(target, language));
+        } else {
+          const reason =
+            target.kind === "deleted"
+              ? "deleted"
+              : target.kind === "unattachedFile"
+                ? "unattached"
+                : target.kind === "unavailable" ||
+                    target.kind === "archived" ||
+                    target.kind === "destinationChanged"
+                  ? "unavailable"
+                  : undefined;
+          error(failureMessage(target, language), reason);
+        }
         return;
       }
       let teams = sourceDirectory;
@@ -573,7 +629,7 @@ export function useMessageNavigation(
       }
       const team = teams.teams.find((row) => row.id === target.teamId);
       if (!team) {
-        error(text.missing);
+        error(text.missing, "unavailable");
         return;
       }
       let sidebar = await connection.readTeamSidebar(team.id);
@@ -585,7 +641,7 @@ export function useMessageNavigation(
         signal.throwIfAborted();
       }
       if (!sidebar?.data.channels.some((row) => row.id === target.channelId)) {
-        error(text.missing);
+        error(text.missing, "unavailable");
         return;
       }
       const destination: Position = {
@@ -598,6 +654,9 @@ export function useMessageNavigation(
         },
         sidebar,
         membership: membershipDetail(),
+        ...(source.kind === "file" &&
+          source.result && { resultFile: source.id }),
+        ...(source.result?.arrow && { resultArrow: source.result.arrow }),
         ...(system && { system: system.request }),
         ...(saved &&
           !system &&
@@ -605,6 +664,8 @@ export function useMessageNavigation(
       };
       function commit() {
         signal.throwIfAborted();
+        if (source.result && current.current?.controller === task)
+          current.current = null;
         setModal(null);
         system?.request.positioned();
         savedSurfaces.current.delete(destination.request.teamId);
@@ -617,11 +678,16 @@ export function useMessageNavigation(
       if (
         !(await selectTeam(team, signal, commit, {
           channelId: destination.choosingChannel ? null : target.channelId,
-          fromTeam: saved?.teamId ?? system?.request.publishedFromTeam,
+          fromTeam:
+            saved?.teamId ??
+            system?.request.publishedFromTeam ??
+            (source.result
+              ? (sourceDirectory.selectedTeam ?? undefined)
+              : undefined),
         })) &&
         !signal.aborted
       )
-        error(text.failed);
+        error(text.failed, "failed");
     } catch (cause) {
       if (signal.aborted) return;
       const issue = workspaceFailure(cause, "network");
@@ -631,7 +697,11 @@ export function useMessageNavigation(
       } else if (system && issue !== "forbidden") {
         setModal(null);
         system.request.stop("failed");
-      } else error(issue === "forbidden" ? text.missing : text.failed);
+      } else
+        error(
+          issue === "forbidden" ? text.missing : text.failed,
+          issue === "forbidden" ? "unavailable" : "failed",
+        );
     } finally {
       originSignal.removeEventListener("abort", abort);
       if (current.current?.controller === task) current.current = null;
@@ -948,6 +1018,7 @@ export function useMessageNavigation(
         },
       }),
       savedReturn,
+      browser,
       returnToSaved,
       endSaved,
       completeChannelChoice: (id, accepted) => {

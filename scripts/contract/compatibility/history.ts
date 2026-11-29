@@ -51,6 +51,7 @@ import {
   checkChannelMemberDirectory,
   checkChannelMemberRoles,
 } from "./channel-member-directory.ts";
+import { checkChannelMembershipEvents } from "./channel-membership-events.ts";
 import {
   checkChannelNotifications,
   checkPersonalNotificationUpdate,
@@ -66,6 +67,7 @@ import { checkEventStream } from "./event-stream.ts";
 import { checkExactProfileReads } from "./exact-profile-reads.ts";
 import { checkFileContent } from "./file-content.ts";
 import { checkFileSearch } from "./file-search.ts";
+import { uploadFixtureFile } from "./file-upload.ts";
 import { checkFocusedConversation } from "./focused-conversation.ts";
 import { checkGuestTagPolicy } from "./guest-tag-policy.ts";
 import { verifyHistoryRefresh } from "./history-refresh.ts";
@@ -1711,6 +1713,15 @@ console.log(
   `Mattermost ${version} verified two-way root, reply, edit and zero-delete_at deletion in open CRT and flat readers, a private command reply and replay after reconnect.`,
 );
 
+await checkChannelMembershipEvents(
+  base,
+  team.id,
+  { id: reader.id, token: readerToken },
+  { id: observer.id, token: observerToken },
+  create,
+  version,
+);
+
 // Two ordinary users share a previously empty team and a new DM. Existing
 // thread subscriptions in the main fixture cannot change these page boundaries.
 await create(
@@ -1940,6 +1951,17 @@ await checkPostEditHistory(
   reader.id,
   channelId,
   version,
+  await Promise.all(
+    ["before", "keep", "added"].map((name) =>
+      uploadFixtureFile(
+        base,
+        { Authorization: `Bearer ${readerToken}` },
+        channelId,
+        `${name}.txt`,
+        name,
+      ),
+    ),
+  ),
 );
 // Both participants act under their ordinary user sessions in a shared direct channel.
 const collectionPost = await (

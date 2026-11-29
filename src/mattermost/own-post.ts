@@ -1,4 +1,7 @@
-import type { PostsApi } from "../../vendor/mattermost/index.js";
+import type {
+  PatchPostRequest,
+  PostsApi,
+} from "../../vendor/mattermost/index.js";
 import { channelPostChange } from "./channel-post-records.ts";
 import type { LocalPost } from "./local-history.ts";
 import { isMattermostId } from "./model-fields.ts";
@@ -7,6 +10,10 @@ export type OwnPostTarget = Pick<
   LocalPost,
   "id" | "userId" | "channelId" | "rootId"
 >;
+
+export type OwnPostEdit =
+  | string
+  | { message: string; fileIds: readonly string[] };
 
 export class ConfirmedPostHistoryError extends Error {
   override name = "ConfirmedPostHistoryError";
@@ -42,28 +49,55 @@ function requirePostConfirmation(
   throw new TypeError(`Mattermost did not confirm the post ${action}.`);
 }
 
+export function prepareOwnPostEdit(
+  posts: PostsApi,
+  accountId: string,
+  edit: OwnPostEdit,
+) {
+  const message = typeof edit === "string" ? edit : edit?.message;
+  if (typeof message !== "string") {
+    throw new TypeError("Invalid Mattermost post text.");
+  }
+  const patchPostRequest: PatchPostRequest = { message };
+  if (typeof edit !== "string") {
+    const { fileIds } = edit;
+    if (!Array.isArray(fileIds))
+      throw new TypeError("Invalid Mattermost post file IDs.");
+    const chosen = [...fileIds];
+    if (!chosen.every(isMattermostId) || new Set(chosen).size !== chosen.length)
+      throw new TypeError("Invalid Mattermost post file IDs.");
+    patchPostRequest.fileIds = chosen;
+  }
+  return async (target: OwnPostTarget, signal?: AbortSignal) => {
+    signal?.throwIfAborted();
+    assertOwnPostTarget(accountId, target);
+    const { id, channelId, rootId } = target;
+    const response = await posts.patchPostRaw(
+      { postId: id, patchPostRequest },
+      { signal },
+    );
+    requirePostConfirmation(response.raw, "edit");
+    const row = channelPostChange(channelId, id, await response.value());
+    signal?.throwIfAborted();
+    if (
+      row.kind !== "save" ||
+      row.userId !== accountId ||
+      row.rootId !== rootId
+    )
+      throw new TypeError("Mattermost confirmed a different published post.");
+    return row;
+  };
+}
+
 export async function editOwnPostMessage(
   posts: PostsApi,
   accountId: string,
   target: OwnPostTarget,
-  message: string,
+  edit: OwnPostEdit,
   signal?: AbortSignal,
 ) {
   signal?.throwIfAborted();
-  assertOwnPostTarget(accountId, target);
-  if (typeof message !== "string")
-    throw new TypeError("Invalid Mattermost post text.");
-  const { id, channelId, rootId } = target;
-  const response = await posts.patchPostRaw(
-    { postId: id, patchPostRequest: { message } },
-    { signal },
-  );
-  requirePostConfirmation(response.raw, "edit");
-  const row = channelPostChange(channelId, id, await response.value());
-  signal?.throwIfAborted();
-  if (row.kind !== "save" || row.userId !== accountId || row.rootId !== rootId)
-    throw new TypeError("Mattermost confirmed a different published post.");
-  return row;
+  return prepareOwnPostEdit(posts, accountId, edit)(target, signal);
 }
 
 export async function deleteOwnPost(

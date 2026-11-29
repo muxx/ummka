@@ -2,14 +2,15 @@ import {
   lazy,
   Suspense,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { ResultSource } from "../entry/use-result-browser.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
 import { searchTimezoneOffsetSeconds } from "../mattermost/search-timezone.ts";
 import type { SearchAccount, SearchInput } from "./SearchDialog.tsx";
@@ -19,6 +20,11 @@ import {
   removeSearchConditions,
 } from "./search-conditions.ts";
 import { searchCopy } from "./search-copy.ts";
+import {
+  openSearchResults,
+  searchRowsDenied,
+  searchRowsUnauthorized,
+} from "./search-results-session.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 import "./search.css";
 
@@ -34,6 +40,13 @@ const noResults = () => null;
 
 type SearchEdit = { removed: readonly string[]; focus?: SearchPanelFocus };
 type SearchOwner = "dialog" | "results";
+type SearchSource = Extract<ResultSource, { kind: "search" }>;
+type RestoredSearchRow = {
+  id: string;
+  scroll: number;
+  reveal: boolean;
+  index: number;
+};
 type SearchRun =
   | {
       owner: "dialog";
@@ -65,12 +78,15 @@ export function useWorkspaceSearch(
     ) => string | undefined;
   },
   navigation: {
-    channelId: string | null;
     open: (
-      source: { kind: "post" | "file"; id: string },
-      signal: AbortSignal,
+      source: Omit<SearchSource, "reading">,
+      id: string,
       origin: HTMLElement,
-    ) => Promise<void>;
+      scroll: number,
+    ) => void;
+    release: (session: SearchSession) => void;
+    cancelOpening: () => void;
+    stop: () => void;
     clear: () => void;
     beforeOpen?: () => void;
   },
@@ -145,20 +161,12 @@ export function useWorkspaceSearch(
     null,
   );
   const result = useRef<SearchSession | null>(null);
-  const activation = useRef<{
-    kind: "post" | "file";
-    id: string;
-    controller: AbortController;
-  } | null>(null);
-  const sourceRow = useRef<{
-    id: string;
-    channelId: string;
-    scroll: number;
-  } | null>(null);
-  const [restore, setRestore] = useState<{ id: string; scroll: number } | null>(
-    null,
-  );
+  const [restore, setRestore] = useState<RestoredSearchRow | null>(null);
   const clearPosition = navigation.clear;
+  const stop = navigation.stop;
+  const release = useEffectEvent(() => {
+    if (result.current) navigation.release(result.current);
+  });
   const trigger = useRef<HTMLButtonElement>(null);
   const previousPolicy = useRef(policyKey);
   const restoreTrigger = useRef(false);
@@ -171,10 +179,8 @@ export function useWorkspaceSearch(
   useLayoutEffect(() => {
     if (previousPolicy.current === policyKey) return;
     previousPolicy.current = policyKey;
-    activation.current?.controller.abort();
-    sourceRow.current = null;
     setRestore(null);
-    if (result.current || activation.current) clearPosition();
+    if (result.current) stop();
     request.current?.token.abort();
     request.current = null;
     setPending(null);
@@ -185,12 +191,11 @@ export function useWorkspaceSearch(
       if (!open) trigger.current?.focus();
     }
     setEntry(null);
-  }, [policyKey, open, clearPosition]);
-  useEffect(
+  }, [policyKey, open, stop]);
+  useLayoutEffect(
     () => () => {
       request.current?.token.abort();
-      activation.current?.controller.abort();
-      result.current?.close();
+      release();
     },
     [],
   );
@@ -207,9 +212,7 @@ export function useWorkspaceSearch(
     setForm(null);
   }
   function clearResultSource() {
-    activation.current?.controller.abort();
-    activation.current = null;
-    sourceRow.current = null;
+    navigation.cancelOpening();
     setRestore(null);
   }
   function abandonDestination() {
@@ -300,10 +303,7 @@ export function useWorkspaceSearch(
         return false;
       }
       source = "network";
-      const [timeZone, { openSearchResults }] = await Promise.all([
-        connection.readSearchTimezone(token.signal),
-        import("./search-results-session.ts"),
-      ]);
+      const timeZone = await connection.readSearchTimezone(token.signal);
       token.signal.throwIfAborted();
       const offset = searchTimezoneOffsetSeconds(timeZone);
       const session = openSearchResults(connection, {
@@ -346,26 +346,35 @@ export function useWorkspaceSearch(
     session?.getSnapshot ?? noResults,
   );
   const tab = state?.[state.selected];
-  const denied =
-    tab?.error instanceof ResponseError &&
-    [401, 403, 404].includes(tab.error.response.status);
+  const denied = searchRowsDenied(tab?.error);
+  const unauthorized = searchRowsUnauthorized(tab?.error);
+  useEffect(() => {
+    if (unauthorized) sessionIssue("unauthorized");
+  }, [unauthorized, sessionIssue]);
   const scopeLabel =
     entry && entry.query.scope?.id !== team.id
       ? entry.query.scope?.displayName || entry.query.scope?.name || text.all
       : null;
   return {
     session,
+    policyKey,
     rows: denied ? undefined : tab?.items,
-    origin: sourceRow.current,
-    backLabel: text.back,
-    restoreRow: () => {
-      const origin = sourceRow.current;
-      setRestore(origin);
-      return origin?.channelId;
+    restoreSource(source: SearchSource, row: RestoredSearchRow) {
+      if (source.policy !== policyKey) return false;
+      if (result.current !== source.model) result.current?.close();
+      result.current = source.model;
+      setEntry({
+        query: source.query,
+        result: source.model,
+        policyKey,
+        removed: [],
+      });
+      setRestore(row);
+      return true;
     },
     dismiss,
     leaveResults,
-    abortPending: () => activation.current?.controller.abort(),
+    abortPending: navigation.cancelOpening,
     back: open
       ? closeDialog
       : entry && entry.policyKey === policyKey
@@ -484,27 +493,20 @@ export function useWorkspaceSearch(
               : undefined
           }
           restore={restore}
-          activate={async (source, origin, scroll) => {
-            if (!navigation.channelId) return;
-            if (
-              activation.current?.id === source.id &&
-              activation.current.kind === source.kind
-            )
-              return;
-            activation.current?.controller.abort();
-            const task = new AbortController();
-            activation.current = { ...source, controller: task };
-            sourceRow.current = {
-              id: source.id,
-              channelId: navigation.channelId,
+          activate={(source, origin, scroll) => {
+            if (!session) return;
+            navigation.open(
+              {
+                kind: "search",
+                model: session,
+                query: entry.query,
+                tab: source.kind === "file" ? "files" : "posts",
+                policy: policyKey,
+              },
+              source.id,
+              origin,
               scroll,
-            };
-            try {
-              await navigation.open(source, task.signal, origin);
-            } finally {
-              if (activation.current?.controller === task)
-                activation.current = null;
-            }
+            );
           }}
           terms={entry.query.terms}
           filesAllowed={settings?.files === true}
@@ -514,7 +516,6 @@ export function useWorkspaceSearch(
           authorName={names.author}
           edit={edit}
           dismiss={dismiss}
-          sessionIssue={sessionIssue}
         />
       </Suspense>
     ),
