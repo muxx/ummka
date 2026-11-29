@@ -204,7 +204,8 @@ export async function checkVisiblePdfReader(signed: Connection) {
       samples.push(performance.now() - start);
       if (canvas.width * canvas.height > 4_194_304)
         throw Error("PDF surface exceeded the viewport limit");
-      if (round === 0) {
+      // A locked macOS session does not deliver animation frames to this WebView.
+      if (round === 0 && document.visibilityState === "visible") {
         await waitFor(() => {
           if (drawing !== 0) throw Error("Wait for the already visible page");
         });
@@ -236,6 +237,13 @@ export async function checkVisiblePdfReader(signed: Connection) {
           heldTile = undefined;
           release();
         }
+        console.log(
+          "Verified overlapping PDF pixels on four native scroll frames",
+        );
+      } else if (round === 0) {
+        console.log("PDF scroll frames require a visible WebView");
+      }
+      if (round === 0) {
         fireEvent.click(inside.getByRole("button", { name: "Zoom in" }));
       }
       await inside.findByRole("button", { name: "Zoom 125 %, Fit to width" });
