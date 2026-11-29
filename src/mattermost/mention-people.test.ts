@@ -1,0 +1,255 @@
+import { invoke } from "@tauri-apps/api/core";
+import { afterEach, expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import { teammateName } from "./channel-profiles.ts";
+import { openAccountRestConnection } from "./native-rest.ts";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+const ipc = vi.mocked(invoke);
+const base = "https://chat.example.test/team/chat";
+const viewer = "a".repeat(26);
+const team = "t".repeat(26);
+const channel = "c".repeat(26);
+const inside = "i".repeat(26);
+const remote = "r".repeat(26);
+const outside = "o".repeat(26);
+
+afterEach(() => ipc.mockReset());
+
+type Reply = { status?: number; body?: unknown };
+function jsonBytes(body: unknown) {
+  const encoded = new TextEncoder().encode(JSON.stringify(body));
+  const bytes = new Uint8Array(encoded.length);
+  bytes.set(encoded);
+  return bytes.buffer;
+}
+
+function fixture(response: (url: URL, connection: number) => Reply) {
+  let next = 0;
+  const bodies = new Map<number, ArrayBuffer>();
+  ipc.mockImplementation(async (op, args) => {
+    const request = args as {
+      connection: number;
+      exchange: number;
+      url: string;
+    };
+    if (op === "open_rest_connection" || op === "prepare_rest_request")
+      return ++next;
+    if (op === "send_rest_request") {
+      const result = response(new URL(request.url), request.connection);
+      if (result.body !== undefined)
+        bodies.set(request.exchange, jsonBytes(result.body));
+      return {
+        status: result.status ?? 200,
+        headers: [["content-type", "application/json"]],
+        hasBody: result.body !== undefined,
+      };
+    }
+    if (op === "read_rest_body") {
+      const value = bodies.get(request.exchange);
+      bodies.delete(request.exchange);
+      return value ?? new ArrayBuffer(0);
+    }
+    if (op === "cancel_rest_request" || op === "close_rest_connection") {
+      bodies.delete(request.exchange);
+      return undefined;
+    }
+    throw Error(`Unexpected request: ${op}`);
+  });
+}
+
+test("returns the signed in-channel and out-of-channel rows in server order and projects only mention fields", async () => {
+  fixture(() => ({
+    body: {
+      users: [
+        {
+          id: inside,
+          username: "zeta",
+          first_name: "Zeta",
+          last_name: "User",
+          email: "hidden@example.test",
+        },
+        {
+          id: remote,
+          username: "alpha:remote",
+          nickname: "Alias",
+          remote_id: "s".repeat(26),
+          props: { RemoteUsername: "alpha" },
+        },
+      ],
+      out_of_channel: [{ id: outside, username: "other" }],
+      agents: [{ id: "x".repeat(26), username: "agent" }],
+    },
+  }));
+  const account = await openAccountRestConnection(base, viewer);
+  const found = await account.readMentionPeople(team, channel, " я +& ");
+  expect(found).toEqual({
+    users: [
+      {
+        id: inside,
+        username: "zeta",
+        firstName: "Zeta",
+        lastName: "User",
+        nickname: "",
+        remoteUsername: "",
+      },
+      {
+        id: remote,
+        username: "alpha:remote",
+        firstName: "",
+        lastName: "",
+        nickname: "Alias",
+        remoteUsername: "alpha",
+      },
+    ],
+    outOfChannel: [
+      {
+        id: outside,
+        username: "other",
+        firstName: "",
+        lastName: "",
+        nickname: "",
+        remoteUsername: "",
+      },
+    ],
+  });
+  expect(teammateName(found.users[0], "full_name")).toBe("Zeta User");
+  expect(teammateName(found.users[1], "nickname_full_name")).toBe("Alias");
+  expect(teammateName(found.users[1], "username")).toBe("alpha");
+  expect(ipc).toHaveBeenCalledWith("send_rest_request", {
+    connection: account.rid,
+    exchange: expect.any(Number),
+    method: "GET",
+    url: `${base}/api/v4/users/autocomplete?in_team=${team}&in_channel=${channel}&name=%20%D1%8F%20%2B%26%20&limit=25`,
+    headers: [],
+  });
+  expect(ipc.mock.calls.map(([op]) => op)).toEqual([
+    "open_rest_connection",
+    "prepare_rest_request",
+    "send_rest_request",
+    "read_rest_body",
+    "read_rest_body",
+  ]);
+});
+
+test("preserves an empty prefix and a denied account cannot use a peer account's result", async () => {
+  fixture((url, rid) => {
+    expect(url.searchParams.get("name")).toBe("");
+    return rid === 1
+      ? { body: { users: [] } }
+      : { status: 403, body: { message: "private channel" } };
+  });
+  const account = await openAccountRestConnection(base, viewer);
+  const peer = await openAccountRestConnection(base, outside);
+  await expect(account.readMentionPeople(team, channel, "")).resolves.toEqual({
+    users: [],
+    outOfChannel: [],
+  });
+  const error = await peer
+    .readMentionPeople(team, channel, "")
+    .catch((error) => error);
+  expect(error).toBeInstanceOf(ResponseError);
+  expect(error.response.status).toBe(403);
+  expect(await error.response.json()).toEqual({ message: "private channel" });
+  expect(
+    ipc.mock.calls.filter(([command]) => command === "send_rest_request"),
+  ).toHaveLength(2);
+});
+
+test.each([
+  null,
+  {},
+  { users: null },
+  { users: [], out_of_channel: null },
+  { users: [], out_of_channel: {} },
+  { users: [null] },
+  { users: [{ id: inside }] },
+  { users: [{ id: inside, username: "person @here" }] },
+  { users: [{ id: inside, username: "person", first_name: 1 }] },
+  { users: [], out_of_channel: [{ id: "invalid", username: "person" }] },
+  {
+    users: Array.from({ length: 26 }, () => ({
+      id: inside,
+      username: "person",
+    })),
+  },
+])(
+  "rejects a malformed response instead of returning a partial list (%j)",
+  async (body) => {
+    fixture(() => ({ body }));
+    const account = await openAccountRestConnection(base, viewer);
+    const error = await account
+      .readMentionPeople(team, channel, "")
+      .catch((error) => error);
+    expect(error).toBeInstanceOf(TypeError);
+    expect(error.cause).toBeUndefined();
+    expect(
+      ipc.mock.calls.filter(([op]) => op === "read_rest_body"),
+    ).toHaveLength(2);
+  },
+);
+
+test("rejects an invalid scope or a pre-cancelled request before native transport", async () => {
+  fixture(() => ({ body: { users: [] } }));
+  const account = await openAccountRestConnection(base, viewer);
+  await expect(account.readMentionPeople("", channel, "")).rejects.toThrow(
+    TypeError,
+  );
+  await expect(account.readMentionPeople(team, "", "")).rejects.toThrow(
+    TypeError,
+  );
+  await expect(
+    account.readMentionPeople(
+      team,
+      channel,
+      "",
+      AbortSignal.abort("cancelled by editor"),
+    ),
+  ).rejects.toBe("cancelled by editor");
+  expect(ipc).toHaveBeenCalledTimes(1);
+});
+
+test.each(["cancel", "close"] as const)(
+  "a late body cannot publish after %s",
+  async (kind) => {
+    fixture(() => ({ body: { users: [{ id: inside, username: "person" }] } }));
+    const implemented = ipc.getMockImplementation();
+    let reachBody!: () => void;
+    let releaseBody!: (body: ArrayBuffer) => void;
+    const reachedBody = new Promise<void>((resolve) => {
+      reachBody = resolve;
+    });
+    const heldBody = new Promise<ArrayBuffer>((resolve) => {
+      releaseBody = resolve;
+    });
+    const account = await openAccountRestConnection(base, viewer);
+    let hold = true;
+    ipc.mockImplementation(async (command, args) => {
+      if (command === "read_rest_body" && hold) {
+        hold = false;
+        reachBody();
+        return heldBody;
+      }
+      return implemented?.(command, args);
+    });
+    const controller = new AbortController();
+    const pending = account.readMentionPeople(
+      team,
+      channel,
+      "pro",
+      controller.signal,
+    );
+    const rejected = expect(pending).rejects.toBe(
+      kind === "cancel" ? "new prefix" : "cancelled",
+    );
+    await reachedBody;
+    if (kind === "close") await account.close();
+    else controller.abort("new prefix");
+    releaseBody(jsonBytes({ users: [{ id: inside, username: "late" }] }));
+    await rejected;
+    expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+      connection: account.rid,
+      exchange: expect.any(Number),
+    });
+  },
+);

@@ -117,6 +117,7 @@ import type {
   LocalPost,
 } from "./local-history.ts";
 import { accountMentionGroups } from "./mention-group-reads.ts";
+import { readMentionPeople } from "./mention-people.ts";
 import {
   type PostAnchor,
   PostObservationSuperseded,
@@ -847,6 +848,24 @@ export async function openAccountRestConnection(
       );
     },
     ...accountMentionGroups(config, readWhileOpen),
+    readMentionPeople(
+      teamId: string,
+      channelId: string,
+      prefix: string,
+      signal?: AbortSignal,
+    ) {
+      return withAccountLifetime((active) => {
+        active.throwIfAborted();
+        assertKnownConversationIdentity(teamId, channelId);
+        return readMentionPeople(
+          new UsersApi(config),
+          teamId,
+          channelId,
+          prefix,
+          active,
+        );
+      }, signal);
+    },
     readSavedProfiles,
     readConversationRecipient(
       target: ConversationRecipientTarget,

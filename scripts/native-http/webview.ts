@@ -121,6 +121,8 @@ export function webviewServers(
     "composer-slow-1",
     "composer-reply-follow-source",
     "recipient-hold",
+    "mention-cancel-body",
+    "mention-close",
     "remote-recipient",
     "remote-recipient-cancel",
     "typing-cancel",
@@ -1590,6 +1592,73 @@ export function webviewServers(
       res
         .writeHead(404, { "Content-Type": "application/json" })
         .end('{"status_code":404}');
+      return;
+    }
+    if (
+      url.pathname === "/team/chat/api/v4/users/autocomplete" ||
+      url.pathname === "/team/chat/secondary/api/v4/users/autocomplete"
+    ) {
+      assert.equal(req.method, "GET");
+      assert.equal(req.headers.cookie, undefined);
+      const peer = url.pathname.includes("/secondary/");
+      assert.equal(
+        req.headers.authorization,
+        peer
+          ? "Bearer fixture-second-session"
+          : "Bearer fixture-prefixed-session",
+      );
+      const name = url.searchParams.get("name");
+      assert.deepEqual(Object.fromEntries(url.searchParams), {
+        in_team: "t".repeat(26),
+        in_channel: "c".repeat(26),
+        name,
+        limit: "25",
+      });
+      if (peer) {
+        assert.equal(name, "И +&");
+        visits.push("mention-denied");
+        res
+          .writeHead(403, { "Content-Type": "application/json" })
+          .end('{"message":"denied"}');
+        return;
+      }
+      if (name === "mention-cancel-body" || name === "mention-close") {
+        visits.push(name);
+        hold(name, req, res);
+        return;
+      }
+      const replies = new Map<string, object>([
+        [
+          "И +&",
+          {
+            users: [
+              {
+                id: "z".repeat(26),
+                username: "zeta",
+                first_name: "Zeta",
+                last_name: "Name",
+                email: "hidden@example.test",
+              },
+              {
+                id: "a".repeat(26),
+                username: "alice:remote",
+                remote_id: "r".repeat(26),
+                props: { RemoteUsername: "alice" },
+              },
+            ],
+            out_of_channel: [{ id: "o".repeat(26), username: "other" }],
+          },
+        ],
+        ["", { users: [] }],
+        ["malformed", { out_of_channel: [] }],
+        ["unsafe", { users: [{ id: "u".repeat(26), username: "bad @here" }] }],
+      ]);
+      const result = name === null ? undefined : replies.get(name);
+      assert(result, "Unexpected signed mention prefix");
+      visits.push(`mention-response:${name}`);
+      res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify(result));
       return;
     }
     if (url.pathname === "/team/chat/api/v4/users/username/recipient-hold") {
@@ -3867,6 +3936,13 @@ export function webviewServers(
         "known-remote-recipient",
         "unseen-remote-recipient",
         "recipient-hold",
+        "mention-denied",
+        "mention-cancel-body",
+        "mention-close",
+        "mention-response:И +&",
+        "mention-response:",
+        "mention-response:malformed",
+        "mention-response:unsafe",
         "recipient-search-federated",
         "recipient-search-root-federated",
         "recipient-search-federated-hold",

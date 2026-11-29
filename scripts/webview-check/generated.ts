@@ -51,6 +51,7 @@ import { androidFixtureStep, fixtureStep } from "./fixture-step.ts";
 import { checkChannelHistory } from "./history.ts";
 import { prepareHistoryLoads } from "./history-loads.ts";
 import { checkUnavailableHistoryServer } from "./local-history.ts";
+import { checkMentionPeople } from "./mention-people.ts";
 import { checkObservedPresence } from "./observed-presence.ts";
 import { checkOpenChannelEvents } from "./open-channel-events.tsx";
 import { checkOpenTimelineCommits } from "./open-timeline-commits.tsx";
@@ -384,6 +385,9 @@ export async function checkGeneratedRequests(ports: string[]) {
         "generated-prefix",
       );
     });
+    await fixtureStep("signed-mention-people", () =>
+      checkMentionPeople(origin, observed),
+    );
     const anonymousUser = new UsersApi(new Configuration(root));
     const unauthenticated = await rejected(
       anonymousUser.getUserRaw({ userId: "me" }),
