@@ -120,6 +120,7 @@ export async function checkUserPresence(
     console.log(
       "Confirmed account status write and independent readback matched.",
     );
+    observed.setActive(false);
     loseReply = true;
     await assert.rejects(
       observed.setOwn({ status: "dnd", dndEndTime: minute + 29 }),

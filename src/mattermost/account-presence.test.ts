@@ -552,6 +552,7 @@ test("fresh presence rejects unavailable or foreign rows without replacing the l
   for (const [response, code] of [
     [[], 200],
     [[row(peerId, "online")], 200],
+    [[row(ownerId), row(ownerId)], 200],
     [[{ ...row(ownerId), dnd_end_time: "invalid" }], 200],
     [{}, 503],
   ] as const) {
@@ -568,6 +569,7 @@ test("fresh presence rejects unavailable or foreign rows without replacing the l
     "POST",
     "POST",
     "POST",
+    "POST",
   ]);
   presence.close();
 });
@@ -580,6 +582,7 @@ test("explicit read cancellation, even before a slot opens, cannot publish after
   await flush();
   const first = new AbortController();
   const queued = presence.refreshOwn(first.signal);
+  await expect(presence.refreshOwn()).rejects.toThrow("already in progress");
   first.abort();
   await expect(queued).rejects.toMatchObject({ name: "AbortError" });
   expect(visits).toHaveLength(1);
@@ -601,6 +604,7 @@ test("explicit read cancellation, even before a slot opens, cannot publish after
   expect(visits[2].body).toEqual([ownerId]);
   presence.close();
   expect(visits[2].signal.aborted).toBe(true);
+  await expect(presence.refreshOwn()).rejects.toBe("unknown_connection");
   await expect(latest).rejects.toMatchObject({ name: "AbortError" });
   visits[2].finish([row(ownerId, "away")]);
   await flush();
