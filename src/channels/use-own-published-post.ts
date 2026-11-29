@@ -817,7 +817,11 @@ export function useOwnPublishedPost(settings: Settings) {
     close: () => (presented ? close(presented) : false),
     cancelDelete: () => {
       if (!presented || presented.busy) return;
-      if (presented.fromEdit)
+      if (
+        presented.fromEdit &&
+        presented.problem !== "deleted" &&
+        presented.problem !== "unavailable"
+      )
         revise(presented, { kind: "edit", problem: undefined }, "field");
       else close(presented);
     },

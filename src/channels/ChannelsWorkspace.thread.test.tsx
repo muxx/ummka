@@ -5229,3 +5229,33 @@ test("own post tools edit only the published reply while the channel and ordinar
   expect(account.editOwnPostMessage).not.toHaveBeenCalled();
   expect(account.submitDraft).not.toHaveBeenCalled();
 });
+
+test("closing an escalated delete after external removal keeps the post unavailable", async () => {
+  const account = mount(true, true, { directoryPermissions: ownPostRights });
+  await invokeOwnAction(root.message, "Edit");
+  const field = await screen.findByRole("textbox", { name: "Edit message" });
+  const form = field.closest("form");
+  if (!form) throw Error("Missing inline editor");
+  fireEvent.change(field, { target: { value: "" } });
+  fireEvent.submit(form);
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Delete message?" }),
+  );
+  expect(dialog.getByRole("button", { name: "Delete" })).toBeTruthy();
+
+  act(() =>
+    account.notifyChannelHistoryChanged(general, new AbortController().signal, [
+      { kind: "remove", id: root.id, channelId: general },
+    ]),
+  );
+  await dialog.findByText("The message was deleted in another window.");
+  const close = dialog.getAllByRole("button", { name: "Close" }).at(-1);
+  if (!close) throw Error("Missing close button");
+  expect(dialog.queryByRole("button", { name: "Delete" })).toBeNull();
+  fireEvent.click(close);
+  expect(screen.queryByRole("dialog", { name: "Delete message?" })).toBeNull();
+  expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull();
+  expect(screen.queryByText(root.message)).toBeNull();
+  expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+  expect(account.deleteOwnPost).not.toHaveBeenCalled();
+});
