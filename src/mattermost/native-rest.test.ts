@@ -1074,6 +1074,7 @@ test("opens a native account by installation and user ID", async () => {
     "recordPostRefusal",
     "refreshChannelHistory",
     "refreshCommandCatalog",
+    "refreshComposerPreferences",
     "refreshJoinedTeams",
     "refreshSavedProfiles",
     "refreshStoredSyncedDrafts",
@@ -2887,5 +2888,104 @@ test("closing an account aborts a pending private roster before the next request
   } finally {
     readChannel.mockRestore();
     members.mockRestore();
+  }
+});
+
+test("fresh composer preferences read only the signed account endpoint and returns the stored snapshot", async () => {
+  const userId = "a".repeat(26);
+  const basePath = "https://chat.example.test/mm";
+  const retained = {
+    formattingBarHidden: { post: true, comment: false, edit: false },
+    emojiTone: "1F3FF",
+  };
+  ipc
+    .mockResolvedValueOnce(18)
+    .mockResolvedValueOnce(27)
+    .mockResolvedValueOnce(retained);
+  const owner = await openAccountRestConnection(basePath, userId);
+  const read = vi
+    .spyOn(PreferencesApi.prototype, "getPreferences")
+    .mockResolvedValueOnce([
+      { userId, category: "advanced_text_editor", name: "post", value: "true" },
+      { userId, category: "emoji", name: "emoji_skintone", value: "1F3FB" },
+    ]);
+  const write = vi.spyOn(PreferencesApi.prototype, "updatePreferencesRaw");
+  const team = vi.spyOn(TeamsApi.prototype, "getTeamsForUser");
+  const memberships = vi.spyOn(TeamsApi.prototype, "getTeamMembersForUser");
+  try {
+    await expect(owner.refreshComposerPreferences()).resolves.toEqual(retained);
+    expect(read).toHaveBeenCalledExactlyOnceWith(
+      { userId: "me" },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(ipc.mock.calls.slice(1)).toEqual([
+      ["begin_composer_preferences_read", { rid: 18 }],
+      [
+        "store_composer_preferences_read",
+        {
+          rid: 18,
+          load: 27,
+          preferences: {
+            formattingBarHidden: { post: true, comment: false, edit: false },
+            emojiTone: "1F3FB",
+          },
+        },
+      ],
+    ]);
+    expect(write).not.toHaveBeenCalled();
+    expect(team).not.toHaveBeenCalled();
+    expect(memberships).not.toHaveBeenCalled();
+  } finally {
+    read.mockRestore();
+    write.mockRestore();
+    team.mockRestore();
+    memberships.mockRestore();
+  }
+});
+
+test("a cancelled or mismatched signed composer preferences response cannot publish defaults", async () => {
+  const userId = "a".repeat(26);
+  const basePath = "https://chat.example.test/mm";
+  ipc.mockResolvedValueOnce(18);
+  const owner = await openAccountRestConnection(basePath, userId);
+  const cancellation = new AbortController();
+  let rejectRead!: () => void;
+  const read = vi
+    .spyOn(PreferencesApi.prototype, "getPreferences")
+    .mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectRead = () =>
+            reject(new TypeError("Wrapped native cancellation"));
+        }),
+    )
+    .mockResolvedValueOnce([
+      {
+        userId: "b".repeat(26),
+        category: "emoji",
+        name: "emoji_skintone",
+        value: "default",
+      },
+    ]);
+  try {
+    ipc.mockResolvedValueOnce(26).mockResolvedValueOnce(undefined);
+    const stopped = Error("Permission context changed");
+    const pending = owner
+      .refreshComposerPreferences(cancellation.signal)
+      .catch((error: unknown) => error);
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+    cancellation.abort(stopped);
+    rejectRead();
+    expect(await pending).toBe(stopped);
+    ipc.mockResolvedValueOnce(27).mockResolvedValueOnce(undefined);
+    await expect(owner.refreshComposerPreferences()).rejects.toThrow();
+    expect(ipc.mock.calls.slice(1)).toEqual([
+      ["begin_composer_preferences_read", { rid: 18 }],
+      ["cancel_composer_preferences_read", { rid: 18, load: 26 }],
+      ["begin_composer_preferences_read", { rid: 18 }],
+      ["cancel_composer_preferences_read", { rid: 18, load: 27 }],
+    ]);
+  } finally {
+    read.mockRestore();
   }
 });

@@ -1,6 +1,9 @@
 use super::{exchange::ExchangeError, session};
 use crate::{
-    history::{AccountHistory, ComposerPreferenceChange, HistoryError, SavedComposerPreferences},
+    history::{
+        AccountHistory, ComposerPreferenceChange, ComposerPreferencesLoad, HistoryError,
+        ObservedComposerPreferences, SavedComposerPreferences,
+    },
     rest::TransportError,
     sessions::AccountSessions,
 };
@@ -39,6 +42,61 @@ pub(crate) async fn read_composer_preferences<R: Runtime>(
             AccountHistory::read_composer_preferences,
         )
         .await
+}
+
+struct PendingComposerPreferences(ComposerPreferencesLoad);
+
+impl Resource for PendingComposerPreferences {}
+
+#[tauri::command]
+pub(crate) async fn begin_composer_preferences_read<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+) -> Result<ResourceId, ExchangeError> {
+    let owner = session(&webview, rid)?;
+    let load = owner
+        .with_history(
+            &webview.state::<AccountSessions>(),
+            AccountHistory::begin_composer_preferences_read,
+        )
+        .await?;
+    Ok(owner
+        .open_resources()?
+        .add(PendingComposerPreferences(load)))
+}
+
+#[tauri::command]
+pub(crate) async fn store_composer_preferences_read<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    load: ResourceId,
+    preferences: serde_json::Value,
+) -> Result<SavedComposerPreferences, ExchangeError> {
+    let owner = session(&webview, rid)?;
+    owner
+        .http
+        .account()
+        .ok_or(ExchangeError::Transport(TransportError::SessionUnavailable))?;
+    let ticket =
+        owner.take_pending::<PendingComposerPreferences>(load, ExchangeError::Cancelled)?;
+    owner
+        .with_history(&webview.state::<AccountSessions>(), move |view| {
+            let preferences: ObservedComposerPreferences =
+                serde_json::from_value(preferences).map_err(|_| HistoryError::InvalidDirectory)?;
+            view.store_composer_preferences_read(ticket.0, &preferences)
+        })
+        .await
+}
+
+#[tauri::command]
+pub(crate) fn cancel_composer_preferences_read<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    load: ResourceId,
+) -> Result<(), ExchangeError> {
+    session(&webview, rid)?
+        .take_pending::<PendingComposerPreferences>(load, ExchangeError::Cancelled)
+        .map(drop)
 }
 
 #[tauri::command]

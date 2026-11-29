@@ -284,18 +284,19 @@ fn populated_0042_is_held_on_migration_failure_and_older_client_refuses_0043() {
         .unwrap();
     for (sql, plan) in [
         (READ, "SCAN composer_preference"),
-        (REVISION, "SEARCH composer_preference"),
+        (NEXT_REVISION, "SEARCH composer_preference"),
     ] {
-        assert_eq!(
-            current
-                .read(|tx| {
-                    let mut explain = tx.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
-                    explain
-                        .query_map([], |r| r.get::<_, String>(3))?
-                        .collect::<rusqlite::Result<Vec<_>>>()
-                })
-                .unwrap(),
-            [plan]
+        let plan_steps = current
+            .read(|tx| {
+                let mut explain = tx.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+                explain
+                    .query_map([], |r| r.get::<_, String>(3))?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .unwrap();
+        assert!(
+            plan_steps.iter().any(|step| step.starts_with(plan)),
+            "{plan_steps:?}"
         );
     }
     drop(current);
@@ -304,4 +305,126 @@ fn populated_0042_is_held_on_migration_failure_and_older_client_refuses_0043() {
         Some(HistoryError::UnsupportedSchema)
     );
     assert_eq!(saved(&mut open(dir.path()))["emojiTone"], "1F3FC");
+}
+
+fn standalone(hide: [bool; 3], tone: Value) -> ObservedComposerPreferences {
+    observed(hide, tone).composer_preferences.unwrap()
+}
+
+#[test]
+fn two_signed_reads_publish_in_issued_order_in_either_response_order() {
+    for new_first in [false, true] {
+        let dir = tempdir().unwrap();
+        let mut first = open(dir.path());
+        let mut second = open(dir.path());
+        let earlier = first.begin_composer_preferences_read().unwrap();
+        let later = second.begin_composer_preferences_read().unwrap();
+        assert!(later.revision > earlier.revision);
+        assert_eq!(
+            saved(&mut first),
+            json!({"formattingBarHidden": hidden([None; 3])})
+        );
+        let old = standalone([false; 3], json!("1F3FB"));
+        let new = standalone([true, false, true], json!("1F3FF"));
+        let latest = json!({"formattingBarHidden": hidden([Some(true), Some(false), Some(true)]), "emojiTone": "1F3FF"});
+        if new_first {
+            second.store_composer_preferences_read(later, &new).unwrap();
+            let result = first
+                .store_composer_preferences_read(earlier, &old)
+                .unwrap();
+            assert_eq!(serde_json::to_value(result).unwrap(), latest);
+        } else {
+            first
+                .store_composer_preferences_read(earlier, &old)
+                .unwrap();
+            assert_eq!(saved(&mut second)["emojiTone"], "1F3FB");
+            let result = second.store_composer_preferences_read(later, &new).unwrap();
+            assert_eq!(serde_json::to_value(result).unwrap(), latest);
+        }
+        drop((first, second));
+        assert_eq!(saved(&mut open(dir.path())), latest);
+    }
+}
+
+#[test]
+fn directory_and_standalone_observations_share_the_clock_without_losing_other_keys() {
+    let dir = tempdir().unwrap();
+    let mut reader = open(dir.path());
+    let mut other = open(dir.path());
+    let old_directory = reader.begin_team_directory_load().unwrap();
+    let direct = reader.begin_composer_preferences_read().unwrap();
+    other
+        .store_composer_preference(set_tone(EmojiTone::Medium))
+        .unwrap();
+    let new = standalone([true, false, true], json!("default"));
+    let data = reader
+        .store_composer_preferences_read(direct, &new)
+        .unwrap();
+    let expected = json!({"formattingBarHidden": hidden([Some(true), Some(false), Some(true)]), "emojiTone": "1F3FD"});
+    assert_eq!(serde_json::to_value(data).unwrap(), expected);
+    assert!(
+        other
+            .store_team_directory(
+                old_directory,
+                &[],
+                Some(&observed([false; 3], json!("1F3FB")))
+            )
+            .unwrap()
+    );
+    assert!(other.read_team_directory().unwrap().is_some());
+    assert_eq!(saved(&mut other), expected);
+
+    let prior = reader.begin_composer_preferences_read().unwrap();
+    let directory = other.begin_team_directory_load().unwrap();
+    let now = observed([false, false, true], json!(null));
+    other
+        .store_team_directory(directory, &[], Some(&now))
+        .unwrap();
+    let accepted = reader.store_composer_preferences_read(prior, &new).unwrap();
+    assert_eq!(
+        serde_json::to_value(accepted).unwrap(),
+        json!({
+            "formattingBarHidden": hidden([Some(false), Some(false), Some(true)]), "emojiTone": null
+        })
+    );
+}
+
+#[test]
+fn a_0044_owner_keeps_its_versions_and_discards_cancelled_or_retired_tickets() {
+    let dir = tempdir().unwrap();
+    let mut old = HistoryDatabase::open_with(dir.path(), INSTALLATION, &MIGRATIONS[..44]).unwrap();
+    let owner = old.restore(&account()).unwrap();
+    old.write(&owner, |tx| {
+        tx.execute(
+            "INSERT INTO composer_preference(preference, value, write_revision) VALUES (4, 5, 41)",
+            [],
+        )
+    })
+    .unwrap();
+    drop(old);
+    let mut current = open(dir.path());
+    assert_eq!(current.database.version, 45);
+    assert_eq!(saved(&mut current)["emojiTone"], "1F3FF");
+    let cancelled = current.begin_composer_preferences_read().unwrap();
+    assert_eq!(cancelled.revision, 42);
+    drop(cancelled);
+    assert_eq!(saved(&mut current)["emojiTone"], "1F3FF");
+    let late = current.begin_composer_preferences_read().unwrap();
+    assert_eq!(late.revision, 43);
+    HistoryDatabase::purge_account(dir.path(), &account()).unwrap();
+    let peer = Account::new(INSTALLATION, PEER).unwrap();
+    let mut next = AccountHistory::open(dir.path(), &peer).unwrap();
+    let new = next.begin_composer_preferences_read().unwrap();
+    assert_eq!(new.revision, 1);
+    assert!(matches!(
+        next.store_composer_preferences_read(late, &standalone([true; 3], json!("1F3FE"))),
+        Err(HistoryError::StaleOwner)
+    ));
+    assert_eq!(
+        saved(&mut next),
+        json!({"formattingBarHidden": hidden([None; 3])})
+    );
+    next.store_composer_preferences_read(new, &standalone([false; 3], json!("default")))
+        .unwrap();
+    assert_eq!(saved(&mut next)["emojiTone"], "default");
 }

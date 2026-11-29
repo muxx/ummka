@@ -143,7 +143,11 @@ import {
   readNamedChannelDestination,
 } from "./named-channel-destination.ts";
 import { nativeFetch } from "./native-fetch.ts";
-import { loadAccountDirectory, loadTeamDirectory } from "./navigation-data.ts";
+import {
+  loadAccountDirectory,
+  loadTeamDirectory,
+  readOwnPreferences,
+} from "./navigation-data.ts";
 import { refreshNavigation } from "./navigation-refresh.ts";
 import { createOriginalObservations } from "./observed-original.ts";
 import {
@@ -172,6 +176,7 @@ import { createRestTransport } from "./rest-transport.ts";
 import {
   ComposerPreferenceBusyError,
   type ComposerPreferenceChange,
+  projectComposerPreferences,
   type SavedComposerPreferences,
 } from "./saved-composer-preferences.ts";
 import {
@@ -1265,6 +1270,26 @@ export async function openAccountRestConnection(
             }
           : saved;
       });
+    },
+    refreshComposerPreferences(signal?: AbortSignal) {
+      const active = accountSignal(signal);
+      return readWhileOpen(() =>
+        refreshNavigation(
+          active,
+          () => invoke<number>("begin_composer_preferences_read", { rid }),
+          async () =>
+            projectComposerPreferences(
+              await readOwnPreferences(config, userId, { signal: active }),
+            ),
+          (load, preferences) =>
+            invoke<SavedComposerPreferences>(
+              "store_composer_preferences_read",
+              { rid, load, preferences },
+            ),
+          (load) =>
+            invoke<void>("cancel_composer_preferences_read", { rid, load }),
+        ),
+      );
     },
     readSavedComposerPreferences() {
       return readWhileOpen(() =>

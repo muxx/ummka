@@ -34,7 +34,7 @@ pub struct TeamDirectoryLoad {
     owner: HistoryOwner,
     id: [u8; 16],
     visibility_epoch: i64,
-    composer_write_revision: i64,
+    composer_revision: i64,
 }
 
 const ORDERED: &str = "SELECT team_id, name, display_name, preference_rank, selected, roles, group_constrained, last_team_icon_update FROM joined_team ORDER BY position";
@@ -79,7 +79,7 @@ impl AccountHistory {
     }
 
     pub fn begin_team_directory_load(&mut self) -> Result<TeamDirectoryLoad, HistoryError> {
-        let (id, visibility_epoch, composer_write_revision) = self.write(|tx| {
+        let (id, visibility_epoch, composer_revision) = self.write(|tx| {
             let id = tx.query_row(
                 "INSERT INTO team_directory(owner, pending) VALUES (1, randomblob(16))
                  ON CONFLICT(owner) DO UPDATE SET pending = excluded.pending RETURNING pending",
@@ -89,14 +89,14 @@ impl AccountHistory {
             Ok((
                 id,
                 visibility::visibility_epoch(tx)?,
-                composer_preferences::write_revision(tx)?,
+                composer_preferences::next_revision(tx)?,
             ))
         })?;
         Ok(TeamDirectoryLoad {
             owner: self.owner.clone(),
             id,
             visibility_epoch,
-            composer_write_revision,
+            composer_revision,
         })
     }
 
@@ -137,7 +137,7 @@ impl AccountHistory {
                     visibility::publish_visibility(tx, load.visibility_epoch, visibility)?;
                 }
                 if let Some(composer) = &prefs.composer_preferences {
-                    composer.publish(tx, load.composer_write_revision)?;
+                    composer.publish(tx, load.composer_revision)?;
                 }
                 prefs.publish(tx)?;
             }
