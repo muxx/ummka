@@ -32,14 +32,17 @@ fn with_vault<T>(
 }
 
 pub(super) fn database_path() -> Result<String, CredentialError> {
+    path(jni_str!("databasePath"))
+}
+
+pub(super) fn cache_path() -> Result<String, CredentialError> {
+    path(jni_str!("cachePath"))
+}
+
+fn path(method: &jni::strings::JNIStr) -> Result<String, CredentialError> {
     with_vault(|env, vault| {
         let value = env
-            .call_method(
-                vault,
-                jni_str!("databasePath"),
-                jni_sig!(() -> JString),
-                &[],
-            )?
+            .call_method(vault, method, jni_sig!(() -> JString), &[])?
             .l()?;
         JString::cast_local(env, value)?.try_to_string(env)
     })

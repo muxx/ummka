@@ -105,11 +105,13 @@ fn check_one_process() {
     let _interaction = SecKeychain::disable_user_interaction().unwrap();
     let writer = Path::new(&file).with_extension("writers.lock");
     let other_app = MacCredentialStore {
+        cache: Path::new(&file).with_extension("other.cache"),
         writer: writer.clone(),
         keychain: keychain.clone(),
         application_id: "io.github.muxx.ummka.fixture-other".into(),
     };
     let store = MacCredentialStore {
+        cache: Path::new(&file).with_extension("cache"),
         writer,
         keychain,
         application_id: "io.github.muxx.ummka.fixture".into(),
@@ -195,6 +197,7 @@ fn check_one_process() {
             verify(&store, &first, "fixture-first");
             // An unusable coordinator must stop every writer before it reaches Keychain.
             let unavailable = MacCredentialStore {
+                cache: store.cache.clone(),
                 keychain: store.keychain.clone(),
                 application_id: store.application_id.clone(),
                 writer: Path::new(&file).parent().unwrap().to_path_buf(),

@@ -5,6 +5,8 @@ use crate::history::HistoryError;
 use crate::sessions::AccountSessions;
 use std::path::Path;
 
+mod originals;
+
 const USER: &str = "Abc01234567890123456789012";
 
 #[cfg(target_os = "macos")]
@@ -236,5 +238,6 @@ pub(super) async fn check(
         Err(HistoryError::StaleOwner)
     );
     assert!(second.account_ids(&client.base).await?.is_empty());
+    originals::check(client, base, &root).await?;
     crate::realtime::checks::posted_delivery(&client.http, &first, base).await
 }

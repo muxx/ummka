@@ -188,9 +188,7 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
 fn racing_writers(store: &AndroidCredentialStore) -> Result<(), Box<dyn Error>> {
     let barrier = std::sync::Barrier::new(2);
     let save = |id| {
-        let independent = AndroidCredentialStore {
-            path: store.path.clone(),
-        };
+        let independent = AndroidCredentialStore::at_path(store.path.clone());
         let account = Account::new(RACE, id).unwrap();
         let token = SessionToken::new(id).unwrap();
         barrier.wait();

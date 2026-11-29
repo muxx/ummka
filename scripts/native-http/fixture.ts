@@ -13,6 +13,7 @@ import { draftFileUploadFixture } from "./draft-file-upload.ts";
 import { fileTransferFixture } from "./file-transfer.ts";
 import { fileUploadFixture } from "./file-upload.ts";
 import { mobileFilePolicyFixture } from "./mobile-file-policy.ts";
+import { originalCacheFixture } from "./original-cache.ts";
 import { webviewServers } from "./webview.ts";
 
 function certificates(dir: string) {
@@ -175,6 +176,7 @@ export async function startFixture(
   const mobilePolicy = mobileFilePolicyFixture();
   const eventStream = eventFixture();
   const fileTransfers = fileTransferFixture();
+  const originals = originalCacheFixture();
   const uploads = fileUploadFixture();
   const draftUploads = draftFileUploadFixture();
   const tls = https.createServer(certs.trusted, (request, response) => {
@@ -184,6 +186,7 @@ export async function startFixture(
     if (uploads.handle(request, response)) return;
     if (draftUploads.handle(request, response)) return;
     if (fileTransfers.handle(request, response)) return;
+    if (originals.handle(request, response)) return;
     if (mobilePolicy.handle(request, response)) return;
     const control = path?.match(
       /^\/auth-check\/([a-z-]+)\/(received|release)$/,
@@ -371,6 +374,7 @@ export async function startFixture(
         checkAuthVisits(authVisits);
         eventStream.verify();
         fileTransfers.verify();
+        originals.verify(android);
         uploads.verify();
         draftUploads.verify(android);
         mobilePolicy.verify();
