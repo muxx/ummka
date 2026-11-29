@@ -11,6 +11,7 @@ import type { SendMacKey } from "../webview-check/macos.ts";
 import { respondToAccount } from "./account.ts";
 import {
   type AndroidImeBack,
+  type AssertAndroidIme,
   type ClipboardPolicyStep,
   clipboardPolicySteps,
   type PreviewSwipeAndroid,
@@ -22,6 +23,7 @@ import {
 import { respondToChannelMembers } from "./channel-members.ts";
 import { respondToChannelView } from "./channel-view.ts";
 import { collectionWindowFixture } from "./collection-window.ts";
+import { composerFilePickerFixture } from "./composer-file-picker.ts";
 import { draftWorkspaceFixture } from "./draft-workspace.ts";
 import { respondToGroupAssociations } from "./group-associations.ts";
 import { respondToGroupAudience } from "./group-audience.ts";
@@ -93,6 +95,8 @@ export function webviewServers(
     "bridge-slow-1",
     "bridge-hold-1",
     "bridge-hold-2",
+    "composer-slow-1",
+    "composer-reply-follow-source",
     "recipient-hold",
     "remote-recipient",
     "remote-recipient-cancel",
@@ -112,6 +116,7 @@ export function webviewServers(
     ]),
   );
   const visits: string[] = [];
+  let composerReply: "awaiting-follow-source" | "following" | undefined;
   const guestTagValues = [undefined, "false", "true", "TRUE", "false"];
   let workspaceConfigReads = 0;
   const systemPostReads = new Set<string>();
@@ -153,6 +158,8 @@ export function webviewServers(
   const selectionSteps = ["press", "deny", "press", "allow", "press"];
   let selectionStep = 0;
   let tapAndroid: TapAndroid | undefined;
+  let assertAndroidIme: AssertAndroidIme | undefined;
+  let attachmentSearch: "idle" | "typing" | "submitted" | "results" = "idle";
   const codeTaps = ["preview", "copy"];
   let codeTap = 0;
   let codeBack = false;
@@ -213,6 +220,7 @@ export function webviewServers(
   let pressWorkspaceBack: (() => Promise<void>) | undefined;
   let pressSearchImeBack: AndroidImeBack | undefined;
   let searchImeClosed = false;
+  let directoryImeClosed = false;
   let clipboard: ClipboardPolicyStep | undefined;
   let disconnect: Socket | undefined;
   let profileImageSocket: Socket | undefined;
@@ -277,6 +285,9 @@ export function webviewServers(
     events.emit(`${name}-${step}`),
   );
   const draftWorkspace = draftWorkspaceFixture(userId, (name, step) =>
+    events.emit(`${name}-${step}`),
+  );
+  const composerUploads = composerFilePickerFixture((name, step) =>
     events.emit(`${name}-${step}`),
   );
   const refresh = historyRefreshFixture(userId, () =>
@@ -1685,6 +1696,11 @@ export function webviewServers(
       visits.push(draftUpload);
       return;
     }
+    const composerUpload = await composerUploads(req, res, url);
+    if (composerUpload) {
+      visits.push(composerUpload);
+      return;
+    }
     const mutation = await respondToPostMutation(
       req,
       res,
@@ -1748,11 +1764,25 @@ export function webviewServers(
       visits.includes("allow-design-posts"),
       {
         joinedPublicRoom: visits.includes("directory-join"),
-        acceptedThreadReply: visits.includes("live-window-send-reply"),
+        acceptedThreadReply:
+          visits.includes("live-window-send-reply") ||
+          composerReply !== undefined,
         visible: liveVisibility,
       },
     );
     if (workspace) {
+      if (workspace === "composer-send-reply")
+        composerReply = "awaiting-follow-source";
+      if (
+        workspace === "live-window-follow-source" &&
+        composerReply === "awaiting-follow-source"
+      ) {
+        composerReply = "following";
+        const reply = "composer-reply-follow-source";
+        visits.push(reply);
+        events.emit(`${reply}-received`);
+        return;
+      }
       // Viewing a wide channel also reads its count. Route checks apply to every request.
       if (
         workspace !== "background-thread-totals" &&
@@ -2331,6 +2361,10 @@ export function webviewServers(
           "disconnect",
           "external-handoff",
           "search-ime-back",
+          "directory-ime-back",
+          "attachment-search-input",
+          "attachment-search-submit",
+          "attachment-search-results",
           "recipient-picker-ime-back",
           "recipient-picker-back",
           "recipient-picker-confirm",
@@ -2431,25 +2465,66 @@ export function webviewServers(
     } else if (step === "recipient-picker-back") {
       assert(pressWorkspaceBack);
       if (!(await press(pressWorkspaceBack))) return;
-    } else if (step === "search-ime-back") {
+    } else if (
+      step === "attachment-search-input" ||
+      step === "attachment-search-submit"
+    ) {
+      const tap = tapAndroid;
+      const verify = assertAndroidIme;
+      const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
+      assert(tap && verify && point);
+      assert.equal(backSteps[stepIndex], "attachment-search");
+      const opening = step === "attachment-search-input";
+      assert.equal(attachmentSearch, opening ? "idle" : "typing");
+      if (
+        !(await press(async () => {
+          if (!opening)
+            await verify(true, "before submitting the attachment query");
+          await tap(Number(point[1]), Number(point[2]));
+          if (opening)
+            await verify(true, "after tapping the attachment search query");
+        }))
+      )
+        return;
+      attachmentSearch = opening ? "typing" : "submitted";
+    } else if (step === "attachment-search-results") {
+      const verify = assertAndroidIme;
+      assert(verify);
+      assert.equal(attachmentSearch, "submitted");
+      if (
+        !(await press(() =>
+          verify(false, "when attachment search results open"),
+        ))
+      )
+        return;
+      attachmentSearch = "results";
+    } else if (step === "search-ime-back" || step === "directory-ime-back") {
       const dismiss = pressSearchImeBack;
       const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
-      assert(
-        dismiss &&
-          point &&
-          backSteps[stepIndex] === "dialog" &&
-          !searchImeClosed,
-        "Unexpected Android search keyboard Back",
+      assert(dismiss && point);
+      const directory = step === "directory-ime-back";
+      assert.equal(
+        backSteps[stepIndex],
+        directory ? "directory-dialog" : "dialog",
       );
+      assert.equal(directory ? directoryImeClosed : searchImeClosed, false);
       if (!(await press(() => dismiss(Number(point[1]), Number(point[2])))))
         return;
-      searchImeClosed = true;
+      if (directory) directoryImeClosed = true;
+      else searchImeClosed = true;
     } else if (step?.startsWith("back-")) {
       assert.equal(step, "back-" + backSteps[stepIndex]);
       assert(
         pressWorkspaceBack,
         "expected the active platform's key input driver",
       );
+      if (step === "back-attachment-search" && assertAndroidIme)
+        assert.equal(attachmentSearch, "results");
+      if (step === "back-directory-dialog" && pressSearchImeBack)
+        assert(
+          directoryImeClosed,
+          "Close the Android IME before the Join dialog",
+        );
       if (step === "back-dialog" && pressSearchImeBack)
         assert(
           searchImeClosed,
@@ -2642,12 +2717,14 @@ export function webviewServers(
       swipePreview: PreviewSwipeAndroid,
       tap: TapAndroid,
       imeBack: AndroidImeBack,
+      assertIme?: AssertAndroidIme,
     ) {
       clipboard = runClipboardStep;
       swipeAndroid = swipe;
       swipePreviewAndroid = swipePreview;
       rotateAndroid = rotate;
       tapAndroid = tap;
+      assertAndroidIme = assertIme;
       pressSearchImeBack = imeBack;
       prepareKeyboard = () => send("KEYCODE_TAB");
       pressWorkspaceBack = () => send("KEYCODE_BACK");
@@ -2848,6 +2925,13 @@ export function webviewServers(
         "bridge-denied-1",
         "bridge-hold-1",
         "bridge-hold-2",
+        "composer-slow-1",
+        "composer-ready-1",
+        "composer-reply-1",
+        "composer-reply-2",
+        "composer-send-post",
+        "composer-send-reply",
+        "composer-reply-follow-source",
         "create-post-reply",
         "save-post-reaction",
         "delete-post-reaction",

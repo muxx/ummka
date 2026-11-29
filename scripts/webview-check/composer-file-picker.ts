@@ -1,0 +1,202 @@
+import { invoke } from "@tauri-apps/api/core";
+import { fireEvent, waitFor, within } from "@testing-library/dom";
+import { flushSync } from "react-dom";
+import { isMobile } from "../../src/build-platform.ts";
+import {
+  openAccountRestConnection,
+  openNativeRestConnection,
+} from "../../src/mattermost/native-rest.ts";
+import { systemRoot } from "./link-examples.ts";
+
+const place = { channelId: "c".repeat(26) };
+const sentText = "Sent with a file from the editor";
+
+async function receipt(
+  control: Awaited<ReturnType<typeof openNativeRestConnection>>,
+  step: "received" | "closed",
+  name: string,
+) {
+  const response = await control.fetchApi(
+    `${control.basePath}/api/v4/system/ping?step=${step}&case=${name}`,
+  );
+  check(response.status === 204, `Fixture did not report ${step} for ${name}`);
+}
+
+function check(value: unknown, why: string): asserts value {
+  if (!value) throw Error(why);
+}
+
+function editor(field: HTMLTextAreaElement) {
+  const box = field.closest<HTMLElement>(".draft-wrap");
+  check(box, "Missing file composer");
+  return within(box);
+}
+
+async function choose(
+  ui: ReturnType<typeof within>,
+  choice: "composerPair" | "composerReply" | "cancel",
+) {
+  const attach = await ui.findByRole("button", { name: "Attach a file" });
+  await invoke("prepare_draft_picker_fixture", { choice });
+  flushSync(() => attach.click());
+  return attach;
+}
+
+async function sent(
+  server: string,
+  field: HTMLTextAreaElement,
+  rootId?: string,
+) {
+  const account = await openAccountRestConnection(server, "f".repeat(26));
+  try {
+    await waitFor(async () => {
+      const id = (rootId ? "composerwindowreply" : "composerwindowpost").padEnd(
+        26,
+        "0",
+      );
+      const rows = await account.readPendingPosts({
+        ...place,
+        rootId,
+        limit: 20,
+      });
+      check(
+        rows.some((row) => row.confirmedPostId === id),
+        "The attachment post has no confirmation",
+      );
+      check(
+        !field.value && !editor(field).queryByRole("list"),
+        "The accepted post didn’t clear its composer",
+      );
+    });
+  } finally {
+    await account.close();
+  }
+}
+
+export async function checkChannelFilePicker(
+  field: HTMLTextAreaElement,
+  server: string,
+  port: string,
+) {
+  const ui = editor(field);
+  const attach = await choose(ui, "cancel");
+  await waitFor(() => {
+    check(
+      !ui.queryByRole("list") &&
+        attach.getAttribute("aria-disabled") !== "true",
+      "Cancel must leave the composer empty",
+    );
+  });
+  const control = await openNativeRestConnection(`https://127.0.0.1:${port}`);
+  try {
+    flushSync(() => fireEvent.input(field, { target: { value: sentText } }));
+    await choose(ui, "composerPair");
+    await receipt(control, "received", "composer-slow-1");
+    const list = within(await ui.findByRole("list", { name: "Message files" }));
+    await list.findByText(/Uploaded/);
+    const progress = list.getByRole("progressbar", {
+      name: "Uploading composer-slow.txt",
+    });
+    await waitFor(() =>
+      check(
+        progress.getAttribute("aria-valuetext") === "Server processing",
+        "The held upload must show processing",
+      ),
+    );
+    const send = ui.getByRole<HTMLButtonElement>("button", {
+      name: "Send message",
+    });
+    check(
+      send.disabled && send.getAttribute("aria-describedby"),
+      "Sending must wait for all files",
+    );
+    check(field.value === sentText, "A pending upload changed the draft text");
+    const cancel = list.getByRole("button", {
+      name: "Cancel uploading composer-slow.txt",
+    });
+    cancel.focus();
+    cancel.click();
+    await receipt(control, "closed", "composer-slow-1");
+    const ready = list.getByRole("button", { name: "composer-ready.txt" });
+    await waitFor(() => {
+      check(
+        !list.queryByRole("progressbar") && !send.disabled,
+        "Cancelling one request blocked the ready file",
+      );
+      check(
+        document.activeElement === ready,
+        "Cancelling didn’t focus the adjacent file",
+      );
+    });
+    ready.click();
+    const details = await ui.findByRole("dialog", {
+      name: "composer-ready.txt",
+    });
+    within(details).getByText("14 B");
+    within(details).getByRole("button", { name: "Close" }).click();
+    await waitFor(() =>
+      check(
+        document.activeElement === ready,
+        "Closing details didn’t restore focus",
+      ),
+    );
+    send.click();
+    await sent(server, field);
+  } finally {
+    await control.close();
+  }
+}
+
+export async function checkThreadFilePicker(
+  field: HTMLTextAreaElement,
+  server: string,
+  port: string,
+) {
+  const ui = editor(field);
+  await choose(ui, "composerReply");
+  const files = within(await ui.findByRole("list", { name: "Reply files" }));
+  const retry = await files.findByRole("button", {
+    name: "Retry uploading composer-reply.txt",
+  });
+  check(
+    files.getByText(/Upload failed: connection lost/),
+    "A lost reply upload must report the interruption",
+  );
+  const send = ui.getByRole<HTMLButtonElement>("button", {
+    name: "Send message",
+  });
+  check(
+    send.disabled && field.value === "",
+    "The file-only reply must wait on failure",
+  );
+  if (!isMobile) {
+    // A visible reply with its native failure has no channel-change Enter guard.
+    fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+    await waitFor(() =>
+      check(
+        ui.queryByText("A file didn’t upload. Retry or remove it."),
+        "Enter didn’t announce the upload block",
+      ),
+    );
+  }
+  retry.focus();
+  retry.click();
+  await files.findByText(/Uploaded/);
+  await waitFor(() => {
+    check(
+      document.activeElement ===
+        files.getByRole("button", { name: "Remove composer-reply.txt" }),
+      "Retry lost the tile focus",
+    );
+    check(!send.disabled, "An uploaded file alone must enable Send");
+  });
+  send.click();
+  await sent(server, field, systemRoot);
+  // Keep the reply open until the ordinary acceptance handler reads the subscription.
+  const control = await openNativeRestConnection(`https://127.0.0.1:${port}`);
+  try {
+    await receipt(control, "received", "composer-reply-follow-source");
+  } finally {
+    await control.close();
+  }
+}

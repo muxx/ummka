@@ -252,7 +252,13 @@ export async function openAccountRestConnection(
     invoke<TeamSidebar | null>("read_team_sidebar", { rid, teamId });
   const readWorkspaceSettings = () =>
     invoke<SavedWorkspaceSettings>("read_workspace_settings", { rid });
-  const delivery = accountDelivery(rid, readWhileOpen, posts, userId, activity);
+  const { submitStagedDraft, ...delivery } = accountDelivery(
+    rid,
+    readWhileOpen,
+    posts,
+    userId,
+    activity,
+  );
   const commands = new CommandsApi(config);
   const search = accountSearch(config, readWhileOpen);
   const historyWriter = {
@@ -811,8 +817,20 @@ export async function openAccountRestConnection(
       }
     },
     ...delivery,
-    openDraftFileWorkspace() {
-      return openDraftFileWorkspace(rid, readWhileOpen);
+    async openDraftFileWorkspace() {
+      const workspace = await openDraftFileWorkspace(rid, readWhileOpen);
+      return {
+        ...workspace,
+        submit(
+          draft: DraftLocation,
+          revision: string | null,
+          selected: readonly string[],
+        ) {
+          return submitStagedDraft(() =>
+            workspace.stage(draft, revision, selected),
+          );
+        },
+      };
     },
     submitDraftCommand(
       location: DraftLocation & { teamId: string },

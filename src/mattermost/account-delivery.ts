@@ -180,8 +180,21 @@ export function accountDelivery(
       deliverAccountPost(posts, userId, post, local),
     ).finally(finished);
   }
+  async function submitStagedDraft(stage: () => Promise<StagePost>) {
+    if (navigator.onLine === false)
+      return whileOpen(async () => ({ kind: "offline" }) as const);
+    const result = await stage();
+    if (result.kind === "notStaged") return result;
+    return {
+      kind: "sending",
+      post: result.post,
+      draft: result.draft,
+      completion: send(result.post),
+    } as const;
+  }
   return {
     ...local,
+    submitStagedDraft,
     isPostSending: activity.isSending,
     subscribeToPostActivity: activity.subscribe,
     getOutgoingPostState(post: PendingPost) {
@@ -191,17 +204,8 @@ export function accountDelivery(
         navigator.onLine !== false,
       );
     },
-    async submitDraft(draft: DraftLocation & { revision: string }) {
-      if (navigator.onLine === false)
-        return whileOpen(async () => ({ kind: "offline" }) as const);
-      const result = await local.stagePost(draft);
-      if (result.kind === "notStaged") return result;
-      return {
-        kind: "sending",
-        post: result.post,
-        draft: result.draft,
-        completion: send(result.post),
-      } as const;
+    submitDraft(draft: DraftLocation & { revision: string }) {
+      return submitStagedDraft(() => local.stagePost(draft));
     },
     async resendPost(previous: AttemptKey, choice: RetryChoice) {
       if (navigator.onLine === false)

@@ -39,6 +39,7 @@ export type RotateAndroid = (
 ) => Promise<void>;
 export type TapAndroid = (x: number, y: number) => Promise<void>;
 export type AndroidImeBack = (x: number, y: number) => Promise<void>;
+export type AssertAndroidIme = (shown: boolean, phase: string) => Promise<void>;
 export type OnAndroidInputReady = (
   send: SendAndroidKey,
   swipe: SwipeAndroid,
@@ -47,6 +48,7 @@ export type OnAndroidInputReady = (
   swipePreview: PreviewSwipeAndroid,
   tap: TapAndroid,
   imeBack: AndroidImeBack,
+  assertIme: AssertAndroidIme,
 ) => void;
 
 export async function launchWebview(
@@ -197,6 +199,7 @@ export async function launchWebview(
       await keyevent("KEYCODE_BACK");
       await waitForIme(false, "after the keyboard's Back");
     },
+    waitForIme,
   );
   assert.match(
     await adb("shell", "am", "start", "-W", "-n", activity),
