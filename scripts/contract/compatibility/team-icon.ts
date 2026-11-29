@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { inflateSync } from "node:zlib";
+import { projectJoinedTeams } from "../../../src/mattermost/joined-teams.ts";
+import { loadAccountDirectory } from "../../../src/mattermost/navigation-data.ts";
 import {
   Configuration,
   ResponseError,
@@ -54,32 +56,31 @@ export async function checkTeamIcon(
     teamId,
     addTeamMemberRequest: { teamId, userId: member.id },
   });
-  function connection(token?: string) {
-    return new TeamsApi(
-      new Configuration({
-        basePath: base + prefix,
-        accessToken: token,
-        fetchApi(input, init) {
-          const url = new URL(String(input));
-          assert.equal(url.origin, new URL(base).origin);
-          assert.ok(url.pathname.startsWith(prefix + "/api/v4/"));
-          assert.equal(init?.method, "GET");
-          assert.equal(init?.body, undefined);
-          assert.ok(
-            new Headers(init?.headers).get("authorization") ===
-              (token ? `Bearer ${token}` : null),
-          );
-          wire.push(url);
-          // The fixture server is mounted at /, behind this installation prefix.
-          return fetch(
-            base + url.pathname.slice(prefix.length) + url.search,
-            init,
-          );
-        },
-      }),
-    );
+  function configuration(token?: string) {
+    return new Configuration({
+      basePath: base + prefix,
+      accessToken: token,
+      fetchApi(input, init) {
+        const url = new URL(String(input));
+        assert.equal(url.origin, new URL(base).origin);
+        assert.ok(url.pathname.startsWith(prefix + "/api/v4/"));
+        assert.equal(init?.method, "GET");
+        assert.equal(init?.body, undefined);
+        assert.ok(
+          new Headers(init?.headers).get("authorization") ===
+            (token ? `Bearer ${token}` : null),
+        );
+        wire.push(url);
+        // The fixture server is mounted at /, behind this installation prefix.
+        return fetch(
+          base + url.pathname.slice(prefix.length) + url.search,
+          init,
+        );
+      },
+    });
   }
-  const account = connection(member.token);
+  const signed = configuration(member.token);
+  const account = new TeamsApi(signed);
   const iconPath = `/api/v4/teams/${teamId}/image`;
   const headers = { Authorization: `Bearer ${adminToken}` };
   function expectRequest(path: string, u?: number) {
@@ -89,8 +90,17 @@ export async function checkTeamIcon(
     assert.equal(wire.length, 0);
   }
   async function iconVersion() {
-    const rows = await account.getTeamsForUser({ userId: member.id });
-    expectRequest(`/api/v4/users/${member.id}/teams`);
+    const rows = projectJoinedTeams(
+      await loadAccountDirectory(signed, member.id),
+    );
+    const requested = wire.splice(0);
+    assert.deepEqual(
+      requested.map((url) => url.pathname).sort(),
+      ["preferences", "teams", "teams/members"].map(
+        (path) => `${prefix}/api/v4/users/me/${path}`,
+      ),
+    );
+    assert.ok(requested.every((url) => url.search === ""));
     const team = rows.find((row) => row.id === teamId);
     assert.ok(team);
     return team.lastTeamIconUpdate;
@@ -136,8 +146,8 @@ export async function checkTeamIcon(
   const first = await iconVersion();
   assert.ok(first && Number.isSafeInteger(first) && first > 0);
   const original = await icon(first, first, [24, 93, 179]);
-  await denied(connection(outsiderToken), 403, first);
-  await denied(connection(), 401, first);
+  await denied(new TeamsApi(configuration(outsiderToken)), 403, first);
+  await denied(new TeamsApi(configuration()), 401, first);
 
   await upload(red);
   const next = await iconVersion();
@@ -153,6 +163,6 @@ export async function checkTeamIcon(
   // The server clears the revision and leaves the last file on disk.
   assert.deepEqual(await icon(next, 0, [188, 58, 78]), replacement);
   console.log(
-    `Mattermost ${version} verified scoped 128×128 PNG pixels, version changes on the generated signed team list, installation prefix and _, absent version and ETag 0 on removal, current bytes with a stale cache key, and HTTP 401/403/404.`,
+    `Mattermost ${version} verified scoped 128×128 PNG pixels, versions in the signed joined-team projection, installation prefix and _, absent version and ETag 0 on removal, current bytes with a stale cache key, and HTTP 401/403/404.`,
   );
 }

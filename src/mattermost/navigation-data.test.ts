@@ -4,6 +4,7 @@ import {
   atDirectoryStep,
   directoryProblem,
 } from "./account-directory-error.ts";
+import { projectJoinedTeams } from "./joined-teams.ts";
 import { loadAccountDirectory } from "./navigation-data.ts";
 
 const user = "u".repeat(26);
@@ -68,6 +69,45 @@ test("joins active teams by ID in server order, independently from membership or
     loadAccountDirectory(directory([], [], []), user),
   ).resolves.toEqual({ teams: [], preferences: [] });
 });
+
+test("projects only positive icon versions from the signed team list", async () => {
+  const [a, b, c] = ["a", "b", "c"].map(teamId);
+  const stamp = 1700000000123;
+  const result = await loadAccountDirectory(
+    directory(
+      [
+        { ...team(a), last_team_icon_update: stamp },
+        { ...team(b), last_team_icon_update: 0 },
+        team(c),
+      ],
+      [member(c), member(b), member(a)],
+      [],
+    ),
+    user,
+  );
+  const rows = projectJoinedTeams(result);
+  expect(rows.map((row) => row.id)).toEqual([a, b, c]);
+  expect(rows[0]?.lastTeamIconUpdate).toBe(stamp);
+  expect(rows[1]).not.toHaveProperty("lastTeamIconUpdate");
+  expect(rows[2]).not.toHaveProperty("lastTeamIconUpdate");
+});
+
+test.each([-1, 1.5, Number.MAX_SAFE_INTEGER + 1, "123"])(
+  "rejects a malformed team icon version %j before publishing the directory",
+  async (version) => {
+    const id = teamId("a");
+    const config = directory(
+      [{ ...team(id), last_team_icon_update: version }],
+      [member(id)],
+      [],
+    );
+    const problem = await loadAccountDirectory(config, user).then(
+      () => null,
+      directoryProblem,
+    );
+    expect(problem).toEqual({ issue: "data", code: "teams.row" });
+  },
+);
 
 test("keeps joined teams when Mattermost returns null for an empty preference store", async () => {
   const id = teamId("a");

@@ -179,9 +179,12 @@ macro_rules! card_objects {
         card_objects!(@profiles CHANNEL_PROFILE; $sidebar_team; $drafts $(, $extra)*)
     };
     (@profiles $profiles:expr; $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
+        card_objects!(@teams JOINED_TEAM_V19; $profiles; $sidebar_team; $drafts $(, $extra)*)
+    };
+    (@teams $joined_teams:expr; $profiles:expr; $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
         directory_objects!(
             @profiles $profiles; $sidebar_team; POSTS_V31, DELETIONS_V31;
-            JOINED_TEAM_V19,
+            $joined_teams,
             SIDEBAR_CHANNEL_V19,
             $drafts,
             TEAM_SEARCH,
@@ -879,8 +882,28 @@ pub(super) const MIGRATIONS: &[Migration] = &[
             TEAM_COMMAND_CATALOG
         ),
     },
+    Migration {
+        statements: &[
+            "ALTER TABLE joined_team ADD COLUMN last_team_icon_update INTEGER CHECK (last_team_icon_update BETWEEN 1 AND 9007199254740991)",
+        ],
+        objects: &card_objects!(
+            @teams JOINED_TEAM_V41; CHANNEL_PROFILE_V39; SIDEBAR_TEAM_V37;
+            COMPOSER_DRAFT_V36,
+            PENDING_POST_FILE,
+            TEXT_DRAFT_ORDER,
+            ACTIVE_DIRECT_BY_CHANNEL,
+            SERVER_DRAFT,
+            SERVER_DRAFT_TEAM,
+            SERVER_DRAFT_STATE,
+            SERVER_DRAFT_ORDER,
+            CONVERSATION_VISIBILITY,
+            VISIBILITY_VERSION_INDEX,
+            TEAM_COMMAND_CATALOG
+        ),
+    },
 ];
 
+const JOINED_TEAM_V41: &str = include_str!("migrations/0041_joined_team_schema.sql");
 const TEAM_COMMAND_CATALOG: &str = include_str!("migrations/0040_team_command_catalog.sql");
 const CHANNEL_PROFILE_V39: &str = include_str!("migrations/0039_channel_profile_schema.sql");
 const CONVERSATION_VISIBILITY: &str = include_str!("migrations/0038_conversation_visibility.sql");
