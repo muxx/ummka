@@ -102,6 +102,15 @@ impl OriginalCache<'_> {
         file_id: &str,
         cancel: &CancellationToken,
     ) -> Result<File, OriginalError> {
+        self.obtain_observed(file_id, cancel, |_, _| {}).await
+    }
+
+    pub(crate) async fn obtain_observed(
+        &self,
+        file_id: &str,
+        cancel: &CancellationToken,
+        progress: impl FnMut(u64, Option<u64>),
+    ) -> Result<File, OriginalError> {
         let id = checked_id(file_id)?;
         let owner = self.connection.lifetime();
         active(&owner, cancel)?;
@@ -126,11 +135,12 @@ impl OriginalCache<'_> {
         }
         let (file, _) = self
             .connection
-            .write_attachment(
+            .write_observed_attachment(
                 file_id,
                 FileRepresentation::Original,
                 tokio::fs::File::from_std(file),
                 cancel,
+                progress,
             )
             .await
             .map_err(OriginalError::Transfer)?;

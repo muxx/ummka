@@ -441,7 +441,7 @@ impl AccountHistory {
 
     pub(crate) fn store_own_post_change(
         &mut self,
-        load: OwnPostLoad,
+        load: &OwnPostLoad,
         change: &PostChange,
     ) -> Result<OwnPostWrite, HistoryError> {
         if load.history.owner != self.owner {
@@ -482,7 +482,13 @@ impl AccountHistory {
                     PostChange::Save(_) => Ok(OwnPostWrite::Current {
                         post: Box::new(read.query_row([&target.id], StoredPost::from_row)?),
                     }),
-                    PostChange::Remove { .. } => Ok(OwnPostWrite::Removed),
+                    PostChange::Remove { .. } => {
+                        if target.root_id.is_none() {
+                            // Even an unsaved editor needs a new revision after this deletion.
+                            super::drafts::write_draft(tx, channel, &target.id, "", None, false)?;
+                        }
+                        Ok(OwnPostWrite::Removed)
+                    }
                 }
             })
     }

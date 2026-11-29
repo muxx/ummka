@@ -30,6 +30,27 @@ function observer() {
   return { observe, account };
 }
 
+test("a membership notice does not reach the existing history consumer", async () => {
+  const { observe, account } = observer();
+  const { result } = renderHook(() => useAccountPostObserver(account, session));
+  const [receive, owner] = observe.mock.calls[0];
+  const apply = vi.fn<Listener>().mockResolvedValue();
+  result.current.active.current = {
+    signal: new AbortController().signal,
+    apply,
+  };
+  await receive(
+    { kind: "ownChannelMembership", change: "left", channelId: "c".repeat(26) },
+    owner,
+  );
+  expect(apply).not.toHaveBeenCalled();
+  await receive(notice, owner);
+  expect(apply).toHaveBeenCalledExactlyOnceWith(
+    notice,
+    expect.any(AbortSignal),
+  );
+});
+
 test("delivery waits for the first real write and the next batch starts only after it finishes", async () => {
   const { observe, account } = observer();
   const { result, unmount } = renderHook(() =>

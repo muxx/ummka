@@ -63,6 +63,10 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::sign_out_account,
             rest_ipc::sign_out_on_device,
             rest_ipc::close_rest_connection,
+            rest_ipc::history::has_cached_original,
+            rest_ipc::original_acquisition::prepare_original_acquisition,
+            rest_ipc::original_acquisition::receive_original_acquisition,
+            rest_ipc::original_acquisition::cancel_original_acquisition,
             #[cfg(all(feature = "webview-check", any(target_os = "android", target_os = "macos")))]
             rest_ipc::trace_webview_check,
             #[cfg(all(feature = "webview-check", any(target_os = "android", target_os = "macos")))]
@@ -137,6 +141,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::history::begin_channel_history_load,
             rest_ipc::history::begin_own_post_history_change,
             rest_ipc::history::store_own_post_history_change,
+            rest_ipc::history::retry_own_post_history_change,
             rest_ipc::history::store_channel_history_page,
             rest_ipc::history::store_channel_history_changes,
             rest_ipc::history::cancel_channel_history_load,

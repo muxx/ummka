@@ -64,7 +64,9 @@ fn interrupted_and_orphaned_partial_are_invisible_and_a_live_writer_is_exclusive
         OriginalStart::Cached(_)
     ));
     fs::remove_file(first.originals.ready(ID)).unwrap();
+    assert!(!first.has_cached_original(ID).unwrap());
     assert!(first.open_original(ID).unwrap().is_none());
+    assert!(first.has_cached_original(&other).unwrap());
     assert!(first.open_original(&other).unwrap().is_some());
 }
 
@@ -80,6 +82,11 @@ fn rotation_preserves_ready_bytes_but_old_publication_and_old_cleanup_cannot_rea
     super::super::HistoryDatabase::retire_existing(dir.path(), &user, true).unwrap();
     old.originals.retire().unwrap();
     let mut current = history(dir.path(), &user);
+    assert!(current.has_cached_original(&other).unwrap());
+    assert!(matches!(
+        old.has_cached_original(&other),
+        Err(HistoryError::StaleOwner)
+    ));
     assert!(current.open_original(&other).unwrap().is_some());
     let new = write(&mut current, ID, b"new");
     assert!(matches!(
@@ -97,6 +104,12 @@ fn rotation_preserves_ready_bytes_but_old_publication_and_old_cleanup_cannot_rea
     sibling.publish_original(independent, || Ok(())).unwrap();
     super::super::HistoryDatabase::purge_account(dir.path(), &user).unwrap();
     current.originals.purge().unwrap();
+    assert!(sibling.has_cached_original(ID).unwrap());
+    assert!(
+        !history(dir.path(), &user)
+            .has_cached_original(&other)
+            .unwrap()
+    );
     assert!(sibling.open_original(ID).unwrap().is_some());
     assert!(matches!(
         current.open_original(ID),
@@ -221,4 +234,15 @@ mod processes {
         io::stdout().flush().unwrap();
         let _ = io::stdin().read(&mut [0u8]);
     }
+}
+
+#[test]
+fn a_directory_in_the_ready_slot_is_a_storage_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut user = history(dir.path(), &account(URL));
+    directory(&user.originals.ready(ID)).unwrap();
+    assert!(matches!(
+        user.has_cached_original(ID),
+        Err(HistoryError::Storage)
+    ));
 }

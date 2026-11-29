@@ -34,9 +34,9 @@ class DirectoryStepError extends Error {
   }
 }
 
-function releaseErrorBody(error: ResponseError) {
+export function releaseErrorBody(error: ResponseError) {
   if (!error.response.bodyUsed)
-    void error.response.body?.cancel().catch(() => {});
+    return error.response.body?.cancel().catch(() => {});
 }
 
 export async function atDirectoryStep<T>(

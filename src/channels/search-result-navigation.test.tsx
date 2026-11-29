@@ -2920,42 +2920,78 @@ test("mentions paint immediately, resolve a repeated outside channel once and fo
   expect(account.readChannelIdentity).toHaveBeenCalledTimes(2);
 });
 
-test("saved messages resolve an unlisted direct conversation using the peer profile", async () => {
-  const { account } = fixture();
-  const outside = "v".repeat(26),
-    peer = "z".repeat(26);
-  account.readChannelIdentity.mockResolvedValue({
-    id: outside,
-    kind: "D",
-    teamId: "",
-    name: [user, peer].join("__"),
-    displayName: "",
-    deleteAt: 0,
-  });
-  account.readSavedProfiles.mockImplementation(
-    async (query: { ids: string[] }) => ({
-      profiles: query.ids.includes(peer)
-        ? { [peer]: channelProfile({ id: peer, username: "aurora" }) }
-        : {},
-      usernames: {},
-    }),
-  );
-  account.readSavedPosts.mockResolvedValue({
-    items: [
-      { id: root.id, channelId: outside, message: "Saved outside", cards: [] },
-    ],
-    firstInaccessiblePostTime: 0,
-  });
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Saved messages" }),
-  );
-  const pane = within(
-    await screen.findByRole("complementary", { name: "Saved messages" }),
-  );
-  await pane.findByText(/aurora/);
-  expect(pane.queryByText(/__/)).toBeNull();
-  expect(account.readChannelIdentity).toHaveBeenCalledTimes(1);
-});
+test.each(["visible", "omitted", "forbidden"] as const)(
+  "saved messages label an unlisted direct conversation after its peer profile is %s",
+  async (result) => {
+    const { account } = fixture();
+    const outside = "v".repeat(26),
+      peer = "z".repeat(26);
+    account.readChannelIdentity.mockResolvedValue({
+      id: outside,
+      kind: "D",
+      teamId: "",
+      name: [user, peer].join("__"),
+      displayName: "",
+      deleteAt: 0,
+    });
+    const profile = channelProfile({ id: peer, username: "aurora" });
+    account.readSavedProfiles.mockImplementation(
+      async (query: { ids: string[] }) => ({
+        profiles: query.ids.includes(peer) ? { [peer]: profile } : {},
+        usernames: {},
+      }),
+    );
+    let finish!: (rows: ReturnType<typeof channelProfile>[]) => void;
+    let refuse!: (error: ResponseError) => void;
+    const refresh = new Promise<ReturnType<typeof channelProfile>[]>(
+      (resolve, reject) => {
+        finish = resolve;
+        refuse = reject;
+      },
+    );
+    account.refreshSavedProfiles.mockImplementation(async ({ ids }) =>
+      ids.includes(peer) ? refresh : [],
+    );
+    account.readSavedPosts.mockResolvedValue({
+      items: [
+        {
+          id: root.id,
+          channelId: outside,
+          message: "Saved outside",
+          cards: [],
+        },
+      ],
+      firstInaccessiblePostTime: 0,
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Saved messages" }),
+    );
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Saved messages" }),
+    );
+    await pane.findByText("aurora · direct message");
+    await waitFor(() =>
+      expect(account.refreshSavedProfiles).toHaveBeenCalledWith(
+        expect.objectContaining({ ids: expect.arrayContaining([peer]) }),
+        expect.any(AbortSignal),
+      ),
+    );
+    await act(async () => {
+      if (result === "forbidden")
+        refuse(new ResponseError(new Response(null, { status: 403 })));
+      else finish(result === "visible" ? [profile] : []);
+    });
+    expect(
+      pane.getByText(
+        result === "visible" ? "aurora · direct message" : "direct message",
+      ),
+    ).toBeTruthy();
+    if (result !== "visible") expect(pane.queryByText(/aurora/)).toBeNull();
+    expect(pane.getByText("Saved outside")).toBeTruthy();
+    expect(pane.queryByText(/__/)).toBeNull();
+    expect(account.readChannelIdentity).toHaveBeenCalledTimes(1);
+  },
+);
 
 test("search labels an outside channel and retains its result when another channel refuses metadata", async () => {
   const { account } = fixture();

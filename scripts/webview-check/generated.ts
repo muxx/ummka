@@ -44,8 +44,11 @@ import { androidFixtureStep, fixtureStep } from "./fixture-step.ts";
 import { checkChannelHistory } from "./history.ts";
 import { prepareHistoryLoads } from "./history-loads.ts";
 import { checkUnavailableHistoryServer } from "./local-history.ts";
+import { checkObservedPresence } from "./observed-presence.ts";
 import { checkOpenChannelEvents } from "./open-channel-events.tsx";
 import { checkOpenTimelineCommits } from "./open-timeline-commits.tsx";
+import { checkOriginalAcquisition } from "./original-acquisition.ts";
+import { checkOwnMembershipEvents } from "./own-membership-events.ts";
 import { checkCollectionRemoval } from "./post-collections.ts";
 import { checkPostContext } from "./post-context.ts";
 import { checkPostMutations } from "./post-mutations.ts";
@@ -58,6 +61,7 @@ import { checkRoleStorage } from "./team-role-storage.ts";
 import { checkThreadInbox } from "./thread-inbox.ts";
 import { checkAccountThreadList, checkThreadList } from "./thread-list.ts";
 import { checkUnreadThread } from "./unread-thread.ts";
+import { withVisibleTestWindow } from "./visible-window.ts";
 import { checkWorkspaceSettings } from "./workspace-settings.ts";
 
 function check(value: unknown, message: string): asserts value {
@@ -618,6 +622,9 @@ export async function checkGeneratedRequests(ports: string[]) {
         selfStatus.dndEndTime === 0,
       "generated-presence-batch",
     );
+    await fixtureStep("observe-account-presence", () =>
+      checkObservedPresence(accountPrefix, userId, observed),
+    );
     const unsignedBatch = await rejected(anonymousUser.getUsersByIdsRaw(batch));
     check(
       unsignedBatch instanceof ResponseError &&
@@ -655,6 +662,9 @@ export async function checkGeneratedRequests(ports: string[]) {
     check(await accountPrefix.refreshJoinedTeams(), "team-directory-published");
     await androidFixtureStep("workspace-settings", () =>
       checkWorkspaceSettings(accountPrefix, accountRoot, userId, observed),
+    );
+    await androidFixtureStep("original-acquisition", () =>
+      checkOriginalAcquisition(root.basePath, userId),
     );
     // The account responses below retire this disposable second login.
     await androidFixtureStep("open-channel-events", () =>
@@ -1098,6 +1108,9 @@ export async function checkGeneratedRequests(ports: string[]) {
         })
       ).kind === "applied",
       "save-workspace-history",
+    );
+    await fixtureStep("own-membership-events", () =>
+      withVisibleTestWindow(() => checkOwnMembershipEvents(accountPrefix)),
     );
     await checkChannelHistory(rootSession, signed, new Configuration(root));
     await checkPostContext(rootSession, signed);

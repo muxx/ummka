@@ -10,6 +10,10 @@ fn main() {
         "sign_out_account",
         "sign_out_on_device",
         "close_rest_connection",
+        "has_cached_original",
+        "prepare_original_acquisition",
+        "receive_original_acquisition",
+        "cancel_original_acquisition",
         #[cfg(feature = "webview-check")]
         "trace_webview_check",
         #[cfg(feature = "webview-check")]
@@ -74,6 +78,7 @@ fn main() {
         "begin_channel_history_load",
         "begin_own_post_history_change",
         "store_own_post_history_change",
+        "retry_own_post_history_change",
         "store_channel_history_page",
         "store_channel_history_changes",
         "cancel_channel_history_load",

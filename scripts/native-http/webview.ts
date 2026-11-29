@@ -35,6 +35,7 @@ import { respondToHistory } from "./history.ts";
 import { historyRefreshFixture } from "./history-refresh.ts";
 import { integrationCardRaceFixture } from "./integration-card-race.ts";
 import { openChannelEventFixture } from "./open-channel-event-fixture.ts";
+import { originalAcquisitionServer } from "./original-acquisition-server.ts";
 import { collectionFixture } from "./post-collections.ts";
 import { respondToPostContext } from "./post-context.ts";
 import { respondToPostMutation } from "./post-mutations.ts";
@@ -81,6 +82,7 @@ export function webviewServers(
     "ping-headers",
     "ping-body",
     "batch-headers",
+    "presence-headers",
     "batch-body",
     "observe-thread-headers",
     "observe-thread-body",
@@ -761,7 +763,9 @@ export function webviewServers(
   const originalRestartPolicy =
     "/original-restart/api/v4/config/client?format=old";
   let originalNetworkAvailable = true;
+  const originalAcquisition = originalAcquisitionServer();
   const data = https.createServer(trusted, async (req, res) => {
+    if (await originalAcquisition.respond(req, res)) return;
     if (req.url?.startsWith("/original-restart/api/v4/")) {
       assert.equal(req.method, "GET");
       assert.equal(
@@ -2211,7 +2215,6 @@ export function webviewServers(
       return;
     }
     if (url.pathname === "/team/chat/api/v4/users/status/ids") {
-      visits.push("batch-presence");
       assert.equal(req.method, "POST");
       assert.equal(url.search, "");
       assert.equal(
@@ -2223,10 +2226,14 @@ export function webviewServers(
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk);
       const peer = "b".repeat(26);
-      assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString()), [
-        userId,
-        peer,
-      ]);
+      const ids: unknown = JSON.parse(Buffer.concat(chunks).toString());
+      if (Array.isArray(ids) && ids.length === 1 && ids[0] === "h".repeat(26)) {
+        visits.push("presence-headers");
+        hold("presence-headers", req, res);
+        return;
+      }
+      visits.push("batch-presence");
+      assert.deepEqual(ids, [userId, peer]);
       res.writeHead(200, { "Content-Type": "application/json" }).end(
         JSON.stringify([
           {
@@ -2989,6 +2996,7 @@ export function webviewServers(
       sendEnter = () => send("KEYCODE_ENTER");
     },
     verify(platform: "macos" | "android") {
+      originalAcquisition.verify(platform);
       assert.deepEqual(originalRestartRequests, [
         ...(platform === "android" ? [originalRestartPolicy] : []),
         originalRestartFile,
@@ -3348,6 +3356,8 @@ export function webviewServers(
         "post-thread-reply",
         "batch-signed",
         "batch-presence",
+        "batch-presence",
+        "presence-headers",
         "batch-anonymous",
         "batch-text",
         "batch-headers",
