@@ -156,6 +156,8 @@ test.each([
   [false, undefined, "confirm"],
   [true, "true", "request"],
   [true, "false", "confirm"],
+  [true, "", "confirm"],
+  [true, "TRUE", "confirm"],
   [true, undefined, "confirm"],
 ] as const)(
   "private channel discovery %s and client setting %s require %s",
@@ -201,7 +203,9 @@ test("failed or malformed discovery reads never downgrade a request to a direct 
     fail(403),
     Response.json({}, { status: 206 }),
     ok({ FeatureFlagDiscoverableChannels: true }),
-    ok({ FeatureFlagDiscoverableChannels: "unknown" }),
+    fail(401),
+    fail(500),
+    ok(null),
   ]) {
     await expect(
       fixture(
@@ -221,4 +225,33 @@ test("failed or malformed discovery reads never downgrade a request to a direct 
       ok([]),
     ).read(),
   ).rejects.toThrow();
+});
+
+test("closing a link while reading the discovery setting cancels the destination", async () => {
+  const { config, fetchApi } = fixture();
+  const controller = new AbortController();
+  const reason = new DOMException("Route closed", "AbortError");
+  for (const response of [
+    ok(team),
+    ok([member]),
+    ok({ ...room, discoverable: true }),
+    ok([]),
+  ])
+    fetchApi.mockResolvedValueOnce(response);
+  fetchApi.mockImplementationOnce(async (url, options) => {
+    expect(String(url)).toMatch(/\/config\/client\?format=old$/);
+    expect(options?.signal).toBe(controller.signal);
+    controller.abort(reason);
+    return ok({ FeatureFlagDiscoverableChannels: "true" });
+  });
+  await expect(
+    readNamedChannelDestination(
+      config,
+      user,
+      team.name,
+      room.name,
+      controller.signal,
+    ),
+  ).rejects.toBe(reason);
+  expect(fetchApi).toHaveBeenCalledTimes(5);
 });

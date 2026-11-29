@@ -146,10 +146,8 @@ export async function readNamedChannelDestination(
         ["FeatureFlagDiscoverableChannels"],
       );
       signal?.throwIfAborted();
-      const flag = flags.FeatureFlagDiscoverableChannels;
-      if (flag !== undefined && flag !== "true" && flag !== "false")
-        throw new TypeError("Invalid Mattermost discovery setting.");
-      if (flag === "true") privateAdmission = "request";
+      if (flags.FeatureFlagDiscoverableChannels === "true")
+        privateAdmission = "request";
     }
   }
   return {
