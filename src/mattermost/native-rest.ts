@@ -169,6 +169,10 @@ import { readPrivateConversationRoster } from "./private-conversation-roster.ts"
 import { openRecentMentions } from "./recent-mentions.ts";
 import { openRecipientConversation } from "./recipient-conversation.ts";
 import { createRestTransport } from "./rest-transport.ts";
+import type {
+  ComposerPreferenceChange,
+  SavedComposerPreferences,
+} from "./saved-composer-preferences.ts";
 import {
   createSavedPostState,
   projectSavedPostMembership,
@@ -306,6 +310,19 @@ export async function openAccountRestConnection(
       ? AbortSignal.any([signal, accountLifetime.signal])
       : accountLifetime.signal;
     return readWhileOpen(() => read(active), active);
+  }
+  async function writeComposerPreference(
+    change: ComposerPreferenceChange,
+    write: (signal: AbortSignal) => Promise<"confirmed">,
+    signal?: AbortSignal,
+  ) {
+    const confirmed = await withAccountLifetime(write, signal);
+    signal?.throwIfAborted();
+    // Once handed to SQLite, the confirmed value belongs to this account and its transaction.
+    await readWhileOpen(() =>
+      invoke<void>("store_composer_preference", { rid, change }),
+    );
+    return confirmed;
   }
   function assertKnownConversationIdentity(teamId: string, channelId: string) {
     if (![userId, teamId, channelId].every(isMattermostId))
@@ -1122,9 +1139,15 @@ export async function openAccountRestConnection(
               );
               return {
                 teams: projectJoinedTeams(directory),
-                preferences: await atDirectoryStep("sidebar", () =>
-                  signedSidebarPreferences(userId, directory.preferences),
-                ),
+                preferences: {
+                  ...(await atDirectoryStep("sidebar", () =>
+                    signedSidebarPreferences(userId, directory.preferences),
+                  )),
+                  composerPreferences: {
+                    formattingBarHidden: directory.formattingBarHidden,
+                    emojiTone: directory.emojiTone,
+                  },
+                },
               };
             },
             (load, data) =>
@@ -1220,12 +1243,18 @@ export async function openAccountRestConnection(
           : saved;
       });
     },
+    readSavedComposerPreferences() {
+      return readWhileOpen(() =>
+        invoke<SavedComposerPreferences>("read_composer_preferences", { rid }),
+      );
+    },
     updateFormattingBarPreference(
       context: FormattingBarContext,
       hidden: boolean,
       signal?: AbortSignal,
     ) {
-      return withAccountLifetime(
+      return writeComposerPreference(
+        { kind: "formattingBar", context, hidden },
         (active) =>
           updateFormattingBarPreference(
             config,
@@ -1238,7 +1267,8 @@ export async function openAccountRestConnection(
       );
     },
     updateEmojiTonePreference(tone: StandardEmojiTone, signal?: AbortSignal) {
-      return withAccountLifetime(
+      return writeComposerPreference(
+        { kind: "emojiTone", tone },
         (active) => updateEmojiTonePreference(config, userId, tone, active),
         signal,
       );

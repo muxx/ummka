@@ -920,8 +920,29 @@ pub(super) const MIGRATIONS: &[Migration] = &[
             RECENT_EMOJI_IDENTITY
         ),
     },
+    Migration {
+        statements: &[COMPOSER_PREFERENCE],
+        objects: &card_objects!(
+            @teams JOINED_TEAM_V41; CHANNEL_PROFILE_V39; SIDEBAR_TEAM_V37;
+            COMPOSER_DRAFT_V36,
+            PENDING_POST_FILE,
+            TEXT_DRAFT_ORDER,
+            ACTIVE_DIRECT_BY_CHANNEL,
+            SERVER_DRAFT,
+            SERVER_DRAFT_TEAM,
+            SERVER_DRAFT_STATE,
+            SERVER_DRAFT_ORDER,
+            CONVERSATION_VISIBILITY,
+            VISIBILITY_VERSION_INDEX,
+            TEAM_COMMAND_CATALOG,
+            RECENT_EMOJI,
+            RECENT_EMOJI_IDENTITY,
+            COMPOSER_PREFERENCE
+        ),
+    },
 ];
 
+const COMPOSER_PREFERENCE: &str = include_str!("migrations/0043_composer_preference.sql");
 const RECENT_EMOJI: &str = include_str!("migrations/0042_recent_emoji.sql");
 const RECENT_EMOJI_IDENTITY: &str = "CREATE UNIQUE INDEX recent_emoji_identity ON recent_emoji(emoji_id IS NOT NULL, coalesce(emoji_id, name))";
 const JOINED_TEAM_V41: &str = include_str!("migrations/0041_joined_team_schema.sql");

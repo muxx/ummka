@@ -1,0 +1,171 @@
+use super::{AccountHistory, HistoryError};
+use rusqlite::{Transaction, params};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[repr(i64)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum EmojiTone {
+    Default = 0,
+    #[serde(rename = "1F3FB")]
+    Light = 1,
+    #[serde(rename = "1F3FC")]
+    MediumLight = 2,
+    #[serde(rename = "1F3FD")]
+    Medium = 3,
+    #[serde(rename = "1F3FE")]
+    MediumDark = 4,
+    #[serde(rename = "1F3FF")]
+    Dark = 5,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(untagged)]
+enum ObservedTone {
+    Known(EmojiTone),
+    Unknown,
+}
+
+impl ObservedTone {
+    fn from_stored(value: i64) -> rusqlite::Result<Self> {
+        let tone = match value {
+            0 => EmojiTone::Default,
+            1 => EmojiTone::Light,
+            2 => EmojiTone::MediumLight,
+            3 => EmojiTone::Medium,
+            4 => EmojiTone::MediumDark,
+            5 => EmojiTone::Dark,
+            6 => return Ok(Self::Unknown),
+            _ => return Err(rusqlite::Error::IntegralValueOutOfRange(1, value)),
+        };
+        Ok(Self::Known(tone))
+    }
+
+    fn stored(self) -> i64 {
+        match self {
+            Self::Known(tone) => tone as i64,
+            Self::Unknown => 6,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[repr(i64)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum FormattingContext {
+    Post = 1,
+    Comment = 2,
+    Edit = 3,
+}
+
+const EMOJI_TONE: i64 = 4;
+
+#[derive(Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct FormattingBarHidden<T> {
+    post: T,
+    comment: T,
+    edit: T,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(in crate::history) struct ObservedComposerPreferences {
+    formatting_bar_hidden: FormattingBarHidden<bool>,
+    emoji_tone: ObservedTone,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SavedComposerPreferences {
+    formatting_bar_hidden: FormattingBarHidden<Option<bool>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    emoji_tone: Option<ObservedTone>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) enum ComposerPreferenceChange {
+    FormattingBar {
+        context: FormattingContext,
+        hidden: bool,
+    },
+    EmojiTone {
+        tone: EmojiTone,
+    },
+}
+
+const READ: &str = "SELECT preference, value FROM composer_preference ORDER BY preference";
+const REVISION: &str = "SELECT coalesce(max(write_revision), 0) FROM composer_preference";
+const STORE: &str = "INSERT INTO composer_preference(preference, value, write_revision) VALUES (?1, ?2, ?3)
+    ON CONFLICT(preference) DO UPDATE SET value = excluded.value, write_revision = excluded.write_revision";
+const PUBLISH: &str = "INSERT INTO composer_preference(preference, value) VALUES (?1, ?2)
+    ON CONFLICT(preference) DO UPDATE SET value = excluded.value WHERE composer_preference.write_revision <= ?3";
+
+pub(super) fn write_revision(tx: &Transaction<'_>) -> rusqlite::Result<i64> {
+    // At most four preference rows. Revisions survive catalog reads.
+    tx.query_row(REVISION, [], |row| row.get(0))
+}
+
+impl ObservedComposerPreferences {
+    pub(super) fn publish(&self, tx: &Transaction<'_>, revision: i64) -> rusqlite::Result<()> {
+        let hidden = &self.formatting_bar_hidden;
+        let values = [
+            (FormattingContext::Post as i64, i64::from(hidden.post)),
+            (FormattingContext::Comment as i64, i64::from(hidden.comment)),
+            (FormattingContext::Edit as i64, i64::from(hidden.edit)),
+            (EMOJI_TONE, self.emoji_tone.stored()),
+        ];
+        let mut put = tx.prepare_cached(PUBLISH)?;
+        for (key, value) in values {
+            put.execute(params![key, value, revision])?;
+        }
+        Ok(())
+    }
+}
+
+impl AccountHistory {
+    pub(crate) fn read_composer_preferences(
+        &mut self,
+    ) -> Result<SavedComposerPreferences, HistoryError> {
+        self.read(|tx| {
+            let mut data = SavedComposerPreferences::default();
+            let mut query = tx.prepare_cached(READ)?;
+            let mut rows = query.query([])?;
+            while let Some(row) = rows.next()? {
+                let key: i64 = row.get(0)?;
+                match key {
+                    1 => data.formatting_bar_hidden.post = Some(row.get(1)?),
+                    2 => data.formatting_bar_hidden.comment = Some(row.get(1)?),
+                    3 => data.formatting_bar_hidden.edit = Some(row.get(1)?),
+                    EMOJI_TONE => data.emoji_tone = Some(ObservedTone::from_stored(row.get(1)?)?),
+                    _ => return Err(rusqlite::Error::IntegralValueOutOfRange(0, key)),
+                }
+            }
+            Ok(data)
+        })
+    }
+
+    pub(crate) fn store_composer_preference(
+        &mut self,
+        change: ComposerPreferenceChange,
+    ) -> Result<(), HistoryError> {
+        let (key, value) = match change {
+            ComposerPreferenceChange::FormattingBar { context, hidden } => {
+                (context as i64, i64::from(hidden))
+            }
+            ComposerPreferenceChange::EmojiTone { tone } => (EMOJI_TONE, tone as i64),
+        };
+        self.write(|tx| {
+            let revision = write_revision(tx)?
+                .checked_add(1)
+                .ok_or(rusqlite::Error::InvalidQuery)?;
+            tx.prepare_cached(STORE)?
+                .execute(params![key, value, revision])?;
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

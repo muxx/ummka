@@ -234,6 +234,11 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
             ("read_joined_teams", json!({"rid":0})),
             ("select_joined_team", json!({"rid":0, "teamId":"x"})),
             ("read_recent_emoji", json!({"rid":0})),
+            ("read_composer_preferences", json!({"rid":0})),
+            (
+                "store_composer_preference",
+                json!({"rid":0,"change":{"kind":"emojiTone","tone":"default"}}),
+            ),
             (
                 "remember_recent_emoji",
                 json!({"rid":0,"choice":{"kind":"standard","name":"wave"}}),
@@ -495,13 +500,18 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
                 .unwrap_err(),
             expected
         );
-        for command in ["read_recent_emoji", "remember_recent_emoji"] {
+        for command in [
+            "read_recent_emoji",
+            "remember_recent_emoji",
+            "read_composer_preferences",
+            "store_composer_preference",
+        ] {
             assert_eq!(
                 invoke(
                     main,
                     command,
                     LOCAL,
-                    json!({"rid":rid,"choice":{"kind":"standard","name":"wave"}})
+                    json!({"rid":rid,"choice":{"kind":"standard","name":"wave"},"change":{"kind":"emojiTone","tone":"default"}})
                 )
                 .unwrap_err(),
                 expected

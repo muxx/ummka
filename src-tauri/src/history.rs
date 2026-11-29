@@ -19,6 +19,8 @@ mod attempts;
 mod cards;
 mod command_catalog;
 pub(crate) use command_catalog::{CommandCatalogLoad, CommandCatalogRow};
+mod composer_preferences;
+pub(crate) use composer_preferences::{ComposerPreferenceChange, SavedComposerPreferences};
 mod file_reservation;
 pub use attempts::{PostRefusal, RefusalScope, RetryPost};
 mod departure;

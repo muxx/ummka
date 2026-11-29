@@ -251,7 +251,7 @@ fn an_interrupted_0042_keeps_the_populated_0041_and_an_older_client_refuses_the_
     drop(old);
 
     let mut db = open(dir.path());
-    assert_eq!(db.database.version, 42);
+    assert_eq!(db.database.version, MIGRATIONS.len() as i64);
     assert_eq!(db.owner.generation, owner.generation);
     assert_eq!(db.read_post(ICON).unwrap().unwrap().message, "old post");
     let directory = db.read_team_directory().unwrap().unwrap();

@@ -7,6 +7,7 @@ import {
   ChannelsApi,
   type PostInfo,
   PostsApi,
+  PreferencesApi,
   type Reaction,
   ReactionsApi,
   SystemApi,
@@ -926,6 +927,7 @@ test("passes the canonical installation and closes the exact native handle", asy
   expect("confirmPostDelivery" in connection).toBe(false);
   expect("retireDeliveredPosts" in connection).toBe(false);
   expect("readAccountDirectory" in connection).toBe(false);
+  expect("readSavedComposerPreferences" in connection).toBe(false);
   expect("readRecentEmoji" in connection).toBe(false);
   expect("rememberRecentEmoji" in connection).toBe(false);
   expect("updateEmojiTonePreference" in connection).toBe(false);
@@ -1049,6 +1051,7 @@ test("opens a native account by installation and user ID", async () => {
     "readProfileImage",
     "readRecentEmoji",
     "readRecentTeamSearches",
+    "readSavedComposerPreferences",
     "readSavedPost",
     "readSavedPostPreferences",
     "readSavedPosts",
@@ -1534,12 +1537,77 @@ test.each([true, false])("retired preference (emoji %s)", async (emoji) => {
       connection: 18,
       exchange: 27,
     });
+    expect(ipc).not.toHaveBeenCalledWith(
+      "store_composer_preference",
+      expect.anything(),
+    );
     await expect(write()).rejects.toBe("cancelled");
     expect(
       ipc.mock.calls.filter(([command]) => command === "prepare_rest_request"),
     ).toHaveLength(1);
   } finally {
     deliver({ status: 200, headers: [], hasBody: true });
+  }
+});
+
+test("a signed composer preference reports success only after its local ACK is stored", async () => {
+  const userId = "a".repeat(26);
+  ipc.mockResolvedValueOnce(18);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/mm",
+    userId,
+  );
+  const write = vi
+    .spyOn(PreferencesApi.prototype, "updatePreferencesRaw")
+    .mockImplementation(async () => ({
+      raw: Response.json({ status: "OK" }),
+      value: async () => ({ status: "OK" }),
+    }));
+  try {
+    ipc.mockRejectedValueOnce("history_storage_unavailable");
+    await expect(account.updateEmojiTonePreference("1F3FB")).rejects.toBe(
+      "history_storage_unavailable",
+    );
+    expect(ipc).toHaveBeenLastCalledWith("store_composer_preference", {
+      rid: 18,
+      change: { kind: "emojiTone", tone: "1F3FB" },
+    });
+    expect(write).toHaveBeenCalledOnce();
+
+    let stored!: () => void;
+    ipc.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          stored = resolve;
+        }),
+    );
+    const finished = vi.fn();
+    const pending = account
+      .updateFormattingBarPreference("comment", true)
+      .then(finished);
+    await vi.waitFor(() =>
+      expect(ipc).toHaveBeenLastCalledWith("store_composer_preference", {
+        rid: 18,
+        change: { kind: "formattingBar", context: "comment", hidden: true },
+      }),
+    );
+    expect(finished).not.toHaveBeenCalled();
+    stored();
+    await pending;
+    expect(finished).toHaveBeenCalledWith("confirmed");
+    expect(write).toHaveBeenCalledTimes(2);
+    ipc.mockResolvedValueOnce({
+      formattingBarHidden: { post: null, comment: true, edit: null },
+    });
+    await expect(account.readSavedComposerPreferences()).resolves.toEqual({
+      formattingBarHidden: { post: null, comment: true, edit: null },
+    });
+    expect(ipc).toHaveBeenLastCalledWith("read_composer_preferences", {
+      rid: 18,
+    });
+  } finally {
+    write.mockRestore();
+    await account.close();
   }
 });
 

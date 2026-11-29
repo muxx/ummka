@@ -77,6 +77,8 @@ fn main() {
         "acknowledge_channel_notice",
         "close_channel_observer",
         "read_workspace_settings",
+        "read_composer_preferences",
+        "store_composer_preference",
         "begin_workspace_policy_load",
         "store_workspace_policy",
         "cancel_workspace_policy_load",

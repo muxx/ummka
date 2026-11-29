@@ -60,6 +60,8 @@
     "allow-cancel-workspace-policy-load",
     "allow-read-joined-teams",
     "allow-read-recent-emoji",
+    "allow-read-composer-preferences",
+    "allow-store-composer-preference",
     "allow-remember-recent-emoji",
     "allow-read-recent-team-searches",
     "allow-remember-team-search",
