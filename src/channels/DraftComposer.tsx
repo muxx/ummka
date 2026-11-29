@@ -40,6 +40,10 @@ import {
 import { draftCopy } from "./draft-copy.ts";
 import { openVisibleDraft, type VisibleDraft } from "./open-visible-draft.ts";
 import { PendingCommandActions } from "./PendingCommandActions.tsx";
+import {
+  type ComposerCommandSource,
+  useComposerCommandSuggestions,
+} from "./use-composer-command-suggestions.tsx";
 import { useComposerTools } from "./use-composer-tools.ts";
 import { type DraftSendContext, useDraftSend } from "./use-draft-send.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -50,6 +54,7 @@ export type DraftSelection = [number, number, "forward" | "backward" | "none"];
 
 type FieldProps = {
   attachments?: ComposerDraftFiles;
+  commands?: ComposerCommandSource;
   editLast?: (field: HTMLTextAreaElement) => boolean;
   upload?: ReturnType<
     typeof import("./channel-upload-policy.ts").channelUploadCapability
@@ -188,6 +193,7 @@ function DraftField({
   const editing: Partial<FieldProps> = deletedRoot ? {} : field;
   const {
     attachments,
+    commands,
     editLast,
     upload,
     selections,
@@ -286,6 +292,7 @@ function DraftField({
   const fileStateId = `${id}-file-state`;
   const holdId = files?.syncFailed ? fileStateId : undefined;
   function submit(amended?: string, textRevision?: string) {
+    suggestions.dismiss();
     setSendError("");
     const block = fileSendBlock(attachments?.snapshot());
     if (block) {
@@ -326,6 +333,17 @@ function DraftField({
     readyFiles: readyFiles.length > 0,
     linkLabel: composerLinkLabel(language),
     submit: () => submit(),
+  });
+  const suggestions = useComposerCommandSuggestions({
+    source: commands,
+    location: editor.location,
+    field: fieldRef,
+    language,
+    online,
+    enabled: !deletedRoot && !toolsDisabled && !tools.preview && !tools.emoji,
+    message: state.message,
+    change: changeMessage,
+    sessionIssue,
   });
   const conversationName = conversation?.name;
   useEffect(
@@ -652,6 +670,7 @@ function DraftField({
           tools={tools}
           disabled={toolsDisabled}
         />
+        {suggestions.panel}
         <textarea
           key="draft-input"
           ref={fieldRef}
@@ -660,9 +679,15 @@ function DraftField({
           aria-label={label}
           placeholder={label}
           readOnly={sending.runningCommand || Boolean(pending)}
-          aria-describedby={state.conflict ? id + "-hint" : undefined}
+          {...suggestions.fieldProps}
+          aria-describedby={
+            state.conflict
+              ? id + "-hint"
+              : suggestions.fieldProps["aria-describedby"]
+          }
           value={state.message}
           onKeyDown={(event) => {
+            if (suggestions.keyDown(event)) return;
             if (
               event.key === "ArrowUp" &&
               !event.repeat &&
@@ -699,8 +724,19 @@ function DraftField({
             if (decision.kind === "submit" && !pending)
               submit(decision.message);
           }}
-          onChange={(event) => changeMessage(event.currentTarget.value)}
+          onChange={(event) => {
+            suggestions.type(event.currentTarget);
+            changeMessage(event.currentTarget.value);
+          }}
+          onSelect={(event) => suggestions.select(event.currentTarget)}
+          onCompositionStart={(event) =>
+            suggestions.composition(event.currentTarget, true)
+          }
+          onCompositionEnd={(event) =>
+            suggestions.composition(event.currentTarget, false)
+          }
           onBlur={() => {
+            suggestions.dismiss();
             void editor.flush().catch(() => {});
           }}
         />

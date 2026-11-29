@@ -227,6 +227,12 @@ export function fixture({
       selectedTeam,
     })),
     refreshCommandCatalog: vi.fn().mockResolvedValue(true),
+    readStoredCommandCatalog: vi
+      .fn<Account["readStoredCommandCatalog"]>()
+      .mockResolvedValue(null),
+    readCommandSuggestions: vi
+      .fn<Account["readCommandSuggestions"]>()
+      .mockResolvedValue([]),
     refreshJoinedTeams: vi.fn().mockResolvedValue(true),
     readFollowedThreadTotals: vi
       .fn<Account["readFollowedThreadTotals"]>()

@@ -21,6 +21,7 @@ import { channelDraftActions } from "./channel-draft-actions.ts";
 import { createComposerFileWorkspace } from "./composer-file-workspace.ts";
 import { DraftComposer } from "./DraftComposer.tsx";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
+import type { ComposerCommandSource } from "./use-composer-command-suggestions.tsx";
 import "./workspace-dom.test-utils.ts";
 
 afterEach(cleanup);
@@ -1113,6 +1114,270 @@ test("only an explicit send-as-text sends an unknown command, and its released r
   });
   expect(props.sendContext.performOther).toHaveBeenCalledOnce();
 });
+const commandCatalog = [
+  {
+    trigger: "release",
+    autoComplete: true,
+    autoCompleteHint: "status · notes",
+    autoCompleteDesc: "Выпуск",
+  },
+  { trigger: "help", autoComplete: true, autoCompleteDesc: "Справка" },
+  {
+    trigger: "me",
+    autoComplete: true,
+    autoCompleteHint: "текст",
+    autoCompleteDesc: "Действие",
+  },
+  { trigger: "hidden", autoComplete: false },
+];
+const commandRead = () =>
+  vi.fn<ComposerCommandSource["read"]>().mockResolvedValue([]);
+const typeCommand = (input: HTMLTextAreaElement, value: string) =>
+  fireEvent.change(input, { target: { value } });
+const slashOptions = () =>
+  within(
+    screen.getByRole("listbox", { name: "Подсказки редактора" }),
+  ).getAllByRole("option");
+
+test("the thread editor chooses triggers and argument completions before sending", async () => {
+  const { connection } = storage();
+  const read = commandRead();
+  read.mockResolvedValueOnce([
+    {
+      complete: "release notes",
+      suggestion: "notes",
+      description: "Заметки ответом в тред",
+    },
+    {
+      complete: "release status ",
+      suggestion: "status",
+      description: "Состояние выпуска",
+    },
+    { complete: "release", suggestion: "", hint: "[text]" },
+  ]);
+  const props = {
+    ...inputs(connection),
+    online: true,
+    commands: { teamId: "team", catalog: commandCatalog, read },
+  };
+  render(<DraftComposer {...props} rootId="root" />);
+  const input = await field();
+  input.focus();
+  vi.useFakeTimers();
+  try {
+    typeCommand(input, "/");
+    expect(
+      slashOptions().map((option) => option.getAttribute("aria-label")),
+    ).toEqual([
+      "/help. Справка",
+      "/me текст. Действие",
+      "/release status · notes. Выпуск",
+    ]);
+    typeCommand(input, "/ReL");
+    expect(slashOptions()).toHaveLength(1);
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+    expect(input.value).toBe("/ReL");
+    fireEvent.compositionStart(input);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.value).toBe("/ReL");
+    fireEvent.compositionEnd(input);
+    act(() => {
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      expect(input.value).toBe("/ReL");
+      // WKWebView can deliver selection from the old controlled value before
+      // React applies the completion and moves the caret.
+      input.setSelectionRange(3, 3);
+      fireEvent.select(input);
+    });
+    expect(input.value).toBe("/release ");
+    expect(input.selectionStart).toBe(input.value.length);
+    fireEvent.keyDown(input, { key: "Enter", repeat: true });
+    await act(async () => vi.advanceTimersByTime(199));
+    expect(read).not.toHaveBeenCalled();
+    expect(props.sendContext.route).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(read).toHaveBeenCalledExactlyOnceWith(
+      {
+        teamId: "team",
+        channelId: "A",
+        rootId: "root",
+        userInput: "/release ",
+      },
+      expect.any(AbortSignal),
+    );
+    expect(slashOptions()).toHaveLength(2);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(input.getAttribute("aria-activedescendant")).toBe(
+      slashOptions()[1].id,
+    );
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.value).toBe("/release status ");
+    expect(input.selectionStart).toBe(input.value.length);
+    expect(document.activeElement).toBe(input);
+    await act(async () => vi.advanceTimersByTime(200));
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(input.hasAttribute("aria-describedby")).toBe(false);
+    expect(props.sendContext.performOther).not.toHaveBeenCalled();
+    expect(connection.submitDraft).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("free arguments use a described sample, and the saved example remains available offline", async () => {
+  const { connection } = storage();
+  const read = commandRead().mockResolvedValueOnce([
+    {
+      complete: "Me  MiX  ",
+      suggestion: "",
+      hint: "[text]",
+      description: "Произвольный текст",
+    },
+  ]);
+  const props = {
+    ...inputs(connection),
+    online: true,
+    commands: { teamId: "team", catalog: commandCatalog, read },
+  };
+  const view = render(<DraftComposer {...props} />);
+  const input = await field();
+  input.focus();
+  typeCommand(input, "/Me  MiX  ");
+  const sample = await screen.findByText("/me [text]");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(input.getAttribute("aria-describedby")).toBe(sample.parentElement?.id);
+  expect(read).toHaveBeenCalledExactlyOnceWith(
+    {
+      teamId: "team",
+      channelId: "A",
+      rootId: undefined,
+      userInput: "/Me  MiX  ",
+    },
+    expect.any(AbortSignal),
+  );
+  view.rerender(<DraftComposer {...props} online={false} />);
+  expect(screen.getByText("/me текст")).toBeTruthy();
+  expect(
+    screen.getByText("Действие. Варианты аргументов — когда вернётся связь."),
+  ).toBeTruthy();
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(input.hasAttribute("aria-describedby")).toBe(false);
+  expect(input.value).toBe("/Me  MiX  ");
+  typeCommand(input, "/missing");
+  expect(input.hasAttribute("aria-describedby")).toBe(true);
+  fireEvent.keyDown(input, { key: "Tab" });
+  expect(input.hasAttribute("aria-describedby")).toBe(false);
+  expect(input.value).toBe("/missing");
+  view.rerender(
+    <DraftComposer
+      {...props}
+      online={false}
+      commands={{ ...props.commands, catalog: null }}
+    />,
+  );
+  typeCommand(input, "/missing-prefix");
+  expect(input.hasAttribute("aria-describedby")).toBe(false);
+  view.rerender(
+    <DraftComposer
+      {...props}
+      online={false}
+      commands={{ ...props.commands, catalog: [] }}
+    />,
+  );
+  expect(input.hasAttribute("aria-describedby")).toBe(true);
+  expect(read).toHaveBeenCalledOnce();
+  expect(props.sendContext.route).not.toHaveBeenCalled();
+});
+
+test("a late exact suggestion from another editor or input cannot replace this draft", async () => {
+  const { connection } = storage();
+  const other = storage(2).connection;
+  const read = commandRead();
+  let release!: (rows: Awaited<ReturnType<typeof read>>) => void;
+  const hold = () =>
+    new Promise<Awaited<ReturnType<typeof read>>>((done) => {
+      release = done;
+    });
+  const staleOptions = [{ complete: "release stale", suggestion: "stale" }];
+  const base = inputs(connection);
+  const props = {
+    ...base,
+    online: true,
+    commands: { teamId: "team", catalog: commandCatalog, read },
+  };
+  const view = render(<DraftComposer {...props} />);
+  const first = await field();
+  first.focus();
+  read.mockImplementationOnce(hold);
+  typeCommand(first, "/release prior");
+  await waitFor(() => expect(read).toHaveBeenCalledOnce());
+  const oldInput = read.mock.calls[0][1];
+  typeCommand(first, "/he");
+  expect(oldInput?.aborted).toBe(true);
+  await act(async () => release(staleOptions));
+  expect(slashOptions()[0].getAttribute("aria-label")).toBe("/help. Справка");
+
+  read.mockImplementationOnce(hold);
+  typeCommand(first, "/release older");
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  const oldEditor = read.mock.calls[1][1];
+  view.rerender(<DraftComposer {...props} rootId="thread" />);
+  const reply = await field();
+  expect(reply).not.toBe(first);
+  expect(oldEditor?.aborted).toBe(true);
+  reply.focus();
+  typeCommand(reply, "/re");
+  await act(async () => release(staleOptions));
+  expect(slashOptions()[0].getAttribute("aria-label")).toMatch(
+    /release status/,
+  );
+
+  read.mockImplementationOnce(hold);
+  typeCommand(reply, "/release third");
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+  const oldAccount = read.mock.calls[2][1];
+  view.rerender(
+    <DraftComposer {...props} rootId="thread" connection={other} />,
+  );
+  expect(await field()).not.toBe(reply);
+  expect(oldAccount?.aborted).toBe(true);
+  await act(async () => release(staleOptions));
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(props.sendContext.performOther).not.toHaveBeenCalled();
+});
+
+test("Ctrl+Enter executes a slash command unchanged through the existing submit path", async () => {
+  const { connection } = storage();
+  const props = {
+    ...inputs(connection),
+    online: true,
+    commands: { teamId: "team", catalog: commandCatalog, read: commandRead() },
+  };
+  props.sendContext.route.mockResolvedValue({ kind: "command" });
+  props.sendContext.performOther.mockResolvedValue({ kind: "search" });
+  render(<DraftComposer {...props} rootId="thread" />);
+  const input = await field();
+  input.focus();
+  typeCommand(input, "/HELP");
+  expect(slashOptions()).toHaveLength(1);
+  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+  await waitFor(() =>
+    expect(props.sendContext.performOther).toHaveBeenCalledOnce(),
+  );
+  expect(props.sendContext.performOther.mock.calls[0][1]).toMatchObject({
+    message: "/HELP",
+  });
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(connection.submitDraft).not.toHaveBeenCalled();
+});
+
 test("a saved command with an uncertain result cannot execute again simply by reopening its editor", async () => {
   const { connection, rows } = storage();
   rows.set("A/", {

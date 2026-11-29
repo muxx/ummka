@@ -1,0 +1,80 @@
+.draft-box:has(.draft-command-popup) {
+  position: relative;
+}
+.draft-command-popup {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: calc(100% + 4px);
+  z-index: 2;
+  box-sizing: border-box;
+  min-inline-size: 0;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: var(--canvas);
+  color: var(--text);
+  box-shadow: 0 12px 40px #08152c33;
+  font-size: 0.84rem;
+}
+.draft-command-list {
+  max-block-size: min(270px, 46dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+}
+.draft-command-list .draft-command-option {
+  display: grid;
+  gap: 1px;
+  box-sizing: border-box;
+  inline-size: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.draft-command-option:hover {
+  background: var(--row-hover);
+}
+.draft-command-option[aria-selected="true"] {
+  background: var(--row-selected);
+}
+.draft-command-title {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.draft-command-args {
+  color: var(--muted);
+  font-weight: 450;
+}
+.draft-command-description {
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.draft-command-hint {
+  display: grid;
+  gap: 1px;
+  padding: 7px 12px;
+}
+.draft-command-missing {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.draft-command-missing svg {
+  flex: none;
+  inline-size: 15px;
+  block-size: 15px;
+  color: var(--muted);
+}
+@media (max-width: 740px), (pointer: coarse) {
+  .draft-command-list .draft-command-option {
+    min-block-size: 44px;
+    align-content: center;
+  }
+}

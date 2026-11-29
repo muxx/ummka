@@ -387,6 +387,7 @@ function mount(
   const viewer = options.viewer ?? userId;
   const coordination = options.coordination ?? createThreadReadCoordination();
   const workspace: TeamWorkspace = {
+    commandCatalog: null,
     bookmarkWrites: createChannelBookmarkWrites(),
     messages: {
       dialogOpen: false,
