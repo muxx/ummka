@@ -589,6 +589,7 @@ function ThreadContent({
     query,
     online && !inaccessible,
     sessionIssue,
+    state.savedAuthorsPrepared,
   );
   function resolve(id: string) {
     const person = profiles.profiles[id];
