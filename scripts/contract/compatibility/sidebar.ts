@@ -119,6 +119,7 @@ export async function checkSidebarReads(
       teams: before.teams,
       preferences: [],
       formattingBarHidden: { post: false, comment: false, edit: false },
+      emojiTone: "default",
     });
   } finally {
     await fixture("PUT", "users/me/preferences", existing);

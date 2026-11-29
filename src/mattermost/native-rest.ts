@@ -33,6 +33,7 @@ import {
   readWorkingDraft,
   readWorkingDrafts,
 } from "./account-draft-files.ts";
+import { updateEmojiTonePreference } from "./account-emoji-tone.ts";
 import { accountFollowedThreads } from "./account-followed-threads.ts";
 import {
   type FormattingBarContext,
@@ -175,6 +176,7 @@ import {
   type SidebarDisplaySetting,
   updateSidebarDisplaySetting,
 } from "./sidebar-display-settings.ts";
+import type { StandardEmojiTone } from "./standard-emoji-picker.ts";
 import { storedCommandCatalog } from "./stored-command-catalog.ts";
 import { storedConversationVisibility } from "./stored-conversation-visibility.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
@@ -1213,6 +1215,12 @@ export async function openAccountRestConnection(
             hidden,
             active,
           ),
+        signal,
+      );
+    },
+    updateEmojiTonePreference(tone: StandardEmojiTone, signal?: AbortSignal) {
+      return withAccountLifetime(
+        (active) => updateEmojiTonePreference(config, userId, tone, active),
         signal,
       );
     },

@@ -926,6 +926,7 @@ test("passes the canonical installation and closes the exact native handle", asy
   expect("confirmPostDelivery" in connection).toBe(false);
   expect("retireDeliveredPosts" in connection).toBe(false);
   expect("readAccountDirectory" in connection).toBe(false);
+  expect("updateEmojiTonePreference" in connection).toBe(false);
   expect("readRecentTeamSearches" in connection).toBe(false);
   expect("rememberTeamSearch" in connection).toBe(false);
   expect("forgetTeamSearch" in connection).toBe(false);
@@ -1104,6 +1105,7 @@ test("opens a native account by installation and user ID", async () => {
     "transitionDraftCommand",
     "updateChannelBookmark",
     "updateChannelNotifications",
+    "updateEmojiTonePreference",
     "updateFormattingBarPreference",
     "updateSidebarCategory",
     "updateSidebarDisplaySetting",
@@ -1376,16 +1378,42 @@ test("a directory delivered after the account signs out is discarded", async () 
       teams: [],
       preferences: [],
       formattingBarHidden: { post: false, comment: false, edit: false },
+      emojiTone: "default",
     });
     await expect(pending).rejects.toBe("cancelled");
     await expect(account.readAccountDirectory()).rejects.toBe("cancelled");
     expect(read).toHaveBeenCalledTimes(1);
+
+    const nextUser = "b".repeat(26);
+    ipc.mockResolvedValueOnce(19);
+    const next = await openAccountRestConnection(
+      "https://chat.example.test",
+      nextUser,
+    );
+    try {
+      read.mockResolvedValueOnce({
+        teams: [],
+        preferences: [],
+        formattingBarHidden: { post: false, comment: false, edit: false },
+        emojiTone: "1F3FF",
+      });
+      await expect(next.readAccountDirectory()).resolves.toMatchObject({
+        emojiTone: "1F3FF",
+      });
+      expect(read.mock.calls[1]?.[1]).toBe(nextUser);
+      await expect(account.updateEmojiTonePreference("default")).rejects.toBe(
+        "cancelled",
+      );
+      expect(read).toHaveBeenCalledTimes(2);
+    } finally {
+      await next.close();
+    }
   } finally {
     read.mockRestore();
   }
 });
 
-test("sign-out cancels a pending formatting preference and rejects another write", async () => {
+test.each([true, false])("retired preference (emoji %s)", async (emoji) => {
   const userId = "a".repeat(26);
   const basePath = "https://chat.example.test/mm";
   let deliver!: (head: unknown) => void;
@@ -1409,9 +1437,14 @@ test("sign-out cancels a pending formatting preference and rejects another write
     }
   });
   const account = await openAccountRestConnection(basePath, userId);
-  const pending = account
-    .updateFormattingBarPreference("comment", true)
-    .catch((error: unknown) => error);
+  const preference = emoji
+    ? { category: "emoji", name: "emoji_skintone", value: "1F3FD" }
+    : { category: "advanced_text_editor", name: "comment", value: "true" };
+  const write = () =>
+    emoji
+      ? account.updateEmojiTonePreference("1F3FD")
+      : account.updateFormattingBarPreference("comment", true);
+  const pending = write().catch((error: unknown) => error);
   await vi.waitFor(() =>
     expect(ipc).toHaveBeenCalledWith(
       "send_rest_request",
@@ -1423,24 +1456,22 @@ test("sign-out cancels a pending formatting preference and rejects another write
         body: JSON.stringify([
           {
             user_id: userId,
-            category: "advanced_text_editor",
-            name: "comment",
-            value: "true",
+            ...preference,
           },
         ]),
       }),
     ),
   );
   try {
-    await expect(account.signOut()).resolves.toEqual({ status: "signed_out" });
+    await expect(account.signOut()).resolves.toEqual({
+      status: "signed_out",
+    });
     expect(await pending).toBe("cancelled");
     expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
       connection: 18,
       exchange: 27,
     });
-    await expect(
-      account.updateFormattingBarPreference("edit", false),
-    ).rejects.toBe("cancelled");
+    await expect(write()).rejects.toBe("cancelled");
     expect(
       ipc.mock.calls.filter(([command]) => command === "prepare_rest_request"),
     ).toHaveLength(1);
@@ -1505,6 +1536,7 @@ test("an aborted directory refresh releases its ticket without publishing teams"
         teams: [],
         preferences: [],
         formattingBarHidden: { post: false, comment: false, edit: false },
+        emojiTone: "default",
       };
     });
   try {

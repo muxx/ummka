@@ -15,6 +15,7 @@ import {
   type atDirectoryStep,
   DirectoryValueError,
 } from "./account-directory-error.ts";
+import { projectEmojiTone } from "./account-emoji-tone.ts";
 import { projectFormattingBarHidden } from "./account-formatting-bar.ts";
 import {
   assertAccountPreference,
@@ -153,6 +154,7 @@ export function loadAccountDirectory(
       teams: joined,
       preferences,
       formattingBarHidden: projectFormattingBarHidden(preferences),
+      emojiTone: projectEmojiTone(preferences),
     };
   });
 }
