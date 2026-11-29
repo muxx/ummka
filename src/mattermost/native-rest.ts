@@ -287,6 +287,7 @@ export async function openAccountRestConnection(
   const presence = accountPresence(config, userId);
   const historyChanges = createChannelHistoryChanges();
   const savedPosts = createSavedPostState();
+  const workspacePreferenceListeners = new Set<() => void>();
   const accountLifetime = new AbortController();
   let retired:
     | "unknown_connection"
@@ -300,6 +301,7 @@ export async function openAccountRestConnection(
     presence.close();
     historyChanges.close();
     savedPosts.close();
+    workspacePreferenceListeners.clear();
     originals.close();
   }
   async function readWhileOpen<T>(
@@ -1255,8 +1257,12 @@ export async function openAccountRestConnection(
             (load) => invoke<void>("cancel_team_directory_load", { rid, load }),
           ),
         );
-        if (accepted && ticket !== undefined && membership && !signal?.aborted)
-          savedPosts.publish(ticket, membership);
+        if (accepted) {
+          if (ticket !== undefined && membership && !signal?.aborted)
+            savedPosts.publish(ticket, membership);
+          // The account can retain a committed update after its route is left.
+          for (const listener of workspacePreferenceListeners) listener();
+        }
         return accepted;
       } catch (error) {
         if (ticket !== undefined && !signal?.aborted)
@@ -1340,6 +1346,13 @@ export async function openAccountRestConnection(
             }
           : saved;
       });
+    },
+    subscribeToWorkspacePreferences(listener: () => void) {
+      if (retired) return () => {};
+      workspacePreferenceListeners.add(listener);
+      return () => {
+        workspacePreferenceListeners.delete(listener);
+      };
     },
     refreshComposerPreferences(signal?: AbortSignal) {
       return withAccountLifetime(
