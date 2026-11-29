@@ -381,7 +381,8 @@ export function webviewServers(
   const channelId = "c".repeat(26);
   const groupId = "g".repeat(26);
   let groupOpenedAt: string | undefined;
-  const liveVisibility: { selfOpenedAt?: string } = {};
+  const liveVisibility: { selfOpenedAt?: string; ownPresence?: "away" } = {};
+  let presenceBack = false;
   const collections = collectionFixture(channelId, userId);
   const teamReads = new Map<
     string,
@@ -1985,6 +1986,7 @@ export function webviewServers(
       if (
         workspace !== "background-thread-totals" &&
         workspace !== "live-own-presence" &&
+        workspace !== "live-own-presence-write" &&
         (workspace !== "info-channel-members" || !visits.includes(workspace))
       )
         visits.push(workspace);
@@ -2717,6 +2719,7 @@ export function webviewServers(
           "attachment-search-submit",
           "attachment-search-results",
           "recipient-picker-ime-back",
+          "presence-back",
           "recipient-picker-back",
           "recipient-picker-confirm",
           "recipient-picker-complete",
@@ -2802,6 +2805,10 @@ export function webviewServers(
       await searchStep.close.promise;
       searchStep = null;
       visits.push(step);
+    } else if (step === "presence-back") {
+      assert(pressWorkspaceBack && !presenceBack);
+      if (!(await press(pressWorkspaceBack))) return;
+      presenceBack = true;
     } else if (step === "search-result-back") {
       const marker = "android-" + step;
       assert(
@@ -3128,6 +3135,8 @@ export function webviewServers(
     verify(platform: "macos" | "android") {
       emojiCatalog.verify();
       originalAcquisition.verify(platform);
+      assert.equal(liveVisibility.ownPresence, "away");
+      assert(presenceBack, "Missing native presence duration Back");
       assert.deepEqual(originalRestartRequests, [
         ...(platform === "android" ? [originalRestartPolicy] : []),
         originalRestartFile,

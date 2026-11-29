@@ -10,11 +10,12 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { ResponseError } from "../../vendor/mattermost/index.js";
+import { Configuration, ResponseError } from "../../vendor/mattermost/index.js";
 import { isAndroid, usesMacOSOverlay } from "../build-platform.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
+import { accountPresence } from "../mattermost/account-presence.ts";
 import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
 import { channelPostChange } from "../mattermost/channel-post-records.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
@@ -131,6 +132,8 @@ function mount(
     directDesign?: boolean;
     type?: string;
     second?: boolean;
+    presence?: Connection["presence"];
+    presenceEnabled?: boolean;
     draftRead?: Promise<void>;
     savedReading?: boolean;
     contents?: Pick<LocalPost, "message" | "attachments">;
@@ -233,6 +236,7 @@ function mount(
     .fn<Connection["setPostSaved"]>()
     .mockResolvedValue(undefined);
   const connection = {
+    presence: options.presence,
     subscribeToChannelHistory: changes.subscribe,
     notifyChannelHistoryChanged: changes.notify,
     getSavedPostPresentation: saved.getPresentation,
@@ -415,6 +419,9 @@ function mount(
         status: "ready",
         value: workspaceServerPolicy(
           {
+            EnableUserStatuses: String(
+              options.presenceEnabled ?? Boolean(options.presence),
+            ),
             CollapsedThreads: collapsed ? "always_on" : "disabled",
             TeammateNameDisplay: options.directProfile
               ? "full_name"
@@ -4470,3 +4477,263 @@ test.each(["earlier", "later"] as const)(
     expect(account.submitDraft).not.toHaveBeenCalled();
   },
 );
+
+function presenceFixture(initial: string, enabled = true, owner = userId) {
+  const reads: unknown[] = [];
+  const writes: {
+    body: { user_id: string; status: string; dnd_end_time?: number };
+    signal: AbortSignal;
+    reply(status?: number): void;
+  }[] = [];
+  const wire = (status: string) => ({
+    user_id: owner,
+    status,
+    manual: status !== "online",
+    last_activity_at: 150,
+    dnd_end_time: 0,
+  });
+  const observer = accountPresence(
+    new Configuration({
+      basePath: "https://account.example.test/mm",
+      fetchApi: async (url, init) => {
+        const body = JSON.parse(String(init?.body));
+        if (init?.method === "POST") {
+          expect(new URL(String(url)).pathname).toBe(
+            "/mm/api/v4/users/status/ids",
+          );
+          reads.push(body);
+          return Response.json(
+            initial === "unknown"
+              ? []
+              : [
+                  {
+                    ...wire(initial),
+                    manual: initial !== "online" && initial !== "offline",
+                  },
+                ],
+          );
+        }
+        expect(init?.method).toBe("PUT");
+        expect(new URL(String(url)).pathname).toBe(
+          `/mm/api/v4/users/${owner}/status`,
+        );
+        return new Promise((resolve) =>
+          writes.push({
+            body,
+            signal: init?.signal as AbortSignal,
+            reply: (code = 200) =>
+              resolve(
+                Response.json(
+                  code === 200 ? wire(body.status) : { message: "denied" },
+                  { status: code },
+                ),
+              ),
+          }),
+        );
+      },
+    }),
+    owner,
+  );
+  const workspace = mount(true, true, {
+    directProfile: channelProfile({
+      id: owner,
+      username: "alex",
+      firstName: "Alex",
+    }),
+    viewer: owner,
+    presence: observer,
+    presenceEnabled: enabled,
+  });
+  return { reads, writes, workspace };
+}
+async function openPresence(label: string) {
+  const owner = await screen.findByRole("button", {
+    name: "Account",
+    description: label,
+  });
+  fireEvent.click(owner);
+  const menu = within(await screen.findByRole("dialog"));
+  fireEvent.click(menu.getByRole("button", { name: label }));
+  return {
+    owner,
+    choices: within(await screen.findByRole("dialog", { name: "Presence" })),
+  };
+}
+test("choosing own presence with the keyboard keeps the channel draft and returns focus only after a successful save", async () => {
+  const fixture = presenceFixture("online");
+  const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #General…",
+  });
+  fireEvent.change(draft, { target: { value: "Draft before menu" } });
+  const { owner, choices } = await openPresence("Online");
+  const away = choices.getByRole("button", { name: "Away" });
+  away.focus();
+  await userEvent.setup().keyboard("{Enter}");
+  await waitFor(() => expect(fixture.writes).toHaveLength(1));
+  expect(fixture.reads).toEqual([[userId]]);
+  expect(fixture.writes[0].body).toEqual({ user_id: userId, status: "away" });
+  expect(owner.title).toContain("Online");
+  expect(choices.getByRole("status").textContent).toContain("Updating");
+  fireEvent.click(away);
+  expect(fixture.writes).toHaveLength(1);
+  await act(async () => fixture.writes[0].reply(403));
+  expect(await choices.findByRole("alert")).toBeTruthy();
+  expect(owner.title).toContain("Online");
+  fireEvent.click(away);
+  await waitFor(() => expect(fixture.writes).toHaveLength(2));
+  await act(async () => fixture.writes[1].reply());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Account", description: "Away" }),
+  ).toBe(owner);
+  expect(document.activeElement).toBe(owner);
+  expect(screen.getByRole("textbox", { name: "Message #General…" })).toBe(
+    draft,
+  );
+  expect(draft.value).toBe("Draft before menu");
+});
+test.each([30, 60, 240, 0])(
+  "DND duration %i is sent in Unix seconds only after explicit application",
+  async (minutes) => {
+    const { writes } = presenceFixture("away");
+    const { choices } = await openPresence("Away");
+    fireEvent.click(choices.getByRole("button", { name: "Do not disturb" }));
+    const form = within(
+      await screen.findByRole("dialog", { name: "Do not disturb" }),
+    );
+    const selector = form.getByRole<HTMLSelectElement>("combobox", {
+      name: "Duration",
+    });
+    expect(selector.value).toBe("60");
+    expect([...selector.options].map((o) => o.text)).toEqual([
+      "30 minutes",
+      "1 hour",
+      "4 hours",
+      "Until I turn it off",
+    ]);
+    fireEvent.change(selector, { target: { value: String(minutes) } });
+    expect(writes).toHaveLength(0);
+    const earliest = Math.floor(Date.now() / 1000);
+    fireEvent.click(form.getByRole("button", { name: "Turn on" }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0].body.status).toBe("dnd");
+    const seconds = writes[0].body.dnd_end_time;
+    if (minutes === 0) expect(seconds).toBe(0);
+    else {
+      expect(seconds).toBeGreaterThanOrEqual(earliest + minutes * 60);
+      expect(seconds).toBeLessThanOrEqual(
+        Math.floor(Date.now() / 1000) + minutes * 60,
+      );
+    }
+    await act(async () => writes[0].reply());
+    expect(
+      screen.getByRole("button", {
+        name: "Account",
+        description: "Do not disturb",
+      }),
+    ).toBeTruthy();
+  },
+);
+test("cancelling the duration and status dialogs restores each invoking control", async () => {
+  const { writes } = presenceFixture("away");
+  const { choices } = await openPresence("Away");
+  expect(document.activeElement).toBe(
+    choices.getByRole("button", { name: "Away" }),
+  );
+  fireEvent.click(choices.getByRole("button", { name: "Do not disturb" }));
+  const cancel = () => new Event("cancel", { cancelable: true });
+  fireEvent(
+    await screen.findByRole("dialog", { name: "Do not disturb" }),
+    cancel(),
+  );
+  expect(document.activeElement).toBe(
+    choices.getByRole("button", { name: "Do not disturb" }),
+  );
+  fireEvent(await screen.findByRole("dialog", { name: "Presence" }), cancel());
+  const account = within(await screen.findByRole("dialog"));
+  expect(document.activeElement).toBe(
+    account.getByRole("button", { name: "Away" }),
+  );
+  expect(writes).toHaveLength(0);
+});
+
+test("leaving Out of Office explicitly confirms the automatic reply change, and going offline aborts a pending request", async () => {
+  const { writes, workspace } = presenceFixture("ooo");
+  const { owner, choices } = await openPresence("Out of office");
+  fireEvent.click(choices.getByRole("button", { name: "Invisible" }));
+  let consent = within(
+    await screen.findByRole("dialog", { name: "Change status" }),
+  );
+  expect(
+    consent.getByText("Changing your status will turn off automatic replies."),
+  ).toBeTruthy();
+  fireEvent.click(consent.getByRole("button", { name: "Keep Out of Office" }));
+  expect(document.activeElement).toBe(
+    choices.getByRole("button", { name: "Invisible" }),
+  );
+  expect(writes).toHaveLength(0);
+  fireEvent.click(choices.getByRole("button", { name: "Invisible" }));
+  consent = within(
+    await screen.findByRole("dialog", { name: "Change status" }),
+  );
+  fireEvent.click(consent.getByRole("button", { name: "Change status" }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].body).toEqual({ user_id: userId, status: "offline" });
+  workspace.setOnline(false);
+  expect(writes[0].signal.aborted).toBe(true);
+  await act(async () => writes[0].reply());
+  expect(owner.hasAttribute("aria-describedby")).toBe(false);
+  expect(screen.queryByText("Updating status…")).toBeNull();
+});
+test("a disabled server does not expose presence actions or fetch its user's status", async () => {
+  const { reads, writes } = presenceFixture("online", false);
+  fireEvent.click(await screen.findByRole("button", { name: "Account" }));
+  const menu = within(await screen.findByRole("dialog"));
+  expect(menu.queryByRole("button", { name: /Presence|Online/ })).toBeNull();
+  expect(reads).toHaveLength(0);
+  expect(writes).toHaveLength(0);
+});
+
+test("switching account windows cancels the request and keeps a late acknowledgement out of the new header", async () => {
+  const previous = presenceFixture("online");
+  const { choices } = await openPresence("Online");
+  fireEvent.click(choices.getByRole("button", { name: "Away" }));
+  await waitFor(() => expect(previous.writes).toHaveLength(1));
+  cleanup();
+  expect(previous.writes[0].signal.aborted).toBe(true);
+  const next = presenceFixture("dnd", true, "z".repeat(26));
+  await screen.findByRole("button", {
+    name: "Account",
+    description: "Do not disturb",
+  });
+  await act(async () => previous.writes[0].reply());
+  expect(
+    screen.getByRole("button", {
+      name: "Account",
+      description: "Do not disturb",
+    }),
+  ).toBeTruthy();
+  expect(next.writes).toHaveLength(0);
+  expect(next.reads).toEqual([["z".repeat(26)]]);
+});
+
+test("an offline user and an unavailable status keep their distinct account actions", async () => {
+  const offline = presenceFixture("offline");
+  const { choices } = await openPresence("Offline");
+  expect(
+    choices
+      .getByRole("button", { name: "Invisible" })
+      .hasAttribute("aria-current"),
+  ).toBe(false);
+  expect(offline.writes).toHaveLength(0);
+
+  cleanup();
+  const unknown = presenceFixture("unknown");
+  const account = await screen.findByRole("button", { name: "Account" });
+  fireEvent.click(account);
+  const menu = within(await screen.findByRole("dialog"));
+  expect(
+    menu.getByRole<HTMLButtonElement>("button", { name: "Presence" }).disabled,
+  ).toBe(true);
+  expect(unknown.writes).toHaveLength(0);
+});

@@ -3710,6 +3710,25 @@ export function ChannelsWorkspace({
           directoryOpen || selected?.id !== chosen || selected?.focus !== false
         }
         accountName={accountName}
+        accountMenu={
+          accountOverlay?.kind === "account"
+            ? (currentPresence) => (
+                <AccountSessionWindow
+                  key={connection.rid}
+                  workspace={workspace}
+                  language={language}
+                  accountName={accountName}
+                  address={serverAddress}
+                  focusTeamChoice={accountOverlay.focusTeamChoice}
+                  onTeamChoice={() =>
+                    setAccountOverlay({ kind: "team-from-account" })
+                  }
+                  onDismiss={closed}
+                  currentPresence={currentPresence}
+                />
+              )
+            : undefined
+        }
         accountPresence={{
           observer: connection.presence,
           userId,
@@ -4173,17 +4192,6 @@ export function ChannelsWorkspace({
           <AppearanceMark name="check" />
           {appearanceNotice}
         </div>
-      )}
-      {accountOverlay?.kind === "account" && (
-        <AccountSessionWindow
-          workspace={workspace}
-          language={language}
-          accountName={accountName}
-          address={serverAddress}
-          focusTeamChoice={accountOverlay.focusTeamChoice}
-          onTeamChoice={() => setAccountOverlay({ kind: "team-from-account" })}
-          onDismiss={closed}
-        />
       )}
       {accountOverlay && accountOverlay.kind !== "account" && (
         <TeamSwitchDialog

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { json as readJson } from "node:stream/consumers";
 import {
   deniedPost,
   systemReply as townReply,
@@ -145,7 +146,7 @@ export async function respondToWorkspace(
     ordinaryReadingThread?: boolean;
     browserToken?: string;
     creation?: { channel?: typeof publicRoom };
-    visible?: { selfOpenedAt?: string };
+    visible?: { selfOpenedAt?: string; ownPresence?: "away" };
     groups?: readonly FixtureGroup[];
   } = {},
 ): Promise<string | undefined> {
@@ -492,6 +493,26 @@ export async function respondToWorkspace(
   const namedTeam = systemLinks && path === "teams/name/browser";
   const namedChannel =
     systemLinks && path === `teams/name/browser/channels/name/${townRoom.name}`;
+  if (visible && path === `users/${member}/status`) {
+    assert.equal(req.method, "PUT");
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    assert.equal(req.headers.cookie, undefined);
+    assert.equal(req.headers["content-type"], "application/json");
+    assert.equal(url.search, "");
+    assert.equal(visible.ownPresence, undefined);
+    assert.deepEqual(await readJson(req), { user_id: member, status: "away" });
+    visible.ownPresence = "away";
+    return json(
+      {
+        user_id: member,
+        status: "away",
+        manual: true,
+        last_activity_at: 0,
+        dnd_end_time: 0,
+      },
+      "live-own-presence-write",
+    );
+  }
   const ownPresence = path === "users/status/ids";
   const post =
     ownPresence ||
@@ -729,7 +750,7 @@ export async function respondToWorkspace(
         [
           {
             user_id: member,
-            status: "dnd",
+            status: visible?.ownPresence ?? "dnd",
             manual: true,
             last_activity_at: 0,
             dnd_end_time: 0,

@@ -177,3 +177,48 @@
     border-radius: 16px 16px 0 0;
   }
 }
+
+.workspace-presence-menu ul {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+}
+.workspace-presence-menu li button {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  padding: 6px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+.workspace-presence-menu li button:is(:hover, :focus-visible) {
+  background: var(--row-hover);
+}
+.workspace-presence-menu button[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
+}
+.workspace-presence-menu form,
+.workspace-presence-menu label {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0;
+}
+.workspace-presence-menu > .entry-primary + .entry-secondary {
+  margin-block-start: 8px;
+}
+.workspace-presence-menu select {
+  height: max(44px, 2.75em);
+  padding: 6px 10px;
+  border: 1px solid var(--field-border);
+  border-radius: 7px;
+  background: var(--canvas);
+  color: var(--text);
+  font: inherit;
+}

@@ -4,7 +4,13 @@ import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 type Presence = Awaited<
   ReturnType<typeof openAccountRestConnection>
 >["presence"];
-type OwnPresence = "online" | "away" | "dnd" | "invisible" | "offline" | "ooo";
+export type OwnPresence =
+  | "online"
+  | "away"
+  | "dnd"
+  | "invisible"
+  | "offline"
+  | "ooo";
 
 export type OwnPresenceSource = {
   observer: Presence;

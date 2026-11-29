@@ -16,7 +16,11 @@ import {
   PaneSizeToggle,
   PaneWidthNotice,
 } from "./PaneWidthControls.tsx";
-import { type OwnPresenceSource, useOwnPresence } from "./use-own-presence.ts";
+import {
+  type OwnPresence,
+  type OwnPresenceSource,
+  useOwnPresence,
+} from "./use-own-presence.ts";
 import { usePaneWidths } from "./use-pane-widths.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import "./frame.css";
@@ -34,6 +38,7 @@ type FrameProps = {
   accountName: string;
   accountDescription?: string;
   accountPresence?: OwnPresenceSource;
+  accountMenu?: (status: OwnPresence | undefined) => ReactNode;
   accountRef?: RefObject<HTMLButtonElement | null>;
   channel: { id: string; title: string } | null;
   emptyTitle: string;
@@ -119,6 +124,7 @@ export function ChannelsFrame({
   accountName,
   accountDescription,
   accountPresence,
+  accountMenu,
   accountRef,
   channel,
   emptyTitle,
@@ -607,6 +613,7 @@ export function ChannelsFrame({
           )}
         </PaneExpansion.Provider>
       </div>
+      {accountMenu?.(status)}
     </div>
   );
 }
