@@ -63,6 +63,7 @@ async function workspaceFixtureStep(
     | "arm-search-step"
     | "search-step-pending-back"
     | "allow-design-posts"
+    | "reconnect-design-roles"
     | "table-back"
     | "attachment-search-input"
     | "attachment-search-submit"
@@ -714,6 +715,10 @@ async function checkBrowserSearchAndChannels(
   });
   try {
     flushSync(() => window.dispatchEvent(new Event("offline")));
+    // Reconnect only after the sidebar has published its offline snapshot.
+    // Otherwise the old ready state can start a role read before the fresh sidebar arrives.
+    await ui.findByText("Offline · Saved on this device");
+    await workspaceFixtureStep(controlPort, "reconnect-design-roles");
   } finally {
     if (previousOnline)
       Object.defineProperty(navigator, "onLine", previousOnline);
