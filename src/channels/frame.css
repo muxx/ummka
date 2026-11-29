@@ -99,9 +99,12 @@
 }
 .channels-account[data-profile="ready"] .channels-account-glyph {
   border: 0;
+  font-weight: 400;
+}
+.channels-account[data-profile="ready"] .channels-account-glyph,
+.channels-team__icon {
   color: #061839;
   background: #faf2eb;
-  font-weight: 400;
 }
 .channels-account-glyph[data-presence]::after {
   content: "";
@@ -175,10 +178,33 @@
   padding-inline: 16px;
 }
 .channels-team {
-  justify-content: space-between;
+  min-height: 46px;
+  padding-block: 4px;
+  padding-inline: 15px;
   text-align: start;
 }
-.channels-team span,
+.channels-team__icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  overflow: hidden;
+  font-size: 0.79rem;
+  font-weight: 750;
+}
+.channels-team__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.88rem;
+  font-weight: 680;
+  line-height: 1.25;
+  letter-spacing: -0.016em;
+}
 .channels-pane-head :is(h1, h2) {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -190,8 +216,11 @@
 .channels-team:hover {
   background: var(--navigation-hover);
 }
-.channels-team svg {
+.channels-team > svg {
   flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--navigation-muted);
 }
 .channels-pane-head {
   border-bottom: 1px solid var(--divider);
@@ -479,6 +508,10 @@
   }
   .channels-mobile-back {
     display: grid;
+  }
+  .channels-team {
+    min-height: 44px;
+    margin-block: 3px;
   }
   .channels-pane-head {
     padding-inline: 6px 12px;

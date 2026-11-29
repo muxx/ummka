@@ -1951,10 +1951,9 @@ export function ChannelsWorkspace({
               collections.close(false);
               setDirectoryOpen(false);
               closeThread();
-              inboxList.current = undefined;
               rememberInboxChannel();
               setPage("conversation");
-              inbox.show();
+              if (!inbox.show()) inboxList.current = undefined;
             }}
           >
             <ThreadMark />
@@ -4442,6 +4441,7 @@ export function ChannelsWorkspace({
                       selection
                         ? {
                             confirmedRoot: selection.confirmedRoot,
+                            replyCount: selectionRow?.replyCount,
                             opening: selection.opening,
                             retained: selection.parked,
                             restoreFocus: selection.restoreFocus,
@@ -4561,13 +4561,15 @@ export function ChannelsWorkspace({
           </div>
         }
       >
-        {(inbox.visible || inbox.paused) && inbox.model && inbox.state && (
+        {inbox.opened && inbox.model && inbox.state && (
           <div hidden={!inbox.visible} className="workspace-conversation-route">
             <ThreadInboxPane
               online={online}
+              visible={inbox.visible && (!compact || page === "conversation")}
               model={inbox.model}
               state={inbox.state}
               selected={inbox.selectedId}
+              threadOpen={Boolean(inbox.selection)}
               restoring={inbox.restoring}
               choose={inbox.choose}
               place={readingInbox?.list}
