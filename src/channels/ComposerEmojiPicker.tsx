@@ -9,7 +9,25 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { StandardEmojiTone } from "../mattermost/standard-emoji-picker.ts";
+import { EmojiCategoryNav } from "./EmojiCategoryNav.tsx";
 import { EmojiPaletteDialog } from "./EmojiPaletteDialog.tsx";
+import {
+  type EmojiCell,
+  type EmojiGridEntry,
+  type EmojiGridGroup,
+  type EmojiGridPosition,
+  type EmojiPaletteReference,
+  emojiCell,
+  emojiFindCell,
+  emojiGridLayout,
+  emojiGroupAt,
+  emojiKey,
+  emojiMove,
+  emojiPosition,
+  emojiScrollTop,
+  emojiWindow,
+} from "./emoji-grid-layout.ts";
 import { openEmojiPaletteResults } from "./emoji-palette-results.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
@@ -25,7 +43,22 @@ const labels = {
     search: "Find emoji by name",
     clear: "Clear search",
     standard: "Standard",
-    custom: "Server emoji",
+    recent: "Recent",
+    recentEmpty: "Emoji you use will appear here.",
+    custom: "Custom",
+    customEmpty: "No custom emoji.",
+    categories: "Emoji categories",
+    groups: {
+      "smileys-emotion": "Smileys and emotion",
+      "people-body": "People and gestures",
+      "animals-nature": "Animals and nature",
+      "food-drink": "Food and drink",
+      "travel-places": "Travel and places",
+      activities: "Activities",
+      objects: "Objects",
+      symbols: "Symbols",
+      flags: "Flags",
+    },
     results: "Search results",
     loading: "Loading server emoji…",
     problem: "Couldn’t load server emoji.",
@@ -35,7 +68,6 @@ const labels = {
     noResults: "No emoji found.",
     noResultsHelp:
       "Check the spelling or search for a different name, such as fire or tada.",
-    more: "Show more emoji",
   },
   ru: {
     title: "Вставить эмодзи",
@@ -43,7 +75,22 @@ const labels = {
     search: "Найти эмодзи по имени",
     clear: "Очистить поиск",
     standard: "Стандартные",
-    custom: "Загружены на сервер",
+    recent: "Недавние",
+    recentEmpty: "Здесь появятся использованные эмодзи",
+    custom: "Свои",
+    customEmpty: "На сервере пока нет своих эмодзи",
+    categories: "Разделы эмодзи",
+    groups: {
+      "smileys-emotion": "Смайлы и эмоции",
+      "people-body": "Люди и жесты",
+      "animals-nature": "Животные и природа",
+      "food-drink": "Еда и напитки",
+      "travel-places": "Места и погода",
+      activities: "Праздники и занятия",
+      objects: "Предметы",
+      symbols: "Символы",
+      flags: "Флаги",
+    },
     results: "Результаты поиска",
     loading: "Загружаем эмодзи сервера…",
     problem: "Не загрузились эмодзи сервера.",
@@ -53,29 +100,14 @@ const labels = {
     noResults: "Эмодзи не найдены.",
     noResultsHelp:
       "Проверьте написание или попробуйте другое имя, например fire или tada.",
-    more: "Показать ещё эмодзи",
   },
 };
-
-const firstStandardPage = 120;
-type PickEntry =
-  | {
-      kind: "standard";
-      name: string;
-      aliases: readonly string[];
-      glyph: string;
-    }
-  | { kind: "custom"; id: string; name: string };
-
-function entryKey(entry: PickEntry) {
-  return entry.kind === "standard" ? `standard-${entry.name}` : entry.id;
-}
 
 function EmojiFace({
   entry,
   account,
 }: {
-  entry: PickEntry;
+  entry: EmojiGridEntry;
   account: ComposerEmojiAccount;
 }) {
   if (entry.kind === "standard") return entry.glyph;
@@ -125,36 +157,66 @@ function ServerEmojiFace({
 const emptySnapshot = () => undefined;
 const noSubscription = () => () => {};
 
-type StandardSearch =
-  typeof import("../mattermost/standard-emoji.ts").searchStandardEmoji;
+type StandardCatalog = typeof import("../mattermost/standard-emoji.ts") &
+  typeof import("../mattermost/standard-emoji-picker.ts");
+type CellKey = { group: string; key: string };
+const emptyEntries: readonly never[] = [];
+const navigationKeys = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "PageUp",
+  "PageDown",
+  "Home",
+  "End",
+]);
 
 export function ComposerEmojiPicker({
   account,
   anchor,
   keyboard,
   language,
+  recent = emptyEntries,
+  tone = "default",
   close,
 }: {
   account: ComposerEmojiAccount;
   anchor: HTMLButtonElement;
   keyboard: boolean;
   language: EntryLanguage;
+  recent?: readonly EmojiPaletteReference[];
+  tone?: StandardEmojiTone;
   close: (value?: string) => void;
 }) {
   const text = labels[language];
   const id = useId();
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
   const edge = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [term, setTerm] = useState("");
   const [composing, setComposing] = useState(false);
-  const [activeKey, setActive] = useState<string>();
-  const [shownStandard, setShownStandard] = useState(firstStandardPage);
-  const [shownSearch, setShownSearch] = useState(firstStandardPage);
-  const browsePosition = useRef<{ top: number; key?: string }>({ top: 0 });
-  const restoreScroll = useRef<number>(undefined);
+  const [selection, setSelection] = useState<CellKey | null>();
+  const browsePosition = useRef<{
+    position?: EmojiGridPosition;
+    selection?: CellKey | null;
+  }>(undefined);
   const pointer = useRef<{ x: number; y: number }>(undefined);
+  const touch = useRef<{
+    x: number;
+    y: number;
+    timer: ReturnType<typeof setTimeout>;
+  }>(undefined);
+  const held = useRef<string>(undefined);
+  const [view, setView] = useState({ width: 0, height: 0, compact: false });
+  const [top, setTop] = useState(0);
+  const physicalTop = useRef(0);
+  const previous = useRef<{
+    layout: ReturnType<typeof emojiGridLayout>;
+    term: string;
+  }>(undefined);
   const [model, setModel] =
     useState<ReturnType<typeof openEmojiPaletteResults>>();
   const results = model?.account === account ? model : undefined;
@@ -162,7 +224,7 @@ export function ComposerEmojiPicker({
     results?.subscribe ?? noSubscription,
     results?.getSnapshot ?? emptySnapshot,
   );
-  const [localSearch, setLocalSearch] = useState<StandardSearch | "failed">();
+  const [local, setLocal] = useState<StandardCatalog | "failed">();
 
   useEffect(() => {
     const next = openEmojiPaletteResults(account);
@@ -205,176 +267,376 @@ export function ComposerEmojiPicker({
     };
   }, [browseNext, results]);
 
-  useLayoutEffect(() => {
-    if (list.current && restoreScroll.current !== undefined) {
-      list.current.scrollTop = restoreScroll.current;
-      restoreScroll.current = undefined;
-    }
-  });
-
   useEffect(() => {
     let live = true;
-    void import("../mattermost/standard-emoji.ts").then(
-      ({ searchStandardEmoji }) => {
-        if (live) setLocalSearch(() => searchStandardEmoji);
+    void Promise.all([
+      import("../mattermost/standard-emoji.ts"),
+      import("../mattermost/standard-emoji-picker.ts"),
+    ]).then(
+      ([directory, picker]) => {
+        if (live) setLocal({ ...directory, ...picker });
       },
       () => {
-        if (live) setLocalSearch("failed");
+        if (live) setLocal("failed");
       },
     );
     return () => {
       live = false;
     };
   }, []);
-  const standard = useMemo(
-    () => (typeof localSearch === "function" ? localSearch(term) : []),
-    [localSearch, term],
+
+  useLayoutEffect(() => {
+    const scroller = list.current;
+    if (!scroller) return;
+    const measure = () => {
+      const width = scroller.clientWidth;
+      const height = scroller.clientHeight;
+      const compact = window.matchMedia("(max-width: 740px)").matches;
+      setView((before) =>
+        before.width === width &&
+        before.height === height &&
+        before.compact === compact
+          ? before
+          : { width, height, compact },
+      );
+    };
+    measure();
+    const resize = new ResizeObserver(measure);
+    resize.observe(scroller);
+    window.addEventListener("resize", measure);
+    return () => {
+      resize.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+
+  useEffect(() => () => clearTimeout(touch.current?.timer), []);
+
+  const browsingEntries = server?.browse.entries ?? emptyEntries;
+  const searchEntries =
+    server?.search.term === term && !composing
+      ? server.search.entries
+      : emptyEntries;
+  const groups = useMemo<readonly EmojiGridGroup[]>(() => {
+    const history = recent.flatMap<EmojiGridEntry>((entry) => {
+      if (entry.kind === "custom") return [entry];
+      const resolved =
+        local && local !== "failed"
+          ? local.findStandardEmoji(entry.name)
+          : undefined;
+      return resolved?.glyph
+        ? [
+            {
+              ...entry,
+              name: resolved.primaryName,
+              glyph: resolved.glyph,
+              aliases: [],
+            },
+          ]
+        : [];
+    });
+    const standard =
+      local && local !== "failed"
+        ? local.standardEmojiCategories().map(({ id, emojis }) => ({
+            id,
+            title: text.groups[id],
+            entries: emojis.map(({ primaryName, glyph }) => {
+              const resolved =
+                tone === "default"
+                  ? undefined
+                  : local.standardEmojiForTone(primaryName, tone);
+              return {
+                kind: "standard" as const,
+                name: resolved?.primaryName ?? primaryName,
+                glyph: resolved?.glyph ?? glyph,
+                aliases: [],
+              };
+            }),
+          }))
+        : [];
+    return [
+      {
+        id: "recent",
+        title: text.recent,
+        entries: history,
+        tail: history.length === 0,
+      },
+      {
+        id: "custom",
+        title: text.custom,
+        entries: browsingEntries,
+        tail: true,
+      },
+      ...standard,
+    ];
+  }, [browsingEntries, local, recent, text, tone]);
+
+  const filtered = useMemo<readonly EmojiGridGroup[]>(() => {
+    if (!term) return [];
+    const standard = new Map<string, EmojiGridEntry>();
+    if (local && local !== "failed") {
+      for (const { primaryName, aliases, glyph } of local.searchStandardEmoji(
+        term,
+      )) {
+        const resolved =
+          tone === "default"
+            ? undefined
+            : local.standardEmojiForTone(primaryName, tone);
+        const name = resolved?.primaryName ?? primaryName;
+        if (!standard.has(name))
+          standard.set(name, {
+            kind: "standard",
+            name,
+            glyph: resolved?.glyph ?? glyph,
+            aliases,
+          });
+      }
+    }
+    return [
+      {
+        id: "results",
+        title: text.results,
+        entries: [...standard.values(), ...searchEntries],
+      },
+    ];
+  }, [local, searchEntries, term, text, tone]);
+
+  const cellSize = view.compact ? 44 : 36;
+  const columns = term ? 1 : Math.max(1, Math.floor(view.width / cellSize));
+  const rowSize = term ? 48 : cellSize;
+  const layout = useMemo(
+    () =>
+      emojiGridLayout(
+        term ? filtered : groups,
+        columns,
+        rowSize,
+        term ? 0 : view.height,
+      ),
+    [columns, filtered, groups, rowSize, term, view.height],
   );
-  const shown = term ? shownSearch : shownStandard;
-  const standardEntries = standard
-    .slice(0, shown)
-    .map(({ primaryName, aliases, glyph }) => ({
-      kind: "standard" as const,
-      name: primaryName,
-      aliases,
-      glyph,
-    }));
+
+  useLayoutEffect(() => {
+    const scroller = list.current;
+    if (!scroller) return;
+    const prior = previous.current;
+    previous.current = { layout, term };
+    let next = physicalTop.current;
+    if (prior && prior.term !== term) {
+      next = term
+        ? 0
+        : emojiScrollTop(layout, browsePosition.current?.position);
+    } else if (prior && prior.layout !== layout) {
+      next = emojiScrollTop(layout, emojiPosition(prior.layout, next));
+    }
+    scroller.scrollTop = next;
+    physicalTop.current = scroller.scrollTop;
+    setTop(scroller.scrollTop);
+  }, [layout, term]);
+
   const custom = term
     ? server?.search.term === term && !composing
       ? server.search
       : undefined
     : server?.browse;
-  const remote = custom?.entries ?? [];
-  const entries = [...standardEntries, ...remote];
-  const selected =
-    entries.find((entry) => entryKey(entry) === activeKey) ?? entries[0];
   const waiting =
     (!term || !composing) &&
     (!custom || custom.phase === "idle" || custom.phase === "loading");
   const failed = custom?.phase === "failed";
-  // Keep this space after the terminal page so an empty response cannot
-  // shorten the scroller or move the visible rows.
-  const hasBrowseEnd = !term && (waiting || failed || remote.length > 0);
-  const optionId = (entry: PickEntry) => `${id}-${entryKey(entry)}`;
+  const active = emojiGroupAt(layout, top)?.id;
+  const selected =
+    selection === null
+      ? undefined
+      : ((selection && emojiFindCell(layout, selection.group, selection.key)) ??
+        emojiCell(
+          layout.sections.find((item) => item.entries.length > 0),
+          0,
+        ));
 
-  function choose(entry: PickEntry) {
+  function optionId(cell: EmojiCell) {
+    return `${id}-${cell.section.id}-${emojiKey(cell.entry)}`;
+  }
+
+  function choose(entry: EmojiGridEntry) {
     close(entry.kind === "standard" ? entry.glyph : `:${entry.name}:`);
   }
-  function move(event: KeyboardEvent<HTMLInputElement>) {
+
+  function select(cell?: EmojiCell) {
+    setSelection(
+      cell ? { group: cell.section.id, key: emojiKey(cell.entry) } : null,
+    );
+  }
+
+  function endHold() {
+    clearTimeout(touch.current?.timer);
+    touch.current = undefined;
+  }
+
+  function updateTop(next: number) {
+    if (next !== physicalTop.current) endHold();
+    physicalTop.current = next;
+    setTop(next);
+  }
+
+  function scrollTo(next: number) {
+    const scroller = list.current;
+    if (!scroller) return;
+    scroller.scrollTop = next;
+    updateTop(scroller.scrollTop);
+  }
+
+  function reveal(cell: EmojiCell, jump = false) {
+    const section = cell.section;
+    const row = section.gridStart + Math.floor(cell.index / columns) * rowSize;
+    const header = section.gridStart - section.start;
+    const origin = jump ? section.start : physicalTop.current;
+    const next =
+      row < origin + header
+        ? row - header
+        : Math.max(origin, row + rowSize - view.height);
+    scrollTo(next);
+  }
+
+  function go(group: string) {
+    const section = layout.sections.find(({ id }) => id === group);
+    if (!section) return;
+    scrollTo(section.start);
+    select(emojiCell(section, 0));
+  }
+
+  function move(event: KeyboardEvent<HTMLElement>, inSearch: boolean) {
     if (
       composing ||
       event.nativeEvent.isComposing ||
       event.nativeEvent.keyCode === 229
     )
       return;
-    if (event.key === "Enter") {
+    if (event.key === "Enter" || (!inSearch && event.key === " ")) {
       event.preventDefault();
-      if (selected) choose(selected);
+      if (selected) choose(selected.entry);
       return;
     }
-    if (!selected) return;
-    const options = [
-      ...(list.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? []),
-    ];
-    const step = entries.indexOf(selected);
-    const browse = !event.currentTarget.value;
-    let next = step;
-    if (browse && event.key === "ArrowRight") next++;
-    else if (browse && event.key === "ArrowLeft") next--;
-    else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      const from = options[step]?.getBoundingClientRect();
-      if (!from) return;
-      const down = event.key === "ArrowDown";
-      const center = (from.left + from.right) / 2;
-      const candidates = options
-        .map((option, index) => ({
-          index,
-          box: option.getBoundingClientRect(),
-        }))
-        .filter(({ box }) =>
-          down ? box.top >= from.bottom - 2 : box.bottom <= from.top + 2,
-        )
-        .sort(
-          (a, b) =>
-            Math.abs(a.box.top - from.top) - Math.abs(b.box.top - from.top) ||
-            Math.abs((a.box.left + a.box.right) / 2 - center) -
-              Math.abs((b.box.left + b.box.right) / 2 - center),
-        );
-      next = candidates[0]?.index ?? step;
-    } else return;
+    const startsAt = layout.sections.findIndex(({ id }) => id === active);
+    const cursor =
+      selected ??
+      emojiCell(
+        layout.sections
+          .slice(startsAt)
+          .find((section) => section.entries.length) ??
+          layout.sections.find((section) => section.entries.length),
+        0,
+      );
+    if (!cursor) return;
+    if (inSearch && event.key === "ArrowDown") {
+      event.preventDefault();
+      grid.current?.focus({ preventScroll: true });
+      select(cursor);
+      reveal(cursor);
+      return;
+    }
+    if (inSearch && (term || !["ArrowLeft", "ArrowRight"].includes(event.key)))
+      return;
+    const next = selected
+      ? emojiMove(layout, selected, event.key, view.height)
+      : navigationKeys.has(event.key)
+        ? cursor
+        : undefined;
+    if (!next) return;
     event.preventDefault();
-    next = Math.min(entries.length - 1, Math.max(0, next));
-    setActive(entryKey(entries[next]));
-    options[next]?.scrollIntoView({ block: "nearest" });
+    select(next);
+    reveal(next, !term && next.section.id !== selected?.section.id);
   }
-  function section(title: string, group: readonly PickEntry[]) {
-    if (!group.length) return null;
-    return (
-      // biome-ignore lint/a11y/useSemanticElements: Groups options inside the listbox.
-      <div role="group" aria-label={title} className="composer-emoji-group">
-        <div className="composer-emoji-group__title" aria-hidden="true">
-          {title}
-        </div>
-        <div
-          className="composer-emoji-options"
-          data-search={Boolean(term) || undefined}
-        >
-          {group.map((entry) => (
-            <button
-              type="button"
-              id={optionId(entry)}
-              key={entryKey(entry)}
-              role="option"
-              tabIndex={-1}
-              aria-label={entry.name}
-              aria-selected={selected === entry}
-              onPointerDown={(event) => event.preventDefault()}
-              onPointerMove={({ clientX, clientY }) => {
-                // Scrolling can put a different tile under a stationary mouse.
-                if (
-                  pointer.current?.x === clientX &&
-                  pointer.current.y === clientY
-                )
-                  return;
-                pointer.current = { x: clientX, y: clientY };
-                setActive(entryKey(entry));
-              }}
-              onClick={() => choose(entry)}
-            >
-              <span className="composer-emoji-face" aria-hidden="true">
-                <EmojiFace entry={entry} account={account} />
-              </span>
-              {term && (
-                <span className="composer-emoji-names">
-                  <strong>:{entry.name}:</strong>{" "}
-                  {entry.kind === "standard" && entry.aliases.length > 0 && (
-                    <small>
-                      {entry.aliases.map((alias) => `:${alias}:`).join(" ")}
-                    </small>
-                  )}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-      </div>
-    );
-  }
+
   function searchFor(value: string, commit = !composing) {
     setQuery(value);
     if (!commit) return;
     const next = value.trim().replaceAll(":", "").toLowerCase();
     if (next === term) return;
-    if (!term) {
+    if (!term)
       browsePosition.current = {
-        top: list.current?.scrollTop ?? 0,
-        key: activeKey,
+        position: emojiPosition(
+          layout,
+          list.current?.scrollTop ?? physicalTop.current,
+        ),
+        selection,
       };
-    }
-    setActive(next ? undefined : browsePosition.current.key);
-    restoreScroll.current = next ? 0 : browsePosition.current.top;
-    setShownSearch(firstStandardPage);
+    setSelection(next ? undefined : browsePosition.current?.selection);
     setTerm(next);
+  }
+
+  function renderCell(
+    section: (typeof layout.sections)[number],
+    index: number,
+  ) {
+    const cell = emojiCell(section, index);
+    if (!cell) return null;
+    const { entry } = cell;
+    const key = optionId(cell);
+    return (
+      // biome-ignore lint/a11y/useSemanticElements: A virtualized gridcell activates this actual button.
+      <button
+        type="button"
+        id={key}
+        key={emojiKey(entry)}
+        role="gridcell"
+        tabIndex={-1}
+        aria-label={entry.name}
+        aria-colindex={(index % columns) + 1}
+        aria-selected={
+          selected?.section === section && selected.index === index
+        }
+        data-name={entry.name}
+        onPointerDown={(event) => {
+          endHold();
+          held.current = undefined;
+          if (event.pointerType === "mouse") event.preventDefault();
+          else if (event.pointerType === "touch" && event.isPrimary) {
+            const { clientX, clientY } = event;
+            touch.current = {
+              x: clientX,
+              y: clientY,
+              timer: setTimeout(() => {
+                held.current = key;
+                select(cell);
+              }, 350),
+            };
+          }
+        }}
+        onPointerMove={({ clientX, clientY, pointerType }) => {
+          if (pointerType === "touch") {
+            const press = touch.current;
+            if (press && Math.hypot(clientX - press.x, clientY - press.y) > 8)
+              endHold();
+            return;
+          }
+          if (pointer.current?.x === clientX && pointer.current.y === clientY)
+            return;
+          pointer.current = { x: clientX, y: clientY };
+          select(cell);
+        }}
+        onPointerUp={endHold}
+        onPointerCancel={endHold}
+        onContextMenu={(event) => event.preventDefault()}
+        onClick={() => {
+          const previewed = held.current === key;
+          held.current = undefined;
+          if (!previewed) choose(entry);
+        }}
+      >
+        <span className="composer-emoji-face" aria-hidden="true">
+          <EmojiFace entry={entry} account={account} />
+        </span>
+        {term && (
+          <span className="composer-emoji-names" aria-hidden="true">
+            <strong>:{entry.name}:</strong>{" "}
+            {entry.kind === "standard" && entry.aliases.length > 0 && (
+              <small>
+                {entry.aliases.map((alias) => `:${alias}:`).join(" ")}
+              </small>
+            )}
+          </span>
+        )}
+      </button>
+    );
   }
   return (
     <EmojiPaletteDialog
@@ -408,6 +670,7 @@ export function ComposerEmojiPicker({
             aria-controls={`${id}-options`}
             aria-expanded="true"
             aria-activedescendant={selected && optionId(selected)}
+            aria-haspopup="grid"
             autoComplete="off"
             spellCheck={false}
             placeholder={text.search}
@@ -418,7 +681,7 @@ export function ComposerEmojiPicker({
               setComposing(false);
               searchFor(event.currentTarget.value, true);
             }}
-            onKeyDown={move}
+            onKeyDown={(event) => move(event, true)}
           />
           {query && (
             <button
@@ -447,78 +710,143 @@ export function ComposerEmojiPicker({
         </div>
       }
     >
-      <div className="composer-emoji-scroll" ref={list}>
+      {!term && (
+        <EmojiCategoryNav
+          groups={groups}
+          active={active}
+          label={text.categories}
+          gridId={id}
+          go={go}
+        />
+      )}
+      <div
+        className="composer-emoji-scroll"
+        ref={list}
+        onScroll={(event) => updateTop(event.currentTarget.scrollTop)}
+      >
+        {/* biome-ignore lint/a11y/useSemanticElements: The continuous windowed grid uses positioned rows. */}
         <div
           id={`${id}-options`}
-          role="listbox"
+          ref={grid}
+          role="grid"
+          tabIndex={layout.rowCount ? 0 : -1}
           aria-label={term ? text.results : text.title}
+          aria-rowcount={layout.rowCount}
+          aria-colcount={columns}
+          aria-activedescendant={selected && optionId(selected)}
+          onKeyDown={(event) => {
+            if (event.target === grid.current) move(event, false);
+          }}
         >
-          {term ? (
-            section(text.results, entries)
-          ) : (
-            <>
-              {section(text.standard, standardEntries)}
-              {section(text.custom, remote)}
-            </>
+          {layout.sections.map((section) => (
+            // biome-ignore lint/a11y/useSemanticElements: Each portion groups its windowed rows.
+            <div
+              key={section.id}
+              id={`${id}-group-${section.id}`}
+              className="composer-emoji-group"
+              role="rowgroup"
+              aria-label={section.title}
+              data-category={section.id}
+            >
+              <div className="composer-emoji-group__title" aria-hidden="true">
+                {section.title}
+              </div>
+              <div
+                className="composer-emoji-rows"
+                style={{ blockSize: section.rows * rowSize }}
+              >
+                {emojiWindow(layout, section, top, view.height, selected).map(
+                  (row) => (
+                    // biome-ignore lint/a11y/useSemanticElements: Grid rows are positioned inside the scrolling window.
+                    <div
+                      key={row}
+                      role="row"
+                      tabIndex={-1}
+                      aria-rowindex={section.firstRow + row + 1}
+                      className="composer-emoji-row"
+                      data-search={Boolean(term) || undefined}
+                      style={{
+                        insetBlockStart: row * rowSize,
+                        blockSize: rowSize,
+                        gridTemplateColumns: term
+                          ? "minmax(0, 1fr)"
+                          : `repeat(${columns}, ${cellSize}px)`,
+                      }}
+                    >
+                      {Array.from(
+                        {
+                          length: Math.min(
+                            columns,
+                            section.entries.length - row * columns,
+                          ),
+                        },
+                        (_, column) =>
+                          renderCell(section, row * columns + column),
+                      )}
+                    </div>
+                  ),
+                )}
+              </div>
+              {section.tail && (
+                <div
+                  className="composer-emoji-pagination"
+                  ref={section.id === "custom" ? edge : undefined}
+                >
+                  {section.id === "recent" ? (
+                    <p className="composer-emoji-state">{text.recentEmpty}</p>
+                  ) : waiting ? (
+                    <p className="composer-emoji-state" role="status">
+                      {text.loading}
+                    </p>
+                  ) : failed ? (
+                    <>
+                      <p className="composer-emoji-state" role="status">
+                        {text.problem}
+                      </p>
+                      <button
+                        type="button"
+                        className="composer-emoji-more"
+                        onClick={() => {
+                          search.current?.focus({ preventScroll: true });
+                          void results?.readNext({ retry: true });
+                        }}
+                      >
+                        {text.retry}
+                      </button>
+                    </>
+                  ) : (
+                    !section.entries.length && (
+                      <p className="composer-emoji-state">{text.customEmpty}</p>
+                    )
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+          {layout.endSpace > 0 && (
+            <div aria-hidden="true" style={{ blockSize: layout.endSpace }} />
           )}
         </div>
-        {!entries.length &&
+        {term &&
+          !layout.rowCount &&
           !waiting &&
-          localSearch &&
-          localSearch !== "failed" &&
+          local &&
+          local !== "failed" &&
           !failed && (
             <div className="composer-emoji-empty" role="status">
               <strong>{text.noResults}</strong>
               <p>{text.noResultsHelp}</p>
             </div>
           )}
-        {(!localSearch || localSearch === "failed") && (
+        {(!local || local === "failed") && (
           <p className="composer-emoji-state" role="status">
-            {localSearch === "failed" ? text.localProblem : text.localLoading}
+            {local === "failed" ? text.localProblem : text.localLoading}
           </p>
-        )}
-        {hasBrowseEnd && (
-          <div ref={edge} className="composer-emoji-pagination">
-            {waiting && (
-              <p className="composer-emoji-state" role="status">
-                {text.loading}
-              </p>
-            )}
-            {failed && (
-              <>
-                <p className="composer-emoji-state" role="status">
-                  {text.problem}
-                </p>
-                <button
-                  type="button"
-                  className="composer-emoji-more"
-                  onClick={() => {
-                    search.current?.focus({ preventScroll: true });
-                    void results?.readNext({ retry: true });
-                  }}
-                >
-                  {text.retry}
-                </button>
-              </>
-            )}
-          </div>
         )}
         {term && (waiting || failed) && (
           <p className="composer-emoji-state" role="status">
             {waiting ? text.loading : text.problem}
           </p>
-        )}
-        {standard.length > shown && (
-          <button
-            type="button"
-            className="composer-emoji-more"
-            onClick={() => {
-              const setShown = term ? setShownSearch : setShownStandard;
-              setShown((previous) => previous + firstStandardPage);
-            }}
-          >
-            {text.more}
-          </button>
         )}
       </div>
       <div aria-hidden="true" className="composer-emoji-preview">
@@ -526,19 +854,27 @@ export function ComposerEmojiPicker({
           <>
             <span className="composer-emoji-face">
               <EmojiFace
-                key={entryKey(selected)}
-                entry={selected}
+                key={emojiKey(selected.entry)}
+                entry={selected.entry}
                 account={account}
               />
             </span>
             <div>
-              <strong>:{selected.name}:</strong>
+              <strong title={selected.entry.name}>
+                :{selected.entry.name}:
+              </strong>
               <small>
-                {selected.kind === "standard" && selected.aliases.length
-                  ? selected.aliases.map((alias) => `:${alias}:`).join(" ")
-                  : selected.kind === "custom"
+                {selected.entry.kind === "standard" &&
+                selected.entry.aliases.length
+                  ? selected.entry.aliases
+                      .map((alias) => `:${alias}:`)
+                      .join(" ")
+                  : selected.entry.kind === "custom"
                     ? text.custom
-                    : text.standard}
+                    : selected.section.id === "recent" ||
+                        selected.section.id === "results"
+                      ? text.standard
+                      : selected.section.title}
               </small>
             </div>
           </>

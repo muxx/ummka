@@ -245,7 +245,7 @@ test("horizontal arrows edit a nonempty emoji query without moving the active re
   );
   const search = picker.getByRole<HTMLInputElement>("combobox");
   fireEvent.change(search, { target: { value: "heart" } });
-  const options = await picker.findAllByRole("option");
+  const options = await picker.findAllByRole("gridcell");
   expect(options.length).toBeGreaterThan(1);
   for (const option of options) option.scrollIntoView = vi.fn();
   fireEvent.pointerMove(options[1]);
@@ -297,7 +297,7 @@ test("the emoji picker preserves both drafts and aborts a closed account’s sea
   const search = within(picker).getByRole("combobox");
   expect(document.activeElement).toBe(search);
   fireEvent.change(search, { target: { value: "thumbsup" } });
-  await within(picker).findByRole("option", { name: "+1" });
+  await within(picker).findByRole("gridcell", { name: "+1" });
   fireEvent.keyDown(search, { key: "Enter" });
   expect(replyField.value).toBe("👍Будет ответ");
   expect(replyField.selectionStart).toBe(7);
@@ -469,7 +469,7 @@ test("switching the signed editor revokes the old image even if the new catalog 
   const open = () =>
     fireEvent.click(screen.getByRole("button", { name: "Вставить эмодзи" }));
   open();
-  const old = await screen.findByRole("option", { name: "account_only_old" });
+  const old = await screen.findByRole("gridcell", { name: "account_only_old" });
   const oldIntersection = await intersection(old);
   expect(connection.readCustomEmojiImage).not.toHaveBeenCalled();
   act(() => oldIntersection(false));
@@ -485,7 +485,7 @@ test("switching the signed editor revokes the old image even if the new catalog 
   expect(revokeUrl.mock.calls).toEqual([["blob:old-account-face"]]);
   expect(screen.queryByRole("dialog")).toBeNull();
   open();
-  const replacement = await screen.findByRole("option", {
+  const replacement = await screen.findByRole("gridcell", {
     name: "account_only_new",
   });
   const newIntersection = await intersection(replacement);
@@ -498,7 +498,9 @@ test("switching the signed editor revokes the old image even if the new catalog 
     expect.any(AbortSignal),
   );
   expect(replacement.querySelector("img")).toBeNull();
-  expect(screen.queryByRole("option", { name: "account_only_old" })).toBeNull();
+  expect(
+    screen.queryByRole("gridcell", { name: "account_only_old" }),
+  ).toBeNull();
   expect(createUrl).toHaveBeenCalledTimes(1);
 });
 
