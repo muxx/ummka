@@ -114,6 +114,8 @@ export async function checkWindowEvents(
         reconciled = true;
         return;
       }
+      if (notice.kind !== "posts")
+        throw Error("unexpected membership in the replayed-post fixture");
       if (!notice.changes.length || notice.changes.length > 32)
         throw Error("invalid burst size");
       largest = Math.max(largest, notice.changes.length);

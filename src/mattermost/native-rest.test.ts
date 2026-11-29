@@ -838,6 +838,7 @@ test("opens a native account by installation and user ID", async () => {
     "openRecentMentions",
     "openRecipientConversation",
     "patchTeamChannel",
+    "presence",
     "readAccountDirectory",
     "readAssociatedMentionGroups",
     "readChannelBookmarks",
@@ -924,6 +925,13 @@ test("opens a native account by installation and user ID", async () => {
     "updateSidebarCategory",
     "viewChannel",
   ]);
+  const changed = vi.fn();
+  connection.presence.watch([userId], changed);
+  await connection.close();
+  expect(changed).toHaveBeenCalledOnce();
+  expect(() => connection.presence.watch([userId], changed)).toThrow();
+  expect(ipc).toHaveBeenNthCalledWith(2, "close_rest_connection", { rid: 9 });
+  expect(ipc).toHaveBeenCalledTimes(2);
 });
 
 test("local recent search operations discard results after their account closes", async () => {

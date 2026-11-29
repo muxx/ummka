@@ -118,7 +118,7 @@ pub(crate) fn prepare_original_acquisition<R: Runtime>(
         return Err(TransportError::OperationDenied.into());
     }
     let owner = session(&webview, rid)?;
-    if owner.http.account_user_id().is_none() {
+    if owner.http.account().is_none() {
         return Err(TransportError::SessionUnavailable.into());
     }
     Ok(owner.open_resources()?.add(Acquisition {

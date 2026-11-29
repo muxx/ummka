@@ -3,7 +3,11 @@ use crate::realtime::{
     ChannelPostChange, Continuity, EventActivity, EventAvailability, EventConnectionError,
     EventRoute, EventSettings,
 };
+use crate::sessions::Account;
 use serde::Serialize;
+
+mod membership;
+use membership::OwnChannelMembership;
 use tauri::{ResourceId, Runtime, Webview, ipc::Channel};
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -12,6 +16,7 @@ use uuid::Uuid;
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Notice {
     Posts { changes: Vec<ChannelPostChange> },
+    OwnChannelMembership(OwnChannelMembership),
     Reconcile,
 }
 
@@ -80,7 +85,7 @@ pub(crate) fn prepare_channel_observer<R: Runtime>(
     let owner = session(&webview, rid)?;
     owner
         .http
-        .account_user_id()
+        .account()
         .ok_or(ExchangeError::InvalidExchangeState)?;
     let _open = owner.open_resources()?;
     let mut window = owner.events.lock().unwrap();
@@ -236,11 +241,12 @@ async fn deliver(
 
 enum Address {
     Post(ChannelPostChange),
+    Membership(OwnChannelMembership),
     Reconcile,
 }
 
 struct WindowSink {
-    user: String,
+    account: Account,
     owner: std::sync::Arc<Session>,
     observer: String,
     events: Channel<EventPacket>,
@@ -257,30 +263,36 @@ impl crate::realtime::EventConsumer for WindowSink {
         if continuity == Continuity::ReplacedConnection {
             return Ok(Some(Address::Reconcile));
         }
+        if let Some(change) = OwnChannelMembership::project(&event, &self.account)? {
+            return Ok(Some(Address::Membership(change)));
+        }
         event
-            .channel_post_change(&self.user)
+            .channel_post_change(self.account.user_id())
             .map(|change| change.map(Address::Post))
     }
     async fn apply(&mut self, addresses: Vec<Address>) -> Result<(), EventConnectionError> {
         let mut changes = Vec::new();
         for address in addresses {
-            match address {
-                Address::Post(post) => changes.push(post),
-                Address::Reconcile => {
-                    if !changes.is_empty() {
-                        deliver(
-                            &self.owner,
-                            &self.observer,
-                            &self.events,
-                            Notice::Posts {
-                                changes: std::mem::take(&mut changes),
-                            },
-                        )
-                        .await?;
-                    }
-                    deliver(&self.owner, &self.observer, &self.events, Notice::Reconcile).await?;
+            let notice = match address {
+                Address::Post(post) => {
+                    changes.push(post);
+                    continue;
                 }
+                Address::Membership(change) => Notice::OwnChannelMembership(change),
+                Address::Reconcile => Notice::Reconcile,
+            };
+            if !changes.is_empty() {
+                deliver(
+                    &self.owner,
+                    &self.observer,
+                    &self.events,
+                    Notice::Posts {
+                        changes: std::mem::take(&mut changes),
+                    },
+                )
+                .await?;
             }
+            deliver(&self.owner, &self.observer, &self.events, notice).await?;
         }
         if !changes.is_empty() {
             deliver(
@@ -310,12 +322,12 @@ pub(crate) async fn run_channel_observer<R: Runtime>(
         .current(&observer)
         .and_then(|listener| listener.receiver.take())
         .ok_or(ExchangeError::InvalidExchangeState)?;
-    let user = owner
+    let account = owner
         .http
-        .account_user_id()
+        .account()
         .ok_or(ExchangeError::InvalidExchangeState)?;
     let sink = WindowSink {
-        user: user.to_owned(),
+        account: account.clone(),
         owner: owner.clone(),
         observer,
         events,

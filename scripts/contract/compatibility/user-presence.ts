@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { accountPresence } from "../../../src/mattermost/account-presence.ts";
 import {
   Configuration,
   ResponseError,
@@ -52,6 +53,27 @@ export async function checkUserPresence(
       (error: unknown) =>
         error instanceof ResponseError && error.response.status === 400,
     );
+  }
+  const observed = accountPresence(
+    new Configuration({ basePath, accessToken: reader.token }),
+  );
+  try {
+    await new Promise<void>((resolve, reject) => {
+      observed.watch([reader.id, peer.id, peer.id, unknown], (issue) => {
+        if (issue) reject(Error(issue));
+        else resolve();
+      });
+      observed.setActive(true);
+    });
+    const peerPresence = observed.get(peer.id);
+    assert.equal(peerPresence?.status, "dnd");
+    assert.equal(peerPresence.manual, true);
+    assert.equal(peerPresence.dndEndTime, minute);
+    assert.ok(Number.isSafeInteger(peerPresence.lastActivityAt));
+    assert.equal(observed.get(unknown)?.status, "offline");
+    assert.equal(observed.get(reader.id)?.userId, reader.id);
+  } finally {
+    observed.close();
   }
   const anonymous = new StatusApi(new Configuration({ basePath }));
   await assert.rejects(

@@ -23,6 +23,7 @@ import { accountFollowedThreads } from "./account-followed-threads.ts";
 import { accountMembership } from "./account-membership.ts";
 import { accountPostCollections } from "./account-post-collections.ts";
 import { accountPostReactions } from "./account-post-reactions.ts";
+import { accountPresence } from "./account-presence.ts";
 import {
   type ProfileImageIdentity,
   readProfileImage,
@@ -217,6 +218,7 @@ export async function openAccountRestConnection(
   const channels = new ChannelsApi(config);
   const files = new FilesApi(config);
   const activity = createPostActivity();
+  const presence = accountPresence(config);
   const historyChanges = createChannelHistoryChanges();
   const savedPosts = createSavedPostState();
   const accountLifetime = new AbortController();
@@ -229,6 +231,7 @@ export async function openAccountRestConnection(
     retired = reason;
     accountLifetime.abort("cancelled");
     activity.close();
+    presence.close();
     historyChanges.close();
     savedPosts.close();
   }
@@ -351,6 +354,7 @@ export async function openAccountRestConnection(
   }
   return {
     ...connection,
+    presence,
     resolveConversationIdentifier(
       target: Extract<ChannelsTarget, { kind: "conversation" }>,
       known?: KnownChannelName,

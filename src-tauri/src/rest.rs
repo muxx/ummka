@@ -3,7 +3,9 @@ pub mod mobile_file_policy;
 use crate::installation_url::{has_credentials, parse_canonical};
 use crate::native_http::NativeHttp;
 pub use crate::native_http::TransportError;
-use crate::sessions::{AccountSession, AccountSessions, SessionToken, is_credential_header};
+use crate::sessions::{
+    Account, AccountSession, AccountSessions, SessionToken, is_credential_header,
+};
 use reqwest::header::CONTENT_TYPE;
 use reqwest::{Request, Response, Url};
 use serde::Deserialize;
@@ -278,10 +280,8 @@ impl RestConnection {
         Ok(crate::realtime::AccountEvents::new(self))
     }
 
-    pub(crate) fn account_user_id(&self) -> Option<&str> {
-        self.account
-            .as_ref()
-            .map(|session| session.account().user_id())
+    pub(crate) fn account(&self) -> Option<&Account> {
+        self.account.as_deref().map(AccountSession::account)
     }
 
     pub(crate) fn event_route(

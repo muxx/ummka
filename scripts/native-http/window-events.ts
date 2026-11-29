@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { eventTextFrame, upgradeEventSocket } from "./event-socket.ts";
+import { sendWindowMembershipEvents } from "./window-membership-events.ts";
 
 export function windowEventsFixture() {
   const channel = "b".repeat(26);
@@ -44,6 +45,11 @@ export function windowEventsFixture() {
       );
       assert.equal(req.headers.cookie, undefined);
       visits++;
+      if (visits === 5 || visits === 6) {
+        upgradeEventSocket(req, socket);
+        sendWindowMembershipEvents(socket, url, visits === 6, post);
+        return;
+      }
       const expected = [
         "?connection_id=&sequence_number=0",
         `?connection_id=${queue}&sequence_number=1`,
@@ -71,7 +77,7 @@ export function windowEventsFixture() {
       }
     },
     verify() {
-      assert.equal(visits, 4);
+      assert.equal(visits, 6);
     },
   };
 }

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { readOwnChannelMembership } from "../../../src/mattermost/own-channel-membership.ts";
 import {
   ChannelsApi,
   Configuration,
+  PostsApi,
   ResponseError,
 } from "../../../vendor/mattermost/index.js";
-import { type FixtureFrame, subscribe } from "./event-stream.ts";
+import { type FixtureFrame, resumeUntil, subscribe } from "./event-stream.ts";
 
 type Member = { id: string; token: string };
 type CreateFixture = (
@@ -40,13 +42,12 @@ export async function checkChannelMembershipEvents(
   const open = await room("open", "O");
   const privateRoom = await room("private", "P");
   const control = await room("control", "O");
-  const api = (user: Member) =>
-    new ChannelsApi(
-      new Configuration({
-        basePath: base,
-        accessToken: user.token,
-      }),
-    );
+  const config = (user: Member) =>
+    new Configuration({
+      basePath: base,
+      accessToken: user.token,
+    });
+  const api = (user: Member) => new ChannelsApi(config(user));
   await api(subject).addChannelMember({
     channelId: control,
     addChannelMemberRequest: { userId: subject.id },
@@ -120,6 +121,89 @@ export async function checkChannelMembershipEvents(
       });
     }
   }
+
+  async function checkReplayedRemoval() {
+    const { id: postId } = await new PostsApi(config(observer)).createPost({
+      createPostRequest: {
+        channelId: privateRoom,
+        message: "The membership event still needs verification",
+      },
+    });
+    assert.ok(postId);
+    const delayed = subscribe(base, subject.token, "", 0);
+    let queue: string;
+    try {
+      const hello = await delayed.until((frame) => frame.event === "hello");
+      assert.ok(hello.data?.connection_id);
+      queue = hello.data.connection_id;
+    } finally {
+      await delayed.close();
+    }
+
+    await check(privateRoom, observer, "user_removed");
+    const member = () =>
+      api(subject).getChannelMember({ channelId: privateRoom, userId: "me" });
+    const posts = new PostsApi(config(subject));
+    const history = () =>
+      posts.getPostsForChannel({
+        channelId: privateRoom,
+        page: 0,
+        perPage: 60,
+      });
+    for (const read of [member, history]) {
+      try {
+        await read();
+        assert.fail("Removed account still read the private channel");
+      } catch (error) {
+        assert(error instanceof ResponseError);
+        assert.equal(error.response.status, 403);
+        assert.equal(
+          (await error.response.json()).id,
+          "api.context.permissions.app_error",
+        );
+      }
+    }
+    await check(privateRoom, observer, "user_added");
+
+    const { stream: replay } = await resumeUntil(
+      base,
+      subject.token,
+      queue,
+      delayed.nextSequence,
+      (frame) =>
+        frame.event === "user_removed" &&
+        frame.data?.channel_id === privateRoom &&
+        frame.broadcast?.user_id === subject.id,
+    );
+    try {
+      const current = await member();
+      assert.deepEqual(
+        [current.channelId, current.userId],
+        [privateRoom, subject.id],
+      );
+      assert.equal(
+        await readOwnChannelMembership(
+          config(subject),
+          subject.id,
+          teamId,
+          privateRoom,
+        ),
+        "member",
+      );
+      assert((await history()).order?.includes(postId));
+      await replay.until(
+        (frame) =>
+          frame.event === "user_added" &&
+          frame.broadcast?.channel_id === privateRoom &&
+          frame.broadcast.user_id === subject.id,
+      );
+    } finally {
+      await replay.close();
+    }
+    console.log(
+      `Mattermost ${version} replayed removal before a new invitation, while the signed member could already read the restored membership and original post.`,
+    );
+  }
   try {
     await Promise.all(
       streams.map((stream) => stream.until((frame) => frame.event === "hello")),
@@ -131,6 +215,7 @@ export async function checkChannelMembershipEvents(
     await check(privateRoom, observer, "user_added");
     await check(privateRoom, subject, "user_removed");
     await check(privateRoom, observer, "user_added");
+    await checkReplayedRemoval();
     await check(privateRoom, observer, "user_removed");
     await assert.rejects(
       api(subject).addChannelMember({
@@ -163,6 +248,6 @@ export async function checkChannelMembershipEvents(
     await Promise.all(streams.map((stream) => stream.close()));
   }
   console.log(
-    `Mattermost ${version} verified 16 personal and channel membership events for two ordinary users and no event from a denied private join.`,
+    `Mattermost ${version} verified 20 personal and channel membership events for two ordinary users and no event from a denied private join.`,
   );
 }
