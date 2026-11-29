@@ -26,6 +26,7 @@ async function controlStep(
     | "inbox-hidden"
     | "inbox-back"
     | "inbox-verify"
+    | "directory-create-tap"
     | "directory-create-ime-back"
     | "directory-create-back"
     | "directory-create-release"
@@ -213,20 +214,12 @@ export async function checkThreadInboxWindow(url: string) {
       await account.close();
     }
     await controlStep(url, "inbox-verify");
-    await checkCreateChannelWindow(
-      host,
-      android
-        ? {
-            dismissKeyboard: (field) =>
-              controlStep(url, "directory-create-ime-back", field),
-            back: () => controlStep(url, "directory-create-back"),
-          }
-        : undefined,
-      () => controlStep(url, "directory-create-release"),
-    );
-    await controlStep(url, "directory-create-verify");
-    let keyboardDownHeight = 0;
-    async function tapEditControl(action: HTMLElement) {
+    async function tapChannelControl(
+      action: HTMLElement,
+      step:
+        | "directory-create-tap"
+        | "channel-edit-tap-action" = "channel-edit-tap-action",
+    ) {
       const { left, top, width, height } = action.getBoundingClientRect();
       if (
         !action.contains(
@@ -242,11 +235,26 @@ export async function checkThreadInboxWindow(url: string) {
         },
         { once: true },
       );
-      await controlStep(url, "channel-edit-tap-action", action);
+      await controlStep(url, step, action);
       await waitFor(() => {
         if (!received) throw Error(`Android did not tap ${action.textContent}`);
       });
     }
+    await checkCreateChannelWindow(
+      host,
+      android
+        ? {
+            open: (trigger) =>
+              tapChannelControl(trigger, "directory-create-tap"),
+            dismissKeyboard: () =>
+              controlStep(url, "directory-create-ime-back"),
+            back: () => controlStep(url, "directory-create-back"),
+          }
+        : undefined,
+      () => controlStep(url, "directory-create-release"),
+    );
+    await controlStep(url, "directory-create-verify");
+    let keyboardDownHeight = 0;
     await checkEditChannelWindow(
       host,
       async (step, field) => {
@@ -315,7 +323,7 @@ export async function checkThreadInboxWindow(url: string) {
               }
               throw error;
             }
-            await tapEditControl(action);
+            await tapChannelControl(action);
           }
         : undefined,
       android
@@ -323,7 +331,7 @@ export async function checkThreadInboxWindow(url: string) {
             // Open the keyboard in the composer before testing its dismissal via the title.
             if (composer)
               await controlStep(url, "channel-edit-show-keyboard", composer);
-            await tapEditControl(trigger);
+            await tapChannelControl(trigger);
           }
         : undefined,
     );

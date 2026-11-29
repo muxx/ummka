@@ -19,7 +19,7 @@ function membershipGate() {
 export function threadInboxWindowFixture(
   isAndroid: () => boolean,
   back: () => Promise<void>,
-  imeBack: (x: number, y: number) => Promise<void>,
+  imeBack: (point?: readonly [number, number]) => Promise<void>,
   editTouch: (
     action: "show-keyboard" | "tap-action",
     x: number,
@@ -148,11 +148,15 @@ export function threadInboxWindowFixture(
     } else if (path === "system/ping" && query.step?.startsWith("directory-")) {
       assert.equal(req.method, "GET");
       assert.equal(req.headers.authorization, undefined);
-      if (query.step === "directory-create-ime-back") {
+      if (query.step === "directory-create-tap") {
         assert.ok(isAndroid());
         const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(query.point);
         assert.ok(point);
-        await imeBack(Number(point[1]), Number(point[2]));
+        await editTouch("tap-action", Number(point[1]), Number(point[2]));
+      } else if (query.step === "directory-create-ime-back") {
+        assert.ok(isAndroid());
+        assert.equal(query.point, undefined);
+        await imeBack();
         creationRequests.push("ime-back");
       } else if (query.step === "directory-create-back") {
         assert.ok(isAndroid());
@@ -225,7 +229,7 @@ export function threadInboxWindowFixture(
           const x = Number(point[1]),
             y = Number(point[2]);
           if (query.step === "channel-edit-ime-back") {
-            await imeBack(x, y);
+            await imeBack([x, y]);
             editRequests.push("ime-back");
           } else {
             await editTouch(

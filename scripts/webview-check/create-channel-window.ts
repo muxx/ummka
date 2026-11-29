@@ -6,13 +6,15 @@ export async function checkCreateChannelWindow(
   host: HTMLElement,
   android:
     | {
-        dismissKeyboard: (field: HTMLInputElement) => Promise<void>;
+        open: (trigger: HTMLElement) => Promise<void>;
+        dismissKeyboard: () => Promise<void>;
         back: () => Promise<void>;
       }
     | undefined,
   publishMembership: () => Promise<void>,
 ) {
   const ui = within(host);
+  const keyboardDownHeight = window.visualViewport?.height;
   const click = (element: HTMLElement) =>
     flushSync(() => fireEvent.click(element));
   const input = (element: HTMLElement, value: string) =>
@@ -27,7 +29,8 @@ export async function checkCreateChannelWindow(
   const trigger = await catalog.findByRole("button", {
     name: "Create channel",
   });
-  click(trigger);
+  if (android) await android.open(trigger);
+  else click(trigger);
   const first = await ui.findByRole<HTMLDialogElement>("dialog", {
     name: "Create channel",
   });
@@ -47,8 +50,31 @@ export async function checkCreateChannelWindow(
     throw Error("A private-only role must keep the access on Private");
   if (android) {
     input(name, "Unsaved channel");
-    await android.dismissKeyboard(name);
-    if (!first.open || !first.isConnected || name.value !== "Unsaved channel")
+    await waitFor(() => {
+      const viewport = window.visualViewport;
+      const rect = name.getBoundingClientRect();
+      const x = rect.x + rect.width / 2;
+      const y = rect.y + rect.height / 2;
+      if (
+        !viewport ||
+        keyboardDownHeight === undefined ||
+        viewport.height >= keyboardDownHeight ||
+        y < viewport.offsetTop ||
+        y >= viewport.offsetTop + viewport.height ||
+        document.activeElement !== name ||
+        document.elementFromPoint(x, y) !== name
+      )
+        throw Error(
+          `The create name is not focused and tappable with the Android keyboard (name center ${x},${y}, visual viewport ${viewport?.offsetTop}+${viewport?.height}, keyboard down ${keyboardDownHeight})`,
+        );
+    });
+    await android.dismissKeyboard();
+    if (
+      !first.open ||
+      !first.isConnected ||
+      document.activeElement !== name ||
+      name.value !== "Unsaved channel"
+    )
       throw Error("Back from the keyboard closed or changed the create form");
     await android.back();
   } else click(within(first).getByRole("button", { name: "Cancel" }));
