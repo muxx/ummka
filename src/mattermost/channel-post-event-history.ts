@@ -1,13 +1,18 @@
 import { type PostsApi, ResponseError } from "../../vendor/mattermost/index.js";
 import type { ChannelPostChange } from "./account-channel-events.ts";
-import type { ChannelRefreshResult } from "./channel-history-refresh.ts";
-import { channelPostChange } from "./channel-post-records.ts";
+import {
+  channelPostChange,
+  type ChannelPostChange as StoredChange,
+} from "./channel-post-records.ts";
 import { isMattermostId } from "./model-fields.ts";
 
 type PostChange = ReturnType<typeof channelPostChange>;
+export type PostEventWrite =
+  | { kind: "applied"; changes: StoredChange[] }
+  | { kind: "superseded" };
 type Writer = {
   begin(channelId: string): Promise<number>;
-  store(load: number, changes: PostChange[]): Promise<ChannelRefreshResult>;
+  store(load: number, changes: PostChange[]): Promise<PostEventWrite>;
   cancel(load: number): Promise<void>;
 };
 
@@ -64,6 +69,10 @@ export async function applyPostEventHistory(
     await writer.cancel(load);
     throw error;
   }
-  const result = await writer.store(load, changes);
-  return { result, changes, ...(refused.length && { refused }) };
+  const stored = await writer.store(load, changes);
+  return {
+    result: { kind: stored.kind },
+    changes: stored.kind === "applied" ? stored.changes : [],
+    ...(refused.length && { refused }),
+  };
 }

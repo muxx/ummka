@@ -10,11 +10,15 @@ export async function respondToPostMutation(
   user: string,
   submissions: ReturnType<typeof submissionFixture>,
 ) {
-  const root = "v".repeat(26);
-  const replyId = "j".repeat(26);
+  const root = "ownpostroot".padEnd(26, "0");
+  const replyId = "ownpostreply".padEnd(26, "0");
   const replyPath = `/team/chat/api/v4/posts/${replyId}`;
+  const rootRemove =
+    req.method === "DELETE" &&
+    url.pathname === `/team/chat/api/v4/posts/${root}`;
   const history = url.pathname === `${replyPath}/edit_history`;
   if (
+    rootRemove ||
     history ||
     url.pathname === replyPath ||
     url.pathname === `${replyPath}/patch`
@@ -89,7 +93,7 @@ export async function respondToPostMutation(
     res
       .writeHead(200, { "Content-Type": "application/json" })
       .end(JSON.stringify({ status: "OK" }));
-    return "delete-post";
+    return rootRemove ? "delete-own-root" : "delete-post";
   }
   const path = "/api/v4/posts";
   const prefix = url.pathname === "/team/chat" + path;
@@ -117,7 +121,7 @@ export async function respondToPostMutation(
   res.writeHead(201, { "Content-Type": "application/json" }).end(
     JSON.stringify({
       ...expected,
-      id: prefix ? "j".repeat(26) : root,
+      id: prefix ? replyId : root,
       user_id: user,
     }),
   );

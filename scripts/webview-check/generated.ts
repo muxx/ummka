@@ -1460,12 +1460,8 @@ export async function checkGeneratedRequests(ports: string[]) {
         "thread-list-denied-before-dispatch",
       );
     }
-    await checkPostMutations(
-      rootSession,
-      signed,
-      channelId,
-      accountPrefix,
-      userId,
+    await fixtureStep("post-mutations", () =>
+      checkPostMutations(rootSession, signed, channelId, accountPrefix, userId),
     );
     await checkConnectServer(origin);
     const profile = await inspectInstallation(
