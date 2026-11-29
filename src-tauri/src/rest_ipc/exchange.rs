@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 pub(crate) enum ExchangeError {
     UnknownConnection,
     UnknownExchange,
+    UnknownMembershipChange,
     UnknownHistoryLoad,
     UnknownDirectoryLoad,
     InvalidDirectory,

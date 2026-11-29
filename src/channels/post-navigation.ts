@@ -1,3 +1,4 @@
+import type { LocalPending } from "../mattermost/account-membership.ts";
 import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import type { MembershipTarget } from "../mattermost/own-membership.ts";
@@ -20,20 +21,41 @@ export function openPostNavigation(
   source: Source,
   selectedTeamId: string | null,
   confirm: (request: Consent) => Promise<boolean>,
-  signal?: AbortSignal,
+  routeSignal?: AbortSignal,
   onJoined?: (membership: MembershipTarget) => void,
 ) {
   const origin = { ...source };
+  const lifetime = new AbortController();
+  const signal = routeSignal
+    ? AbortSignal.any([routeSignal, lifetime.signal])
+    : lifetime.signal;
+  const joined: MembershipTarget[] = [];
+  let pendingLocal:
+    | { result: LocalPending; target: MembershipTarget }
+    | undefined;
+  let scope: { teamId: string; channelId: string } | undefined;
+  let consent: { team: boolean; privateChannel: boolean } | undefined;
   async function navigate() {
-    const joined: MembershipTarget[] = [];
-    let scope: { teamId: string; channelId: string } | undefined;
-    let consent: { team: boolean; privateChannel: boolean } | undefined;
+    if (pendingLocal) {
+      const { result, target } = pendingLocal;
+      const sync = await result.retryLocal();
+      signal.throwIfAborted();
+      if (sync.kind === "localPending")
+        return {
+          target: {
+            kind: "membershipLocalPending",
+            membership: target,
+          } as const,
+          joined,
+        };
+      pendingLocal = undefined;
+    }
     for (;;) {
       let step: Step;
       try {
         step = await inspectPostTarget(account, origin, selectedTeamId, signal);
       } catch (error) {
-        signal?.throwIfAborted();
+        signal.throwIfAborted();
         if (error instanceof PostObservationSuperseded)
           return { target: { kind: "cancelled" } as const, joined };
         if (joined.length === 0) throw error;
@@ -41,7 +63,7 @@ export function openPostNavigation(
         if (reason === "session" || reason === "unauthorized") throw error;
         return { target: { kind: "readFailed", reason } as const, joined };
       }
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
       if (
         step.kind !== "joinTeam" &&
         step.kind !== "confirmPrivateChannel" &&
@@ -72,16 +94,16 @@ export function openPostNavigation(
           privateChannel: step.channel.kind === "P",
         };
         const accepted = await confirm(step);
-        signal?.throwIfAborted();
+        signal.throwIfAborted();
         if (!accepted)
           return { target: { kind: "cancelled" } as const, joined };
         consent = requested;
         continue;
       }
-      const target: MembershipTarget =
+      const target =
         step.kind === "joinTeam"
-          ? { kind: "team", id: step.team.id }
-          : { kind: "channel", id: step.channel.id };
+          ? { kind: "team" as const, id: step.team.id }
+          : { kind: "channel" as const, id: step.channel.id };
       if (
         joined.some(
           (item) => item.kind === target.kind && item.id === target.id,
@@ -94,9 +116,19 @@ export function openPostNavigation(
           } as const,
           joined,
         };
-      const result = await account.changeOwnMembership(target, "join");
-      signal?.throwIfAborted();
-      if (result.kind !== "applied")
+      const result = await account.changeOwnMembership(
+        target.kind === "channel"
+          ? { ...target, teamId: step.team.id }
+          : target,
+        "join",
+        signal,
+      );
+      signal.throwIfAborted();
+      if (
+        result.kind !== "applied" &&
+        result.kind !== "superseded" &&
+        result.kind !== "localPending"
+      )
         return {
           target: {
             kind: "membershipFailed",
@@ -107,11 +139,35 @@ export function openPostNavigation(
         };
       joined.push(target);
       onJoined?.(target);
+      if (result.kind === "localPending") {
+        pendingLocal = { result, target };
+        return {
+          target: {
+            kind: "membershipLocalPending",
+            membership: target,
+          } as const,
+          joined,
+        };
+      }
     }
   }
 
   let pending: ReturnType<typeof navigate> | undefined;
+  let retrying: ReturnType<typeof navigate> | undefined;
   return {
+    close() {
+      lifetime.abort();
+      pendingLocal = undefined;
+    },
+    retryLocal() {
+      if (retrying) return retrying;
+      if (!pendingLocal) throw new Error("No pending local membership change.");
+      retrying = navigate().finally(() => {
+        retrying = undefined;
+      });
+      pending = retrying;
+      return retrying;
+    },
     open() {
       pending ??= navigate();
       return pending;

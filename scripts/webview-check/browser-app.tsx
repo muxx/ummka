@@ -883,7 +883,7 @@ export async function checkBrowserApp(server: string, controlPort: string) {
       checkBrowserSearchAndChannels(host, server, controlPort, townDraft),
     );
     await fixtureStep("browser-directory", () =>
-      checkAvailableDirectoryWindow(host, controlPort),
+      checkAvailableDirectoryWindow(host, controlPort, server),
     );
     await fixtureStep("browser-sign-out", () =>
       checkBrowserSignOut(host, server),

@@ -14,6 +14,7 @@ export async function changeOwnMembership(
   userId: string,
   target: MembershipTarget,
   change: MembershipChange,
+  signal?: AbortSignal,
 ) {
   if (
     !isMattermostId(userId) ||
@@ -23,27 +24,38 @@ export async function changeOwnMembership(
   )
     throw new TypeError("Invalid Mattermost membership change.");
 
+  signal?.throwIfAborted();
+  const init = { signal };
   const id = target.id;
   let confirmed: boolean;
   try {
     if (change === "leave") {
       const reply =
         target.kind === "team"
-          ? await new TeamsApi(config).removeTeamMemberRaw({
-              teamId: id,
-              userId,
-            })
-          : await new ChannelsApi(config).removeUserFromChannelRaw({
-              channelId: id,
-              userId,
-            });
+          ? await new TeamsApi(config).removeTeamMemberRaw(
+              {
+                teamId: id,
+                userId,
+              },
+              init,
+            )
+          : await new ChannelsApi(config).removeUserFromChannelRaw(
+              {
+                channelId: id,
+                userId,
+              },
+              init,
+            );
       const body = await reply.value();
       confirmed = reply.raw.status === 200 && body?.status === "OK";
     } else if (target.kind === "team") {
-      const reply = await new TeamsApi(config).addTeamMemberRaw({
-        teamId: id,
-        addTeamMemberRequest: { teamId: id, userId },
-      });
+      const reply = await new TeamsApi(config).addTeamMemberRaw(
+        {
+          teamId: id,
+          addTeamMemberRequest: { teamId: id, userId },
+        },
+        init,
+      );
       const member = await reply.value();
       confirmed =
         reply.raw.status === 201 &&
@@ -51,10 +63,13 @@ export async function changeOwnMembership(
         member.userId === userId &&
         member.deleteAt === 0;
     } else {
-      const reply = await new ChannelsApi(config).addChannelMemberRaw({
-        channelId: id,
-        addChannelMemberRequest: { userId },
-      });
+      const reply = await new ChannelsApi(config).addChannelMemberRaw(
+        {
+          channelId: id,
+          addChannelMemberRequest: { userId },
+        },
+        init,
+      );
       const member = await reply.value();
       confirmed =
         reply.raw.status === 201 &&
@@ -65,6 +80,7 @@ export async function changeOwnMembership(
       ? ({ kind: "applied" } as const)
       : ({ kind: "unconfirmed" } as const);
   } catch (error) {
+    signal?.throwIfAborted();
     return mutationFailure(error);
   }
 }

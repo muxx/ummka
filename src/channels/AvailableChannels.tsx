@@ -436,6 +436,8 @@ export function AvailableChannels({
           )}
           {active && selected && (
             <DirectoryJoinDialog
+              key={`${teamId}:${selected.id}`}
+              teamId={teamId}
               {...{
                 account,
                 channel: selected,

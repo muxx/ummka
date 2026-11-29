@@ -20,6 +20,7 @@ import { accountDelivery } from "./account-delivery.ts";
 import { atDirectoryStep } from "./account-directory-error.ts";
 import { openDraftFileWorkspace } from "./account-draft-files.ts";
 import { accountFollowedThreads } from "./account-followed-threads.ts";
+import { accountMembership } from "./account-membership.ts";
 import { accountPostCollections } from "./account-post-collections.ts";
 import { accountPostReactions } from "./account-post-reactions.ts";
 import {
@@ -106,11 +107,6 @@ import { nativeFetch } from "./native-fetch.ts";
 import { loadAccountDirectory, loadTeamDirectory } from "./navigation-data.ts";
 import { refreshNavigation } from "./navigation-refresh.ts";
 import { readOwnChannelMembership } from "./own-channel-membership.ts";
-import {
-  changeOwnMembership,
-  type MembershipChange,
-  type MembershipTarget,
-} from "./own-membership.ts";
 import {
   assertOwnPostTarget,
   ConfirmedPostHistoryError,
@@ -699,11 +695,12 @@ export async function openAccountRestConnection(
         signal,
       );
     },
-    changeOwnMembership(target: MembershipTarget, change: MembershipChange) {
-      return readWhileOpen(() =>
-        changeOwnMembership(config, userId, target, change),
-      );
-    },
+    changeOwnMembership: accountMembership(
+      config,
+      rid,
+      userId,
+      withAccountLifetime,
+    ),
     readNamedChannelDestination(
       teamName: string,
       channelName: string,

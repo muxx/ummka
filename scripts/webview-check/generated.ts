@@ -31,6 +31,7 @@ import {
   checkChannelFormatting,
   checkPublishedLinkKey,
 } from "./channel-formatting.tsx";
+import { checkMembershipChanges } from "./channel-membership-change.ts";
 import { checkChannelRefresh } from "./channel-refresh.ts";
 import { checkCollectionWindow } from "./collection-window.tsx";
 import { checkDraftWrites } from "./composer-drafts.ts";
@@ -1048,6 +1049,7 @@ export async function checkGeneratedRequests(ports: string[]) {
       await accountPrefix.refreshTeamSidebar(teamId),
       "publish-channel-catalog",
     );
+    await checkMembershipChanges(accountPrefix, teamId, userId);
     await checkRoleStorage(accountPrefix, accountRoot, userId);
     check(
       await accountPrefix.selectSidebarChannel(teamId, channelId),

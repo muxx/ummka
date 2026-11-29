@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { LocalPending } from "../mattermost/account-membership.ts";
 import type { readChannelDirectoryPage } from "../mattermost/channel-directory-page.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { availableDirectoryCopy } from "./available-directory-copy.ts";
@@ -13,6 +14,7 @@ export type DirectoryChannel = Awaited<
 export function DirectoryJoinDialog({
   account,
   channel,
+  teamId,
   state,
   online,
   language,
@@ -23,6 +25,7 @@ export function DirectoryJoinDialog({
 }: {
   account: Pick<WorkspaceConnection, "changeOwnMembership">;
   channel: DirectoryChannel;
+  teamId: string;
   state: WorkspaceRead<TeamSidebar>;
   online: boolean;
   language: EntryLanguage;
@@ -36,24 +39,38 @@ export function DirectoryJoinDialog({
     dialog = useRef<HTMLDialogElement>(null);
   const primary = useRef<HTMLButtonElement>(null);
   const [phase, setPhase] = useState<
-    "confirm" | "sending" | "checking" | "unknown" | "absent" | "refused"
+    | "confirm"
+    | "sending"
+    | "checking"
+    | "unknown"
+    | "absent"
+    | "refused"
+    | "notPublished"
+    | "localPending"
+    | "storage"
   >("confirm");
   const [reason, setReason] = useState<string | null>(null);
   const previous = useRef<WorkspaceRead<TeamSidebar> | null>(null),
     sending = useRef(false),
-    live = useRef(false);
+    confirmed = useRef(false),
+    lifetime = useRef<AbortController | null>(null),
+    pending = useRef<LocalPending | null>(null);
   useLayoutEffect(() => {
-    live.current = true;
+    const controller = new AbortController();
+    lifetime.current = controller;
     const modal = dialog.current;
     modal?.showModal();
     primary.current?.focus({ preventScroll: true });
     return () => {
-      live.current = false;
+      controller.abort();
       modal?.close();
     };
   }, []);
   function check() {
-    if (!online) return;
+    if (!online) {
+      setPhase(confirmed.current ? "notPublished" : "unknown");
+      return;
+    }
     previous.current = state;
     setPhase("checking");
     refresh();
@@ -69,7 +86,7 @@ export function DirectoryJoinDialog({
       return;
     previous.current = null;
     if (state.status !== "ready" || !state.value) {
-      setPhase("unknown");
+      setPhase(confirmed.current ? "notPublished" : "unknown");
       return;
     }
     if (
@@ -79,16 +96,20 @@ export function DirectoryJoinDialog({
       )
     )
       choose(channel.id);
-    else setPhase("absent");
+    else setPhase(confirmed.current ? "notPublished" : "absent");
   }, [state, phase, choose, channel.id]);
   async function join() {
+    const signal = lifetime.current?.signal;
+    if (!signal || signal.aborted || sending.current) return;
+    const local = pending.current;
     if (
-      sending.current ||
-      !online ||
-      (phase !== "confirm" && phase !== "absent")
+      !local &&
+      (!online ||
+        (phase !== "confirm" && phase !== "absent" && phase !== "storage"))
     )
       return;
     if (
+      !local &&
       state.value?.data.channels.some(
         (room) =>
           room.id === channel.id && room.kind === "O" && room.deleteAt === 0,
@@ -100,12 +121,23 @@ export function DirectoryJoinDialog({
     sending.current = true;
     setPhase("sending");
     try {
-      const result = await account.changeOwnMembership(
-        { kind: "channel", id: channel.id },
-        "join",
-      );
-      if (!live.current) return;
-      if (result.kind === "applied") {
+      const result = local
+        ? await local.retryLocal()
+        : await account.changeOwnMembership(
+            { kind: "channel", id: channel.id, teamId },
+            "join",
+            signal,
+          );
+      if (signal.aborted) return;
+      if (result.kind === "localPending") {
+        confirmed.current = true;
+        pending.current = result;
+        setPhase("localPending");
+        return;
+      }
+      pending.current = null;
+      if (result.kind === "applied" || result.kind === "superseded") {
+        confirmed.current = true;
         check();
         return;
       }
@@ -120,9 +152,10 @@ export function DirectoryJoinDialog({
       }
       setPhase("unknown");
     } catch (error) {
-      if (!live.current) return;
+      if (signal.aborted) return;
       const issue = workspaceFailure(error, "network");
       if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
+      else if (issue === "storage" && !local) setPhase("storage");
       else setPhase("unknown");
     } finally {
       sending.current = false;
@@ -136,7 +169,7 @@ export function DirectoryJoinDialog({
     text.channel(channel.displayName),
     detail(text.purpose, channel.purpose),
     detail(text.topic, channel.header),
-    text.before,
+    !confirmed.current && text.before,
   ]
     .filter(Boolean)
     .join(" ");
@@ -178,10 +211,17 @@ export function DirectoryJoinDialog({
         <p>{description}</p>
         {(phase === "sending" || phase === "checking") && (
           <p role="status">
-            {phase === "sending" ? text.pending : text.checking}
+            {phase === "sending"
+              ? pending.current
+                ? text.finishing
+                : text.pending
+              : text.checking}
           </p>
         )}
         {phase === "refused" && <p role="alert">{reason || text.refused}</p>}
+        {phase === "localPending" && <p role="alert">{text.device}</p>}
+        {phase === "storage" && <p role="alert">{text.storage}</p>}
+        {phase === "notPublished" && <p role="status">{text.awaiting}</p>}
         {phase === "unknown" && <p role="alert">{text.unknown}</p>}
         {phase === "absent" && <p role="status">{text.absent}</p>}
       </div>
@@ -189,7 +229,7 @@ export function DirectoryJoinDialog({
         <button type="button" disabled={phase === "sending"} onClick={close}>
           {phase === "refused" ? text.close : text.cancel}
         </button>
-        {phase === "unknown" ? (
+        {phase === "unknown" || phase === "notPublished" ? (
           <button type="button" disabled={!online} onClick={check}>
             {text.read}
           </button>
@@ -198,10 +238,10 @@ export function DirectoryJoinDialog({
             <button
               type="button"
               ref={primary}
-              disabled={!online || busy}
+              disabled={(!online && phase !== "localPending") || busy}
               onClick={() => void join()}
             >
-              {text.join}
+              {phase === "localPending" ? text.finish : text.join}
             </button>
           )
         )}

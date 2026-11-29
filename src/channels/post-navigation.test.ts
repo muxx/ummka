@@ -74,8 +74,8 @@ test("one consent covers the named private channel and team, and double clicks s
   });
   expect(confirm).toHaveBeenCalledTimes(1);
   expect(account.changeOwnMembership.mock.calls).toEqual([
-    [teamTarget, "join"],
-    [channelTarget, "join"],
+    [teamTarget, "join", expect.any(AbortSignal)],
+    [{ ...channelTarget, teamId }, "join", expect.any(AbortSignal)],
   ]);
 });
 
@@ -93,6 +93,7 @@ test("joining a team may already have joined its default channel", async () => {
   expect(account.changeOwnMembership).toHaveBeenCalledExactlyOnceWith(
     teamTarget,
     "join",
+    expect.any(AbortSignal),
   );
 });
 
@@ -160,8 +161,8 @@ test("reports a confirmed team change even when the channel refuses membership",
     joined: [teamTarget],
   });
   expect(account.changeOwnMembership.mock.calls).toEqual([
-    [teamTarget, "join"],
-    [channelTarget, "join"],
+    [teamTarget, "join", expect.any(AbortSignal)],
+    [{ ...channelTarget, teamId }, "join", expect.any(AbortSignal)],
   ]);
 });
 
@@ -172,16 +173,17 @@ test("never repeats an uncertain write or a confirmed write absent from a fresh 
       team: ownTeam,
       channel,
     });
-    account.changeOwnMembership.mockResolvedValue({
-      kind: applied ? "applied" : "unconfirmed",
-    });
+    account.changeOwnMembership.mockResolvedValue(
+      applied ? { kind: "applied" } : { kind: "unconfirmed" },
+    );
     const reply = await nav.open();
     expect(reply.target.kind).toBe(
       applied ? "membershipUnconfirmed" : "membershipFailed",
     );
     expect(account.changeOwnMembership).toHaveBeenCalledExactlyOnceWith(
-      channelTarget,
+      { ...channelTarget, teamId },
       "join",
+      expect.any(AbortSignal),
     );
     expect(confirm).not.toHaveBeenCalled();
     expect(await nav.open()).toBe(reply);
@@ -238,6 +240,7 @@ test("reports the confirmed team when re-reading the destination loses its conne
   expect(account.changeOwnMembership).toHaveBeenCalledExactlyOnceWith(
     teamTarget,
     "join",
+    expect.any(AbortSignal),
   );
 });
 
@@ -251,5 +254,50 @@ test("a retired account suppresses its pending navigation after joining", async 
   expect(account.changeOwnMembership).toHaveBeenCalledExactlyOnceWith(
     teamTarget,
     "join",
+    expect.any(AbortSignal),
   );
+});
+
+test("device failure after a confirmed join can resume navigation without resending the membership", async () => {
+  const { nav, account } = fixture({ postId, team: ownTeam, channel });
+  const retryLocal = vi.fn(async () => ({ kind: "applied" }) as const);
+  account.changeOwnMembership.mockResolvedValueOnce({
+    kind: "localPending",
+    retryLocal,
+    release: vi.fn(),
+  });
+  expect(await nav.open()).toEqual({
+    target: { kind: "membershipLocalPending", membership: channelTarget },
+    joined: [channelTarget],
+  });
+  expect(account.readPostAnchor).not.toHaveBeenCalled();
+  let publish!: (value: Destination) => void;
+  account.readPostDestination.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        publish = resolve;
+      }),
+  );
+  const retry = nav.retryLocal();
+  await vi.waitFor(() =>
+    expect(account.readPostDestination).toHaveBeenCalledTimes(2),
+  );
+  expect(nav.retryLocal()).toBe(retry);
+  expect(nav.open()).toBe(retry);
+  publish({ postId, team: ownTeam, channel: { ...channel, joined: true } });
+  expect(await retry).toEqual({ target: ready, joined: [channelTarget] });
+  expect(retryLocal).toHaveBeenCalledOnce();
+  expect(account.changeOwnMembership).toHaveBeenCalledExactlyOnceWith(
+    { ...channelTarget, teamId },
+    "join",
+    expect.any(AbortSignal),
+  );
+});
+
+test("an overtaken membership rereads the destination without resending even when it is still absent", async () => {
+  const { nav, account } = fixture({ postId, team: ownTeam, channel });
+  account.changeOwnMembership.mockResolvedValueOnce({ kind: "superseded" });
+  expect((await nav.open()).target.kind).toBe("membershipUnconfirmed");
+  expect(account.readPostDestination).toHaveBeenCalledTimes(2);
+  expect(account.changeOwnMembership).toHaveBeenCalledOnce();
 });

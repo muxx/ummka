@@ -192,8 +192,9 @@ test("confirmed and unconfirmed join wait for a fresh membership; checking never
     expect(choose).toHaveBeenCalledExactlyOnceWith(available.id),
   );
   expect(account.changeOwnMembership).toHaveBeenCalledExactlyOnceWith(
-    { kind: "channel", id: available.id },
+    { kind: "channel", id: available.id, teamId },
     "join",
+    expect.any(AbortSignal),
   );
 });
 test("a second click cannot repeat an in-flight join; an old team never navigates after unmount", async () => {
@@ -351,3 +352,79 @@ test("a definitive refusal shows the Mattermost message and a lost session retur
   expect(refresh).not.toHaveBeenCalled();
   expect(choose).not.toHaveBeenCalled();
 });
+
+test("confirmed membership can be saved locally without sending another join", async () => {
+  const { account, choose, refresh, update } = setup();
+  const retryLocal = vi.fn(async () => ({ kind: "applied" }) as const);
+  account.changeOwnMembership.mockResolvedValueOnce({
+    kind: "localPending",
+    release: vi.fn(),
+    retryLocal,
+  });
+  browse();
+  fireEvent.click(await screen.findByRole("button", { name: "Release notes" }));
+  fireEvent.click(screen.getByRole("button", { name: "Join" }));
+  const finish = await screen.findByRole("button", {
+    name: "Save on this device",
+  });
+  expect(screen.getByRole("alert").textContent).toContain(
+    "You joined the channel",
+  );
+  expect(refresh).not.toHaveBeenCalled();
+  expect(choose).not.toHaveBeenCalled();
+  fireEvent.click(finish);
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  update({ state: readState([mine, available]) });
+  await waitFor(() =>
+    expect(choose).toHaveBeenCalledExactlyOnceWith(available.id),
+  );
+  expect(retryLocal).toHaveBeenCalledOnce();
+  expect(account.changeOwnMembership).toHaveBeenCalledOnce();
+});
+
+test("closing a pending device update aborts its route and does not reread or rejoin", async () => {
+  const { account, refresh } = setup();
+  const retryLocal = vi.fn(async () => ({ kind: "applied" }) as const);
+  account.changeOwnMembership.mockResolvedValueOnce({
+    kind: "localPending",
+    release: vi.fn(),
+    retryLocal,
+  });
+  browse();
+  fireEvent.click(await screen.findByRole("button", { name: "Release notes" }));
+  fireEvent.click(screen.getByRole("button", { name: "Join" }));
+  await screen.findByRole("button", { name: "Save on this device" });
+  const signal = account.changeOwnMembership.mock.calls[0]?.[2];
+  expect(signal?.aborted).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(signal?.aborted).toBe(true);
+  expect(account.changeOwnMembership).toHaveBeenCalledOnce();
+  expect(retryLocal).not.toHaveBeenCalled();
+  expect(refresh).not.toHaveBeenCalled();
+});
+
+test.each(["applied", "superseded"] as const)(
+  "after local result %s a missing newer sidebar offers another read without another join",
+  async (kind) => {
+    const { account, update, refresh } = setup();
+    account.changeOwnMembership.mockResolvedValueOnce(
+      kind === "applied" ? { kind: "applied" } : { kind: "superseded" },
+    );
+    browse();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Release notes" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Join" }));
+    await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    update({ state: readState() });
+    const check = await screen.findByRole("button", {
+      name: "Check membership",
+    });
+    expect(
+      within(screen.getByRole("dialog")).getByRole("status").textContent,
+    ).toContain("Mattermost confirmed");
+    fireEvent.click(check);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(account.changeOwnMembership).toHaveBeenCalledOnce();
+  },
+);

@@ -34,12 +34,21 @@ export async function checkJoinPostTarget(
   const posts = new PostsApi(viewer),
     files = new FilesApi(viewer),
     channels = new ChannelsApi(viewer);
+  const observedTeams: string[] = [];
   const account = {
     readFileAnchor: (id: string) => readFileAnchor(files, id),
     readPostAnchor: (id: string) => readPostAnchor(posts, id),
     readPostDestination: (id: string) => readPostDestination(posts, id),
-    changeOwnMembership: (target: MembershipTarget, change: MembershipChange) =>
-      changeOwnMembership(viewer, userId, target, change),
+    changeOwnMembership: (
+      target: MembershipTarget & { teamId?: string },
+      change: MembershipChange,
+    ) => {
+      if (target.kind === "channel" && change === "join") {
+        assert.equal(target.teamId, teamId);
+        observedTeams.push(target.teamId);
+      }
+      return changeOwnMembership(viewer, userId, target, change);
+    },
   };
   const member = async (scope: string, room: string) =>
     (
@@ -68,6 +77,7 @@ export async function checkJoinPostTarget(
     joined: [{ kind: "channel", id: channelId }],
   });
   assert.equal(await member(teamId, channelId), true);
+  assert.deepEqual(observedTeams, [teamId]);
   assert.deepEqual(
     await account.changeOwnMembership(
       { kind: "channel", id: channelId },
