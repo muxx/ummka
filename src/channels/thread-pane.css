@@ -8,6 +8,16 @@
   margin-block-end: 6px;
   border-block-end: 1px solid var(--divider);
 }
+.thread-root-deleted {
+  background: var(--thread-root-wash);
+}
+.thread-root-deleted > p {
+  margin: 0;
+  padding-block: 24px 16px;
+  padding-inline: calc(42px + clamp(10px, 2.25%, 22px)) 14px;
+  font-size: 0.84rem;
+  font-style: italic;
+}
 .thread-feed article:focus {
   --focus-offset: -2px;
 }
@@ -72,22 +82,37 @@
   display: contents;
 }
 
-.channels-thread-head:has(.thread-follow-toggle) {
+.channels-thread-head:has(
+  .thread-follow-toggle,
+  ~ .channels-pane-body .thread-root-deleted
+) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto auto;
   grid-template-rows: auto auto;
   align-content: center;
   row-gap: 0;
 }
-.channels-thread-head:has(.thread-follow-toggle) .thread-heading {
+.channels-thread-head:has(
+    .thread-follow-toggle,
+    ~ .channels-pane-body .thread-root-deleted
+  )
+  .thread-heading {
   display: contents;
 }
-.channels-thread-head:has(.thread-follow-toggle) .thread-heading-title {
+.channels-thread-head:has(
+    .thread-follow-toggle,
+    ~ .channels-pane-body .thread-root-deleted
+  )
+  .thread-heading-title {
   grid-column: 1;
   grid-row: 1;
   min-width: 0;
 }
-.channels-thread-head:has(.thread-follow-toggle) .thread-heading-context {
+.channels-thread-head:has(
+    .thread-follow-toggle,
+    ~ .channels-pane-body .thread-root-deleted
+  )
+  .thread-heading-context {
   grid-column: 1 / -1;
   grid-row: 2;
   margin: 0;
@@ -105,11 +130,19 @@
 .thread-follow-status {
   color: var(--error);
 }
-.channels-thread-head:has(.thread-follow-toggle) .pane-size-toggle {
+.channels-thread-head:has(
+    .thread-follow-toggle,
+    ~ .channels-pane-body .thread-root-deleted
+  )
+  .pane-size-toggle {
   grid-column: 3;
   grid-row: 1;
 }
-.channels-thread-head:has(.thread-follow-toggle) .thread-close {
+.channels-thread-head:has(
+    .thread-follow-toggle,
+    ~ .channels-pane-body .thread-root-deleted
+  )
+  .thread-close {
   grid-column: 4;
   grid-row: 1;
 }
@@ -158,18 +191,33 @@
   .thread-view-status button {
     min-height: 44px;
   }
-  .channels-thread-head:has(.thread-follow-toggle) {
+  .channels-thread-head:has(
+    .thread-follow-toggle,
+    ~ .channels-pane-body .thread-root-deleted
+  ) {
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-rows: 38px 14px;
     padding-block: 0;
   }
-  .channels-thread-head:has(.thread-follow-toggle) .thread-heading-title {
+  .channels-thread-head:has(
+      .thread-follow-toggle,
+      ~ .channels-pane-body .thread-root-deleted
+    )
+    .thread-heading-title {
     grid-column: 2;
   }
-  .channels-thread-head:has(.thread-follow-toggle) .thread-heading-context {
+  .channels-thread-head:has(
+      .thread-follow-toggle,
+      ~ .channels-pane-body .thread-root-deleted
+    )
+    .thread-heading-context {
     line-height: 1.25;
   }
-  .channels-thread-head:has(.thread-follow-toggle) .thread-close {
+  .channels-thread-head:has(
+      .thread-follow-toggle,
+      ~ .channels-pane-body .thread-root-deleted
+    )
+    .thread-close {
     grid-column: 1;
     align-self: start;
   }

@@ -102,7 +102,6 @@ import {
 import { SidebarConversationRow } from "./SidebarConversationRow.tsx";
 import { StartConversationCategoryMenu } from "./StartConversationCategoryMenu.tsx";
 import { StartConversationDialog } from "./StartConversationDialog.tsx";
-import type { ReactionThread } from "./submit-channel-reaction.ts";
 import { TeamChannelDirectory } from "./TeamChannelDirectory.tsx";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
 import { ThreadPane } from "./ThreadPane.tsx";
@@ -461,6 +460,10 @@ export function ChannelsWorkspace({
   const [confirmedThread, setConfirmedThread] =
     useState<TeamWorkspace["systemPost"]>();
   const [closedRequest, setClosedRequest] = useState<number | null>(null);
+  const [deletedAddress, setDeletedAddress] = useState<{
+    requestId: number;
+    post: LocalPost;
+  } | null>(null);
   const closeThread = useCallback(() => {
     publishedReading?.interrupt();
     position?.system?.stop("paused");
@@ -1758,10 +1761,19 @@ export function ChannelsWorkspace({
     setNotification(null);
   // App keys this workspace by connection and team. Also discard a selection
   // when the directory refresh removes the channel or revokes access.
+  const keptAddress =
+    deletedAddress &&
+    !historyDenied &&
+    deletedAddress.requestId === position?.request.requestId &&
+    deletedAddress.requestId !== closedRequest &&
+    deletedAddress.post.channelId === chosen
+      ? deletedAddress
+      : null;
+  if (deletedAddress && !keptAddress) setDeletedAddress(null);
   const activeThread =
     !historyDenied && settings
       ? position && closedRequest !== position.request.requestId
-        ? (timeline.focus?.focusedReply ?? null)
+        ? (timeline.focus?.focusedReply ?? keptAddress?.post ?? null)
         : thread?.channelId === chosen
           ? thread
           : null
@@ -1769,7 +1781,9 @@ export function ChannelsWorkspace({
   if (thread && !activeThread) setThread(null);
   const selection = inbox.selection;
   const selectionRow = selection?.row;
-  const panePost = selection ? selection.post : activeThread;
+  const panePost = selection
+    ? (selection.post ?? selection.removedRoot)
+    : activeThread;
   const paneId = selection?.id ?? activeThread?.id;
   function closeInboxThread() {
     publishedReading?.interrupt();
@@ -1965,6 +1979,32 @@ export function ChannelsWorkspace({
             firstVisibleReply,
             thread: activeReader,
             threadOnly: inbox.visible,
+            onThreadDeleted(rootId) {
+              const focus = timeline.focus;
+              if (selection && panePost?.id === rootId)
+                inbox.removeOpenedRoot({
+                  id: rootId,
+                  channelId: eventChannel,
+                  createAt: panePost.createAt,
+                  rootId: null,
+                  deleted: true,
+                });
+              if (
+                !selection &&
+                focus?.focusedReply &&
+                focus.focusedReply === panePost &&
+                focus.requestId === position?.request.requestId
+              )
+                setDeletedAddress({
+                  requestId: focus.requestId,
+                  post: panePost,
+                });
+              if (eventChannel === chosen)
+                timeline.restrictHistory({
+                  kind: "unavailable",
+                  postId: rootId,
+                });
+            },
             onHistoryAccess(access) {
               signal.throwIfAborted();
               channelUnread.restrict(access);
@@ -1989,6 +2029,15 @@ export function ChannelsWorkspace({
                 access,
                 panePost?.rootId ? undefined : panePost?.createAt,
               );
+              if (access.kind === "cutoff") {
+                if (
+                  selection?.removedRoot &&
+                  selection.removedRoot.createAt <= access.time
+                )
+                  inbox.hideRoot(selection.id, "limited");
+                inbox.model?.restrictRemovedRoots(eventChannel, access.time);
+              } else if (inbox.model?.removedRoot(access.postId))
+                inbox.hideRoot(access.postId, "forbidden");
             },
           },
           notice,
@@ -2141,9 +2190,8 @@ export function ChannelsWorkspace({
         ? roomTitle
         : roomHeading(pinsName, pinsRoom.kind)
       : undefined;
-  const inboxRoom = selection?.post
-    ? inboxRooms?.get(selection.post.channelId)
-    : undefined;
+  const inboxRoom =
+    selection && panePost ? inboxRooms?.get(panePost.channelId) : undefined;
   const displayedRoom = inbox.visible ? inboxRoom : channel;
   const displayedTitle = inbox.visible
     ? (inboxRoom && inboxRoomName(inboxRoom.id)) || ""
@@ -2545,11 +2593,23 @@ export function ChannelsWorkspace({
   }, [readingReturn?.notice]);
   function composer(
     rootId?: string,
-    reader?: ReactionThread,
+    reader?: ReturnType<typeof openThreadReplyWindow>,
     acceptedReply?: () => void,
+    deletedRoot?: true,
   ) {
     const target = rootId && selection ? inboxRoom : channel;
     if ((!selection || !rootId) && historyDenied) return null;
+    if (deletedRoot && rootId && target)
+      return (
+        <DraftComposer
+          connection={connection}
+          channelId={target.id}
+          rootId={rootId}
+          language={language}
+          sessionIssue={sessionIssue}
+          deletedRoot
+        />
+      );
     const access = postingAccess(target);
     if (access !== "writable" || !target) {
       return (
@@ -3246,8 +3306,8 @@ export function ChannelsWorkspace({
                 title: text.thread,
                 subtitle: inbox.slow
                   ? inboxText.refreshingWindow
-                  : selection?.post
-                    ? inboxRoomName(selection.post.channelId)
+                  : selection && panePost
+                    ? inboxRoomName(panePost.channelId)
                     : channel?.id === panePost?.channelId
                       ? roomTitle
                       : undefined,

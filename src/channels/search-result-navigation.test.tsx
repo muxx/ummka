@@ -107,6 +107,73 @@ test("an edit to the exact reply opened from search keeps the current draft and 
   expect(account.applyChannelPostEvents).toHaveBeenCalledOnce();
 });
 
+test.each(["back", "revoked"] as const)(
+  "the thread opened from a search reply keeps its deleted draft until %s",
+  async (exit) => {
+    const { account } = fixture({ collapsed: true });
+    const results = await search();
+    fireEvent.click(
+      await results.findByRole("button", { name: "Search reply snippet" }),
+    );
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await pane.findByText(reply.message);
+    const field = await pane.findByRole("textbox", {
+      name: "Reply in thread…",
+    });
+    const message = "Own unsent draft from this result\n";
+    fireEvent.change(field, { target: { value: message } });
+    account.applyChannelPostEvents.mockImplementation(async (channelId) => {
+      const changes = [{ kind: "remove" as const, id: root.id, channelId }];
+      account.notifyChannelHistoryChanged(channelId, undefined, changes);
+      return { result: { kind: "applied" }, changes };
+    });
+    const [apply, owner] = account.observeChannelEvents.mock.calls[0];
+    await act(async () =>
+      apply(
+        {
+          kind: "posts",
+          changes: [
+            {
+              kind: "deleted",
+              channelId: root.channelId,
+              postId: root.id,
+              rootId: null,
+            },
+          ],
+        },
+        owner,
+      ),
+    );
+    const locked = await pane.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply in thread…",
+      description: "Message deleted",
+    });
+    expect(locked.value).toBe(message);
+    expect(locked.readOnly).toBe(true);
+    expect(pane.queryByText(reply.message)).toBeNull();
+    expect(pane.queryByText(root.message)).toBeNull();
+    if (exit === "revoked") {
+      account.refreshChannelHistory.mockRejectedValue(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+      await act(async () => apply({ kind: "reconcile" }, owner));
+      await waitFor(() =>
+        expect(screen.queryByDisplayValue(message)).toBeNull(),
+      );
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Back to results" }));
+    const returned = within(
+      await screen.findByRole("complementary", { name: "Search results" }),
+    );
+    const selected = await returned.findByRole("button", {
+      name: "Search reply snippet",
+    });
+    await waitFor(() => expect(document.activeElement).toBe(selected));
+  },
+);
+
 test.each([
   [true, root],
   [false, reply],

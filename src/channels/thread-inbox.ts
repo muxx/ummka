@@ -6,12 +6,19 @@ import {
   mergePostObservation,
 } from "../mattermost/channel-post-records.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
-import type { RetainedThreadReplies } from "./thread-reply-window.ts";
+import type {
+  RemovedThreadRoot,
+  RetainedThreadReplies,
+} from "./thread-reply-window.ts";
 import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
 
 type Account = ReturnType<typeof accountFollowedThreads>;
 type Reader = Pick<Account, "readFollowedThreads" | "readFollowedThreadTotals">;
-type Row = Awaited<ReturnType<Reader["readFollowedThreads"]>>["items"][number];
+type Row = Awaited<
+  ReturnType<Reader["readFollowedThreads"]>
+>["items"][number] & {
+  removedRoot?: RemovedThreadRoot;
+};
 type Read = Awaited<ReturnType<Account["markFollowedThreadRead"]>>;
 type Totals = Awaited<ReturnType<Reader["readFollowedThreadTotals"]>>;
 type ThreadInboxTab = "followed" | "unread";
@@ -107,6 +114,13 @@ export function openThreadInbox(
   const cursors = { followed: new Set<string>(), unread: new Set<string>() };
   let pageReadOrder = 0;
   const deniedRoots = new Set<string>();
+  const removedRoots = new Map<
+    string,
+    {
+      row: Row;
+      positions: Partial<Record<ThreadInboxTab, number>>;
+    } | null
+  >();
   const roots = new Map<string, { order: number; post: Row["post"] }>();
   const parked = new Map<string, ParkedThreadWindow>();
   const historySubscriptions = new Map<string, () => void>();
@@ -122,7 +136,7 @@ export function openThreadInbox(
     page:
       tab === "unread" && pages.unread.status === "idle" && noUnreads()
         ? {
-            rows: pages.unread.rows ?? [],
+            rows: withObservedRoots(pages.unread.rows ?? [], "unread"),
             nextBefore: null,
             status: "ready" as const,
           }
@@ -145,23 +159,49 @@ export function openThreadInbox(
     retainedReadId = null;
     roots.clear();
     deniedRoots.clear();
+    removedRoots.clear();
     parked.clear();
     syncHistorySubscriptions();
   }
-  function withObservedRoots(rows: Row[]) {
+  function withObservedRoots(rows: Row[], filter: ThreadInboxTab) {
     let current = rows;
     for (let index = 0; index < rows.length; index++) {
       const row = rows[index];
+      if (removedRoots.has(row.id)) {
+        const removed = removedRoots.get(row.id)?.row;
+        if (row === removed || (!removed && !row.post && !row.removedRoot))
+          continue;
+        if (current === rows) current = rows.slice();
+        current[index] = removed ?? {
+          ...row,
+          post: null,
+          removedRoot: undefined,
+        };
+        continue;
+      }
       const root = roots.get(row.id);
       if (!root || root.post === row.post) continue;
       if (current === rows) current = rows.slice();
       current[index] = { ...row, post: root.post };
     }
+    const missing = [...removedRoots.values()].flatMap((removed) => {
+      const index = removed?.positions[filter];
+      return removed &&
+        index !== undefined &&
+        !current.some(({ id }) => id === removed.row.id)
+        ? [{ index, row: removed.row }]
+        : [];
+    });
+    // Insert in list order so a later placeholder keeps its original index.
+    for (const { index, row } of missing.sort((a, b) => a.index - b.index)) {
+      if (current === rows) current = rows.slice();
+      current.splice(index, 0, row);
+    }
     return current;
   }
   function observeRoot(id: string, post: Row["post"], order: number) {
     const prior = roots.get(id);
-    if (deniedRoots.has(id)) return;
+    if (deniedRoots.has(id) || removedRoots.has(id)) return;
     if (prior && order < prior.order) {
       // Later visibility wins; two visible roots can also be ordered by their server revisions.
       if (!post || !prior.post || post.updateAt <= prior.post.updateAt) return;
@@ -185,8 +225,35 @@ export function openThreadInbox(
   function revokeRoot(id: string) {
     if (closed || deniedRoots.has(id)) return;
     deniedRoots.add(id);
+    if (removedRoots.has(id)) removedRoots.set(id, null);
     discardRootWindow(id);
     roots.set(id, { order: ++pageReadOrder, post: null });
+    updatePageRoots();
+    publish();
+  }
+  function removeRoot(root: RemovedThreadRoot) {
+    if (closed || deniedRoots.has(root.id) || removedRoots.has(root.id)) return;
+    const positions: Partial<Record<ThreadInboxTab, number>> = {};
+    for (const filter of tabs) {
+      const index =
+        pages[filter].rows?.findIndex(({ id }) => id === root.id) ?? -1;
+      if (index >= 0) positions[filter] = index;
+    }
+    const row: Row = {
+      id: root.id,
+      post: null,
+      removedRoot: root,
+      participantIds: [],
+      replyCount: 0,
+      lastReplyAt: 0,
+      lastViewedAt: 0,
+      unreadReplies: 0,
+      unreadMentions: 0,
+      isUrgent: false,
+    };
+    removedRoots.set(root.id, { row, positions });
+    roots.delete(root.id);
+    discardRootWindow(root.id);
     updatePageRoots();
     publish();
   }
@@ -280,7 +347,7 @@ export function openThreadInbox(
     for (const key of tabs) {
       const page = pages[key];
       if (!page.rows) continue;
-      const rows = withObservedRoots(page.rows);
+      const rows = withObservedRoots(page.rows, key);
       if (rows !== page.rows) pages[key] = { ...page, rows };
     }
   }
@@ -455,7 +522,18 @@ export function openThreadInbox(
   return {
     getSnapshot: () => current,
     isRootUnavailable: (id: string) =>
-      deniedRoots.has(id) || roots.get(id)?.post === null,
+      deniedRoots.has(id) ||
+      removedRoots.has(id) ||
+      roots.get(id)?.post === null,
+    removedRoot: (id: string) => removedRoots.get(id)?.row.removedRoot,
+    removeRoot,
+    restrictRemovedRoots(channelId: string, cutoff = Number.POSITIVE_INFINITY) {
+      for (const [id, entry] of removedRoots) {
+        const root = entry?.row.removedRoot;
+        if (root?.channelId === channelId && root.createAt <= cutoff)
+          revokeRoot(id);
+      }
+    },
     takeWindow(channelId: string, id: string) {
       const key = windowKey(channelId, id);
       const window = parked.get(key);

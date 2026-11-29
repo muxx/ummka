@@ -162,6 +162,9 @@
 .inbox-replies {
   grid-column: 2;
 }
+.inbox-excerpt[data-removed] {
+  grid-column: 1 / -1;
+}
 .inbox-row-indicator {
   position: absolute;
   inset-inline-start: 0;
