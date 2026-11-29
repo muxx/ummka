@@ -25,6 +25,7 @@ function place(modal: HTMLDialogElement, anchor: HTMLElement) {
 
   if (compact) {
     const sheet = Math.min(height, Math.max(250, height / 2));
+    modal.toggleAttribute("data-short", sheet < 160);
     modal.style.width = `${width}px`;
     modal.style.height = `${sheet}px`;
     modal.style.left = `${left}px`;
@@ -41,7 +42,8 @@ function place(modal: HTMLDialogElement, anchor: HTMLElement) {
   const below = bottom - bounds.bottom - margin - gap;
   const maxHeight = Math.min(370, Math.max(0, height - 2 * margin));
   const up = above >= maxHeight || above >= below;
-  const paneHeight = Math.min(maxHeight, Math.max(190, up ? above : below));
+  const paneHeight = Math.max(0, Math.min(maxHeight, up ? above : below));
+  modal.toggleAttribute("data-short", paneHeight < 160);
   const paneWidth = Math.min(348, Math.max(0, width - 2 * margin));
   const rightAligned = bounds.left + bounds.width / 2 > left + width / 2;
   const x = rightAligned ? bounds.right - paneWidth : bounds.left;
@@ -71,6 +73,8 @@ export function EmojiPaletteDialog({
   search,
   composing,
   close,
+  closeLabel,
+  header,
   children,
 }: {
   title: string;
@@ -79,6 +83,8 @@ export function EmojiPaletteDialog({
   search: RefObject<HTMLInputElement | null>;
   composing: boolean;
   close: () => void;
+  closeLabel: string;
+  header: ReactNode;
   children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -149,6 +155,29 @@ export function EmojiPaletteDialog({
       }}
     >
       <div className="composer-emoji-picker__body" ref={body} tabIndex={-1}>
+        <div className="composer-emoji-picker__header">
+          {header}
+          <button
+            type="button"
+            className="composer-emoji-picker__close"
+            aria-label={closeLabel}
+            title={closeLabel}
+            onClick={() => close()}
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+            >
+              <path d="m6 6 12 12m0-12-12 12" />
+            </svg>
+          </button>
+        </div>
         {children}
       </div>
     </dialog>,

@@ -21,6 +21,7 @@ export type ComposerEmojiAccount = Pick<
 const labels = {
   en: {
     title: "Insert emoji",
+    close: "Close",
     search: "Find emoji by name",
     clear: "Clear search",
     standard: "Standard",
@@ -38,6 +39,7 @@ const labels = {
   },
   ru: {
     title: "Вставить эмодзи",
+    close: "Закрыть",
     search: "Найти эмодзи по имени",
     clear: "Очистить поиск",
     standard: "Стандартные",
@@ -382,66 +384,69 @@ export function ComposerEmojiPicker({
       search={search}
       composing={composing}
       close={close}
-    >
-      <div className="composer-emoji-search">
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 24 24"
-          width="16"
-          height="16"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-        >
-          <circle cx="10.5" cy="10.5" r="6.5" />
-          <path d="m16 16 4 4" />
-        </svg>
-        <input
-          ref={search}
-          role="combobox"
-          aria-label={text.search}
-          aria-autocomplete="list"
-          aria-controls={`${id}-options`}
-          aria-expanded="true"
-          aria-activedescendant={selected && optionId(selected)}
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={text.search}
-          value={query}
-          onChange={(event) => searchFor(event.currentTarget.value)}
-          onCompositionStart={() => setComposing(true)}
-          onCompositionEnd={(event) => {
-            setComposing(false);
-            searchFor(event.currentTarget.value, true);
-          }}
-          onKeyDown={move}
-        />
-        {query && (
-          <button
-            type="button"
-            aria-label={text.clear}
-            title={text.clear}
-            onClick={() => {
-              searchFor("", true);
-              search.current?.focus({ preventScroll: true });
-            }}
+      closeLabel={text.close}
+      header={
+        <div className="composer-emoji-search">
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            width="16"
+            height="16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
           >
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 24 24"
-              width="16"
-              height="16"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              strokeLinecap="round"
+            <circle cx="10.5" cy="10.5" r="6.5" />
+            <path d="m16 16 4 4" />
+          </svg>
+          <input
+            ref={search}
+            role="combobox"
+            aria-label={text.search}
+            aria-autocomplete="list"
+            aria-controls={`${id}-options`}
+            aria-expanded="true"
+            aria-activedescendant={selected && optionId(selected)}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={text.search}
+            value={query}
+            onChange={(event) => searchFor(event.currentTarget.value)}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={(event) => {
+              setComposing(false);
+              searchFor(event.currentTarget.value, true);
+            }}
+            onKeyDown={move}
+          />
+          {query && (
+            <button
+              type="button"
+              aria-label={text.clear}
+              title={text.clear}
+              onClick={() => {
+                searchFor("", true);
+                search.current?.focus({ preventScroll: true });
+              }}
             >
-              <path d="m6 6 12 12m0-12-12 12" />
-            </svg>
-          </button>
-        )}
-      </div>
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+              >
+                <path d="m6 6 12 12m0-12-12 12" />
+              </svg>
+            </button>
+          )}
+        </div>
+      }
+    >
       <div className="composer-emoji-scroll" ref={list}>
         <div
           id={`${id}-options`}

@@ -58,6 +58,7 @@ export async function checkComposerTools({
     const search = within(dialog).getByRole<HTMLInputElement>("combobox");
     if ((document.activeElement === search) === Boolean(dismissKeyboard))
       throw Error("The picker focused the wrong control on open");
+    within(dialog).getByRole("button", { name: /^Close$/u });
     if (dialog.querySelector("h2"))
       throw Error("The compact picker contains a visible heading");
     await waitFor(

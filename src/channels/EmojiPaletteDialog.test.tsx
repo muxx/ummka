@@ -29,9 +29,11 @@ function Scene({
       keyboard={keyboard}
       search={search}
       close={close}
+      closeLabel="Close"
       composing={false}
+      header={<input ref={search} aria-label="Find emoji" />}
     >
-      <input ref={search} aria-label="Find emoji" />
+      <div>Emoji results</div>
     </EmojiPaletteDialog>
   );
 }
@@ -79,10 +81,22 @@ test("anchors the desktop picker above or below and clamps it inside the visual 
   expect(document.activeElement).toBe(search);
 });
 
+test("uses the available side in a short desktop window without covering its source", () => {
+  environment(false, 1180, 320);
+  const anchor = document.createElement("button");
+  anchor.getBoundingClientRect = () => new DOMRect(350, 146, 32, 28);
+  render(<Scene anchor={anchor} keyboard close={vi.fn()} />);
+  const picker = screen.getByRole("dialog", { name: "Insert emoji" });
+  expect(picker.hasAttribute("data-short")).toBe(true);
+  expect([picker.style.top, picker.style.height]).toEqual(["8px", "130px"]);
+  expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+});
+
 test("opens the phone sheet without focusing search and follows the visual viewport", () => {
   const viewport = environment(true, 320, 740);
   const anchor = document.createElement("button");
-  render(<Scene anchor={anchor} keyboard={false} close={vi.fn()} />);
+  const close = vi.fn();
+  render(<Scene anchor={anchor} keyboard={false} close={close} />);
   const picker = screen.getByRole("dialog", { name: "Insert emoji" });
   const search = screen.getByRole("textbox", { name: "Find emoji" });
   expect(document.activeElement).toBe(picker.firstElementChild);
@@ -103,6 +117,8 @@ test("opens the phone sheet without focusing search and follows the visual viewp
   act(() => viewport.dispatchEvent(new Event("scroll")));
   expect(picker.style.top).toBe("188px");
   expect(document.activeElement).toBe(search);
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(close).toHaveBeenCalledExactlyOnceWith();
 });
 
 test("dismisses via a complete backdrop press and not when an inside press ends outside", () => {
