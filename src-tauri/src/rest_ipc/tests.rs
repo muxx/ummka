@@ -176,6 +176,15 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
             ),
             ("sign_out_account", json!({"rid": 0})),
             ("sign_out_on_device", json!({"rid": 0})),
+            #[cfg(any(target_os = "android", target_os = "macos"))]
+            ("open_cached_pdf", json!({"rid":0,"fileId":"a".repeat(26)})),
+            #[cfg(any(target_os = "android", target_os = "macos"))]
+            (
+                "read_cached_pdf_page",
+                json!({"rid":0,"document":0,"number":1}),
+            ),
+            #[cfg(any(target_os = "android", target_os = "macos"))]
+            ("close_cached_pdf", json!({"rid":0,"document":0})),
             (
                 "begin_cached_post_observation",
                 json!({"rid":0,"postId":"p".repeat(26)}),

@@ -96,6 +96,21 @@ export function indexOwnTeamMemberships(members: TeamMember[], userId: string) {
   return byTeam;
 }
 
+export async function readOwnPreferences(
+  config: Configuration,
+  userId: string,
+  options?: { signal?: AbortSignal },
+) {
+  const rows = await new PreferencesApi(config).getPreferences(
+    { userId: "me" },
+    options,
+  );
+  const preferences = rows ?? [];
+  for (const preference of preferences)
+    assertAccountPreference(preference, userId);
+  return preferences;
+}
+
 export function loadAccountDirectory(
   config: Configuration,
   userId: string,
@@ -107,7 +122,7 @@ export function loadAccountDirectory(
       throw new TypeError("Invalid Mattermost account.");
     const api = new TeamsApi(config);
     const scope = { userId: "me" };
-    const [teams, members, storedPreferences] = await Promise.all([
+    const [teams, members, preferences] = await Promise.all([
       request((options) =>
         step("teams", () => api.getTeamsForUser(scope, options)),
       ),
@@ -115,9 +130,7 @@ export function loadAccountDirectory(
         step("memberships", () => api.getTeamMembersForUser(scope, options)),
       ),
       request((options) =>
-        step("preferences", () =>
-          new PreferencesApi(config).getPreferences(scope, options),
-        ),
+        step("preferences", () => readOwnPreferences(config, userId, options)),
       ),
     ]);
     const byTeam = indexOwnTeamMemberships(members, userId);
@@ -135,9 +148,6 @@ export function loadAccountDirectory(
         ? [{ team, membership }]
         : [];
     });
-    const preferences = storedPreferences ?? [];
-    for (const preference of preferences)
-      assertAccountPreference(preference, userId);
     return { teams: joined, preferences };
   });
 }

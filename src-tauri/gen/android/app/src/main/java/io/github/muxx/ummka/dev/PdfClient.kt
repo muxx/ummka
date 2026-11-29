@@ -1,0 +1,123 @@
+package io.github.muxx.ummka.dev
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.IBinder
+import android.os.ParcelFileDescriptor
+import android.os.RemoteException
+import androidx.annotation.Keep
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import org.json.JSONObject
+
+@Keep
+class PdfClient(private val context: Context) {
+    fun open(fd: Int): PdfBinding = PdfBinding(context).also { it.open(fd) }
+}
+
+@Keep
+class PdfBinding(private val context: Context) : ServiceConnection {
+    private val ready = CompletableFuture<IPdfReader>()
+    private var document: IPdfDocument? = null
+    private var bound = false
+    private var count = 0
+    private var failure: String? = null
+
+    override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+        ready.complete(IPdfReader.Stub.asInterface(binder))
+    }
+    override fun onServiceDisconnected(name: ComponentName) {
+        ready.completeExceptionally(RemoteException())
+    }
+    override fun onBindingDied(name: ComponentName) = onServiceDisconnected(name)
+    override fun onNullBinding(name: ComponentName) = onServiceDisconnected(name)
+
+    // Rust calls open, read and close on a blocking worker. Android delivers
+    // ServiceConnection callbacks on the application's main thread.
+    internal fun open(fd: Int) {
+        var opened = false
+        failure = try {
+            if (!context.bindService(Intent(context, PdfReaderService::class.java), this, Context.BIND_AUTO_CREATE)) {
+                "storage"
+            } else {
+                bound = true
+                val reader = ready.get(10, TimeUnit.SECONDS)
+                val info = PdfOpenResult()
+                document = ParcelFileDescriptor.fromFd(fd).use { reader.open(it, info) }
+                count = info.pages
+                opened = count > 0 && document != null && info.error == null
+                if (opened) null else fixedReason(info.error)
+            }
+        } catch (_: RemoteException) {
+            "closed"
+        } catch (_: ExecutionException) {
+            "closed"
+        } catch (_: TimeoutException) {
+            "storage"
+        } catch (_: java.io.IOException) {
+            "storage"
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            "closed"
+        } finally {
+            if (!opened) close()
+        }
+    }
+
+    fun result(): String = failure?.let { errorJson(it) }
+        ?: JSONObject().put("pages", count).toString()
+
+    fun read(number: Int): String {
+        val active = document ?: return errorJson("closed")
+        if (number !in 1..count) return errorJson("page")
+        return try {
+            val page = active.readPage(number)
+            page.error?.let { return errorJson(fixedReason(it)) }
+            val text = page.text
+            if (!page.width.isFinite() || page.width <= 0 || !page.height.isFinite() || page.height <= 0 || text == null)
+                return errorJson("invalid")
+            if (text.length > 65536) return errorJson("textLimit")
+            JSONObject().put("width", page.width.toDouble()).put("height", page.height.toDouble())
+                .put("text", text).toString()
+        } catch (_: RemoteException) {
+            errorJson("closed")
+        }
+    }
+
+    fun render(number: Int, pageWidth: Int, x: Int, y: Int, width: Int, height: Int, fd: Int): String {
+        val active = document ?: return errorJson("closed")
+        return try {
+            val failure = ParcelFileDescriptor.fromFd(fd).use { active.render(number, pageWidth, x, y, width, height, it) }
+            failure?.let { errorJson(fixedReason(it)) } ?: "null"
+        } catch (_: RemoteException) {
+            errorJson("closed")
+        } catch (_: java.io.IOException) {
+            errorJson("storage")
+        }
+    }
+
+    fun close() {
+        try {
+            document?.close()
+        } catch (_: RemoteException) {
+            // Process death has already closed its handles.
+        } finally {
+            document = null
+            if (bound) {
+                bound = false
+                context.unbindService(this)
+            }
+        }
+    }
+
+    private fun fixedReason(reason: String?): String = when (reason) {
+        "invalid", "password", "size", "textLimit", "page", "rasterBounds", "closed" -> reason
+        else -> "storage"
+    }
+
+    private fun errorJson(reason: String) = JSONObject().put("error", reason).toString()
+}

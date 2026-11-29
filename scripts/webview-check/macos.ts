@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { copyFile, cp, readFile, unlink } from "node:fs/promises";
+import { copyFile, cp, readFile, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { postLinks } from "./link-examples.ts";
 import { checkMacFileExport, seedCachedExport } from "./macos-file-export.ts";
-import { checkMacSystemLinks } from "./macos-links.ts";
+import {
+  checkMacSystemLinks,
+  macWebviewBundle,
+  macWebviewExecutable,
+} from "./macos-links.ts";
 
 const exec = promisify(execFile);
 
@@ -88,7 +92,7 @@ async function launch(
   stepBudget = 120_000,
   processBudget = fixture ? 300_000 : 45_000,
 ) {
-  const processRun = exec("src-tauri/target/release/ummka", [], {
+  const processRun = exec(await macWebviewExecutable(macWebviewBundle), [], {
     // The interactive suite also has a deadline for each distinct fixture step.
     timeout: processBudget,
     env,
@@ -197,8 +201,12 @@ export async function checkMacWebview(
   },
 ) {
   const keychain = join(dir, "sessions.keychain-db");
+  const canary = join(dir, "private-pdf-canary");
+  await writeFile(canary, "synthetic private file", { mode: 0o600 });
   const env = {
     ...process.env,
+    UMMKA_PDF_TEST_CANARY: canary,
+    UMMKA_PDF_TEST_PORT: String(ports[0]),
     UMMKA_WEBVIEW_CHECK_PORTS: ports.join(","),
     UMMKA_CHECK_KEYCHAIN: keychain,
     UMMKA_HTTP_TEST_CA: join(dir, "trusted.pem"),
@@ -221,7 +229,8 @@ export async function checkMacWebview(
       "tauri",
       "--",
       "build",
-      "--no-bundle",
+      "--bundles",
+      "app",
       "--config",
       config,
       "--features",
@@ -231,6 +240,12 @@ export async function checkMacWebview(
     ],
     { env, stdio: "inherit" },
   );
+  execFileSync("/usr/bin/codesign", [
+    "--verify",
+    "--deep",
+    "--strict",
+    macWebviewBundle,
+  ]);
   const security = (...args: string[]) =>
     execFileSync("/usr/bin/security", args);
   const original = security("list-keychains", "-d", "user");

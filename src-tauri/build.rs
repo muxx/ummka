@@ -1,4 +1,17 @@
 fn main() {
+    #[cfg(target_os = "macos")]
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=native/pdf/macos/Client.m");
+        println!("cargo:rerun-if-changed=native/pdf/macos/Reader.h");
+        println!("cargo:rustc-link-lib=framework=Foundation");
+        cc::Build::new()
+            .file("native/pdf/macos/Client.m")
+            .flag("-fobjc-arc")
+            .flag("-Wconversion")
+            .warnings_into_errors(true)
+            .compile("ummka_pdf_client");
+    }
+
     let manifest = tauri_build::AppManifest::new().commands(&[
         "open_external_post_link",
         "pending_channels_link",
@@ -48,6 +61,7 @@ fn main() {
         "retry_pending_post",
         "dismiss_pending_post",
         "prepare_channel_observer",
+        "read_account_event_connection_id",
         "set_channel_observer_active",
         "run_channel_observer",
         "acknowledge_channel_notice",
@@ -79,6 +93,10 @@ fn main() {
         "apply_channel_membership_change",
         "release_channel_membership_change",
         "read_saved_post",
+        "open_cached_pdf",
+        "read_cached_pdf_page",
+        "render_cached_pdf_region",
+        "close_cached_pdf",
         "read_channel_window",
         "begin_cached_post_observation",
         "finish_cached_post_observation",
