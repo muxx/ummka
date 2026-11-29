@@ -226,6 +226,27 @@ export async function checkThreadInboxWindow(url: string) {
     );
     await controlStep(url, "directory-create-verify");
     let keyboardDownHeight = 0;
+    async function tapEditControl(action: HTMLElement) {
+      const { left, top, width, height } = action.getBoundingClientRect();
+      if (
+        !action.contains(
+          document.elementFromPoint(left + width / 2, top + height / 2),
+        )
+      )
+        throw Error(`Android cannot tap ${action.textContent}`);
+      let received = false;
+      action.addEventListener(
+        "click",
+        (event) => {
+          received = event.isTrusted;
+        },
+        { once: true },
+      );
+      await controlStep(url, "channel-edit-tap-action", action);
+      await waitFor(() => {
+        if (!received) throw Error(`Android did not tap ${action.textContent}`);
+      });
+    }
     await checkEditChannelWindow(
       host,
       async (step, field) => {
@@ -294,19 +315,15 @@ export async function checkThreadInboxWindow(url: string) {
               }
               throw error;
             }
-            let received = false;
-            action.addEventListener(
-              "click",
-              (e) => {
-                received = e.isTrusted;
-              },
-              { once: true },
-            );
-            await controlStep(url, "channel-edit-tap-action", action);
-            await waitFor(() => {
-              if (!received)
-                throw Error(`Android did not tap ${action.textContent}`);
-            });
+            await tapEditControl(action);
+          }
+        : undefined,
+      android
+        ? async (trigger, composer) => {
+            // Open the keyboard in the composer before testing its dismissal via the title.
+            if (composer)
+              await controlStep(url, "channel-edit-show-keyboard", composer);
+            await tapEditControl(trigger);
           }
         : undefined,
     );
