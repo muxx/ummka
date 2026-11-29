@@ -1,4 +1,7 @@
-use super::{AccountHistory, HistoryError, HistoryOwner, SidebarPreferences, visibility};
+use super::{
+    AccountHistory, HistoryError, HistoryOwner, SidebarPreferences, composer_preferences,
+    visibility,
+};
 use crate::rest::is_mattermost_id;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -31,6 +34,7 @@ pub struct TeamDirectoryLoad {
     owner: HistoryOwner,
     id: [u8; 16],
     visibility_epoch: i64,
+    composer_write_revision: i64,
 }
 
 const ORDERED: &str = "SELECT team_id, name, display_name, preference_rank, selected, roles, group_constrained, last_team_icon_update FROM joined_team ORDER BY position";
@@ -75,19 +79,24 @@ impl AccountHistory {
     }
 
     pub fn begin_team_directory_load(&mut self) -> Result<TeamDirectoryLoad, HistoryError> {
-        let (id, visibility_epoch) = self.write(|tx| {
+        let (id, visibility_epoch, composer_write_revision) = self.write(|tx| {
             let id = tx.query_row(
                 "INSERT INTO team_directory(owner, pending) VALUES (1, randomblob(16))
                  ON CONFLICT(owner) DO UPDATE SET pending = excluded.pending RETURNING pending",
                 [],
                 |row| row.get(0),
             )?;
-            Ok((id, visibility::visibility_epoch(tx)?))
+            Ok((
+                id,
+                visibility::visibility_epoch(tx)?,
+                composer_preferences::write_revision(tx)?,
+            ))
         })?;
         Ok(TeamDirectoryLoad {
             owner: self.owner.clone(),
             id,
             visibility_epoch,
+            composer_write_revision,
         })
     }
 
@@ -126,6 +135,9 @@ impl AccountHistory {
             if let Some(prefs) = preferences {
                 if let Some(visibility) = &prefs.precise_visibility {
                     visibility::publish_visibility(tx, load.visibility_epoch, visibility)?;
+                }
+                if let Some(composer) = &prefs.composer_preferences {
+                    composer.publish(tx, load.composer_write_revision)?;
                 }
                 prefs.publish(tx)?;
             }

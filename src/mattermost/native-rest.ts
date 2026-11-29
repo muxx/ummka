@@ -170,6 +170,11 @@ import { openRecentMentions } from "./recent-mentions.ts";
 import { openRecipientConversation } from "./recipient-conversation.ts";
 import { createRestTransport } from "./rest-transport.ts";
 import {
+  ComposerPreferenceBusyError,
+  type ComposerPreferenceChange,
+  type SavedComposerPreferences,
+} from "./saved-composer-preferences.ts";
+import {
   createSavedPostState,
   projectSavedPostMembership,
   type SavedPostMembership,
@@ -298,14 +303,47 @@ export async function openAccountRestConnection(
     signal?.throwIfAborted();
     return result;
   }
+  function accountSignal(signal?: AbortSignal) {
+    return signal
+      ? AbortSignal.any([signal, accountLifetime.signal])
+      : accountLifetime.signal;
+  }
   function withAccountLifetime<T>(
     read: (signal: AbortSignal) => Promise<T>,
     signal?: AbortSignal,
   ) {
-    const active = signal
-      ? AbortSignal.any([signal, accountLifetime.signal])
-      : accountLifetime.signal;
+    const active = accountSignal(signal);
     return readWhileOpen(() => read(active), active);
+  }
+  async function writeComposerPreference(
+    change: ComposerPreferenceChange,
+    write: (signal: AbortSignal) => Promise<"confirmed">,
+    signal?: AbortSignal,
+  ) {
+    if (retired) throw retired;
+    const active = accountSignal(signal);
+    active.throwIfAborted();
+    const reservation = await invoke<number | null>(
+      "begin_composer_preference_write",
+      { rid, change },
+    );
+    try {
+      active.throwIfAborted();
+      if (reservation === null) throw new ComposerPreferenceBusyError();
+      const confirmed = await readWhileOpen(() => write(active), active);
+      active.throwIfAborted();
+      // After handoff, the acknowledged change belongs to this account transaction.
+      await readWhileOpen(() =>
+        invoke<void>("store_composer_preference", { rid, reservation }),
+      );
+      return confirmed;
+    } finally {
+      if (reservation !== null)
+        await invoke<void>("end_composer_preference_write", {
+          rid,
+          reservation,
+        });
+    }
   }
   function assertKnownConversationIdentity(teamId: string, channelId: string) {
     if (![userId, teamId, channelId].every(isMattermostId))
@@ -1122,9 +1160,15 @@ export async function openAccountRestConnection(
               );
               return {
                 teams: projectJoinedTeams(directory),
-                preferences: await atDirectoryStep("sidebar", () =>
-                  signedSidebarPreferences(userId, directory.preferences),
-                ),
+                preferences: {
+                  ...(await atDirectoryStep("sidebar", () =>
+                    signedSidebarPreferences(userId, directory.preferences),
+                  )),
+                  composerPreferences: {
+                    formattingBarHidden: directory.formattingBarHidden,
+                    emojiTone: directory.emojiTone,
+                  },
+                },
               };
             },
             (load, data) =>
@@ -1220,12 +1264,18 @@ export async function openAccountRestConnection(
           : saved;
       });
     },
+    readSavedComposerPreferences() {
+      return readWhileOpen(() =>
+        invoke<SavedComposerPreferences>("read_composer_preferences", { rid }),
+      );
+    },
     updateFormattingBarPreference(
       context: FormattingBarContext,
       hidden: boolean,
       signal?: AbortSignal,
     ) {
-      return withAccountLifetime(
+      return writeComposerPreference(
+        { kind: "formattingBar", context, hidden },
         (active) =>
           updateFormattingBarPreference(
             config,
@@ -1238,7 +1288,8 @@ export async function openAccountRestConnection(
       );
     },
     updateEmojiTonePreference(tone: StandardEmojiTone, signal?: AbortSignal) {
-      return withAccountLifetime(
+      return writeComposerPreference(
+        { kind: "emojiTone", tone },
         (active) => updateEmojiTonePreference(config, userId, tone, active),
         signal,
       );

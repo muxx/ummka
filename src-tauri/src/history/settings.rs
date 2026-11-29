@@ -1,3 +1,4 @@
+use super::composer_preferences::ObservedComposerPreferences;
 use super::{AccountHistory, ConversationVisibility, HistoryError, HistoryOwner, visibility};
 use crate::rest::is_mattermost_id;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
@@ -35,6 +36,8 @@ pub struct SidebarPreferences {
     pub(super) view_times: BTreeMap<String, u64>,
     #[serde(default, skip_serializing)]
     pub(super) precise_visibility: Option<ConversationVisibility>,
+    #[serde(default, skip_serializing)]
+    pub(super) composer_preferences: Option<ObservedComposerPreferences>,
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
