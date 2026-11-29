@@ -1020,6 +1020,7 @@ assert.ok(otherSaverToken);
 assert.equal(otherSaver.roles, "system_user");
 await checkUserPresence(
   base,
+  token,
   { id: reader.id, token: readerToken },
   { id: otherSaver.id, token: otherSaverToken },
 );

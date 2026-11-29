@@ -50,6 +50,7 @@ import { checkOpenChannelEvents } from "./open-channel-events.tsx";
 import { checkOpenTimelineCommits } from "./open-timeline-commits.tsx";
 import { checkOriginalAcquisition } from "./original-acquisition.ts";
 import { checkOwnMembershipEvents } from "./own-membership-events.ts";
+import { checkOwnStatusWrite } from "./own-status-write.ts";
 import { checkCollectionRemoval } from "./post-collections.ts";
 import { checkPostContext } from "./post-context.ts";
 import { checkPostMutations } from "./post-mutations.ts";
@@ -622,6 +623,9 @@ export async function checkGeneratedRequests(ports: string[]) {
         selfStatus.status === "offline" &&
         selfStatus.dndEndTime === 0,
       "generated-presence-batch",
+    );
+    await fixtureStep("update-own-presence-sdk", () =>
+      checkOwnStatusWrite(signed, userId),
     );
     await fixtureStep("observe-account-presence", () =>
       checkObservedPresence(accountPrefix, userId, observed),
