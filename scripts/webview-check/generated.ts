@@ -190,7 +190,8 @@ export async function checkGeneratedRequests(ports: string[]) {
   );
   if (
     navigator.userAgent.includes("Android") &&
-    "saveAttachment" in accountPrefix
+    ("saveAttachment" in accountPrefix ||
+      "saveCachedAttachment" in accountPrefix)
   )
     throw Error("Android exposes a desktop file dialog");
   const query = { useRestSemantics: true };

@@ -92,7 +92,11 @@ impl Destination {
             published: false,
         })
     }
-    fn publish(&mut self) -> io::Result<()> {
+    pub(super) fn staging_stream(&mut self) -> &mut tokio::fs::File {
+        &mut self.stream
+    }
+
+    pub(super) fn publish(&mut self) -> io::Result<()> {
         if !self.published {
             if self.target.replace {
                 let replacement = NSURL::from_file_path(&self.partial).ok_or_else(inaccessible)?;

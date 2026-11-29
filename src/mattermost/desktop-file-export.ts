@@ -2,12 +2,28 @@ import { invoke } from "@tauri-apps/api/core";
 
 type Saved = "saved" | "cancelled";
 
-export async function saveDesktopAttachment(
+type Source = "server" | "cache";
+export function saveDesktopAttachment(
+  source: "server",
   rid: number,
   fileId: string,
   suggestedName?: string,
   signal?: AbortSignal,
-): Promise<Saved> {
+): Promise<Saved>;
+export function saveDesktopAttachment(
+  source: "cache",
+  rid: number,
+  fileId: string,
+  suggestedName?: string,
+  signal?: AbortSignal,
+): Promise<Saved | "missing">;
+export async function saveDesktopAttachment(
+  source: Source,
+  rid: number,
+  fileId: string,
+  suggestedName?: string,
+  signal?: AbortSignal,
+): Promise<Saved | "missing"> {
   if (signal?.aborted) return "cancelled";
   let cancel: (() => void) | undefined;
   try {
@@ -26,7 +42,8 @@ export async function saveDesktopAttachment(
       void invoke<void>("cancel_file_export", address).catch(() => {});
     };
     signal?.addEventListener("abort", cancel, { once: true });
-    return await invoke<Saved>("save_attachment", {
+    return await invoke<Saved | "missing">("save_attachment", {
+      source,
       ...address,
       suggestedName,
     });

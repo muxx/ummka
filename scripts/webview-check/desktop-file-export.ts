@@ -5,11 +5,13 @@ import {
 } from "../../src/mattermost/native-rest.ts";
 
 export async function checkDesktopFileExport(mode: string) {
-  const port = String(import.meta.env.VITE_UMMKA_CHECK_PORTS).split(",")[0];
-  const address = `https://127.0.0.1:${port}/team/chat/desktop-export`;
+  const cached = mode.startsWith("cached-");
+  const address = cached
+    ? `https://127.0.0.1:${new URLSearchParams(location.search).get("cachePort")}/cached-export`
+    : `https://127.0.0.1:${String(import.meta.env.VITE_UMMKA_CHECK_PORTS).split(",")[0]}/team/chat/desktop-export`;
   const anonymous = await openNativeRestConnection(address);
   try {
-    if ("saveAttachment" in anonymous)
+    if ("saveAttachment" in anonymous || "saveCachedAttachment" in anonymous)
       throw Error("anonymous export available");
     let error: unknown;
     try {
@@ -37,27 +39,35 @@ export async function checkDesktopFileExport(mode: string) {
     "Abc01234567890123456789012",
   );
   try {
-    const save = signed.saveAttachment;
+    const save = cached ? signed.saveCachedAttachment : signed.saveAttachment;
     if (!save) throw Error("missing signed desktop export");
-    if (mode === "cancel") {
-      if ((await save("x".repeat(26), "cancel.bin")) !== "cancelled")
+    if (cached && (await save("x".repeat(26), "absent.bin")) !== "missing")
+      throw Error("missing original offered a file picker");
+    if (mode.endsWith("cancel")) {
+      if (
+        (await save((cached ? "q" : "x").repeat(26), "cancel.bin")) !==
+        "cancelled"
+      )
         throw Error("the system dialog did not cancel");
-    } else if (mode === "owner-retired") {
-      if ((await save("x".repeat(26), "retire.bin")) !== "cancelled")
+    } else if (mode.endsWith("owner-retired")) {
+      if (
+        (await save((cached ? "q" : "x").repeat(26), "retire.bin")) !==
+        "cancelled"
+      )
         throw Error("the owner teardown did not cancel its sheet");
-    } else if (mode === "save") {
+    } else if (mode.endsWith("save")) {
       for (const [key, name] of [
         ["q", "new.bin"],
         ["z", "empty.bin"],
-        ["r", "replace.bin"],
+        [cached ? "q" : "r", "replace.bin"],
       ] as const) {
         if ((await save(key.repeat(26), name)) !== "saved")
-          throw Error("the system dialog did not save " + name);
+          throw Error(`the system dialog did not save ${name}`);
       }
     } else {
       throw Error("unexpected file export fixture");
     }
   } finally {
-    if (mode !== "owner-retired") await signed.close();
+    if (!mode.endsWith("owner-retired")) await signed.close();
   }
 }

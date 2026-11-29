@@ -8,13 +8,60 @@ use uuid::Uuid;
 
 pub(crate) fn configure(mut config: Context<Wry>) -> Context<Wry> {
     if let Ok(mode) = env::var("UMMKA_CHECK_FILE_EXPORT") {
-        assert!(matches!(mode.as_str(), "cancel" | "owner-retired" | "save"));
+        assert!(matches!(
+            mode.as_str(),
+            "cancel"
+                | "save"
+                | "cached-cancel"
+                | "cached-save"
+                | "owner-retired"
+                | "cached-owner-retired"
+        ));
+        let mut location = format!("index.html?file-export={mode}");
+        if mode.starts_with("cached-") {
+            location.push_str(&format!("&cachePort={}", cache_port()));
+        }
         let window = &mut config.config_mut().app.windows[0];
-        window.url = WebviewUrl::App(format!("index.html?file-export={mode}").into());
+        window.url = WebviewUrl::App(location.into());
         window.title = "ummka file export check".into();
         window.visible = true;
     }
     config
+}
+
+fn cache_port() -> u16 {
+    env::var("UMMKA_CHECK_CACHE_EXPORT_PORT")
+        .expect("isolated export server")
+        .parse()
+        .expect("port")
+}
+
+pub(crate) async fn seed(
+    sessions: &crate::sessions::AccountSessions,
+) -> Result<(), crate::rest::TransportError> {
+    use crate::rest::TransportError;
+    let site = format!("https://127.0.0.1:{}/cached-export", cache_port());
+    let user = "Abc01234567890123456789012";
+    sessions
+        .activate(&site, user, "fixture-cached-export")
+        .await?;
+    let signed = crate::rest_ipc::open_transport(&site)?
+        .for_account(sessions, user)
+        .await?;
+    let cache = signed
+        .original_cache(sessions)
+        .await
+        .map_err(|_| TransportError::HistoryStorageUnavailable)?;
+    for letter in ["q", "z"] {
+        cache
+            .obtain(
+                &letter.repeat(26),
+                &tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .map_err(|_| TransportError::HistoryStorageUnavailable)?;
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -31,9 +78,12 @@ pub(super) fn prepare(panel: &NSSavePanel) -> Option<SheetCheck> {
     let name = panel.nameFieldStringValue().to_string();
     assert!(matches!(
         (mode.as_str(), name.as_str()),
-        ("cancel", "cancel.bin")
-            | ("owner-retired", "retire.bin")
-            | ("save", "new.bin" | "replace.bin" | "empty.bin")
+        ("cancel" | "cached-cancel", "cancel.bin")
+            | ("owner-retired" | "cached-owner-retired", "retire.bin")
+            | (
+                "save" | "cached-save",
+                "new.bin" | "replace.bin" | "empty.bin"
+            )
     ));
     panel.setPrompt(Some(&NSString::from_str(&format!("Save ummka {name}"))));
     panel.setDirectoryURL(Some(&NSURL::from_directory_path(&directory).unwrap()));
@@ -78,11 +128,11 @@ impl SheetCheck {
                             fs::write(signal, format!("{}\n", std::process::id()))
                                 .expect("panel observation");
                             match check.mode.as_str() {
-                                "cancel" => {
+                                "cancel" | "cached-cancel" => {
                                     // Exercise the AppKit cancel response of this attached sheet.
                                     unsafe { panel.cancel(None) };
                                 }
-                                "owner-retired" => {
+                                "owner-retired" | "cached-owner-retired" => {
                                     // Use the same owner teardown as WebView reload and window destruction.
                                     let view = window
                                         .app_handle()

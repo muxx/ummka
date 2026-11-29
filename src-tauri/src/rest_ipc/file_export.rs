@@ -1,3 +1,4 @@
+mod cached;
 #[cfg(all(test, feature = "native-http-check"))]
 pub(super) mod checks;
 mod destination;
@@ -6,6 +7,7 @@ mod panel;
 pub(crate) mod panel_check;
 
 use super::{exchange::ExchangeError, session};
+use crate::sessions::AccountSessions;
 use crate::{
     app_error::PublicError,
     rest::{
@@ -14,11 +16,12 @@ use crate::{
         is_mattermost_id,
     },
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use tauri::Manager;
 use tauri::{Resource, ResourceId, Runtime, Webview};
 use tokio_util::sync::CancellationToken;
 
@@ -78,8 +81,16 @@ impl From<FileTransferError> for ExportError {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SaveResult {
+    Missing,
     Saved,
     Cancelled,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Source {
+    Server,
+    Cache,
 }
 
 fn name_for_panel(name: Option<String>) -> Option<String> {
@@ -137,6 +148,7 @@ pub(crate) async fn save_attachment<R: Runtime>(
     rid: ResourceId,
     operation: ResourceId,
     suggested_name: Option<String>,
+    source: Source,
 ) -> Result<SaveResult, ExportError> {
     let account = session(&webview, rid)?;
     let request = {
@@ -151,6 +163,18 @@ pub(crate) async fn save_attachment<R: Runtime>(
         return Err(ExportError::Busy);
     }
     let attempt = async {
+        let cached = match source {
+            Source::Server => None,
+            Source::Cache => {
+                let sessions = webview.state::<AccountSessions>();
+                let Some(original) =
+                    cached::Original::open(&account, &sessions, &request.file).await?
+                else {
+                    return Ok(SaveResult::Missing);
+                };
+                Some(original)
+            }
+        };
         let Some(choice) = panel::choose(
             webview.window(),
             name_for_panel(suggested_name),
@@ -167,6 +191,11 @@ pub(crate) async fn save_attachment<R: Runtime>(
             .await
             .map_err(|_| ExportError::Destination)?
             .map_err(|_| ExportError::Destination)?;
+        if let Some(original) = cached {
+            return original
+                .save(output, account.clone(), request.clone(), operation)
+                .await;
+        }
         account
             .http
             .write_attachment(
@@ -301,7 +330,14 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(matches!(
-            save_attachment(view.clone(), rid, operation.wrapping_add(1), None).await,
+            save_attachment(
+                view.clone(),
+                rid,
+                operation.wrapping_add(1),
+                None,
+                Source::Server
+            )
+            .await,
             Err(ExportError::Connection {
                 cause: ExchangeError::UnknownExchange
             })
@@ -316,7 +352,7 @@ mod tests {
                 .is_none()
         );
         assert!(matches!(
-            save_attachment(view.clone(), rid, operation, None).await,
+            save_attachment(view.clone(), rid, operation, None, Source::Server).await,
             Ok(SaveResult::Cancelled)
         ));
 
