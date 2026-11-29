@@ -15,6 +15,8 @@ use tokio_util::sync::CancellationToken;
 pub mod file_transfer;
 pub mod file_upload;
 pub mod original_cache;
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod viewer_file;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -343,6 +345,15 @@ impl RestConnection {
             })
             .await
             .map_err(|_| EventConnectionError::SessionUnavailable)?
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn signed_lifetime(&self) -> Result<CancellationToken, TransportError> {
+        self.account
+            .as_ref()
+            .filter(|_| !self.owner.is_cancelled())
+            .map(|_| self.owner.child_token())
+            .ok_or(TransportError::SessionUnavailable)
     }
 
     pub(crate) fn lifetime(&self) -> CancellationToken {

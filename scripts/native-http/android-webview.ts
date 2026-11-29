@@ -6,6 +6,7 @@ import {
   warmLink,
 } from "../webview-check/link-examples.ts";
 import { checkDocumentPicker } from "./android-document-picker.ts";
+import { checkAndroidViewerGrant } from "./android-original-viewer.ts";
 
 type Adb = (...args: string[]) => Promise<string>;
 export type SendAndroidKey = (
@@ -397,7 +398,7 @@ export async function launchWebview(
       // The full interactive run spans many independent UI and native checks.
       // Only a new stage observed before expiry earns more time.
       if (
-        expected === "browser-checked" &&
+        (expected === "browser-checked" || expected === "viewer-started") &&
         !seenStages.has(current) &&
         now < deadline
       ) {
@@ -590,6 +591,15 @@ export async function checkWebviewProcesses(
   await adb("shell", "svc", "power", "stayon", "true");
   await adb("shell", "input", "keyevent", "KEYCODE_WAKEUP");
   await adb("shell", "wm", "dismiss-keyguard");
+  const first = await launchWebview(
+    adb,
+    app,
+    activity,
+    "viewer-started",
+    onAndroidInputReady,
+    webviewProgress,
+  );
+  await checkAndroidViewerGrant(adb, app, activity, first);
   const seeded = await launchWebview(
     adb,
     app,
@@ -598,11 +608,12 @@ export async function checkWebviewProcesses(
     onAndroidInputReady,
     webviewProgress,
   );
+  assert.notEqual(first, seeded);
   await checkDocumentPicker(adb, component, seeded);
   const external = await adb(
     "logcat",
     "-d",
-    `--pid=${seeded}`,
+    `--pid=${first}`,
     "-s",
     "UmmkaPostLink:I",
   );

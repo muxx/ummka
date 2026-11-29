@@ -106,6 +106,13 @@ impl OriginalCache<'_> {
         self.local(move |history| history.open_original(&key)).await
     }
 
+    #[cfg(target_os = "android")]
+    pub(crate) async fn viewer_grant(&self, id: &str) -> Result<Option<String>, OriginalError> {
+        let original = cache_key(id, FileRepresentation::Original)?;
+        self.local(move |history| history.viewer_grant(&original))
+            .await
+    }
+
     /// An explicit fetch. Only a cache miss performs a signed transfer and Android policy check.
     pub async fn obtain(
         &self,

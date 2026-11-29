@@ -39,6 +39,10 @@ class MainActivity : TauriActivity() {
   }
 
   @Keep
+  fun presentOriginalViewer(grant: String, displayName: String, mimeType: String): Int =
+    OriginalViewerProvider.show(this, grant, displayName, mimeType)
+
+  @Keep
   fun presentBrowserSignIn(id: String, url: String, scheme: String) {
     startActivity(Intent(this, BrowserSignInActivity::class.java)
       .putExtra("request", id).putExtra("start", url).putExtra("scheme", scheme))

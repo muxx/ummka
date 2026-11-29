@@ -57,6 +57,12 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             channels_links::pending_channels_link,
             channels_links::acknowledge_channels_link,
             rest_ipc::open_rest_connection,
+            #[cfg(target_os = "android")]
+            rest_ipc::original_viewer::prepare_original_viewer,
+            #[cfg(target_os = "android")]
+            rest_ipc::original_viewer::show_original_viewer,
+            #[cfg(target_os = "android")]
+            rest_ipc::original_viewer::cancel_original_viewer,
             rest_ipc::get_current_account_id,
             rest_ipc::list_account_ids,
             rest_ipc::forget_local_account,

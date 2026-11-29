@@ -20,6 +20,8 @@ pub(crate) mod membership;
 #[cfg(all(feature = "native-http-check", any(test, target_os = "android")))]
 pub(crate) mod mobile_file_policy_check;
 pub(crate) mod original_acquisition;
+#[cfg(target_os = "android")]
+pub(crate) mod original_viewer;
 pub(crate) mod profiles;
 mod response;
 pub(crate) mod settings;
@@ -375,6 +377,16 @@ pub(crate) fn report_check<R: Runtime>(webview: &Webview<R>, url: &tauri::Url) {
             println!("UMMKA_WEBVIEW_CHECK {phase}");
             #[cfg(not(target_os = "android"))]
             webview.app_handle().exit(0);
+            return;
+        }
+        #[cfg(target_os = "android")]
+        if let Some(phase @ ("viewer-reenter" | "viewer-refetch")) = url.query() {
+            original_restart_check::prepare_viewer(webview, phase == "viewer-reenter");
+            return;
+        }
+        #[cfg(target_os = "android")]
+        if url.query() == Some("viewer-complete") {
+            crate::authentication::system_browser::android_check::run(webview);
             return;
         }
         let passed = url.query() == Some("pass");

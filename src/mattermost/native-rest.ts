@@ -38,6 +38,7 @@ import {
 import { accountSearch } from "./account-search.ts";
 import { accountSidebarCategories } from "./account-sidebar-categories.ts";
 import { accountTeamChannelChanges } from "./account-team-channel-changes.ts";
+import { openAndroidOriginal } from "./android-original-viewer.ts";
 import { accountChannelAudience } from "./channel-audience.ts";
 import { readChannelBookmarks } from "./channel-bookmarks.ts";
 import {
@@ -453,6 +454,19 @@ export async function openAccountRestConnection(
   return {
     ...connection,
     presence,
+    ...(isAndroid && {
+      openOriginalInViewer(
+        postId: string,
+        fileId: string,
+        signal?: AbortSignal,
+      ) {
+        if (retired) return Promise.reject(retired);
+        const active = signal
+          ? AbortSignal.any([signal, accountLifetime.signal])
+          : accountLifetime.signal;
+        return openAndroidOriginal(rid, postId, fileId, active);
+      },
+    }),
     resolveConversationIdentifier(
       target: Extract<ChannelsTarget, { kind: "conversation" }>,
       known?: KnownChannelName,

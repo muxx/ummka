@@ -10,6 +10,10 @@
             <data android:scheme="https" />
         </intent>
         <intent><action android:name="android.support.customtabs.action.CustomTabsService" /></intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="content" android:mimeType="*/*" />
+        </intent>
     </queries>
 
     <application
@@ -35,6 +39,11 @@
 
         <activity android:name=".BrowserSignInActivity" android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <provider
+            android:name=".OriginalViewerProvider"
+            android:authorities="${applicationId}.original-viewer"
+            android:exported="false"
+            android:grantUriPermissions="true"/>
         <provider
           android:name="androidx.core.content.FileProvider"
           android:authorities="${applicationId}.fileprovider"

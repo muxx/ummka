@@ -18,6 +18,8 @@ import javax.crypto.spec.GCMParameterSpec
 internal class SessionVault(private val context: Context) {
     private val alias = "${context.packageName}.mattermost.sessions.v1"
 
+    fun revokeOriginalViewers(scope: String) = OriginalViewerProvider.revoke(context, scope)
+
     fun cachePath(): String = context.cacheDir.absolutePath
 
     fun databasePath(): String = File(context.noBackupFilesDir, "account-sessions.sqlite").absolutePath

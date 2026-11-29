@@ -3,6 +3,7 @@ import { configure } from "@testing-library/dom";
 import { openExternalPostLink } from "../../src/mattermost/external-post-link.ts";
 import { openNativeRestConnection } from "../../src/mattermost/native-rest.ts";
 import { findStandardEmoji } from "../../src/mattermost/standard-emoji.ts";
+import { resumeAndroidOriginalViewer } from "./android-original-viewer.ts";
 import { checkAppearance } from "./appearance.ts";
 import { checkAttachmentWidth } from "./attachment-width.tsx";
 import { checkBrowserAction } from "./browser-action.ts";
@@ -149,6 +150,7 @@ async function checkResources() {
   }
   if (scenario !== null) throw Error("Unknown native fixture scenario");
   await checkNotificationSoundAssets();
+  if (await resumeAndroidOriginalViewer(ports[0])) return;
   // A fresh offline process resumes the saved registry before the first-run UI probes.
   if (await resumeRegistryCheck()) return;
   await androidFixtureStep("entry-window", checkEntryWindow);
