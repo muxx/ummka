@@ -115,6 +115,11 @@ import {
 } from "./thread-list-corrections.ts";
 import { correctThreadMutation } from "./thread-mutation-correction.ts";
 import { correctThreadRead } from "./thread-read-correction.ts";
+import {
+  correctUserAutocomplete,
+  correctUserAutocompleteModel,
+  userAutocompletePath,
+} from "./user-autocomplete-correction.ts";
 
 const sources = process.env.UMMKA_CONTRACT_SOURCES;
 const work = process.env.UMMKA_CONTRACT_WORK;
@@ -241,6 +246,7 @@ const definitionPaths = [
   ]),
   ["components", "responses", "Forbidden"],
   ["components", "schemas", "User"],
+  ["components", "schemas", "UserAutocomplete"],
   ["components", "schemas", "UserNotifyProps"],
   ["components", "schemas", "Timezone"],
   ["components", "responses", "Unauthorized"],
@@ -1416,6 +1422,11 @@ test("retains the catalog operations, security and transitive models", () => {
         object(at(read("emoji-12.1.0.yaml"), key), id),
       );
     }
+    if (id === "AutocompleteUsers")
+      expected = correctUserAutocomplete(
+        source,
+        object(at(read("users-12.1.0.yaml"), key), id),
+      );
     if (draftOperations.has(id))
       expected = correctDraftOperation(source, users, path);
     assert.deepEqual(actual, expected);
@@ -1437,6 +1448,11 @@ test("retains the catalog operations, security and transitive models", () => {
     const source = at(definitions, path);
     const name = path[2];
     let expected = source;
+    if (name === "UserAutocomplete")
+      expected = correctUserAutocompleteModel(
+        object(source, name),
+        object(at(read("definitions-12.1.0.yaml"), path), name),
+      );
     if (name === "ChannelBookmark")
       expected = at(read("definitions-12.1.0.yaml"), path);
     if (name === "FileInfo")
@@ -1570,6 +1586,7 @@ test("retains the catalog operations, security and transitive models", () => {
       "Timezone",
       "UpdateChannelBookmarkResponse",
       "User",
+      "UserAutocomplete",
       "UserNotifyProps",
       "UserThread",
       "UserThreads",
@@ -3594,5 +3611,36 @@ test("only the signed GET of the current join request treats an empty 404 as dat
         "preserveEmptyNotFound",
       ],
     ],
+  );
+});
+
+test("pins both upstream spellings before correcting the scoped user autocomplete query", () => {
+  const route = [userAutocompletePath, "get"];
+  const original = object(at(read("users.yaml"), route), "AutocompleteUsers");
+  const newer = object(
+    at(read("users-12.1.0.yaml"), route),
+    "AutocompleteUsers",
+  );
+  assert.deepEqual(
+    correctUserAutocomplete(original, newer).parameters.map((entry) => [
+      entry.name,
+      entry.required,
+    ]),
+    [
+      ["in_team", true],
+      ["in_channel", true],
+      ["name", true],
+      ["limit", true],
+    ],
+  );
+  const changed = {
+    ...newer,
+    parameters: (newer.parameters as object[]).map((entry, index) =>
+      index === 0 ? { ...entry, name: "in_team" } : entry,
+    ),
+  };
+  assert.throws(
+    () => correctUserAutocomplete(original, changed),
+    /pinned Mattermost handlers/u,
   );
 });

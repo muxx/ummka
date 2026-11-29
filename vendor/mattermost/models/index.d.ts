@@ -70,6 +70,7 @@ export * from './UpdateChannelBookmarkResponse.js';
 export * from './UpdateUserStatusRequest.js';
 export * from './UploadFile201Response.js';
 export * from './User.js';
+export * from './UserAutocomplete.js';
 export * from './UserNotifyProps.js';
 export * from './UserThread.js';
 export * from './UserThreads.js';

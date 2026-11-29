@@ -1,7 +1,59 @@
 import * as runtime from '../runtime.js';
 import { SearchUsersRequestToJSON, } from '../models/SearchUsersRequest.js';
 import { UserFromJSON, } from '../models/User.js';
+import { UserAutocompleteFromJSON, } from '../models/UserAutocomplete.js';
 export class UsersApi extends runtime.BaseAPI {
+    async autocompleteUsersRequestOpts(requestParameters) {
+        if (requestParameters['inTeam'] == null) {
+            throw new runtime.RequiredError('inTeam', 'Required parameter "inTeam" was null or undefined when calling autocompleteUsers().');
+        }
+        if (requestParameters['inChannel'] == null) {
+            throw new runtime.RequiredError('inChannel', 'Required parameter "inChannel" was null or undefined when calling autocompleteUsers().');
+        }
+        if (requestParameters['name'] == null) {
+            throw new runtime.RequiredError('name', 'Required parameter "name" was null or undefined when calling autocompleteUsers().');
+        }
+        if (requestParameters['limit'] == null) {
+            throw new runtime.RequiredError('limit', 'Required parameter "limit" was null or undefined when calling autocompleteUsers().');
+        }
+        const queryParameters = {};
+        if (requestParameters['inTeam'] != null) {
+            queryParameters['in_team'] = requestParameters['inTeam'];
+        }
+        if (requestParameters['inChannel'] != null) {
+            queryParameters['in_channel'] = requestParameters['inChannel'];
+        }
+        if (requestParameters['name'] != null) {
+            queryParameters['name'] = requestParameters['name'];
+        }
+        if (requestParameters['limit'] != null) {
+            queryParameters['limit'] = requestParameters['limit'];
+        }
+        const headerParameters = {};
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/users/autocomplete`;
+        return {
+            path: urlPath,
+            method: 'GET',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+    async autocompleteUsersRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.autocompleteUsersRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => UserAutocompleteFromJSON(jsonValue));
+    }
+    async autocompleteUsers(requestParameters, initOverrides) {
+        const response = await this.autocompleteUsersRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
     async getProfileImageRequestOpts(requestParameters) {
         if (requestParameters['userId'] == null) {
             throw new runtime.RequiredError('userId', 'Required parameter "userId" was null or undefined when calling getProfileImage().');
