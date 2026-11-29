@@ -926,6 +926,8 @@ test("passes the canonical installation and closes the exact native handle", asy
   expect("confirmPostDelivery" in connection).toBe(false);
   expect("retireDeliveredPosts" in connection).toBe(false);
   expect("readAccountDirectory" in connection).toBe(false);
+  expect("readRecentEmoji" in connection).toBe(false);
+  expect("rememberRecentEmoji" in connection).toBe(false);
   expect("readRecentTeamSearches" in connection).toBe(false);
   expect("rememberTeamSearch" in connection).toBe(false);
   expect("forgetTeamSearch" in connection).toBe(false);
@@ -1043,6 +1045,7 @@ test("opens a native account by installation and user ID", async () => {
     "readPostSearchPage",
     "readPrivateConversationRoster",
     "readProfileImage",
+    "readRecentEmoji",
     "readRecentTeamSearches",
     "readSavedPost",
     "readSavedPostPreferences",
@@ -1070,6 +1073,7 @@ test("opens a native account by installation and user ID", async () => {
     "refreshTeamRoles",
     "refreshTeamSidebar",
     "refreshWorkspaceServerPolicy",
+    "rememberRecentEmoji",
     "rememberTeamSearch",
     "removeCustomCategory",
     "removeOwnReaction",
@@ -1115,6 +1119,65 @@ test("opens a native account by installation and user ID", async () => {
   expect(() => connection.presence.watch([userId], changed)).toThrow();
   expect(ipc).toHaveBeenNthCalledWith(2, "close_rest_connection", { rid: 9 });
   expect(ipc).toHaveBeenCalledTimes(2);
+});
+
+test("recent emoji IPC uses the exact canonical variant and the current account handle", async () => {
+  ipc.mockResolvedValueOnce(31);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/mm",
+    "u".repeat(26),
+  );
+  const id = "c".repeat(26);
+  const fixed =
+    "man_and_woman_holding_hands_medium_light_skin_tone_medium_dark_skin_tone";
+  for (const [name, canonical] of [
+    ["thumbsup", "+1"],
+    ["thumbsup_dark_skin_tone", "+1_dark_skin_tone"],
+    [fixed, fixed],
+  ]) {
+    await account.rememberRecentEmoji({ kind: "standard", name });
+    expect(ipc).toHaveBeenLastCalledWith("remember_recent_emoji", {
+      rid: 31,
+      choice: { kind: "standard", name: canonical },
+    });
+  }
+  const custom = { kind: "custom", id, name: "custom_picture" } as const;
+  await account.rememberRecentEmoji(custom);
+  expect(ipc).toHaveBeenLastCalledWith("remember_recent_emoji", {
+    rid: 31,
+    choice: custom,
+  });
+  ipc.mockResolvedValueOnce([custom]);
+  await expect(account.readRecentEmoji()).resolves.toEqual([custom]);
+  expect(ipc).toHaveBeenLastCalledWith("read_recent_emoji", { rid: 31 });
+  for (const choice of [
+    { kind: "standard", name: "not-in-the-catalogue" },
+    { ...custom, id: "wrong" },
+    { ...custom, name: "c".repeat(65) },
+  ] as const) {
+    await expect(account.rememberRecentEmoji(choice)).rejects.toThrow(
+      "Invalid Mattermost recent emoji",
+    );
+  }
+  expect(ipc).toHaveBeenCalledTimes(6);
+});
+
+test("a late emoji selection cannot write through the retired account", async () => {
+  ipc.mockResolvedValueOnce(31);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/mm",
+    "u".repeat(26),
+  );
+  const selected = account
+    .rememberRecentEmoji({ kind: "standard", name: "thumbsup" })
+    .catch((error: unknown) => error);
+  await account.close();
+  expect(await selected).toBe("cancelled");
+  await expect(account.readRecentEmoji()).rejects.toBe("unknown_connection");
+  expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+    "open_rest_connection",
+    "close_rest_connection",
+  ]);
 });
 
 test("local recent search operations discard results after their account closes", async () => {
