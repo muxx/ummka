@@ -589,52 +589,84 @@ fn populated_upgrade_rolls_back_and_logout_reclaims_server_drafts() {
 }
 
 #[test]
-fn two_scopes_and_one_address_use_indexes_on_five_thousand_drafts() {
+fn two_scopes_merge_in_index_order_on_five_thousand_large_drafts() {
     let dir = tempdir().unwrap();
     let mut view = open(dir.path());
     seed(&mut view);
-    for (team, channel, base) in [(TEAM, ROOM, 0), (OTHER, PRIVATE, 2500)] {
-        let load = begin(&mut view, team);
-        let started = Instant::now();
-        publish(
-            &mut view,
-            load,
-            (base..base + 2500)
-                .map(|i| draft(channel, Some(&format!("{i:026}")), 100 + i, "Sized payload"))
-                .collect(),
-        );
-        println!("2500 rows published in {:?}", started.elapsed());
-    }
+    let other = begin(&mut view, OTHER);
+    publish(
+        &mut view,
+        other,
+        vec![draft(PRIVATE, None, 7000, "Out of scope")],
+    );
+
+    let message = "A representative longer draft from a shared Mattermost channel. ".repeat(120);
+    let snapshot: Vec<_> = (0..2500)
+        .flat_map(|i| {
+            let root = format!("{i:026}");
+            let root = (i != 0).then_some(root.as_str());
+            let shared = if i % 2 == 0 { DIRECT } else { GROUP };
+            [
+                draft(ROOM, root, 100 + i / 3, &message),
+                draft(shared, root, 100 + i / 3, &message),
+            ]
+        })
+        .collect();
+    let key = |draft: &ServerDraft| {
+        (
+            std::cmp::Reverse(draft.update_at),
+            draft.channel_id.clone(),
+            draft.root_id.clone(),
+        )
+    };
+    let mut expected: Vec<_> = snapshot.iter().map(key).collect();
+    expected.sort_unstable();
+
+    let load = begin(&mut view, TEAM);
+    let started = Instant::now();
+    publish(&mut view, load, snapshot);
+    println!("5000 rows published in {:?}", started.elapsed());
     let started = Instant::now();
     let StoredServerDrafts::Available { drafts } = read(&mut view, TEAM) else {
-        panic!("unavailable scope")
+        panic!("unavailable scope");
     };
-    assert_eq!(drafts.len(), 2500);
-    assert_eq!(drafts[0].update_at, 2599);
-    println!("2500 scoped rows read in {:?}", started.elapsed());
-    view.read(|tx| {
-        for (sql, binds, index) in [
-            (ORDERED, vec![TEAM], "server_draft_scope_order"),
-            (
-                ADDRESSED,
-                vec![TEAM, ROOM, "00000000000000000000000000"],
-                "PRIMARY KEY",
-            ),
-        ] {
-            let plan = tx
-                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
-                .query_map(rusqlite::params_from_iter(binds), |row| {
-                    row.get::<_, String>(3)
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            println!("{plan:?}");
-            assert!(
-                plan.iter()
-                    .any(|step| step.starts_with("SEARCH draft USING") && step.contains(index)),
-                "{plan:?}"
-            );
-            assert!(!plan.iter().any(|step| step == "SCAN draft"), "{plan:?}");
+    println!("5000 team and shared rows read in {:?}", started.elapsed());
+    assert_eq!(drafts.iter().map(key).collect::<Vec<_>>(), expected);
+    assert_eq!(
+        view.read_server_drafts(TEAM, Some((ROOM, None))).unwrap(),
+        StoredServerDrafts::Available {
+            drafts: vec![draft(ROOM, None, 100, &message)]
         }
+    );
+
+    view.read(|tx| {
+        let plan = tx
+            .prepare(&format!("EXPLAIN QUERY PLAN {ORDERED}"))?
+            .query_map([TEAM], |row| row.get::<_, String>(3))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        println!("{plan:?}");
+        assert!(plan.iter().any(|step| step == "MERGE (UNION ALL)"), "{plan:?}");
+        assert_eq!(
+            plan.iter()
+                .filter(|step| step.starts_with("SEARCH draft USING INDEX server_draft_scope_order"))
+                .count(),
+            2,
+            "{plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|step| step.starts_with("USE TEMP B-TREE") || step == "SCAN draft"),
+            "{plan:?}"
+        );
+
+        let point_plan = tx
+            .prepare(&format!("EXPLAIN QUERY PLAN {ADDRESSED}"))?
+            .query_map([TEAM, ROOM, ""], |row| row.get::<_, String>(3))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        println!("{point_plan:?}");
+        assert!(
+            point_plan.iter().any(|step| step.starts_with("SEARCH draft USING PRIMARY KEY")),
+            "{point_plan:?}"
+        );
         Ok(())
     })
     .unwrap();

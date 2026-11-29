@@ -99,9 +99,15 @@ const VISIBLE: &str = concat!(
 );
 
 const ORDERED: &str = concat!(
-    "SELECT payload FROM server_draft AS draft WHERE team_id IN (?1,'') AND ",
+    "WITH visible_drafts AS NOT MATERIALIZED (
+        SELECT payload, updated, channel_id, root_id, team_id
+        FROM server_draft AS draft WHERE ",
     visible_draft_channel!(),
-    " ORDER BY updated DESC, channel_id, root_id"
+    ")
+     SELECT payload, updated, channel_id, root_id FROM visible_drafts WHERE team_id=?1
+     UNION ALL
+     SELECT payload, updated, channel_id, root_id FROM visible_drafts WHERE team_id=''
+     ORDER BY updated DESC, channel_id, root_id"
 );
 const ADDRESSED: &str = concat!(
     "SELECT payload FROM server_draft AS draft WHERE channel_id=?2 AND root_id=?3
