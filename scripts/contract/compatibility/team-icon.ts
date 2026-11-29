@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { inflateSync } from "node:zlib";
 import { readTeamImage } from "../../../src/mattermost/account-team-image.ts";
+import { projectJoinedTeams } from "../../../src/mattermost/joined-teams.ts";
+import { loadAccountDirectory } from "../../../src/mattermost/navigation-data.ts";
 import {
   Configuration,
   ResponseError,
@@ -89,8 +91,17 @@ export async function checkTeamIcon(
     assert.equal(wire.length, 0);
   }
   async function iconVersion() {
-    const rows = await account.getTeamsForUser({ userId: member.id });
-    expectRequest(`/api/v4/users/${member.id}/teams`);
+    const rows = projectJoinedTeams(
+      await loadAccountDirectory(memberConfig, member.id),
+    );
+    const requested = wire.splice(0);
+    assert.deepEqual(
+      requested.map((url) => url.pathname).sort(),
+      ["preferences", "teams", "teams/members"].map(
+        (path) => `${prefix}/api/v4/users/me/${path}`,
+      ),
+    );
+    assert.ok(requested.every((url) => url.search === ""));
     const team = rows.find((row) => row.id === teamId);
     assert.ok(team);
     return team.lastTeamIconUpdate;

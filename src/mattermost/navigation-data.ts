@@ -71,7 +71,9 @@ function hasTeamIdentity(
     typeof team.name === "string" &&
     typeof team.displayName === "string" &&
     (team.groupConstrained == null ||
-      typeof team.groupConstrained === "boolean")
+      typeof team.groupConstrained === "boolean") &&
+    (team.lastTeamIconUpdate === undefined ||
+      isMattermostTime(team.lastTeamIconUpdate, 0))
   );
 }
 

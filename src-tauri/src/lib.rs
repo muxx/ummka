@@ -146,6 +146,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::settings::store_workspace_policy,
             rest_ipc::settings::cancel_workspace_policy_load,
             rest_ipc::directory::read_joined_teams,
+            rest_ipc::recent_emoji::read_recent_emoji,
+            rest_ipc::recent_emoji::remember_recent_emoji,
             rest_ipc::directory::read_recent_team_searches,
             rest_ipc::directory::remember_team_search,
             rest_ipc::directory::forget_team_search,

@@ -48,6 +48,10 @@ import {
   type ProfileImageIdentity,
   readProfileImage,
 } from "./account-profile-image.ts";
+import {
+  canonicalRecentEmoji,
+  type RecentEmoji,
+} from "./account-recent-emoji.ts";
 import { accountSearch } from "./account-search.ts";
 import { accountSidebarCategories } from "./account-sidebar-categories.ts";
 import { accountSyncedDrafts } from "./account-synced-drafts.ts";
@@ -1057,6 +1061,21 @@ export async function openAccountRestConnection(
       return readWhileOpen(() =>
         invoke<JoinedTeams | null>("read_joined_teams", { rid }),
       );
+    },
+    readRecentEmoji() {
+      return readWhileOpen(() =>
+        invoke<RecentEmoji[]>("read_recent_emoji", { rid }),
+      );
+    },
+    rememberRecentEmoji(choice: RecentEmoji) {
+      return withAccountLifetime(async (active) => {
+        const canonical = await canonicalRecentEmoji(choice);
+        active.throwIfAborted();
+        return invoke<void>("remember_recent_emoji", {
+          rid,
+          choice: canonical,
+        });
+      });
     },
     readRecentTeamSearches(teamId: string) {
       return readWhileOpen(() =>
