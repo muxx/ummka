@@ -170,7 +170,11 @@ import {
 import { readSearchTimezone } from "./search-timezone.ts";
 import { canonicalServerUrl } from "./server-url.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
-import { projectTeamSidebar, type TeamSidebar } from "./team-sidebar.ts";
+import {
+  projectTeamSidebar,
+  type SidebarSelectionDestination,
+  type StoredTeamSidebar,
+} from "./team-sidebar.ts";
 import { readThreadPage, type ThreadPageRequest } from "./thread-page.ts";
 import {
   loadVisibleProfiles,
@@ -294,7 +298,7 @@ export async function openAccountRestConnection(
       throw new TypeError("Invalid Mattermost conversation identity.");
   }
   const readTeamSidebar = (teamId: string) =>
-    invoke<TeamSidebar | null>("read_team_sidebar", { rid, teamId });
+    invoke<StoredTeamSidebar | null>("read_team_sidebar", { rid, teamId });
   const readWorkspaceSettings = () =>
     invoke<SavedWorkspaceSettings>("read_workspace_settings", { rid });
   const { submitStagedDraft, ...delivery } = accountDelivery(
@@ -1274,6 +1278,20 @@ export async function openAccountRestConnection(
     selectSidebarChannel(teamId: string, channelId: string) {
       return readWhileOpen(() =>
         invoke<boolean>("select_sidebar_channel", { rid, teamId, channelId }),
+      );
+    },
+    replaceSidebarSelection(
+      teamId: string,
+      expectedVersion: string,
+      destination: SidebarSelectionDestination,
+    ) {
+      return readWhileOpen(() =>
+        invoke<boolean>("replace_sidebar_selection", {
+          rid,
+          teamId,
+          expectedVersion,
+          destination,
+        }),
       );
     },
     refreshTeamSidebar(teamId: string, signal?: AbortSignal) {

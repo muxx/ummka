@@ -88,6 +88,7 @@ fn main() {
         "store_channel_profiles",
         "read_team_sidebar",
         "select_sidebar_channel",
+        "replace_sidebar_selection",
         "begin_sidebar_load",
         "store_team_sidebar",
         "cancel_sidebar_load",

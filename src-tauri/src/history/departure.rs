@@ -22,6 +22,7 @@ const TAKE_UPDATE: &str = "UPDATE channel_membership_change SET pending=NULL
 const SET_DEPARTED: &str = "UPDATE channel_membership_change
     SET departed=?2, empty_revision=lower(hex(randomblob(16))) WHERE channel_id=?1";
 const INVALIDATE_SIDEBAR: &str = "UPDATE sidebar_team SET pending=NULL,
+    selection_version=CASE WHEN ?2 AND selected_channel=?3 THEN lower(hex(randomblob(16))) ELSE selection_version END,
     selected_channel=CASE WHEN ?2 AND selected_channel=?3 THEN NULL ELSE selected_channel END
     WHERE team_id=?1";
 

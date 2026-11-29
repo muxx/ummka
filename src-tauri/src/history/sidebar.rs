@@ -58,6 +58,31 @@ pub struct SidebarData {
 pub struct SidebarSnapshot {
     pub data: SidebarData,
     pub selected_channel: Option<String>,
+    pub selection: SidebarSelection,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum SidebarSelection {
+    Initial { version: String },
+    Channel { channel_id: String, version: String },
+    List { version: String },
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum SidebarSelectionDestination {
+    Channel { channel_id: String },
+    List,
 }
 
 pub struct SidebarLoad {
@@ -77,6 +102,11 @@ const READ_ITEMS: &str = "SELECT category_position, channel_id FROM sidebar_item
     WHERE team_id = ?1 ORDER BY category_position, position";
 const KNOWN_CHANNEL: &str =
     "SELECT EXISTS(SELECT 1 FROM sidebar_channel WHERE team_id = ?1 AND channel_id = ?2)";
+const REPLACE_SELECTION: &str = "UPDATE sidebar_team SET
+    selected_channel = ?3, explicit_list = ?3 IS NULL, selection_version = lower(hex(randomblob(16)))
+    WHERE team_id = ?1 AND published = 1 AND selection_version = ?2
+    AND (?3 IS NULL OR EXISTS(SELECT 1 FROM sidebar_channel
+        WHERE team_id = ?1 AND channel_id = ?3 AND delete_at = 0))";
 
 impl SidebarData {
     fn valid(&self) -> bool {
@@ -235,8 +265,19 @@ impl AccountHistory {
             return Err(HistoryError::InvalidDirectory);
         }
         self.read(|tx| {
-            let selected: Option<Option<String>> = tx.query_row("SELECT selected_channel FROM sidebar_team WHERE team_id = ?1 AND published = 1", [team], |row| row.get(0)).optional()?;
-            selected.map(|selected_channel| Ok(SidebarSnapshot {data:SidebarData::read(tx,team)?, selected_channel})).transpose()
+            let saved = tx.query_row(
+                "SELECT selected_channel, explicit_list, selection_version FROM sidebar_team WHERE team_id = ?1 AND published = 1",
+                [team],
+                |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, bool>(1)?, row.get::<_, String>(2)?)),
+            ).optional()?;
+            saved.map(|(selected_channel, explicit_list, version)| {
+                let selection = match selected_channel.as_ref() {
+                    Some(channel_id) => SidebarSelection::Channel { channel_id: channel_id.clone(), version },
+                    None if explicit_list => SidebarSelection::List { version },
+                    None => SidebarSelection::Initial { version },
+                };
+                Ok(SidebarSnapshot { data: SidebarData::read(tx, team)?, selected_channel, selection })
+            }).transpose()
         })
     }
 
@@ -247,8 +288,8 @@ impl AccountHistory {
         }
         let id = self.write(|tx| {
             tx.query_row(
-                "INSERT INTO sidebar_team(team_id,pending)
-            SELECT team_id,randomblob(16) FROM joined_team WHERE team_id = ?1
+                "INSERT INTO sidebar_team(team_id,pending,selection_version)
+            SELECT team_id,randomblob(16),lower(hex(randomblob(16))) FROM joined_team WHERE team_id = ?1
             ON CONFLICT(team_id) DO UPDATE SET pending = excluded.pending RETURNING pending",
                 [team],
                 |row| row.get(0),
@@ -280,7 +321,8 @@ impl AccountHistory {
             // A lagging replica can still list a channel after this account confirmed its departure.
             tx.execute("DELETE FROM sidebar_channel WHERE team_id=?1 AND channel_id IN
                 (SELECT channel_id FROM channel_membership_change WHERE team_id=?1 AND departed=1)", [&load.team])?;
-            tx.execute("UPDATE sidebar_team SET selected_channel = NULL WHERE team_id = ?1 AND selected_channel IS NOT NULL
+            tx.execute("UPDATE sidebar_team SET selected_channel = NULL, selection_version = lower(hex(randomblob(16)))
+                WHERE team_id = ?1 AND selected_channel IS NOT NULL
                 AND NOT EXISTS(SELECT 1 FROM sidebar_channel WHERE team_id = ?1 AND channel_id = sidebar_team.selected_channel)",[load.team])?;
             Ok(true)
         })
@@ -298,11 +340,35 @@ impl AccountHistory {
             let known: bool = tx.query_row(KNOWN_CHANNEL, [team, channel], |row| row.get(0))?;
             if known {
                 tx.execute(
-                    "UPDATE sidebar_team SET selected_channel = ?2 WHERE team_id = ?1",
+                    "UPDATE sidebar_team SET selected_channel = ?2, explicit_list = 0, selection_version = lower(hex(randomblob(16))) WHERE team_id = ?1",
                     [team, channel],
                 )?;
             }
             Ok(known)
+        })
+    }
+
+    pub fn replace_sidebar_selection(
+        &mut self,
+        team: &str,
+        expected_version: &str,
+        destination: &SidebarSelectionDestination,
+    ) -> Result<bool, HistoryError> {
+        let channel = match destination {
+            SidebarSelectionDestination::Channel { channel_id } => Some(channel_id.as_str()),
+            SidebarSelectionDestination::List => None,
+        };
+        if !is_mattermost_id(team)
+            || channel.is_some_and(|id| !is_mattermost_id(id))
+            || expected_version.len() != 32
+            || !expected_version
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(HistoryError::InvalidDirectory);
+        }
+        self.write(|tx| {
+            Ok(tx.execute(REPLACE_SELECTION, params![team, expected_version, channel])? == 1)
         })
     }
 }

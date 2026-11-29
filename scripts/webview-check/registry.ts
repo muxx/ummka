@@ -33,6 +33,10 @@ import {
 import { checkOfflineWindows } from "./local-history.ts";
 import { checkColdOriginalAcquisition } from "./original-acquisition.ts";
 import { checkCachedPdf } from "./pdf.ts";
+import {
+  checkRestoredSidebarSelection,
+  seedSidebarSelection,
+} from "./sidebar-selection.ts";
 import { checkSubmissionRestore } from "./submission.ts";
 import { checkRestoredWorkingDrafts } from "./synced-drafts.ts";
 import { checkSystemLinks } from "./system-links.ts";
@@ -95,6 +99,8 @@ export async function resumeRegistryCheck(): Promise<boolean> {
     return true;
   }
   const root = `https://127.0.0.1:${port}`;
+  if (urls.length === 2 && urls[0] === first && urls[1] === second)
+    await checkRestoredSidebarSelection(root);
   await checkOfflineWindows(root);
   await verifyHistoryLoadsAfterRestart(root);
   await checkRefreshedAfterRestart(root);
@@ -297,6 +303,7 @@ export async function seedRegistry() {
   }
   const port = String(import.meta.env.VITE_UMMKA_CHECK_PORTS).split(",")[0];
   await preserveSourceDraft(second, true);
+  await seedSidebarSelection(`https://127.0.0.1:${port}`);
   await selectInstallation(second);
   await rememberInstallation(postLinks(port).server);
 }

@@ -66,6 +66,7 @@
     "allow-store-channel-profiles",
     "allow-read-team-sidebar",
     "allow-select-sidebar-channel",
+    "allow-replace-sidebar-selection",
     "allow-begin-sidebar-load",
     "allow-store-team-sidebar",
     "allow-cancel-sidebar-load",
