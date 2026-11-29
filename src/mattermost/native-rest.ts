@@ -43,6 +43,7 @@ import { accountSearch } from "./account-search.ts";
 import { accountSidebarCategories } from "./account-sidebar-categories.ts";
 import { accountTeamChannelChanges } from "./account-team-channel-changes.ts";
 import { openAndroidOriginal } from "./android-original-viewer.ts";
+import { openCachedPdf } from "./cached-pdf.ts";
 import { accountChannelAudience } from "./channel-audience.ts";
 import { readChannelBookmarks } from "./channel-bookmarks.ts";
 import {
@@ -1301,6 +1302,9 @@ export async function openAccountRestConnection(
     close() {
       retire("unknown_connection");
       return connection.close();
+    },
+    openCachedPdf(fileId: string) {
+      return openCachedPdf(rid, fileId, readWhileOpen);
     },
     readSavedPost(channelId: string, postId: string) {
       return readWhileOpen(() =>

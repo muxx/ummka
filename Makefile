@@ -25,6 +25,8 @@ check-macos: .check-tools/installed
 	npm run unused
 	npm test
 	npm run tauri -- build --bundles app -- --locked
+	codesign --verify --deep --strict src-tauri/target/release/bundle/macos/ummka.app
+	codesign -d --entitlements :- src-tauri/target/release/bundle/macos/ummka.app/Contents/XPCServices/Reader.xpc | plutil -convert json -o - - | jq -es '. == [{"com.apple.security.app-sandbox": true}]'
 	cd src-tauri && cargo fmt --all -- --check
 	cd src-tauri && cargo clippy --all-targets --all-features --locked -- -D warnings
 	cd src-tauri && cargo test --locked
@@ -43,6 +45,7 @@ check-android-package:
 	mkdir -p artifacts
 	cp src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk artifacts/ummka-android-arm64-debug.apk
 	"$(ANDROID_HOME)/build-tools/36.0.0/apksigner" verify artifacts/ummka-android-arm64-debug.apk
+	sh scripts/check-pdfium-apk.sh artifacts/ummka-android-arm64-debug.apk arm64-v8a
 
 check-android-http:
 	TAURI_ENV_PLATFORM=android npm exec -- vitest run --environment jsdom src/entry/EntryWindow.test.tsx src/channels/ChannelsFrame.test.tsx src/channels/ChannelsWorkspace.thread.test.tsx src/channels/search-result-navigation.test.tsx

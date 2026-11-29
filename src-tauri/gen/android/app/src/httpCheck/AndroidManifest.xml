@@ -1,5 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application android:testOnly="true">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <application android:name=".HttpCheckApplication" tools:replace="android:name" android:testOnly="true">
         <receiver android:name=".DocumentPickerSignal" android:exported="true" android:permission="android.permission.DUMP" />
         <provider android:name=".DocumentSourceFixture" android:authorities="${applicationId}.sourcecheck" android:exported="false" />
         <activity android:name=".BrowserCheckActivity" android:exported="true">

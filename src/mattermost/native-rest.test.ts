@@ -940,6 +940,7 @@ test("opens a native account by installation and user ID", async () => {
     "notifyChannelHistoryChanged",
     "observeChannelEvents",
     "observeOriginal",
+    "openCachedPdf",
     "openDraftFileWorkspace",
     "openRecentMentions",
     "openRecipientConversation",
