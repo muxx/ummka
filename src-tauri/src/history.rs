@@ -16,7 +16,7 @@ mod directory;
 mod recent_searches;
 pub use directory::{DirectoryTeam, TeamDirectory, TeamDirectoryLoad};
 mod drafts;
-pub use drafts::{ComposerDraft, DraftCommandAction, DraftSave};
+pub use drafts::{ComposerDraft, DraftCommandAction, DraftSave, TextDraftListEntry};
 mod confirmation;
 mod lifecycle;
 pub(crate) mod originals;
