@@ -98,3 +98,87 @@ test("an account closed during reading does not publish the page", async () => {
   });
   await expect(reading).rejects.toBe("cancelled");
 });
+
+const region = { pageWidth: 600, x: 10, y: 30, width: 2, height: 3 };
+
+test("a region returns the exact binary IPC buffer in display order", async () => {
+  const connection = await account();
+  ipc.mockResolvedValueOnce({ document: 11, pages: 2 });
+  const doc = await connection.openCachedPdf(file);
+  const input = Uint8Array.from({ length: 24 }, (_, i) => i);
+  ipc.mockResolvedValueOnce(input.buffer);
+  const rgba = await doc.renderPageRegion(2, region);
+  expect(rgba).toBeInstanceOf(Uint8ClampedArray);
+  expect(rgba.buffer).toBe(input.buffer);
+  expect(Array.from(rgba)).toEqual(Array.from(input));
+  expect(ipc).toHaveBeenLastCalledWith("render_cached_pdf_region", {
+    rid: 7,
+    document: 11,
+    number: 2,
+    region,
+  });
+  for (const invalid of [
+    new ArrayBuffer(23),
+    new ArrayBuffer(25),
+    Array(24).fill(0),
+  ]) {
+    ipc.mockResolvedValueOnce(invalid);
+    await expect(doc.renderPageRegion(1, region)).rejects.toMatchObject({
+      reason: "invalid",
+    });
+  }
+});
+
+test("page and physical pixel limits reject out-of-range calls before IPC", async () => {
+  const connection = await account();
+  ipc.mockResolvedValueOnce({ document: 11, pages: 2 });
+  const doc = await connection.openCachedPdf(file);
+  for (const number of [-1, 0, 3, 1.5, Infinity])
+    await expect(doc.renderPageRegion(number, region)).rejects.toMatchObject({
+      reason: "page",
+    });
+  for (const change of [
+    { pageWidth: 0 },
+    { pageWidth: 16_777_216 },
+    { x: -1 },
+    { y: 0.2 },
+    { width: 0 },
+    { height: NaN },
+    { width: 1025 },
+    { height: 1025 },
+    { x: 599 },
+    { y: 16_777_215 },
+  ])
+    await expect(
+      doc.renderPageRegion(1, { ...region, ...change }),
+    ).rejects.toMatchObject({ reason: "rasterBounds" });
+  expect(ipc).toHaveBeenCalledTimes(2);
+  ipc.mockRejectedValueOnce("rasterBounds");
+  await expect(
+    doc.renderPageRegion(1, { ...region, y: 901 }),
+  ).rejects.toMatchObject({ reason: "rasterBounds" });
+});
+
+test.each(["document", "account"])(
+  "closing the %s suppresses a late raster",
+  async (target) => {
+    const connection = await account();
+    ipc.mockResolvedValueOnce({ document: 11, pages: 2 });
+    const doc = await connection.openCachedPdf(file);
+    const pending = deferred();
+    ipc.mockImplementationOnce(() => pending.promise);
+    const image = doc.renderPageRegion(1, region);
+    ipc.mockResolvedValueOnce(undefined);
+    if (target === "document") await doc.close();
+    else await connection.close();
+    pending.resolve(new ArrayBuffer(24));
+    if (target === "document") {
+      await expect(image).rejects.toMatchObject({ reason: "closed" });
+      await expect(doc.renderPageRegion(1, region)).rejects.toMatchObject({
+        reason: "closed",
+      });
+    } else {
+      await expect(image).rejects.toBe("cancelled");
+    }
+  },
+);

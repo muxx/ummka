@@ -94,6 +94,7 @@ fn main() {
         "read_saved_post",
         "open_cached_pdf",
         "read_cached_pdf_page",
+        "render_cached_pdf_region",
         "close_cached_pdf",
         "read_channel_window",
         "begin_cached_post_observation",

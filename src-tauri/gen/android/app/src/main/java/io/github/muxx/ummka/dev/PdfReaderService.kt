@@ -16,6 +16,7 @@ private object IsolatedPdf {
 
     @JvmStatic external fun open(fd: Int, pageCount: IntArray): Long
     @JvmStatic external fun read(handle: Long, number: Int, dimensions: FloatArray): String
+    @JvmStatic external fun render(handle: Long, number: Int, pageWidth: Int, x: Int, y: Int, width: Int, height: Int, output: Int)
     @JvmStatic external fun close(handle: Long)
 }
 
@@ -41,6 +42,18 @@ class PdfReaderService : Service() {
                 }
             } catch (failure: PdfFailure) {
                 result.error = failure.message
+            }
+        }
+
+        override fun render(page: Int, pageWidth: Int, x: Int, y: Int, width: Int, height: Int, output: ParcelFileDescriptor): String? = output.use {
+            try {
+                withEngine {
+                    if (this !in documents) throw PdfFailure("closed")
+                    IsolatedPdf.render(handle, page, pageWidth, x, y, width, height, output.fd)
+                }
+                null
+            } catch (failure: PdfFailure) {
+                failure.message ?: "storage"
             }
         }
 

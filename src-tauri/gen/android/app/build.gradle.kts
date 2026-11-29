@@ -150,6 +150,7 @@ androidComponents.onVariants { variant ->
     variant.sources.assets!!.addGeneratedSourceDirectory(prepare, PreparePdfium::assets)
     val adapter = tasks.register<CompilePdfReader>("compile${variant.name.replaceFirstChar { it.uppercase() }}PdfReader") {
         source.set(layout.projectDirectory.file("src/main/pdf/document.c"))
+        rasterHeader.set(rootProject.layout.projectDirectory.file("../../native/pdf/Raster.h"))
         headers.set(prepare.flatMap { it.headers })
         libraries.set(prepare.flatMap { it.jniLibs })
         ndk.set(androidComponents.sdkComponents.ndkDirectory)

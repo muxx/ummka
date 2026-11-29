@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "Raster.h"
 #include "fpdf_text.h"
 #include "fpdfview.h"
 
@@ -203,6 +204,45 @@ JNIEXPORT jstring JNICALL Java_io_github_muxx_ummka_dev_IsolatedPdf_read(
     }
     (*env)->SetFloatArrayRegion(env, dimensions, 0, 2, size);
     return result;
+}
+
+JNIEXPORT void JNICALL Java_io_github_muxx_ummka_dev_IsolatedPdf_render(
+    JNIEnv *env, jclass type, jlong handle, jint number, jint page_width, jint x, jint y,
+    jint width, jint height, jint fd) {
+    (void)type;
+    OpenPdf *pdf = (OpenPdf *)(intptr_t)handle;
+    if (number < 1 || number > FPDF_GetPageCount(pdf->doc)) {
+        fail(env, "page");
+        return;
+    }
+    pdf->read_error = 0;
+    FPDF_PAGE page = FPDF_LoadPage(pdf->doc, number - 1);
+    if (!page) {
+        fail(env, pdf->read_error ? "storage" : "invalid");
+        return;
+    }
+    UmmkaPdfRegion region = {page_width, x, y, width, height};
+    int page_height = ummka_raster_height(region, FPDF_GetPageWidthF(page), FPDF_GetPageHeightF(page));
+    const char *error = NULL;
+    FPDF_BITMAP bitmap = NULL;
+    if (!page_height) {
+        error = "rasterBounds";
+    } else {
+        bitmap = FPDFBitmap_CreateEx(width, height, FPDFBitmap_BGRA, NULL, 0);
+        if (!bitmap || FPDFBitmap_GetStride(bitmap) != width * 4 || !FPDFBitmap_GetBuffer(bitmap)) {
+            error = "storage";
+        } else {
+            FPDFBitmap_FillRect(bitmap, 0, 0, width, height, 0xffffffffu);
+            FPDF_RenderPageBitmap(bitmap, page, -x, -y, page_width, page_height, 0, FPDF_REVERSE_BYTE_ORDER);
+            if (pdf->read_error || !ummka_write_raster(fd, FPDFBitmap_GetBuffer(bitmap),
+                                                       (size_t)width * (size_t)height * 4)) {
+                error = "storage";
+            }
+        }
+    }
+    if (bitmap) FPDFBitmap_Destroy(bitmap);
+    FPDF_ClosePage(page);
+    if (error) fail(env, error);
 }
 
 JNIEXPORT void JNICALL Java_io_github_muxx_ummka_dev_IsolatedPdf_close(

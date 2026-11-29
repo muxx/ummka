@@ -1,7 +1,40 @@
 #import "Reader.h"
+#include "../Raster.h"
 #import <PDFKit/PDFKit.h>
 #import <math.h>
 #import <sys/stat.h>
+
+static UmmkaPdfStatus render_region(PDFPage *page, UmmkaPdfRegion region, int fd) {
+    CGPDFPageRef source = page.pageRef;
+    if (!source) return UmmkaPdfInvalid;
+    CGRect crop = CGRectIntersection(CGPDFPageGetBoxRect(source, kCGPDFCropBox),
+                                     CGPDFPageGetBoxRect(source, kCGPDFMediaBox));
+    BOOL rotated = CGPDFPageGetRotationAngle(source) % 180 != 0;
+    CGFloat width = rotated ? crop.size.height : crop.size.width;
+    CGFloat height = rotated ? crop.size.width : crop.size.height;
+    int32_t pageHeight = ummka_raster_height(region, width, height);
+    if (!pageHeight) return UmmkaPdfRasterBounds;
+    size_t stride = (size_t)region.width * 4;
+    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if (!rgb) return UmmkaPdfStorage;
+    CGContextRef ctx = CGBitmapContextCreate(NULL, (size_t)region.width, (size_t)region.height,
+                                            8, stride, rgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(rgb);
+    if (!ctx) return UmmkaPdfStorage;
+    CGRect rect = CGRectMake(0, 0, region.width, region.height);
+    CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
+    CGContextFillRect(ctx, rect);
+    CGContextTranslateCTM(ctx, -(CGFloat)region.x, (CGFloat)region.height + region.y - pageHeight);
+    // The default PDF drawing transform shrinks but does not enlarge its box.
+    CGContextScaleCTM(ctx, (CGFloat)region.page_width / width, (CGFloat)pageHeight / height);
+    CGContextConcatCTM(ctx, CGPDFPageGetDrawingTransform(source, kCGPDFCropBox,
+                                                         CGRectMake(0, 0, width, height), 0, true));
+    CGContextDrawPDFPage(ctx, source);
+    CGContextFlush(ctx);
+    int written = ummka_write_raster(fd, CGBitmapContextGetData(ctx), stride * (size_t)region.height);
+    CGContextRelease(ctx);
+    return written ? UmmkaPdfOK : UmmkaPdfStorage;
+}
 
 @interface Reader : NSObject <UmmkaPdfReader>
 @end
@@ -57,6 +90,22 @@
             return;
         }
         reply(UmmkaPdfOK, width, height, text);
+    }
+}
+
+- (void)renderPage:(int32_t)number pageWidth:(int32_t)pageWidth x:(int32_t)x y:(int32_t)y
+             width:(int32_t)width height:(int32_t)height output:(NSFileHandle *)output
+             reply:(void (^)(UmmkaPdfStatus))reply {
+    @synchronized (self) {
+        UmmkaPdfStatus status = UmmkaPdfClosed;
+        if (_document && (number < 1 || (NSUInteger)number > _document.pageCount)) {
+            status = UmmkaPdfPageRange;
+        } else if (_document) {
+            UmmkaPdfRegion region = {pageWidth, x, y, width, height};
+            status = render_region([_document pageAtIndex:(NSUInteger)(number - 1)], region, output.fileDescriptor);
+        }
+        [output closeFile];
+        reply(status);
     }
 }
 

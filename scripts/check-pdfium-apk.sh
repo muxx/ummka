@@ -69,7 +69,7 @@ for abi do
     diff -u "$stage/system" "$stage/needed"
     "$readelf" --dyn-syms --wide "$stage/member" |
         awk '$7 != "UND" && $8 ~ /^Java_io_github_muxx_ummka_dev_IsolatedPdf_/ { print $8 }' | sort > "$stage/methods"
-    for method in close open read; do
+    for method in close open read render; do
         printf 'Java_io_github_muxx_ummka_dev_IsolatedPdf_%s\n' "$method"
     done > "$stage/expected-methods"
     diff -u "$stage/expected-methods" "$stage/methods"

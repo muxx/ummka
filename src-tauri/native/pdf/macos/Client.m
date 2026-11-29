@@ -71,6 +71,18 @@ int32_t ummka_pdf_read(void *handle, int32_t page, double *width, double *height
     }
 }
 
+int32_t ummka_pdf_render(void *handle, int32_t number, int32_t page_width,
+                         int32_t x, int32_t y, int32_t width, int32_t height, int output_fd) {
+    @autoreleasepool {
+        NSXPCConnection *connection = (__bridge NSXPCConnection *)handle;
+        NSFileHandle *output = [[NSFileHandle alloc] initWithFileDescriptor:output_fd closeOnDealloc:NO];
+        __block UmmkaPdfStatus status = UmmkaPdfClosed;
+        [proxy(connection) renderPage:number pageWidth:page_width x:x y:y width:width height:height
+                              output:output reply:^(UmmkaPdfStatus code) { status = code; }];
+        return status;
+    }
+}
+
 void ummka_pdf_free_text(uint8_t *utf8) { free(utf8); }
 
 void ummka_pdf_close(void *handle) {

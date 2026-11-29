@@ -6,7 +6,22 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.ParcelFileDescriptor
 import java.io.File
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
+
+private fun checkRegion(doc: PdfBinding, number: Int, x: Int, y: Int, size: Int) {
+    val (source, output) = ParcelFileDescriptor.createPipe()
+    val pixels = FutureTask {
+        ParcelFileDescriptor.AutoCloseInputStream(source).use { it.readBytes() }
+    }
+    Thread(pixels, "test-pdf-region").start()
+    val result = output.use { doc.render(number, 200, x, y, size, size, it.fd) }
+    check(result == "null") { "Render failed: $result" }
+    val rgba = pixels.get(5, TimeUnit.SECONDS)
+    check(rgba.size == size * size * 4)
+    check(rgba[0] == (-1).toByte() && rgba[1] == 0.toByte() && rgba[2] == 0.toByte() && rgba[3] == (-1).toByte())
+}
 
 internal fun checkPdfService(context: Context, bytes: ByteArray) {
     val original = File.createTempFile("reader-", ".pdf", context.cacheDir)
@@ -33,6 +48,12 @@ internal fun checkPdfService(context: Context, bytes: ByteArray) {
             val second = JSONObject(doc.read(2))
             check(second.getString("text") == "Polar page two")
             check(second.getDouble("width") == 200.0 && second.getDouble("height") == 300.0)
+            val (abandoned, output) = ParcelFileDescriptor.createPipe()
+            abandoned.close()
+            val failed = output.use { doc.render(2, 200, 40, 30, 2, 2, it.fd) }
+            check(JSONObject(failed).getString("error") == "storage")
+            checkRegion(doc, 2, 40, 30, 128)
+            checkRegion(doc, 3, 160, 270, 16)
             check(JSONObject(doc.read(3)).getString("text").isEmpty())
             check(JSONObject(doc.read(4)).getString("error") == "textLimit")
             check(JSONObject(doc.read(5)).getString("text") == "x".repeat(65536))

@@ -72,6 +72,7 @@
     "allow-read-saved-post",
     "allow-open-cached-pdf",
     "allow-read-cached-pdf-page",
+    "allow-render-cached-pdf-region",
     "allow-close-cached-pdf",
     "allow-read-channel-window",
     "allow-begin-cached-post-observation",

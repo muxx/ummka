@@ -8,6 +8,7 @@ const reasons = [
   "size",
   "page",
   "textLimit",
+  "rasterBounds",
   "closed",
   "storage",
   "unsupported",
@@ -31,6 +32,29 @@ async function pdfCommand<T>(command: string, data: Record<string, unknown>) {
   }
 }
 
+interface PageRegion {
+  pageWidth: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function pixelCount({ pageWidth, x, y, width, height }: PageRegion) {
+  const inRange = (value: number, min: number, max: number) =>
+    Number.isSafeInteger(value) && value >= min && value <= max;
+  const maxPageEdge = 16_777_215;
+  if (
+    !inRange(pageWidth, 1, maxPageEdge) ||
+    !inRange(width, 1, 1024) ||
+    !inRange(height, 1, 1024) ||
+    !inRange(x, 0, pageWidth - width) ||
+    !inRange(y, 0, maxPageEdge - height)
+  )
+    throw new CachedPdfError("rasterBounds");
+  return width * height;
+}
+
 export async function openCachedPdf(
   rid: number,
   fileId: string,
@@ -44,12 +68,15 @@ export async function openCachedPdf(
     }),
   );
   let closing: Promise<void> | undefined;
+  function checkPage(number: number) {
+    if (closing) throw new CachedPdfError("closed");
+    if (!Number.isSafeInteger(number) || number < 1 || number > pages)
+      throw new CachedPdfError("page");
+  }
   return {
     pages,
     async readPage(number: number) {
-      if (closing) throw new CachedPdfError("closed");
-      if (!Number.isSafeInteger(number) || number < 1 || number > pages)
-        throw new CachedPdfError("page");
+      checkPage(number);
       const result = await whileOpen(() =>
         pdfCommand<{
           number: number;
@@ -60,6 +87,22 @@ export async function openCachedPdf(
       );
       if (closing) throw new CachedPdfError("closed");
       return result;
+    },
+    async renderPageRegion(number: number, region: PageRegion) {
+      checkPage(number);
+      const pixels = pixelCount(region);
+      const bytes = await whileOpen(() =>
+        pdfCommand<ArrayBuffer>("render_cached_pdf_region", {
+          rid,
+          document,
+          number,
+          region,
+        }),
+      );
+      if (closing) throw new CachedPdfError("closed");
+      if (!(bytes instanceof ArrayBuffer) || bytes.byteLength !== pixels * 4)
+        throw new CachedPdfError("invalid");
+      return new Uint8ClampedArray(bytes);
     },
     close() {
       closing ??= pdfCommand<void>("close_cached_pdf", { rid, document });

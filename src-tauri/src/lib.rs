@@ -112,6 +112,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::draft_files::bridge::close_draft_file_workspace,
             rest_ipc::pdf::open_cached_pdf,
             rest_ipc::pdf::read_cached_pdf_page,
+            rest_ipc::pdf::render_cached_pdf_region,
             rest_ipc::pdf::close_cached_pdf,
             rest_ipc::delivery::stage_composer_post,
             rest_ipc::delivery::read_pending_posts,

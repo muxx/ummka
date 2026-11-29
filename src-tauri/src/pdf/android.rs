@@ -1,4 +1,4 @@
-use super::{Page, PdfError};
+use super::{Page, PdfError, Region, raster};
 use jni::{
     Env, EnvUnowned, JavaVM,
     errors::{Result as JniResult, ThrowRuntimeExAndDefault},
@@ -80,6 +80,30 @@ impl Document {
         })?;
         let open: Open = decode(answer)?;
         Ok((document, open.pages))
+    }
+
+    pub(crate) fn render(&self, number: i32, region: Region) -> Result<Vec<u8>, PdfError> {
+        raster::receive(region.byte_length()?, |output| {
+            decode(attached(|env| {
+                let answer = env
+                    .call_method(
+                        self.0.as_obj(),
+                        jni_str!("render"),
+                        jni_sig!("(IIIIIII)Ljava/lang/String;"),
+                        &[
+                            number.into(),
+                            region.page_width.into(),
+                            region.x.into(),
+                            region.y.into(),
+                            region.width.into(),
+                            region.height.into(),
+                            output.as_raw_fd().into(),
+                        ],
+                    )?
+                    .l()?;
+                text(env, answer)
+            })?)
+        })
     }
 
     pub(crate) fn read(&self, number: i32) -> Result<Page, PdfError> {
