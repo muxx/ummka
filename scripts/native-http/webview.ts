@@ -124,6 +124,7 @@ export function webviewServers(
     "typing-retired",
     "synced-draft-user-abort",
     "synced-draft-owner-close",
+    "known-conversation-close-retire",
   ];
   const events = new EventEmitter();
   // Each fixture signal fires once and has no error event.
@@ -406,6 +407,8 @@ export function webviewServers(
   const channelId = "c".repeat(26);
   const groupId = "g".repeat(26);
   let groupOpenedAt: string | undefined;
+  let groupShown = false;
+  let groupCloseAttempts = 0;
   const liveVisibility: WorkspaceFixtureState = {};
   const systemVisibility: WorkspaceFixtureState = {};
   let presenceBack = false;
@@ -1724,6 +1727,46 @@ export function webviewServers(
       assert.equal(url.search, "");
       const prefs = await json(req);
       assert.ok(Array.isArray(prefs));
+      if (prefs[0]?.value === "false") {
+        assert.deepEqual(prefs, [
+          {
+            user_id: userId,
+            category: "group_channel_show",
+            name: groupId,
+            value: "false",
+          },
+        ]);
+        groupCloseAttempts++;
+        if (groupCloseAttempts === 1) {
+          assert.equal(groupShown, true);
+          visits.push("hide-known-group-denied");
+          res
+            .writeHead(403, { "Content-Type": "application/json" })
+            .end('{"status_code":403}');
+        } else if (groupCloseAttempts === 2) {
+          assert.equal(groupShown, true);
+          visits.push("hide-known-group-incomplete");
+          res.writeHead(200, { "Content-Type": "application/json" }).end("{}");
+        } else if (groupCloseAttempts === 3) {
+          assert.equal(groupShown, true);
+          visits.push("hide-known-group-unconfirmed");
+          groupShown = false;
+          res.destroy();
+        } else if (groupCloseAttempts === 4) {
+          visits.push("hide-known-group-confirmed");
+          res
+            .writeHead(200, { "Content-Type": "application/json" })
+            .end('{"status":"OK"}');
+        } else {
+          assert.equal(groupCloseAttempts, 5);
+          visits.push("hide-known-group-retire");
+          res.once("close", () =>
+            events.emit("known-conversation-close-retire-closed"),
+          );
+          events.emit("known-conversation-close-retire-received");
+        }
+        return;
+      }
       const stamp = prefs[1]?.value;
       assert.equal(typeof stamp, "string");
       assert.match(stamp, /^[1-9]\d+$/);
@@ -1742,6 +1785,7 @@ export function webviewServers(
         },
       ]);
       groupOpenedAt = stamp;
+      groupShown = true;
       visits.push("show-known-group");
       res
         .writeHead(200, { "Content-Type": "application/json" })
@@ -2637,7 +2681,7 @@ export function webviewServers(
                 user_id: userId,
                 category: "group_channel_show",
                 name: groupId,
-                value: "true",
+                value: groupShown.toString(),
               },
               {
                 user_id: userId,
@@ -3602,6 +3646,14 @@ export function webviewServers(
         "directory-teams",
         "my-team-members",
         "sidebar-preferences",
+        "hide-known-group-denied",
+        "hide-known-group-incomplete",
+        "hide-known-group-unconfirmed",
+        "directory-teams",
+        "my-team-members",
+        "sidebar-preferences",
+        "hide-known-group-confirmed",
+        "hide-known-group-retire",
         ...workspaceReads.flatMap(() => [
           "workspace-config",
           "workspace-license",

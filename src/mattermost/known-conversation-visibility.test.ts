@@ -143,6 +143,33 @@ test.each([
 });
 
 test.each([
+  ["D", `${userId}__${peer}`, "direct_channel_show", peer],
+  ["D", `${peer}__${userId}`, "direct_channel_show", peer],
+  ["D", `${userId}__${userId}`, "direct_channel_show", userId],
+  ["G", "opaque-group", "group_channel_show", id],
+])(
+  "closes known %s using only its visibility key even while saved as hidden",
+  async (kind, name, category, key) => {
+    const writes = fixture(kind, name);
+    const account = await openAccountRestConnection(server, userId);
+    await expect(account.closeKnownConversation(team, id)).resolves.toBe(
+      "confirmed",
+    );
+    expect(writes).toEqual([
+      [{ user_id: userId, category, name: key, value: "false" }],
+    ]);
+    expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+      "open_rest_connection",
+      "read_team_sidebar",
+      "prepare_rest_request",
+      "send_rest_request",
+      "read_rest_body",
+      "read_rest_body",
+    ]);
+  },
+);
+
+test.each([
   ["O", "ordinary", id],
   ["P", "private", id],
   ["D", `${peer}__${peer}`, id],
@@ -157,54 +184,66 @@ test.each([
     await expect(
       account.reopenKnownConversation(team, target),
     ).rejects.toThrow();
+    await expect(
+      account.closeKnownConversation(team, target),
+    ).rejects.toThrow();
     expect(writes).toEqual([]);
   },
 );
 
-test.each([
-  [201, '{"status":"OK"}'],
-  [200, '{"status":"FAIL"}'],
-  [403, "{}"],
-])(
-  "HTTP %i with %s cannot confirm a change or replace local selection",
-  async (status, response) => {
-    const selected = "s".repeat(26);
-    fixture("G", "group", { status, response, selected });
-    const account = await openAccountRestConnection(server, userId);
-    await expect(account.reopenKnownConversation(team, id)).rejects.toThrow();
-    if (status === 201) {
-      expect(
-        ipc.mock.calls.filter(([command]) => command === "cancel_rest_request"),
-      ).toEqual([["cancel_rest_request", { connection: 17, exchange: 18 }]]);
-      expect(
-        ipc.mock.calls.some(([command]) => command === "read_rest_body"),
-      ).toBe(false);
-    }
-    expect((await account.readTeamSidebar(team))?.selectedChannel).toBe(
-      selected,
-    );
-  },
-);
+for (const method of [
+  "reopenKnownConversation",
+  "closeKnownConversation",
+] as const) {
+  test.each([
+    [201, '{"status":"OK"}'],
+    [200, '{"status":"FAIL"}'],
+    [200, "{}"],
+    [403, "{}"],
+  ])(
+    `${method}: HTTP %i with %s cannot confirm a change or replace local selection`,
+    async (status, response) => {
+      const selected = "s".repeat(26);
+      fixture("G", "group", { status, response, selected });
+      const account = await openAccountRestConnection(server, userId);
+      await expect(account[method](team, id)).rejects.toThrow();
+      if (status === 201) {
+        expect(
+          ipc.mock.calls.filter(
+            ([command]) => command === "cancel_rest_request",
+          ),
+        ).toEqual([["cancel_rest_request", { connection: 17, exchange: 18 }]]);
+        expect(
+          ipc.mock.calls.some(([command]) => command === "read_rest_body"),
+        ).toBe(false);
+      }
+      expect((await account.readTeamSidebar(team))?.selectedChannel).toBe(
+        selected,
+      );
+    },
+  );
+}
 
-test.each(["abort", "close"])(
-  "%s during local lookup prevents a late PUT",
-  async (action) => {
+test.each([
+  ["reopenKnownConversation", "abort"],
+  ["reopenKnownConversation", "retire"],
+  ["closeKnownConversation", "abort"],
+  ["closeKnownConversation", "retire"],
+] as const)(
+  "%s: %s during local lookup prevents a late PUT",
+  async (method, action) => {
     const sidebar = deferred();
     const writes = fixture("D", `${userId}__${peer}`, {
       delaySidebar: sidebar.promise,
     });
     const account = await openAccountRestConnection(server, userId);
     const controller = new AbortController();
-    const pending = account.reopenKnownConversation(
-      team,
-      id,
-      controller.signal,
-    );
+    const pending = account[method](team, id, controller.signal);
     expect(ipc).toHaveBeenCalledWith("read_team_sidebar", {
       rid: 17,
       teamId: team,
     });
-    if (action === "close") await account.close();
+    if (action === "retire") await account.close();
     else controller.abort("cancelled");
     sidebar.resolve();
     await expect(pending).rejects.toBe("cancelled");
@@ -212,13 +251,16 @@ test.each(["abort", "close"])(
   },
 );
 
-test("closing the account while the server is replying cannot publish a late receipt", async () => {
-  const receipt = deferred();
-  const writes = fixture("G", "opaque", { delayReceipt: receipt.promise });
-  const account = await openAccountRestConnection(server, userId);
-  const pending = account.reopenKnownConversation(team, id);
-  await vi.waitFor(() => expect(writes).toHaveLength(1));
-  await account.close();
-  receipt.resolve();
-  await expect(pending).rejects.toBe("cancelled");
-});
+test.each(["reopenKnownConversation", "closeKnownConversation"] as const)(
+  "%s: closing the account while the server is replying cannot publish a late receipt",
+  async (method) => {
+    const receipt = deferred();
+    const writes = fixture("G", "opaque", { delayReceipt: receipt.promise });
+    const account = await openAccountRestConnection(server, userId);
+    const pending = account[method](team, id);
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    await account.close();
+    receipt.resolve();
+    await expect(pending).rejects.toBe("cancelled");
+  },
+);

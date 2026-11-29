@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
-import { reopenKnownConversation } from "../../../src/mattermost/known-conversation-visibility.ts";
+import {
+  closeKnownConversation,
+  reopenKnownConversation,
+} from "../../../src/mattermost/known-conversation-visibility.ts";
 import { loadTeamDirectory } from "../../../src/mattermost/navigation-data.ts";
 import { projectTeamSidebar } from "../../../src/mattermost/team-sidebar.ts";
 import { sidebarPreferences } from "../../../src/mattermost/workspace-preferences.ts";
 import {
+  ChannelsApi,
   type Configuration,
+  PostsApi,
   type Preference,
   PreferencesApi,
 } from "../../../vendor/mattermost/index.js";
@@ -101,5 +106,101 @@ export async function checkKnownConversationVisibility(
   );
   console.log(
     `Mattermost ${version} verified private DM and group visibility with independent peer preferences.`,
+  );
+
+  const ownerChannels = new ChannelsApi(user.config);
+  const ownerPosts = new PostsApi(user.config);
+  const peerChannels = new ChannelsApi(peer.config);
+  const peerPosts = new PostsApi(peer.config);
+  const cases = [
+    [directId, "direct_channel_show", peer.id],
+    [groupId, "group_channel_show", groupId],
+  ] as const;
+  const prefs = (rows: Preference[]) =>
+    new Set(rows.map((row) => JSON.stringify(row)));
+
+  const peerKeys = hidden(peer.id, user.id);
+  await theirs.updatePreferences({
+    ...me,
+    preference: peerKeys.slice(0, 2).map((row) => ({ ...row, value: "true" })),
+  });
+  const peerVisible = await read(theirs);
+  try {
+    let current = after;
+    for (const [channelId, category, name] of cases) {
+      const message = await ownerPosts.createPost({
+        createPostRequest: {
+          channelId,
+          message: "Keep the hidden conversation's post",
+        },
+      });
+      assert.ok(message.id);
+      const member = { channelId, userId: "me" };
+      const [ownMember, peerMember, categories] = await Promise.all([
+        ownerChannels.getChannelMember(member),
+        peerChannels.getChannelMember(member),
+        ownerChannels.getSidebarCategoriesForTeamForUser({ ...me, teamId }),
+      ]);
+      assert.equal(ownMember.userId, user.id);
+      assert.equal(peerMember.userId, peer.id);
+      const old = current.find(
+        (row) => row.category === category && row.name === name,
+      );
+      assert.equal(old?.value, "true");
+
+      assert.equal(
+        await closeKnownConversation(user.config, user.id, channelId, sidebar),
+        "confirmed",
+      );
+      const closed = await read(mine);
+      assert.deepEqual(
+        prefs(closed),
+        prefs(
+          current.map((row) =>
+            row === old ? { ...row, value: "false" } : row,
+          ),
+        ),
+      );
+      assert.deepEqual(prefs(await read(theirs)), prefs(peerVisible));
+      assert.deepEqual(
+        await ownerChannels.getSidebarCategoriesForTeamForUser({
+          ...me,
+          teamId,
+        }),
+        categories,
+      );
+      assert.deepEqual(await ownerChannels.getChannelMember(member), ownMember);
+      assert.deepEqual(await peerChannels.getChannelMember(member), peerMember);
+      assert.equal(
+        (await ownerPosts.getPost({ postId: message.id })).message,
+        message.message,
+      );
+      assert.equal(
+        (await peerPosts.getPost({ postId: message.id })).message,
+        message.message,
+      );
+
+      assert.equal(
+        await reopenKnownConversation(
+          user.config,
+          user.id,
+          channelId,
+          sidebar,
+          sidebarPreferences(user.id, closed),
+        ),
+        "confirmed",
+      );
+      current = await read(mine);
+      assert.equal(
+        current.find((row) => row.category === category && row.name === name)
+          ?.value,
+        "true",
+      );
+    }
+  } finally {
+    await theirs.updatePreferences({ ...me, preference: peerKeys.slice(0, 2) });
+  }
+  console.log(
+    `Mattermost ${version} verified that closing both DM and group changed only one owner key, kept timestamps, categories, both memberships and post access, left the other user's visible preferences intact, and reopened normally.`,
   );
 }

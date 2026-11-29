@@ -33,6 +33,7 @@ import {
 } from "./channel-formatting.tsx";
 import { checkMembershipChanges } from "./channel-membership-change.ts";
 import { checkChannelRefresh } from "./channel-refresh.ts";
+import { checkCloseKnownConversation } from "./close-known-conversation.ts";
 import { checkCollectionWindow } from "./collection-window.tsx";
 import { checkDraftWrites } from "./composer-drafts.ts";
 import { checkConnectServer } from "./connect-server.tsx";
@@ -1212,6 +1213,15 @@ export async function checkGeneratedRequests(ports: string[]) {
         (await accountPrefix.reopenKnownConversation(teamId, groupId)) ===
           "alreadyShown",
       "known-group-visible-without-a-second-put",
+    );
+    await fixtureStep("close-known-conversation", () =>
+      checkCloseKnownConversation(
+        accountPrefix,
+        userId,
+        teamId,
+        groupId,
+        observed,
+      ),
     );
     const catalog = await accountPrefix.readTeamSidebar(teamId);
     check(

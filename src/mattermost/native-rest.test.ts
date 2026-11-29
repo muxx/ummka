@@ -911,6 +911,7 @@ test("opens a native account by installation and user ID", async () => {
     "changeOwnMembership",
     "changeTeamChannelArchive",
     "close",
+    "closeKnownConversation",
     "confirmPostDelivery",
     "createChannelBookmark",
     "createCustomCategory",
