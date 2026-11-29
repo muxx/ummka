@@ -63,6 +63,10 @@ import {
   correctPostReactionPresence,
   correctRedactedFileCount,
 } from "./history-corrections.ts";
+import {
+  correctImageProxy,
+  imageProxyOperation,
+} from "./image-proxy-correction.ts";
 import { correctMentionGroup } from "./mention-group-correction.ts";
 import { correctNotificationProps } from "./notification-props.ts";
 import { correctNullableList } from "./nullable-list-corrections.ts";
@@ -163,7 +167,7 @@ export function buildSpecification(
     method: string;
     id: string;
     body?: string;
-  }> = [...catalog, ...nativeFiles, ...nativeUploads],
+  }> = [...catalog, ...nativeFiles, ...nativeUploads, imageProxyOperation],
 ) {
   const introduction = read("introduction.yaml");
   const definitions = read("definitions.yaml");
@@ -418,7 +422,12 @@ export function buildSpecification(
     const sourcePath = object(read(file)[path], path);
     const originalOperation = object(sourcePath[method], `${method} ${path}`);
     let operation = originalOperation;
-    if (id === "SetPostUnread")
+    if (id === imageProxyOperation.id)
+      operation = correctImageProxy(
+        sourcePath,
+        object(read("system-12.1.0.yaml")[path], path),
+      );
+    else if (id === "SetPostUnread")
       operation = correctSetPostUnread(
         originalOperation,
         read("posts-12.1.0.yaml"),

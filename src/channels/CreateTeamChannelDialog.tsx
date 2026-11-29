@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { WindowSelect } from "../controls/WindowSelect.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { isChannelAddress, suggestChannelAddress } from "./channel-address.ts";
@@ -296,28 +297,27 @@ export function CreateTeamChannelDialog({
               </p>
             )}
           </div>
-          <div>
-            <label>
-              {text.access}
-              <select
-                value={kind}
-                disabled={frozen || singleType}
-                aria-disabled={frozen || singleType}
-                aria-describedby={singleType ? `${id}-access` : undefined}
-                onChange={(event) =>
-                  setSelected(event.target.value === "P" ? "P" : "O")
-                }
-              >
-                {createPublic && <option value="O">{text.public}</option>}
-                {createPrivate && <option value="P">{text.private}</option>}
-              </select>
-            </label>
-            {singleType && (
-              <p className="create-channel-hint" id={`${id}-access`}>
-                {kind === "P" ? text.privateOnly : text.publicOnly}
-              </p>
-            )}
-          </div>
+          <WindowSelect<Kind>
+            label={text.access}
+            value={kind}
+            options={[
+              ...(createPublic
+                ? [{ value: "O" as const, label: text.public }]
+                : []),
+              ...(createPrivate
+                ? [{ value: "P" as const, label: text.private }]
+                : []),
+            ]}
+            disabled={frozen}
+            disabledReason={
+              singleType
+                ? kind === "P"
+                  ? text.privateOnly
+                  : text.publicOnly
+                : undefined
+            }
+            onChange={setSelected}
+          />
           <label>
             {text.header}
             <input

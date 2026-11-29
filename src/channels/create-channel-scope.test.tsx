@@ -62,7 +62,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function signedIn() {
+function signedIn(channelPermissions = ["create_public_channel"]) {
   let deliver!: Parameters<typeof watchSystemChannelsLinks>[0];
   let retired = false;
   let installation = serverUrl;
@@ -117,7 +117,7 @@ function signedIn() {
         permissions: [
           "create_post",
           "read_channel_content",
-          "create_public_channel",
+          ...channelPermissions,
         ],
       },
     ],
@@ -165,7 +165,9 @@ async function openForm() {
   fireEvent.click(await screen.findByRole("button", { name: "Directory" }));
   const route = within(await screen.findByRole("main", { name: "Directory" }));
   fireEvent.click(await route.findByRole("button", { name: "Create channel" }));
-  const form = await screen.findByRole("dialog", { name: "Create channel" });
+  const form = await screen.findByRole<HTMLDialogElement>("dialog", {
+    name: "Create channel",
+  });
   const title = within(form).getByRole<HTMLInputElement>("textbox", {
     name: "Channel name",
   });
@@ -173,6 +175,78 @@ async function openForm() {
   expect(document.activeElement).toBe(title);
   return { form, title, submit };
 }
+
+test("the access list owns Escape and Tab and selects without submitting the parent form", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const f = signedIn(["create_public_channel", "create_private_channel"]);
+  const { form, title, submit } = await openForm();
+  const editor = within(form);
+  const access = () => editor.getByRole("button", { name: /^Access / });
+  fireEvent.change(title, { target: { value: "Release rehearsal" } });
+  access().focus();
+  fireEvent.keyDown(access(), { key: "ArrowDown" });
+  let list = screen.getByRole("listbox", { name: "Access" });
+  expect(document.activeElement).toBe(list);
+  expect(form.contains(list)).toBe(false);
+  fireEvent.keyDown(list, { key: "End" });
+  expect(access().getAttribute("title")).toBe("Public");
+  // Workspace Back also dispatches cancel to the focused open dialog.
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("listbox", { name: "Access" })).toBeNull();
+  expect(form.open).toBe(true);
+  expect(document.activeElement).toBe(access());
+  expect(title.value).toBe("Release rehearsal");
+  expect(access().getAttribute("title")).toBe("Public");
+
+  fireEvent.click(access());
+  list = screen.getByRole("listbox", { name: "Access" });
+  fireEvent.keyDown(list, { key: "Tab" });
+  expect(document.activeElement).toBe(access());
+  expect(form.open).toBe(true);
+  fireEvent.click(access());
+  list = screen.getByRole("listbox", { name: "Access" });
+  fireEvent.keyDown(list, { key: "End" });
+  fireEvent.keyDown(list, { key: "Enter" });
+  expect(screen.queryByRole("listbox", { name: "Access" })).toBeNull();
+  expect(document.activeElement).toBe(access());
+  expect(access().getAttribute("title")).toBe("Private");
+  expect(f.write).not.toHaveBeenCalled();
+  fireEvent.click(submit);
+  await waitFor(() => expect(f.write).toHaveBeenCalledOnce());
+  expect(f.write.mock.calls[0][1]).toMatchObject({
+    displayName: "Release rehearsal",
+    name: "release-rehearsal",
+    type: "P",
+  });
+});
+
+test.each([
+  ["create_public_channel", "Public", "public"],
+  ["create_private_channel", "Private", "private"],
+])(
+  "an only-%s role can read its disabled access field",
+  async (permission, value, reason) => {
+    const f = signedIn([permission]);
+    const { form } = await openForm();
+    const access = within(form).getByRole("button", {
+      name: `Access ${value}`,
+      description: `You can only create a ${reason} channel.`,
+    });
+    expect(access.getAttribute("aria-disabled")).toBe("true");
+    expect(access.tabIndex).toBe(0);
+    access.focus();
+    expect(document.activeElement).toBe(access);
+    fireEvent.click(access);
+    fireEvent.keyDown(access, { key: "ArrowUp" });
+    expect(screen.queryByRole("listbox", { name: "Access" })).toBeNull();
+    expect(f.write).not.toHaveBeenCalled();
+    fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    const route = within(screen.getByRole("main", { name: "Directory" }));
+    expect(document.activeElement).toBe(
+      route.getByRole("button", { name: "Create channel" }),
+    );
+  },
+);
 
 test.each([
   ["team", "write"],

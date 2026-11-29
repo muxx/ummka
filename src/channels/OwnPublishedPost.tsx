@@ -534,6 +534,7 @@ function OwnPostEditor({
           keyboard={tools.emoji.keyboard}
           language={language}
           close={tools.closeEmoji}
+          online={actions.online}
         />
       )}
       {conflict && (

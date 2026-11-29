@@ -3,6 +3,7 @@ import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
 export type EmojiGridEntry =
   | (Extract<RecentEmoji, { kind: "standard" }> & {
       glyph: string;
+      catalogName?: string;
       aliases: readonly string[];
     })
   | Extract<RecentEmoji, { kind: "custom" }>;
@@ -16,7 +17,7 @@ export type EmojiGridGroup = {
 
 export function emojiKey(entry: EmojiGridEntry) {
   return entry.kind === "standard"
-    ? `standard-${entry.name}`
+    ? `standard-${entry.catalogName ?? entry.name}`
     : `custom-${entry.id}`;
 }
 

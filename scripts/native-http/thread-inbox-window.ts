@@ -158,10 +158,20 @@ export function threadInboxWindowFixture(
         assert.equal(query.point, undefined);
         await imeBack();
         creationRequests.push("ime-back");
-      } else if (query.step === "directory-create-back") {
+      } else if (
+        query.step === "directory-create-list-back" ||
+        query.step === "directory-create-back"
+      ) {
         assert.ok(isAndroid());
+        assert.equal(query.point, undefined);
+        assert.ok(!creationRequests.includes("occupied"));
+        assert.ok(!creationRequests.includes("created"));
         await back();
-        creationRequests.push("modal-back");
+        creationRequests.push(
+          query.step === "directory-create-list-back"
+            ? "list-back"
+            : "modal-back",
+        );
       } else if (query.step === "directory-create-release") {
         assert.ok(!published);
         assert.ok(creationRequests.includes("created"));
@@ -173,7 +183,7 @@ export function threadInboxWindowFixture(
         assert.ok(published);
         assert.deepEqual(
           creationRequests.filter((request) => request.endsWith("-back")),
-          isAndroid() ? ["ime-back", "modal-back"] : [],
+          isAndroid() ? ["ime-back", "list-back", "modal-back"] : [],
         );
         assert.equal(
           creationRequests.filter((request) => request === "occupied").length,

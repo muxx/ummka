@@ -81,6 +81,7 @@ import { checkFormattingBarPreferences } from "./formatting-bar.ts";
 import { checkGuestTagPolicy } from "./guest-tag-policy.ts";
 import { verifyHistoryRefresh } from "./history-refresh.ts";
 import { checkIntegrationCards } from "./integration-cards.ts";
+import { checkIntegrationImageProxy } from "./integration-image-proxy.ts";
 import {
   checkGroupLink,
   checkJoinPostTarget,
@@ -791,13 +792,19 @@ console.log(
   `Mattermost ${version} verified independent pin and hashtag values through the generated Post converters.`,
 );
 
-// The local image proxy rewrites the displayed Markdown and keeps the author's source.
-const enableProxy = await fetch(`${base}/api/v4/config/patch`, {
-  method: "PUT",
-  headers: { ...authorization, "Content-Type": "application/json" },
-  body: JSON.stringify({ ImageProxySettings: { Enable: true } }),
-});
-assert.equal(enableProxy.status, 200);
+await create(
+  `teams/${team.id}/members`,
+  { team_id: team.id, user_id: reader.id },
+  token,
+);
+await checkIntegrationImageProxy(
+  base,
+  authorization,
+  { token: readerToken, roles: reader.roles },
+  channelId,
+  version,
+);
+// Once enabled, the proxy rewrites displayed Markdown and keeps the author's source.
 const proxyPage = await posts.getPostsForChannelRaw(page);
 const proxyWire = (await proxyPage.raw.clone().json()).posts;
 const proxyPosts = (await proxyPage.value()).posts;
@@ -834,11 +841,6 @@ for (const id of [plainPost.id, taggedPost.id]) {
   assert.equal(entry.messageSource, null);
 }
 
-await create(
-  `teams/${team.id}/members`,
-  { team_id: team.id, user_id: reader.id },
-  token,
-);
 assert.equal(reader.roles, "system_user");
 const focusedReply = await readerPosts.getPostThread({
   postId: reply.id,
