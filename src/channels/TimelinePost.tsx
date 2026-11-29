@@ -154,6 +154,7 @@ export function TimelinePost({
   locale,
   time,
   menuDate,
+  titleDate,
   author,
   ownName,
   focusable,
@@ -172,6 +173,7 @@ export function TimelinePost({
     ReturnType<typeof useTimelinePostFormat>,
     "date" | "dayKey" | "today"
   >;
+  titleDate?: Intl.DateTimeFormat;
   author: TimelineAuthor;
   ownName?: string;
   focusable?: boolean;
@@ -244,6 +246,10 @@ export function TimelinePost({
     dateTime: when.toISOString(),
     label: time.format(when),
   };
+  const stampTitle =
+    stamp && titleDate
+      ? `${titleDate.format(when)} · ${stamp.label}`
+      : undefined;
   const priority = post.outgoing ? undefined : post.displayPriority;
   const open =
     !post.outgoing && onOpenThread ? () => onOpenThread(post) : undefined;
@@ -279,6 +285,7 @@ export function TimelinePost({
           <time
             className="timeline-continuation-time"
             dateTime={stamp.dateTime}
+            title={stampTitle}
           >
             {stamp.label}
           </time>
@@ -301,7 +308,9 @@ export function TimelinePost({
             <span className="timeline-bot">{text.bot}</span>
           )}
           {!continuation && stamp && (
-            <time dateTime={stamp.dateTime}>{stamp.label}</time>
+            <time dateTime={stamp.dateTime} title={stampTitle}>
+              {stamp.label}
+            </time>
           )}
           {post.editAt > 0 && (
             <small className="timeline-edited">

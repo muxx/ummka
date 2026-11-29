@@ -613,6 +613,18 @@ function ThreadContent({
     );
   }
   const time = useTimelinePostFormat(locale);
+  const { hour12, titleDate } = useMemo(() => {
+    const { hour12, timeZone } = time.clock.resolvedOptions();
+    return {
+      hour12: hour12 === true,
+      titleDate: new Intl.DateTimeFormat(locale, {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        timeZone,
+      }),
+    };
+  }, [locale, time.clock]);
   const live = useLiveUnread(liveUnread, outgoing.messages);
   if (inaccessible && !deletedRoot)
     return (
@@ -666,6 +678,7 @@ function ThreadContent({
           locale={locale}
           time={time.clock}
           menuDate={time}
+          titleDate={titleDate}
           author={resolve}
           ownName={outgoing.ownName}
         >
@@ -704,6 +717,7 @@ function ThreadContent({
         replyCount={replyCount}
         state={state}
         label={text.replies}
+        hour12={hour12}
       >
         {deletedRoot && (
           <div className="thread-root thread-root-deleted">
@@ -714,6 +728,7 @@ function ThreadContent({
                 locale={locale}
                 time={time.clock}
                 menuDate={time}
+                titleDate={titleDate}
                 author={resolve}
               />
             ) : (
@@ -736,6 +751,7 @@ function ThreadContent({
               locale={locale}
               time={time.clock}
               menuDate={time}
+              titleDate={titleDate}
               author={resolve}
             />
           </div>
@@ -952,6 +968,7 @@ type FeedProps = {
   retainedPlace?: ThreadReadingPlace;
   replyCount?: number;
   label: string;
+  hour12: boolean;
   children: ReactNode;
 };
 type Place = ThreadReadingPlace & { edge?: Direction };
@@ -1220,6 +1237,7 @@ class ThreadFeed extends Component<FeedProps> {
           // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users can page through this independently scrollable thread.
           tabIndex={0}
           className="timeline-scroll thread-feed"
+          data-hour12={this.props.hour12 || undefined}
           {...this.postTouch}
           aria-label={this.props.label}
         >
