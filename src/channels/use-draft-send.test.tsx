@@ -47,8 +47,11 @@ async function fixture(message: string, signal?: AbortSignal) {
   const report = vi.fn();
   const sessionIssue = vi.fn();
   const field = createRef<HTMLTextAreaElement>();
+  const initialProps: { online: boolean; writable?: boolean } = {
+    online: true,
+  };
   const hook = renderHook(
-    ({ online, writable = true }: { online: boolean; writable?: boolean }) =>
+    ({ online, writable = true }) =>
       useDraftSend(
         editor,
         writable ? ctx : undefined,
@@ -57,7 +60,7 @@ async function fixture(message: string, signal?: AbortSignal) {
         sessionIssue,
         report,
       ),
-    { initialProps: { online: true } },
+    { initialProps },
   );
   return { ctx, storage, editor, report, ...hook };
 }
