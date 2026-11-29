@@ -14,10 +14,13 @@ import {
 import { accountPostCollections } from "../mattermost/account-post-collections.ts";
 import { accountSearch } from "../mattermost/account-search.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
-import "../empty-link-inbox.test-utils.ts";
-import { listInstallations } from "../mattermost/installation-registry.ts";
+import {
+  listInstallations,
+  readInstallationSelection,
+} from "../mattermost/installation-registry.ts";
 import { readPostAnchor } from "../mattermost/message-anchors.ts";
 import { getCurrentAccountId } from "../mattermost/native-rest.ts";
+import { watchSystemChannelsLinks } from "../mattermost/system-channels-links.ts";
 import {
   bookmark,
   design,
@@ -39,10 +42,19 @@ vi.mock("../mattermost/device-launch.ts", () => ({
 }));
 vi.mock("../mattermost/installation-registry.ts", () => ({
   listInstallations: vi.fn(),
+  readInstallationSelection: vi.fn(),
 }));
 vi.mock("../mattermost/native-rest.ts", () => ({
   getCurrentAccountId: vi.fn(),
   openAccountRestConnection: vi.fn(),
+}));
+vi.mock("../mattermost/system-channels-links.ts", () => ({
+  watchSystemChannelsLinks: vi.fn<typeof watchSystemChannelsLinks>(
+    async (_start, _error, _signal, observers) => {
+      observers?.onEmpty?.();
+      return { retry: vi.fn(), dismiss: vi.fn() };
+    },
+  ),
 }));
 let nativeBack: (() => void) | undefined;
 vi.mock("@tauri-apps/api/app", () => ({
@@ -858,8 +870,8 @@ test("manual channel selection cancels a delayed result, including a late 401", 
   expect(screen.getByRole("heading", { name: "Third channel" })).toBeTruthy();
 });
 
-test.each(["channel", "team"] as const)(
-  "manual %s selection cancels the signed GET for the next search result",
+test.each(["channel", "team", "system permalink"] as const)(
+  "%s navigation cancels the signed GET for the next search result",
   async (target) => {
     const { account } = fixture();
     const rows = await search();
@@ -901,6 +913,50 @@ test.each(["channel", "team"] as const)(
     const signal = fetchApi.mock.calls[0]?.[1]?.signal;
     expect(signal?.aborted).toBe(false);
 
+    if (target === "system permalink") {
+      const watcher = vi.mocked(watchSystemChannelsLinks).mock.lastCall;
+      if (!watcher) throw Error("Missing system permalink watcher");
+      const [receive, , lifetime] = watcher;
+      const serverUrl = "https://example.test";
+      vi.mocked(readInstallationSelection).mockResolvedValueOnce({
+        installations: [serverUrl],
+        selected: serverUrl,
+      });
+      vi.mocked(listInstallations).mockResolvedValueOnce([serverUrl]);
+      vi.mocked(getCurrentAccountId).mockResolvedValueOnce(user);
+      await act(async () => {
+        void receive(
+          {
+            id: "fixture-system-link",
+            href: `${serverUrl}/winter/pl/${reply.id}`,
+            route: {
+              status: "ready",
+              userId: user,
+              target: {
+                kind: "permalink",
+                serverUrl,
+                team: "winter",
+                postId: reply.id,
+              },
+            },
+          },
+          lifetime,
+        );
+      });
+      const exact = await screen.findByText(reply.message);
+      expect(signal?.aborted).toBe(true);
+      await act(async () => replyToGet(new Response(null, { status: 401 })));
+      expect(exact.isConnected).toBe(true);
+      expect(exact.closest("article[data-navigation-target]")).toBeTruthy();
+      expect(account.readPostAnchor.mock.calls.map(([id]) => id)).toEqual([
+        root.id,
+        reply.id,
+        reply.id,
+      ]);
+      expect(screen.queryByRole("group", { name: "«window»" })).toBeNull();
+      expect(account.signOutOnDevice).not.toHaveBeenCalled();
+      return;
+    }
     if (target === "channel") {
       fireEvent.click(screen.getByRole("button", { name: "Third channel" }));
     } else {
@@ -2918,6 +2974,47 @@ test("steps between a saved channel post and reply, then Back opens the same sel
       })
     ).value,
   ).toBe("Original unfinished draft");
+});
+
+test("removing the opening Saved row cancels the pending cross-team address", async () => {
+  const { account } = fixture({ cross: true });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Saved messages" }),
+  );
+  const collection = within(
+    await screen.findByRole("complementary", { name: "Saved messages" }),
+  );
+  const selected = await collection.findByRole("button", {
+    name: /Saved root preview/,
+  });
+  const row = selected.closest("li");
+  if (!row) throw Error("Missing Saved result row");
+  const get =
+    pendingResult<Awaited<ReturnType<typeof account.readPostAnchor>>>();
+  account.readPostAnchor.mockReturnValueOnce(get.promise);
+  fireEvent.click(selected);
+  await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalledOnce());
+  const signal = account.readPostAnchor.mock.calls[0]?.[1];
+  expect(signal?.aborted).toBe(false);
+  fireEvent.click(
+    within(row).getByRole("button", { name: "Remove from saved" }),
+  );
+  await waitFor(() => expect(row.isConnected).toBe(false));
+  expect(signal?.aborted).toBe(true);
+  await act(async () =>
+    get.resolve({
+      postId: root.id,
+      channelId: root.channelId,
+      rootId: root.rootId,
+      post: root,
+    }),
+  );
+  expect(account.selectJoinedTeam).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: /team, Winter/i })).toBeTruthy();
+  expect(
+    collection.getByRole("button", { name: /Saved reply preview/ }),
+  ).toBeTruthy();
+  expect(screen.queryByText(root.message)).toBeNull();
 });
 
 test("a collection return requests the visible channel anchor from local history", async () => {
