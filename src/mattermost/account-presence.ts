@@ -148,6 +148,9 @@ export function accountPresence(config: Configuration) {
   }
 
   return {
+    get closed() {
+      return closed;
+    },
     get(userId: string) {
       return cache.get(userId);
     },

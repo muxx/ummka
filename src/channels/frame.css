@@ -101,6 +101,7 @@
   border: 0;
   color: #061839;
   background: #faf2eb;
+  font-weight: 400;
 }
 .channels-account-glyph[data-presence]::after {
   content: "";

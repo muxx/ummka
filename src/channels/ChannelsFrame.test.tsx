@@ -280,7 +280,7 @@ test("moves focus into the single inbox thread and keeps the navigation resizer"
 function observerFixture(userId: string) {
   const visits: {
     ids: string[];
-    reply(rows: unknown[]): void;
+    reply(rows: unknown[], status?: number): void;
     signal: AbortSignal;
   }[] = [];
   const observer = accountPresence(
@@ -291,7 +291,7 @@ function observerFixture(userId: string) {
           visits.push({
             ids: JSON.parse(String(init?.body)),
             signal: init?.signal as AbortSignal,
-            reply: (rows) => resolve(Response.json(rows)),
+            reply: (rows, status) => resolve(Response.json(rows, { status })),
           }),
         ),
     }),
@@ -478,3 +478,44 @@ test("the visible connected owner is rechecked on resume and late results from t
     visibility.mockRestore();
   }
 });
+
+test.each(["confirmed logout cleanup", "401 while logout is pending"] as const)(
+  "a retained account window does not resubscribe after %s",
+  async (reason) => {
+    const visibility = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockReturnValue("visible");
+    try {
+      const { source, visits } = observerFixture("a".repeat(26));
+      render(<ChannelsFrame {...frame()} accountPresence={source} />);
+      await act(async () => {});
+      expect(visits.map((visit) => visit.ids)).toEqual([[source.userId]]);
+      if (reason === "confirmed logout cleanup") {
+        await act(async () =>
+          visits[0].reply([statusRow(source.userId, "online")]),
+        );
+        screen.getByRole("button", {
+          name: labels.account,
+          description: "Online",
+        });
+        act(() => source.observer.close());
+      } else {
+        // AccountTeamWindow retains the connection while a logout result is pending.
+        await act(async () => visits[0].reply([], 401));
+        expect(source.sessionIssue).toHaveBeenCalledWith("unauthorized");
+      }
+
+      for (const state of ["hidden", "visible"] as const) {
+        visibility.mockReturnValue(state);
+        fireEvent(document, new Event("visibilitychange"));
+      }
+      await act(async () => {});
+      expect(visits).toHaveLength(1);
+      const button = screen.getByRole("button", { name: labels.account });
+      expect(button.hasAttribute("aria-describedby")).toBe(false);
+      expect(button.querySelector("[data-presence]")).toBeNull();
+    } finally {
+      visibility.mockRestore();
+    }
+  },
+);

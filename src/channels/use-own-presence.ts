@@ -48,7 +48,8 @@ export function useOwnPresence(source?: OwnPresenceSource) {
   }>();
   useLayoutEffect(() => {
     setResult(undefined);
-    if (!active || !presence || !userId || !sessionIssue) return;
+    if (!active || !presence || presence.closed || !userId || !sessionIssue)
+      return;
     let watching = true;
     const stop = presence.watch([userId], (issue) => {
       if (!watching) return;
