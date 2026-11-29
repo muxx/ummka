@@ -18,6 +18,8 @@
         </activity>
         <receiver android:name=".ClipboardPolicyCheckReceiver" android:exported="true"
             android:permission="android.permission.DUMP" />
+        <receiver android:name=".ImeLayoutCheckReceiver" android:exported="true"
+            android:permission="android.permission.DUMP" />
         <service android:name=".BrowserCheckService" android:exported="true">
             <intent-filter>
                 <action android:name="android.support.customtabs.action.CustomTabsService" />

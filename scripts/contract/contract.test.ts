@@ -1169,6 +1169,36 @@ test("presence reads a JSON ID array and returns Status on both supported server
   }
 });
 
+test("the own presence PUT carries the path owner, status, optional Unix-second deadline and returns Status in both versions", () => {
+  const path = "/api/v4/users/{user_id}/status";
+  for (const file of ["status.yaml", "status-12.1.0.yaml"]) {
+    const operation = object(at(read(file), [path, "put"]), path);
+    assert.equal(operation.operationId, "UpdateUserStatus");
+    assert.ok(Array.isArray(operation.parameters));
+    const id = object(operation.parameters[0], "owner");
+    assert.deepEqual([id.name, id.in, id.required], ["user_id", "path", true]);
+    assert.equal(at(operation, ["requestBody", "required"]), true);
+    const body = object(
+      at(operation, ["requestBody", "content", "application/json", "schema"]),
+      "body",
+    );
+    assert.deepEqual(body.required, ["status", "user_id"]);
+    assert.equal(at(body, ["properties", "user_id", "type"]), "string");
+    assert.equal(at(body, ["properties", "status", "type"]), "string");
+    assert.equal(at(body, ["properties", "dnd_end_time", "type"]), "integer");
+    assert.deepEqual(
+      at(operation, [
+        "responses",
+        "200",
+        "content",
+        "application/json",
+        "schema",
+      ]),
+      { $ref: "#/components/schemas/Status" },
+    );
+  }
+});
+
 test("one channel uses the same path, parameter and Channel response in both versions", () => {
   const path = "/api/v4/channels/{channel_id}";
   for (const file of ["channels.yaml", "channels-12.1.0.yaml"]) {
@@ -3437,4 +3467,20 @@ test("channel archive and restore use only their channel ID and an empty body", 
       );
     }
   }
+});
+
+test("only the signed GET of the current join request treats an empty 404 as data", () => {
+  const marked = catalog.filter(
+    (operation) => operation.errorBody !== undefined,
+  );
+  assert.deepEqual(
+    marked.map(({ method, path, errorBody }) => [method, path, errorBody]),
+    [
+      [
+        "GET",
+        "/api/v4/channels/{channel_id}/join_request",
+        "preserveEmptyNotFound",
+      ],
+    ],
+  );
 });

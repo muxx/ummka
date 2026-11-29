@@ -24,6 +24,9 @@ import "./start-conversation.css";
 
 type Destination = { channelId: string; channelKind: "D" | "G" };
 type Room = TeamSidebar["data"]["channels"][number];
+type Roster =
+  | { kind: "loading" | "retrying" | "incomplete" | "denied" }
+  | { kind: "ready"; profiles: ChannelProfile[] };
 type Opening =
   | { kind: "pick"; problem?: string }
   | { kind: "creating" }
@@ -36,6 +39,7 @@ type Opening =
 
 export function StartConversationDialog({
   account,
+  origin,
   teamId,
   userId,
   language,
@@ -51,6 +55,10 @@ export function StartConversationDialog({
     WorkspaceConnection,
     "readConversationRecipients" | "openRecipientConversation"
   >;
+  origin?: {
+    id: string;
+    read: WorkspaceConnection["readPrivateConversationRoster"];
+  };
   teamId: string;
   userId: string;
   language: EntryLanguage;
@@ -64,33 +72,102 @@ export function StartConversationDialog({
 }) {
   const text = startConversationCopy[language];
   const title = useId();
+  const description = useId();
   const statusId = useId();
+  const rosterStatusId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const scroll = useRef<HTMLElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
+  const retryRoster = useRef<HTMLButtonElement>(null);
+  const primary = useRef<HTMLButtonElement>(null);
   const creating = useRef<AbortController | null>(null);
   const closed = useRef(false);
+  const currentDirectory = useRef(directory);
   const [rawTerm, setRawTerm] = useState("");
   const [selected, setSelected] = useState(
     () => new Map<string, ChannelProfile>(),
   );
   const [pinned, setPinned] = useState<string[]>([]);
   const [opening, setOpening] = useState<Opening>({ kind: "pick" });
+  const [roster, setRoster] = useState<Roster>({ kind: "loading" });
+  const [rosterAttempt, setRosterAttempt] = useState(0);
+  const rosterReady = !origin || roster.kind === "ready";
+  const rosterDenied = Boolean(origin && roster.kind === "denied");
+  const rosterStatus = rosterReady
+    ? null
+    : rosterDenied
+      ? "denied"
+      : online
+        ? roster.kind
+        : "offline";
+  const sameGroup =
+    roster.kind === "ready" &&
+    roster.profiles.length === selected.size &&
+    roster.profiles.every(({ id }) => selected.has(id));
   const pages = useConversationRecipientPages(
     account,
     teamId,
-    online,
+    online && rosterReady,
     sessionIssue,
   );
   const { state, page } = pages;
   const blocked =
+    !rosterReady ||
     opening.kind !== "pick" ||
     state.status === "offline" ||
     state.status === "denied";
   const busy = opening.kind === "creating" || opening.kind === "checking";
   const canSubmit =
-    online && state.status !== "denied" && selected.size > 0 && !busy;
+    online &&
+    rosterReady &&
+    state.status !== "denied" &&
+    (selected.size > 0 || sameGroup) &&
+    !busy;
+  const { id: originId, read: readRoster } = origin ?? {};
+  const onSessionIssue = useEffectEvent(sessionIssue);
+  const focusSearch = useEffectEvent(() => {
+    const target =
+      origin && window.matchMedia("(max-width: 740px)").matches
+        ? scroll.current
+        : field.current;
+    target?.focus({ preventScroll: true });
+  });
+
+  useEffect(() => {
+    if (!readRoster || !originId || !online || rosterReady || rosterDenied)
+      return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const current = () => !signal.aborted && !closed.current;
+    setRoster({ kind: rosterAttempt ? "retrying" : "loading" });
+    void readRoster(originId, signal).then(
+      (result) => {
+        if (!current()) return;
+        if (result.kind !== "G") {
+          setRoster({ kind: "incomplete" });
+          return;
+        }
+        setSelected(
+          new Map(result.profiles.map((person) => [person.id, person])),
+        );
+        setRoster({ kind: "ready", profiles: result.profiles });
+      },
+      (error: unknown) => {
+        if (!current()) return;
+        const issue = workspaceFailure(error, "network");
+        if (issue === "session" || issue === "unauthorized")
+          onSessionIssue(issue);
+        setRoster({
+          kind:
+            issue === "network" || issue === "storage"
+              ? "incomplete"
+              : "denied",
+        });
+      },
+    );
+    return () => controller.abort();
+  }, [readRoster, originId, online, rosterAttempt, rosterReady, rosterDenied]);
 
   useLayoutEffect(() => {
     const modal = dialog.current;
@@ -111,7 +188,7 @@ export function StartConversationDialog({
     viewport?.addEventListener("resize", measure);
     viewport?.addEventListener("scroll", measure);
     modal?.showModal();
-    field.current?.focus({ preventScroll: true });
+    focusSearch();
     return () => {
       closed.current = true;
       creating.current?.abort();
@@ -122,9 +199,21 @@ export function StartConversationDialog({
   }, []);
 
   useLayoutEffect(() => {
+    currentDirectory.current = directory;
+  }, [directory]);
+
+  useLayoutEffect(() => {
+    if (!originId) return;
+    if (rosterDenied) primary.current?.focus({ preventScroll: true });
+    else if (rosterStatus === "incomplete")
+      retryRoster.current?.focus({ preventScroll: true });
+    else if (rosterReady) focusSearch();
+  }, [originId, rosterDenied, rosterStatus, rosterReady]);
+
+  useLayoutEffect(() => {
     if (!state.focus || blocked) return;
     if (state.focus === "retry") retry.current?.focus();
-    else if (state.focus === "search") field.current?.focus();
+    else if (state.focus === "search") focusSearch();
     else
       scroll.current
         ?.querySelector<HTMLInputElement>(`[data-recipient="${state.focus}"]`)
@@ -156,13 +245,14 @@ export function StartConversationDialog({
   }, [directory, opening]);
 
   function check(target: Destination) {
-    setOpening({ kind: "checking", target, before: directory });
+    setOpening({ kind: "checking", target, before: currentDirectory.current });
     refresh();
   }
 
   function allowed(id: string, selection = selected) {
     return (
       !blocked &&
+      (!origin || id !== userId) &&
       (selection.has(id) ||
         (id === userId
           ? selection.size === 0
@@ -180,7 +270,12 @@ export function StartConversationDialog({
     });
   }
   async function open() {
-    if (!canSubmit || closed.current || creating.current) return;
+    if (closed.current || creating.current || (!canSubmit && !rosterDenied))
+      return;
+    if (rosterDenied || sameGroup) {
+      close();
+      return;
+    }
     if (opening.kind === "missing") {
       check(opening.target);
       return;
@@ -208,18 +303,23 @@ export function StartConversationDialog({
       );
       if (controller.signal.aborted) return;
       if (result.kind === "applied") {
-        const room = confirmedRoom(directory, result);
+        const room = confirmedRoom(currentDirectory.current, result);
         if (room) close(room);
         else check(result);
       } else if (result.kind === "unauthorized") sessionIssue("unauthorized");
-      else
+      else {
+        const refusal = result.kind === "refused" && result.refusal.message;
         setOpening({
           kind: "pick",
-          problem:
-            result.kind === "refused"
-              ? result.refusal.message || text.createFailed
+          problem: refusal
+            ? origin
+              ? text.regroup.refused(refusal)
+              : refusal
+            : result.kind === "refused"
+              ? text.createFailed
               : text.unknown,
         });
+      }
     } catch (error) {
       if (controller.signal.aborted) return;
       const issue = workspaceFailure(error, "network");
@@ -231,18 +331,31 @@ export function StartConversationDialog({
   }
 
   const people = new Map<string, ChannelProfile>();
-  if (state.status !== "denied" && state.status !== "offline")
-    for (const id of pinned) {
+  if (
+    rosterReady &&
+    state.status !== "denied" &&
+    (state.status !== "offline" || origin)
+  )
+    for (const id of origin ? selected.keys() : pinned) {
       const person = selected.get(id);
       if (person) people.set(id, person);
     }
-  for (const person of state.profiles) people.set(person.id, person);
-  const note = selectionNotice(
-    opening,
-    selected.size,
-    selected.has(userId),
-    text,
-  );
+  if (rosterReady)
+    for (const person of state.profiles)
+      if (!origin || person.id !== userId) people.set(person.id, person);
+  const note = rosterStatus
+    ? rosterStatus === "loading" || rosterStatus === "retrying"
+      ? text.regroup.selectionLoading
+      : ""
+    : sameGroup
+      ? text.regroup.same
+      : selectionNotice(
+          opening,
+          selected.size,
+          selected.has(userId),
+          text,
+          origin ? text.regroup.empty : text.noSelection,
+        );
   const notice = readNotice(
     state.status,
     page,
@@ -254,11 +367,27 @@ export function StartConversationDialog({
   const pageAction =
     state.status === "failed" ||
     (state.status === "ready" && state.nextPage !== null);
+  const retryingRoster = rosterStatus === "retrying";
+  const rosterMessage =
+    rosterStatus === "denied"
+      ? text.regroup.denied
+      : rosterStatus === "offline"
+        ? text.offline
+        : rosterStatus === "loading"
+          ? text.regroup.loading
+          : text.regroup.incomplete;
+  const primaryDescription = rosterDenied
+    ? undefined
+    : rosterStatus && !note
+      ? rosterStatusId
+      : statusId;
   return (
     <dialog
       ref={dialog}
       className="modal-layout recipient-picker"
       aria-labelledby={title}
+      aria-describedby={origin ? description : undefined}
+      data-group-picker={origin ? true : undefined}
       onCancel={(event) => {
         event.preventDefault();
         close();
@@ -269,6 +398,7 @@ export function StartConversationDialog({
           type="button"
           className="recipient-picker__back channels-icon-action"
           aria-label={text.back}
+          hidden={rosterDenied}
           onClick={() => close()}
         >
           <svg
@@ -285,11 +415,19 @@ export function StartConversationDialog({
             <path d="m13 6-6 6 6 6M7 12h13" />
           </svg>
         </button>
-        <h2 id={title}>{text.title}</h2>
+        {origin ? (
+          <div className="recipient-picker__heading">
+            <h2 id={title}>{text.regroup.title}</h2>
+            <p id={description}>{text.regroup.note}</p>
+          </div>
+        ) : (
+          <h2 id={title}>{text.title}</h2>
+        )}
         <button
           type="button"
           className="recipient-picker__close channels-icon-action"
           aria-label={text.close}
+          hidden={rosterDenied}
           onClick={() => close()}
         >
           <svg
@@ -306,41 +444,45 @@ export function StartConversationDialog({
           </svg>
         </button>
       </header>
-      <label className="recipient-picker__search">
-        <svg
-          aria-hidden="true"
-          width="16"
-          height="16"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.65"
-          strokeLinecap="round"
-        >
-          <circle cx="10" cy="10" r="6.5" />
-          <path d="m15 15 6 6" />
-        </svg>
-        <input
-          ref={field}
-          type="search"
-          aria-label={text.field}
-          placeholder={text.placeholder}
-          readOnly={blocked}
-          aria-disabled={blocked || undefined}
-          value={rawTerm}
-          onChange={(event) => {
-            if (blocked) return;
-            const raw = event.currentTarget.value;
-            const term = raw.trim().replace(/^@/u, "").trim();
-            setRawTerm(raw);
-            if (pages.term === term) return;
-            if (term) setPinned([]);
-            else if (pages.term) setPinned(Array.from(selected.keys()));
-            if (scroll.current) scroll.current.scrollTop = 0;
-            pages.search(term);
-          }}
-        />
-      </label>
+      {!rosterDenied && (
+        <label className="recipient-picker__search">
+          <svg
+            aria-hidden="true"
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.65"
+            strokeLinecap="round"
+          >
+            <circle cx="10" cy="10" r="6.5" />
+            <path d="m15 15 6 6" />
+          </svg>
+          <input
+            ref={field}
+            type="search"
+            aria-label={text.field}
+            placeholder={text.placeholder}
+            readOnly={blocked}
+            aria-disabled={blocked || undefined}
+            value={rawTerm}
+            onChange={(event) => {
+              if (blocked) return;
+              const raw = event.currentTarget.value;
+              const term = raw.trim().replace(/^@/u, "").trim();
+              setRawTerm(raw);
+              if (pages.term === term) return;
+              if (!origin) {
+                if (term) setPinned([]);
+                else if (pages.term) setPinned(Array.from(selected.keys()));
+              }
+              if (scroll.current) scroll.current.scrollTop = 0;
+              pages.search(term);
+            }}
+          />
+        </label>
+      )}
       <section
         className="modal-scroll recipient-picker__results"
         ref={scroll}
@@ -384,30 +526,54 @@ export function StartConversationDialog({
             );
           })}
         </ul>
-        {(notice || pageAction) && (
-          <div className="recipient-picker__page panel-state">
-            {notice && <PanelState {...notice} />}
-            {pageAction && (
+        {rosterStatus ? (
+          <div className="recipient-picker__page recipient-picker__roster panel-state">
+            <div id={rosterStatusId} role="status">
+              <p>{rosterMessage}</p>
+              {rosterStatus === "offline" && (
+                <small>{text.regroup.offlineHint}</small>
+              )}
+            </div>
+            {(rosterStatus === "incomplete" || retryingRoster) && (
               <PanelRetry
-                ref={retry}
-                aria-disabled={blocked || undefined}
-                onClick={(event) => {
-                  if (blocked) return;
-                  if (state.status !== "failed") {
-                    const touch =
-                      event.detail > 0 &&
-                      window.matchMedia("(max-width: 740px)").matches;
-                    (touch ? scroll.current : field.current)?.focus({
-                      preventScroll: true,
-                    });
-                  }
-                  pages.next();
+                ref={retryRoster}
+                aria-disabled={retryingRoster || undefined}
+                aria-busy={retryingRoster || undefined}
+                onClick={() => {
+                  if (!retryingRoster)
+                    setRosterAttempt((attempt) => attempt + 1);
                 }}
               >
-                {state.status === "failed" ? text.retry : text.more}
+                {retryingRoster ? text.regroup.retrying : text.retry}
               </PanelRetry>
             )}
           </div>
+        ) : (
+          (notice || pageAction) && (
+            <div className="recipient-picker__page panel-state">
+              {notice && <PanelState {...notice} />}
+              {pageAction && (
+                <PanelRetry
+                  ref={retry}
+                  aria-disabled={blocked || undefined}
+                  onClick={(event) => {
+                    if (blocked) return;
+                    if (state.status !== "failed") {
+                      const touch =
+                        (Boolean(origin) || event.detail > 0) &&
+                        window.matchMedia("(max-width: 740px)").matches;
+                      (touch ? scroll.current : field.current)?.focus({
+                        preventScroll: true,
+                      });
+                    }
+                    pages.next();
+                  }}
+                >
+                  {state.status === "failed" ? text.retry : text.more}
+                </PanelRetry>
+              )}
+            </div>
+          )
         )}
       </section>
       <span className="recipient-picker__announcement" role="status">
@@ -416,6 +582,7 @@ export function StartConversationDialog({
       <footer className="recipient-picker__footer">
         <span
           id={statusId}
+          hidden={!note}
           role={
             opening.kind === "missing" ||
             (opening.kind === "pick" && opening.problem)
@@ -427,13 +594,20 @@ export function StartConversationDialog({
         </span>
         <button
           type="button"
+          ref={primary}
           className="recipient-picker__primary"
-          aria-disabled={!canSubmit}
+          aria-disabled={!canSubmit && !rosterDenied}
           aria-busy={busy}
-          aria-describedby={statusId}
+          aria-describedby={primaryDescription}
           onClick={() => void open()}
         >
-          {opening.kind === "missing" ? text.reopen : text.open}
+          {rosterDenied
+            ? text.close
+            : sameGroup
+              ? text.regroup.back
+              : opening.kind === "missing"
+                ? text.reopen
+                : text.open}
         </button>
       </footer>
     </dialog>
@@ -458,6 +632,7 @@ function selectionNotice(
   count: number,
   self: boolean,
   text: Copy,
+  empty: string,
 ) {
   switch (opening.kind) {
     case "creating":
@@ -469,7 +644,7 @@ function selectionNotice(
     case "pick": {
       if (opening.problem) return opening.problem;
       if (self) return text.self;
-      if (!count) return text.noSelection;
+      if (!count) return empty;
       if (count === 1) return text.direct;
       return count === 7 ? text.limit : text.group(count);
     }

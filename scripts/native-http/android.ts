@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { closeSync, openSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -151,6 +152,25 @@ export async function checkAndroid(
   );
   const apk =
     "src-tauri/gen/android/app/build/native-http-check/outputs/apk/universal/release/app-universal-release.apk";
+  const activitySource =
+    "src-tauri/gen/android/app/src/main/java/io/github/muxx/ummka/dev/MainActivity.kt";
+  for (const file of [apk, activitySource]) {
+    const sha = createHash("sha256")
+      .update(await readFile(file))
+      .digest("hex");
+    console.log(`Android HTTP check SHA-256 ${sha} ${file}`);
+  }
+  for (const sdkPackage of [
+    "emulator",
+    `system-images/android-36/default/${abi}`,
+  ]) {
+    const info = await readFile(
+      join(sdk, sdkPackage, "source.properties"),
+      "utf8",
+    );
+    const revision = /^Pkg\.Revision\s*=\s*(.+)$/mu.exec(info)?.[1]?.trim();
+    console.log(`Android HTTP check SDK ${sdkPackage} revision=${revision}`);
+  }
   const env = { ...process.env, ANDROID_AVD_HOME: join(dir, "avd") };
   await mkdir(env.ANDROID_AVD_HOME);
   const name = `ummka_http_${process.pid}`;
@@ -235,7 +255,21 @@ export async function checkAndroid(
         )
       ).stdout;
     await waitForAndroidBoot(adb, emulator, () => readFile(policyLog, "utf8"));
+    console.log(
+      "Android HTTP check build fingerprint:",
+      (await adb("shell", "getprop", "ro.build.fingerprint")).trim(),
+    );
     assert.equal((await adb("emu", "avd", "name")).split(/\r?\n/)[0], name);
+    // Keep hardware key injection and explicitly enable the software keyboard
+    // in this disposable AVD. A visible IME window can otherwise contain no keys.
+    const settings = ["shell", "settings", "--user", "0"];
+    const imeSetting = ["secure", "show_ime_with_hard_keyboard"];
+    await adb(...settings, "put", ...imeSetting, "1");
+    assert.equal(
+      (await adb(...settings, "get", ...imeSetting)).trim(),
+      "1",
+      "The Android test emulator must show software keys with hardware input",
+    );
     await adb("shell", "wm", "dismiss-keyguard");
     for (const port of [...ports, ...webviewPorts])
       await adb("reverse", `tcp:${port}`, `tcp:${port}`);

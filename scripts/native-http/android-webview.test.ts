@@ -203,7 +203,7 @@ for (const scenario of [
   {
     name: "requires the keyboard to appear before sending its Back",
     events: ["IME false"],
-    error: /shown after tapping the search field \(mInputShown=false\)/u,
+    error: /shown after tapping the editor field \(mInputShown=false\)/u,
   },
   {
     name: "requires that keyboard Back to hide the keyboard",
@@ -240,6 +240,8 @@ for (const scenario of [
     const adb = async (...args: string[]) => {
       if (args[1] === "am") return "Status: ok";
       if (args[1] === "pidof") return "125";
+      if (args[1] === "dumpsys" && args[2] === "activity")
+        return "ACTIVITY app/.MainActivity 123 pid=125\n  Top Callback: ImeCallback=ImeOnBackInvokedCallback@42";
       if (args[1] === "dumpsys") {
         assert.deepEqual(args, ["shell", "dumpsys", "input_method"]);
         const state = states.shift();
@@ -280,6 +282,88 @@ for (const scenario of [
     assert.deepEqual(events, ["tap 200 330", ...scenario.events]);
   });
 }
+
+test("channel edit waits for a docked keyboard beyond IME service visibility", async () => {
+  let ime!: AndroidIme;
+  const frames = [
+    "InsetsSource id=3 type=ime frame=[0,2400][1080,2400] visibleFrame=[0,2400][1080,2400] visible=true flags=",
+    "InsetsSource id=3 type=ime frame=[0,1500][1080,2400] visibleFrame=[0,1500][1080,2400] visible=true flags=",
+  ];
+  let taps = 0;
+  const adb = async (...args: string[]) => {
+    if (args[1] === "am") return "Status: ok";
+    if (args[1] === "pidof") return "125";
+    if (args[1] === "input") {
+      assert.deepEqual(args, ["shell", "input", "tap", "200", "330"]);
+      taps++;
+      return "";
+    }
+    if (args[2] === "input_method") return "mInputShown=true";
+    if (args[2] === "window") {
+      assert.deepEqual(args, ["shell", "dumpsys", "window", "displays"]);
+      const frame =
+        frames.shift() ?? assert.fail("read beyond the docked frame");
+      return `mDisplayFrame=Rect(0, 0 - 1080, 2400)\n${frame}`;
+    }
+    assert.equal(args[0], "logcat");
+    await ime.show(200, 330, "docked");
+    return "UMMKA_WEBVIEW_CHECK browser-checked";
+  };
+  await launchWebview(
+    adb,
+    "app",
+    "app/.MainActivity",
+    "browser-checked",
+    (_send, _swipe, _rotate, _clipboard, _swipePreview, _tap, inputMethod) => {
+      ime = inputMethod;
+    },
+  );
+  assert.equal(taps, 1);
+  assert.equal(frames.length, 0);
+});
+
+test("one keyboard Back waits for the IME to own the visible editor", async () => {
+  let ime!: AndroidIme;
+  let shown = true;
+  const owners = [
+    "ActivityCallback@24",
+    "ImeCallback=ImeOnBackInvokedCallback@42",
+  ];
+  let count = 0;
+  const adb = async (...args: string[]) => {
+    if (args[1] === "am") return "Status: ok";
+    if (args[1] === "pidof") return "125";
+    if (args[2] === "input_method") return `mInputShown=${shown}`;
+    if (args[2] === "activity") {
+      assert.deepEqual(args, ["shell", "dumpsys", "activity", "top"]);
+      return `ACTIVITY app/.MainActivity 123 pid=125\n  Top Callback: ${owners.shift() ?? assert.fail("The IME already owned Back")}`;
+    }
+    if (args[1] === "input") {
+      assert.deepEqual(args, ["shell", "input", "keyevent", "KEYCODE_BACK"]);
+      assert.equal(
+        owners.length,
+        0,
+        "Back was dispatched while the Activity still owned it",
+      );
+      count++;
+      shown = false;
+      return "";
+    }
+    assert.equal(args[0], "logcat");
+    await ime.back();
+    return "UMMKA_WEBVIEW_CHECK browser-checked";
+  };
+  await launchWebview(
+    adb,
+    "app",
+    "app/.MainActivity",
+    "browser-checked",
+    (_send, _swipe, _rotate, _clipboard, _swipePreview, _tap, inputMethod) => {
+      ime = inputMethod;
+    },
+  );
+  assert.equal(count, 1);
+});
 
 test("Directory sends separate Back events to the owners of the activity window", async () => {
   const snapshots = [
@@ -494,6 +578,9 @@ test("the new document receives its control response only after the keyboard eve
         },
         async back() {
           assert.fail("The reload check does not use keyboard Back");
+        },
+        async inspect() {
+          assert.fail("The reload check does not inspect the keyboard");
         },
       },
     );

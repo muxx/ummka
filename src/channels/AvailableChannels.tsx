@@ -1,4 +1,5 @@
 import {
+  type ReactNode,
   type RefObject,
   useEffect,
   useId,
@@ -48,10 +49,12 @@ export function AvailableChannels({
   selectedTab,
   visible,
   scroll,
+  createAction,
 }: DirectoryProps & {
   selectedTab: boolean;
   visible: boolean;
   scroll: RefObject<HTMLDivElement | null>;
+  createAction?: ReactNode;
 }) {
   const active = visible && selectedTab;
   const text = availableDirectoryCopy[language],
@@ -252,6 +255,7 @@ export function AvailableChannels({
           disabled={denied || !online || !model}
         />
       )}
+      {createAction}
       {!state.value ? (
         state.status === "offline" ? (
           <PanelState

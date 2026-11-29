@@ -1,0 +1,236 @@
+import type { ReactNode } from "react";
+import type { EntryLanguage } from "../entry/language.ts";
+import type { ComposerFormat } from "./composer-format.ts";
+import { DraftFileIcon } from "./DraftAttachmentList.tsx";
+import { PublishedPostBody } from "./PublishedPostBody.tsx";
+import { PublishedPostLink } from "./PublishedPostLink.tsx";
+import { publishedLinkTarget } from "./published-link-target.ts";
+import type { useComposerTools } from "./use-composer-tools.ts";
+import "./composer-tools.css";
+
+const copy = {
+  en: {
+    format: "Formatting",
+    emoji: "Insert emoji",
+    preview: "Preview",
+    edit: "Back to text",
+    region: "Message preview",
+    linkLabel: "Link text",
+    help: "Markdown help",
+    files: "Attachments",
+    bold: "Bold",
+    italic: "Italic",
+    strike: "Strikethrough",
+    code: "Inline code",
+    codeBlock: "Code block",
+    quote: "Quote",
+    list: "Bulleted list",
+    ordered: "Numbered list",
+    link: "Insert link",
+  },
+  ru: {
+    format: "Форматирование",
+    emoji: "Вставить эмодзи",
+    preview: "Предпросмотр",
+    edit: "К тексту",
+    region: "Предпросмотр сообщения",
+    linkLabel: "Текст ссылки",
+    help: "Справка по Markdown",
+    files: "Вложения",
+    bold: "Полужирный",
+    italic: "Курсив",
+    strike: "Зачёркнутый",
+    code: "Код",
+    codeBlock: "Блок кода",
+    quote: "Цитата",
+    list: "Список",
+    ordered: "Нумерованный список",
+    link: "Вставить ссылку",
+  },
+};
+
+export function composerLinkLabel(language: EntryLanguage) {
+  return copy[language].linkLabel;
+}
+
+const icons = {
+  format:
+    "M4 20l3 0M14 20l7 0M6.9 15l6.9 0M10.2 6.3l5.8 13.7M5 20l6 -16l2 0l7 16",
+  emoji:
+    "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Zm-4-8a4 4 0 0 0 8 0M9 9h.01M15 9h.01",
+  preview:
+    "M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12Zm13 0a3 3 0 1 0-6 0 3 3 0 0 0 6 0Z",
+  pencil: "M4 20l4-.8L20 7l-3-3L5 16zm10-13 3 3",
+  bold: "M6 12h8a4 4 0 0 0 0-8H6v16h9a4 4 0 0 0 0-8H6",
+  italic: "M11 4h8M5 20h8M15 4 9 20",
+  strike:
+    "M4 12h16m-3-5c-.5-2-2.6-3-5-3-2.7 0-5 1.3-5 3.5 0 1.8 2.2 2.9 5 3.5s5 1.8 5 4.5-2.3 4.5-5 4.5c-2.4 0-4.5-1-5-3",
+  code: "m8 6-6 6 6 6m8-12 6 6-6 6m-2-15-4 18",
+  codeBlock: "M4 4h16v16H4zm6 5-3 3 3 3m4-6 3 3-3 3",
+  quote:
+    "M10 11h-4a1 1 0 0 1 -1 -1v-3a1 1 0 0 1 1 -1h3a1 1 0 0 1 1 1v6c0 2.667 -1.333 4.333 -4 5M19 11h-4a1 1 0 0 1 -1 -1v-3a1 1 0 0 1 1 -1h3a1 1 0 0 1 1 1v6c0 2.667 -1.333 4.333 -4 5",
+  list: "M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01",
+  ordered:
+    "M9 6h11M9 12h11M9 18h11M3 4h1v4M3 12a1 1 0 1 1 2 0l-2 2h2M3 17h2l-1 1a1 1 0 0 1 0 2H3",
+  link: "m10 14 4-4m-6 6-2 2a3 3 0 0 1-4-4l4-4a3 3 0 0 1 4 0m4 4a3 3 0 0 0 4 0l4-4a3 3 0 0 0-4-4l-2 2",
+  help: "M12 16h.01M12 11v2m10-1a10 10 0 1 0-20 0 10 10 0 0 0 20 0ZM12 7h.01",
+};
+
+function Icon({ name }: { name: keyof typeof icons }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={icons[name]} />
+    </svg>
+  );
+}
+
+const formats: ComposerFormat[] = [
+  "bold",
+  "italic",
+  "strike",
+  "code",
+  "codeBlock",
+  "quote",
+  "list",
+  "ordered",
+  "link",
+];
+const markdownHelp = publishedLinkTarget(
+  "https://docs.mattermost.com/end-user-guide/collaborate/format-messages",
+);
+
+type Tools = ReturnType<typeof useComposerTools>;
+type Props = { language: EntryLanguage; tools: Tools; disabled: boolean };
+
+export function ComposerFormatRow({ language, tools, disabled }: Props) {
+  if (!tools.formatting) return null;
+  const text = copy[language];
+  return (
+    <fieldset className="composer-format-row" aria-label={text.format}>
+      {formats.map((action) => (
+        <button
+          type="button"
+          key={action}
+          title={text[action]}
+          aria-label={text[action]}
+          disabled={disabled}
+          onClick={() => tools.format(action)}
+        >
+          <Icon name={action} />
+        </button>
+      ))}
+      <span className="composer-markdown-help" title={text.help}>
+        <PublishedPostLink target={markdownHelp}>
+          <Icon name="help" />
+          <span className="draft-announcement">{text.help}</span>
+        </PublishedPostLink>
+      </span>
+    </fieldset>
+  );
+}
+
+export function ComposerToolButtons({
+  language,
+  tools,
+  disabled,
+  attachment,
+}: Props & { attachment?: ReactNode }) {
+  const text = copy[language];
+  return (
+    <div className="composer-tool-buttons">
+      {!tools.preview && (
+        <>
+          <button
+            type="button"
+            aria-label={text.format}
+            title={text.format}
+            aria-expanded={tools.formatting}
+            disabled={disabled}
+            onClick={tools.toggleFormatting}
+          >
+            <Icon name="format" />
+          </button>
+          {attachment}
+          <button
+            type="button"
+            aria-label={text.emoji}
+            title={text.emoji}
+            aria-haspopup="dialog"
+            aria-expanded={Boolean(tools.emoji)}
+            disabled={disabled}
+            onClick={(event) =>
+              tools.openEmoji(event.currentTarget, event.detail === 0)
+            }
+          >
+            <Icon name="emoji" />
+          </button>
+        </>
+      )}
+      <button
+        type="button"
+        className="composer-preview-toggle"
+        aria-label={tools.preview ? text.edit : text.preview}
+        title={tools.preview ? text.edit : text.preview}
+        aria-pressed={tools.preview}
+        disabled={!tools.preview && (disabled || !tools.canPreview)}
+        onClick={tools.togglePreview}
+      >
+        <Icon name={tools.preview ? "pencil" : "preview"} />
+        <span>{tools.preview ? text.edit : text.preview}</span>
+      </button>
+    </div>
+  );
+}
+
+export type ComposerPreviewFile = { id: string; name: string; image?: boolean };
+
+export function ComposerPreview({
+  tools,
+  language,
+  message,
+  files,
+  inThread,
+}: Pick<Props, "tools" | "language"> & {
+  message: string;
+  files: readonly ComposerPreviewFile[];
+  inThread: boolean;
+}) {
+  if (!tools.preview) return null;
+  const text = copy[language];
+  return (
+    <section
+      className="composer-preview"
+      tabIndex={-1}
+      ref={tools.previewRef}
+      aria-label={text.region}
+    >
+      <PublishedPostBody
+        message={message.trim()}
+        locale={language}
+        authorName=""
+        inThread={inThread}
+        inlineEmoji
+      />
+      {!!files.length && (
+        <ul aria-label={text.files}>
+          {files.map((file) => (
+            <li key={file.id}>
+              <DraftFileIcon name={file.image ? "image" : "document"} />
+              <span>{file.name}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

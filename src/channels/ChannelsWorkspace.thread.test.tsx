@@ -1020,6 +1020,82 @@ test.each(["burn_on_read", "system_fake_parent_deleted"])(
   },
 );
 
+test.each([
+  { reading: "at the end", before: 400, resized: 520, delivered: 560 },
+  { reading: "above the end", before: 160, resized: 160, delivered: 160 },
+])(
+  "retains the reader’s position $reading when the thread shrinks and a reply arrives",
+  async ({ before, resized, delivered }) => {
+    type Fit = (entries: Pick<ResizeObserverEntry, "contentRect">[]) => void;
+    const fits = new Map<Element, Fit>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly fit: Fit) {}
+        observe(target: Element) {
+          fits.set(target, this.fit);
+        }
+        disconnect() {}
+      },
+    );
+    const connection = mount(true);
+    const pending: PendingPost = {
+      pendingId: "local-resized-thread",
+      channelId: general,
+      rootId: root.id,
+      sequence: 1,
+      createdAt: 300,
+      previousLogin: false,
+      attempt: 1,
+      refusal: null,
+      confirmedPostId: "m".repeat(26),
+      files: [],
+      message: "Delivered while the keyboard is open",
+    };
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const thread = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    const pane = thread.getByRole("region", { name: "Replies" });
+    const row = (await thread.findByText(reply.message)).closest("article");
+    if (!row) throw Error("Missing reply row");
+    const fit = pane.parentElement && fits.get(pane.parentElement);
+    if (!fit) throw Error("The thread viewport should observe its frame");
+    let top = before;
+    const scrollHeight = () =>
+      700 + (thread.queryByText(pending.message) ? 40 : 0);
+    Object.defineProperties(pane, {
+      clientHeight: { get: () => Number.parseFloat(pane.style.height) || 300 },
+      scrollHeight: { get: scrollHeight },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = Math.min(value, scrollHeight() - pane.clientHeight);
+        },
+      },
+    });
+
+    vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 0, 390, pane.clientHeight),
+    );
+    vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 220 - pane.scrollTop, 390, 40),
+    );
+
+    act(() => fit([{ contentRect: new DOMRect(0, 0, 390, 180) }]));
+    expect(pane.scrollTop).toBe(resized);
+
+    connection.readPendingPosts.mockImplementation(async ({ rootId }) =>
+      rootId === root.id ? [pending] : [],
+    );
+    fireEvent.focus(window);
+    await thread.findByText(pending.message);
+    expect(pane.scrollTop).toBe(delivered);
+  },
+);
+
 test.each([0, 86400000])(
   "a confirmed own reply across a gap of %i ms keeps its day, row and focus",
   async (dayOffset) => {
@@ -3915,6 +3991,66 @@ test("the current unsaved reply stays selectable after the signed root deletion"
     write.resolve();
   }
 });
+
+test.each([
+  { status: 404, restricted: false, keepsDraft: true },
+  { status: 403, restricted: false, keepsDraft: false },
+  { status: 404, restricted: true, keepsDraft: false },
+])(
+  "a signed deletion after an exact $status with history cutoff $restricted retains the open draft only while authorized",
+  async ({ status, restricted, keepsDraft }) => {
+    const { account, openThread, deliver } = liveWorkspace(false);
+    const pending =
+      deferred<Awaited<ReturnType<Connection["readThreadPage"]>>>();
+    account.readThreadPage.mockReturnValueOnce(pending.promise);
+    const pane = within(await openThread());
+    const draft = "  Keep this reply 🐻\n";
+    const editor = pane.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply in thread…",
+    });
+    fireEvent.change(editor, { target: { value: draft } });
+    await act(async () => {
+      pending.reject(new ResponseError(new Response(null, { status })));
+    });
+    await pane.findByText("This thread is no longer available.");
+    expect(pane.queryByText(root.message)).toBeNull();
+    expect(pane.queryByDisplayValue(draft)).toBeNull();
+    account.applyChannelPostEvents.mockImplementation(async (_, changes) => ({
+      result: { kind: "applied" },
+      changes: changes.map(({ channelId, postId }) => ({
+        kind: "remove",
+        id: postId,
+        channelId,
+      })),
+    }));
+    await deliver({ ...removedOpenRoot, postId: "m".repeat(26) });
+    expect(pane.queryByDisplayValue(draft)).toBeNull();
+    await deliver({ ...removedOpenRoot, channelId: design });
+    expect(pane.queryByDisplayValue(draft)).toBeNull();
+    if (restricted) {
+      account.refreshChannelHistory.mockResolvedValue({
+        kind: "applied",
+        firstInaccessiblePostTime: root.createAt + 1,
+      });
+      await deliver(liveRoot);
+    }
+    await deliver(removedOpenRoot);
+    if (keepsDraft) {
+      const locked = await pane.findByRole<HTMLTextAreaElement>("textbox", {
+        name: "Reply in thread…",
+        description: "Message deleted",
+      });
+      expect(locked.readOnly).toBe(true);
+      expect(locked.value).toBe(draft);
+      expect(document.activeElement).not.toBe(locked);
+      expect(pane.queryByText(root.message)).toBeNull();
+    } else {
+      expect(pane.queryByDisplayValue(draft)).toBeNull();
+      expect(pane.queryByText("Message deleted")).toBeNull();
+    }
+    expect(account.submitDraft).not.toHaveBeenCalled();
+  },
+);
 
 test("a signed removal of another channel or an individual reply keeps the active reply editor writable", async () => {
   const { account, openThread, deliver } = liveWorkspace();

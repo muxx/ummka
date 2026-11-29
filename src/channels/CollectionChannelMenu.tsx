@@ -1,11 +1,14 @@
 import { type RefObject, useId, useLayoutEffect, useRef } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import { archiveTeamChannelCopy } from "./archive-team-channel-copy.ts";
 import { BookmarkIcon } from "./BookmarkIcon.tsx";
 import { bookmarkCopy } from "./ChannelBookmarksPanel.tsx";
 import { FileIcon, filePanelCopy } from "./ChannelFilesPanel.tsx";
 import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
 import { notificationCopy } from "./channel-notification-copy.ts";
 import { collectionCopy } from "./collection-copy.ts";
+import { editTeamChannelCopy } from "./edit-team-channel-copy.ts";
+import { startConversationCopy } from "./start-conversation-copy.ts";
 import "./conversation-heading.css";
 
 // These Tabler icons are shared with the interactive channel menu prototype.
@@ -16,7 +19,10 @@ const sheetIconPaths = {
     "M3 20l1.3-3.9c-2.324-3.437-1.426-7.872 2.1-10.374c3.526-2.501 8.59-2.296 11.845.48c3.255 2.777 3.695 7.266 1.029 10.501c-2.666 3.235-7.615 4.215-11.574 2.293L3 20",
   members:
     "M9 6a3 3 0 1 0 0 6a3 3 0 0 0 0-6M3 20v-1a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v1M17 6a3 3 0 0 1 0 6M21 20v-1a4 4 0 0 0-4-4",
+  addPerson:
+    "M8 7a4 4 0 1 0 8 0a4 4 0 0 0-8 0M4 21v-2a4 4 0 0 1 4-4h5M19 14v6m-3-3h6",
   info: "M12 7.5v.2M12 11v6M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0",
+  pencil: "M4 20h4L20 8l-4-4L4 16v4M14 6l4 4",
   pin: "M15 4.5l-4 4-4 1.5-1.5 1.5 7 7 1.5-1.5 1.5-4 4-4 M9 15l-4.5 4.5 M14.5 4l5.5 5.5",
 } as const;
 
@@ -122,10 +128,14 @@ export function CollectionChannelMenu({
   setOpen,
   onInfo,
   onMembers,
+  onRegroup,
   onPins,
   onFiles,
   onBookmarks,
   onNotifications,
+  onEdit,
+  onArchive,
+  onRestore,
 }: {
   headingId: string;
   headingRef: RefObject<HTMLHeadingElement | null>;
@@ -141,10 +151,14 @@ export function CollectionChannelMenu({
   setOpen: (value: ChannelMenu) => void;
   onInfo?: (trigger: HTMLButtonElement) => void;
   onMembers?: (trigger: HTMLButtonElement) => void;
+  onRegroup?: (trigger: HTMLButtonElement) => void;
   onPins: (trigger: HTMLButtonElement) => void;
   onFiles?: (trigger: HTMLButtonElement) => void;
   onBookmarks?: (trigger: HTMLButtonElement) => void;
   onNotifications?: () => void;
+  onEdit?: (trigger: HTMLButtonElement) => void;
+  onArchive?: (trigger: HTMLButtonElement) => void;
+  onRestore?: (trigger: HTMLButtonElement) => void;
 }) {
   const text = collectionCopy[language],
     id = useId();
@@ -164,6 +178,12 @@ export function CollectionChannelMenu({
   const actions = [
     { key: "info", icon: "info", label: labels.info, run: onInfo },
     { key: "members", icon: "members", label: labels.members, run: onMembers },
+    {
+      key: "regroup",
+      icon: "addPerson",
+      label: startConversationCopy[language].regroup.action,
+      run: onRegroup,
+    },
     { key: "pins", icon: "pin", label: text.pins, run: onPins },
     {
       key: "files",
@@ -182,6 +202,24 @@ export function CollectionChannelMenu({
       icon: "bell",
       label: notificationCopy[language].title,
       run: onNotifications,
+    },
+    {
+      key: "edit",
+      icon: "pencil",
+      label: editTeamChannelCopy[language].edit,
+      run: onEdit,
+    },
+    {
+      key: "archive",
+      icon: "archive",
+      label: archiveTeamChannelCopy[language].archive.menu,
+      run: onArchive,
+    },
+    {
+      key: "restore",
+      icon: "archive",
+      label: archiveTeamChannelCopy[language].restore.menu,
+      run: onRestore,
     },
   ] as const;
   useLayoutEffect(() => {

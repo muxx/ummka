@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { json } from "node:stream/consumers";
@@ -23,6 +24,25 @@ export function recipientWindowFixture() {
     delete_at: 0,
     remote_id: "x".repeat(26),
   };
+  function fingerprint(ids: string[]) {
+    return createHash("sha1")
+      .update([...ids].sort().join(""))
+      .digest("hex");
+  }
+  const source = {
+    id: "g".repeat(26),
+    name: fingerprint([own, peer, second]),
+    display_name: "fixture-author, north, south",
+    message: "Original group history",
+    postId: "a".repeat(26),
+  };
+  const changed = {
+    id: "z".repeat(26),
+    name: fingerprint([own, peer, second, remote]),
+    display_name: "fixture-author, north, remote, south",
+    message: "Different group history",
+    postId: "b".repeat(26),
+  };
   const remoteCheck = `sharedchannels/users/me/can_dm/${remote}`;
   const signals = new EventEmitter();
   const checked = once(signals, "checked");
@@ -33,6 +53,11 @@ export function recipientWindowFixture() {
   const visits: string[] = [];
   let created = false;
   let refreshFailed = false;
+  let groupCreated = false;
+  let groupRefreshFailed = false;
+  let groupShown = false;
+  let incompleteRoster = true;
+  let expectingRosterProfiles = false;
   return {
     async confirmRemote() {
       await checked;
@@ -86,9 +111,75 @@ export function recipientWindowFixture() {
         });
         return send([people[2]]);
       }
+      if (path === `channels/${source.id}`) {
+        assert.equal(req.method, "GET");
+        assert.equal(url.search, "");
+        return send({ ...source, team_id: "", type: "G", delete_at: 0 });
+      }
+      const groupStats =
+        path === `channels/${source.id}/stats`
+          ? { channel_id: source.id, member_count: 3 }
+          : groupCreated && path === `channels/${changed.id}/stats`
+            ? { channel_id: changed.id, member_count: 4 }
+            : null;
+      if (groupStats) {
+        assert.equal(req.method, "GET");
+        assert.equal(url.search, "?exclude_files_count=true");
+        return send(groupStats);
+      }
+      if (path === `channels/${source.id}/members`) {
+        assert.equal(req.method, "GET");
+        assert.deepEqual(Object.fromEntries(url.searchParams), {
+          page: "0",
+          per_page: "9",
+        });
+        expectingRosterProfiles = true;
+        return send(
+          [own, peer, second].map((user_id) => ({
+            channel_id: source.id,
+            user_id,
+          })),
+        );
+      }
+      if (path === "users/ids" || path === "users/usernames") {
+        assert.equal(req.method, "POST");
+        assert.equal(url.search, "");
+        const keys = await json(req);
+        assert.ok(Array.isArray(keys));
+        const field = path === "users/ids" ? "id" : "username";
+        const profiles = [...people, remotePerson].filter((person) =>
+          keys.includes(person[field]),
+        );
+        if (
+          expectingRosterProfiles &&
+          field === "id" &&
+          keys.length === 2 &&
+          keys.includes(peer) &&
+          keys.includes(second)
+        ) {
+          expectingRosterProfiles = false;
+          visits.push("group-roster-profiles");
+          if (incompleteRoster) {
+            incompleteRoster = false;
+            return send(profiles.slice(0, 1));
+          }
+        }
+        return send(profiles);
+      }
       if (path === "channels/group") {
         assert.equal(req.method, "POST");
-        assert.deepEqual(await json(req), [own, peer, second]);
+        assert.equal(url.search, "");
+        const ids = await json(req);
+        if (Array.isArray(ids) && ids.includes(remote)) {
+          assert.deepEqual(ids, [own, peer, second, remote]);
+          assert.equal(groupCreated, false, "Group picker replayed creation");
+          groupCreated = true;
+          return send(
+            { ...changed, team_id: "", type: "G", delete_at: 0 },
+            201,
+          );
+        }
+        assert.deepEqual(ids, [own, peer, second]);
         return send(
           {
             id: "api.context.permissions.app_error",
@@ -96,6 +187,43 @@ export function recipientWindowFixture() {
             status_code: 403,
           },
           403,
+        );
+      }
+      if (
+        groupCreated &&
+        path === "users/me/preferences" &&
+        req.method === "PUT"
+      ) {
+        assert.equal(url.search, "");
+        const rows = (await json(req)) as { value: string }[];
+        assert.match(rows[1]?.value ?? "", /^[1-9]\d+$/u);
+        assert.deepEqual(rows, [
+          {
+            user_id: own,
+            category: "group_channel_show",
+            name: changed.id,
+            value: "true",
+          },
+          {
+            user_id: own,
+            category: "channel_open_time",
+            name: changed.id,
+            value: rows[1].value,
+          },
+        ]);
+        groupShown = true;
+        return send({ status: "OK" });
+      }
+      if (
+        groupCreated &&
+        !groupRefreshFailed &&
+        path === `users/me/teams/${team}/channels`
+      ) {
+        assert.equal(req.method, "GET");
+        groupRefreshFailed = true;
+        return send(
+          { id: "fixture.sidebar.unavailable", status_code: 503 },
+          503,
         );
       }
       if (path === "channels/direct") {
@@ -132,6 +260,9 @@ export function recipientWindowFixture() {
         (await respondToWorkspace(req, res, common, own, false, {
           visible: created ? visibility : undefined,
           browserToken,
+          groups: groupCreated
+            ? [source, { ...changed, shown: groupShown }]
+            : [source],
         })) ??
         respondToAccount(req, res, common, own, () => {}, { browserToken });
       assert.ok(label, `Unexpected recipient picker path ${path}`);
@@ -141,7 +272,7 @@ export function recipientWindowFixture() {
     verify() {
       assert.equal(
         visits.filter((path) => path === "channels/group").length,
-        1,
+        2,
       );
       assert.equal(
         visits.filter((path) => path === "channels/direct").length,
@@ -161,6 +292,15 @@ export function recipientWindowFixture() {
         "The ordinary navigation did not reopen the personal conversation",
       );
       assert.ok(visits.includes(`live-posts-${direct}`));
+      for (const path of [
+        `channels/${source.id}`,
+        `channels/${source.id}/members`,
+        "group-roster-profiles",
+      ])
+        assert.equal(visits.filter((visit) => visit === path).length, 4, path);
+      assert.ok(groupCreated && groupRefreshFailed && groupShown);
+      assert.ok(visits.includes(`live-posts-${source.id}`));
+      assert.ok(visits.includes(`live-posts-${changed.id}`));
     },
   };
 }

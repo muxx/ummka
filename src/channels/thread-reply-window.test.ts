@@ -772,6 +772,41 @@ test("a confirmed root deletion clears the thread and a delayed page cannot rest
   expect(view.getSnapshot().unavailable).toBe("forbidden");
 });
 
+test.each(["forbidden", "deleted"] as const)(
+  "closing a reader with an unavailable root (%s) keeps its final snapshot and detaches observers",
+  async (unavailable) => {
+    const readThreadPage = vi
+      .fn()
+      .mockRejectedValue(
+        new ResponseError(new Response(null, { status: 404 })),
+      );
+    const view = openThreadReplyWindow({ readThreadPage }, scope);
+    const removed = {
+      kind: "deleted" as const,
+      channelId,
+      postId: rootId,
+      rootId: null,
+    };
+    await view.open();
+    if (unavailable === "deleted") expect(view.deleteRoot(removed)).toBe(true);
+    const final = view.getSnapshot();
+    expect(final.unavailable).toBe(unavailable);
+    const prior = vi.fn();
+    view.subscribe(prior);
+
+    view.close();
+
+    expect(prior).not.toHaveBeenCalled();
+    expect(view.getSnapshot()).toBe(final);
+    const late = vi.fn();
+    view.subscribe(late);
+    expect(view.deleteRoot(removed)).toBe(false);
+    view.restrictHistory({ kind: "cutoff", time: root.createAt + 1 });
+    expect(view.getSnapshot()).toBe(final);
+    expect(late).not.toHaveBeenCalled();
+  },
+);
+
 test("reconciling a bounded reply interval removes vanished replies inside the interval and keeps both neighboring rows", async () => {
   const [first, missing, last] = ["a", "b", "z"].map((k) => local(k, 100));
   const next = local("y", 100);

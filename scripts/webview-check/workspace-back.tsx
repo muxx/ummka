@@ -10,6 +10,7 @@ import {
   checkChannelFilePicker,
   checkThreadFilePicker,
 } from "./composer-file-picker.ts";
+import { checkComposerTools } from "./composer-tools.ts";
 import { fixtureStep } from "./fixture-step.ts";
 import { systemReply, systemRoot } from "./link-examples.ts";
 import {
@@ -137,6 +138,16 @@ export async function verifyWorkspaceBack(
         )
           throw Error("Keyboard Back left the reply editor or lost a draft");
       });
+    await fixtureStep("composer-tools", () =>
+      checkComposerTools({
+        reply,
+        channel,
+        dismissKeyboard: mac
+          ? undefined
+          : (field) => dismissIme("emoji-ime-back", field),
+        dismissPicker: () => press("composer-emoji"),
+      }),
+    );
     const replyRow = thread
       .getByText("Reply visible only inside Town’s thread")
       .closest("article");

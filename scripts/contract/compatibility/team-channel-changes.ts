@@ -46,6 +46,10 @@ export async function checkTeamChannelChanges(
     const duplicate = await changes.createTeamChannel(teamId, input);
     assert.equal(duplicate.kind, "refused");
     assert.equal(duplicate.refusal.status, 400);
+    assert.equal(
+      duplicate.refusal.code,
+      "store.sql_channel.save_channel.exists.app_error",
+    );
     await assert.rejects(
       new ChannelsApi(anonymous).createChannel({
         createChannelRequest: { teamId, ...input },
@@ -74,6 +78,18 @@ export async function checkTeamChannelChanges(
       await changes.patchTeamChannel({ teamId, channelId }, { purpose: "" }),
       { kind: "applied", channelId },
     );
+    if (type === "P") {
+      const occupied = await changes.patchTeamChannel(
+        { teamId, channelId },
+        { name: "release-public" },
+      );
+      assert.equal(occupied.kind, "refused");
+      assert.equal(occupied.refusal.status, 400);
+      assert.equal(
+        occupied.refusal.code,
+        "store.sql_channel.save_channel.exists.app_error",
+      );
+    }
     const saved = (
       await channels.getChannelsForTeamForUser({ teamId, userId: "me" })
     ).find((c) => c.id === channelId);
@@ -90,6 +106,6 @@ export async function checkTeamChannelChanges(
     );
   }
   console.log(
-    `Mattermost ${version} verified public and private channel creation, creator membership, partial changes and refusal to edit another member’s private channel.`,
+    `Mattermost ${version} verified creation and creator membership of both channel types, partial changes, the occupied-address error on creation and patch, and refusal to edit another member’s private channel.`,
   );
 }

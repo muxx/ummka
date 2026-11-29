@@ -46,9 +46,21 @@ pub(crate) async fn read(
     response: &mut Response,
     sensitive: impl Fn(&[u8]) -> bool,
 ) -> PublicError {
+    read_with_presence(response, sensitive).await.0
+}
+
+/// Only a completed read of zero bytes proves the server sent an empty error.
+pub(crate) async fn read_with_presence(
+    response: &mut Response,
+    sensitive: impl Fn(&[u8]) -> bool,
+) -> (PublicError, bool) {
     let status = response.status();
     let document = crate::native_http::limited_body(response, MAX_ERROR_BYTES).await;
-    project(status, document.as_deref().unwrap_or_default(), sensitive)
+    let empty = document.as_deref() == Some(&[]);
+    (
+        project(status, document.as_deref().unwrap_or_default(), sensitive),
+        empty,
+    )
 }
 
 #[cfg(test)]
@@ -97,6 +109,71 @@ mod tests {
         assert_eq!(
             serde_json::from_slice::<Value>(&bytes).unwrap(),
             json!({"status_code":429,"message":"Please try later"})
+        );
+    }
+
+    #[tokio::test]
+    async fn only_a_complete_zero_byte_body_counts_as_empty() {
+        for (body, empty) in [
+            (Vec::new(), true),
+            (b" ".to_vec(), false),
+            (b"not JSON".to_vec(), false),
+            (vec![b' '; MAX_ERROR_BYTES + 1], false),
+        ] {
+            let mut response = Response::from(
+                tauri::http::Response::builder()
+                    .status(404)
+                    .body(body)
+                    .unwrap(),
+            );
+            let (public, observed) = read_with_presence(&mut response, |_| false).await;
+            assert_eq!(observed, empty);
+            assert_eq!(
+                serde_json::to_value(public).unwrap(),
+                json!({"status_code":404})
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_truncated_response_is_never_an_empty_result() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            for line in BufReader::new(&socket).lines() {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            socket
+                .write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 10\r\nConnection: close\r\n\r\n",
+                )
+                .unwrap();
+        });
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let mut response = client
+            .get(format!("http://{address}/"))
+            .send()
+            .await
+            .unwrap();
+        let (public, empty) = read_with_presence(&mut response, |_| false).await;
+        server.join().unwrap();
+        assert!(!empty);
+        assert_eq!(
+            serde_json::to_value(public).unwrap(),
+            json!({"status_code":404})
         );
     }
 
