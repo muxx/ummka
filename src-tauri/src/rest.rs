@@ -46,7 +46,7 @@ impl Operation<'_> {
             let matched = match expected {
                 "{user_id}" => actual == "me" || (!self.self_only && is_mattermost_id(actual)),
                 "{other_user_id}" | "{team_id}" | "{channel_id}" | "{post_id}" | "{thread_id}"
-                | "{file_id}" | "{bookmark_id}" => is_mattermost_id(actual),
+                | "{file_id}" | "{bookmark_id}" | "{emoji_id}" => is_mattermost_id(actual),
                 "{name}" | "{team_name}" | "{channel_name}" => {
                     (1..=64).contains(&actual.len())
                         && actual
@@ -481,6 +481,38 @@ mod tests {
             let permits = |m| OPERATIONS.iter().any(|op| op.allows(m, &path));
             assert_eq!(permits(&reqwest::Method::GET), allowed);
             assert!(!permits(&reqwest::Method::POST));
+        }
+    }
+
+    #[test]
+    fn custom_emoji_reads_allow_only_catalog_search_and_concrete_images() {
+        use reqwest::Method;
+
+        let base = "https://fixture.test/team/chat";
+        let connection = RestConnection::new(base).unwrap();
+        let id = "e".repeat(26);
+        let allows = |method, route: &str, json: bool| {
+            let mut request = Request::new(
+                method,
+                Url::parse(&format!("{base}/api/v4/emoji{route}")).unwrap(),
+            );
+            if json {
+                request
+                    .headers_mut()
+                    .insert(CONTENT_TYPE, "application/json".parse().unwrap());
+                *request.body_mut() = Some(r#"{"term":"wave","prefix_only":false}"#.into());
+            }
+            connection.check_request(&request).is_ok()
+        };
+        assert!(allows(Method::GET, "?page=1&per_page=20&sort=name", false));
+        assert!(allows(Method::POST, "/search", true));
+        assert!(!allows(Method::POST, "/search", false));
+        assert!(!allows(Method::GET, "/search", false));
+        assert!(!allows(Method::POST, "", true));
+        assert!(allows(Method::GET, &format!("/{id}/image"), false));
+        assert!(!allows(Method::DELETE, &format!("/{id}"), false));
+        for bad in ["short", "me", "%2F", &"_".repeat(26)] {
+            assert!(!allows(Method::GET, &format!("/{bad}/image"), false));
         }
     }
 

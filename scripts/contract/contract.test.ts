@@ -41,7 +41,11 @@ import {
   correctExecuteCommand,
 } from "./command-corrections.ts";
 import { correctConversationCreation } from "./conversation-creation-correction.ts";
-import { correctCustomEmoji } from "./custom-emoji-correction.ts";
+import {
+  correctCustomEmoji,
+  correctCustomEmojiRead,
+  customEmojiReadOps,
+} from "./custom-emoji-correction.ts";
 import { correctFileContent } from "./file-content-correction.ts";
 import {
   correctFileModel,
@@ -1352,6 +1356,12 @@ test("retains the catalog operations, security and transitive models", () => {
     if (source.operationId === "CanUserDirectMessage")
       expected = correctDmCapability(source, read("sharedchannels.yaml"), path);
     if (path === profileImage) expected = correctProfileImage(source);
+    if (customEmojiReadOps.has(id)) {
+      expected = correctCustomEmojiRead(
+        source,
+        object(at(read("emoji-12.1.0.yaml"), key), id),
+      );
+    }
     assert.deepEqual(actual, expected);
   }
   for (const path of definitionPaths) {
@@ -1992,6 +2002,7 @@ function copySources() {
     "commands-12.1.0.yaml",
     "posts-12.1.0.yaml",
     "reactions-12.1.0.yaml",
+    "emoji-12.1.0.yaml",
     ...catalog.map(({ file }) => file),
   ])) {
     copyFileSync(join(sourceDirectory, name), join(fixture, name));
@@ -2658,6 +2669,60 @@ test("pins exact custom emoji lookup and all six serialized fields on both versi
     assert.throws(
       () => correctCustomEmoji(object(at(old, model), "Emoji"), next),
       /Review Emoji/,
+    );
+  }
+});
+
+test("custom emoji catalog returns an array and a signed binary image, and searches with a boolean prefix flag", () => {
+  const list = ["/api/v4/emoji", "get"];
+  const search = ["/api/v4/emoji/search", "post"];
+  const image = ["/api/v4/emoji/{emoji_id}/image", "get"];
+  for (const route of [list, search]) {
+    assert.deepEqual(
+      at(contract, [
+        "paths",
+        ...route,
+        "responses",
+        "200",
+        "content",
+        "application/json",
+        "schema",
+      ]),
+      { type: "array", items: { $ref: "#/components/schemas/Emoji" } },
+    );
+  }
+  assert.equal(
+    at(contract, [
+      "paths",
+      ...search,
+      "requestBody",
+      "content",
+      "application/json",
+      "schema",
+      "properties",
+      "prefix_only",
+      "type",
+    ]),
+    "boolean",
+  );
+  assert.deepEqual(
+    at(contract, [
+      "paths",
+      ...image,
+      "responses",
+      "200",
+      "content",
+      "image/*",
+      "schema",
+    ]),
+    { type: "string", format: "binary" },
+  );
+  for (const route of [list, search, image]) {
+    const source = object(at(read("emoji.yaml"), route), "custom emoji");
+    const unexpected = { ...source, responses: {} };
+    assert.throws(
+      () => correctCustomEmojiRead(source, unexpected),
+      /pinned custom emoji/,
     );
   }
 });

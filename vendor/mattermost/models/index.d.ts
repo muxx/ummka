@@ -43,6 +43,7 @@ export * from './Preference.js';
 export * from './Reaction.js';
 export * from './Role.js';
 export * from './SaveReactionRequest.js';
+export * from './SearchEmojiRequest.js';
 export * from './SearchFilesInAllTeamsRequest.js';
 export * from './SearchFilesRequest.js';
 export * from './SearchPostsInAllTeamsRequest.js';

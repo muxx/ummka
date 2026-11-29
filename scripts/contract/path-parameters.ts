@@ -52,7 +52,8 @@ export function checkPathParameters(
       segment === "{timestamp}" ||
       segment === "{username}" ||
       segment === "{email}" ||
-      segment === "{emoji_name}"
+      segment === "{emoji_name}" ||
+      segment === "{emoji_id}"
     )
       names.add(segment.slice(1, -1));
     else if (/[{}]/u.test(segment))

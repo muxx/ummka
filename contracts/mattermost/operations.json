@@ -557,6 +557,25 @@
     "id": "GetEmojiByName"
   },
   {
+    "file": "emoji.yaml",
+    "method": "GET",
+    "path": "/api/v4/emoji",
+    "id": "GetEmojiList"
+  },
+  {
+    "file": "emoji.yaml",
+    "method": "POST",
+    "path": "/api/v4/emoji/search",
+    "id": "SearchEmoji",
+    "body": "json"
+  },
+  {
+    "file": "emoji.yaml",
+    "method": "GET",
+    "path": "/api/v4/emoji/{emoji_id}/image",
+    "id": "GetEmojiImage"
+  },
+  {
     "file": "posts.yaml",
     "method": "POST",
     "path": "/api/v4/posts/{post_id}/pin",

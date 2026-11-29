@@ -36,6 +36,7 @@ import { checkChannelRefresh } from "./channel-refresh.ts";
 import { checkCollectionWindow } from "./collection-window.tsx";
 import { checkDraftWrites } from "./composer-drafts.ts";
 import { checkConnectServer } from "./connect-server.tsx";
+import { checkCustomEmojiCatalog } from "./custom-emoji-catalog.ts";
 import {
   checkDraftFileWorkspace,
   checkPostEditFileOwnership,
@@ -665,6 +666,9 @@ export async function checkGeneratedRequests(ports: string[]) {
     );
     await androidFixtureStep("original-acquisition", () =>
       checkOriginalAcquisition(root.basePath, userId),
+    );
+    await fixtureStep("custom-emoji-catalog", () =>
+      checkCustomEmojiCatalog(accountPrefix, accountRoot, userId),
     );
     // The account responses below retire this disposable second login.
     await androidFixtureStep("open-channel-events", () =>

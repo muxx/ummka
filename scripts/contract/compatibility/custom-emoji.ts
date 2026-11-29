@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { resolveComposerSubmission } from "../../../src/channels/composer-submission.ts";
-import { readCustomEmoji } from "../../../src/mattermost/account-custom-emoji.ts";
+import {
+  readCustomEmoji,
+  readCustomEmojiImage,
+  readCustomEmojiPage,
+  searchCustomEmoji,
+} from "../../../src/mattermost/account-custom-emoji.ts";
 import {
   Configuration,
   EmojiApi,
@@ -20,21 +25,66 @@ export async function checkCustomEmojiLookup(
     accessToken: readerToken,
   });
   const reader = new EmojiApi(session);
-  const name = "fixture_wave";
-  const form = new FormData();
-  form.append("emoji", JSON.stringify({ name, creator_id: creatorId }));
   const png = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jFvUAAAAASUVORK5CYII=",
     "base64",
   );
-  form.append("image", new Blob([png], { type: "image/png" }), "fixture.png");
-  const created = await fetch(`${base}/api/v4/emoji`, {
-    method: "POST",
-    headers,
-    body: form,
+  async function create(name: string) {
+    const form = new FormData();
+    form.append("emoji", JSON.stringify({ name, creator_id: creatorId }));
+    form.append("image", new Blob([png], { type: "image/png" }), "fixture.png");
+    const created = await fetch(`${base}/api/v4/emoji`, {
+      method: "POST",
+      headers,
+      body: form,
+    });
+    assert.equal(created.status, 200);
+    return created.json();
+  }
+  const name = "fixture_wave";
+  const wire = await create(name);
+  const moon = await create("fixture_moon");
+  const emojiPath = `${base}/api/v4/emoji`;
+  const readCatalog = (page: number) =>
+    readCustomEmojiPage(session, { page, perPage: 1 });
+  const search = (term: string) => searchCustomEmoji(session, term);
+  async function ready(result: ReturnType<typeof readCatalog>) {
+    const page = await result;
+    assert.equal(page.kind, "ready");
+    return page.emoji.map(EmojiToJSON);
+  }
+  assert.deepEqual(await ready(readCatalog(0)), [moon]);
+  assert.deepEqual(await ready(readCatalog(1)), [wire]);
+  assert.deepEqual(await ready(readCatalog(2)), []);
+  assert.deepEqual(await ready(search("wav")), [wire]);
+  assert.deepEqual(
+    await reader.searchEmoji({
+      searchEmojiRequest: { term: "wav", prefixOnly: true },
+    }),
+    [],
+  );
+  assert.deepEqual(await ready(search("absent_fixture")), []);
+  assert.deepEqual(await ready(readCatalog(1)), [wire]);
+  const image = await readCustomEmojiImage(session, wire.id);
+  assert.equal(image.kind, "found");
+  assert.equal(image.image.type, "image/png");
+  assert.deepEqual(Buffer.from(await image.image.arrayBuffer()), png);
+  assert.deepEqual(await readCustomEmojiImage(session, "z".repeat(26)), {
+    kind: "missing",
   });
-  assert.equal(created.status, 200);
-  const wire = await created.json();
+  for (const url of [emojiPath, `${emojiPath}/${wire.id}/image`]) {
+    assert.equal((await fetch(url)).status, 401);
+  }
+  assert.equal(
+    (
+      await fetch(`${emojiPath}/search`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ term: "wav" }),
+      })
+    ).status,
+    401,
+  );
   assert.equal(wire.creator_id, creatorId);
   assert.equal(wire.name, name);
   assert.match(wire.id, /^[a-z0-9]{26}$/);
@@ -108,6 +158,11 @@ export async function checkCustomEmojiLookup(
   }
   await enableCustomEmoji(false);
   try {
+    assert.deepEqual(await readCatalog(0), { kind: "disabled" });
+    assert.deepEqual(await search("wav"), { kind: "disabled" });
+    assert.deepEqual(await readCustomEmojiImage(session, wire.id), {
+      kind: "disabled",
+    });
     assert.deepEqual(await submit("-:" + name + ":"), { kind: "post" });
     assert.deepEqual(requestedNames, [name, "Fixture_Wave", name]);
     await checkError(name, 501, "api.emoji.disabled.app_error");
@@ -117,4 +172,7 @@ export async function checkCustomEmojiLookup(
   } finally {
     await enableCustomEmoji(true);
   }
+  console.log(
+    "Signed typed custom emoji: sorted pages and [], substring and boolean prefix, image bytes, missing and disabled.",
+  );
 }
