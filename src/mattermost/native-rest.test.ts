@@ -1088,6 +1088,7 @@ test("opens a native account by installation and user ID", async () => {
     "updateChannelBookmark",
     "updateChannelNotifications",
     "updateSidebarCategory",
+    "updateSidebarDisplaySetting",
     "upsertSyncedDraft",
     "viewChannel",
     "withdrawOwnChannelJoinRequest",

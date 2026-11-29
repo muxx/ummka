@@ -1,10 +1,10 @@
 import {
   type Configuration,
-  type Preference,
   PreferencesApi,
 } from "../../vendor/mattermost/index.js";
 import { directPartnerId } from "./channel-profiles.ts";
 import { assertAccountPreference } from "./model-fields.ts";
+import { writeOwnPreferences } from "./preference-write.ts";
 import type { TeamSidebar } from "./team-sidebar.ts";
 import type { SidebarPreferences } from "./workspace-preferences.ts";
 
@@ -27,31 +27,6 @@ function conversationPreference(
   };
 }
 
-async function writeVisibility(
-  config: Configuration,
-  preference: Preference[],
-  signal?: AbortSignal,
-) {
-  signal?.throwIfAborted();
-  try {
-    const response = await new PreferencesApi(config).updatePreferencesRaw(
-      { userId: "me", preference },
-      { signal },
-    );
-    if (response.raw.status !== 200) {
-      void response.raw.body?.cancel().catch(() => {});
-    } else if ((await response.value())?.status === "OK") {
-      return "confirmed" as const;
-    }
-    throw new TypeError(
-      "Mattermost did not confirm the conversation visibility change.",
-    );
-  } finally {
-    // The generated runtime wraps cancellation received before response headers.
-    signal?.throwIfAborted();
-  }
-}
-
 export async function reopenKnownConversation(
   config: Configuration,
   userId: string,
@@ -70,7 +45,7 @@ export async function reopenKnownConversation(
   )
     return "alreadyShown" as const;
 
-  return writeVisibility(
+  return writeOwnPreferences(
     config,
     [
       { ...key, value: "true" },
@@ -94,7 +69,7 @@ export async function closeKnownConversation(
 ) {
   signal?.throwIfAborted();
   const key = conversationPreference(userId, channelId, sidebar);
-  return writeVisibility(config, [{ ...key, value: "false" }], signal);
+  return writeOwnPreferences(config, [{ ...key, value: "false" }], signal);
 }
 
 export async function readKnownConversationVisibility(

@@ -130,7 +130,8 @@ export async function resumeRegistryCheck(): Promise<boolean> {
       if (
         base === root
           ? settings.preferences !== null || settings.server !== null
-          : settings.preferences?.limit !== 18 ||
+          : settings.preferences?.limit !== 20 ||
+            settings.preferences.separateUnreads !== false ||
             settings.preferences.composerKeys?.sendOnCtrlEnter !== true ||
             settings.preferences.composerKeys.codeBlockOnCtrlEnter !== false ||
             settings.server?.collapsedThreads !== "always_on" ||
