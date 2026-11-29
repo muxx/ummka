@@ -85,6 +85,7 @@
   min-block-size: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  overflow-anchor: none;
   padding: 0 8px 8px;
 }
 .composer-emoji-group__title {
@@ -219,6 +220,18 @@
 }
 .composer-emoji-state {
   margin: 8px 6px;
+}
+.composer-emoji-pagination {
+  display: flex;
+  min-block-size: 36px;
+  align-items: center;
+  gap: 6px;
+}
+.composer-emoji-picker[data-compact] .composer-emoji-pagination {
+  min-block-size: 44px;
+}
+.composer-emoji-pagination > .composer-emoji-state {
+  margin-block: 0;
 }
 .composer-emoji-more {
   min-block-size: 36px;
