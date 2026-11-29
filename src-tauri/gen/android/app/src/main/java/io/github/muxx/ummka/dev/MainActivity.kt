@@ -8,6 +8,7 @@ import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.Keep
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsAnimationCompat
@@ -75,13 +76,14 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
-    giveKeyboardFirstBack()
+    handleKeyboardInsetsAndBack()
     documents.restore(savedInstanceState)
   }
 
-  private fun giveKeyboardFirstBack() {
+  private fun handleKeyboardInsetsAndBack() {
     val root = findViewById<View>(android.R.id.content)
     val ime = WindowInsetsCompat.Type.ime()
+    val baseBottom = root.paddingBottom
     // Moving focus off an editor can send Back to the Activity while the IME
     // is still on screen. Insets report target visibility before it animates out.
     var registered = false
@@ -141,7 +143,14 @@ class MainActivity : TauriActivity() {
       if (showing && !visible) dismissed = false
       visible = showing
       updateKeyboardBack()
-      ViewCompat.onApplyWindowInsets(view, insets)
+      // Size the WebView to the visible window on every supported WebView version.
+      // Child views still receive system bars and cutouts, and never apply the IME twice.
+      val bottom = baseBottom + insets.getInsets(ime).bottom
+      if (view.paddingBottom != bottom) {
+        view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, bottom)
+      }
+      val remaining = WindowInsetsCompat.Builder(insets).setInsets(ime, Insets.NONE).build()
+      ViewCompat.onApplyWindowInsets(view, remaining)
     }
     lifecycle.addObserver(object : DefaultLifecycleObserver {
       override fun onStart(owner: LifecycleOwner) {
