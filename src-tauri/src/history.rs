@@ -57,6 +57,7 @@ pub enum HistoryError {
     UnsupportedSchema,
     OwnerConflict,
     StaleOwner,
+    Cancelled,
     Storage,
 }
 
@@ -70,6 +71,7 @@ impl fmt::Display for HistoryError {
             Self::UnsupportedSchema => "Unsupported local history database",
             Self::OwnerConflict => "Local history belongs to another account or installation",
             Self::StaleOwner => "Local history access has expired",
+            Self::Cancelled => "Local history operation was cancelled",
             Self::Storage => "Could not access local history",
         })
     }

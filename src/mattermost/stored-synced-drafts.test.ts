@@ -57,6 +57,44 @@ test("a cancelled list releases the native ticket without publishing", async () 
   ]);
 });
 
+test("cancelling during publication keeps the caller's abort reason after ticket removal", async () => {
+  let beginPublication!: () => void;
+  let removeTicket!: () => void;
+  const publishing = new Promise<void>((resolve) => {
+    beginPublication = resolve;
+  });
+  const removed = new Promise<void>((resolve) => {
+    removeTicket = resolve;
+  });
+  const controller = new AbortController();
+  const reason = new Error("Stop the pending publication");
+  const account = storedSyncedDrafts(
+    7,
+    async () => ({ kind: "forbidden" }),
+    whileOpen,
+  );
+  native.mockImplementation(async (command) => {
+    if (command === "begin_server_draft_load") return 19;
+    if (command === "publish_server_drafts") {
+      beginPublication();
+      await removed;
+      throw "unknown_directory_load";
+    }
+    if (command === "cancel_server_draft_load") {
+      removeTicket();
+    }
+  });
+  const pending = account.refreshStoredSyncedDrafts(teamId, controller.signal);
+  await publishing;
+  controller.abort(reason);
+  await expect(pending).rejects.toBe(reason);
+  expect(native.mock.calls.map(([command]) => command)).toEqual([
+    "begin_server_draft_load",
+    "publish_server_drafts",
+    "cancel_server_draft_load",
+  ]);
+});
+
 test("only the native ticket can publish the validated snapshot", async () => {
   const remote = vi.fn(async () => ({
     kind: "available" as const,

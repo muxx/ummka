@@ -4,7 +4,7 @@ use super::{
     posts::reserve_observation,
 };
 use crate::rest::is_mattermost_id;
-use rusqlite::{OptionalExtension, Row, Transaction, params};
+use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -189,7 +189,7 @@ impl AccountHistory {
         &mut self,
         load: ServerDraftLoad,
         publication: ServerDraftPublication,
-        cancelled: impl FnOnce() -> bool,
+        mut cancelled: impl FnMut() -> bool,
     ) -> Result<bool, HistoryError> {
         if load.owner != self.owner {
             return Err(HistoryError::StaleOwner);
@@ -204,7 +204,7 @@ impl AccountHistory {
                 return Err(HistoryError::InvalidDraft);
             }
         }
-        self.write(|tx| {
+        let applied = self.database.access(&self.owner, TransactionBehavior::Immediate, |tx| {
             if cancelled() || !tx.query_row(
                 "SELECT EXISTS(
                     SELECT 1 FROM server_draft_team JOIN joined_team USING(team_id)
@@ -217,7 +217,7 @@ impl AccountHistory {
                 "SELECT latest, shared FROM server_draft_state WHERE owner=1", [],
                 |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
             ).optional()?.unwrap_or_default();
-            let available = match publication {
+            match publication {
                 ServerDraftPublication::Disabled { scope } => {
                     if load.order < latest {
                         return Ok(false);
@@ -231,24 +231,31 @@ impl AccountHistory {
                          ON CONFLICT(owner) DO UPDATE SET latest=excluded.latest, disabled=excluded.disabled, shared=0",
                         params![load.order, scope.as_str()],
                     )?;
-                    return Ok(true);
                 }
-                ServerDraftPublication::Forbidden => false,
+                ServerDraftPublication::Forbidden => {
+                    // A team refusal supplies no account-wide availability observation.
+                    tx.execute("UPDATE server_draft_team SET available=0 WHERE team_id=?1", [&load.team])?;
+                }
                 ServerDraftPublication::Available { drafts } => {
                     // The server returns all D/G for this account, regardless of the requested team.
                     replace_buckets(tx, &load, drafts, load.order > shared)?;
-                    true
+                    tx.execute(
+                        "INSERT INTO server_draft_state (owner, latest, shared) VALUES (1, ?1, ?2)
+                         ON CONFLICT(owner) DO UPDATE SET latest=excluded.latest, shared=excluded.shared, disabled=NULL",
+                        params![latest.max(load.order), shared.max(load.order)],
+                    )?;
+                    tx.execute("UPDATE server_draft_team SET available=1 WHERE team_id=?1", [&load.team])?;
                 }
-            };
-            let shared = if available { shared.max(load.order) } else { shared };
-            tx.execute(
-                "INSERT INTO server_draft_state (owner, latest, shared) VALUES (1, ?1, ?2)
-                 ON CONFLICT(owner) DO UPDATE SET latest=excluded.latest, shared=excluded.shared, disabled=NULL",
-                params![latest.max(load.order), shared],
-            )?;
-            tx.execute("UPDATE server_draft_team SET available=?2 WHERE team_id=?1", params![load.team, available])?;
+            }
+            if cancelled() {
+                return Err(HistoryError::Cancelled);
+            }
             Ok(true)
-        })
+        });
+        match applied {
+            Err(HistoryError::Cancelled) => Ok(false),
+            result => result,
+        }
     }
 
     pub(crate) fn read_server_drafts(

@@ -639,3 +639,193 @@ fn two_scopes_and_one_address_use_indexes_on_five_thousand_drafts() {
     })
     .unwrap();
 }
+
+fn check_team_forbidden_and_account_disablement(denial_completes_first: bool) {
+    let dir = tempdir().unwrap();
+    let mut a = open(dir.path());
+    let mut b = open(dir.path());
+    seed(&mut a);
+    let stored = begin(&mut a, TEAM);
+    publish(
+        &mut a,
+        stored,
+        vec![
+            draft(ROOM, None, 200, "Own"),
+            draft(DIRECT, None, 201, "Shared"),
+        ],
+    );
+    let disabling = begin(&mut a, TEAM);
+    let mut denying = Some(begin(&mut b, OTHER));
+    let still_in_flight = begin(&mut b, EMPTY);
+
+    if denial_completes_first {
+        assert!(
+            b.publish_server_drafts(
+                denying.take().unwrap(),
+                ServerDraftPublication::Forbidden,
+                || false
+            )
+            .unwrap()
+        );
+        assert_eq!(read(&mut b, OTHER), StoredServerDrafts::Forbidden);
+        assert!(
+            matches!(read(&mut a, TEAM), StoredServerDrafts::Available { drafts } if drafts.len() == 2)
+        );
+    }
+    assert!(
+        a.publish_server_drafts(
+            disabling,
+            ServerDraftPublication::Disabled {
+                scope: DisabledScope::Installation
+            },
+            || false
+        )
+        .unwrap(),
+        "the 501 must apply even when a newer-started team's 403 completed first"
+    );
+
+    if !denial_completes_first {
+        let denial_result = b
+            .publish_server_drafts(
+                denying.take().unwrap(),
+                ServerDraftPublication::Forbidden,
+                || false,
+            )
+            .unwrap();
+        assert!(
+            !denial_result,
+            "disablement must invalidate the in-flight team ticket"
+        );
+    }
+    assert!(
+        !b.publish_server_drafts(
+            still_in_flight,
+            ServerDraftPublication::Available {
+                drafts: vec![draft(DIRECT, None, 300, "Unusable")]
+            },
+            || false
+        )
+        .unwrap()
+    );
+
+    let denied_after_disable = begin(&mut b, OTHER);
+    assert!(
+        b.publish_server_drafts(
+            denied_after_disable,
+            ServerDraftPublication::Forbidden,
+            || false
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        read(&mut b, OTHER),
+        StoredServerDrafts::Disabled {
+            scope: DisabledScope::Installation
+        }
+    );
+    assert_eq!(
+        read(&mut a, TEAM),
+        StoredServerDrafts::Disabled {
+            scope: DisabledScope::Installation
+        }
+    );
+    assert_eq!(
+        b.read(
+            |tx| tx.query_row("SELECT count(*) FROM server_draft", [], |row| row
+                .get::<_, u32>(0))
+        )
+        .unwrap(),
+        0
+    );
+
+    let accepted = begin(&mut a, TEAM);
+    publish(
+        &mut a,
+        accepted,
+        vec![draft(DIRECT, None, 400, "New availability")],
+    );
+    assert_eq!(
+        read(&mut a, TEAM),
+        StoredServerDrafts::Available {
+            drafts: vec![draft(DIRECT, None, 400, "New availability")]
+        }
+    );
+    assert_eq!(read(&mut b, OTHER), StoredServerDrafts::Forbidden);
+}
+
+#[test]
+fn followup_team_forbidden_cannot_preempt_account_disablement() {
+    check_team_forbidden_and_account_disablement(true);
+}
+
+#[test]
+fn followup_team_forbidden_cannot_erase_account_disablement() {
+    check_team_forbidden_and_account_disablement(false);
+}
+
+#[test]
+fn followup_cancel_before_commit_rolls_back_sqlite_rows_and_scope_changes() {
+    let dir = tempdir().unwrap();
+    let mut a = open(dir.path());
+    let mut b = open(dir.path());
+    seed(&mut a);
+    let baseline = begin(&mut a, TEAM);
+    publish(
+        &mut a,
+        baseline,
+        vec![
+            draft(ROOM, None, 200, "Keep team"),
+            draft(DIRECT, None, 201, "Keep shared"),
+        ],
+    );
+    let old_rows = read(&mut b, TEAM);
+    let independent = begin(&mut b, OTHER);
+    let large_message = "Local cancellation proof. ".repeat(250);
+
+    for attempted in [
+        ServerDraftPublication::Available {
+            drafts: (0..128)
+                .map(|i| draft(ROOM, Some(&format!("{i:026}")), 500 + i, &large_message))
+                .collect(),
+        },
+        ServerDraftPublication::Forbidden,
+        ServerDraftPublication::Disabled {
+            scope: DisabledScope::User,
+        },
+    ] {
+        let load = begin(&mut a, TEAM);
+        let mut checks = 0;
+        assert!(
+            !a.publish_server_drafts(load, attempted, || {
+                checks += 1;
+                checks == 2
+            })
+            .unwrap(),
+            "cancellation at the final commit boundary must stop publication"
+        );
+        assert_eq!(checks, 2);
+        assert_eq!(read(&mut b, TEAM), old_rows);
+    }
+
+    publish(
+        &mut b,
+        independent,
+        vec![draft(
+            PRIVATE,
+            None,
+            600,
+            "Other scope still owns its ticket",
+        )],
+    );
+    assert_eq!(
+        read(&mut a, OTHER),
+        StoredServerDrafts::Available {
+            drafts: vec![draft(
+                PRIVATE,
+                None,
+                600,
+                "Other scope still owns its ticket"
+            )]
+        }
+    );
+}
