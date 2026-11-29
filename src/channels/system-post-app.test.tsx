@@ -104,6 +104,13 @@ function enqueue(id: string, url: string) {
   queue.push({ id, href: url });
   wake?.();
 }
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
 function closeLink() {
   fireEvent.click(screen.getByRole("button", { name: "Don’t open this link" }));
 }
@@ -242,6 +249,91 @@ test("cold root waits until the focused row enters the actual viewport; the next
     reply.id,
   ]);
 });
+test("archive requires the open team's joined channel and is revoked by a denied confirmation read", async () => {
+  const { account } = namedPost({ cross: true });
+  const readSidebar = account.readTeamSidebar.getMockImplementation();
+  const selectTeam = account.selectJoinedTeam.getMockImplementation();
+  if (!readSidebar || !selectTeam) throw Error("Fixture team access required");
+  const joined = deferred();
+  const reading = deferred();
+  let enteredSummer = false;
+  account.selectJoinedTeam.mockImplementation(async (id) => {
+    enteredSummer = id === summer;
+    return selectTeam(id);
+  });
+  account.readTeamSidebar.mockImplementation(async (id) => {
+    if (enteredSummer && id === summer) {
+      reading.resolve();
+      await joined.promise;
+    }
+    return readSidebar(id);
+  });
+  account.readSavedTeamRoles.mockResolvedValue({
+    systemRoles: "",
+    definitions: [
+      {
+        name: "writer",
+        permissions: [
+          "create_post",
+          "read_channel_content",
+          "delete_public_channel",
+        ],
+      },
+    ],
+  });
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  act(() => enqueue("archive-handoff", namedHref(root.id, "summer")));
+  const heading = await screen.findByRole("heading", {
+    name: "Design",
+    level: 1,
+  });
+  await reading.promise;
+  const menuTrigger = within(heading).getByRole("button");
+  fireEvent.click(menuTrigger);
+  const archive = { name: "Archive channel" };
+  expect(
+    within(screen.getByRole("menu")).queryByRole("menuitem", archive),
+  ).toBeNull();
+  expect(account.changeTeamChannelArchive).not.toHaveBeenCalled();
+  await act(async () => joined.resolve());
+  fireEvent.click(await screen.findByRole("menuitem", archive));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Archive channel “Design”?",
+  });
+  expect(document.activeElement).toBe(
+    within(dialog).getByRole("button", { name: "Cancel" }),
+  );
+
+  const checking = deferred();
+  const deny = deferred();
+  account.changeTeamChannelArchive.mockResolvedValue({
+    kind: "applied",
+    channelId: design,
+  });
+  account.refreshTeamSidebar.mockImplementationOnce(async () => {
+    checking.resolve();
+    await deny.promise;
+    throw new ResponseError(new Response(null, { status: 403 }));
+  });
+  const confirm = within(dialog).getByRole("button", { name: "Archive" });
+  fireEvent.click(confirm);
+  await checking.promise;
+  await within(dialog).findByText("Checking the channel…");
+  expect(confirm.getAttribute("aria-disabled")).toBe("true");
+  expect(screen.queryByText("The channel is archived.")).toBeNull();
+  await act(async () => deny.resolve());
+  await screen.findByText(
+    "The channel is unavailable. Couldn’t confirm the change.",
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(heading.isConnected).toBe(false);
+  expect(account.changeTeamChannelArchive).toHaveBeenCalledExactlyOnceWith(
+    { teamId: summer, channelId: design },
+    "archive",
+    expect.any(AbortSignal),
+  );
+});
+
 test("a cold named post opens in its team and a warm named reply is delivered inside its thread", async () => {
   visible = false;
   queue.push({ id: "root", href: namedHref(root.id, "summer") });

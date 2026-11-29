@@ -2113,12 +2113,31 @@ export function ChannelsWorkspace({
   );
   const editableChannel =
     channelManagement.editProperties === "allowed" ? manageableChannel : null;
-  const archiveAction =
-    channelManagement.archive === "allowed"
-      ? "archive"
-      : channelManagement.restore === "allowed" && archivePolicy !== false
-        ? "restore"
-        : null;
+  type TeamChannel = TeamSidebar["data"]["channels"][number];
+  function currentArchiveMember(room: TeamChannel | null) {
+    if (!room || directoryDenied || historyDenied) return undefined;
+    return publishedChannels?.find(
+      ({ id, kind }) => id === room.id && kind === room.kind,
+    );
+  }
+  function availableArchiveAction(
+    member: TeamChannel | undefined,
+    originalDeleteAt?: number,
+  ): ArchiveAction | null {
+    if (!member) return null;
+    const access = channelManagementAccess(permission, {
+      ...member,
+      deleteAt: originalDeleteAt ?? member.deleteAt,
+    });
+    if (access.archive === "allowed") return "archive";
+    if (access.restore === "allowed" && archivePolicy !== false)
+      return "restore";
+    return null;
+  }
+  // The transient reading handoff can open the channel before this team's
+  // signed membership is published. Both controls use the published row.
+  const archiveMember = currentArchiveMember(manageableChannel);
+  const archiveAction = availableArchiveAction(archiveMember);
   const requestId = position?.request.requestId;
   const ownedArchive =
     archiveDialog &&
@@ -2129,22 +2148,14 @@ export function ChannelsWorkspace({
     !inbox.visible
       ? archiveDialog
       : null;
-  const archiveMember = ownedArchive
-    ? directory.state.value?.data.channels.find(
-        ({ id }) => id === ownedArchive.channel.id,
-      )
-    : undefined;
-  // Permissions belong to the action the participant saw. The same member row can
-  // already report the new archive state while its confirmation window is open.
-  const archiveAllowed = !!(
-    ownedArchive &&
-    archiveMember &&
-    archiveMember.kind === ownedArchive.channel.kind &&
-    channelManagementAccess(permission, {
-      ...archiveMember,
-      deleteAt: ownedArchive.channel.deleteAt,
-    })[ownedArchive.action] === "allowed"
-  );
+  // The member can already have the new archive state while the dialog
+  // confirms the action that was shown when it opened.
+  const archiveAllowed =
+    ownedArchive !== null &&
+    availableArchiveAction(
+      currentArchiveMember(ownedArchive.channel),
+      ownedArchive.channel.deleteAt,
+    ) === ownedArchive.action;
   useLayoutEffect(() => {
     if (archiveDialog && !ownedArchive) setArchiveDialog(null);
   }, [archiveDialog, ownedArchive]);
@@ -2153,11 +2164,11 @@ export function ChannelsWorkspace({
       setArchiveNotice(null);
   }, [archiveNotice, directoryOpen, inbox.visible]);
   function openChannelArchive(opener: HTMLButtonElement) {
-    if (!archiveAction || !manageableChannel) return;
+    if (!archiveAction || !archiveMember) return;
     setArchiveNotice(null);
     setChannelMenuOpen(null);
     setArchiveDialog({
-      channel: manageableChannel,
+      channel: archiveMember,
       scope: directoryScope,
       selection: selectedChannelId,
       requestId,

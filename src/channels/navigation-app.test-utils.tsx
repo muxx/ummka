@@ -237,6 +237,7 @@ export function fixture({
       .mockResolvedValue({ account: {}, channel: {} }),
     updateChannelNotifications: vi.fn<Account["updateChannelNotifications"]>(),
     refreshTeamSidebar: vi.fn().mockResolvedValue(true),
+    changeTeamChannelArchive: vi.fn<Account["changeTeamChannelArchive"]>(),
     selectSidebarChannel: vi.fn(async (t: string, c: string) => {
       selected.set(t, c);
       return true;
