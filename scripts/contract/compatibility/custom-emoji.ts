@@ -172,6 +172,32 @@ export async function checkCustomEmojiLookup(
   } finally {
     await enableCustomEmoji(true);
   }
+  const removal = await fetch(`${emojiPath}/${wire.id}`, {
+    method: "DELETE",
+    headers,
+  });
+  assert.equal(removal.status, 200);
+  assert.deepEqual(await removal.json(), { status: "OK" });
+  const gone = await fetch(`${emojiPath}/${wire.id}/image`, {
+    headers: { Authorization: `Bearer ${readerToken}` },
+    cache: "no-store",
+  });
+  const disappeared = await gone.json();
+  console.log(
+    "Deleted custom emoji image wire:",
+    gone.status,
+    disappeared.status_code,
+    disappeared.id,
+  );
+  assert.equal(gone.status, 404);
+  assert.equal(disappeared.status_code, 404);
+  assert.equal(disappeared.id, "app.emoji.get.no_result");
+  assert.deepEqual(await readCustomEmojiImage(session, wire.id), {
+    kind: "missing",
+  });
+  assert.deepEqual(await ready(search("wav")), []);
+  assert.deepEqual(await ready(readCatalog(0)), [moon]);
+  assert.deepEqual(await ready(readCatalog(1)), []);
   console.log(
     "Signed typed custom emoji: sorted pages and [], substring and boolean prefix, image bytes, missing and disabled.",
   );
