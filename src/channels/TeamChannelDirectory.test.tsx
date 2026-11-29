@@ -407,7 +407,9 @@ test.each(["applied", "superseded"] as const)(
   "after local result %s a missing newer sidebar offers another read without another join",
   async (kind) => {
     const { account, update, refresh } = setup();
-    account.changeOwnMembership.mockResolvedValueOnce({ kind });
+    account.changeOwnMembership.mockResolvedValueOnce(
+      kind === "applied" ? { kind: "applied" } : { kind: "superseded" },
+    );
     browse();
     fireEvent.click(
       await screen.findByRole("button", { name: "Release notes" }),
