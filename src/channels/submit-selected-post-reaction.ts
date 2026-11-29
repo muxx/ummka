@@ -14,7 +14,7 @@ import {
   type PostReactionAccess,
   postReactionBadges,
   postReactionDecision,
-  selectedReactionName,
+  resolveStandardReaction,
 } from "./post-reaction-actions.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
@@ -104,14 +104,14 @@ export async function submitSelectedPostReaction(
       const { findStandardEmoji } = await import(
         "../mattermost/standard-emoji.ts"
       );
-      const canonical = findStandardEmoji(choice.name)?.primaryName;
-      if (!canonical) return { kind: "emojiUnavailable", target } as const;
-      emojiName = selectedReactionName(
+      const selected = resolveStandardReaction(
         badges,
-        canonical,
-        (name) => findStandardEmoji(name)?.primaryName,
+        choice.name,
+        findStandardEmoji,
       );
-      recent = { kind: "standard", name: canonical };
+      if (!selected) return { kind: "emojiUnavailable", target } as const;
+      emojiName = selected.wire;
+      recent = { kind: "standard", name: selected.canonical };
     }
     const decision = postReactionDecision(badges, emojiName, action, access);
     if (decision !== "add" && decision !== "remove")

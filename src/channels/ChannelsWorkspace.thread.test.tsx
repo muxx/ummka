@@ -33,6 +33,7 @@ import type {
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
 import { ConfirmedPostHistoryError } from "../mattermost/own-post.ts";
 import { createSavedPostState } from "../mattermost/saved-post-state.ts";
+import { findStandardEmoji } from "../mattermost/standard-emoji.ts";
 import { projectTeamSidebar } from "../mattermost/team-sidebar.ts";
 import {
   sidebarPreferences,
@@ -40,6 +41,7 @@ import {
 } from "../mattermost/workspace-preferences.ts";
 import { ChannelsWorkspace } from "./ChannelsWorkspace.tsx";
 import { createChannelBookmarkWrites } from "./channel-bookmark-writes.ts";
+import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
 import {
   ChannelEventTargetContext,
   type OpenEventTarget,
@@ -4220,6 +4222,82 @@ test("confirmed one-click preference updates the legacy default in an already op
     await shown.findByRole("button", { name: "Remove reaction :+1:" }),
   ).toBeTruthy();
   expect(account.readPostReactions).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["+1", "thumbsup"],
+  ["thumbsup", "+1"],
+])(
+  "quick :%s: removes exactly the owned wire name :%s:",
+  async (recentName, wireName) => {
+    const recorded = fixtureReaction(root.id, wireName);
+    const account = mount(true, true, {
+      directoryPermissions: ["add_reaction", "remove_reaction"],
+      reactions: [recorded],
+    });
+    account.readRecentEmoji.mockResolvedValue([
+      { kind: "standard", name: recentName },
+    ]);
+    account.readPostReactions.mockResolvedValue([recorded]);
+    account.removeOwnReaction.mockResolvedValue(undefined);
+    const row = (await screen.findByText(root.message)).closest("article");
+    if (!row) throw Error("Missing original post");
+    const control = await within(row).findByRole("button", {
+      name: `Remove reaction :${recentName}:`,
+    });
+    expect(control.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(control);
+    await waitFor(() =>
+      expect(account.removeOwnReaction).toHaveBeenCalledExactlyOnceWith(
+        root.id,
+        wireName,
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(account.addOwnReaction).not.toHaveBeenCalled();
+  },
+);
+
+test("a cold standard catalog cannot offer an Add shortcut for an owned alias", async () => {
+  const lookup = vi
+    .spyOn(standardEmojiLookup, "useStandardEmojiLookup")
+    .mockReturnValue(undefined);
+  const recorded = fixtureReaction(root.id, "thumbsup");
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [recorded],
+  });
+  account.readRecentEmoji.mockResolvedValue([
+    { kind: "standard", name: "+1" },
+    { kind: "custom", name: "fixture_custom", id: "e".repeat(26) },
+  ]);
+  account.readPostReactions.mockResolvedValue([recorded]);
+  account.removeOwnReaction.mockResolvedValue(undefined);
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing original post");
+  const shown = within(row);
+  await shown.findByRole("button", { name: "Add reaction :fixture_custom:" });
+  expect(shown.queryByRole("button", { name: /reaction :\+1:/ })).toBeNull();
+  expect(
+    shown.getAllByRole("button", { name: "Add reaction" }).length,
+  ).toBeGreaterThan(0);
+  expect(account.readPostReactions).not.toHaveBeenCalled();
+  expect(account.addOwnReaction).not.toHaveBeenCalled();
+
+  lookup.mockReturnValue(findStandardEmoji);
+  account.confirmQuickReactions();
+  const ready = await shown.findByRole("button", {
+    name: "Remove reaction :+1:",
+  });
+  fireEvent.click(ready);
+  await waitFor(() =>
+    expect(account.removeOwnReaction).toHaveBeenCalledExactlyOnceWith(
+      root.id,
+      "thumbsup",
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(account.addOwnReaction).not.toHaveBeenCalled();
 });
 
 test("a lost reply reaction keeps its original thread and retries only the read", async () => {

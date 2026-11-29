@@ -25,7 +25,7 @@ import type { EmojiGridEntry } from "./emoji-grid-layout.ts";
 import {
   postReactionBadges,
   postReactionDecision,
-  selectedReactionName,
+  resolveStandardReaction,
 } from "./post-reaction-actions.ts";
 import { firstGrapheme } from "./profile-initials.ts";
 import { useStandardEmojiLookup } from "./standard-emoji-lookup.ts";
@@ -180,6 +180,17 @@ function ReactionToolbar({
   )
     return null;
   const allowPalette = access.add === "allowed";
+  const quick = showQuick
+    ? recent.slice(0, 3).flatMap((entry) => {
+        const target =
+          entry.kind === "standard"
+            ? resolveStandardReaction(badges, entry.name, standard)?.wire
+            : entry.name;
+        return target
+          ? [{ entry, mine: Boolean(badges.get(target)?.own) }]
+          : [];
+      })
+    : [];
   function launch(event: MouseEvent<HTMLButtonElement>) {
     const anchor = menuAnchor ?? event.currentTarget;
     dismiss?.();
@@ -197,54 +208,40 @@ function ReactionToolbar({
         menuAnchor ? "post-reaction-menu-tools" : "post-reaction-toolbar"
       }
     >
-      {showQuick &&
-        recent.slice(0, 3).map((entry) => {
-          const name = entry.name;
-          const target =
-            entry.kind === "standard"
-              ? selectedReactionName(
-                  badges,
-                  name,
-                  (alias) => standard?.(alias)?.primaryName,
-                )
-              : name;
-          const mine = Boolean(badges.get(target)?.own);
-          const unavailable =
-            Boolean(blocked) || access[mine ? "remove" : "add"] !== "allowed";
-          return (
-            <button
-              key={name}
-              type="button"
-              className="post-reaction-quick"
-              aria-pressed={mine}
-              aria-disabled={unavailable || undefined}
-              aria-busy={blocked?.kind === "pending" || undefined}
-              aria-label={`${mine ? scope.text.remove : scope.text.add} :${name}:`}
-              title={`:${name}:`}
-              onClick={(event) => {
-                if (unavailable) return;
-                const anchor = menuAnchor ?? event.currentTarget;
-                dismiss?.();
-                void scope.submit(
-                  { post, surface, anchor },
-                  entry,
-                  undefined,
-                  post.reactions === undefined
-                    ? "toggle"
-                    : mine
-                      ? "remove"
-                      : "add",
-                );
-              }}
-            >
-              <ReactionFace
-                scope={scope}
-                name={name}
-                customId={entry.kind === "custom" ? entry.id : undefined}
-              />
-            </button>
-          );
-        })}
+      {quick.map(({ entry, mine }) => {
+        const name = entry.name;
+        const action = mine ? "remove" : "add";
+        const unavailable = Boolean(blocked) || access[action] !== "allowed";
+        return (
+          <button
+            key={name}
+            type="button"
+            className="post-reaction-quick"
+            aria-pressed={mine}
+            aria-disabled={unavailable || undefined}
+            aria-busy={blocked?.kind === "pending" || undefined}
+            aria-label={`${scope.text[action]} :${name}:`}
+            title={`:${name}:`}
+            onClick={(event) => {
+              if (unavailable) return;
+              const anchor = menuAnchor ?? event.currentTarget;
+              dismiss?.();
+              void scope.submit(
+                { post, surface, anchor },
+                entry,
+                undefined,
+                post.reactions === undefined ? "toggle" : action,
+              );
+            }}
+          >
+            <ReactionFace
+              scope={scope}
+              name={name}
+              customId={entry.kind === "custom" ? entry.id : undefined}
+            />
+          </button>
+        );
+      })}
       {allowPalette && (
         <button
           type="button"
@@ -259,9 +256,7 @@ function ReactionToolbar({
         >
           <ReactionIcon />
           {menuAnchor && (
-            <span>
-              {recent.length && showQuick ? scope.text.more : scope.text.add}
-            </span>
+            <span>{quick.length ? scope.text.more : scope.text.add}</span>
           )}
         </button>
       )}
@@ -602,18 +597,11 @@ function ReactionPalette({
   );
   const operation = scope.operation(post.id);
   const noChange = (entry: EmojiGridEntry, exact: boolean) => {
-    let target = entry.name;
-    const canonical =
+    const target =
       entry.kind === "standard" && !exact
-        ? lookup?.(entry.name)?.primaryName
-        : undefined;
-    if (canonical) {
-      target = selectedReactionName(
-        badges,
-        canonical,
-        (name) => lookup?.(name)?.primaryName,
-      );
-    }
+        ? resolveStandardReaction(badges, entry.name, lookup)?.wire
+        : entry.name;
+    if (!target) return scope.text.unavailable;
     const result = postReactionDecision(badges, target, "toggle", access);
     if (result === "add" || result === "remove") return undefined;
     if (result === "offline") return scope.text.offline;
