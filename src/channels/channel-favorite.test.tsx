@@ -30,7 +30,10 @@ function start(width = 1180, archivedHome = false) {
       constructor(private readonly callback: () => void) {}
       observe(node: HTMLElement) {
         if (!node.classList.contains("workspace-window")) return;
-        Object.defineProperty(node, "clientWidth", { get: () => width });
+        Object.defineProperty(node, "clientWidth", {
+          configurable: true,
+          get: () => width,
+        });
         this.callback();
       }
       disconnect() {}
