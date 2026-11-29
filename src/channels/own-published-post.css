@@ -34,8 +34,14 @@
   overflow-wrap: anywhere;
 }
 .own-post-editor__caption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   color: var(--link);
   font-weight: 620;
+}
+.own-post-editor__caption > svg {
+  flex: none;
 }
 .own-post-editor__caption[role="status"],
 .own-post-dialog__problem {

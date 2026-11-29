@@ -350,6 +350,21 @@ function OwnPostEditor({
         className="own-post-editor__caption"
         role={form.problem && problems[form.problem] ? "status" : undefined}
       >
+        {!form.problem && (
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            width="13"
+            height="13"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M4 20l4-.8L20 7l-3-3L5 16zm10-13 3 3" />
+          </svg>
+        )}
         {(form.problem && problems[form.problem]) || text.editing}
       </p>
       {!unavailable && (

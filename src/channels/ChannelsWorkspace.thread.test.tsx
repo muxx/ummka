@@ -5077,7 +5077,7 @@ test("own post tools edit only the published reply while the channel and ordinar
     changed.selectionDirection,
   ]).toEqual([2, 10, "backward"]);
   fireEvent.click(tools.getByRole("button", { name: "Insert emoji" }));
-  const picker = tools.getByRole("dialog", { name: "Insert emoji" });
+  const picker = screen.getByRole("dialog", { name: "Insert emoji" });
   const search = within(picker).getByRole("combobox");
   fireEvent.change(search, { target: { value: "no-such-emoji" } });
   await within(picker).findByText("No emoji found.");
