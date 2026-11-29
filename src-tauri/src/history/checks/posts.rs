@@ -200,9 +200,42 @@ fn confirmed_own_file_edits_reopen_and_do_not_replace_later_observations()
     assert_eq!(attachment_ids(&post), json!({ "fileIds": [&second] }));
 
     let held = view.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
+    apply(
+        &mut observer,
+        CHANNEL,
+        &[file_edit(55, "observed", &[&first])],
+    )?;
+    let OwnPostWrite::Current { post } =
+        view.store_own_post_change(held, &file_edit(55, "confirmation", &[&third]))?
+    else {
+        panic!("Expected the overlapping edit");
+    };
+    assert_eq!(post.message, "observed");
+    assert!(post.attachments.is_none());
+
+    apply(
+        &mut observer,
+        CHANNEL,
+        &[file_edit(56, "known files", &[&second])],
+    )?;
+    let held = view.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
+    let OwnPostWrite::Current { post } = view.store_own_post_change(
+        held,
+        &save(REPLY, CHANNEL, Some(ROOT), 57, "omitted attachment data"),
+    )?
+    else {
+        panic!("Expected a confirmed edit without attachment data");
+    };
+    assert_eq!(post.message, "omitted attachment data");
+    assert!(post.attachments.is_none());
+    drop(view);
+    view = AccountHistory::open(path.path(), &alice)?;
+    assert!(view.read_post(REPLY)?.unwrap().attachments.is_none());
+
+    let held = view.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
     apply(&mut observer, CHANNEL, &[remove(REPLY)])?;
     assert_eq!(
-        view.store_own_post_change(held, &file_edit(55, "late", &[&third]))?,
+        view.store_own_post_change(held, &file_edit(58, "late", &[&third]))?,
         OwnPostWrite::Unavailable
     );
     assert!(view.read_post(REPLY)?.is_none());

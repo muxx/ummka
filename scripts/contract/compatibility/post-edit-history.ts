@@ -73,9 +73,10 @@ export async function checkPostEditHistory(
   const initial = reply.fileIds ?? [];
   assert.equal(initial.length, 2);
   assert.deepEqual(new Set(initial), new Set(files.slice(0, 2)));
+  const unavailableFileId = "z".repeat(26);
   for (const [message, fileIds, expected] of [
     [texts[1], undefined, initial],
-    [texts[2], files.slice(1), files.slice(1)],
+    [texts[2], [...files.slice(1), unavailableFileId], files.slice(1)],
     [texts[3], [], []],
   ] as const) {
     const edited = await editOwnPostMessage(
@@ -149,6 +150,6 @@ export async function checkPostEditHistory(
   assert.equal(thread.posts?.[root.id]?.message, rootMessage);
   await expectUnavailable(author, 403);
   console.log(
-    `Mattermost ${version} verified the author's edit history and permissions, and the peer observed preserved, replaced, and cleared reply attachments.`,
+    `Mattermost ${version} verified the author's edit history and permissions, and the peer observed preserved, partially accepted, and cleared reply attachments.`,
   );
 }
