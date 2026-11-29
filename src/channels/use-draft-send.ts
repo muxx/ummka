@@ -8,6 +8,7 @@ import {
 import type { resolveComposerSubmission } from "./composer-submission.ts";
 import type { MentionConfirmation } from "./DraftPostConfirmation.tsx";
 import type { ActionFeedback } from "./draft-action-feedback.ts";
+import type { SubmitDraftFiles } from "./draft-editor.ts";
 import type { VisibleDraft } from "./open-visible-draft.ts";
 import {
   prepareVisiblePost,
@@ -29,10 +30,14 @@ export type DraftSendContext = {
     revision: string,
     action: PendingCommandAction,
   ) => Promise<ActionFeedback>;
-  route: (message: string, signal: AbortSignal) => Promise<Route>;
+  route: (
+    message: string,
+    signal: AbortSignal,
+    hasAttachments: boolean,
+  ) => Promise<Route>;
   performOther: (
     route: OtherRoute,
-    prepared: PreparedDraft,
+    prepared: PreparedDraft & { revision: string },
     signal: AbortSignal,
   ) => Promise<ActionFeedback>;
 };
@@ -110,7 +115,11 @@ export function useDraftSend(
       );
     }
   }
-  async function begin(message?: string, textRevision?: string) {
+  async function begin(
+    message?: string,
+    textRevision?: string,
+    submitFiles?: SubmitDraftFiles,
+  ) {
     if (active.current || !online) return;
     if (message !== undefined && message !== editor.getSnapshot().message)
       editor.edit(message);
@@ -120,21 +129,29 @@ export function useDraftSend(
     active.current = action;
     setBusy(true);
     try {
-      const prepared = await editor.prepareSubmission(controller.signal);
+      const prepared = await editor.prepareSubmission(
+        controller.signal,
+        submitFiles,
+      );
       if (!prepared?.isCurrent() || controller.signal.aborted) return;
       if (textRevision !== undefined && prepared.revision !== textRevision)
         return;
       const route =
         textRevision === undefined
-          ? await context.route(prepared.message, controller.signal)
+          ? await context.route(
+              prepared.message,
+              controller.signal,
+              Boolean(submitFiles),
+            )
           : ({ kind: "post" } as const);
       if (!prepared.isCurrent() || controller.signal.aborted) return;
       if (route.kind !== "post") {
+        if (prepared.revision === null) return;
         action.awaitingDraftWrite = route.kind === "command";
         setRunningCommand(route.kind === "command");
         const answer = await context.performOther(
           route,
-          prepared,
+          { ...prepared, revision: prepared.revision },
           controller.signal,
         );
         if (!controller.signal.aborted) {

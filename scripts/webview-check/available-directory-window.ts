@@ -1,5 +1,6 @@
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
+import { isAndroid } from "../../src/build-platform.ts";
 import { openNativeRestConnection } from "../../src/mattermost/native-rest.ts";
 import { openChannelNavigation } from "./account-team-window.tsx";
 
@@ -33,15 +34,34 @@ export async function checkAvailableDirectoryWindow(
   const result = await catalog.findByRole("button", {
     name: "Release Notes",
   });
-  click(result);
-  const details = within(
-    await catalog.findByRole("dialog", { name: "Join channel?" }),
-  );
-  details.getByText("Upcoming releases", { exact: false });
-  details.getByText("Release announcements", { exact: false });
-  details.getByRole("button", { name: "Cancel" }).focus();
   const control = await openNativeRestConnection(`https://127.0.0.1:${port}`);
   try {
+    if (isAndroid) {
+      // Android may keep the IME visible when a dialog takes focus. Start the
+      // dialog Back check after a real keyboard Back in the focused field.
+      const rect = filter.getBoundingClientRect();
+      const x = Math.round((rect.left + rect.width / 2) * devicePixelRatio);
+      const y = Math.round((rect.top + rect.height / 2) * devicePixelRatio);
+      const keyboard = await control.fetchApi(
+        `${control.basePath}/api/v4/system/ping?step=directory-ime-back&case=${x},${y}`,
+      );
+      if (
+        keyboard.status !== 204 ||
+        document.activeElement !== filter ||
+        !filter.isConnected ||
+        filter.value !== "#release"
+      )
+        throw Error(
+          "Directory keyboard Back did not preserve the focused query",
+        );
+    }
+    click(result);
+    const details = within(
+      await catalog.findByRole("dialog", { name: "Join channel?" }),
+    );
+    details.getByText("Upcoming releases", { exact: false });
+    details.getByText("Release announcements", { exact: false });
+    details.getByRole("button", { name: "Cancel" }).focus();
     const response = await control.fetchApi(
       `${control.basePath}/api/v4/system/ping?step=back-directory-dialog`,
     );
