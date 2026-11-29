@@ -138,6 +138,7 @@ async fn edit_close_drops_only_its_own_source_and_rejects_pending_metadata() {
     add_to_workspace(&session, workspace, &second, SIZE, [ready(Ok(neighbor))])
         .await
         .unwrap();
+    assert!(snapshot(view, rid, workspace).unwrap().is_empty());
 
     let (started, waiting) = oneshot::channel();
     let (complete, metadata) = oneshot::channel();
@@ -204,6 +205,7 @@ async fn identical_metadata_keeps_chooser_order_and_each_address_owns_its_source
         open(&sibling, rid),
         Err(DraftFilesError::AccountUnavailable)
     );
+    assert!(snapshot(view, rid, ws).unwrap().is_empty());
 
     let channel = address(None);
     let thread_one = address(Some("t"));
@@ -271,6 +273,12 @@ async fn identical_metadata_keeps_chooser_order_and_each_address_owns_its_source
     );
     assert!(list(view, rid, another, &channel).unwrap().is_empty());
     assert!(list(view, peer, other, &channel).unwrap().is_empty());
+    assert!(snapshot(view, rid, another).unwrap().is_empty());
+    assert!(snapshot(view, peer, other).unwrap().is_empty());
+    assert_eq!(
+        snapshot(&sibling, rid, ws),
+        Err(DraftFilesError::AccountUnavailable)
+    );
     assert!(source(view, peer, ws, &channel, first.id).is_err());
     assert_eq!(
         remove(view, rid, another, &channel, first.id),
@@ -287,6 +295,109 @@ async fn identical_metadata_keeps_chooser_order_and_each_address_owns_its_source
     text.clear();
     first_reader.read_to_string(&mut text).await.unwrap();
     assert_eq!(text, "irst");
+}
+
+#[tokio::test]
+async fn snapshot_records_only_accepted_changes_and_keeps_duplicate_names_in_order() {
+    let (_app, window, accounts) = fixture();
+    let view = window.as_ref();
+    let user = "a".repeat(26);
+    accounts.activate(SERVER, &user, "fixture").await.unwrap();
+    let rid = signed(view, &accounts, SERVER, &user).await;
+    let ws = open(view, rid).unwrap();
+    let draft = address(Some("t"));
+    let root = tempfile::tempdir().unwrap();
+    let child = root.path().join("second");
+    fs::create_dir(&child).unwrap();
+    let first = document(&root.path().join("plan.txt"), b"12345").await;
+    let second = document(&child.join("plan.txt"), b"123").await;
+    let lower = edit_time();
+    let result = add(
+        view,
+        rid,
+        ws,
+        &draft,
+        SIZE,
+        [
+            ready(Ok(first)),
+            ready(Err(DocumentUnavailable)),
+            ready(Ok(second)),
+        ],
+    )
+    .await
+    .unwrap();
+    assert_eq!(result[1], AddResult::Unavailable);
+    let selected = snapshot(view, rid, ws).unwrap();
+    let [row] = selected.as_slice() else {
+        panic!("one accepted address")
+    };
+    assert_eq!(row.channel_id, draft.channel_id);
+    assert_eq!(row.root_id, draft.root_id);
+    assert!((lower..=edit_time()).contains(&row.edited_at));
+    assert_eq!(
+        row.files,
+        [
+            SelectedFileSummary {
+                name: "plan.txt".into(),
+                size: Some(5)
+            },
+            SelectedFileSummary {
+                name: "plan.txt".into(),
+                size: Some(3)
+            },
+        ]
+    );
+    let session = account(view, rid).unwrap();
+    // Keep the assertion independent of consecutive changes sharing one millisecond.
+    with_workspace(&session, ws, |owner| {
+        owner
+            .state
+            .lock()
+            .unwrap()
+            .drafts
+            .get_mut(&draft)
+            .unwrap()
+            .edited_at = 1;
+    })
+    .unwrap();
+    let before = snapshot(view, rid, ws).unwrap();
+    let cancelled = add(
+        view,
+        rid,
+        ws,
+        &draft,
+        SIZE,
+        std::iter::empty::<std::future::Ready<Result<Arc<SelectedDocument>, DocumentUnavailable>>>(
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(cancelled.is_empty());
+    assert_eq!(
+        add(
+            view,
+            rid,
+            ws,
+            &draft,
+            SIZE,
+            [ready(Err(DocumentUnavailable))]
+        )
+        .await
+        .unwrap(),
+        [AddResult::Unavailable],
+    );
+    assert_eq!(snapshot(view, rid, ws).unwrap(), before);
+    let mut files = result.into_iter().filter_map(|result| match result {
+        AddResult::Added(file) => Some(file.id),
+        _ => None,
+    });
+    let lower = edit_time();
+    remove(view, rid, ws, &draft, files.next().unwrap()).unwrap();
+    let remaining = snapshot(view, rid, ws).unwrap();
+    assert!((lower..=edit_time()).contains(&remaining[0].edited_at));
+    assert_eq!(remaining[0].files, selected[0].files[1..]);
+    remove(view, rid, ws, &draft, files.next().unwrap()).unwrap();
+    assert!(snapshot(view, rid, ws).unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -515,6 +626,8 @@ async fn closing_the_workspace_window_or_login_prevents_late_additions() {
         assert_eq!(result, Err(DraftFilesError::Cancelled), "{retirement}");
         assert!(list(view, rid, ws, &draft).is_err(), "{retirement}");
         assert!(list(view, new_rid, reopened, &draft).unwrap().is_empty());
+        assert!(snapshot(view, rid, ws).is_err(), "{retirement}");
+        assert!(snapshot(view, new_rid, reopened).unwrap().is_empty());
         tokio::time::timeout(Duration::from_secs(1), async {
             while weak.upgrade().is_some() || weak_staged.upgrade().is_some() {
                 tokio::task::yield_now().await;

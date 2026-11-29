@@ -232,7 +232,7 @@ pub(super) fn start_workspace_upload(
         let entry = drafts
             .get_mut(draft)
             .into_iter()
-            .flatten()
+            .flat_map(|selection| &mut selection.entries)
             .find(|entry| entry.id == file)
             .ok_or(DraftFilesError::UnknownFile)?;
         let source = match &entry.state {
@@ -343,7 +343,7 @@ fn complete(
         .drafts
         .get_mut(draft)
         .into_iter()
-        .flatten()
+        .flat_map(|selection| &mut selection.entries)
         .find(|entry| entry.id == file)
     else {
         return;

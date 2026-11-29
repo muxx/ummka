@@ -168,6 +168,30 @@ async fn ordering(
     let (b, _) = fixture
         .select(account, workspace, &right, "thread-b")
         .await?;
+    let snapshot = || {
+        let mut rows = snapshot_workspace(account, workspace).unwrap();
+        rows.sort_by(|a, b| a.root_id.cmp(&b.root_id));
+        rows
+    };
+    let selected = snapshot();
+    assert_eq!(selected.len(), 3);
+    assert_eq!(selected[0].channel_id, channel.channel_id);
+    assert_eq!(selected[0].root_id, None);
+    assert_eq!(
+        selected[0].files,
+        [
+            SelectedFileSummary {
+                name: "slow.txt".into(),
+                size: Some(4),
+            },
+            SelectedFileSummary {
+                name: "fast.txt".into(),
+                size: Some(4),
+            },
+        ]
+    );
+    assert_eq!(selected[1].root_id, left.root_id);
+    assert_eq!(selected[2].root_id, right.root_id);
     let mut history = account.http.open_history(sessions).await?;
     let DraftSave::Saved(draft) =
         history.save_draft(&channel.channel_id, None, None, "Native file queue")?
@@ -198,6 +222,7 @@ async fn ordering(
         .await,
         Err(DraftFilesError::FilesNotReady)
     );
+    assert_eq!(snapshot(), selected);
     assert_eq!(
         start_workspace_upload(account, workspace, &left, slow, POLICY),
         Err(DraftFilesError::UnknownFile)
@@ -242,6 +267,7 @@ async fn ordering(
     assert!(
         matches!(finish(account, workspace, channel, slow).await, UploadState::Ready(file) if file.id == "s".repeat(26))
     );
+    assert_eq!(snapshot(), selected);
     assert_eq!(
         list_workspace(account, workspace, channel)
             .unwrap()
@@ -285,6 +311,7 @@ async fn ordering(
             .unwrap()
             .is_empty()
     );
+    assert_eq!(snapshot(), selected[1..]);
     let stage_reply =
         || stage_in_workspace(account, sessions, workspace, left.clone(), None, vec![a]);
     let (first, second) = tokio::join!(stage_reply(), stage_reply());
@@ -306,6 +333,7 @@ async fn ordering(
         state(account, workspace, &right, b),
         UploadState::Ready(_)
     ));
+    assert_eq!(snapshot(), selected[2..]);
     drop(history);
     let mut reopened = account.http.open_history(sessions).await?;
     assert_eq!(
@@ -661,6 +689,7 @@ async fn exercise(client: &NativeHttp, base: &str, directory: &Path) -> Check {
     let account =
         Arc::new(signed(client, &accounts, &installation, &member, "draft-member").await?);
     let workspace = open_workspace(&account).unwrap();
+    assert!(snapshot_workspace(&account, workspace).unwrap().is_empty());
     let channel = draft("c", None);
     ordering(&fixture, &account, &accounts, workspace, &channel).await?;
     outcomes(&fixture, &account, workspace, &channel).await?;
@@ -672,6 +701,15 @@ async fn exercise(client: &NativeHttp, base: &str, directory: &Path) -> Check {
         let (stream, _) = fixture
             .select(&account, workspace, &channel, "stream")
             .await?;
+        let selected = snapshot_workspace(&account, workspace).unwrap();
+        assert!(
+            selected
+                .iter()
+                .any(|row| row.files.contains(&SelectedFileSummary {
+                    name: "stream.txt".into(),
+                    size: None,
+                }))
+        );
         let capped = UploadPolicy::Allowed { max_file_bytes: 4 };
         start_workspace_upload(&account, workspace, &channel, stream, capped).unwrap();
         assert_eq!(
@@ -683,6 +721,7 @@ async fn exercise(client: &NativeHttp, base: &str, directory: &Path) -> Check {
         assert!(
             matches!(finish(&account, workspace, &channel, stream).await, UploadState::Ready(file) if file.size == 5)
         );
+        assert_eq!(snapshot_workspace(&account, workspace).unwrap(), selected);
     }
     let (closed, source) = fixture
         .select(&account, workspace, &channel, "close")
@@ -725,6 +764,10 @@ async fn exercise(client: &NativeHttp, base: &str, directory: &Path) -> Check {
         list_workspace(&account, next, &channel),
         Err(DraftFilesError::AccountUnavailable)
     );
+    assert_eq!(
+        snapshot_workspace(&account, next),
+        Err(DraftFilesError::AccountUnavailable)
+    );
     assert!(list_workspace(&peer, ws, &channel).unwrap().is_empty());
     assert_eq!(workspace_upload_denial(&peer, ws, &channel).unwrap(), None);
     until(
@@ -753,6 +796,9 @@ async fn exercise(client: &NativeHttp, base: &str, directory: &Path) -> Check {
         "closing the connection",
     )
     .await;
+    println!(
+        "Native draft attachment snapshots preserved chooser order and survived refused staging until the accepted commit."
+    );
     Ok(())
 }
 

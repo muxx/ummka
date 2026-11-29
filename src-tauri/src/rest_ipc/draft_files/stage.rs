@@ -56,7 +56,10 @@ pub(super) async fn stage_in_workspace(
                 if owner.lifetime.is_cancelled() {
                     return Ok(Err(DraftFilesError::Cancelled));
                 }
-                let entries = state.drafts.get(&draft).map_or(&[][..], Vec::as_slice);
+                let entries = state
+                    .drafts
+                    .get(&draft)
+                    .map_or(&[][..], |selection| selection.entries.as_slice());
                 if !entries.iter().map(|entry| entry.id).eq(selected) {
                     return Ok(Err(DraftFilesError::FilesChanged));
                 }
