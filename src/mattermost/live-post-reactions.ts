@@ -25,7 +25,14 @@ export function queueLiveReactionReads(
       const next = job.next;
       job.next = undefined;
       void (async () => {
-        if (!next || lifetime.aborted || next.scope.aborted) return;
+        if (
+          !next ||
+          lifetime.aborted ||
+          next.scope.aborted ||
+          document.visibilityState === "hidden" ||
+          !navigator.onLine
+        )
+          return;
         const signal = AbortSignal.any([lifetime, next.scope]);
         await read(next.address, signal);
       })()

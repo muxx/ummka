@@ -2734,8 +2734,10 @@ export function ChannelsWorkspace({
     let previous = new Set<string>();
     let frame: number | undefined;
     function schedule() {
+      if (document.visibilityState === "hidden" || !navigator.onLine) return;
       frame ??= window.requestAnimationFrame(() => {
         frame = undefined;
+        if (document.visibilityState === "hidden" || !navigator.onLine) return;
         const visible = visibleReactionPosts();
         const entered = visible.filter(({ postId }) => !previous.has(postId));
         previous = new Set(visible.map(({ postId }) => postId));
@@ -2743,23 +2745,35 @@ export function ChannelsWorkspace({
           connection.refreshLivePostReactions(entered, owner.signal);
       });
     }
+    function scroll(event: Event) {
+      if (
+        event.target === timeline.viewport.current ||
+        event.target === pane?.querySelector(".thread-feed")
+      )
+        schedule();
+    }
+    function foreground() {
+      previous = new Set();
+      schedule();
+    }
     reactionViewportChanged.current = schedule;
-    pane?.addEventListener("scroll", schedule, {
-      capture: true,
-      passive: true,
-    });
+    pane?.addEventListener("scroll", scroll, { capture: true, passive: true });
+    window.addEventListener("online", foreground);
+    document.addEventListener("visibilitychange", foreground);
     const unsubscribe = eventThread.current?.subscribe(schedule);
     schedule();
     return () => {
       if (frame !== undefined) window.cancelAnimationFrame(frame);
       unsubscribe?.();
-      pane?.removeEventListener("scroll", schedule, true);
+      pane?.removeEventListener("scroll", scroll, true);
+      window.removeEventListener("online", foreground);
+      document.removeEventListener("visibilitychange", foreground);
       if (reactionViewportChanged.current === schedule)
         reactionViewportChanged.current = undefined;
       if (eventSlot.current === target) eventSlot.current = null;
       owner.abort();
     };
-  }, [eventSlot, eventLocation, retryEvents, connection]);
+  }, [eventSlot, eventLocation, retryEvents, connection, timeline.viewport]);
 
   const readingBackVisible =
     page === "conversation" &&

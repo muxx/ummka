@@ -76,3 +76,26 @@ test("failure leaves a future event able to read without an implicit loop", asyn
   await vi.runAllTimersAsync();
   expect(read).toHaveBeenCalledTimes(2);
 });
+
+test.each(["hidden", "offline"])(
+  "does not dispatch a queued exact read after the window becomes %s",
+  async (condition) => {
+    vi.useFakeTimers();
+    const signal = new AbortController().signal;
+    const read = vi
+      .fn<Parameters<typeof queueLiveReactionReads>[0]>()
+      .mockResolvedValue();
+    const queue = queueLiveReactionReads(read, signal);
+    queue([root], signal);
+    const stopped =
+      condition === "hidden"
+        ? vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden")
+        : vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await vi.runAllTimersAsync();
+    expect(read).not.toHaveBeenCalled();
+    stopped.mockRestore();
+    queue([root], signal);
+    await vi.runAllTimersAsync();
+    expect(read).toHaveBeenCalledTimes(1);
+  },
+);
