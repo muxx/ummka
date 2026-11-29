@@ -3579,13 +3579,22 @@ test.each([
     }
     if (unread === "neighbor") {
       fireEvent.click(
-        await screen.findByRole("button", { name: "Following", pressed: true }),
+        await screen.findByRole("button", {
+          name: "Follow thread",
+          pressed: true,
+        }),
       );
-      await screen.findByRole("button", { name: "Follow", pressed: false });
+      await screen.findByRole("button", {
+        name: "Follow thread",
+        pressed: false,
+      });
       fireEvent.click(
-        screen.getByRole("button", { name: "Follow", pressed: false }),
+        screen.getByRole("button", { name: "Follow thread", pressed: false }),
       );
-      await screen.findByRole("button", { name: "Following", pressed: true });
+      await screen.findByRole("button", {
+        name: "Follow thread",
+        pressed: true,
+      });
       expect(
         account.setThreadFollowing.mock.calls.map(([team, post, on]) => [
           team,

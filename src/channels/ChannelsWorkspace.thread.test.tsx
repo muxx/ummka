@@ -3410,7 +3410,7 @@ test.each([
     const pane = within(
       await screen.findByRole("complementary", { name: "Thread" }),
     );
-    await pane.findByRole("button", { name: "Follow", pressed: false });
+    await pane.findByRole("button", { name: "Follow thread", pressed: false });
     const draft = await pane.findByRole("textbox", {
       name: "Reply in thread…",
     });
@@ -3445,12 +3445,54 @@ test.each([
       );
     expect(
       pane.getByRole("button", {
-        name: followsAfterReply ? "Following" : "Follow",
+        name: "Follow thread",
         pressed: followsAfterReply,
       }),
     ).toBeTruthy();
   },
 );
+
+test("the thread header keeps its channel and action while subscription is checked", async () => {
+  const account = mount(true);
+  const loading = deferred<typeof page>();
+  account.readThreadPage
+    .mockReturnValueOnce(loading.promise)
+    .mockResolvedValueOnce({ ...page, root: { ...root, isFollowing: true } });
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const panel = await screen.findByRole("complementary", { name: "Thread" });
+  const pane = within(panel);
+  const heading = pane.getByRole("heading", { name: "Thread" });
+  const checkLabel = "Check subscription";
+  const follow = await pane.findByRole("button", { name: "Follow thread" });
+  const channel = document.getElementById(
+    heading.getAttribute("aria-describedby") ?? "",
+  );
+  expect(channel).toBeTruthy();
+  expect(follow.getAttribute("aria-busy")).toBe("true");
+  expect(follow.hasAttribute("aria-pressed")).toBe(false);
+  expect(pane.queryByText("The subscription status is unknown.")).toBeNull();
+  expect(pane.queryByRole("button", { name: checkLabel })).toBeNull();
+
+  await act(async () => loading.resolve(page));
+  const check = await pane.findByRole("button", { name: checkLabel });
+  expect(check).toBe(follow);
+  expect(heading.parentElement?.nextElementSibling).toBe(channel);
+  const feedback = await pane.findByText("The subscription status is unknown.");
+  expect(feedback.getAttribute("role")).toBe("status");
+  expect(check.getAttribute("aria-describedby")).toBe(feedback.id);
+  check.focus();
+  await userEvent.keyboard("{Escape}");
+  expect(feedback.getAttribute("data-dismissed")).toBe("true");
+  expect(document.activeElement).toBe(check);
+  await userEvent.keyboard("{Enter}");
+  expect(
+    await pane.findByRole("button", { name: "Follow thread", pressed: true }),
+  ).toBe(follow);
+  expect(heading.parentElement?.nextElementSibling).toBe(channel);
+  expect(pane.queryByText("The subscription status is unknown.")).toBeNull();
+});
 
 test("a readable direct conversation can follow a root with no replies", async () => {
   const connection = mount(true, true, {
@@ -3480,13 +3522,13 @@ test("a readable direct conversation can follow a root with no replies", async (
   expect(await pane.findByText("No replies yet.")).toBeTruthy();
   expect(pane.queryByRole("textbox")).toBeNull();
   const button = await pane.findByRole("button", {
-    name: "Follow",
+    name: "Follow thread",
     pressed: false,
   });
   button.focus();
   await userEvent.keyboard("{Enter}");
   expect(
-    await pane.findByRole("button", { name: "Following", pressed: true }),
+    await pane.findByRole("button", { name: "Follow thread", pressed: true }),
   ).toBe(button);
   expect(document.activeElement).toBe(button);
   expect(connection.setThreadFollowing).toHaveBeenCalledExactlyOnceWith(
@@ -3498,7 +3540,7 @@ test("a readable direct conversation can follow a root with no replies", async (
   fireEvent.click(pane.getByRole("button", { name: "Close thread" }));
   pane = await open();
   expect(
-    await pane.findByRole("button", { name: "Following", pressed: true }),
+    await pane.findByRole("button", { name: "Follow thread", pressed: true }),
   ).toBeTruthy();
   expect(connection.setThreadFollowing).toHaveBeenCalledOnce();
 });

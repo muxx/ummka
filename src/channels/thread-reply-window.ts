@@ -47,6 +47,7 @@ type Edge =
 
 interface ReplyWindow {
   isFollowing?: boolean;
+  followingChecked?: boolean;
   savedAuthorsPrepared?: boolean;
   unavailable?:
     | "deleted"
@@ -180,6 +181,8 @@ export function openThreadReplyWindow(
   };
   const seen = new Set(state.replies.map(({ id }) => id));
   let observation = 0;
+  let followingStamp = 0;
+  let followingRemembered = false;
   const priorityByPost = new Map<string, number>();
   const cardsByPost = new Map(retained?.cardRevisions);
   const deleted = new Set<string>();
@@ -212,9 +215,28 @@ export function openThreadReplyWindow(
     state = next;
     for (const listener of listeners) listener();
   }
-  function finish(direction: Direction, next: ReplyWindow) {
+  function observedFollowing(value: boolean | undefined, stamp: number) {
+    if (
+      !collapsedThreads ||
+      followingRemembered ||
+      typeof value !== "boolean" ||
+      stamp <= followingStamp
+    )
+      return state.isFollowing;
+    followingStamp = stamp;
+    return value;
+  }
+  function finish(direction: Direction, next = state) {
     delete requests[direction];
-    publish(next);
+    if (
+      collapsedThreads &&
+      !requests.up &&
+      !requests.down &&
+      next.isFollowing === undefined &&
+      !next.followingChecked
+    )
+      publish({ ...next, followingChecked: true });
+    else if (next !== state) publish(next);
   }
   function stop(
     unavailable?: ReplyWindow["unavailable"] | "missing",
@@ -375,7 +397,7 @@ export function openThreadReplyWindow(
         ...state,
         savedAuthorsPrepared: true,
         ...(newReply && { newReply: { id: newReply.id, source: "reopened" } }),
-        isFollowing: visible.page.root.isFollowing,
+        isFollowing: observedFollowing(visible.page.root.isFollowing, stamp),
         root: merge(state.root, root, "refresh", stamp),
         replies,
         [direction]: { status: visible.page.next ? "ready" : "end" },
@@ -385,8 +407,8 @@ export function openThreadReplyWindow(
       stopOnReadRefusal(error);
       if (lifetime.signal.aborted) return;
       if (quietly) {
-        delete requests[direction];
         opened = undefined;
+        finish(direction);
         return;
       }
       finish(direction, {
@@ -501,6 +523,7 @@ export function openThreadReplyWindow(
     const { page, root, replies: candidates } = visible;
     if (lifetime.signal.aborted || !acceptRoot(root)) return;
     const received = candidates.filter(canShow);
+    const isFollowing = observedFollowing(page.root.isFollowing, stamp);
     const newestRoot = merge(state.root, root, "refresh", stamp);
     if (
       !reconcile &&
@@ -514,6 +537,7 @@ export function openThreadReplyWindow(
       publish({
         ...state,
         savedAuthorsPrepared: true,
+        isFollowing,
         root: newestRoot,
         down: { status: "ready" },
       });
@@ -549,6 +573,7 @@ export function openThreadReplyWindow(
     publish({
       ...state,
       savedAuthorsPrepared: true,
+      isFollowing,
       root: newestRoot,
       replies: rows,
       ...(newReply && { newReply: { id: newReply.id, source: "event" } }),
@@ -597,6 +622,14 @@ export function openThreadReplyWindow(
     },
     getSnapshot: () => state,
     hasReadPage: () => readReplies,
+    rememberFollowing(value: boolean | undefined) {
+      if (!collapsedThreads || lifetime.signal.aborted) return;
+      // Keep the control's explicit confirmation (or uncertainty) for this visit.
+      // The next reader can refresh it from its own signed page.
+      followingRemembered = true;
+      if (state.isFollowing !== value)
+        publish({ ...state, isFollowing: value });
+    },
     confirmRoot(root: LocalPost) {
       if (
         lifetime.signal.aborted ||

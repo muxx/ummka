@@ -148,12 +148,15 @@ export async function checkThreadInboxWindow(url: string) {
     )
       throw Error("Thread list focus or compact layout changed during opening");
     const toggle = await thread.findByRole("button", {
-      name: "Following",
+      name: "Follow thread",
       pressed: true,
     });
     toggle.focus();
     click(toggle);
-    await thread.findByRole("button", { name: "Follow", pressed: false });
+    await thread.findByRole("button", {
+      name: "Follow thread",
+      pressed: false,
+    });
     await waitFor(() => {
       if (
         opener.isConnected ||
@@ -170,7 +173,7 @@ export async function checkThreadInboxWindow(url: string) {
         throw Error("Unfollowing did not refresh the unread count");
     });
     click(toggle);
-    await thread.findByRole("button", { name: "Following", pressed: true });
+    await thread.findByRole("button", { name: "Follow thread", pressed: true });
     const restoredRow = await waitFor(() => {
       const row = host.querySelector<HTMLButtonElement>(
         `[data-inbox-id="${"s".repeat(26)}"]`,

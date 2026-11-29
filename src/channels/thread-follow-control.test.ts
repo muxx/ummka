@@ -12,13 +12,14 @@ const cursor = { id: "p".repeat(26), createAt: 101 };
 function page(
   isFollowing: boolean | undefined,
   next: typeof cursor | null = null,
+  threadId = rootId,
 ) {
   return {
     kind: "page" as const,
     next,
     replies: [],
     root: {
-      id: rootId,
+      id: threadId,
       channelId,
       userId: "u".repeat(26),
       rootId: "",
@@ -34,7 +35,7 @@ function page(
     },
   };
 }
-function setup() {
+function setup(initialRoot?: Parameters<typeof openThreadReplyWindow>[3]) {
   const account = {
     readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
     readThreadPage: vi
@@ -44,7 +45,7 @@ function setup() {
       .fn<Account["setThreadFollowing"]>()
       .mockResolvedValue(),
   };
-  const reader = openThreadReplyWindow(account, scope);
+  const reader = openThreadReplyWindow(account, scope, undefined, initialRoot);
   const confirmed = vi.fn();
   const control = openThreadFollowControl(
     account,
@@ -82,6 +83,7 @@ test("a page that was in flight before the write cannot replace the acknowledged
   finish(page(false));
   await next;
   expect(control.getSnapshot()).toEqual({ value: true, phase: "ready" });
+  expect(reader.retain()?.isFollowing).toBe(true);
   expect(setThreadFollowing).toHaveBeenCalledExactlyOnceWith(
     teamId,
     { id: rootId, rootId: null },
@@ -99,6 +101,7 @@ test("a lost acknowledgement requires a read and never automatically repeats the
   setThreadFollowing.mockRejectedValueOnce(new TypeError("Disconnected"));
   await control.toggle();
   expect(control.getSnapshot()).toEqual({ phase: "unknown", wanted: true });
+  expect(reader.retain()?.isFollowing).toBeUndefined();
   await control.toggle();
   expect(setThreadFollowing).toHaveBeenCalledOnce();
   expect(readThreadPage).toHaveBeenCalledOnce();
@@ -128,6 +131,7 @@ test("a confirmed refusal keeps the previous value for an explicit retry", async
     phase: "refused",
     wanted: true,
   });
+  expect(reader.retain()?.isFollowing).toBe(false);
   expect(confirmed).not.toHaveBeenCalled();
   await control.toggle();
   expect(control.getSnapshot()).toEqual({ value: true, phase: "ready" });
@@ -251,7 +255,7 @@ test.each([false, true])(
       setup();
     if (failed) readThreadPage.mockRejectedValueOnce(rejection(503));
     else readThreadPage.mockResolvedValueOnce(page(undefined));
-    expect(control.getSnapshot()).toEqual({ phase: "ready" });
+    expect(control.getSnapshot()).toEqual({ phase: "pending" });
     await reader.open();
     expect(control.getSnapshot()).toEqual({ phase: "unknown" });
     await control.toggle();
@@ -262,3 +266,161 @@ test.each([false, true])(
     expect(confirmed).toHaveBeenCalledExactlyOnceWith(rootId, false);
   },
 );
+
+test("a preview and exact root content leave the subscription pending until the signed page settles", async () => {
+  const prior = setup();
+  await prior.reader.open();
+  const root = prior.reader.retain()?.root;
+  if (!root) throw new Error("Missing the prepared root.");
+  const { reader, control, readThreadPage } = setup(root);
+  expect(control.getSnapshot()).toEqual({ phase: "pending" });
+  expect(readThreadPage).not.toHaveBeenCalled();
+  reader.confirmRoot({ ...root, message: "Confirmed root" });
+  expect(control.getSnapshot()).toEqual({ phase: "pending" });
+
+  let finish!: (value: ReturnType<typeof page>) => void;
+  readThreadPage.mockReturnValueOnce(
+    new Promise((done) => {
+      finish = done;
+    }),
+  );
+  const opening = reader.open();
+  await Promise.resolve();
+  await control.check();
+  expect(readThreadPage).toHaveBeenCalledOnce();
+  expect(control.getSnapshot()).toEqual({ phase: "pending" });
+  finish(page(true));
+  await opening;
+  expect(control.getSnapshot()).toEqual({ value: true, phase: "ready" });
+});
+
+test("a retained acknowledgement is visible immediately and a fresh exact page can update it", async () => {
+  const previous = setup();
+  await previous.reader.open();
+  await previous.control.toggle();
+  const retained = previous.reader.retain();
+  if (!retained) throw new Error("Missing the parked window.");
+  expect(retained.isFollowing).toBe(true);
+  previous.control.close();
+  previous.reader.close();
+
+  const reader = openThreadReplyWindow(
+    previous,
+    scope,
+    undefined,
+    undefined,
+    retained,
+  );
+  const control = openThreadFollowControl(
+    previous,
+    teamId,
+    channelId,
+    rootId,
+    reader,
+    previous.confirmed,
+  );
+  expect(control.getSnapshot()).toEqual({ value: true, phase: "ready" });
+  expect(previous.readThreadPage).toHaveBeenCalledOnce();
+  await reader.open();
+  expect(control.getSnapshot()).toEqual({ value: false, phase: "ready" });
+  expect(previous.readThreadPage).toHaveBeenCalledTimes(2);
+  expect(previous.setThreadFollowing).toHaveBeenCalledOnce();
+});
+
+test("one failed initial boundary does not report a failure while the other signed read is pending", async () => {
+  const account = setup();
+  const reader = openThreadReplyWindow(account, scope, {
+    lastViewedAt: 101,
+    userId: "u".repeat(26),
+  });
+  const control = openThreadFollowControl(
+    account,
+    teamId,
+    channelId,
+    rootId,
+    reader,
+    account.confirmed,
+  );
+  let finish!: (value: ReturnType<typeof page>) => void;
+  account.readThreadPage
+    .mockRejectedValueOnce(rejection(503))
+    .mockReturnValueOnce(
+      new Promise((done) => {
+        finish = done;
+      }),
+    );
+  const opening = reader.open();
+  await vi.waitFor(() => expect(reader.getSnapshot().up.status).toBe("error"));
+  expect(control.getSnapshot()).toEqual({ phase: "pending" });
+  finish(page(true));
+  await opening;
+  expect(control.getSnapshot()).toEqual({ value: true, phase: "ready" });
+  expect(account.readThreadPage).toHaveBeenCalledTimes(2);
+});
+
+test("the newest dispatched page wins when the two directions settle out of order", async () => {
+  const account = setup();
+  const reader = openThreadReplyWindow(account, scope, {
+    lastViewedAt: 101,
+    userId: "u".repeat(26),
+  });
+  const control = openThreadFollowControl(
+    account,
+    teamId,
+    channelId,
+    rootId,
+    reader,
+    account.confirmed,
+  );
+  let finish!: (value: ReturnType<typeof page>) => void;
+  account.readThreadPage
+    .mockReturnValueOnce(
+      new Promise((done) => {
+        finish = done;
+      }),
+    )
+    .mockResolvedValueOnce(page(true));
+  const opening = reader.open();
+  await vi.waitFor(() =>
+    expect(control.getSnapshot()).toEqual({ value: true, phase: "ready" }),
+  );
+  finish(page(false));
+  await opening;
+  expect(control.getSnapshot()).toEqual({ value: true, phase: "ready" });
+  expect(reader.retain()?.isFollowing).toBe(true);
+  expect(account.readThreadPage).toHaveBeenCalledTimes(2);
+});
+
+test("late signed replies from the closed thread cannot settle the new thread", async () => {
+  const first = setup();
+  let finish!: (value: ReturnType<typeof page>) => void;
+  first.readThreadPage.mockReturnValueOnce(
+    new Promise((done) => {
+      finish = done;
+    }),
+  );
+  const openingFirst = first.reader.open();
+  await Promise.resolve();
+  first.control.close();
+  first.reader.close();
+
+  const nextId = "z".repeat(26);
+  const next = openThreadReplyWindow(first, { ...scope, rootId: nextId });
+  const control = openThreadFollowControl(
+    first,
+    teamId,
+    channelId,
+    nextId,
+    next,
+    first.confirmed,
+  );
+  expect(first.readThreadPage.mock.calls[0][1]?.aborted).toBe(true);
+  finish(page(true));
+  await openingFirst;
+  expect(control.getSnapshot()).toEqual({ phase: "pending" });
+  first.readThreadPage.mockResolvedValueOnce(page(false, null, nextId));
+  await next.open();
+  expect(control.getSnapshot()).toEqual({ value: false, phase: "ready" });
+  expect(first.readThreadPage).toHaveBeenCalledTimes(2);
+  expect(first.confirmed).not.toHaveBeenCalled();
+});

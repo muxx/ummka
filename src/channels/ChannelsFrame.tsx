@@ -77,7 +77,7 @@ type FrameProps = {
     title: string;
     subtitle?: string;
     unavailable?: boolean;
-    controlsRef?: (node: HTMLSpanElement | null) => void;
+    controlsRef?: (node: HTMLDivElement | null) => void;
     retainOpener?: boolean;
     content: ReactNode;
     replyRef?: RefObject<HTMLElement | null>;
@@ -616,7 +616,7 @@ export function ChannelsFrame({
                   )}
                 </div>
                 {thread.controlsRef && (
-                  <span
+                  <div
                     className="thread-follow-slot"
                     ref={thread.controlsRef}
                   />

@@ -128,7 +128,7 @@ type Props = {
   returningToLink?: boolean;
   collapsedThreads: boolean;
   teamId: string;
-  controlsHost: HTMLSpanElement | null;
+  controlsHost: HTMLDivElement | null;
   confirmFollowing: (id: string, following: boolean) => void;
   locale: EntryLanguage;
   online: boolean;
