@@ -52,6 +52,7 @@ import { androidFixtureStep, fixtureStep } from "./fixture-step.ts";
 import { checkChannelHistory } from "./history.ts";
 import { prepareHistoryLoads } from "./history-loads.ts";
 import { checkUnavailableHistoryServer } from "./local-history.ts";
+import { checkMentionPeople } from "./mention-people.ts";
 import { checkObservedPresence } from "./observed-presence.ts";
 import { checkOpenChannelEvents } from "./open-channel-events.tsx";
 import { checkOpenTimelineCommits } from "./open-timeline-commits.tsx";
@@ -69,6 +70,7 @@ import { checkSidebarDisplaySettings } from "./sidebar-display-settings.ts";
 import { checkSubmissions } from "./submission.ts";
 import { checkFileSubmissions } from "./submission-files.ts";
 import { checkStoredSyncedDrafts, checkSyncedDrafts } from "./synced-drafts.ts";
+import { checkTeamImage } from "./team-image.ts";
 import {
   checkManagedCategoryAssignments,
   checkTeamReads,
@@ -385,6 +387,9 @@ export async function checkGeneratedRequests(ports: string[]) {
         "generated-prefix",
       );
     });
+    await fixtureStep("signed-mention-people", () =>
+      checkMentionPeople(origin, observed),
+    );
     const anonymousUser = new UsersApi(new Configuration(root));
     const unauthenticated = await rejected(
       anonymousUser.getUserRaw({ userId: "me" }),
@@ -629,6 +634,9 @@ export async function checkGeneratedRequests(ports: string[]) {
       "profile-image-network",
     );
     await observed("closed", "profile-image-network");
+    await fixtureStep("signed-team-image", () =>
+      checkTeamImage(accountPrefix, userId, observed),
+    );
     const batch = { requestBody: [userId, "b".repeat(26)], since: 123 };
     const profiles = await (await users.getUsersByIdsRaw(batch)).value();
     check(

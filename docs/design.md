@@ -15,6 +15,7 @@ People spend hours reading Channels. Make a conversation easy to scan, comfortab
 - Give message text the clearest reading contrast. Keep authors easy to scan and timestamps quieter but legible. Choose type with distinct Latin and Cyrillic glyphs. Use consistent roles for headings, message text, metadata and code. Respect text scaling.
 - Align message bodies on a common edge. Use spacing to group a reply with its author and to separate speakers. Let long names, links and paragraphs wrap. Confine horizontal scrolling to wide code blocks and tables. At narrow pane widths and on 320 px screens, keep row actions reachable by tightening spacing and moving secondary details into the metadata line.
 - Reserve space for attachments as they load. Revealing message actions, loading older history or receiving new posts must preserve the reader’s place.
+- When returning to a section, show its known content, selected tab and reading position in the first frame. Verify them in the background. Keep the same visible message or list row at the same position while applying updates. Clear affected content when the server confirms loss of access, and keep each account and team within its own data scope. On first read, show one loading status for the reading surface. Counts can update independently without a loading label.
 - Where a decorative gradient meets a resizable column, blend it into the column color along the shared edge. Keep the blend aligned as the column moves.
 
 ## Shared panel components
