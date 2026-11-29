@@ -114,6 +114,7 @@ import { readNamedChannelDestination } from "./named-channel-destination.ts";
 import { nativeFetch } from "./native-fetch.ts";
 import { loadAccountDirectory, loadTeamDirectory } from "./navigation-data.ts";
 import { refreshNavigation } from "./navigation-refresh.ts";
+import { createOriginalObservations } from "./observed-original.ts";
 import {
   acquireAccountOriginal,
   type OriginalAcquisitionOptions,
@@ -242,6 +243,7 @@ export async function openAccountRestConnection(
     presence.close();
     historyChanges.close();
     savedPosts.close();
+    originals.close();
   }
   async function readWhileOpen<T>(
     read: () => Promise<T>,
@@ -272,6 +274,21 @@ export async function openAccountRestConnection(
     posts,
     userId,
     activity,
+  );
+  const hasCachedOriginal = (fileId: string) =>
+    readWhileOpen(() =>
+      invoke<boolean>("has_cached_original", { rid, fileId }),
+    );
+  function acquireOriginal(
+    fileId: string,
+    options?: OriginalAcquisitionOptions,
+  ) {
+    if (retired) return Promise.reject(retired);
+    return acquireAccountOriginal(rid, fileId, accountLifetime.signal, options);
+  }
+  const originals = createOriginalObservations(
+    hasCachedOriginal,
+    acquireOriginal,
   );
   const commands = new CommandsApi(config);
   const search = accountSearch(config, readWhileOpen);
@@ -447,20 +464,9 @@ export async function openAccountRestConnection(
       );
     },
     observeChannelEvents: accountChannelEvents(rid),
-    hasCachedOriginal(fileId: string) {
-      return readWhileOpen(() =>
-        invoke<boolean>("has_cached_original", { rid, fileId }),
-      );
-    },
-    acquireOriginal(fileId: string, options?: OriginalAcquisitionOptions) {
-      if (retired) return Promise.reject(retired);
-      return acquireAccountOriginal(
-        rid,
-        fileId,
-        accountLifetime.signal,
-        options,
-      );
-    },
+    hasCachedOriginal,
+    observeOriginal: originals.observe,
+    acquireOriginal,
     ...accountFollowedThreads(config, readWhileOpen),
     ...accountPostCollections(config, userId, readWhileOpen, savedPosts),
     ...accountCollectionActions(config, userId, readWhileOpen, savedPosts),

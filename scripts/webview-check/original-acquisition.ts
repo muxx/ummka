@@ -3,6 +3,7 @@ import {
   openAccountRestConnection,
   openNativeRestConnection,
 } from "../../src/mattermost/native-rest.ts";
+import type { ObservedOriginal } from "../../src/mattermost/observed-original.ts";
 import type { OriginalProgress } from "../../src/mattermost/original-acquisition.ts";
 
 type Signed = Awaited<ReturnType<typeof openAccountRestConnection>>;
@@ -43,6 +44,123 @@ async function denied(request: Promise<unknown>, kind: string) {
     return;
   }
   throw Error("expected original refusal");
+}
+
+async function checkObservedOriginal(
+  account: Signed,
+  otherAccount: Signed,
+  control: (phase: string) => Promise<void>,
+) {
+  const id = "v".repeat(26);
+  const busy = gate();
+  let fail!: (error: Error) => void;
+  const failure = new Promise<never>((_, reject) => {
+    fail = reject;
+  });
+  function healthy(state: ObservedOriginal, mayCancel = false) {
+    if (
+      state.status === "failed" ||
+      state.status === "busy" ||
+      state.status === "closed" ||
+      (!mayCancel && state.status === "cancelled")
+    ) {
+      fail(Error(`observed native acquisition ${state.status}`));
+    }
+  }
+  const wait = (work: Promise<void>) => Promise.race([work, failure]);
+  const missing = gate(),
+    partial = gate(),
+    complete = gate(),
+    disk = gate();
+  let last = 0n,
+    detachedNotifications = 0;
+  const first = account.observeOriginal(id, (state) => {
+    healthy(state);
+    if (state.status === "missing") missing.done();
+    if (state.status === "receiving" && state.writtenBytes > 0n) {
+      last = state.writtenBytes;
+      partial.done();
+    }
+    detachedNotifications++;
+  });
+  const second = account.observeOriginal(id, () => {});
+  const other = otherAccount.observeOriginal(id, (state) => {
+    if (state.status === "busy") busy.done();
+    else healthy(state);
+  });
+  await wait(missing.promise);
+  first.start();
+  second.start();
+  await wait(partial.promise);
+  check(last < size, "a partial original reported its written bytes");
+  check(!(await account.hasCachedOriginal(id)), "partial file is absent");
+  other.cancel();
+  other.start();
+  await wait(busy.promise);
+  other.close();
+  first.close();
+  second.close();
+  const detachedCount = detachedNotifications;
+  let resumed = false;
+  const third = account.observeOriginal(id, (state) => {
+    if (
+      state.status === "receiving" &&
+      state.writtenBytes === last &&
+      state.totalBytes === size
+    ) {
+      resumed = true;
+    }
+  });
+  check(resumed, "active reader resumed with the measured progress");
+  third.close();
+  await control("release-observed");
+  const finish = account.observeOriginal(id, (state) => {
+    healthy(state);
+    if (state.status === "ready") complete.done();
+  });
+  await wait(complete.promise);
+  finish.close();
+  let inspected = false;
+  const renewed = account.observeOriginal(id, (state) => {
+    if (state.status === "checking") inspected = true;
+    healthy(state);
+    if (state.status === "ready") disk.done();
+  });
+  check(inspected, "a later open rechecks the original on disk");
+  await wait(disk.promise);
+  renewed.close();
+  check(
+    detachedNotifications === detachedCount,
+    "detached reader received a notification",
+  );
+  const aborted = gate(),
+    written = gate(),
+    retried = gate();
+  const otherId = "y".repeat(26);
+  const initiator = account.observeOriginal(otherId, (state) => {
+    healthy(state, true);
+    if (state.status === "receiving" && state.writtenBytes > 0n) written.done();
+    if (state.status === "cancelled") aborted.done();
+    if (state.status === "ready") retried.done();
+  });
+  initiator.start();
+  await wait(written.promise);
+  const observer = account.observeOriginal(otherId, (state) =>
+    healthy(state, true),
+  );
+  observer.cancel();
+  initiator.start();
+  await wait(aborted.promise);
+  await control("closed-y");
+  check(
+    !(await account.hasCachedOriginal(otherId)),
+    "cancel from second reader left no original",
+  );
+  initiator.start();
+  await wait(retried.promise);
+  check(await account.hasCachedOriginal(otherId), "explicit retry completes");
+  initiator.close();
+  observer.close();
 }
 
 export async function checkOriginalAcquisition(origin: string, user: string) {
@@ -89,7 +207,9 @@ async function exerciseOriginals(
   };
   await control("start");
   check(
-    !("acquireOriginal" in guest) && !("hasCachedOriginal" in guest),
+    !("acquireOriginal" in guest) &&
+      !("hasCachedOriginal" in guest) &&
+      !("observeOriginal" in guest),
     "anonymous API",
   );
   await rejectPresence(
@@ -110,6 +230,7 @@ async function exerciseOriginals(
       .status === "cancelled",
     "pre-cancel",
   );
+  await checkObservedOriginal(account, other, control);
   const seen: OriginalProgress[] = [];
   const first = gate();
   const fetching = account.acquireOriginal(known, {
@@ -294,6 +415,10 @@ export async function checkColdOriginalAcquisition(root: string, user: string) {
   );
   try {
     check(await account.hasCachedOriginal(known), "offline restart hit");
+    check(
+      await account.hasCachedOriginal("v".repeat(26)),
+      "observed original survived restart",
+    );
     check(
       !(await account.hasCachedOriginal("m".repeat(26))),
       "offline restart miss",
