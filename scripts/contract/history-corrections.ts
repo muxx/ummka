@@ -158,7 +158,7 @@ export function correctRedactedFileCount(
 
 // Both Post models serialize HasReactions with omitempty, independently of metadata.
 // https://github.com/mattermost/mattermost/blob/v10.10.1/server/public/model/post.go#L107-L115
-// https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/post.go#L157-L166
+// https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/post.go#L163-L171
 export function correctPostReactionPresence(
   baseline: Fields,
   newer: Fields,
