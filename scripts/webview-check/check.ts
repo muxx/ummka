@@ -109,9 +109,7 @@ async function checkResources() {
     return;
   }
   const inboxWindow = () =>
-    fixtureStep("thread-inbox-window", () =>
-      checkThreadInboxWindow(`https://127.0.0.1:${ports[0]}/inbox-window`),
-    );
+    checkThreadInboxWindow(`https://127.0.0.1:${ports[0]}/inbox-window`);
   if (scenario === "thread-inbox") {
     await inboxWindow();
     location.replace("/ipc-result.html?thread-inbox");
