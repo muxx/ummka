@@ -180,13 +180,6 @@
     gap: 3px;
     padding: 4px 5px;
   }
-  .channels-pane-head:has(> .directory-heading) > .channels-mobile-back {
-    color: var(--quote-text);
-  }
-  .channels-pane-head:has(> .directory-heading) > .channels-mobile-back:hover {
-    background: var(--accent-tint);
-    color: var(--accent);
-  }
   .directory-channel {
     min-height: 44px;
   }

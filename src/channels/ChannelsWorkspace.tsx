@@ -74,7 +74,6 @@ import {
 import {
   DirectoryCompass,
   DirectoryHeading,
-  DirectoryNavigationIcon,
   directoryCopy,
 } from "./DirectorySurface.tsx";
 import { DraftComposer, type DraftSelection } from "./DraftComposer.tsx";
@@ -3638,7 +3637,6 @@ export function ChannelsWorkspace({
                   )
                 : undefined
         }
-        navigationIcon={directoryOpen ? <DirectoryNavigationIcon /> : undefined}
         sidePanelHidden={fileDestination}
         sidePanel={
           (infoOpen || fileDestination) &&
