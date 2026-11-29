@@ -268,8 +268,12 @@ function OwnPostEditor({
       fileIds: [...retained, ...ready],
     });
   }
-  function changeMessage(value: string) {
-    if (actions.editMessage(form, value)) setMessage(value);
+  function changeMessage(value: string, expected?: string) {
+    if (expected !== undefined && actions.draftText() !== expected)
+      return false;
+    if (!actions.editMessage(form, value)) return false;
+    setMessage(value);
+    return true;
   }
   const previewFiles = [
     ...retained.map((id) => {
@@ -296,6 +300,7 @@ function OwnPostEditor({
     field,
     message,
     change: changeMessage,
+    emojiAccount: actions.emojiAccount,
     disabled: locking || hidden,
     readyFiles: !unavailable && previewFiles.length > 0,
     linkLabel: composerLinkLabel(language),

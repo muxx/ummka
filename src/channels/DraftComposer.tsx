@@ -301,10 +301,22 @@ function DraftField({
     const stageFiles = attachments?.prepareSubmission();
     void sending.begin(amended, textRevision, stageFiles);
   }
-  function changeMessage(message: string) {
+  function changeMessage(message: string, expected?: string) {
+    if (expected !== undefined) {
+      const live = editor.getSnapshot();
+      if (
+        deletedRoot ||
+        live.message !== expected ||
+        live.submitting ||
+        live.conflict ||
+        (live.stored.commandPending && live.message === live.stored.message)
+      )
+        return false;
+    }
     setSendError("");
     sending.clearFeedback();
     editor.edit(message);
+    return true;
   }
   const readyFiles = (files?.files ?? []).flatMap((file) =>
     file.upload.kind === "ready"
@@ -322,6 +334,7 @@ function DraftField({
     field: fieldRef,
     message: state.message,
     change: changeMessage,
+    emojiAccount,
     disabled: toolsDisabled,
     readyFiles: readyFiles.length > 0,
     linkLabel: composerLinkLabel(language),

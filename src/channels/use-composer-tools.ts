@@ -5,6 +5,8 @@ import {
   useRef,
   useState,
 } from "react";
+import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
+import type { ComposerEmojiHistoryAccount } from "./composer-emoji-history.ts";
 import {
   type ComposerFormat,
   type ComposerSelection,
@@ -15,10 +17,13 @@ function readSelection(field: HTMLTextAreaElement): ComposerSelection {
   return [field.selectionStart, field.selectionEnd, field.selectionDirection];
 }
 
+export type EmojiInsertion = { text: string; reference: RecentEmoji };
+
 export function useComposerTools({
   field,
   message,
   change,
+  emojiAccount,
   disabled,
   readyFiles,
   linkLabel,
@@ -26,7 +31,8 @@ export function useComposerTools({
 }: {
   field: RefObject<HTMLTextAreaElement | null>;
   message: string;
-  change: (message: string) => void;
+  change: (message: string, expected?: string) => boolean;
+  emojiAccount: ComposerEmojiHistoryAccount;
   disabled: boolean;
   readyFiles: boolean;
   linkLabel: string;
@@ -37,6 +43,9 @@ export function useComposerTools({
   const [emoji, setEmoji] = useState<{
     anchor: HTMLButtonElement;
     keyboard: boolean;
+    account: ComposerEmojiHistoryAccount;
+    input: HTMLTextAreaElement;
+    source: { text: string; range: ComposerSelection };
   } | null>(null);
   const previewRef = useRef<HTMLElement>(null);
   const selection = useRef<{ text: string; range: ComposerSelection } | null>(
@@ -44,7 +53,9 @@ export function useComposerTools({
   );
   const focus = useRef<"field" | "preview" | HTMLButtonElement | null>(null);
   const canPreview = Boolean(message.trim()) || readyFiles;
-  if (disabled && emoji) setEmoji(null);
+  const availableEmoji =
+    !disabled && emoji?.account === emojiAccount ? emoji : null;
+  if (emoji && !availableEmoji) setEmoji(null);
   if (!canPreview && preview) setPreview(false);
 
   function remember() {
@@ -106,28 +117,49 @@ export function useComposerTools({
     );
   }
   function openEmoji(anchor: HTMLButtonElement, keyboard: boolean) {
-    if (disabled || preview) return;
-    remember();
-    setEmoji({ anchor, keyboard });
-  }
-  function closeEmoji(value?: string) {
-    if (!emoji) return;
-    setEmoji(null);
-    if (disabled) return;
-    if (value === undefined) {
-      focus.current = emoji.anchor;
+    const input = field.current;
+    if (
+      disabled ||
+      preview ||
+      !input?.isConnected ||
+      input.hidden ||
+      input.disabled ||
+      input.readOnly
+    )
       return;
+    const source = { text: input.value, range: readSelection(input) };
+    selection.current = source;
+    setEmoji({ anchor, keyboard, account: emojiAccount, input, source });
+  }
+  function closeEmoji(choice?: EmojiInsertion) {
+    if (!availableEmoji) return false;
+    setEmoji(null);
+    if (!choice) {
+      focus.current = availableEmoji.anchor;
+      return false;
     }
     focus.current = "field";
     const input = field.current;
-    const saved = selection.current;
-    if (!input || saved?.text !== input.value) return;
+    const { source: saved } = availableEmoji;
+    if (
+      input !== availableEmoji.input ||
+      !input.isConnected ||
+      input.hidden ||
+      input.disabled ||
+      input.readOnly ||
+      !input.getClientRects().length ||
+      saved.text !== input.value ||
+      saved.text !== message
+    )
+      return false;
     const [start, end] = saved.range;
-    const caret = end + value.length;
-    apply({
-      text: input.value.slice(0, start) + value + input.value.slice(start),
-      selection: [caret, caret, "none"],
-    });
+    const updated =
+      saved.text.slice(0, start) + choice.text + saved.text.slice(end);
+    const changed = updated !== saved.text;
+    if (changed && !change(updated, saved.text)) return false;
+    const caret = start + choice.text.length;
+    selection.current = { text: updated, range: [caret, caret, "none"] };
+    return changed;
   }
   function keyDown(event: KeyboardEvent) {
     if (
@@ -169,7 +201,7 @@ export function useComposerTools({
     preview,
     previewRef,
     canPreview,
-    emoji: disabled ? null : emoji,
+    emoji: availableEmoji,
     toggleFormatting,
     togglePreview,
     format,

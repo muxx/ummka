@@ -1,13 +1,11 @@
-export type EmojiPaletteReference =
-  | { kind: "standard"; name: string }
-  | { kind: "custom"; id: string; name: string };
+import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
 
 export type EmojiGridEntry =
-  | (Extract<EmojiPaletteReference, { kind: "standard" }> & {
+  | (Extract<RecentEmoji, { kind: "standard" }> & {
       glyph: string;
       aliases: readonly string[];
     })
-  | Extract<EmojiPaletteReference, { kind: "custom" }>;
+  | Extract<RecentEmoji, { kind: "custom" }>;
 
 export type EmojiGridGroup = {
   id: string;
