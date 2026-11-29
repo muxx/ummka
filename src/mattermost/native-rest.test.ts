@@ -917,6 +917,7 @@ test("opens a native account by installation and user ID", async () => {
     "createTeamChannel",
     "deleteChannelBookmark",
     "deleteOwnPost",
+    "deleteSyncedDraft",
     "dismissPendingPost",
     "editOwnPostMessage",
     "executeServerCommand",
@@ -994,6 +995,7 @@ test("opens a native account by installation and user ID", async () => {
     "readSavedProfiles",
     "readSavedTeamRoles",
     "readSearchTimezone",
+    "readSyncedDrafts",
     "readTeamDirectory",
     "readTeamSidebar",
     "readThreadPage",
@@ -1038,6 +1040,7 @@ test("opens a native account by installation and user ID", async () => {
     "updateChannelBookmark",
     "updateChannelNotifications",
     "updateSidebarCategory",
+    "upsertSyncedDraft",
     "viewChannel",
     "withdrawOwnChannelJoinRequest",
   ]);

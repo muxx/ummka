@@ -7,6 +7,7 @@ use futures_util::FutureExt;
 pub(crate) trait EventConsumer {
     type Item;
     const LIMIT: usize;
+    fn connection_id(&self, _id: Option<&str>) {}
     fn project(
         &self,
         event: ServerEvent,
@@ -34,6 +35,19 @@ impl<A: AsyncFnMut(ServerEvent, Continuity) -> Result<(), EventConnectionError>>
             (self.0)(event, continuity).await?;
         }
         Ok(())
+    }
+}
+
+struct ActiveConsumer<'a, C: EventConsumer> {
+    consumer: &'a mut C,
+    has_identity: bool,
+}
+
+impl<C: EventConsumer> Drop for ActiveConsumer<'_, C> {
+    fn drop(&mut self) {
+        if self.has_identity {
+            self.consumer.connection_id(None);
+        }
     }
 }
 
@@ -86,6 +100,10 @@ pub(super) async fn consume_groups<C: EventConsumer>(
     account
         .with_event_reader(settings, start.as_ref(), |mut reader| async move {
             attempt.opened = true;
+            let mut active = ActiveConsumer {
+                consumer,
+                has_identity: false,
+            };
             while let Some(mut frame) = reader.next_frame(applied.as_ref()).await? {
                 let mut projected = Vec::new();
                 let mut through = None;
@@ -98,7 +116,11 @@ pub(super) async fn consume_groups<C: EventConsumer>(
                     } = frame
                     {
                         let hello = event.name == "hello";
-                        match consumer.project(event, continuity) {
+                        if hello || !active.has_identity {
+                            active.consumer.connection_id(Some(after.connection_id()));
+                            active.has_identity = true;
+                        }
+                        match active.consumer.project(event, continuity) {
                             Ok(Some(item)) => projected.push(item),
                             Ok(None) => {}
                             Err(error) => {
@@ -128,7 +150,7 @@ pub(super) async fn consume_groups<C: EventConsumer>(
                 }
                 if let Some(through) = through {
                     if !projected.is_empty()
-                        && let Err(error) = consumer.apply(projected).await
+                        && let Err(error) = active.consumer.apply(projected).await
                     {
                         attempt.consumer_failed = true;
                         return Err(error);

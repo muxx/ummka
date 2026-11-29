@@ -40,6 +40,7 @@ struct Listener {
     switch: EventActivity,
     receiver: Option<EventAvailability>,
     pending: Option<Receipt>,
+    connection_id: Option<String>,
 }
 
 struct Receipt {
@@ -51,8 +52,11 @@ struct Receipt {
 impl Listener {
     fn set_running(&mut self, active: bool) {
         self.switch.set_active(active);
-        if !active && let Some(receipt) = &mut self.pending {
-            receipt.valid = false;
+        if !active {
+            self.connection_id = None;
+            if let Some(receipt) = &mut self.pending {
+                receipt.valid = false;
+            }
         }
     }
 }
@@ -101,8 +105,29 @@ pub(crate) fn prepare_channel_observer<R: Runtime>(
         switch,
         receiver: Some(receiver),
         pending: None,
+        connection_id: None,
     });
     Ok(id)
+}
+
+#[tauri::command]
+pub(crate) fn read_account_event_connection_id<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+) -> Result<Option<String>, ExchangeError> {
+    let owner = session(&webview, rid)?;
+    owner
+        .http
+        .account()
+        .ok_or(ExchangeError::InvalidExchangeState)?;
+    let _open = owner.open_resources()?;
+    Ok(owner
+        .events
+        .lock()
+        .unwrap()
+        .listener
+        .as_ref()
+        .and_then(|listener| listener.connection_id.clone()))
 }
 
 #[tauri::command]
@@ -255,6 +280,15 @@ struct WindowSink {
 impl crate::realtime::EventConsumer for WindowSink {
     type Item = Address;
     const LIMIT: usize = 32;
+    fn connection_id(&self, id: Option<&str>) {
+        let mut window = self.owner.events.lock().unwrap();
+        let allowed = window.allowed;
+        if let Some(listener) = window.current(&self.observer) {
+            listener.connection_id = id
+                .filter(|_| allowed && listener.foreground)
+                .map(str::to_owned);
+        }
+    }
     fn project(
         &self,
         event: crate::realtime::ServerEvent,

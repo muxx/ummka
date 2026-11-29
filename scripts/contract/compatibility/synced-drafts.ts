@@ -7,6 +7,7 @@ import {
   type DraftUpsertRequest,
   ResponseError,
 } from "../../../vendor/mattermost/index.js";
+import { checkAccountSyncedDrafts } from "./account-synced-drafts.ts";
 import { subscribe } from "./event-stream.ts";
 import { uploadFixtureFile } from "./file-upload.ts";
 
@@ -303,6 +304,24 @@ export async function checkSyncedDrafts(
     } finally {
       await Promise.all([origin.close(), other.close()]);
     }
+
+    await checkAccountSyncedDrafts(
+      basePath,
+      version,
+      owner,
+      peer,
+      {
+        teamId,
+        inaccessibleTeamId: inaccessibleTeam.id,
+        otherTeamId: otherTeam.id,
+        channelId,
+        rootId,
+        dmId,
+        groupId: group.id,
+        fileId,
+      },
+      configure,
+    );
 
     await confirm({
       channelId: dmId,

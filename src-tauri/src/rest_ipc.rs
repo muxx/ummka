@@ -286,6 +286,11 @@ pub(crate) fn seed_check_sessions(
                 "fixture-second-session",
             ),
             (
+                &format!("{root}/synced-drafts"),
+                "Abc01234567890123456789012",
+                "fixture-synced-drafts",
+            ),
+            (
                 &format!("{root}/inbox-window"),
                 "ffffffffffffffffffffffffff",
                 "fixture-browser-action",

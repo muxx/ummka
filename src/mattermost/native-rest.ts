@@ -41,6 +41,7 @@ import {
 } from "./account-profile-image.ts";
 import { accountSearch } from "./account-search.ts";
 import { accountSidebarCategories } from "./account-sidebar-categories.ts";
+import { accountSyncedDrafts } from "./account-synced-drafts.ts";
 import { accountTeamChannelChanges } from "./account-team-channel-changes.ts";
 import { openAndroidOriginal } from "./android-original-viewer.ts";
 import { accountChannelAudience } from "./channel-audience.ts";
@@ -490,6 +491,9 @@ export async function openAccountRestConnection(
       );
     },
     observeChannelEvents: accountChannelEvents(rid),
+    ...accountSyncedDrafts(config, userId, withAccountLifetime, () =>
+      invoke<string | null>("read_account_event_connection_id", { rid }),
+    ),
     hasCachedOriginal,
     observeOriginal: originals.observe,
     acquireOriginal,
