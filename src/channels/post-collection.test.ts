@@ -3,6 +3,7 @@ import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { createSavedPostState } from "../mattermost/saved-post-state.ts";
 import { openPostCollection } from "./post-collection.ts";
+import { openResultTraversal } from "./result-traversal.ts";
 
 const channelId = "c".repeat(26);
 const first = { id: "a".repeat(26), channelId, message: "Older", cards: [] };
@@ -780,4 +781,75 @@ test("a visible write after deeper pagination reads around the current anchor", 
   ).toEqual([420, 480, 540]);
   expect(saved.getSnapshot().newer).toBe("available");
   saved.close();
+});
+
+test("marks Saved partial at the last retained page when newer rows are outside the window", async () => {
+  const account = mockAccount();
+  const rows = Array.from({ length: 7 }, (_, index) => ({
+    ...first,
+    id: String(index).padStart(26, "0"),
+  }));
+  const at = (offset: number) => ({ ...empty, items: [rows[offset / 60]] });
+  account.readPreferences.mockResolvedValue({
+    ids: new Set(rows.map(({ id }) => id)),
+    upperBound: 361,
+  });
+  account.readSavedPosts.mockImplementation(async () => at(0));
+  account.readSavedPostsAtOffset.mockImplementation(async (_scope, offset) =>
+    at(offset),
+  );
+  const model = openPostCollection(account, { kind: "all" });
+  await model.revalidate();
+  for (let index = 1; index <= 6; index++) await model.loadMore();
+  model.suspend();
+  model.retainReading(rows[5].id);
+  await model.revalidate(rows[5].id);
+  expect(model.getSnapshot()).toMatchObject({
+    continuation: "none",
+    newer: "available",
+  });
+  const trip = openResultTraversal(
+    { kind: "saved", model },
+    { rid: 1, teamId: "t".repeat(26), channelId, scroll: 0 },
+    new AbortController().signal,
+  );
+  const open = vi.fn(async () => true);
+  expect(await trip.open(rows[4].id, open)).toBe(true);
+  expect(trip.getSnapshot()).toMatchObject({
+    number: 1,
+    count: 3,
+    partial: true,
+    canGoBack: false,
+    canGoForward: true,
+  });
+  account.readSavedPostsAtOffset.mockClear();
+  expect(await trip.step(-1, open)).toBe(false);
+  expect(open).toHaveBeenCalledOnce();
+  expect(account.readSavedPostsAtOffset).not.toHaveBeenCalled();
+
+  const previous = deferredPage();
+  account.readSavedPostsAtOffset.mockReturnValueOnce(previous.promise);
+  const loading = model.loadNewer();
+  expect(model.getSnapshot().newer).toBe("loading");
+  expect(trip.getSnapshot()?.partial).toBe(true);
+  previous.reject(
+    new TypeError("Native REST request failed", { cause: "network" }),
+  );
+  await loading;
+  expect(model.getSnapshot().newer).toBe("network");
+  expect(trip.getSnapshot()?.partial).toBe(true);
+
+  for (let index = 0; index < 4; index++) await model.loadNewer();
+  expect(model.getSnapshot()).toMatchObject({ continuation: "none" });
+  expect(model.getSnapshot().newer).toBeUndefined();
+  expect(trip.getSnapshot()).toMatchObject({
+    rowId: rows[4].id,
+    number: 5,
+    count: 7,
+    partial: false,
+    canGoBack: true,
+    canGoForward: true,
+  });
+  trip.close();
+  model.close();
 });

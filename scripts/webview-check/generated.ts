@@ -46,6 +46,7 @@ import { checkCollectionRemoval } from "./post-collections.ts";
 import { checkPostContext } from "./post-context.ts";
 import { checkPostMutations } from "./post-mutations.ts";
 import { checkPostReactions } from "./post-reactions.ts";
+import { checkResultTraversal } from "./result-traversal.ts";
 import { checkSubmissions } from "./submission.ts";
 import { checkFileSubmissions } from "./submission-files.ts";
 import { checkTeamReads } from "./team-reads.ts";
@@ -153,6 +154,9 @@ async function checkTeamLoadOwnership(rid: number, other: number) {
 
 export async function checkGeneratedRequests(ports: string[]) {
   const origin = `https://127.0.0.1:${ports[0]}`;
+  await fixtureStep("result-traversal", () =>
+    checkResultTraversal(`${origin}/collection-window`),
+  );
   await androidFixtureStep("collection-window", () =>
     checkCollectionWindow(`${origin}/collection-window`, ports[1]),
   );
