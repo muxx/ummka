@@ -360,6 +360,12 @@ teamChannels[0]?.lastRootPostAt satisfies number | undefined;
 const members = await channels.getChannelMembersForUser({ userId: "me", teamId: "team" });
 import type { TeamsApi } from "./compiled/index.js";
 declare const teams: TeamsApi;
+(await teams.getTeamsForUser({ userId: "me" }))[0]?.lastTeamIconUpdate satisfies number | undefined;
+(await teams.getTeamIcon({ teamId: "team", u: 1577934245000 })) satisfies Blob;
+// @ts-expect-error An icon belongs to one team.
+teams.getTeamIcon({});
+// @ts-expect-error Icon versions are millisecond numbers.
+teams.getTeamIcon({ teamId: "team", u: "1577934245000" });
 (await teams.addTeamMember({teamId: "team", addTeamMemberRequest: {teamId: "team", userId: "user"}})).teamId satisfies string | undefined;
 (await teams.removeTeamMember({teamId: "team", userId: "user"})).status satisfies string | undefined;
 // @ts-expect-error Mattermost compares the body team ID with the path.

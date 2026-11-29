@@ -130,6 +130,7 @@ import { checkSidebarDisplaySettings } from "./sidebar-display-settings.ts";
 import { checkSyncedDrafts } from "./synced-drafts.ts";
 import { checkTeamChannelChanges } from "./team-channel-changes.ts";
 import { checkTeamChannelSearch } from "./team-channel-search.ts";
+import { checkTeamIcon } from "./team-icon.ts";
 import { checkThreadFollow } from "./thread-follow.ts";
 import { checkThreadList } from "./thread-list.ts";
 import { checkThreadObservation } from "./thread-observation.ts";
@@ -1952,6 +1953,14 @@ await checkProfileReads(
   { id: user.id, username },
   { id: bot.user_id, username: bot.username },
   version,
+);
+await checkTeamIcon(
+  version,
+  session,
+  token,
+  { id: reader.id, token: readerToken },
+  observerToken,
+  create,
 );
 
 await checkPostMutations(base, posts, readerPosts, channelId, user.id, version);

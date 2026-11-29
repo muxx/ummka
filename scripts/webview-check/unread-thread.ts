@@ -10,6 +10,7 @@ export async function checkUnreadThread(
     foreign = "z".repeat(26);
   const window = openThreadReplyWindow(
     {
+      readSavedProfiles: account.readSavedProfiles,
       readThreadPage: (query: ThreadPageRequest, signal?: AbortSignal) =>
         account.readThreadPage({ ...query, perPage: 1 }, signal),
     },

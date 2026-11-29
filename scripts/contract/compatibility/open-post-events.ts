@@ -101,6 +101,7 @@ export function openPostEventFlow(
         assert.equal(rows.get(postId)?.message, text);
         thread = openThreadReplyWindow(
           {
+            readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
             readThreadPage: (query, active) =>
               readThreadPage(viewer, query, active),
           },

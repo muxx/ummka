@@ -66,7 +66,8 @@ test("one thread commit delivers the accepted root and reply cards instead of th
     .mockResolvedValueOnce({
       kind: "thread",
       cards: [current, snapshot("", 20, 2)],
-    });
+    })
+    .mockResolvedValueOnce({ profiles: {}, usernames: {} });
   const started = deferred<void>();
   const delayed = deferred<{
     order: string[];
@@ -103,6 +104,7 @@ test("one thread commit delivers the accepted root and reply cards instead of th
     "begin_cached_post_observation",
     "finish_cached_post_observation",
     "store_channel_history_page",
+    "read_saved_profiles",
   ]);
   window.close();
 });
@@ -225,6 +227,7 @@ test.each(["up", "down"] as const)(
     const down = deferred<ReturnType<typeof page>>();
     const window = openThreadReplyWindow(
       {
+        readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
         readThreadPage: (query) =>
           query.direction === "up" ? up.promise : down.promise,
       },
