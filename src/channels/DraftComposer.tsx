@@ -231,22 +231,6 @@ function DraftField({
     attachments?.snapshot ?? noFiles,
   );
   const checkButton = useRef<HTMLButtonElement>(null);
-  useEffect(
-    () =>
-      attachments?.observe(conversation.name, {
-        visible: () => Boolean(fieldRef.current?.getClientRects().length),
-        notify: (notice) =>
-          announceFile(draftFileAnnouncement(notice, language)),
-        beforeResyncPublish() {
-          if (
-            checkButton.current &&
-            document.activeElement === checkButton.current
-          )
-            fieldRef.current?.focus({ preventScroll: true });
-        },
-      }),
-    [attachments, conversation.name, fieldRef, language, announceFile],
-  );
   const [focusRequest, requestFocus] = useState(afterRetry ? 1 : 0);
   const retryButton = useRef<HTMLButtonElement>(null);
   const id = useId();
@@ -342,6 +326,35 @@ function DraftField({
     linkLabel: composerLinkLabel(language),
     submit: () => submit(),
   });
+  useEffect(
+    () =>
+      attachments?.observe(conversation.name, {
+        visible: () =>
+          Boolean(
+            fieldRef.current?.closest(".draft-box")?.getClientRects().length,
+          ),
+        notify: (notice) =>
+          announceFile(draftFileAnnouncement(notice, language)),
+        beforeResyncPublish() {
+          if (
+            checkButton.current &&
+            document.activeElement === checkButton.current
+          )
+            (fieldRef.current?.hidden
+              ? tools.previewRef.current
+              : fieldRef.current
+            )?.focus({ preventScroll: true });
+        },
+      }),
+    [
+      attachments,
+      conversation.name,
+      fieldRef,
+      language,
+      announceFile,
+      tools.previewRef,
+    ],
+  );
   const empty = !state.stored.message;
   const conflictTitle = !empty
     ? copy.changed

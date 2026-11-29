@@ -13,7 +13,7 @@ const copy = {
     format: "Formatting",
     emoji: "Insert emoji",
     preview: "Preview",
-    edit: "Back to editing",
+    edit: "Back to text",
     region: "Message preview",
     linkLabel: "Link text",
     help: "Markdown help",
@@ -32,7 +32,7 @@ const copy = {
     format: "Форматирование",
     emoji: "Вставить эмодзи",
     preview: "Предпросмотр",
-    edit: "К редактированию",
+    edit: "К тексту",
     region: "Предпросмотр сообщения",
     linkLabel: "Текст ссылки",
     help: "Справка по Markdown",
@@ -59,6 +59,7 @@ const icons = {
     "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Zm-4-8a4 4 0 0 0 8 0M9 9h.01M15 9h.01",
   preview:
     "M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12Zm13 0a3 3 0 1 0-6 0 3 3 0 0 0 6 0Z",
+  pencil: "M4 20l4-.8L20 7l-3-3L5 16zm10-13 3 3",
   bold: "M6 12h8a4 4 0 0 0 0-8H6v16h9a4 4 0 0 0 0-8H6",
   italic: "M11 4h8M5 20h8M15 4 9 20",
   strike:
@@ -182,7 +183,7 @@ export function ComposerToolButtons({
         disabled={!tools.preview && (disabled || !tools.canPreview)}
         onClick={tools.togglePreview}
       >
-        <Icon name="preview" />
+        <Icon name={tools.preview ? "pencil" : "preview"} />
         <span>{tools.preview ? text.edit : text.preview}</span>
       </button>
     </div>
