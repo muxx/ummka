@@ -235,6 +235,15 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
             ("select_joined_team", json!({"rid":0, "teamId":"x"})),
             ("read_recent_emoji", json!({"rid":0})),
             ("read_composer_preferences", json!({"rid":0})),
+            ("begin_composer_preferences_read", json!({"rid":0})),
+            (
+                "store_composer_preferences_read",
+                json!({"rid":0,"load":0,"preferences":{}}),
+            ),
+            (
+                "cancel_composer_preferences_read",
+                json!({"rid":0,"load":0}),
+            ),
             (
                 "begin_composer_preference_write",
                 json!({"rid":0,"change":{"kind":"emojiTone","tone":"default"}}),
@@ -512,6 +521,8 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
             "read_recent_emoji",
             "remember_recent_emoji",
             "read_composer_preferences",
+            "begin_composer_preferences_read",
+            "store_composer_preferences_read",
             "begin_composer_preference_write",
             "store_composer_preference",
         ] {
@@ -520,7 +531,7 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
                     main,
                     command,
                     LOCAL,
-                    json!({"rid":rid,"reservation":0,"choice":{"kind":"standard","name":"wave"},"change":{"kind":"emojiTone","tone":"default"}})
+                    json!({"rid":rid,"load":0,"preferences":{},"reservation":0,"choice":{"kind":"standard","name":"wave"},"change":{"kind":"emojiTone","tone":"default"}})
                 )
                 .unwrap_err(),
                 expected
