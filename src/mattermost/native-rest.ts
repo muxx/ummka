@@ -27,6 +27,7 @@ import {
   readProfileImage,
 } from "./account-profile-image.ts";
 import { accountSearch } from "./account-search.ts";
+import { accountSidebarCategories } from "./account-sidebar-categories.ts";
 import { accountTeamChannelChanges } from "./account-team-channel-changes.ts";
 import { accountChannelAudience } from "./channel-audience.ts";
 import { readChannelBookmarks } from "./channel-bookmarks.ts";
@@ -54,7 +55,10 @@ import {
   fetchTeamRoleSnapshot,
   type TeamRoleSnapshot,
 } from "./channel-permissions.ts";
-import { applyPostEventHistory } from "./channel-post-event-history.ts";
+import {
+  applyPostEventHistory,
+  type PostEventWrite,
+} from "./channel-post-event-history.ts";
 import { channelPostChange } from "./channel-post-records.ts";
 import type { ChannelProfile } from "./channel-profiles.ts";
 import type { ChannelsTarget } from "./channels-link.ts";
@@ -107,6 +111,8 @@ import {
   type MembershipTarget,
 } from "./own-membership.ts";
 import {
+  assertOwnPostTarget,
+  ConfirmedPostHistoryError,
   deleteOwnPost,
   editOwnPostMessage,
   type OwnPostTarget,
@@ -246,7 +252,13 @@ export async function openAccountRestConnection(
     invoke<TeamSidebar | null>("read_team_sidebar", { rid, teamId });
   const readWorkspaceSettings = () =>
     invoke<SavedWorkspaceSettings>("read_workspace_settings", { rid });
-  const delivery = accountDelivery(rid, readWhileOpen, posts, userId, activity);
+  const { submitStagedDraft, ...delivery } = accountDelivery(
+    rid,
+    readWhileOpen,
+    posts,
+    userId,
+    activity,
+  );
   const commands = new CommandsApi(config);
   const search = accountSearch(config, readWhileOpen);
   const historyWriter = {
@@ -270,6 +282,65 @@ export async function openAccountRestConnection(
   };
   let latestPolicyRead: symbol | undefined;
   let liveFileUpload: ServerPolicy["fileUpload"];
+  async function changeOwnPostHistory(
+    target: OwnPostTarget,
+    submit: (
+      target: OwnPostTarget,
+      active: AbortSignal,
+    ) => Promise<ReturnType<typeof channelPostChange>>,
+    signal?: AbortSignal,
+  ) {
+    const { id, userId: authorId, channelId, rootId } = target;
+    const address = { id, userId: authorId, channelId, rootId };
+    return withAccountLifetime(async (active) => {
+      active.throwIfAborted();
+      assertOwnPostTarget(userId, address);
+      const load = await invoke<number>("begin_own_post_history_change", {
+        rid,
+        target: address,
+      });
+      let change: ReturnType<typeof channelPostChange>;
+      try {
+        active.throwIfAborted();
+        change = await submit(address, active);
+      } catch (error) {
+        await historyWriter.cancel(load).catch(() => {});
+        throw error;
+      }
+      return historyChanges.publishAfterCommit(channelId, async () => {
+        type OwnPostCommit =
+          | { kind: "current"; post: LocalPost }
+          | { kind: "removed" | "unavailable" };
+        let commit: OwnPostCommit;
+        try {
+          active.throwIfAborted();
+          commit = await invoke<OwnPostCommit>(
+            "store_own_post_history_change",
+            {
+              rid,
+              load,
+              change,
+            },
+          );
+        } catch (error) {
+          await historyWriter.cancel(load).catch(() => {});
+          active.throwIfAborted();
+          throw new ConfirmedPostHistoryError(error);
+        }
+        active.throwIfAborted();
+        const saved =
+          commit.kind === "current" && change.kind === "save"
+            ? { ...commit.post, kind: "save" as const }
+            : commit.kind === "removed" && change.kind === "remove"
+              ? change
+              : null;
+        if (!saved) throw new ConfirmedPostHistoryError("unavailable");
+        historyChanges.notify(channelId, active, [saved]);
+        return saved;
+      });
+    }, signal);
+  }
+
   function readSavedProfiles(query: VisibleProfileQuery) {
     return readWhileOpen(() =>
       invoke<SavedProfiles>("read_saved_profiles", { rid, query }),
@@ -296,6 +367,7 @@ export async function openAccountRestConnection(
     isSavedPostPending: savedPosts.isPending,
     subscribeToSavedPostState: savedPosts.subscribe,
     ...accountBookmarkChanges(config, userId, withAccountLifetime),
+    ...accountSidebarCategories(config, userId, withAccountLifetime),
     ...accountPostReactions(config, userId, readWhileOpen),
     ...search,
     openRecentMentions(includeDeletedChannels: boolean, signal?: AbortSignal) {
@@ -316,22 +388,29 @@ export async function openAccountRestConnection(
       message: string,
       signal?: AbortSignal,
     ) {
-      const change = await readWhileOpen(
-        () => editOwnPostMessage(posts, userId, target, message, signal),
+      const change = await changeOwnPostHistory(
+        target,
+        (address, active) =>
+          editOwnPostMessage(posts, userId, address, message, active),
         signal,
       );
-      historyChanges.notify(change.channelId, signal, [change]);
+      if (change.kind !== "save")
+        throw new ConfirmedPostHistoryError("invalid_history_result");
       return change;
     },
     async deleteOwnPost(target: OwnPostTarget, signal?: AbortSignal) {
-      const { channelId, id } = target;
-      await readWhileOpen(
-        () => deleteOwnPost(posts, userId, target, signal),
+      await changeOwnPostHistory(
+        target,
+        async (address, active) => {
+          await deleteOwnPost(posts, userId, address, active);
+          return {
+            kind: "remove",
+            channelId: address.channelId,
+            id: address.id,
+          };
+        },
         signal,
       );
-      historyChanges.notify(channelId, signal, [
-        { kind: "remove", channelId, id },
-      ]);
     },
     readPostEditHistory(target: OwnPostTarget, signal?: AbortSignal) {
       return readWhileOpen(
@@ -738,8 +817,20 @@ export async function openAccountRestConnection(
       }
     },
     ...delivery,
-    openDraftFileWorkspace() {
-      return openDraftFileWorkspace(rid, readWhileOpen);
+    async openDraftFileWorkspace() {
+      const workspace = await openDraftFileWorkspace(rid, readWhileOpen);
+      return {
+        ...workspace,
+        submit(
+          draft: DraftLocation,
+          revision: string | null,
+          selected: readonly string[],
+        ) {
+          return submitStagedDraft(() =>
+            workspace.stage(draft, revision, selected),
+          );
+        },
+      };
     },
     submitDraftCommand(
       location: DraftLocation & { teamId: string },
@@ -923,28 +1014,35 @@ export async function openAccountRestConnection(
       addresses: readonly ChannelPostChange[],
       signal: AbortSignal,
     ) {
-      return withAccountLifetime(async (active) => {
-        const applied = await applyPostEventHistory(
-          posts,
-          {
-            begin: historyWriter.begin,
-            cancel: historyWriter.cancel,
-            store: (load, changes) =>
-              invoke<ChannelRefreshResult>("store_channel_history_changes", {
-                rid,
-                load,
-                changes,
-              }),
-          },
-          channelId,
-          addresses,
-          active,
-        );
-        active.throwIfAborted();
-        if (applied.result.kind === "applied" && applied.changes.length)
-          historyChanges.notify(channelId, active, applied.changes);
-        return applied;
-      }, signal);
+      return withAccountLifetime(
+        (active) =>
+          applyPostEventHistory(
+            posts,
+            {
+              begin: historyWriter.begin,
+              cancel: historyWriter.cancel,
+              store: (load, changes) =>
+                historyChanges.publishAfterCommit(channelId, async () => {
+                  if (active.aborted) {
+                    await historyWriter.cancel(load).catch(() => {});
+                    active.throwIfAborted();
+                  }
+                  const stored = await invoke<PostEventWrite>(
+                    "store_channel_history_changes",
+                    { rid, load, changes },
+                  );
+                  active.throwIfAborted();
+                  if (stored.kind === "applied" && stored.changes.length)
+                    historyChanges.notify(channelId, active, stored.changes);
+                  return stored;
+                }),
+            },
+            channelId,
+            addresses,
+            active,
+          ),
+        signal,
+      );
     },
     subscribeToChannelHistory: historyChanges.subscribe,
     notifyChannelHistoryChanged(channelId: string) {

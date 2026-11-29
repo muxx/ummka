@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { arrayBuffer } from "node:stream/consumers";
+
+export const composerFileIds = {
+  "composer-slow": "uploadslow".padEnd(26, "0"),
+  "composer-ready": "uploadready".padEnd(26, "0"),
+  "composer-reply": "uploadreply".padEnd(26, "0"),
+};
+const town = "c".repeat(26);
+const member = "f".repeat(26);
+
+export function composerFilePickerFixture(
+  signal: (name: string, step: "received" | "closed") => void,
+) {
+  const attempts = new Map<string, number>();
+  const requestIds = new Set<string>();
+  return async (req: IncomingMessage, res: ServerResponse, url: URL) => {
+    if (url.pathname !== "/browser-action-check/api/v4/files") return;
+    assert.equal(req.method, "POST");
+    assert.equal(url.search, "");
+    assert.equal(req.headers.authorization, "Bearer fixture-browser-action");
+    assert.equal(req.headers.cookie, undefined);
+    const form = await new Response(await arrayBuffer(req), {
+      headers: { "Content-Type": req.headers["content-type"] ?? "" },
+    }).formData();
+    assert.deepEqual([...form.keys()], ["channel_id", "client_ids", "files"]);
+    assert.equal(form.get("channel_id"), town);
+    const file = form.get("files");
+    assert(file instanceof File && file.name.endsWith(".txt"));
+    const name = file.name.slice(0, -4);
+    assert(Object.hasOwn(composerFileIds, name));
+    const id = composerFileIds[name as keyof typeof composerFileIds];
+    assert.equal(await file.text(), name);
+    const requestId = form.get("client_ids");
+    assert(typeof requestId === "string" && /^[a-f0-9-]{36}$/u.test(requestId));
+    assert(!requestIds.has(requestId));
+    requestIds.add(requestId);
+    const attempt = (attempts.get(name) ?? 0) + 1;
+    attempts.set(name, attempt);
+    const visit = `${name}-${attempt}`;
+    if (name === "composer-reply" && attempt === 1) {
+      res.destroy();
+    } else if (name === "composer-slow") {
+      res.once("close", () => signal(visit, "closed"));
+      signal(visit, "received");
+    } else {
+      res.writeHead(201, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          client_ids: [requestId],
+          file_infos: [
+            {
+              id,
+              name: file.name,
+              size: file.size,
+              user_id: member,
+              channel_id: town,
+            },
+          ],
+        }),
+      );
+    }
+    return visit;
+  };
+}

@@ -77,7 +77,10 @@ export function openPostEventFlow(
         viewer,
         {
           ...permits,
-          store: async (permit, changes) => store(permit, changes),
+          async store(permit, changes) {
+            store(permit, changes);
+            return { kind: "applied", changes };
+          },
         },
         id,
         addresses,

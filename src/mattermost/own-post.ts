@@ -8,6 +8,16 @@ export type OwnPostTarget = Pick<
   "id" | "userId" | "channelId" | "rootId"
 >;
 
+export class ConfirmedPostHistoryError extends Error {
+  override name = "ConfirmedPostHistoryError";
+
+  constructor(cause: unknown) {
+    super("The confirmed Mattermost change could not be recorded locally.", {
+      cause,
+    });
+  }
+}
+
 export function assertOwnPostTarget(
   accountId: string,
   { id, userId, channelId, rootId }: OwnPostTarget,

@@ -10,7 +10,8 @@ import { deniedPost, systemReply } from "../webview-check/link-examples.ts";
 import type { SendMacKey } from "../webview-check/macos.ts";
 import { respondToAccount } from "./account.ts";
 import {
-  type AndroidImeBack,
+  type AndroidIme,
+  type AssertAndroidIme,
   type ClipboardPolicyStep,
   clipboardPolicySteps,
   type PreviewSwipeAndroid,
@@ -22,6 +23,7 @@ import {
 import { respondToChannelMembers } from "./channel-members.ts";
 import { respondToChannelView } from "./channel-view.ts";
 import { collectionWindowFixture } from "./collection-window.ts";
+import { composerFilePickerFixture } from "./composer-file-picker.ts";
 import { draftWorkspaceFixture } from "./draft-workspace.ts";
 import { respondToGroupAssociations } from "./group-associations.ts";
 import { respondToGroupAudience } from "./group-audience.ts";
@@ -93,6 +95,8 @@ export function webviewServers(
     "bridge-slow-1",
     "bridge-hold-1",
     "bridge-hold-2",
+    "composer-slow-1",
+    "composer-reply-follow-source",
     "recipient-hold",
     "remote-recipient",
     "remote-recipient-cancel",
@@ -112,6 +116,7 @@ export function webviewServers(
     ]),
   );
   const visits: string[] = [];
+  let composerReply: "awaiting-follow-source" | "following" | undefined;
   const guestTagValues = [undefined, "false", "true", "TRUE", "false"];
   let workspaceConfigReads = 0;
   const systemPostReads = new Set<string>();
@@ -133,6 +138,8 @@ export function webviewServers(
   );
   let emptyBrowserTeams = false;
   let offlineHistoryRequests = 0;
+  let categoryStage: "absent" | "created" | "edited" | "moved" | "ordered" =
+    "absent";
   let connections = 0;
   let before = false;
   const formattingTimes: { width: number; first: number; unchanged: number }[] =
@@ -158,6 +165,8 @@ export function webviewServers(
   const selectionSteps = ["press", "deny", "press", "allow", "press"];
   let selectionStep = 0;
   let tapAndroid: TapAndroid | undefined;
+  let assertAndroidIme: AssertAndroidIme | undefined;
+  let attachmentSearch: "idle" | "typing" | "submitted" | "results" = "idle";
   const codeTaps = ["preview", "copy"];
   let codeTap = 0;
   let codeBack = false;
@@ -216,8 +225,15 @@ export function webviewServers(
   ];
   let stepIndex = 0;
   let pressWorkspaceBack: (() => Promise<void>) | undefined;
-  let pressSearchImeBack: AndroidImeBack | undefined;
+  let androidIme: AndroidIme | undefined;
+  const directoryImeSteps = [
+    "directory-ime-back",
+    "directory-tap-result",
+    "directory-handoff-back",
+  ];
+  let directoryImeStep = 0;
   let searchImeClosed = false;
+  let composerImeClosed = false;
   let clipboard: ClipboardPolicyStep | undefined;
   let disconnect: Socket | undefined;
   let profileImageSocket: Socket | undefined;
@@ -282,6 +298,9 @@ export function webviewServers(
     events.emit(`${name}-${step}`),
   );
   const draftWorkspace = draftWorkspaceFixture(userId, (name, step) =>
+    events.emit(`${name}-${step}`),
+  );
+  const composerUploads = composerFilePickerFixture((name, step) =>
     events.emit(`${name}-${step}`),
   );
   const refresh = historyRefreshFixture(userId, () =>
@@ -1384,8 +1403,110 @@ export function webviewServers(
       return;
     }
     const customCategory = "m".repeat(26);
+    const sourceCategory = "n".repeat(26);
+    const movingChannel = "x".repeat(26);
+    const retainedChannel = "y".repeat(26);
+    const unlistedChannel = "z".repeat(26);
     const builtin = `direct_messages_${userId.toLowerCase()}_${teamId.toLowerCase()}`;
     const categoryRoute = `/team/chat/api/v4/users/me/teams/${teamId}/channels/categories`;
+    const moved = categoryStage === "moved" || categoryStage === "ordered";
+    const launch = {
+      id: customCategory,
+      type: "custom",
+      user_id: userId,
+      team_id: teamId,
+      display_name: categoryStage === "created" ? "Launch" : "Updated launch",
+      channel_ids: moved
+        ? [channelId, movingChannel, unlistedChannel]
+        : [channelId, unlistedChannel],
+      sort_order: 10,
+      sorting: moved ? "manual" : "",
+      collapsed: false,
+      muted: true,
+    };
+    const source = {
+      ...launch,
+      id: sourceCategory,
+      display_name: "Unlisted",
+      channel_ids: moved ? [retainedChannel] : [movingChannel, retainedChannel],
+      sort_order: 20,
+      sorting: "",
+      muted: false,
+    };
+    if (
+      categoryStage !== "absent" &&
+      url.pathname === categoryRoute &&
+      req.method === "GET"
+    ) {
+      assert.equal(
+        req.headers.authorization,
+        "Bearer fixture-prefixed-session",
+      );
+      assert.equal(req.headers.cookie, undefined);
+      visits.push("full-personal-categories");
+      res.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          order: [customCategory, sourceCategory],
+          categories: [source, launch],
+        }),
+      );
+      return;
+    }
+    if (url.pathname === categoryRoute && req.method === "POST") {
+      assert.equal(categoryStage, "absent");
+      assert.equal(
+        req.headers.authorization,
+        "Bearer fixture-prefixed-session",
+      );
+      assert.equal(req.headers.cookie, undefined);
+      assert.equal(req.headers["content-type"], "application/json");
+      const body = {
+        user_id: userId,
+        team_id: teamId,
+        display_name: "Launch",
+        channel_ids: [channelId],
+      };
+      assert.deepEqual(await json(req), body);
+      categoryStage = "created";
+      visits.push("create-custom-category");
+      res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ ...body, id: customCategory, type: "custom" }));
+      return;
+    }
+    if (
+      (url.pathname === categoryRoute ||
+        url.pathname === `${categoryRoute}/order`) &&
+      req.method === "PUT"
+    ) {
+      assert.equal(
+        req.headers.authorization,
+        "Bearer fixture-prefixed-session",
+      );
+      assert.equal(req.headers.cookie, undefined);
+      assert.equal(req.headers["content-type"], "application/json");
+      const reorder = url.pathname.endsWith("/order");
+      assert.equal(categoryStage, reorder ? "moved" : "edited");
+      const result = reorder
+        ? [sourceCategory, customCategory]
+        : [
+            { ...source, channel_ids: [retainedChannel] },
+            {
+              ...launch,
+              channel_ids: [channelId, movingChannel, unlistedChannel],
+              sorting: "manual",
+            },
+          ];
+      assert.deepEqual(await json(req), result);
+      categoryStage = reorder ? "ordered" : "moved";
+      visits.push(
+        reorder ? "order-personal-categories" : "move-personal-channels",
+      );
+      res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify(result));
+      return;
+    }
     if (
       url.pathname === `${categoryRoute}/${builtin}` ||
       url.pathname === `${categoryRoute}/${customCategory}`
@@ -1410,9 +1531,18 @@ export function webviewServers(
         };
         assert.deepEqual(await json(req), result);
         visits.push("collapse-sidebar-category");
+      } else if (req.method === "PUT") {
+        assert.equal(categoryStage, "created");
+        assert.equal(req.headers["content-type"], "application/json");
+        result = { ...launch, display_name: "Updated launch" };
+        assert.deepEqual(await json(req), result);
+        categoryStage = "edited";
+        visits.push("edit-personal-category");
       } else {
         assert.equal(req.method, "DELETE");
+        assert.equal(categoryStage, "ordered");
         assert.equal(await text(req), "");
+        categoryStage = "absent";
         result = { status: "OK" };
         visits.push("remove-sidebar-category");
       }
@@ -1579,6 +1709,11 @@ export function webviewServers(
       visits.push(draftUpload);
       return;
     }
+    const composerUpload = await composerUploads(req, res, url);
+    if (composerUpload) {
+      visits.push(composerUpload);
+      return;
+    }
     const mutation = await respondToPostMutation(
       req,
       res,
@@ -1642,11 +1777,25 @@ export function webviewServers(
       visits.includes("allow-design-posts"),
       {
         joinedPublicRoom: visits.includes("directory-join"),
-        acceptedThreadReply: visits.includes("live-window-send-reply"),
+        acceptedThreadReply:
+          visits.includes("live-window-send-reply") ||
+          composerReply !== undefined,
         visible: liveVisibility,
       },
     );
     if (workspace) {
+      if (workspace === "composer-send-reply")
+        composerReply = "awaiting-follow-source";
+      if (
+        workspace === "live-window-follow-source" &&
+        composerReply === "awaiting-follow-source"
+      ) {
+        composerReply = "following";
+        const reply = "composer-reply-follow-source";
+        visits.push(reply);
+        events.emit(`${reply}-received`);
+        return;
+      }
       // Viewing a wide channel also reads its count. Route checks apply to every request.
       if (
         workspace !== "background-thread-totals" &&
@@ -2202,6 +2351,7 @@ export function webviewServers(
     const knownStep =
       step &&
       (collectionBackSteps.includes(step) ||
+        directoryImeSteps.includes(step) ||
         backSteps.some((label) => step === `back-${label}`) ||
         [
           "format-right",
@@ -2225,6 +2375,10 @@ export function webviewServers(
           "disconnect",
           "external-handoff",
           "search-ime-back",
+          "composer-ime-back",
+          "attachment-search-input",
+          "attachment-search-submit",
+          "attachment-search-results",
           "recipient-picker-ime-back",
           "recipient-picker-back",
           "recipient-picker-confirm",
@@ -2316,38 +2470,96 @@ export function webviewServers(
       console.log(
         "Verified the recipient picker, its signed requests and its single creation across a failed sidebar read.",
       );
-    } else if (step === "recipient-picker-ime-back") {
-      const dismiss = pressSearchImeBack;
+    } else if (
+      step === "recipient-picker-ime-back" ||
+      step === "search-ime-back" ||
+      step === "composer-ime-back" ||
+      step === "directory-ime-back" ||
+      step === "directory-handoff-back"
+    ) {
+      const ime = androidIme;
       const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
-      assert(dismiss && point);
-      if (!(await press(() => dismiss(Number(point[1]), Number(point[2])))))
+      assert(ime && point);
+      if (step === "search-ime-back")
+        assert(backSteps[stepIndex] === "dialog" && !searchImeClosed);
+      if (step === "composer-ime-back")
+        assert(backSteps[stepIndex] === "post-actions" && !composerImeClosed);
+      const directory =
+        step === "directory-ime-back" || step === "directory-handoff-back";
+      if (directory)
+        assert(
+          backSteps[stepIndex - (step === "directory-handoff-back" ? 1 : 0)] ===
+            "directory-dialog" && directoryImeSteps[directoryImeStep] === step,
+        );
+      if (
+        !(await press(async () => {
+          await ime.show(Number(point[1]), Number(point[2]));
+          await ime.back(step === "directory-handoff-back" ? 2 : 1);
+        }))
+      )
         return;
+      if (step === "search-ime-back") searchImeClosed = true;
+      if (step === "composer-ime-back") composerImeClosed = true;
+      if (directory) directoryImeStep++;
+    } else if (step === "directory-tap-result") {
+      const tap = tapAndroid;
+      const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
+      assert(tap && point && directoryImeSteps[directoryImeStep] === step);
+      if (!(await press(() => tap(Number(point[1]), Number(point[2]))))) return;
+      directoryImeStep++;
     } else if (step === "recipient-picker-back") {
       assert(pressWorkspaceBack);
       if (!(await press(pressWorkspaceBack))) return;
-    } else if (step === "search-ime-back") {
-      const dismiss = pressSearchImeBack;
+    } else if (
+      step === "attachment-search-input" ||
+      step === "attachment-search-submit"
+    ) {
+      const tap = tapAndroid;
+      const verify = assertAndroidIme;
       const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
-      assert(
-        dismiss &&
-          point &&
-          backSteps[stepIndex] === "dialog" &&
-          !searchImeClosed,
-        "Unexpected Android search keyboard Back",
-      );
-      if (!(await press(() => dismiss(Number(point[1]), Number(point[2])))))
+      assert(tap && verify && point);
+      assert.equal(backSteps[stepIndex], "attachment-search");
+      const opening = step === "attachment-search-input";
+      assert.equal(attachmentSearch, opening ? "idle" : "typing");
+      if (
+        !(await press(async () => {
+          if (!opening)
+            await verify(true, "before submitting the attachment query");
+          await tap(Number(point[1]), Number(point[2]));
+          if (opening)
+            await verify(true, "after tapping the attachment search query");
+        }))
+      )
         return;
-      searchImeClosed = true;
+      attachmentSearch = opening ? "typing" : "submitted";
+    } else if (step === "attachment-search-results") {
+      const verify = assertAndroidIme;
+      assert(verify);
+      assert.equal(attachmentSearch, "submitted");
+      if (
+        !(await press(() =>
+          verify(false, "when attachment search results open"),
+        ))
+      )
+        return;
+      attachmentSearch = "results";
     } else if (step?.startsWith("back-")) {
       assert.equal(step, "back-" + backSteps[stepIndex]);
       assert(
         pressWorkspaceBack,
         "expected the active platform's key input driver",
       );
-      if (step === "back-dialog" && pressSearchImeBack)
+      if (step === "back-attachment-search" && assertAndroidIme)
+        assert.equal(attachmentSearch, "results");
+      if (step === "back-dialog" && androidIme)
         assert(
           searchImeClosed,
           "Close the Android IME before the search dialog",
+        );
+      if (step === "back-directory-dialog" && androidIme)
+        assert.equal(
+          directoryImeSteps[directoryImeStep],
+          "directory-handoff-back",
         );
       if (!(await press(pressWorkspaceBack))) return;
       stepIndex++;
@@ -2535,14 +2747,16 @@ export function webviewServers(
       runClipboardStep: ClipboardPolicyStep,
       swipePreview: PreviewSwipeAndroid,
       tap: TapAndroid,
-      imeBack: AndroidImeBack,
+      ime: AndroidIme,
+      assertIme?: AssertAndroidIme,
     ) {
       clipboard = runClipboardStep;
       swipeAndroid = swipe;
       swipePreviewAndroid = swipePreview;
       rotateAndroid = rotate;
       tapAndroid = tap;
-      pressSearchImeBack = imeBack;
+      androidIme = ime;
+      assertAndroidIme = assertIme;
       prepareKeyboard = () => send("KEYCODE_TAB");
       pressWorkspaceBack = () => send("KEYCODE_BACK");
       sendRight = () => send("KEYCODE_DPAD_RIGHT");
@@ -2552,6 +2766,11 @@ export function webviewServers(
       if (platform === "android") {
         assert(systemPostReads.has("dismissed"), "Missing system-link Back");
         assert(searchImeClosed, "Missing Android search keyboard Back");
+        assert(composerImeClosed, "Missing Android composer keyboard Back");
+        assert.equal(directoryImeStep, directoryImeSteps.length);
+        console.log(
+          "Android Directory checked Back with the IME shown and hidden.",
+        );
         assert(
           systemPostReads.has("published-link-notice-back") &&
             systemPostReads.has("published-link-denied-back") &&
@@ -2742,6 +2961,13 @@ export function webviewServers(
         "bridge-denied-1",
         "bridge-hold-1",
         "bridge-hold-2",
+        "composer-slow-1",
+        "composer-ready-1",
+        "composer-reply-1",
+        "composer-reply-2",
+        "composer-send-post",
+        "composer-send-reply",
+        "composer-reply-follow-source",
         "create-post-reply",
         "save-post-reaction",
         "delete-post-reaction",
@@ -2786,6 +3012,13 @@ export function webviewServers(
         "follow-thread",
         "unfollow-thread",
         "collapse-sidebar-category",
+        "create-custom-category",
+        "full-personal-categories",
+        "edit-personal-category",
+        "full-personal-categories",
+        "move-personal-channels",
+        "full-personal-categories",
+        "order-personal-categories",
         "remove-sidebar-category",
         "thread-list-page",
         "thread-list-totals",
@@ -2805,6 +3038,7 @@ export function webviewServers(
         "post-edit-history",
         "signed-patch-post",
         "delete-post",
+        "delete-own-root",
         "bulk-channel-view",
         "single-channel-view",
         "clear-channel-view",
@@ -2942,6 +3176,7 @@ export function webviewServers(
       );
       if (platform === "android")
         expected.push(
+          "directory-query",
           "browser-action-confirmed",
           "browser-action-confirmed",
           "browser-action-confirmed",

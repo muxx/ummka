@@ -6,6 +6,10 @@ import { openNativeRestConnection } from "../../src/mattermost/native-rest.ts";
 import { checkFirstTeamChoice } from "./account-team-window.tsx";
 import { checkAvailableDirectoryWindow } from "./available-directory-window.ts";
 import { checkChannelNotificationsWindow } from "./channel-notifications-window.ts";
+import {
+  checkChannelFilePicker,
+  checkThreadFilePicker,
+} from "./composer-file-picker.ts";
 import { fixtureStep } from "./fixture-step.ts";
 import { systemReply, systemRoot } from "./link-examples.ts";
 import {
@@ -103,6 +107,18 @@ export async function verifyWorkspaceBack(
         { timeout: 4000 },
       );
   }
+  async function dismissIme(step: string, field: HTMLElement) {
+    const { left, top, width, height } = field.getBoundingClientRect();
+    const x = Math.round((left + width / 2) * devicePixelRatio);
+    const y = Math.round((top + height / 2) * devicePixelRatio);
+    const response = await control.fetchApi(
+      `${control.basePath}/api/v4/system/ping?step=${step}&case=${x},${y}`,
+    );
+    if (response.status !== 204)
+      throw Error(
+        `The native input driver could not dismiss the IME for ${step}`,
+      );
+  }
   try {
     const {
       field: reply,
@@ -110,6 +126,17 @@ export async function verifyWorkspaceBack(
       thread,
     } = await fixtureStep("wait-for-thread-draft", () => findThreadDraft(host));
     flushSync(() => fireEvent.input(reply, { target: { value: threadText } }));
+    if (!mac)
+      await fixtureStep("back-reply-composer-keyboard", async () => {
+        await dismissIme("composer-ime-back", reply);
+        if (
+          !pane.isConnected ||
+          document.activeElement !== reply ||
+          reply.value !== threadText ||
+          channel.value !== channelText
+        )
+          throw Error("Keyboard Back left the reply editor or lost a draft");
+      });
     const replyRow = thread
       .getByText("Reply visible only inside Town’s thread")
       .closest("article");
@@ -232,20 +259,11 @@ export async function verifyWorkspaceBack(
     );
     if (!mac)
       await fixtureStep("back-search-keyboard", async () => {
-        const { left, top, width, height } =
-          editedQuery.getBoundingClientRect();
-        const x = Math.round((left + width / 2) * devicePixelRatio);
-        const y = Math.round((top + height / 2) * devicePixelRatio);
-        const response = await control.fetchApi(
-          `${control.basePath}/api/v4/system/ping?step=search-ime-back&case=${x},${y}`,
-        );
-        if (response.status !== 204)
-          throw Error(
-            "The native input driver could not dismiss the search IME",
-          );
+        await dismissIme("search-ime-back", editedQuery);
         if (
           !editedDialog.open ||
           !editedDialog.isConnected ||
+          document.activeElement !== editedQuery ||
           editedQuery.value !== unsent ||
           !resultsNode.isConnected
         )
@@ -506,6 +524,9 @@ export async function checkDesktopBack(port: string, server: string) {
       name: "Message #Town Square…",
     }),
   );
+  await fixtureStep("channel-file-picker", () =>
+    checkChannelFilePicker(channel, server, port),
+  );
   const opener = within(town).getByRole("button", { name: "Message actions" });
   await fixtureStep("open-desktop-thread", () => {
     flushSync(() =>
@@ -516,7 +537,7 @@ export async function checkDesktopBack(port: string, server: string) {
     openThreadFromMessageMenu(opener);
   });
   await fixtureStep("copy-desktop-reply-permalink", async () => {
-    const { thread } = await findThreadDraft(host);
+    const { thread, field } = await findThreadDraft(host);
     const reply = thread
       .getByText("Reply visible only inside Town’s thread")
       .closest("article");
@@ -525,6 +546,9 @@ export async function checkDesktopBack(port: string, server: string) {
     within(reply).getByText("Thread release status");
     within(reply).getByText("Reply build passed");
     await checkRowPermalink(reply, `${server}/browser/pl/${systemReply}`, true);
+    await fixtureStep("thread-file-picker", () =>
+      checkThreadFilePicker(field, server, port),
+    );
   });
   await verifyWorkspaceBack(host, port, opener, channel);
   flushSync(() => fireEvent.click(ui.getByRole("button", { name: "Search" })));
