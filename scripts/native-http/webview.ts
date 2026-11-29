@@ -335,6 +335,7 @@ export function webviewServers(
     "directory-dialog",
   ];
   const quickSwitchImeSteps = [
+    "quick-switch-ime-ready",
     "quick-switch-ime-show",
     "quick-switch-scroll-results",
     "quick-switch-scroll-edge",
@@ -3648,7 +3649,12 @@ export function webviewServers(
           backSteps[stepIndex] === "quick-switch" &&
           quickSwitchImeSteps[quickSwitchImeStep] === step,
       );
-      if (step === "quick-switch-ime-show") {
+      if (step === "quick-switch-ime-ready") {
+        const verify = assertAndroidIme;
+        assert(verify && !name);
+        if (!(await press(() => verify(false, "before tapping Quick Switch"))))
+          return;
+      } else if (step === "quick-switch-ime-show") {
         const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
         assert(point);
         if (
