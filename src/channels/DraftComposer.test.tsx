@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -15,9 +16,12 @@ import type {
   DraftSave,
 } from "../mattermost/native-rest.ts";
 import { projectTeamSidebar } from "../mattermost/team-sidebar.ts";
+import type { ComposerEmojiAccount } from "./ComposerEmojiPicker.tsx";
 import { channelDraftActions } from "./channel-draft-actions.ts";
+import { createComposerFileWorkspace } from "./composer-file-workspace.ts";
 import { DraftComposer } from "./DraftComposer.tsx";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
+import "./workspace-dom.test-utils.ts";
 
 afterEach(cleanup);
 function storage(rid = 1) {
@@ -47,6 +51,15 @@ function storage(rid = 1) {
       },
     ),
     submitDraft: vi.fn(),
+    readCustomEmojiPage: vi
+      .fn<ComposerEmojiAccount["readCustomEmojiPage"]>()
+      .mockResolvedValue({ kind: "ready", emoji: [] }),
+    searchCustomEmoji: vi
+      .fn<ComposerEmojiAccount["searchCustomEmoji"]>()
+      .mockResolvedValue({ kind: "ready", emoji: [] }),
+    readCustomEmojiImage: vi
+      .fn<ComposerEmojiAccount["readCustomEmojiImage"]>()
+      .mockResolvedValue({ kind: "missing" }),
   };
   return { rows, connection };
 }
@@ -92,6 +105,325 @@ const field = () =>
   screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Написать сообщение…",
   });
+
+test("format and preview return the source selection without saving or submitting on a view toggle", async () => {
+  const { connection, rows } = storage();
+  rows.set("A/", { message: "🎉 первая\nвторая", revision: "1" });
+  render(<DraftComposer {...inputs(connection)} />);
+  const message = await field();
+  message.focus();
+  message.setSelectionRange(0, 2, "backward");
+  fireEvent.keyDown(message, { key: "b", ctrlKey: true });
+  expect(message.value).toBe("**🎉** первая\nвторая");
+  expect([
+    message.selectionStart,
+    message.selectionEnd,
+    message.selectionDirection,
+  ]).toEqual([2, 4, "backward"]);
+  fireEvent.click(screen.getByRole("button", { name: "Форматирование" }));
+  message.setSelectionRange(8, message.value.length, "forward");
+  fireEvent.click(screen.getByRole("button", { name: "Нумерованный список" }));
+  expect(message.value).toBe("1. **🎉** первая\n2. вторая");
+  message.setSelectionRange(
+    message.value.length - "вторая".length,
+    message.value.length,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Вставить ссылку" }));
+  expect(
+    message.value.slice(message.selectionStart, message.selectionEnd),
+  ).toBe("https://");
+  const marked = message.value;
+  const range = [message.selectionStart, message.selectionEnd];
+  await waitFor(() => expect(rows.get("A/")?.message).toBe(marked));
+  const draft = rows.get("A/");
+  fireEvent.click(screen.getByRole("button", { name: "Предпросмотр" }));
+  const preview = screen.getByRole("region", {
+    name: "Предпросмотр сообщения",
+  });
+  expect(document.activeElement).toBe(preview);
+  expect(message.hidden).toBe(true);
+  expect(preview.querySelector("strong")?.textContent).toBe("🎉");
+  fireEvent.keyDown(preview, { key: "Escape" });
+  expect(document.activeElement).toBe(message);
+  expect([message.selectionStart, message.selectionEnd]).toEqual(range);
+  expect(message.value).toBe(marked);
+  expect(rows.get("A/")).toBe(draft);
+  expect(connection.submitDraft).not.toHaveBeenCalled();
+});
+
+test("preview shows only ready files without transferring or submitting any attachment", async () => {
+  const native = {
+    choose: vi.fn(),
+    startUpload: vi.fn(),
+    read: vi.fn().mockResolvedValue({
+      channelDenial: null,
+      files: [
+        {
+          id: "ready",
+          document: { name: null, size: "12", mimeType: "image/png" },
+          upload: {
+            kind: "ready",
+            id: "server",
+            name: "ready.png",
+            size: "12",
+          },
+        },
+        {
+          id: "selected",
+          document: {
+            name: "selected.txt",
+            size: "24",
+            mimeType: "text/plain",
+          },
+          upload: { kind: "selected" },
+        },
+      ],
+    }),
+    remove: vi.fn(),
+    close: vi.fn(),
+    stage: vi.fn(),
+    submit: vi.fn(),
+    confirmUploadPolicy: vi.fn(),
+    openEdit: vi.fn(),
+  };
+  const workspace = createComposerFileWorkspace(async () => native, vi.fn());
+  const attachments = workspace.draft({ channelId: "A" });
+  await attachments.poll();
+  const { connection } = storage();
+  const view = render(
+    <DraftComposer {...inputs(connection)} attachments={attachments} />,
+  );
+  try {
+    await field();
+    fireEvent.click(screen.getByRole("button", { name: "Предпросмотр" }));
+    const preview = within(
+      screen.getByRole("region", { name: "Предпросмотр сообщения" }),
+    );
+    expect(preview.getByText("ready.png")).toBeTruthy();
+    expect(screen.queryByText("selected.txt")).toBeNull();
+    expect(attachments.snapshot().files.map(({ id }) => id)).toEqual([
+      "ready",
+      "selected",
+    ]);
+    expect(native.startUpload).not.toHaveBeenCalled();
+    expect(native.submit).not.toHaveBeenCalled();
+    expect(connection.saveDraft).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    workspace.close();
+  }
+});
+
+test("horizontal arrows edit a nonempty emoji query without moving the active result", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: false })),
+  );
+  const { connection } = storage();
+  render(<DraftComposer {...inputs(connection)} />);
+  await field();
+  fireEvent.click(screen.getByRole("button", { name: "Вставить эмодзи" }));
+  const picker = within(
+    screen.getByRole("dialog", { name: "Вставить эмодзи" }),
+  );
+  const search = picker.getByRole<HTMLInputElement>("combobox");
+  fireEvent.change(search, { target: { value: "heart" } });
+  const options = await picker.findAllByRole("option");
+  expect(options.length).toBeGreaterThan(1);
+  for (const option of options) option.scrollIntoView = vi.fn();
+  fireEvent.pointerMove(options[1]);
+  const selected = search.getAttribute("aria-activedescendant");
+  expect(selected).toBe(options[1].id);
+  search.setSelectionRange(search.value.length, search.value.length);
+  for (const key of ["ArrowLeft", "ArrowRight"]) {
+    expect(fireEvent.keyDown(search, { key })).toBe(true);
+    expect(search.getAttribute("aria-activedescendant")).toBe(selected);
+  }
+});
+
+test("the emoji picker preserves both drafts and aborts a closed account’s search", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: false })),
+  );
+  const { connection, rows } = storage();
+  const { connection: next } = storage(2);
+  rows.set("A/", { message: "Канал", revision: "1" });
+  rows.set("A/root", { message: "Будет ответ", revision: "2" });
+  const props = inputs(connection);
+  const reply = {
+    ...props,
+    fieldRef: createRef<HTMLTextAreaElement>(),
+    label: "Ответить…",
+    rootId: "root",
+  };
+  const view = render(
+    <>
+      <section aria-label="Канал">
+        <DraftComposer {...props} />
+      </section>
+      <section aria-label="Тред">
+        <DraftComposer {...reply} />
+      </section>
+    </>,
+  );
+  const channel = await field();
+  const inside = within(screen.getByRole("region", { name: "Тред" }));
+  const replyField = await inside.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Ответить…",
+  });
+  replyField.focus();
+  replyField.setSelectionRange(0, 5);
+  fireEvent.click(inside.getByRole("button", { name: "Вставить эмодзи" }));
+  const picker = screen.getByRole("dialog", { name: "Вставить эмодзи" });
+  const search = within(picker).getByRole("combobox");
+  expect(document.activeElement).toBe(search);
+  fireEvent.change(search, { target: { value: "thumbsup" } });
+  await within(picker).findByRole("option", { name: "+1" });
+  fireEvent.keyDown(search, { key: "Enter" });
+  expect(replyField.value).toBe("👍Будет ответ");
+  expect(replyField.selectionStart).toBe(7);
+  expect(document.activeElement).toBe(replyField);
+  expect(channel.value).toBe("Канал");
+
+  let release!: (
+    value: Awaited<ReturnType<ComposerEmojiAccount["searchCustomEmoji"]>>,
+  ) => void;
+  connection.searchCustomEmoji.mockReturnValue(
+    new Promise((resolve) => {
+      release = resolve;
+    }),
+  );
+  replyField.setSelectionRange(3, 8, "backward");
+  fireEvent.click(inside.getByRole("button", { name: "Вставить эмодзи" }));
+  const opened = screen.getByRole("dialog", { name: "Вставить эмодзи" });
+  fireEvent.change(within(opened).getByRole("combobox"), {
+    target: { value: "server_only" },
+  });
+  const signal = connection.searchCustomEmoji.mock.lastCall?.[1];
+  expect(signal?.aborted).toBe(false);
+  fireEvent(opened, new Event("cancel", { cancelable: true }));
+  expect(signal?.aborted).toBe(true);
+  expect(document.activeElement).toBe(replyField);
+  expect([
+    replyField.selectionStart,
+    replyField.selectionEnd,
+    replyField.selectionDirection,
+  ]).toEqual([3, 8, "backward"]);
+  fireEvent.click(inside.getByRole("button", { name: "Вставить эмодзи" }));
+  const retiring = screen.getByRole("dialog", { name: "Вставить эмодзи" });
+  fireEvent.change(within(retiring).getByRole("combobox"), {
+    target: { value: "old_account_only" },
+  });
+  const retiredSignal = connection.searchCustomEmoji.mock.lastCall?.[1];
+  expect(retiredSignal?.aborted).toBe(false);
+  const nextProps = inputs(next);
+  view.rerender(
+    <>
+      <section aria-label="Канал">
+        <DraftComposer {...nextProps} />
+      </section>
+      <section aria-label="Тред">
+        <DraftComposer {...reply} connection={next} />
+      </section>
+    </>,
+  );
+  await field();
+  expect(retiredSignal?.aborted).toBe(true);
+  expect(retiring.isConnected).toBe(false);
+  await act(async () => release({ kind: "ready", emoji: [] }));
+  expect(screen.queryByRole("dialog", { name: "Вставить эмодзи" })).toBeNull();
+  expect((await field()).value).toBe("");
+  expect(next.searchCustomEmoji).not.toHaveBeenCalled();
+});
+
+test("switching the signed editor revokes the old image even if the new catalog reuses its ID", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: false })),
+  );
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private readonly changed: IntersectionObserverCallback) {}
+      observe(target: HTMLElement) {
+        const rect = target.getBoundingClientRect();
+        this.changed(
+          [
+            {
+              target,
+              isIntersecting: true,
+              time: 0,
+              rootBounds: null,
+              intersectionRatio: 1,
+              boundingClientRect: rect,
+              intersectionRect: rect,
+            },
+          ],
+          this as unknown as IntersectionObserver,
+        );
+      }
+      disconnect() {}
+    },
+  );
+  const createUrl = vi.fn(() => "blob:old-account-face");
+  const revokeUrl = vi.fn();
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = createUrl;
+      static revokeObjectURL = revokeUrl;
+    },
+  );
+  const { connection } = storage();
+  const { connection: next } = storage(2);
+  const sameEmoji = {
+    id: "e".repeat(26),
+    creatorId: "u".repeat(26),
+    name: "account_only_old",
+    createAt: 1,
+    updateAt: 1,
+    deleteAt: 0,
+  };
+  connection.readCustomEmojiPage.mockResolvedValue({
+    kind: "ready",
+    emoji: [sameEmoji],
+  });
+  next.readCustomEmojiPage.mockResolvedValue({
+    kind: "ready",
+    emoji: [{ ...sameEmoji, name: "account_only_new" }],
+  });
+  connection.readCustomEmojiImage.mockResolvedValue({
+    kind: "found",
+    image: new Blob(["signed face"]),
+  });
+  const view = render(<DraftComposer {...inputs(connection)} />);
+  await field();
+  const open = () =>
+    fireEvent.click(screen.getByRole("button", { name: "Вставить эмодзи" }));
+  open();
+  const old = await screen.findByRole("option", { name: "account_only_old" });
+  await waitFor(() =>
+    expect(old.querySelector("img")?.src).toBe("blob:old-account-face"),
+  );
+
+  view.rerender(<DraftComposer {...inputs(next)} />);
+  await field();
+  expect(old.isConnected).toBe(false);
+  expect(revokeUrl.mock.calls).toEqual([["blob:old-account-face"]]);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  open();
+  const replacement = await screen.findByRole("option", {
+    name: "account_only_new",
+  });
+  expect(next.readCustomEmojiImage).toHaveBeenCalledWith(
+    sameEmoji.id,
+    expect.any(AbortSignal),
+  );
+  expect(replacement.querySelector("img")).toBeNull();
+  expect(screen.queryByRole("option", { name: "account_only_old" })).toBeNull();
+  expect(createUrl).toHaveBeenCalledTimes(1);
+});
 
 test("Enter on a quick emoji in a thread reacts to its latest reply and clears only that editor", async () => {
   const { rows, connection: drafts } = storage();

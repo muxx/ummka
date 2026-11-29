@@ -55,6 +55,7 @@ import {
 } from "./CollectionChannelMenu.tsx";
 import { CollectionResultSteps } from "./CollectionResultSteps.tsx";
 import { ComposerAccessNotice } from "./ComposerAccessNotice.tsx";
+import { ComposerEmojiModal } from "./ComposerEmojiPicker.tsx";
 import { ConversationTimeline } from "./ConversationTimeline.tsx";
 import type { ArchiveAction } from "./channel-archive-write.ts";
 import { channelBookmarkAccess } from "./channel-bookmark-access.ts";
@@ -2609,6 +2610,9 @@ export function ChannelsWorkspace({
     online,
     sessionIssue,
   );
+  const [composerEmoji, setComposerEmoji] = useState<HTMLDialogElement | null>(
+    null,
+  );
   const overlayOpen =
     accountOverlay !== null ||
     recipientOpener !== null ||
@@ -2619,7 +2623,8 @@ export function ChannelsWorkspace({
     workspace.messages.dialogOpen ||
     Boolean(attachments.selected) ||
     Boolean(reader.opening) ||
-    Boolean(actions.anchor);
+    Boolean(actions.anchor) ||
+    composerEmoji !== null;
   const readingBlocked = overlayOpen || Boolean(workspace.systemPost);
   function backToReading() {
     if (settings && !readingBlocked)
@@ -4200,7 +4205,9 @@ export function ChannelsWorkspace({
       <AttachmentWindow value={attachments}>
         <PublishedReaderWindow value={reader.value}>
           <SearchPostHighlight value={searchHighlight}>
-            <PostActionScope value={actions}>{content}</PostActionScope>
+            <ComposerEmojiModal value={setComposerEmoji}>
+              <PostActionScope value={actions}>{content}</PostActionScope>
+            </ComposerEmojiModal>
           </SearchPostHighlight>
           {composerFiles && (
             <span className="draft-announcement" role="status">
