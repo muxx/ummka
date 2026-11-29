@@ -24,16 +24,21 @@ export async function readMentionPeople(
 ) {
   if (typeof prefix !== "string")
     throw new TypeError("Invalid Mattermost mention prefix.");
-  const response = await api.autocompleteUsersRaw(
-    { inTeam: teamId, inChannel: channelId, name: prefix, limit },
-    { signal },
-  );
-  if (response.raw.status !== 200) {
-    void response.raw.body?.cancel().catch(() => {});
-    throw new TypeError("Incomplete Mattermost mention response.");
+  let body: unknown;
+  try {
+    const response = await api.autocompleteUsersRaw(
+      { inTeam: teamId, inChannel: channelId, name: prefix, limit },
+      { signal },
+    );
+    if (response.raw.status !== 200) {
+      void response.raw.body?.cancel().catch(() => {});
+      throw new TypeError("Incomplete Mattermost mention response.");
+    }
+    body = await response.raw.json();
+  } finally {
+    // Fetch and response readers can report different errors for the same abort.
+    signal.throwIfAborted();
   }
-  const body: unknown = await response.raw.json();
-  signal.throwIfAborted();
   if (
     !body ||
     typeof body !== "object" ||

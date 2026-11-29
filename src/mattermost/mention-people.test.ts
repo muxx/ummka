@@ -1,7 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
-import { ResponseError } from "../../vendor/mattermost/index.js";
+import {
+  Configuration,
+  FetchError,
+  ResponseError,
+  UsersApi,
+} from "../../vendor/mattermost/index.js";
 import { teammateName } from "./channel-profiles.ts";
+import { readMentionPeople } from "./mention-people.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -207,6 +213,78 @@ test("rejects an invalid scope or a pre-cancelled request before native transpor
     ),
   ).rejects.toBe("cancelled by editor");
   expect(ipc).toHaveBeenCalledTimes(1);
+});
+
+test.each(["headers", "body"] as const)(
+  "restores the caller's cancellation reason if transport rejects while reading %s",
+  async (phase) => {
+    const stop = new AbortController();
+    const reason = new Error("new mention prefix");
+    const platformAbort = new Error("The operation was aborted.");
+    platformAbort.name = "AbortError";
+    let reach!: () => void;
+    const reached = new Promise<void>((resolve) => {
+      reach = resolve;
+    });
+    const api = new UsersApi(
+      new Configuration({
+        fetchApi: async (_input, init) => {
+          const active = init?.signal;
+          if (!active) throw Error("Fetch did not receive a signal");
+          const waitForAbort = (reject: (error: unknown) => void) => {
+            active.addEventListener("abort", () => reject(platformAbort), {
+              once: true,
+            });
+            reach();
+          };
+          if (phase === "headers")
+            return new Promise((_resolve, reject) => waitForAbort(reject));
+          return new Response(
+            new ReadableStream(
+              {
+                pull: (stream) => waitForAbort((error) => stream.error(error)),
+              },
+              { highWaterMark: 0 },
+            ),
+          );
+        },
+      }),
+    );
+
+    const reading = readMentionPeople(api, team, channel, "pro", stop.signal);
+    const rejected = expect(reading).rejects.toBe(reason);
+    await Promise.race([reached, rejected]);
+    stop.abort(reason);
+    await rejected;
+  },
+);
+
+test("preserves non-abort transport and response-body failures", async () => {
+  const network = new TypeError("network down");
+  const api = new UsersApi(
+    new Configuration({
+      fetchApi: async () => {
+        throw network;
+      },
+    }),
+  );
+  const signal = new AbortController().signal;
+  const sending = readMentionPeople(api, team, channel, "", signal);
+  await expect(sending).rejects.toBeInstanceOf(FetchError);
+  await expect(sending).rejects.toHaveProperty("cause", network);
+
+  const body = new TypeError("response interrupted");
+  const interrupted = new UsersApi(
+    new Configuration({
+      fetchApi: async () =>
+        new Response(
+          new ReadableStream({ start: (stream) => stream.error(body) }),
+        ),
+    }),
+  );
+  await expect(
+    readMentionPeople(interrupted, team, channel, "", signal),
+  ).rejects.toBe(body);
 });
 
 test.each(["cancel", "close"] as const)(
