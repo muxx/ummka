@@ -27,7 +27,7 @@ download() {
 emoji_source=webapp/channels/src/utils/emoji.json
 download emoji-10.10.1.json "https://raw.githubusercontent.com/mattermost/mattermost/$revision/$emoji_source" 1466dd6147bbcb1f1fd707bc81a7e20cbdc1a4e45124979aa90357ff30461ba3
 download emoji-12.1.0.json "https://raw.githubusercontent.com/mattermost/mattermost/243e3d0135203ab9166fe8f2873b07f697b06fd4/$emoji_source" d38702de0ed432b68c00dfb94bb678c66a3c5f0f3541943debdcd63199f8d08c
-npm run contract:emoji -- "$cache/emoji-10.10.1.json" "$cache/emoji-12.1.0.json" "$work/emoji.json"
+npm run contract:emoji -- "$cache/emoji-10.10.1.json" "$cache/emoji-12.1.0.json" "$work/emoji.json" "$work/emoji-picker.json"
 
 download introduction.yaml "$upstream/introduction.yaml" 4b3786cc86ec1097c29f5b1bea8e9a32d09c4ddb6244140ec094425b6fdc5e09
 download sharedchannels.yaml "$upstream/sharedchannels.yaml" 30a1a3bbdf46bbdb60c3812dfb52a367d52516da628cc8d9a1827b12d66f9c2e
@@ -413,11 +413,12 @@ native_bindings=vendor/mattermost-native
 if [ "${1-}" = "--write-bindings" ]; then
     mkdir -p vendor/emoji
     cp "$work/emoji.json" vendor/emoji/standard.json
+    cp "$work/emoji-picker.json" vendor/emoji/picker.json
     mkdir -p "$bindings" "$native_bindings"
     rsync --recursive --checksum --delete-after --delay-updates "$work/compiled/" "$bindings/"
     rsync --recursive --checksum --delete-after --delay-updates "$work/native/src/models/" "$native_bindings/"
 fi
-if ! cmp "$work/emoji.json" vendor/emoji/standard.json; then
+if ! cmp "$work/emoji.json" vendor/emoji/standard.json || ! cmp "$work/emoji-picker.json" vendor/emoji/picker.json; then
     echo 'The emoji directory differs. Run make generate-bindings and review the changes.' >&2
     exit 1
 fi
