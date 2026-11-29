@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import type { EntryLanguage } from "../entry/language.ts";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -27,6 +28,7 @@ const labels = {
     title: "Insert emoji",
     close: "Close",
     search: "Find emoji by name",
+    clear: "Clear search",
     standard: "Standard",
     custom: "Server emoji",
     results: "Search results",
@@ -43,6 +45,7 @@ const labels = {
     title: "Вставить эмодзи",
     close: "Закрыть",
     search: "Найти эмодзи по имени",
+    clear: "Очистить поиск",
     standard: "Стандартные",
     custom: "Загружены на сервер",
     results: "Результаты поиска",
@@ -392,7 +395,14 @@ export function ComposerEmojiPicker({
       </div>
     );
   }
-  return (
+  function searchFor(value: string) {
+    setQuery(value);
+    setActive(undefined);
+    setPage(0);
+    setShown(firstStandardPage);
+    if (list.current) list.current.scrollTop = 0;
+  }
+  return createPortal(
     <dialog
       ref={dialog}
       className="composer-emoji-picker"
@@ -432,29 +442,62 @@ export function ComposerEmojiPicker({
         heading={heading}
         close={{ label: text.close, run: () => close(), compact: true }}
       />
-      <input
-        ref={search}
-        role="combobox"
-        aria-label={text.search}
-        aria-autocomplete="list"
-        aria-controls={`${id}-options`}
-        aria-expanded="true"
-        aria-activedescendant={selected && optionId(selected)}
-        autoComplete="off"
-        spellCheck={false}
-        placeholder={text.search}
-        value={query}
-        onChange={(event) => {
-          setQuery(event.currentTarget.value);
-          setActive(undefined);
-          setPage(0);
-          setShown(firstStandardPage);
-          if (list.current) list.current.scrollTop = 0;
-        }}
-        onCompositionStart={() => setComposing(true)}
-        onCompositionEnd={() => setComposing(false)}
-        onKeyDown={move}
-      />
+      <div className="composer-emoji-search">
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          width="16"
+          height="16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+        >
+          <circle cx="10.5" cy="10.5" r="6.5" />
+          <path d="m16 16 4 4" />
+        </svg>
+        <input
+          ref={search}
+          role="combobox"
+          aria-label={text.search}
+          aria-autocomplete="list"
+          aria-controls={`${id}-options`}
+          aria-expanded="true"
+          aria-activedescendant={selected && optionId(selected)}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={text.search}
+          value={query}
+          onChange={(event) => searchFor(event.currentTarget.value)}
+          onCompositionStart={() => setComposing(true)}
+          onCompositionEnd={() => setComposing(false)}
+          onKeyDown={move}
+        />
+        {query && (
+          <button
+            type="button"
+            aria-label={text.clear}
+            title={text.clear}
+            onClick={() => {
+              searchFor("");
+              search.current?.focus({ preventScroll: true });
+            }}
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+            >
+              <path d="m6 6 12 12m0-12-12 12" />
+            </svg>
+          </button>
+        )}
+      </div>
       <div className="composer-emoji-scroll" ref={list}>
         <div
           id={`${id}-options`}
@@ -537,6 +580,7 @@ export function ComposerEmojiPicker({
           </>
         )}
       </div>
-    </dialog>
+    </dialog>,
+    document.body,
   );
 }

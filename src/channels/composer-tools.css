@@ -104,8 +104,6 @@
   }
 }
 @media (pointer: coarse) {
-  .composer-format-row button,
-  .composer-format-row a,
   .composer-tool-buttons > button {
     min-inline-size: 44px;
     block-size: 44px;

@@ -48,9 +48,12 @@ export async function checkComposerTools({
         detail: dismissKeyboard ? 1 : 0,
       }),
     );
-    const dialog = ui.getByRole<HTMLDialogElement>("dialog", {
-      name: "Insert emoji",
-    });
+    const dialog = within(document.body).getByRole<HTMLDialogElement>(
+      "dialog",
+      {
+        name: "Insert emoji",
+      },
+    );
     const search = within(dialog).getByRole<HTMLInputElement>("combobox");
     if ((document.activeElement === search) === Boolean(dismissKeyboard))
       throw Error("The picker focused the wrong control on open");

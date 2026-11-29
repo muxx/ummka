@@ -29,21 +29,56 @@
   padding-block-end: env(safe-area-inset-bottom);
   border-radius: 16px 16px 0 0;
 }
-.composer-emoji-picker > input {
+.composer-emoji-picker .context-panel-header--dialog {
+  min-block-size: 56px;
+  padding: 6px 18px;
+}
+.composer-emoji-search {
+  display: flex;
   flex: none;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
+  min-block-size: 36px;
   margin: 10px 12px 4px;
-  padding: 7px 10px;
+  padding: 0 9px;
   border: 1px solid var(--field-border);
   border-radius: 7px;
   background: var(--canvas);
+  color: var(--muted);
+}
+.composer-emoji-search:focus-within {
+  border-color: var(--focus);
+}
+.composer-emoji-search > input {
+  flex: 1;
+  min-inline-size: 0;
+  padding: 7px 0;
+  border: 0;
+  outline: none;
+  background: transparent;
   color: var(--text);
   font: inherit;
   font-size: 0.86rem;
 }
-.composer-emoji-picker[data-compact] > input {
-  min-block-size: 44px;
+.composer-emoji-picker[data-compact] .composer-emoji-search > input {
   font-size: 1rem;
+}
+.composer-emoji-search > button {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  inline-size: 28px;
+  block-size: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+}
+.composer-emoji-search > button:hover {
+  background: var(--row-hover);
+  color: var(--text);
 }
 .composer-emoji-scroll {
   flex: 1;
