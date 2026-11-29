@@ -115,7 +115,7 @@ export async function launchWebview(
     const [pkg, name] = component.split("/");
     return name?.startsWith(".") ? `${pkg}/${pkg}${name}` : component;
   }
-  async function waitForDirectoryBackOwner(owner: "IME" | "Activity") {
+  async function waitForBackOwner(owner: "IME" | "Activity") {
     const target = componentName(activity);
     const deadline = Date.now() + 5_000;
     for (;;) {
@@ -138,7 +138,7 @@ export async function launchWebview(
       }
       assert(
         Date.now() < deadline,
-        `Directory Back did not reach ${owner} in ${activity} (Top Callback: ${callback ?? "missing"})`,
+        `Android Back did not reach ${owner} in ${activity} (Top Callback: ${callback ?? "missing"})`,
       );
     }
   }
@@ -338,17 +338,18 @@ export async function launchWebview(
           );
         }
         await waitForIme(true, "before keyboard Back");
-        const firstOwner =
-          presses === 2 ? await waitForDirectoryBackOwner("IME") : null;
+        const firstOwner = await waitForBackOwner("IME");
         await keyevent("KEYCODE_BACK");
-        if (firstOwner) {
+        if (presses === 2) {
           const firstBack = Date.now();
-          const secondOwner = await waitForDirectoryBackOwner("Activity");
+          const secondOwner = await waitForBackOwner("Activity");
           const handoffMs = Date.now() - firstBack;
           await keyevent("KEYCODE_BACK");
           console.log(
             `Directory Back owners: ${firstOwner} → ${secondOwner}. Observed the handoff after ${handoffMs} ms and sent the second Back immediately.`,
           );
+        } else {
+          console.log(`Android keyboard Back owner: ${firstOwner}`);
         }
         await waitForIme(false, "after the keyboard's Back");
       },

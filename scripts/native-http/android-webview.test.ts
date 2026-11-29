@@ -240,6 +240,8 @@ for (const scenario of [
     const adb = async (...args: string[]) => {
       if (args[1] === "am") return "Status: ok";
       if (args[1] === "pidof") return "125";
+      if (args[1] === "dumpsys" && args[2] === "activity")
+        return "ACTIVITY app/.MainActivity 123 pid=125\n  Top Callback: ImeCallback=ImeOnBackInvokedCallback@42";
       if (args[1] === "dumpsys") {
         assert.deepEqual(args, ["shell", "dumpsys", "input_method"]);
         const state = states.shift();
@@ -318,6 +320,49 @@ test("channel edit waits for a docked keyboard beyond IME service visibility", a
   );
   assert.equal(taps, 1);
   assert.equal(frames.length, 0);
+});
+
+test("one keyboard Back waits for the IME to own the visible editor", async () => {
+  let ime!: AndroidIme;
+  let shown = true;
+  const owners = [
+    "ActivityCallback@24",
+    "ImeCallback=ImeOnBackInvokedCallback@42",
+  ];
+  let count = 0;
+  const adb = async (...args: string[]) => {
+    if (args[1] === "am") return "Status: ok";
+    if (args[1] === "pidof") return "125";
+    if (args[2] === "input_method") return `mInputShown=${shown}`;
+    if (args[2] === "activity") {
+      assert.deepEqual(args, ["shell", "dumpsys", "activity", "top"]);
+      return `ACTIVITY app/.MainActivity 123 pid=125\n  Top Callback: ${owners.shift() ?? assert.fail("The IME already owned Back")}`;
+    }
+    if (args[1] === "input") {
+      assert.deepEqual(args, ["shell", "input", "keyevent", "KEYCODE_BACK"]);
+      assert.equal(
+        owners.length,
+        0,
+        "Back was dispatched while the Activity still owned it",
+      );
+      count++;
+      shown = false;
+      return "";
+    }
+    assert.equal(args[0], "logcat");
+    await ime.back();
+    return "UMMKA_WEBVIEW_CHECK browser-checked";
+  };
+  await launchWebview(
+    adb,
+    "app",
+    "app/.MainActivity",
+    "browser-checked",
+    (_send, _swipe, _rotate, _clipboard, _swipePreview, _tap, inputMethod) => {
+      ime = inputMethod;
+    },
+  );
+  assert.equal(count, 1);
 });
 
 test("Directory sends separate Back events to the owners of the activity window", async () => {

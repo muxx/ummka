@@ -237,12 +237,14 @@ export async function checkThreadInboxWindow(url: string) {
           return;
         }
         if (field) {
+          const dialog = field.closest("dialog");
           await controlStep(url, "channel-edit-ime-back", field);
-          if (
-            !field.closest("dialog")?.open ||
-            document.activeElement !== field
-          )
-            throw Error("The keyboard Back closed the edit dialog");
+          if (!dialog?.open || document.activeElement !== field) {
+            const focused = document.activeElement;
+            throw Error(
+              `The keyboard Back changed the edit form (dialog open=${dialog?.open}, field connected=${field.isConnected}, focus=${focused?.getAttribute("aria-label") ?? focused?.tagName})`,
+            );
+          }
         }
         await controlStep(url, step);
         if (step === "channel-edit-menu-back")
