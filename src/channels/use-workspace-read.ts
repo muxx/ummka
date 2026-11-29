@@ -25,11 +25,11 @@ export function useDeviceOnline() {
   return useSyncExternalStore(listenNetwork, () => navigator.onLine);
 }
 
-export function useWorkspaceRead<T>(
+export function useWorkspaceRead<T, Confirmation>(
   scope: string | null,
   online: boolean,
   read: () => Promise<T | null>,
-  refresh: (signal: AbortSignal) => Promise<unknown>,
+  refresh: (signal: AbortSignal) => Promise<Confirmation>,
 ) {
   const [attempt, setAttempt] = useState(0);
   const observer = useRef<{
@@ -41,6 +41,7 @@ export function useWorkspaceRead<T>(
     scope: string;
     attempt: number;
     state: WorkspaceRead<T>;
+    confirmation?: Confirmation;
   } | null>(null);
   useEffect(() => {
     if (scope === null) return;
@@ -51,7 +52,8 @@ export function useWorkspaceRead<T>(
       online,
       read,
       refresh,
-      publish: (state) => setResult({ scope, attempt, state }),
+      publish: (state, confirmation) =>
+        setResult({ scope, attempt, state, confirmation }),
     });
     return () => {
       controller.abort();
@@ -82,13 +84,14 @@ export function useWorkspaceRead<T>(
     [replace],
   );
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  const scoped = result?.scope === scope ? result : null;
+  const current = scoped?.attempt === attempt ? scoped : null;
   const state: WorkspaceRead<T> =
-    result && scope === result.scope
-      ? result.attempt === attempt
-        ? result.state
-        : { ...result.state, status: "refreshing" }
-      : { value: null, status: "loading" };
-  return { state, retry, publish, deny };
+    current?.state ??
+    (scoped
+      ? { ...scoped.state, status: "refreshing" }
+      : { value: null, status: "loading" });
+  return { state, confirmation: current?.confirmation, retry, publish, deny };
 }
 
 export function useAccountPolicy(
@@ -117,7 +120,7 @@ export function useAccountPolicy(
         : null,
     [connection, directory],
   );
-  const user = useWorkspaceRead<SidebarPreferences>(
+  const user = useWorkspaceRead<SidebarPreferences, void>(
     scope,
     false,
     readUser,

@@ -36,8 +36,6 @@ export const sidebarCategoryCopy = {
       `“${name}” is already being created. Wait for the server response.`,
     pendingDelete: (name: string) =>
       `“${name}” is already being deleted. Wait for the server response.`,
-    mightExist: (name: string) =>
-      `“${name}” may have been created. We’ll check the list when the connection returns.`,
     lostCreate: (name: string) =>
       `The connection dropped before the server responded. “${name}” may have been created. Repeating could create a duplicate. We’ll check the list when the connection returns.`,
     lostDelete:
@@ -105,8 +103,6 @@ export const sidebarCategoryCopy = {
       `Категорию «${name}» уже создаём: дождитесь ответа сервера.`,
     pendingDelete: (name: string) =>
       `Категорию «${name}» уже удаляем: дождитесь ответа сервера.`,
-    mightExist: (name: string) =>
-      `Категория «${name}» могла уже создаться. Проверим список категорий, когда вернётся связь.`,
     lostCreate: (name: string) =>
       `Связь пропала до ответа сервера: категория «${name}» могла создаться. Повторять не будем, иначе появится вторая. Список категорий проверим, когда связь вернётся.`,
     lostDelete:

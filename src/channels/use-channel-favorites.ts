@@ -19,6 +19,7 @@ type Operation = {
   step: "writing" | "checking" | "unknown";
   before: boolean;
   desired: boolean;
+  acknowledged?: true;
 };
 type Owner = {
   connection: Connection;
@@ -39,10 +40,17 @@ export type FavoriteControl = {
   activate: () => void;
 };
 
-function categoryFor(channel: string, snapshot: TeamSidebar | null) {
-  return snapshot?.data.categories.find(
+function observedFavorite(channel: string, snapshot: TeamSidebar | null) {
+  if (
+    !snapshot?.data.channels.some(
+      (room) => room.id === channel && room.deleteAt === 0,
+    )
+  )
+    return undefined;
+  const category = snapshot.data.categories.find(
     (item) => item.kind !== "managed" && item.channelIds.includes(channel),
   );
+  return category ? category.kind === "favorites" : undefined;
 }
 
 export function useChannelFavorites({
@@ -136,8 +144,7 @@ export function useChannelFavorites({
     // Settle only a change actually present in that catalog.
     for (const [channel, op] of owner.operations) {
       if (op.step !== "unknown") continue;
-      const saved = categoryFor(channel, confirmedCatalog);
-      if (!saved || (saved.kind === "favorites") === op.before) continue;
+      if (observedFavorite(channel, confirmedCatalog) !== op.desired) continue;
       owner.operations.delete(channel);
       const t = current.current.text;
       notify(op.desired ? t.added : t.removed, true);
@@ -149,22 +156,24 @@ export function useChannelFavorites({
     try {
       if (!current.current.online)
         throw new TypeError("No connection.", { cause: "network" });
-      const sidebar = await catalog.refresh(signal);
+      const sidebar = await catalog.refresh(
+        signal,
+        (snapshot) => observedFavorite(channel, snapshot) === op.desired,
+      );
       signal.throwIfAborted();
-      const category = categoryFor(channel, sidebar);
-      if (
-        sidebar?.data.channels.some(
-          (room) => room.id === channel && room.deleteAt === 0,
-        ) &&
-        category
-      ) {
+      const favorite = observedFavorite(channel, sidebar);
+      const t = current.current.text;
+      if (favorite === op.desired) {
         owner.operations.delete(channel);
         repaint();
-        const favorite = category.kind === "favorites";
-        const t = current.current.text;
-        if (favorite === op.desired)
-          notify(favorite ? t.added : t.removed, true);
-        else notify(op.desired ? t.notAdded : t.notRemoved);
+        notify(favorite ? t.added : t.removed, true);
+        return;
+      }
+      // With a signed write receipt, an older read cannot disprove the change.
+      if (favorite !== undefined && !op.acknowledged) {
+        owner.operations.delete(channel);
+        repaint();
+        notify(op.desired ? t.notAdded : t.notRemoved);
         return;
       }
     } catch (error) {
@@ -213,6 +222,7 @@ export function useChannelFavorites({
       await verify(channel, op, signal);
       return;
     }
+    op.acknowledged = true;
     if (!signal.aborted) await verify(channel, op, signal);
   }
 

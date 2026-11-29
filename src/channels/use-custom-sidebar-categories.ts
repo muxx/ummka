@@ -49,6 +49,7 @@ type Editor = {
 type Operation = {
   form: Edit;
   name: string;
+  readAfter: number;
   phase: "sending" | "confirming" | "unknown" | "checking";
   receipt?: Awaited<ReturnType<Connection["createCustomCategory"]>> | "removed";
 };
@@ -80,6 +81,7 @@ export function useCustomSidebarCategories({
   sidebar,
   confirmed,
   readRevision,
+  readAttempt,
   catalog,
   language,
 }: {
@@ -90,6 +92,7 @@ export function useCustomSidebarCategories({
   sidebar: TeamSidebar | null;
   confirmed: TeamSidebar | null;
   readRevision: number;
+  readAttempt: { readonly current: number };
   catalog: SidebarCategoryCatalog;
   language: EntryLanguage;
 }) {
@@ -102,15 +105,26 @@ export function useCustomSidebarCategories({
       controller: null as AbortController | null,
       editor: null as Editor | null,
       notice: null as Notice | null,
-      recoveringAt: null as number | null,
       operations: new Map<string, Operation>(),
     }),
     [connection, teamId, denied],
   );
   const [, repaint] = useReducer((n: number) => n + 1, 0);
-  const context = useRef({ catalog, online, sidebar, text, language });
+  const context = useRef({
+    catalog,
+    online,
+    sidebar,
+    text,
+    language,
+  });
   useLayoutEffect(() => {
-    context.current = { catalog, online, sidebar, text, language };
+    context.current = {
+      catalog,
+      online,
+      sidebar,
+      text,
+      language,
+    };
   });
 
   useLayoutEffect(() => {
@@ -224,6 +238,8 @@ export function useCustomSidebarCategories({
   }
 
   function keepForRead(operation: Operation, failedRead = false) {
+    if (operation.phase !== "unknown")
+      operation.readAfter = readAttempt.current;
     operation.phase = "unknown";
     const open = owner.editor;
     const t = context.current.text;
@@ -342,25 +358,15 @@ export function useCustomSidebarCategories({
     await verify(operation, signal);
   }
 
-  const recover = useEffectEvent((saved: TeamSidebar) => {
+  const recover = useEffectEvent((saved: TeamSidebar, revision: number) => {
     for (const operation of owner.operations.values()) {
-      if (operation.phase === "unknown") settle(operation, saved);
+      if (operation.phase === "unknown" && revision > operation.readAfter)
+        settle(operation, saved);
     }
   });
   useLayoutEffect(() => {
-    if (!online) {
-      owner.recoveringAt ??= readRevision;
-      return;
-    }
-    if (
-      owner.recoveringAt === null ||
-      readRevision <= owner.recoveringAt ||
-      !confirmed ||
-      !owner.controller
-    )
-      return;
-    owner.recoveringAt = null;
-    recover(confirmed);
+    if (online && confirmed && owner.controller)
+      recover(confirmed, readRevision);
   }, [owner, online, readRevision, confirmed]);
 
   function check(editor: Editor, signal: AbortSignal) {
@@ -398,9 +404,12 @@ export function useCustomSidebarCategories({
     const name = form.kind === "create" ? value.trim() : form.name;
     const key = operationKey(form, name);
     const pending = owner.operations.get(key);
-    if (pending?.phase === "unknown" && pending.receipt) {
-      // A reopened form can read the old operation again. Its original payload
-      // and returned ID still belong to the receipt.
+    if (
+      pending?.phase === "unknown" &&
+      (pending.receipt || form.kind === "create")
+    ) {
+      // The old operation owns the payload and any returned ID. A reopened
+      // form can verify it using the new opener for focus.
       pending.form = { ...pending.form, finish: form.finish };
       change({ ...editor, form: pending.form });
       keepForRead(pending);
@@ -413,7 +422,6 @@ export function useCustomSidebarCategories({
           : text.pendingDelete(name),
       );
     if (form.kind === "create") {
-      if (pending) return fail(text.mightExist(name));
       if (
         !name ||
         sidebar?.data.categories.some(
@@ -448,7 +456,12 @@ export function useCustomSidebarCategories({
         return fail(text.unavailable);
     }
 
-    const operation: Operation = { form, name, phase: "sending" };
+    const operation: Operation = {
+      form,
+      name,
+      phase: "sending",
+      readAfter: readAttempt.current,
+    };
     owner.operations.set(key, operation);
     change({ form, operation, phase: "sending" });
     void send(operation, signal);

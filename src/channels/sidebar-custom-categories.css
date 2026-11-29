@@ -25,9 +25,17 @@
 }
 
 .sidebar-conversation-row[data-picked] {
+  background: color-mix(in srgb, var(--selected) 40%, var(--navigation));
+  box-shadow: inset 0 0 0 2px var(--selected);
+}
+
+.sidebar-conversation-row[data-picked] .sidebar-conversation-row__icon {
+  color: inherit;
+}
+
+.sidebar-conversation-row[data-picked][aria-current="page"] {
   background: var(--selected);
-  color: var(--on-selected);
-  box-shadow: inset 0 0 0 1px var(--on-selected);
+  box-shadow: inset 0 0 0 2px var(--on-selected);
 }
 
 .sidebar-action-menu__heading {

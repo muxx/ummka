@@ -28,7 +28,8 @@ export function SidebarCategoryEditor({
   const { form, phase, note } = editor;
   const error = editor.error === changed ? undefined : editor.error;
   const create = form.kind === "create";
-  const length = name.trim().length;
+  const shownName = editor.operation?.name ?? name;
+  const length = shownName.trim().length;
   const tooLong = length > categoryNameLimit;
   const busy = phase === "sending" || phase === "checking";
   const receipt =
@@ -151,7 +152,7 @@ export function SidebarCategoryEditor({
                 {text.name}
                 <input
                   ref={field}
-                  value={name}
+                  value={shownName}
                   required
                   autoComplete="off"
                   readOnly={phase !== "edit"}

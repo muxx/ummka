@@ -388,6 +388,107 @@ test("a lost create is checked through the ordinary reconnect read and reports n
   }
 });
 
+test("reopening a lost create restores the original read-only check instead of a dead end", async () => {
+  const { account } = start();
+  await draft();
+  const actual = account.createCustomCategory.getMockImplementation();
+  account.createCustomCategory.mockImplementationOnce(async (...args) => {
+    await actual?.(...args);
+    throw new TypeError("Response lost", { cause: "network" });
+  });
+  await create("Projects");
+  fireEvent.click(save());
+  await editor().findByRole("button", { name: "Check the list" });
+  fireEvent.click(editor().getByText("Close", { exact: true }));
+  account.refreshTeamSidebar.mockClear();
+
+  await create("projects");
+  fireEvent.click(save());
+  const review = editor().getByRole("button", { name: "Check the list" });
+  expect(input().readOnly).toBe(true);
+  expect(input().value).toBe("Projects");
+  expect(document.activeElement).toBe(review);
+  expect(account.refreshTeamSidebar).not.toHaveBeenCalled();
+  fireEvent.click(review);
+  const dismiss = await editor().findByRole("button", { name: "Done" });
+  expect(editor().getByRole("status").textContent).toBe(
+    "The server’s category list includes “Projects”.",
+  );
+  fireEvent.click(dismiss);
+  expect(account.createCustomCategory).toHaveBeenCalledOnce();
+  expect(account.refreshTeamSidebar).toHaveBeenCalledOnce();
+});
+
+test.each([true, false])(
+  "an ordinary retry checks a closed lost create while navigator stays online, written=%s",
+  async (written) => {
+    const { account } = start();
+    const first = deferred();
+    account.refreshTeamSidebar.mockImplementationOnce(async () => {
+      await first.promise;
+      throw new TypeError("Read failed", { cause: "network" });
+    });
+    const createRemote = account.createCustomCategory.getMockImplementation();
+    account.createCustomCategory.mockImplementationOnce(async (...args) => {
+      if (written) await createRemote?.(...args);
+      throw new TypeError("Response lost", { cause: "network" });
+    });
+    await draft();
+    await create("Waiting");
+    fireEvent.click(save());
+    await editor().findByRole("button", { name: "Check the list" });
+    fireEvent.click(editor().getByText("Close", { exact: true }));
+    await act(async () => first.release());
+    const failure = screen.getByText(
+      "Couldn’t update from Mattermost.",
+    ).parentElement;
+    if (!failure) throw new Error("Missing workspace retry");
+    fireEvent.click(within(failure).getByRole("button", { name: "Try again" }));
+    await screen.findAllByText(
+      written
+        ? "The server’s category list includes “Waiting”."
+        : "The updated category list does not include “Waiting”. You can create it again.",
+    );
+    expect(account.createCustomCategory).toHaveBeenCalledOnce();
+    expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(2);
+
+    await create("Waiting");
+    fireEvent.click(save());
+    if (written) {
+      expect(editor().getByRole("alert").textContent).toMatch(/already|name/i);
+      expect(account.createCustomCategory).toHaveBeenCalledOnce();
+    } else {
+      await screen.findByRole("heading", { name: "Waiting" });
+      expect(account.createCustomCategory).toHaveBeenCalledTimes(2);
+    }
+  },
+);
+
+test("a response from a catalog request started before a lost create cannot allow a second POST", async () => {
+  const { account } = start();
+  const old = deferred();
+  account.refreshTeamSidebar.mockImplementationOnce(async () => {
+    await old.promise;
+    return true;
+  });
+  const createRemote = account.createCustomCategory.getMockImplementation();
+  account.createCustomCategory.mockImplementationOnce(async (...args) => {
+    await createRemote?.(...args);
+    throw new TypeError("Response lost", { cause: "network" });
+  });
+  await draft();
+  await create("Projects");
+  fireEvent.click(save());
+  await editor().findByRole("button", { name: "Check the list" });
+  fireEvent.click(editor().getByText("Close", { exact: true }));
+  await act(async () => old.release());
+  await create("Projects");
+  fireEvent.click(save());
+  fireEvent.click(editor().getByRole("button", { name: "Check the list" }));
+  await editor().findByRole("button", { name: "Done" });
+  expect(account.createCustomCategory).toHaveBeenCalledOnce();
+});
+
 test("closing a pending form allows a different name while protecting the original operation and team", async () => {
   const { account } = start();
   await draft();
@@ -505,21 +606,103 @@ test.each(["create", "delete"] as const)(
   },
 );
 
-test("catalog refusal retires the old form and does not expose its unavailable sidebar", async () => {
+test("favorite confirmation leaves a newer visible category intact when the signed catalog is older", async () => {
   const { account } = start();
   await draft();
-  account.refreshTeamSidebar.mockRejectedValueOnce(
-    new ResponseError(new Response(null, { status: 403 })),
-  );
-  await create("Releases");
+  const oldCatalog = await account.readTeamSidebar(winter);
+  await create("Projects");
   fireEvent.click(save());
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(account.createCustomCategory).toHaveBeenCalledOnce();
-  expect(screen.queryByRole("heading", { name: "Releases" })).toBeNull();
+  const heading = await screen.findByRole("heading", { name: "Projects" });
+  account.readTeamSidebar.mockResolvedValueOnce(oldCatalog);
+  fireEvent.click(
+    (await menu("Home")).getByRole("button", { name: "Add to favorites" }),
+  );
+  await screen.findByText("It is unclear whether this channel is in favorites");
+  expect(screen.getByRole("heading", { name: "Projects" })).toBe(heading);
+  expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+  expect(screen.queryByText("Channel was not added to favorites")).toBeNull();
+
+  const current = await account.readTeamSidebar(winter);
+  if (!current) throw new Error("Missing saved categories");
+  account.readTeamSidebar.mockResolvedValueOnce({
+    ...current,
+    data: {
+      ...current.data,
+      categories: current.data.categories.map((row) => ({
+        ...row,
+        channelIds:
+          row.kind === "favorites"
+            ? [...row.channelIds, home]
+            : row.channelIds.filter((id) => id !== home),
+      })),
+    },
+  });
+  fireEvent.click(
+    (await menu("Home")).getByRole("button", { name: "Check favorites" }),
+  );
+  await screen.findByText("Channel added to favorites");
   expect(
-    screen.queryByRole("button", { name: "Actions for Studio" }),
-  ).toBeNull();
+    within(screen.getByRole("region", { name: "Favorites" })).getByRole(
+      "button",
+      { name: "Home" },
+    ),
+  ).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Projects" })).toBe(heading);
+  expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
 });
+
+test("identical late category notes replace the announcement inside the same live region", async () => {
+  const { account } = start();
+  await draft();
+  const copy = "Could not read the list. Try checking again.";
+  async function failAfterClose(name: string) {
+    const read = deferred();
+    account.createCustomCategory.mockRejectedValueOnce(
+      new TypeError("Response lost", { cause: "network" }),
+    );
+    account.refreshTeamSidebar.mockImplementationOnce(async () => {
+      await read.promise;
+      throw new TypeError("Read failed", { cause: "network" });
+    });
+    await create(name);
+    fireEvent.click(save());
+    fireEvent.click(
+      await editor().findByRole("button", { name: "Check the list" }),
+    );
+    fireEvent.click(editor().getByText("Close", { exact: true }));
+    await act(async () => read.release());
+    const status = screen
+      .getAllByRole("status")
+      .filter((node) => node.textContent === copy);
+    expect(status).toHaveLength(1);
+    const [region] = status;
+    if (!region) throw new Error("Missing category announcement");
+    return region;
+  }
+  const region = await failAfterClose("Projects");
+  const first = region.firstChild;
+  expect(await failAfterClose("Topics")).toBe(region);
+  expect(region.firstChild).not.toBe(first);
+});
+
+test.each([403, 404])(
+  "signed catalog refusal (%s) retires the old form and hides its unavailable sidebar",
+  async (status) => {
+    const { account } = start();
+    await draft();
+    account.refreshTeamSidebar.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status })),
+    );
+    await create("Releases");
+    fireEvent.click(save());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(account.createCustomCategory).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("heading", { name: "Releases" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Actions for Studio" }),
+    ).toBeNull();
+  },
+);
 
 test("a lost DELETE uses the same ID when the person explicitly retries", async () => {
   const { account } = start();

@@ -75,7 +75,7 @@ export function mayKeepCache(failure: Failure) {
 }
 
 // Each observer belongs to one account and route. A superseding screen aborts its own observer.
-export async function observeWorkspaceRead<T>({
+export async function observeWorkspaceRead<T, Confirmation = unknown>({
   signal,
   online,
   read,
@@ -85,8 +85,8 @@ export async function observeWorkspaceRead<T>({
   signal: AbortSignal;
   online: boolean;
   read: () => Promise<T | null>;
-  refresh: (signal: AbortSignal) => Promise<unknown>;
-  publish: (state: WorkspaceRead<T>) => void;
+  refresh: (signal: AbortSignal) => Promise<Confirmation>;
+  publish: (state: WorkspaceRead<T>, confirmation?: Confirmation) => void;
 }) {
   if (signal.aborted) return;
   let value: T | null = null;
@@ -97,12 +97,13 @@ export async function observeWorkspaceRead<T>({
     publish({ value, status: online ? "refreshing" : "offline" });
     if (!online || signal.aborted) return;
     source = "network";
-    await refresh(signal);
+    const confirmation = await refresh(signal);
     if (signal.aborted) return;
     source = "storage";
     // Even a superseded ticket can leave a newer snapshot published by another process.
     const current = await read();
-    if (!signal.aborted) publish({ value: current, status: "ready" });
+    if (!signal.aborted)
+      publish({ value: current, status: "ready" }, confirmation);
   } catch (error) {
     if (signal.aborted) return;
     const status = workspaceFailure(error, source);

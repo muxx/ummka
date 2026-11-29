@@ -539,12 +539,12 @@ export function ChannelsWorkspace({
     () => connection.readTeamSidebar(team.id),
     [connection, team.id],
   );
-  const sidebarRead = useRef(0);
+  const sidebarReadAttempt = useRef(0);
   const refresh = useCallback(
     async (signal: AbortSignal) => {
+      const attempt = ++sidebarReadAttempt.current;
       const stored = await connection.refreshTeamSidebar(team.id, signal);
-      if (stored && !signal.aborted) sidebarRead.current++;
-      return stored;
+      return stored ? attempt : undefined;
     },
     [connection, team.id],
   );
@@ -652,7 +652,8 @@ export function ChannelsWorkspace({
     denied: directoryDenied,
     sidebar: published,
     confirmed: status === "ready" ? published : null,
-    readRevision: sidebarRead.current,
+    readRevision: directory.confirmation ?? 0,
+    readAttempt: sidebarReadAttempt,
     catalog: sidebarCatalog,
     language,
   });
@@ -4546,7 +4547,11 @@ export function ChannelsWorkspace({
         role="status"
         aria-atomic="true"
       >
-        {customCategories.notice?.message}
+        {customCategories.notice && (
+          <span key={customCategories.notice.sequence}>
+            {customCategories.notice.message}
+          </span>
+        )}
       </span>
       {customCategories.notice?.shown && (
         <div
