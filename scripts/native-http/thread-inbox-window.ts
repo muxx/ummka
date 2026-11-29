@@ -20,6 +20,11 @@ export function threadInboxWindowFixture(
   isAndroid: () => boolean,
   back: () => Promise<void>,
   imeBack: (x: number, y: number) => Promise<void>,
+  editTouch: (
+    action: "show-keyboard" | "tap-action",
+    x: number,
+    y: number,
+  ) => Promise<void>,
 ) {
   const prefix = "/inbox-window/api/v4/",
     team = "Team0123456789012345678901",
@@ -207,11 +212,27 @@ export function threadInboxWindowFixture(
         );
       } else {
         assert.ok(isAndroid());
-        if (query.step === "channel-edit-ime-back") {
+        if (
+          query.step === "channel-edit-ime-back" ||
+          query.step === "channel-edit-show-keyboard" ||
+          query.step === "channel-edit-tap-action"
+        ) {
           const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(query.point);
           assert.ok(point);
-          await imeBack(Number(point[1]), Number(point[2]));
-          editRequests.push("ime-back");
+          const x = Number(point[1]),
+            y = Number(point[2]);
+          if (query.step === "channel-edit-ime-back") {
+            await imeBack(x, y);
+            editRequests.push("ime-back");
+          } else {
+            await editTouch(
+              query.step === "channel-edit-show-keyboard"
+                ? "show-keyboard"
+                : "tap-action",
+              x,
+              y,
+            );
+          }
         } else {
           assert(
             query.step === "channel-edit-menu-back" ||

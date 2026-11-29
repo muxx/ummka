@@ -134,6 +134,13 @@ export function webviewServers(
       await ime.show(x, y);
       await ime.back();
     },
+    async (action, x, y) => {
+      assert(androidIme && tapAndroid);
+      if (action === "show-keyboard") await androidIme.show(x, y);
+      else {
+        await tapAndroid(x, y);
+      }
+    },
   );
   let emptyBrowserTeams = false;
   let offlineHistoryRequests = 0;

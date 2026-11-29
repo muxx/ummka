@@ -33,11 +33,13 @@ async function controlStep(
     | "channel-edit-menu-back"
     | "channel-edit-ime-back"
     | "channel-edit-form-back"
+    | "channel-edit-show-keyboard"
+    | "channel-edit-tap-action"
     | "channel-edit-verify"
     | "channel-archive-back"
     | "channel-archive-release"
     | "channel-archive-verify",
-  field?: HTMLInputElement,
+  field?: HTMLElement,
 ) {
   const control = await openNativeRestConnection(url);
   try {
@@ -222,21 +224,65 @@ export async function checkThreadInboxWindow(url: string) {
       () => controlStep(url, "directory-create-release"),
     );
     await controlStep(url, "directory-create-verify");
-    await checkEditChannelWindow(host, async (step, field) => {
-      if (!android) {
-        const target = document.activeElement;
-        if (!(target instanceof HTMLElement))
-          throw Error("No edit focus for Escape");
-        flushSync(() => fireEvent.keyDown(target, { key: "Escape" }));
-        return;
-      }
-      if (field) {
-        await controlStep(url, "channel-edit-ime-back", field);
-        if (!field.closest("dialog")?.open || document.activeElement !== field)
-          throw Error("The keyboard Back closed the edit dialog");
-      }
-      await controlStep(url, step);
-    });
+    await checkEditChannelWindow(
+      host,
+      async (step, field) => {
+        if (!android) {
+          const target = document.activeElement;
+          if (!(target instanceof HTMLElement))
+            throw Error("No edit focus for Escape");
+          flushSync(() => fireEvent.keyDown(target, { key: "Escape" }));
+          return;
+        }
+        if (field) {
+          await controlStep(url, "channel-edit-ime-back", field);
+          if (
+            !field.closest("dialog")?.open ||
+            document.activeElement !== field
+          )
+            throw Error("The keyboard Back closed the edit dialog");
+        }
+        await controlStep(url, step);
+      },
+      android
+        ? async (name, action) => {
+            const viewport = window.visualViewport;
+            if (!viewport) throw Error("Missing Android visual viewport");
+            const fullHeight = viewport.height;
+            await controlStep(url, "channel-edit-show-keyboard", name);
+            await waitFor(
+              () => {
+                const rect = action.getBoundingClientRect();
+                const x = rect.x + rect.width / 2,
+                  y = rect.y + rect.height / 2;
+                if (
+                  viewport.height >= fullHeight ||
+                  y < viewport.offsetTop ||
+                  y >= viewport.offsetTop + viewport.height ||
+                  !action.contains(document.elementFromPoint(x, y))
+                )
+                  throw Error(
+                    `Cannot tap ${action.textContent} at ${x},${y} with keyboard, visual viewport ${viewport.offsetTop}+${viewport.height}, before ${fullHeight}`,
+                  );
+              },
+              { timeout: 4000 },
+            );
+            let received = false;
+            action.addEventListener(
+              "click",
+              (e) => {
+                received = e.isTrusted;
+              },
+              { once: true },
+            );
+            await controlStep(url, "channel-edit-tap-action", action);
+            await waitFor(() => {
+              if (!received)
+                throw Error(`Android did not tap ${action.textContent}`);
+            });
+          }
+        : undefined,
+    );
     await controlStep(url, "channel-edit-verify");
     await checkArchiveChannelWindow(
       host,

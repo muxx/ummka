@@ -8,12 +8,18 @@ export async function checkEditChannelWindow(
     step: "channel-edit-menu-back" | "channel-edit-form-back",
     field?: HTMLInputElement,
   ) => Promise<void>,
+  tapAction?: (name: HTMLInputElement, action: HTMLElement) => Promise<void>,
 ) {
   const ui = within(host);
   const click = (element: HTMLElement) =>
     flushSync(() => fireEvent.click(element));
   const input = (element: HTMLElement, value: string) =>
     flushSync(() => fireEvent.input(element, { target: { value } }));
+  async function activate(form: ReturnType<typeof within>, label: string) {
+    const action = form.getByRole("button", { name: label });
+    if (tapAction) await tapAction(form.getByLabelText("Channel name"), action);
+    else click(action);
+  }
   const navigation = () =>
     within(ui.getByRole("navigation", { name: "Channels" }));
   const title = async (name: string) =>
@@ -65,7 +71,7 @@ export async function checkEditChannelWindow(
     throw Error("Cancelled edits leaked into the next form");
   input(form.getByLabelText("Channel name"), newName);
   input(form.getByLabelText("Header"), "");
-  click(form.getByRole("button", { name: "Save" }));
+  await activate(form, "Save");
   await waitFor(
     () => {
       if (
@@ -93,7 +99,11 @@ export async function checkEditChannelWindow(
     throw Error(
       "Changing the channel details lost its URL or a teammate's edit",
     );
-  click(updated.getByRole("button", { name: "Cancel" }));
+  await activate(updated, "Cancel");
+  await waitFor(() => {
+    if (ui.queryByRole("dialog"))
+      throw Error("Cancel did not close the edit form");
+  });
   openChannelNavigation(host, "Channels");
   await navigation().findByRole("button", { name: newName });
 }
