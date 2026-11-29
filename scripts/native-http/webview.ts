@@ -1793,15 +1793,15 @@ export function webviewServers(
       return;
     }
     const commandRead = url.pathname.match(
-      /^\/team\/chat(\/secondary)?\/api\/v4\/teams\/([A-Za-z0-9]{26})\/commands\/(autocomplete|autocomplete_suggestions)$/,
+      /^\/team\/chat(\/command-suggestions-peer)?\/api\/v4\/teams\/([A-Za-z0-9]{26})\/commands\/(autocomplete|autocomplete_suggestions)$/,
     );
     if (commandRead) {
-      const [, secondary, team, operation] = commandRead;
+      const [, peer, team, operation] = commandRead;
       assert.equal(req.method, "GET");
       assert.equal(
         req.headers.authorization,
-        secondary
-          ? "Bearer fixture-second-session"
+        peer
+          ? "Bearer fixture-command-suggestions-peer"
           : "Bearer fixture-prefixed-session",
       );
       assert.equal(req.headers.cookie, undefined);
@@ -1812,7 +1812,7 @@ export function webviewServers(
           .end(JSON.stringify(body));
       if (operation === "autocomplete") {
         assert.equal(url.search, "");
-        if (secondary) {
+        if (peer) {
           assert.equal(team, teamId);
           visits.push("command-catalog-secondary");
           reply([{ trigger: "secondary" }]);
@@ -1839,7 +1839,7 @@ export function webviewServers(
       const input = url.searchParams.get("user_input");
       const rootId = url.searchParams.get("root_id");
       assert.equal(team, teamId);
-      assert.equal(secondary, undefined);
+      assert.equal(peer, undefined);
       assert.deepEqual(
         [...url.searchParams],
         [

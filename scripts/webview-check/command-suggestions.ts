@@ -82,8 +82,9 @@ export async function checkCommandSuggestions(
   if ((await pending) !== "cancelled")
     throw Error("Cancelled command autocomplete returned a result");
 
+  // The account responses fixture has already signed out of /secondary.
   const second = await openAccountRestConnection(
-    owner.basePath + "/secondary",
+    `${owner.basePath}/command-suggestions-peer`,
     "b".repeat(26),
   );
   try {
