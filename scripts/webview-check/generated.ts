@@ -62,7 +62,7 @@ import { checkPostReactions } from "./post-reactions.ts";
 import { checkResultTraversal } from "./result-traversal.ts";
 import { checkSubmissions } from "./submission.ts";
 import { checkFileSubmissions } from "./submission-files.ts";
-import { checkSyncedDrafts } from "./synced-drafts.ts";
+import { checkStoredSyncedDrafts, checkSyncedDrafts } from "./synced-drafts.ts";
 import {
   checkManagedCategoryAssignments,
   checkTeamReads,
@@ -1189,6 +1189,9 @@ export async function checkGeneratedRequests(ports: string[]) {
       withVisibleTestWindow(() =>
         checkOwnDraftEvents(origin, userId, "b".repeat(26)),
       ),
+    );
+    await fixtureStep("stored-synced-drafts", () =>
+      checkStoredSyncedDrafts(`${origin}/synced-drafts`, userId, observed),
     );
     await checkRoleStorage(accountPrefix, accountRoot, userId);
     check(

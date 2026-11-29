@@ -86,6 +86,10 @@ const ADD_DRAFT_EDITED_AT: &str = "ALTER TABLE composer_draft ADD COLUMN edited_
 const COMPOSER_DRAFT_V34: &str = include_str!("migrations/0034_composer_draft_schema.sql");
 const TEXT_DRAFT_ORDER: &str = "CREATE INDEX composer_draft_visible_order ON composer_draft(edited_at DESC, channel_id, root_id) WHERE message <> ''";
 const ACTIVE_DIRECT_BY_CHANNEL: &str = "CREATE INDEX sidebar_active_direct_by_channel ON sidebar_channel(channel_id, team_id) WHERE delete_at = 0 AND kind IN ('D', 'G')";
+const SERVER_DRAFT: &str = include_str!("migrations/0035_server_draft.sql");
+const SERVER_DRAFT_TEAM: &str = include_str!("migrations/0035_server_draft_team.sql");
+const SERVER_DRAFT_STATE: &str = include_str!("migrations/0035_server_draft_state.sql");
+const SERVER_DRAFT_ORDER: &str = "CREATE INDEX server_draft_scope_order ON server_draft(team_id, updated DESC, channel_id, root_id)";
 const JOINED_TEAMS_V13: &str = include_str!("migrations/0013_joined_team_schema.sql");
 const SIDEBAR_CHANNEL_V13: &str = include_str!("migrations/0013_sidebar_channel_schema.sql");
 const POST_ATTEMPT_V14: &str = include_str!("migrations/0014_post_attempt.sql");
@@ -754,6 +758,24 @@ pub(super) const MIGRATIONS: &[Migration] = &[
             PENDING_POST_FILE,
             TEXT_DRAFT_ORDER,
             ACTIVE_DIRECT_BY_CHANNEL
+        ),
+    },
+    Migration {
+        statements: &[
+            SERVER_DRAFT,
+            SERVER_DRAFT_TEAM,
+            SERVER_DRAFT_STATE,
+            SERVER_DRAFT_ORDER,
+        ],
+        objects: &card_objects!(
+            COMPOSER_DRAFT_V34,
+            PENDING_POST_FILE,
+            TEXT_DRAFT_ORDER,
+            ACTIVE_DIRECT_BY_CHANNEL,
+            SERVER_DRAFT,
+            SERVER_DRAFT_TEAM,
+            SERVER_DRAFT_STATE,
+            SERVER_DRAFT_ORDER
         ),
     },
 ];

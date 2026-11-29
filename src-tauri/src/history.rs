@@ -37,6 +37,8 @@ pub(crate) use posts::{
 };
 pub use posts::{ChannelPostLoad, PageWrite, PostChange, StoredPost};
 mod schema;
+mod server_drafts;
+pub(crate) use server_drafts::{ServerDraftLoad, ServerDraftPublication, StoredServerDrafts};
 mod settings;
 pub use settings::{ServerPolicy, ServerPolicyLoad, SidebarPreferences, WorkspaceSettings};
 mod sidebar;
@@ -55,6 +57,7 @@ pub enum HistoryError {
     UnsupportedSchema,
     OwnerConflict,
     StaleOwner,
+    Cancelled,
     Storage,
 }
 
@@ -68,6 +71,7 @@ impl fmt::Display for HistoryError {
             Self::UnsupportedSchema => "Unsupported local history database",
             Self::OwnerConflict => "Local history belongs to another account or installation",
             Self::StaleOwner => "Local history access has expired",
+            Self::Cancelled => "Local history operation was cancelled",
             Self::Storage => "Could not access local history",
         })
     }

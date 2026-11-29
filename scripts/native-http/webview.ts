@@ -124,6 +124,7 @@ export function webviewServers(
     "typing-retired",
     "synced-draft-user-abort",
     "synced-draft-owner-close",
+    "synced-draft-storage-race",
     "known-conversation-close-retire",
   ];
   const events = new EventEmitter();
@@ -2967,6 +2968,7 @@ export function webviewServers(
           "closed",
           "before",
           "release-remote-recipient",
+          "release-synced-draft-storage",
           "release-history",
           "release-submission",
           "release-draft-upload",
@@ -3326,6 +3328,8 @@ export function webviewServers(
         );
     } else if (step === "release-remote-recipient") {
       events.emit("release-remote-recipient");
+    } else if (step === "release-synced-draft-storage") {
+      events.emit("release-synced-draft-storage");
     } else if (step === "release-typing-stale") {
       events.emit("release-typing-stale");
     } else if (step === "release-history") {

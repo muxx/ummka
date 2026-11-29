@@ -1,0 +1,76 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  accountSyncedDrafts,
+  SyncedServerDraft,
+} from "./account-synced-drafts.ts";
+import type { DraftLocation } from "./native-rest.ts";
+
+export type StoredSyncedDrafts =
+  | { kind: "unloaded" | "forbidden" }
+  | { kind: "disabled"; scope: "installation" | "user" }
+  | { kind: "available"; drafts: SyncedServerDraft[] };
+
+export function storedSyncedDrafts(
+  rid: number,
+  readList: ReturnType<typeof accountSyncedDrafts>["readListForStorage"],
+  whileOpen: <T>(
+    read: (active: AbortSignal) => Promise<T>,
+    signal?: AbortSignal,
+  ) => Promise<T>,
+) {
+  return {
+    readStoredSyncedDrafts(teamId: string, address?: DraftLocation) {
+      return whileOpen(() =>
+        invoke<StoredSyncedDrafts>("read_stored_synced_drafts", {
+          rid,
+          teamId,
+          address,
+        }),
+      );
+    },
+    refreshStoredSyncedDrafts(teamId: string, signal?: AbortSignal) {
+      return whileOpen(async (active) => {
+        active.throwIfAborted();
+        const load = await invoke<number | null>("begin_server_draft_load", {
+          rid,
+          teamId,
+        });
+        if (load === null) return false;
+        let disposal: Promise<void> | undefined;
+        const release = () =>
+          (disposal ??= invoke<void>("cancel_server_draft_load", {
+            rid,
+            load,
+          }).catch((error: unknown) => {
+            if (error !== "unknown_connection" && error !== "cancelled")
+              throw error;
+          }));
+        const abort = () => {
+          void release().catch(() => {});
+        };
+        active.addEventListener("abort", abort, { once: true });
+        try {
+          active.throwIfAborted();
+          const result = await readList(teamId, active);
+          active.throwIfAborted();
+          const publication =
+            result.kind === "available"
+              ? { kind: result.kind, drafts: result.drafts }
+              : result;
+          return await invoke<boolean>("publish_server_drafts", {
+            rid,
+            load,
+            publication,
+          });
+        } finally {
+          active.removeEventListener("abort", abort);
+          try {
+            await release();
+          } finally {
+            active.throwIfAborted();
+          }
+        }
+      }, signal);
+    },
+  };
+}

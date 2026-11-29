@@ -202,6 +202,9 @@ export async function checkAccountSyncedDrafts(
     (error: unknown) =>
       error instanceof ResponseError && error.response.status === 403,
   );
+  assert.deepEqual(await reader.readListForStorage(inaccessibleTeamId), {
+    kind: "forbidden",
+  });
 
   const edit = await writer.upsertSyncedDraft(thread, {
     message: "Edited account reply",

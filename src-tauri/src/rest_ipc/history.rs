@@ -70,6 +70,7 @@ impl From<HistoryError> for ExchangeError {
             | HistoryError::InvalidInstallation
             | HistoryError::InvalidDraft => ExchangeError::InvalidHistoryRequest,
             HistoryError::InvalidDirectory => ExchangeError::InvalidDirectory,
+            HistoryError::Cancelled => ExchangeError::Cancelled,
             HistoryError::StaleOwner | HistoryError::OwnerConflict => {
                 ExchangeError::Transport(TransportError::SessionUnavailable)
             }

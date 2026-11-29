@@ -28,6 +28,7 @@ pub(crate) mod original_viewer;
 pub(crate) mod pdf;
 pub(crate) mod profiles;
 mod response;
+pub(crate) mod server_drafts;
 pub(crate) mod settings;
 pub(crate) mod sidebar;
 pub(crate) mod team_roles;
