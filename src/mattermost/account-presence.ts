@@ -204,6 +204,9 @@ export function accountPresence(config: Configuration, ownerId: string) {
   }
 
   return {
+    get closed() {
+      return closed;
+    },
     async refreshOwn(signal?: AbortSignal) {
       signal?.throwIfAborted();
       if (closed) throw "unknown_connection";

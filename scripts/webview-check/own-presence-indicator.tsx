@@ -19,13 +19,19 @@ export async function checkOwnPresenceIndicator(
       throw Error(`Could not synchronize own presence ${phase}`);
     await response.json();
   };
+  // WebView resolves CSS borders to physical pixels at its current density.
+  const measure = document.createElement("span");
+  measure.style.border = "2px solid";
+  document.body.append(measure);
+  const border = getComputedStyle(measure).borderTopWidth;
+  measure.remove();
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   const ui = within(host);
   const html = document.documentElement;
   const style = html.getAttribute("style");
-  const theme = html.dataset.theme;
+  const appearance = html.dataset.appearance;
   const show = (enabled: boolean) =>
     flushSync(() =>
       root.render(
@@ -81,10 +87,13 @@ export async function checkOwnPresenceIndicator(
       if (
         marker.backgroundColor !== "rgb(211, 87, 104)" ||
         marker.width !== "7px" ||
-        marker.borderWidth !== "2px" ||
-        marker.borderTopLeftRadius !== "2px"
+        marker.borderTopWidth !== border ||
+        marker.borderTopLeftRadius !== "2px" ||
+        getComputedStyle(glyph()).fontWeight !== "400"
       )
-        throw Error("Unexpected do-not-disturb marker geometry");
+        throw Error(
+          `Unexpected do-not-disturb marker geometry: ${marker.backgroundColor}, ${marker.width}, border ${marker.borderTopWidth}/${border}, radius ${marker.borderTopLeftRadius}, scale ${devicePixelRatio}`,
+        );
     }
     button.focus();
     show(false);
@@ -108,8 +117,8 @@ export async function checkOwnPresenceIndicator(
     host.remove();
     if (style === null) html.removeAttribute("style");
     else html.setAttribute("style", style);
-    if (theme === undefined) delete html.dataset.theme;
-    else html.dataset.theme = theme;
+    if (appearance === undefined) delete html.dataset.appearance;
+    else html.dataset.appearance = appearance;
   }
   await control("finish");
 }
