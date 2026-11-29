@@ -21,6 +21,7 @@ unsafe extern "C" {
         height: i32,
         fd: i32,
     ) -> i32;
+    fn ummka_render_image(fd: i32, width: i32, height: i32, output: i32) -> i32;
     fn ummka_pdf_free_text(text: *mut u8);
     fn ummka_pdf_close(handle: *mut c_void);
 }
@@ -36,6 +37,13 @@ fn status(value: i32) -> Result<(), PdfError> {
         7 => Err(PdfError::RasterBounds),
         _ => Err(PdfError::Storage),
     }
+}
+
+pub(crate) fn image_pixels(file: File, width: i32, height: i32) -> Result<Vec<u8>, PdfError> {
+    raster::receive_image(width, height, |output| {
+        // The synchronous XPC call duplicates both live descriptors.
+        status(unsafe { ummka_render_image(file.as_raw_fd(), width, height, output.as_raw_fd()) })
+    })
 }
 
 pub(crate) struct Document(NonNull<c_void>);

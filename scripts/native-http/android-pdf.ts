@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { readablePdfFixture } from "./pdf.ts";
 
@@ -16,8 +17,14 @@ export async function checkAndroidPdfService(
     "-e",
     "pdf",
     readablePdfFixture().toString("base64"),
+    "-e",
+    "image",
+    readFileSync(
+      new URL("./fixtures/attachment-images/thumbnail.png", import.meta.url),
+    ).toString("base64"),
     `${component}HttpCheckInstrumentation`,
   );
+  assert.match(result, /^INSTRUMENTATION_RESULT: image=PASS\r?$/mu);
   assert.match(result, /^INSTRUMENTATION_RESULT: pdf=PASS\r?$/mu);
   assert.match(result, /^INSTRUMENTATION_CODE: -1\r?$/mu);
   // Inspect only this test build's synthetic canary. The APK is installed

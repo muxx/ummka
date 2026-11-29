@@ -38,21 +38,63 @@ pub(super) fn receive(
     length: usize,
     render: impl FnOnce(std::os::fd::BorrowedFd<'_>) -> Result<(), PdfError>,
 ) -> Result<Vec<u8>, PdfError> {
+    transfer(render, move |reader| {
+        read_exact_body(reader, vec![0; length], 0)
+    })
+}
+
+#[cfg(any(target_os = "macos", target_os = "android"))]
+fn read_exact_body(
+    reader: &mut impl Read,
+    mut image: Vec<u8>,
+    start: usize,
+) -> Result<Vec<u8>, PdfError> {
+    reader
+        .read_exact(&mut image[start..])
+        .map_err(|_| PdfError::Storage)?;
+    let mut extra = [0];
+    if reader.read(&mut extra).map_err(|_| PdfError::Storage)? != 0 {
+        return Err(PdfError::Invalid);
+    }
+    Ok(image)
+}
+
+#[cfg(any(target_os = "macos", target_os = "android"))]
+pub(super) fn receive_image(
+    max_width: i32,
+    max_height: i32,
+    render: impl FnOnce(std::os::fd::BorrowedFd<'_>) -> Result<(), PdfError>,
+) -> Result<Vec<u8>, PdfError> {
+    transfer(render, move |reader| {
+        let mut header = [0; 8];
+        reader
+            .read_exact(&mut header)
+            .map_err(|_| PdfError::Storage)?;
+        let width = i32::from_le_bytes(header[..4].try_into().unwrap());
+        let height = i32::from_le_bytes(header[4..].try_into().unwrap());
+        let pixels = i64::from(width) * i64::from(height);
+        if !(1..=max_width).contains(&width)
+            || !(1..=max_height).contains(&height)
+            || pixels > 1_048_576
+        {
+            return Err(PdfError::RasterBounds);
+        }
+        let mut image = vec![0; 8 + 4 * pixels as usize];
+        image[..8].copy_from_slice(&header);
+        read_exact_body(reader, image, 8)
+    })
+}
+
+#[cfg(any(target_os = "macos", target_os = "android"))]
+fn transfer(
+    render: impl FnOnce(std::os::fd::BorrowedFd<'_>) -> Result<(), PdfError>,
+    read: impl FnOnce(&mut io::PipeReader) -> Result<Vec<u8>, PdfError> + Send,
+) -> Result<Vec<u8>, PdfError> {
     let (mut reader, writer) = io::pipe().map_err(|_| PdfError::Storage)?;
     thread::scope(|scope| {
         let receive = thread::Builder::new()
-            .name("pdf-region".into())
-            .spawn_scoped(scope, move || {
-                let mut image = vec![0; length];
-                reader
-                    .read_exact(&mut image)
-                    .map_err(|_| PdfError::Storage)?;
-                let mut extra = [0];
-                if reader.read(&mut extra).map_err(|_| PdfError::Storage)? != 0 {
-                    return Err(PdfError::Invalid);
-                }
-                Ok(image)
-            })
+            .name("reader-pixels".into())
+            .spawn_scoped(scope, move || read(&mut reader))
             .map_err(|_| PdfError::Storage)?;
         let produced = render(writer.as_fd());
         drop(writer);
@@ -115,5 +157,22 @@ mod tests {
             Err(PdfError::Invalid)
         );
         assert_eq!(receive(4, |_| Err(PdfError::Closed)), Err(PdfError::Closed));
+    }
+    #[test]
+    fn attachment_frame_validates_the_header_before_allocating_and_checks_exact_payload() {
+        let read = |w: i32, h: i32, body: &[u8]| {
+            receive_image(5000, 1024, |fd| {
+                let mut out = File::from(fd.try_clone_to_owned().unwrap());
+                out.write_all(&[w.to_le_bytes(), h.to_le_bytes()].concat())
+                    .and_then(|_| out.write_all(body))
+                    .map_err(|_| PdfError::Storage)
+            })
+        };
+        assert_eq!(read(2, 1, &[3; 8]).unwrap().len(), 16);
+        for (w, h) in [(-1, -1), (0, 1), (5001, 1), (1, 1025), (4096, 1024)] {
+            assert_eq!(read(w, h, &[]), Err(PdfError::RasterBounds));
+        }
+        assert_eq!(read(2, 1, &[3; 7]), Err(PdfError::Storage));
+        assert_eq!(read(2, 1, &[3; 9]), Err(PdfError::Invalid));
     }
 }

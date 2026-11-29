@@ -17,6 +17,9 @@ import org.json.JSONObject
 @Keep
 class PdfClient(private val context: Context) {
     fun open(fd: Int): PdfBinding = PdfBinding(context).also { it.open(fd) }
+
+    fun image(fd: Int, width: Int, height: Int, output: Int): String =
+        PdfBinding(context).renderImage(fd, width, height, output)
 }
 
 @Keep
@@ -39,33 +42,48 @@ class PdfBinding(private val context: Context) : ServiceConnection {
     // Rust calls open, read and close on a blocking worker. Android delivers
     // ServiceConnection callbacks on the application's main thread.
     internal fun open(fd: Int) {
-        var opened = false
-        failure = try {
-            if (!context.bindService(Intent(context, PdfReaderService::class.java), this, Context.BIND_AUTO_CREATE)) {
-                "storage"
-            } else {
-                bound = true
-                val reader = ready.get(10, TimeUnit.SECONDS)
-                val info = PdfOpenResult()
-                document = ParcelFileDescriptor.fromFd(fd).use { reader.open(it, info) }
-                count = info.pages
-                opened = count > 0 && document != null && info.error == null
-                if (opened) null else fixedReason(info.error)
-            }
-        } catch (_: RemoteException) {
-            "closed"
-        } catch (_: ExecutionException) {
-            "closed"
-        } catch (_: TimeoutException) {
-            "storage"
-        } catch (_: java.io.IOException) {
-            "storage"
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            "closed"
-        } finally {
-            if (!opened) close()
+        failure = withReader { reader ->
+            val info = PdfOpenResult()
+            document = ParcelFileDescriptor.fromFd(fd).use { reader.open(it, info) }
+            count = info.pages
+            if (count > 0 && document != null && info.error == null) null else fixedReason(info.error)
         }
+        if (failure != null) close()
+    }
+
+    internal fun renderImage(fd: Int, width: Int, height: Int, output: Int): String {
+        try {
+            val error = withReader { reader ->
+                ParcelFileDescriptor.fromFd(fd).use { source ->
+                    ParcelFileDescriptor.fromFd(output).use { sink ->
+                        reader.image(source, width, height, sink)?.let { fixedReason(it) }
+                    }
+                }
+            }
+            return error?.let { errorJson(it) } ?: "null"
+        } finally {
+            close()
+        }
+    }
+
+    private fun withReader(action: (IPdfReader) -> String?): String? = try {
+        if (!context.bindService(Intent(context, PdfReaderService::class.java), this, Context.BIND_AUTO_CREATE)) {
+            "storage"
+        } else {
+            bound = true
+            action(ready.get(10, TimeUnit.SECONDS))
+        }
+    } catch (_: RemoteException) {
+        "closed"
+    } catch (_: ExecutionException) {
+        "closed"
+    } catch (_: TimeoutException) {
+        "storage"
+    } catch (_: java.io.IOException) {
+        "storage"
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        "closed"
     }
 
     fun result(): String = failure?.let { errorJson(it) }

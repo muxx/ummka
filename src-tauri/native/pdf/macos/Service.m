@@ -1,4 +1,5 @@
 #import "Reader.h"
+#import "ImagePixels.h"
 #include "../Raster.h"
 #import <PDFKit/PDFKit.h>
 #import <math.h>
@@ -107,6 +108,13 @@ static UmmkaPdfStatus render_region(PDFPage *page, UmmkaPdfRegion region, int fd
         [output closeFile];
         reply(status);
     }
+}
+
+- (void)renderImage:(NSFileHandle *)file maxWidth:(int32_t)width maxHeight:(int32_t)height
+             output:(NSFileHandle *)output reply:(void (^)(UmmkaPdfStatus))reply {
+    UmmkaPdfStatus status = ummka_image_pixels(file, width, height, output.fileDescriptor);
+    [output closeFile];
+    reply(status);
 }
 
 - (void)closeWithReply:(void (^)(void))reply {

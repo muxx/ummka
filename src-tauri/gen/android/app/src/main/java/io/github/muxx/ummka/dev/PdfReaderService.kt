@@ -63,6 +63,21 @@ class PdfReaderService : Service() {
     }
 
     private val reader = object : IPdfReader.Stub() {
+        override fun image(file: ParcelFileDescriptor, width: Int, height: Int, output: ParcelFileDescriptor): String? =
+            file.use {
+                ParcelFileDescriptor.AutoCloseOutputStream(output).buffered().use { sink ->
+                    try {
+                        withEngine { writeImagePixels(file, width, height, sink) }
+                        sink.flush()
+                        null
+                    } catch (failure: PdfFailure) {
+                        failure.message ?: "invalid"
+                    } catch (_: java.io.IOException) {
+                        "storage"
+                    }
+                }
+            }
+
         override fun open(file: ParcelFileDescriptor, result: PdfOpenResult): IPdfDocument? = file.use {
             try {
                 withEngine {

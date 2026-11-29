@@ -10,12 +10,17 @@ static id<UmmkaPdfReader> proxy(NSXPCConnection *connection) {
     }];
 }
 
+static NSXPCConnection *connectReader(void) {
+    NSXPCConnection *connection = [[NSXPCConnection alloc]
+        initWithServiceName:@"io.github.muxx.ummka.pdf-reader"];
+    connection.remoteObjectInterface = [NSXPCInterface interfaceWithProtocol:@protocol(UmmkaPdfReader)];
+    [connection resume];
+    return connection;
+}
+
 int32_t ummka_pdf_open(int fd, void **handle, int32_t *pages) {
     @autoreleasepool {
-        NSXPCConnection *connection = [[NSXPCConnection alloc]
-            initWithServiceName:@"io.github.muxx.ummka.pdf-reader"];
-        connection.remoteObjectInterface = [NSXPCInterface interfaceWithProtocol:@protocol(UmmkaPdfReader)];
-        [connection resume];
+        NSXPCConnection *connection = connectReader();
         NSFileHandle *file = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:NO];
         __block UmmkaPdfStatus status = UmmkaPdfClosed;
         [proxy(connection) openFile:file reply:^(UmmkaPdfStatus code, int32_t count) {
@@ -90,5 +95,18 @@ void ummka_pdf_close(void *handle) {
         NSXPCConnection *connection = (__bridge_transfer NSXPCConnection *)handle;
         [proxy(connection) closeWithReply:^{}];
         [connection invalidate];
+    }
+}
+
+int32_t ummka_render_image(int fd, int32_t width, int32_t height, int output_fd) {
+    @autoreleasepool {
+        NSXPCConnection *connection = connectReader();
+        NSFileHandle *source = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:NO];
+        NSFileHandle *output = [[NSFileHandle alloc] initWithFileDescriptor:output_fd closeOnDealloc:NO];
+        __block UmmkaPdfStatus status = UmmkaPdfClosed;
+        [proxy(connection) renderImage:source maxWidth:width maxHeight:height output:output
+                                reply:^(UmmkaPdfStatus code) { status = code; }];
+        [connection invalidate];
+        return status;
     }
 }

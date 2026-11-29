@@ -47,6 +47,28 @@ fn text<'local>(env: &mut Env<'local>, value: JObject<'local>) -> JniResult<Stri
     JString::cast_local(env, value)?.try_to_string(env)
 }
 
+pub(crate) fn image_pixels(file: File, width: i32, height: i32) -> Result<Vec<u8>, PdfError> {
+    let client = CLIENT.get().ok_or(PdfError::Storage)?;
+    raster::receive_image(width, height, |output| {
+        decode(attached(|env| {
+            let answer = env
+                .call_method(
+                    client.as_obj(),
+                    jni_str!("image"),
+                    jni_sig!("(IIII)Ljava/lang/String;"),
+                    &[
+                        file.as_raw_fd().into(),
+                        width.into(),
+                        height.into(),
+                        output.as_raw_fd().into(),
+                    ],
+                )?
+                .l()?;
+            text(env, answer)
+        })?)
+    })
+}
+
 pub(crate) struct Document(Global<JObject<'static>>);
 impl Document {
     pub(crate) fn open(file: File) -> Result<(Self, i32), PdfError> {

@@ -56,6 +56,9 @@ class HttpCheckInstrumentation : Instrumentation() {
             }
             arguments.getString("pdf")?.let { fixture ->
                 checkPdfService(app, Base64.decode(fixture, Base64.DEFAULT))
+                val image = requireNotNull(arguments.getString("image"))
+                checkImageService(app, android.util.Base64.decode(image, android.util.Base64.DEFAULT))
+                result.putString("image", "PASS")
                 result.putString("pdf", "PASS")
                 finish(Activity.RESULT_OK, result)
                 return
