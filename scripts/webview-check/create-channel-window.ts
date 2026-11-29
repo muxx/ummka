@@ -8,7 +8,7 @@ export async function checkCreateChannelWindow(
     | {
         open: (trigger: HTMLElement) => Promise<void>;
         dismissKeyboard: () => Promise<void>;
-        back: () => Promise<void>;
+        back: (layer: "list" | "form") => Promise<void>;
       }
     | undefined,
   publishMembership: () => Promise<void>,
@@ -39,15 +39,10 @@ export async function checkCreateChannelWindow(
     if (document.activeElement !== name)
       throw Error("Channel name did not receive focus");
   });
-  const access = within(first).getByRole("combobox", { name: "Access" });
+  const access = within(first).getByRole("button", { name: "Access Public" });
+  const popup = within(document.body);
   if (android && trigger.getBoundingClientRect().height < 44)
     throw Error("The create action is smaller than its touch target");
-  if (
-    !(access instanceof HTMLSelectElement) ||
-    access.value !== "P" ||
-    !access.disabled
-  )
-    throw Error("A private-only role must keep the access on Private");
   if (android) {
     input(name, "Unsaved channel");
     await waitFor(() => {
@@ -76,8 +71,40 @@ export async function checkCreateChannelWindow(
       name.value !== "Unsaved channel"
     )
       throw Error("Back from the keyboard closed or changed the create form");
-    await android.back();
-  } else click(within(first).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      if (
+        !window.visualViewport ||
+        window.visualViewport.height < (keyboardDownHeight ?? 0)
+      )
+        throw Error("The visual viewport has not recovered after Android Back");
+    });
+    await android.open(access);
+  } else {
+    access.focus();
+    flushSync(() => fireEvent.keyDown(access, { key: "ArrowDown" }));
+  }
+  const list = await popup.findByRole("listbox", { name: "Access" });
+  await waitFor(() => {
+    if (document.activeElement !== list)
+      throw Error("The access list did not receive focus");
+  });
+  within(list).getByRole("option", { name: "Public", selected: true });
+  if (android) await android.back("list");
+  else flushSync(() => fireEvent.keyDown(list, { key: "Escape" }));
+  await waitFor(() => {
+    if (
+      popup.queryByRole("listbox", { name: "Access" }) ||
+      !first.open ||
+      document.activeElement !== access ||
+      access.getAttribute("title") !== "Public" ||
+      (android && name.value !== "Unsaved channel")
+    )
+      throw Error(
+        "Back from the access list changed or closed the create form",
+      );
+  });
+  if (android) await android.back("form");
+  else click(within(first).getByRole("button", { name: "Cancel" }));
   await waitFor(() => {
     if (
       ui.queryByRole("dialog") ||
@@ -94,6 +121,14 @@ export async function checkCreateChannelWindow(
   input(form.getByLabelText("Channel name"), "Release rehearsal");
   input(form.getByLabelText("Header"), "Weekly status");
   input(form.getByLabelText("Description"), "Release team");
+  click(form.getByRole("button", { name: "Access Public" }));
+  click(
+    within(await popup.findByRole("listbox", { name: "Access" })).getByRole(
+      "option",
+      { name: "Private" },
+    ),
+  );
+  form.getByRole("button", { name: "Access Private" });
   click(form.getByRole("button", { name: "Create channel" }));
   await form.findByText(/^This address is already in use/);
   const address = form.getByLabelText<HTMLInputElement>("Channel address");
