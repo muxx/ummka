@@ -277,6 +277,7 @@ export async function checkOpenChannelEvents(
             restored.focus({ preventScroll: true });
             fireEvent.input(restored, { target: { value: message } });
             restored.setSelectionRange(6, 11, "backward");
+            const before = selectionState(restored);
             await control("delete-root");
             const locked = await reopened.findByRole<HTMLTextAreaElement>(
               "textbox",
@@ -302,7 +303,7 @@ export async function checkOpenChannelEvents(
               locked.selectionEnd !== 11
             )
               throw Error(
-                "The deleted reply field lost its focus or selection",
+                `The deleted reply field lost its focus or selection in ${mode}: before ${before}, after ${selectionState(locked)}`,
               );
             locked.select();
             if (
@@ -602,4 +603,12 @@ async function checkLiveUnread(
   await jumpFromOlder("unread-gap", 16, "Across gap published message 1");
   if (row(16))
     throw Error("The recent and older saved blocks were incorrectly combined");
+}
+
+function selectionState(field: HTMLTextAreaElement) {
+  return [
+    document.hasFocus() ? "active window" : "inactive window",
+    document.activeElement === field ? "focused field" : "unfocused field",
+    `${field.selectionStart}..${field.selectionEnd} ${field.selectionDirection}`,
+  ].join(", ");
 }
