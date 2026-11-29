@@ -426,6 +426,21 @@ export function webviewServers(
       },
     ],
     [
+      "/team/chat/api/v4/teams/name/fixture-team/channels/name/by-request?include_deleted=true",
+      {
+        name: "signed-requestable-channel",
+        body: {
+          id: "q".repeat(26),
+          team_id: teamId,
+          name: "by-request",
+          display_name: "By request",
+          type: "P",
+          delete_at: 0,
+          discoverable: true,
+        },
+      },
+    ],
+    [
       `/team/chat/api/v4/channels/${"j".repeat(26)}`,
       {
         name: "signed-single-channel",
@@ -2489,6 +2504,7 @@ export function webviewServers(
                 CollapsedThreads: "always_on",
                 RestrictDirectMessage: "team",
                 FeatureFlagEnableSharedChannelsDMs: "true",
+                FeatureFlagDiscoverableChannels: "true",
                 EnableConfirmNotificationsToChannel: "false",
                 WebsocketURL: "",
                 WebsocketSecurePort: "443",
@@ -3181,6 +3197,11 @@ export function webviewServers(
         "signed-named-team",
         "signed-named-team",
         "my-team-members",
+        "signed-named-team",
+        "my-team-members",
+        "signed-requestable-channel",
+        "directory-channel-members",
+        "workspace-config",
         "signed-named-channel",
         "directory-channel-members",
         "public-directory-page",
