@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+/** The test executable opens a real NSSavePanel on its own window. File destinations stay native. */
+export async function checkMacFileExport(
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  launch: (
+    expected: string,
+    env: NodeJS.ProcessEnv,
+    timeout?: number,
+  ) => Promise<void>,
+) {
+  const target = join(dir, "picker");
+  await mkdir(target);
+  const options = { ...env, UMMKA_CHECK_EXPORT_DIR: target };
+  await launch("file-export", {
+    ...options,
+    UMMKA_CHECK_FILE_EXPORT: "cancel",
+  });
+  assert.deepEqual(await readdir(target), ["cancel.ready"]);
+  console.log(
+    "The signed WebView received the actual AppKit sheet cancellation.",
+  );
+  if (process.env.UMMKA_CHECK_MACOS_FILE_EXPORT !== "1") return;
+  await writeFile(join(target, "replace.bin"), "original fixture");
+  console.log(
+    "Saving three disposable files through the system picker in",
+    target,
+  );
+  await launch(
+    "file-export",
+    { ...options, UMMKA_CHECK_FILE_EXPORT: "save" },
+    120_000,
+  );
+  assert.deepEqual((await readdir(target)).sort(), [
+    "cancel.ready",
+    "empty.bin",
+    "empty.ready",
+    "new.bin",
+    "new.ready",
+    "replace.bin",
+    "replace.ready",
+  ]);
+  assert.equal((await readFile(join(target, "empty.bin"))).length, 0);
+  for (const name of ["new.bin", "replace.bin"]) {
+    const saved = await readFile(join(target, name));
+    assert.equal(saved.length, 2_097_169);
+    assert.equal(
+      createHash("sha256").update(saved).digest("hex"),
+      "b057f26faa652e9916aa08eed7e50906151f83de0e878173e9d06e359c0dd75e",
+    );
+  }
+  console.log(
+    "AppKit confirmed a new file, an empty original and replacement with the expected bytes.",
+  );
+}

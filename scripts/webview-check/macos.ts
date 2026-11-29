@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { postLinks } from "./link-examples.ts";
+import { checkMacFileExport } from "./macos-file-export.ts";
 import { checkMacSystemLinks } from "./macos-links.ts";
 
 const exec = promisify(execFile);
@@ -82,10 +83,11 @@ async function launch(
   env = process.env,
   fixture?: InteractiveFixture,
   stepBudget = 120_000,
+  processBudget = fixture ? 300_000 : 45_000,
 ) {
   const processRun = exec("src-tauri/target/release/ummka", [], {
     // The interactive suite also has a deadline for each distinct fixture step.
-    timeout: fixture ? 300_000 : 45_000,
+    timeout: processBudget,
     env,
   });
   if (fixture)
@@ -237,6 +239,9 @@ export async function checkMacWebview(
     });
     // A width has its own scrolling tree and dies before the next window opens.
     if (!workspaceBackOnly && !inboxOnly) {
+      await checkMacFileExport(dir, env, (expected, options, timeout) =>
+        launch(expected, options, undefined, undefined, timeout),
+      );
       for (const width of [320, 820])
         await launch(
           `formatting-${width}`,

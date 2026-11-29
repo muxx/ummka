@@ -373,7 +373,7 @@ export async function startFixture(
       verify(android: boolean) {
         checkAuthVisits(authVisits);
         eventStream.verify();
-        fileTransfers.verify();
+        fileTransfers.verify(!android);
         originals.verify(android);
         uploads.verify();
         draftUploads.verify(android);
