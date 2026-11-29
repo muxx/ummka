@@ -63,6 +63,12 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::original_viewer::show_original_viewer,
             #[cfg(target_os = "android")]
             rest_ipc::original_viewer::cancel_original_viewer,
+            #[cfg(target_os = "macos")]
+            rest_ipc::file_export::prepare_file_export,
+            #[cfg(target_os = "macos")]
+            rest_ipc::file_export::save_attachment,
+            #[cfg(target_os = "macos")]
+            rest_ipc::file_export::cancel_file_export,
             rest_ipc::get_current_account_id,
             rest_ipc::list_account_ids,
             rest_ipc::forget_local_account,
@@ -306,6 +312,8 @@ pub fn run() {
         authentication::system_browser::checks::run(config, &mode);
         return;
     }
+    #[cfg(all(feature = "webview-check", target_os = "macos"))]
+    let config = rest_ipc::file_export::panel_check::configure(config);
     build(Builder::default(), config)
         .expect("could not start ummka")
         .run(move |app, event| {

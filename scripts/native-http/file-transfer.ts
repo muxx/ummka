@@ -7,6 +7,9 @@ export function fileTransferFixture() {
   const visits: string[] = [];
   const events = new EventEmitter();
   const headers = once(events, "headers");
+  const selected = new Map(
+    ["i", "j", "k"].map((id) => [id, once(events, `export-${id}`)]),
+  );
   const closed = Promise.all(["h", "r", "w"].map((id) => once(events, id)));
   const original = Buffer.alloc(2 * 1024 * 1024 + 17);
   for (let i = 0; i < original.length; i++) original[i] = i % 251;
@@ -19,6 +22,12 @@ export function fileTransferFixture() {
     }
     if (path === "/file-transfer-check/closed") {
       void closed.then(() => response.end("OK"));
+      return true;
+    }
+    if (path.startsWith("/file-export-check/")) {
+      const ready = selected.get(path.slice("/file-export-check/".length));
+      assert(ready);
+      void ready.then(() => response.end("OK"));
       return true;
     }
     const match =
@@ -72,6 +81,13 @@ export function fileTransferFixture() {
           .writeHead(200, { "Content-Length": 12 })
           .write("short", () => response.destroy());
         break;
+      case "i":
+      case "j":
+      case "k":
+        response
+          .writeHead(200, { "Content-Length": "300" })
+          .write("partial", () => events.emit(`export-${id}`));
+        break;
       case "h":
       case "r":
       case "w":
@@ -85,7 +101,7 @@ export function fileTransferFixture() {
     }
     return true;
   }
-  function verify() {
+  function verify(desktop: boolean) {
     const expected = [
       "a/original",
       "a/thumbnail",
@@ -102,6 +118,12 @@ export function fileTransferFixture() {
       "b/original",
     ].map((entry) => `Files/${entry}`);
     expected.push("Peer/a/preview");
+    if (desktop)
+      expected.push(
+        ...["a", "g", "e", "b", "i", "j", "k"].map(
+          (id) => `Files/${id}/original`,
+        ),
+      );
     assert.deepEqual(visits.sort(), expected.sort());
   }
   return { handle, verify };

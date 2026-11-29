@@ -1,0 +1,113 @@
+//! Runs only in an isolated macOS WebView fixture with a temporary Keychain, server and directory.
+use objc2_app_kit::NSSavePanel;
+use objc2_foundation::{NSString, NSURL};
+use std::{env, fs, path::PathBuf, time::Duration};
+use tauri::{Context, Manager, Runtime, WebviewUrl, Window, Wry};
+use tokio::sync::oneshot;
+use uuid::Uuid;
+
+pub(crate) fn configure(mut config: Context<Wry>) -> Context<Wry> {
+    if let Ok(mode) = env::var("UMMKA_CHECK_FILE_EXPORT") {
+        assert!(matches!(mode.as_str(), "cancel" | "owner-retired" | "save"));
+        let window = &mut config.config_mut().app.windows[0];
+        window.url = WebviewUrl::App(format!("index.html?file-export={mode}").into());
+        window.title = "ummka file export check".into();
+        window.visible = true;
+    }
+    config
+}
+
+#[derive(Clone)]
+pub(super) struct SheetCheck {
+    expected: PathBuf,
+    mode: String,
+}
+pub(super) fn prepare(panel: &NSSavePanel) -> Option<SheetCheck> {
+    let mode = env::var("UMMKA_CHECK_FILE_EXPORT").ok()?;
+    let directory =
+        PathBuf::from(env::var_os("UMMKA_CHECK_EXPORT_DIR").expect("fixture directory"))
+            .canonicalize()
+            .expect("temporary fixture directory");
+    let name = panel.nameFieldStringValue().to_string();
+    assert!(matches!(
+        (mode.as_str(), name.as_str()),
+        ("cancel", "cancel.bin")
+            | ("owner-retired", "retire.bin")
+            | ("save", "new.bin" | "replace.bin" | "empty.bin")
+    ));
+    panel.setPrompt(Some(&NSString::from_str(&format!("Save ummka {name}"))));
+    panel.setDirectoryURL(Some(&NSURL::from_directory_path(&directory).unwrap()));
+    Some(SheetCheck {
+        expected: directory.join(name),
+        mode,
+    })
+}
+impl SheetCheck {
+    pub(super) fn matches(&self, url: &NSURL) -> bool {
+        url.to_file_path()
+            .and_then(|path| Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?)))
+            .as_ref()
+            == Some(&self.expected)
+    }
+
+    pub(super) fn observe<R: Runtime>(self, owner: Window<R>, id: Uuid) {
+        let check = std::sync::Arc::new(self);
+        tauri::async_runtime::spawn(async move {
+            for _ in 0..80 {
+                let (send, receive) = oneshot::channel();
+                let window = owner.clone();
+                let check = check.clone();
+                if owner
+                    .run_on_main_thread(move || {
+                        let Some(panel) = super::panel::checked_panel(window.label(), id) else {
+                            let _ = send.send(false);
+                            return;
+                        };
+                        let parent = panel.sheetParent();
+                        let attached = parent.as_ref().is_some_and(|w| {
+                            window
+                                .ns_window()
+                                .is_ok_and(|native| std::ptr::eq(&**w, native.cast()))
+                        });
+                        let ready = attached
+                            && panel.isVisible()
+                            && panel.URL().is_some_and(|url| check.matches(&url));
+                        if ready {
+                            // This marker refers only to the fixed suggestion inside the private test folder.
+                            let signal = check.expected.with_extension("ready");
+                            fs::write(signal, format!("{}\n", std::process::id()))
+                                .expect("panel observation");
+                            match check.mode.as_str() {
+                                "cancel" => {
+                                    // Exercise the AppKit cancel response of this attached sheet.
+                                    unsafe { panel.cancel(None) };
+                                }
+                                "owner-retired" => {
+                                    // Use the same owner teardown as WebView reload and window destruction.
+                                    let view = window
+                                        .app_handle()
+                                        .get_webview_window(window.label())
+                                        .expect("export fixture WebView");
+                                    crate::rest_ipc::clear_connections(view.as_ref());
+                                }
+                                _ => {}
+                            }
+                        }
+                        let _ = send.send(ready);
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+                if receive.await == Ok(true) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            eprintln!(
+                "The native file panel did not present the fixture's selected URL on its own window."
+            );
+            owner.app_handle().exit(1);
+        });
+    }
+}

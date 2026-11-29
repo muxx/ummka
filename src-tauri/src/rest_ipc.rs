@@ -7,6 +7,8 @@ pub mod draft_files;
 pub(crate) mod drafts;
 pub(crate) mod events;
 mod exchange;
+#[cfg(target_os = "macos")]
+pub(crate) mod file_export;
 pub(crate) mod history;
 #[cfg(all(
     feature = "webview-check",
@@ -237,6 +239,8 @@ pub(crate) fn seed_check_sessions(
 ) -> Result<(), TransportError> {
     let root = format!("https://127.0.0.1:{port}");
     let prefixed = format!("{root}/team/chat");
+    #[cfg(target_os = "macos")]
+    let export = format!("{prefixed}/desktop-export");
     let system_post = format!("{root}/system-post-check");
     let secondary = format!("{prefixed}/secondary");
     let collections = format!("{root}/collection-window");
@@ -245,6 +249,12 @@ pub(crate) fn seed_check_sessions(
     let originals_peer = format!("{root}/original-acquisition-peer");
     tauri::async_runtime::block_on(async {
         for (base, account, token) in [
+            #[cfg(target_os = "macos")]
+            (
+                export.as_str(),
+                "Abc01234567890123456789012",
+                "fixture-desktop-export",
+            ),
             (
                 originals.as_str(),
                 "Abc01234567890123456789012",
@@ -357,6 +367,14 @@ pub(crate) fn report_check<R: Runtime>(webview: &Webview<R>, url: &tauri::Url) {
         _ => false,
     };
     if webview.label() == "main" && local && url.path() == "/ipc-result.html" {
+        #[cfg(target_os = "macos")]
+        if url.query() == Some("file-export")
+            && std::env::var_os("UMMKA_CHECK_FILE_EXPORT").is_some()
+        {
+            println!("UMMKA_WEBVIEW_CHECK file-export");
+            webview.app_handle().exit(0);
+            return;
+        }
         if let Some(
             phase @ ("registry-removed"
             | "registry-confirmed"

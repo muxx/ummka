@@ -17,10 +17,18 @@ import { isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
+import {
+  ownPublishedPostCopy,
+  postEditLimitLabel,
+} from "./own-published-post-copy.ts";
 import { CollectionMark } from "./PostCollectionPane.tsx";
 import { copyToClipboard, PostActionScope } from "./post-action-scope.ts";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostSummary } from "./published-post-summary.ts";
+import {
+  OwnPublishedPost,
+  type PostSurface,
+} from "./use-own-published-post.ts";
 
 type Scope = NonNullable<ContextType<typeof PostActionScope>>;
 type PostTime = { label: string; dateTime: string; dayLabel: string };
@@ -29,6 +37,7 @@ type PublishedActions = {
   author: string;
   avatar: ReactNode;
   language: EntryLanguage;
+  surface?: PostSurface;
   openThread?: () => void;
   postTime?: PostTime;
   editedLabel?: string;
@@ -64,6 +73,7 @@ function AvailableActions({
   author,
   avatar,
   language,
+  surface = "channel",
   openThread,
   postTime,
   editedLabel,
@@ -127,6 +137,7 @@ function AvailableActions({
             avatar={avatar}
             post={post}
             language={language}
+            surface={surface}
             scope={scope}
             openThread={thread}
             bookmark={bookmark}
@@ -214,6 +225,7 @@ function ActionDialog({
   avatar,
   post,
   language,
+  surface,
   scope,
   openThread,
   bookmark,
@@ -225,12 +237,22 @@ function ActionDialog({
   avatar: ReactNode;
   post: LocalPost;
   language: EntryLanguage;
+  surface: PostSurface;
   scope: Scope;
   openThread?: () => void;
   bookmark: ReturnType<typeof savePresentation>;
   postTime?: PostTime;
   editedLabel?: string;
 }) {
+  const own = useContext(OwnPublishedPost);
+  const rights = own?.controls(post);
+  const ownText = ownPublishedPostCopy[language];
+  const held = own?.verifications.has(post.id);
+  function ownAction(kind: "edit" | "delete" | "history") {
+    if (!own || dismissed.current || !scope.isCurrent(anchor)) return;
+    dismiss();
+    own.start(kind, { post, origin: anchor, surface });
+  }
   const dialog = useRef<HTMLDialogElement>(null);
   const action = useRef<HTMLButtonElement>(null);
   const saveAction = useRef<HTMLButtonElement>(null);
@@ -470,10 +492,89 @@ function ActionDialog({
             {text.copy}
           </button>
         )}
+        {rights && rights.edit !== "unknown" && (
+          <OwnMenuAction
+            kind="edit"
+            label={ownText.edit}
+            detail={
+              held
+                ? ownText.incomplete
+                : rights.edit === "expired" && own?.seconds
+                  ? postEditLimitLabel(language, own.seconds)
+                  : undefined
+            }
+            activate={() => ownAction("edit")}
+          />
+        )}
+        {rights?.remove && (
+          <OwnMenuAction
+            kind="delete"
+            label={ownText.remove}
+            detail={held ? ownText.incomplete : undefined}
+            activate={() => ownAction("delete")}
+          />
+        )}
+        {rights?.history && !held && (
+          <OwnMenuAction
+            kind="history"
+            label={ownText.history}
+            activate={() => ownAction("history")}
+          />
+        )}
       </div>
       <span className="post-action-announcement" role="status">
         {bookmarkAnnouncement}
       </span>
     </dialog>
+  );
+}
+
+const ownMenuIcons = {
+  edit: "M4 16v4h4L20 8l-4-4L4 16zm10-10 4 4",
+  delete: "M4 7h16m-14 0 1 13h10l1-13M9 7V4h6v3m-5 3v7m4-7v7",
+  history: "M4 12a8 8 0 1 0 2-5m-2-3v5h5m3-2v5l3 2",
+};
+
+function OwnMenuAction({
+  kind,
+  label,
+  detail,
+  activate,
+}: {
+  kind: keyof typeof ownMenuIcons;
+  label: string;
+  detail?: string;
+  activate: () => void;
+}) {
+  const hint = useId();
+  return (
+    <button
+      type="button"
+      aria-disabled={Boolean(detail) || undefined}
+      aria-describedby={detail ? hint : undefined}
+      className={kind === "delete" ? "post-actions-destructive" : undefined}
+      onKeyDown={(event) => guardButtonActivation(event, Boolean(detail))}
+      onClick={() => {
+        if (!detail) activate();
+      }}
+    >
+      <svg
+        aria-hidden="true"
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d={ownMenuIcons[kind]} />
+      </svg>
+      <span>
+        {label}
+        {detail && <small id={hint}>{detail}</small>}
+      </span>
+    </button>
   );
 }

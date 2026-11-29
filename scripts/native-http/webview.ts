@@ -50,7 +50,7 @@ import { threadInboxWindowFixture } from "./thread-inbox-window.ts";
 import { respondToThreadList } from "./thread-list.ts";
 import { respondToThreadRead } from "./thread-read-state.ts";
 import { windowEventsFixture } from "./window-events.ts";
-import { respondToWorkspace } from "./workspace.ts";
+import { respondToWorkspace, type WorkspaceFixtureState } from "./workspace.ts";
 
 export function webviewServers(
   trusted: https.ServerOptions,
@@ -134,6 +134,7 @@ export function webviewServers(
     ]),
   );
   const visits: string[] = [];
+  const exportRequests: string[] = [];
   let composerReply: "awaiting-follow-source" | "following" | undefined;
   const typingDisabled = {
     EnableUserTypingMessages: "false",
@@ -175,10 +176,9 @@ export function webviewServers(
       assert(pressWorkspaceBack, "The workspace needs the native Back driver");
       await pressWorkspaceBack();
     },
-    async (point) => {
+    async () => {
       const ime = androidIme;
       assert(ime, "The workspace needs the native keyboard driver");
-      if (point) await ime.show(...point);
       await ime.back();
     },
     async (action, x, y) => {
@@ -384,11 +384,7 @@ export function webviewServers(
   const channelId = "c".repeat(26);
   const groupId = "g".repeat(26);
   let groupOpenedAt: string | undefined;
-  const liveVisibility: {
-    selfOpenedAt?: string;
-    ownPresence?: "away";
-    checkedOwnPresence?: boolean;
-  } = {};
+  const liveVisibility: WorkspaceFixtureState = {};
   let presenceBack = false;
   const collections = collectionFixture(channelId, userId);
   const teamReads = new Map<
@@ -456,9 +452,9 @@ export function webviewServers(
         name: "signed-single-channel",
         body: {
           id: "j".repeat(26),
+          name: "b".repeat(40),
           type: "G",
           team_id: "",
-          name: "fixture_group",
           display_name: "alex, robin",
           discoverable: false,
           delete_at: 0,
@@ -523,6 +519,13 @@ export function webviewServers(
     [
       `/team/chat/api/v4/sharedchannels/users/me/can_dm/${"q".repeat(26)}`,
       { name: "remote-dm-capability-allowed", body: { can_dm: true } },
+    ],
+    [
+      `/team/chat/api/v4/channels/${"j".repeat(26)}/members/${userId}`,
+      {
+        name: "signed-group-link-membership",
+        body: { user_id: userId, channel_id: "j".repeat(26) },
+      },
     ],
     [
       `/team/chat/api/v4/teams/${teamId}/channels/managed_categories`,
@@ -826,6 +829,23 @@ export function webviewServers(
       return;
     }
     const url = new URL(req.url ?? "/", "https://localhost");
+    const desktopExport =
+      /^\/team\/chat\/desktop-export\/api\/v4\/files\/([qrzx])\1{25}$/u.exec(
+        url.pathname,
+      );
+    if (desktopExport) {
+      const [, id] = desktopExport;
+      assert.equal(req.method, "GET");
+      assert.equal(req.headers.authorization, "Bearer fixture-desktop-export");
+      assert.equal(req.headers.cookie, undefined);
+      assert.equal(url.search, "");
+      exportRequests.push(id);
+      assert.notEqual(id, "x", "cancelled picker started an HTTP request");
+      const bytes = Buffer.alloc(id === "z" ? 0 : 2 * 1024 * 1024 + 17);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
+      res.writeHead(200, { "Content-Length": bytes.length }).end(bytes);
+      return;
+    }
     for (const [letter, status, body] of [
       ["b", 404, "private fixture text"],
       ["f", 403, ""],
@@ -3173,6 +3193,13 @@ export function webviewServers(
     verify(platform: "macos" | "android") {
       imageRestart.verify(platform === "android");
       viewer.verify(platform);
+      assert.deepEqual(
+        exportRequests,
+        platform === "macos" &&
+          process.env.UMMKA_CHECK_MACOS_FILE_EXPORT === "1"
+          ? ["q", "z", "r"]
+          : [],
+      );
       emojiCatalog.verify();
       originalAcquisition.verify(platform);
       assert.equal(liveVisibility.ownPresence, "away");
@@ -3281,6 +3308,10 @@ export function webviewServers(
         "signed-requestable-channel",
         "directory-channel-members",
         "private-admission-config",
+        "signed-named-team",
+        "my-team-members",
+        "signed-single-channel",
+        "signed-group-link-membership",
         "signed-named-channel",
         "directory-channel-members",
         "public-directory-page",
@@ -3678,6 +3709,11 @@ export function webviewServers(
           "live-window-thread",
           "live-window-send-reply",
           "live-window-follow-source",
+          "own-reply-patch-lost",
+          "own-reply-verify",
+          "own-reply-patch-confirmed",
+          "own-reply-edits",
+          "own-reply-delete",
           "live-window-command-repeat",
           "browser-action-confirmed",
           "live-search-posts",

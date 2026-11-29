@@ -50,6 +50,7 @@ export type DraftSelection = [number, number, "forward" | "backward" | "none"];
 
 type FieldProps = {
   attachments?: ComposerDraftFiles;
+  editLast?: (field: HTMLTextAreaElement) => boolean;
   upload?: ReturnType<
     typeof import("./channel-upload-policy.ts").channelUploadCapability
   >;
@@ -185,6 +186,7 @@ function DraftField({
   editor,
   emojiAccount,
   attachments,
+  editLast,
   upload,
   channelId,
   selections,
@@ -620,6 +622,27 @@ function DraftField({
           aria-describedby={state.conflict ? id + "-hint" : undefined}
           value={state.message}
           onKeyDown={(event) => {
+            if (
+              event.key === "ArrowUp" &&
+              !event.repeat &&
+              !event.altKey &&
+              !event.ctrlKey &&
+              !event.metaKey &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing &&
+              !pending &&
+              !state.conflict &&
+              !sending.busy &&
+              !event.currentTarget.value &&
+              !attachments?.snapshot().files.length &&
+              !attachments?.snapshot().busy &&
+              !attachments?.snapshot().syncFailed &&
+              event.currentTarget.getAttribute("aria-expanded") !== "true" &&
+              editLast?.(event.currentTarget)
+            ) {
+              event.preventDefault();
+              return;
+            }
             const decision = composerEnter(event.nativeEvent, {
               message: event.currentTarget.value,
               caret: event.currentTarget.selectionStart,

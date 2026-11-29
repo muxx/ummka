@@ -82,6 +82,7 @@ import {
   readConversationRecipients,
 } from "./conversation-recipients.ts";
 import { shareCustomEmojiImages } from "./custom-emoji-images.ts";
+import { saveDesktopAttachment } from "./desktop-file-export.ts";
 import { executeAccountCommand } from "./execute-account-command.ts";
 import {
   type CommandIntent,
@@ -112,7 +113,11 @@ import {
   readPostAnchor,
 } from "./message-anchors.ts";
 import { isMattermostId } from "./model-fields.ts";
-import { readNamedChannelDestination } from "./named-channel-destination.ts";
+import {
+  readGroupLinkDestination,
+  readLinkTeamDestination,
+  readNamedChannelDestination,
+} from "./named-channel-destination.ts";
 import { nativeFetch } from "./native-fetch.ts";
 import { loadAccountDirectory, loadTeamDirectory } from "./navigation-data.ts";
 import { refreshNavigation } from "./navigation-refresh.ts";
@@ -440,7 +445,9 @@ export async function openAccountRestConnection(
               ? change
               : null;
         if (!saved) throw new ConfirmedPostHistoryError("unavailable");
-        historyChanges.notify(channelId, active, [saved]);
+        // The caller correlates its publication with the write it opened.
+        // The combined signal still owns transport and SQLite cancellation.
+        historyChanges.notify(channelId, signal ?? active, [saved]);
         return saved;
       });
     }, signal);
@@ -482,6 +489,18 @@ export async function openAccountRestConnection(
     hasCachedOriginal,
     observeOriginal: originals.observe,
     acquireOriginal,
+    ...(import.meta.env.UMMKA_PLATFORM === "darwin" && {
+      saveAttachment(
+        fileId: string,
+        suggestedName?: string,
+        signal?: AbortSignal,
+      ) {
+        const active = signal
+          ? AbortSignal.any([signal, accountLifetime.signal])
+          : accountLifetime.signal;
+        return saveDesktopAttachment(rid, fileId, suggestedName, active);
+      },
+    }),
     ...accountFollowedThreads(config, readWhileOpen),
     ...accountPostCollections(config, userId, readWhileOpen, savedPosts),
     ...accountCollectionActions(config, userId, readWhileOpen, savedPosts),
@@ -541,6 +560,7 @@ export async function openAccountRestConnection(
       );
     },
     readThreadPage(query: ThreadPageRequest, signal?: AbortSignal) {
+      const signedReadStartedAt = performance.now();
       return readWhileOpen(async () => {
         signal?.throwIfAborted();
         const { channelId, rootId } = query;
@@ -596,7 +616,13 @@ export async function openAccountRestConnection(
               : undefined,
           };
         };
-        historyChanges.notify(channelId, signal, changes);
+        historyChanges.notify(
+          channelId,
+          signal,
+          changes,
+          undefined,
+          signedReadStartedAt,
+        );
         return {
           ...page,
           root: attachCards(page.root, 0),
@@ -841,6 +867,31 @@ export async function openAccountRestConnection(
       userId,
       withAccountLifetime,
     ),
+    readLinkTeamDestination(teamName: string, signal?: AbortSignal) {
+      return readWhileOpen(
+        () => readLinkTeamDestination(config, userId, teamName, signal),
+        signal,
+      );
+    },
+    readGroupLinkDestination(
+      teamName: string,
+      groupName: string,
+      knownId?: string,
+      signal?: AbortSignal,
+    ) {
+      return readWhileOpen(
+        () =>
+          readGroupLinkDestination(
+            config,
+            userId,
+            teamName,
+            groupName,
+            knownId,
+            signal,
+          ),
+        signal,
+      );
+    },
     readNamedChannelDestination(
       teamName: string,
       channelName: string,
@@ -1195,6 +1246,7 @@ export async function openAccountRestConnection(
       signal?: AbortSignal,
     ) {
       if (retired) return Promise.reject<ChannelRefreshResult>(retired);
+      const signedReadStartedAt = performance.now();
       const { channelId } = query;
       return refreshChannelHistory(
         posts,
@@ -1207,6 +1259,7 @@ export async function openAccountRestConnection(
             signal,
             changes,
             query.kind === "latest" ? order : undefined,
+            signedReadStartedAt,
           ),
       );
     },

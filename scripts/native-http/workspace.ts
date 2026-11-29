@@ -125,6 +125,13 @@ function postList(
   };
 }
 
+export type WorkspaceFixtureState = {
+  selfOpenedAt?: string;
+  ownPresence?: "away";
+  checkedOwnPresence?: boolean;
+  ownEarlierReply?: "lost" | "confirmed" | "deleted";
+};
+
 export async function respondToWorkspace(
   req: IncomingMessage,
   res: ServerResponse,
@@ -149,11 +156,7 @@ export async function respondToWorkspace(
     directoryQueryPurpose?: string;
     browserToken?: string;
     creation?: { channel?: typeof publicRoom };
-    visible?: {
-      selfOpenedAt?: string;
-      ownPresence?: "away";
-      checkedOwnPresence?: boolean;
-    };
+    visible?: WorkspaceFixtureState;
     groups?: readonly FixtureGroup[];
   } = {},
 ): Promise<string | undefined> {
@@ -449,6 +452,74 @@ export async function respondToWorkspace(
     file_ids: [],
     metadata: undefined,
   };
+  const lostRevision = {
+    ...earlierReply,
+    message: "Reply revised after a lost response",
+    update_at: 1560,
+    edit_at: 1560,
+  };
+  const confirmedRevision = {
+    ...lostRevision,
+    message: "Reply revised by its author",
+    update_at: 2560,
+    edit_at: 2560,
+  };
+  const replyRevision =
+    visible?.ownEarlierReply === "confirmed"
+      ? confirmedRevision
+      : visible?.ownEarlierReply === "lost"
+        ? lostRevision
+        : earlierReply;
+  if (visible && path.startsWith(`posts/${earlierReplyId}`)) {
+    const ownReply = `posts/${earlierReplyId}`;
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    assert.equal(req.headers.cookie, undefined);
+    assert.equal(url.search, "");
+    const { ownEarlierReply } = visible;
+    if (path === `${ownReply}/patch`) {
+      assert.equal(req.method, "PUT");
+      assert.ok(ownEarlierReply === undefined || ownEarlierReply === "lost");
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk);
+      assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString()), {
+        message: ownEarlierReply
+          ? confirmedRevision.message
+          : lostRevision.message,
+      });
+      visible.ownEarlierReply = ownEarlierReply ? "confirmed" : "lost";
+      return ownEarlierReply
+        ? json(confirmedRevision, "own-reply-patch-confirmed")
+        : json(
+            { id: "fixture.response_lost", status_code: 503 },
+            "own-reply-patch-lost",
+            503,
+          );
+    }
+    if (path === `${ownReply}/edit_history`) {
+      assert.equal(req.method, "GET");
+      assert.equal(ownEarlierReply, "confirmed");
+      return json(
+        [
+          {
+            ...lostRevision,
+            id: "h".repeat(26),
+            original_id: earlierReplyId,
+            delete_at: 2560,
+          },
+        ],
+        "own-reply-edits",
+      );
+    }
+    assert.equal(path, ownReply);
+    if (req.method === "DELETE") {
+      assert.equal(ownEarlierReply, "confirmed");
+      visible.ownEarlierReply = "deleted";
+      return json({ status: "OK" }, "own-reply-delete");
+    }
+    assert.equal(req.method, "GET");
+    assert.equal(ownEarlierReply, "lost");
+    return json(lostRevision, "own-reply-verify");
+  }
   const destination = {
     channel_id: town,
     channel_type: "O",
@@ -619,7 +690,7 @@ export async function respondToWorkspace(
             MaxFileSize: "104857600",
             EnableFileSearch: "true",
           }
-        : {},
+        : { IsLicensed: "false" },
       "live-" + path,
     );
   }
@@ -644,7 +715,7 @@ export async function respondToWorkspace(
         {
           ...page,
           order: [townRoot, earlierReplyId],
-          posts: { ...page.posts, [earlierReplyId]: earlierReply },
+          posts: { ...page.posts, [earlierReplyId]: replyRevision },
           has_next: true,
         },
         "live-window-follow-source",
@@ -679,12 +750,15 @@ export async function respondToWorkspace(
     return json(
       {
         ...page,
-        order: systemLinks
-          ? [townRoot, townReply]
-          : [townRoot, earlierReplyId, townReply],
+        order:
+          systemLinks || visible?.ownEarlierReply === "deleted"
+            ? [townRoot, townReply]
+            : [townRoot, earlierReplyId, townReply],
         posts: {
           ...page.posts,
-          ...(systemLinks ? {} : { [earlierReplyId]: earlierReply }),
+          ...(systemLinks || visible?.ownEarlierReply === "deleted"
+            ? {}
+            : { [earlierReplyId]: replyRevision }),
           [townReply]: reply,
         },
         has_next: false,
@@ -905,7 +979,7 @@ export async function respondToWorkspace(
                 ]
               : name === "channel_user" ||
                   (name === "fixture_reader" && restoredPosting)
-                ? ["create_post", "upload_file"]
+                ? ["create_post", "upload_file", "edit_post", "delete_post"]
                 : [],
         })),
         "live-roles",

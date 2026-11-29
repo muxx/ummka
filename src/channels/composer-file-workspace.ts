@@ -5,6 +5,10 @@ import type { WorkspaceConnection } from "./use-workspace-read.ts";
 type Open = WorkspaceConnection["openDraftFileWorkspace"];
 type Native = Awaited<ReturnType<Open>>;
 type Snapshot = Awaited<ReturnType<Native["read"]>>;
+type EditNative = Awaited<ReturnType<Native["openEdit"]>>;
+type Files = Pick<EditNative, "choose" | "startUpload" | "remove"> & {
+  read(): Promise<Snapshot & { retainedFileIds?: string[] }>;
+};
 type Selection = Awaited<ReturnType<Native["choose"]>>[number];
 type Refused = Exclude<Selection, { kind: "added" }>;
 export type DraftFile = Snapshot["files"][number];
@@ -24,6 +28,7 @@ type Observer = {
 };
 type View = {
   files: DraftFile[];
+  retainedFileIds?: readonly string[];
   denied: boolean;
   busy: boolean;
   syncFailed: ReadFailure | null;
@@ -49,6 +54,7 @@ export function createComposerFileWorkspace(
   let closed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const drafts = new Map<string, ReturnType<typeof createDraft>>();
+  const edits = new Set<ReturnType<typeof createDraft>>();
   const transferring = new Set<ReturnType<typeof createDraft>>();
   const denied = new Set<string>();
 
@@ -76,14 +82,43 @@ export function createComposerFileWorkspace(
   function forbid({ channelId }: DraftLocation) {
     if (denied.has(channelId)) return;
     denied.add(channelId);
-    for (const draft of drafts.values())
+    for (const draft of [...drafts.values(), ...edits])
       if (draft.place.channelId === channelId) draft.forbid();
   }
 
-  function createDraft(place: DraftLocation) {
+  function createDraft(
+    place: DraftLocation,
+    edit?: { postId: string; retained: readonly string[] },
+  ) {
+    let retired = false;
+    let editOwner: Promise<EditNative> | undefined;
+    async function fileOwner(): Promise<Files> {
+      if (closed || retired) throw "cancelled";
+      const workspace = await resource();
+      if (closed || retired) throw "cancelled";
+      if (edit) {
+        editOwner ??= workspace
+          .openEdit(
+            { channelId: place.channelId, postId: edit.postId },
+            edit.retained,
+          )
+          .catch((error: unknown) => {
+            editOwner = undefined;
+            throw error;
+          });
+        return editOwner;
+      }
+      return {
+        read: () => workspace.read(place),
+        choose: (policy) => workspace.choose(place, policy),
+        startUpload: (id, policy) => workspace.startUpload(place, id, policy),
+        remove: (id) => workspace.remove(place, id),
+      };
+    }
     let name = "";
     let view: View = {
       files: [],
+      ...(edit && { retainedFileIds: edit.retained }),
       busy: false,
       syncFailed: null,
       denied: denied.has(place.channelId),
@@ -98,13 +133,13 @@ export function createComposerFileWorkspace(
     let retried: string | undefined;
 
     function publish(change: Partial<View>) {
-      if (closed) return;
+      if (closed || retired) return;
       view = { ...view, ...change };
       for (const listener of listeners) listener();
     }
 
     function announce(notice: DraftFileAnnouncement) {
-      if (closed) return;
+      if (closed || retired) return;
       const visible = [...announcements].filter((listener) =>
         listener.visible(),
       );
@@ -117,7 +152,7 @@ export function createComposerFileWorkspace(
       }
     }
 
-    function apply(snapshot: Snapshot) {
+    function apply(snapshot: Awaited<ReturnType<Files["read"]>>) {
       const previous = new Map(
         view.files.map((file) => [file.id, file.upload.kind]),
       );
@@ -134,7 +169,13 @@ export function createComposerFileWorkspace(
       retried = undefined;
       if (snapshot.channelDenial) forbid(place);
       hasSnapshot = true;
-      publish({ files: snapshot.files, syncFailed: null });
+      publish({
+        files: snapshot.files,
+        ...(snapshot.retainedFileIds && {
+          retainedFileIds: snapshot.retainedFileIds,
+        }),
+        syncFailed: null,
+      });
       if ([...announcements].some((listener) => listener.visible()))
         ready.push(...receiver);
       const active = snapshot.files.some(isFileTransferring);
@@ -150,11 +191,11 @@ export function createComposerFileWorkspace(
 
     async function read(beforePublish?: () => void) {
       const ticket = ++revision;
-      let snapshot: Snapshot;
+      let snapshot: Awaited<ReturnType<Files["read"]>>;
       try {
-        snapshot = await (await resource()).read(place);
+        snapshot = await (await fileOwner()).read();
       } catch {
-        if (!closed && ticket === revision) {
+        if (!closed && !retired && ticket === revision) {
           transferring.delete(draft);
           const failure =
             !hasSnapshot && hasSelection ? "syncFirstFailed" : "syncFailed";
@@ -163,7 +204,7 @@ export function createComposerFileWorkspace(
         }
         return false;
       }
-      if (closed || ticket !== revision) return false;
+      if (closed || retired || ticket !== revision) return false;
       beforePublish?.();
       apply(snapshot);
       return true;
@@ -174,19 +215,19 @@ export function createComposerFileWorkspace(
       announce({ kind: "unavailable" });
     }
 
-    async function change(run: (workspace: Native) => Promise<void>) {
-      if (closed || view.busy || view.syncFailed) return false;
+    async function change(run: (workspace: Files) => Promise<void>) {
+      if (closed || retired || view.busy || view.syncFailed) return false;
       revision++;
       publish({ busy: true, notice: null });
-      let workspace: Native | undefined;
+      let workspace: Files | undefined;
       try {
-        workspace = await resource();
-        if (closed) return false;
+        workspace = await fileOwner();
+        if (closed || retired) return false;
         await run(workspace);
-        if (closed) return false;
+        if (closed || retired) return false;
         return await read();
       } catch (error) {
-        if (!closed && error !== "cancelled") {
+        if (!closed && !retired && error !== "cancelled") {
           if (error === "permission_denied") forbid(place);
           else unavailable();
           if (workspace) await read();
@@ -216,10 +257,10 @@ export function createComposerFileWorkspace(
       },
       forbid: () => publish({ denied: true }),
       async poll() {
-        if (!closed && !view.busy) await read();
+        if (!closed && !retired && !view.busy) await read();
       },
       async resync() {
-        if (closed || view.busy || !view.syncFailed) return;
+        if (closed || retired || view.busy || !view.syncFailed) return;
         publish({ busy: true });
         try {
           await read(() => {
@@ -232,8 +273,8 @@ export function createComposerFileWorkspace(
       },
       choose(policy: Allowed) {
         return change(async (workspace) => {
-          const choices = await workspace.choose(place, policy);
-          if (closed) return;
+          const choices = await workspace.choose(policy);
+          if (closed || retired) return;
           const refused: Refused[] = [];
           const added: DraftFile[] = [];
           for (const choice of choices) {
@@ -254,13 +295,13 @@ export function createComposerFileWorkspace(
           hasSelection = true;
           // Even a lost start response is reconciled by reading the native snapshot.
           await Promise.allSettled(
-            added.map(({ id }) => workspace.startUpload(place, id, policy)),
+            added.map(({ id }) => workspace.startUpload(id, policy)),
           );
         });
       },
       async retry(file: DraftFile, policy: Allowed) {
         const observed = await change(async (workspace) => {
-          await workspace.startUpload(place, file.id, policy);
+          await workspace.startUpload(file.id, policy);
           retried = file.id;
         });
         const upload = view.files.find((entry) => entry.id === file.id)?.upload;
@@ -272,9 +313,7 @@ export function createComposerFileWorkspace(
         );
       },
       async remove(file: DraftFile) {
-        const removed = await change((workspace) =>
-          workspace.remove(place, file.id),
-        );
+        const removed = await change((workspace) => workspace.remove(file.id));
         if (removed)
           announce({
             kind: isFileTransferring(file) ? "cancelled" : "removed",
@@ -282,8 +321,19 @@ export function createComposerFileWorkspace(
           });
         return removed;
       },
+      removeRetained(fileId: string) {
+        return change((workspace) => workspace.remove(fileId));
+      },
+      close() {
+        if (retired) return;
+        retired = true;
+        transferring.delete(draft);
+        edits.delete(draft);
+        void editOwner?.then((owner) => owner.close()).catch(() => {});
+      },
       prepareSubmission(): SubmitDraftFiles | undefined {
         if (
+          edit ||
           !view.files.length ||
           view.busy ||
           view.syncFailed ||
@@ -307,6 +357,10 @@ export function createComposerFileWorkspace(
   }
 
   return {
+    hasDraftFiles(place: DraftLocation) {
+      const key = JSON.stringify([place.channelId, place.rootId ?? null]);
+      return Boolean(drafts.get(key)?.snapshot().files.length);
+    },
     draft(place: DraftLocation) {
       const key = JSON.stringify([place.channelId, place.rootId ?? null]);
       const existing = drafts.get(key);
@@ -315,8 +369,14 @@ export function createComposerFileWorkspace(
       drafts.set(key, draft);
       return draft;
     },
+    edit(place: DraftLocation, postId: string, retained: readonly string[]) {
+      const draft = createDraft(place, { postId, retained });
+      edits.add(draft);
+      return draft;
+    },
     close() {
       closed = true;
+      for (const draft of edits) draft.close();
       clearTimeout(timer);
       void native?.then((workspace) => workspace.close()).catch(() => {});
     },

@@ -513,3 +513,47 @@ test("a response with a different address never reaches SQLite", async () => {
   );
   expect(updates).toEqual([]);
 });
+
+test("a committed own post publishes its caller signal and the same caller can cancel its transport", async () => {
+  const { account } = await fixture();
+  const observed = vi.fn();
+  const stop = account.subscribeToChannelHistory(channelId, observed);
+  try {
+    const start = deferred<AbortSignal>();
+    const answer =
+      deferred<ReturnType<typeof confirm<ReturnType<typeof post>>>>();
+    const patch = vi
+      .spyOn(PostsApi.prototype, "patchPostRaw")
+      .mockResolvedValueOnce(confirm(post("from the caller", 2)))
+      .mockImplementationOnce(async (_body, options) => {
+        if (!options || typeof options === "function" || !options.signal)
+          throw Error("Missing transport signal");
+        start.resolve(options.signal);
+        return answer.promise;
+      });
+    const origin = new AbortController();
+    await account.editOwnPostMessage(target, "from the caller", origin.signal);
+    expect(observed).toHaveBeenCalledExactlyOnceWith(
+      origin.signal,
+      [expect.objectContaining({ message: "from the caller" })],
+      undefined,
+    );
+    const cancelled = new AbortController();
+    const pending = account.editOwnPostMessage(
+      target,
+      "cancelled request",
+      cancelled.signal,
+    );
+    const transport = await start.promise;
+    expect(transport).not.toBe(cancelled.signal);
+    cancelled.abort("cancelled");
+    expect(transport.aborted).toBe(true);
+    answer.resolve(confirm(post("cancelled request", 3)));
+    await expect(pending).rejects.toBe("cancelled");
+    expect(observed).toHaveBeenCalledTimes(1);
+    expect(patch).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+    await account.close();
+  }
+});

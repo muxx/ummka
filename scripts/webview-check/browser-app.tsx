@@ -25,6 +25,7 @@ import { fixtureStep } from "./fixture-step.ts";
 import { systemReply, systemRoot } from "./link-examples.ts";
 import { checkModalScroll } from "./modal-scroll.ts";
 import { checkOwnPresenceMenu } from "./own-presence-menu.ts";
+import { checkOwnPublishedReply } from "./own-published-post.ts";
 import { checkPendingCommandActions } from "./pending-command-actions.ts";
 import { verifySearchAttachment } from "./published-attachments.ts";
 import {
@@ -198,6 +199,9 @@ async function checkThreadReply(
   );
   await fixtureStep("thread-file-picker", () =>
     checkThreadFilePicker(field, server, controlPort),
+  );
+  await fixtureStep("own-published-reply", () =>
+    checkOwnPublishedReply(pane, field, server),
   );
   flushSync(() =>
     fireEvent.click(thread.getByRole("button", { name: "Close thread" })),
@@ -424,9 +428,7 @@ async function checkBrowserWorkspace(
   await workspaceFixtureStep(controlPort, "copy-unset");
   if (town.getClientRects().length || document.activeElement === townDraft)
     throw Error("The compact thread did not take over the conversation");
-  await verifyWorkspaceBack(host, controlPort, townActions, townDraft);
-  await checkThreadReply(host, townActions, townDraft, server, controlPort);
-  return townDraft;
+  return { townActions, townDraft };
 }
 
 async function checkBrowserSearchAndChannels(
@@ -895,8 +897,15 @@ export async function checkBrowserApp(server: string, controlPort: string) {
           "The signed Channels header did not show the confirmed status",
         );
     });
-    const townDraft = await fixtureStep("browser-workspace", () =>
-      checkBrowserWorkspace(host, server, controlPort),
+    const { townActions, townDraft } = await fixtureStep(
+      "browser-workspace",
+      () => checkBrowserWorkspace(host, server, controlPort),
+    );
+    await fixtureStep("browser-workspace-back", () =>
+      verifyWorkspaceBack(host, controlPort, townActions, townDraft),
+    );
+    await fixtureStep("browser-thread-reply", () =>
+      checkThreadReply(host, townActions, townDraft, server, controlPort),
     );
     await fixtureStep("browser-search-and-channels", () =>
       checkBrowserSearchAndChannels(host, server, controlPort, townDraft),
