@@ -7,9 +7,19 @@ export type ChannelPostChange = {
   rootId: string | null;
 };
 
-export type ChannelEventNotice =
+export type ChannelHistoryNotice =
   | { kind: "posts"; changes: ChannelPostChange[] }
   | { kind: "reconcile" };
+
+export type ChannelEventNotice =
+  | ChannelHistoryNotice
+  | {
+      kind: "ownChannelMembership";
+      change: "joined";
+      channelId: string;
+      teamId: string | null;
+    }
+  | { kind: "ownChannelMembership"; change: "left"; channelId: string };
 
 type Packet =
   | {
