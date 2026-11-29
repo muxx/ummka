@@ -185,6 +185,15 @@
   font-size: 1.9rem;
   text-align: center;
 }
+.composer-emoji-preview > .composer-emoji-face:has(> .composer-emoji-image) {
+  display: grid;
+  place-items: center;
+  block-size: 40px;
+}
+.composer-emoji-preview .composer-emoji-image {
+  display: grid;
+  place-items: center;
+}
 .composer-emoji-preview > div {
   display: grid;
   gap: 1px;
