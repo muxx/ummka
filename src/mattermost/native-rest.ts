@@ -15,7 +15,13 @@ import {
   type ChannelPostChange,
 } from "./account-channel-events.ts";
 import { accountChannelReadState } from "./account-channel-read-state.ts";
-import { readCustomEmoji } from "./account-custom-emoji.ts";
+import {
+  type CustomEmojiPage,
+  readCustomEmoji,
+  readCustomEmojiImage,
+  readCustomEmojiPage,
+  searchCustomEmoji,
+} from "./account-custom-emoji.ts";
 import { accountDelivery } from "./account-delivery.ts";
 import { atDirectoryStep } from "./account-directory-error.ts";
 import { openDraftFileWorkspace } from "./account-draft-files.ts";
@@ -73,6 +79,7 @@ import {
   type RecipientQuery,
   readConversationRecipients,
 } from "./conversation-recipients.ts";
+import { shareCustomEmojiImages } from "./custom-emoji-images.ts";
 import { executeAccountCommand } from "./execute-account-command.ts";
 import {
   type CommandIntent,
@@ -268,6 +275,10 @@ export async function openAccountRestConnection(
   );
   const commands = new CommandsApi(config);
   const search = accountSearch(config, readWhileOpen);
+  const readOwnedEmojiImage = shareCustomEmojiImages(
+    (id, signal) => readCustomEmojiImage(config, id, signal),
+    accountLifetime.signal,
+  );
   const historyWriter = {
     begin: (channelId: string) =>
       invoke<number>("begin_channel_history_load", { rid, channelId }),
@@ -765,6 +776,21 @@ export async function openAccountRestConnection(
     },
     readCustomEmoji(emojiName: string, signal?: AbortSignal) {
       return readWhileOpen(() => readCustomEmoji(config, emojiName, signal));
+    },
+    readCustomEmojiPage(page: CustomEmojiPage, signal?: AbortSignal) {
+      return withAccountLifetime(
+        (active) => readCustomEmojiPage(config, page, active),
+        signal,
+      );
+    },
+    searchCustomEmoji(term: string, signal?: AbortSignal) {
+      return withAccountLifetime(
+        (active) => searchCustomEmoji(config, term, active),
+        signal,
+      );
+    },
+    readCustomEmojiImage(id: string, signal?: AbortSignal) {
+      return readWhileOpen(() => readOwnedEmojiImage(id, signal), signal);
     },
     openRecipientConversation(
       recipientIds: readonly string[],

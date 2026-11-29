@@ -1,6 +1,11 @@
 import { expect, test, vi } from "vitest";
 import { Configuration, ResponseError } from "../../vendor/mattermost/index.js";
-import { readCustomEmoji } from "./account-custom-emoji.ts";
+import {
+  readCustomEmoji,
+  readCustomEmojiImage,
+  readCustomEmojiPage,
+  searchCustomEmoji,
+} from "./account-custom-emoji.ts";
 
 const name = "fixture+wave";
 const image = {
@@ -116,4 +121,130 @@ test("drops an aborted lookup, including when the network already completed", as
     readCustomEmoji(config, name, controller.signal),
   ).rejects.toMatchObject({ name: "AbortError" });
   expect(fetchApi).toHaveBeenCalledTimes(1);
+});
+
+test("lists a signed, sorted page and preserves active emoji identity", async () => {
+  const { config, fetchApi } = fixture(Response.json([image]));
+  await expect(
+    readCustomEmojiPage(config, { page: 2, perPage: 50 }),
+  ).resolves.toMatchObject({
+    kind: "ready",
+    emoji: [{ id: image.id, name }],
+  });
+  expect(fetchApi.mock.calls[0]?.[0]).toBe(
+    "https://chat.example/prefix/api/v4/emoji?page=2&per_page=50&sort=name",
+  );
+  expect(fetchApi.mock.calls[0]?.[1]?.method).toBe("GET");
+});
+
+test("searches by substring with a read-only POST and retains a successful empty result", async () => {
+  const { config, fetchApi } = fixture(Response.json([]));
+  await expect(searchCustomEmoji(config, "+wave")).resolves.toEqual({
+    kind: "ready",
+    emoji: [],
+  });
+  expect(fetchApi.mock.calls[0]?.[0]).toBe(
+    "https://chat.example/prefix/api/v4/emoji/search",
+  );
+  expect(fetchApi.mock.calls[0]?.[1]).toMatchObject({
+    method: "POST",
+    body: JSON.stringify({ term: "+wave", prefix_only: false }),
+  });
+});
+
+test.each([
+  undefined,
+  10,
+  { ...image, delete_at: 5 },
+  { ...image, name: "bad/route" },
+  { ...image, id: "short" },
+])(
+  "rejects invalid or deleted results from catalog and search",
+  async (invalid) => {
+    const page = fixture(Response.json([invalid])).config;
+    const matching = fixture(Response.json([invalid])).config;
+    await expect(
+      readCustomEmojiPage(page, { page: 0, perPage: 10 }),
+    ).rejects.toThrow(TypeError);
+    await expect(searchCustomEmoji(matching, "wave")).rejects.toThrow(
+      TypeError,
+    );
+  },
+);
+
+test("recognizes disabled at each endpoint and keeps ordinary access refusals and mismatched errors", async () => {
+  const unavailable = (status: number, id = disabled, bodyStatus = status) =>
+    fixture(Response.json({ id, status_code: bodyStatus }, { status })).config;
+  await expect(searchCustomEmoji(unavailable(403), "name")).resolves.toEqual({
+    kind: "disabled",
+  });
+  await expect(
+    readCustomEmojiPage(unavailable(501), { page: 0, perPage: 20 }),
+  ).resolves.toEqual({ kind: "disabled" });
+  await expect(
+    readCustomEmojiImage(unavailable(501), image.id),
+  ).resolves.toEqual({ kind: "disabled" });
+  for (const config of [
+    unavailable(403, "api.context.permissions.app_error"),
+    unavailable(403, disabled, 501),
+    unavailable(501),
+  ]) {
+    await expect(searchCustomEmoji(config, "name")).rejects.toBeInstanceOf(
+      ResponseError,
+    );
+  }
+  await expect(
+    readCustomEmojiImage(unavailable(404, "app.emoji.get.no_result"), image.id),
+  ).resolves.toEqual({ kind: "missing" });
+  await expect(
+    readCustomEmojiImage(
+      unavailable(404, "api.emoji.get_image.read.app_error"),
+      image.id,
+    ),
+  ).rejects.toBeInstanceOf(ResponseError);
+});
+
+test("loads the binary image from its signed route and rejects a non-image response", async () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const { config, fetchApi } = fixture(
+    new Response(png, { headers: { "Content-Type": "image/png" } }),
+  );
+  const result = await readCustomEmojiImage(config, image.id);
+  expect(result.kind).toBe("found");
+  if (result.kind === "found") {
+    expect(result.image.type).toBe("image/png");
+    expect(new Uint8Array(await result.image.arrayBuffer())).toEqual(png);
+  }
+  expect(fetchApi.mock.calls[0]?.[0]).toBe(
+    `https://chat.example/prefix/api/v4/emoji/${image.id}/image`,
+  );
+  const proxy = fixture(
+    new Response("<html>", { headers: { "Content-Type": "text/html" } }),
+  );
+  await expect(readCustomEmojiImage(proxy.config, image.id)).rejects.toThrow(
+    TypeError,
+  );
+});
+
+test("validates selectors before dispatch and ignores a response completed after abort", async () => {
+  const { config, fetchApi } = fixture(Response.json([]));
+  for (const page of [
+    { page: -1, perPage: 2 },
+    { page: 0, perPage: 201 },
+    { page: 0, perPage: 0.2 },
+  ])
+    await expect(readCustomEmojiPage(config, page)).rejects.toThrow(TypeError);
+  await expect(searchCustomEmoji(config, "")).rejects.toThrow(TypeError);
+  await expect(readCustomEmojiImage(config, "bad/id")).rejects.toThrow(
+    TypeError,
+  );
+  expect(fetchApi).not.toHaveBeenCalled();
+  const controller = new AbortController();
+  fetchApi.mockImplementationOnce(async () => {
+    controller.abort("filter changed");
+    return Response.json([image]);
+  });
+  await expect(
+    searchCustomEmoji(config, "name", controller.signal),
+  ).rejects.toBe("filter changed");
 });

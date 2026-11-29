@@ -29,7 +29,11 @@ import {
   correctExecuteCommand,
 } from "./command-corrections.ts";
 import { correctConversationCreation } from "./conversation-creation-correction.ts";
-import { correctCustomEmoji } from "./custom-emoji-correction.ts";
+import {
+  correctCustomEmoji,
+  correctCustomEmojiRead,
+  customEmojiReadOps,
+} from "./custom-emoji-correction.ts";
 import { correctFileContent } from "./file-content-correction.ts";
 import {
   correctFileModel,
@@ -582,6 +586,11 @@ export function buildSpecification(
       );
     else if (id === "GetProfileImage")
       paths[path][method] = correctProfileImage(operation);
+    else if (customEmojiReadOps.has(id))
+      paths[path][method] = correctCustomEmojiRead(
+        operation,
+        object(object(read("emoji-12.1.0.yaml")[path], path)[method], id),
+      );
     else paths[path][method] = correctAuthentication(operation);
     if (Object.hasOwn(operation, "security"))
       includeSecurity(operation.security);

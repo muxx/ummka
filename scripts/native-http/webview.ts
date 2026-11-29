@@ -28,6 +28,7 @@ import { respondToChannelMembers } from "./channel-members.ts";
 import { respondToChannelView } from "./channel-view.ts";
 import { collectionWindowFixture } from "./collection-window.ts";
 import { composerFilePickerFixture } from "./composer-file-picker.ts";
+import { customEmojiCatalogFixture } from "./custom-emoji-catalog.ts";
 import { draftWorkspaceFixture } from "./draft-workspace.ts";
 import { respondToGroupAssociations } from "./group-associations.ts";
 import { respondToGroupAudience } from "./group-audience.ts";
@@ -747,8 +748,10 @@ export function webviewServers(
   const originalRestartPolicy =
     "/original-restart/api/v4/config/client?format=old";
   let originalNetworkAvailable = true;
+  const emojiCatalog = customEmojiCatalogFixture();
   const originalAcquisition = originalAcquisitionServer();
   const data = https.createServer(trusted, async (req, res) => {
+    if (await emojiCatalog.respond(req, res)) return;
     if (await originalAcquisition.respond(req, res)) return;
     if (req.url?.startsWith("/original-restart/api/v4/")) {
       assert.equal(req.method, "GET");
@@ -3015,6 +3018,7 @@ export function webviewServers(
       sendEnter = () => send("KEYCODE_ENTER");
     },
     verify(platform: "macos" | "android") {
+      emojiCatalog.verify();
       originalAcquisition.verify(platform);
       assert.deepEqual(originalRestartRequests, [
         ...(platform === "android" ? [originalRestartPolicy] : []),
