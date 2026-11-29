@@ -1,7 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { OwnPresence } from "../channels/use-own-presence.ts";
 import { workspaceCopy } from "../channels/workspace-copy";
 import type { TeamWorkspace } from "./AccountTeamWindow";
 import type { EntryLanguage } from "./language";
+import { OwnPresenceMenu, presenceMenuCopy } from "./OwnPresenceMenu.tsx";
 import { signOutText } from "./sign-out-text";
 import { teamChoiceText } from "./team-choice-text";
 import { teamText } from "./team-text";
@@ -25,6 +27,8 @@ export function AccountSessionWindow({
   accountName,
   address,
   focusTeamChoice,
+  currentPresence,
+  onPresenceAnnouncement,
   onTeamChoice,
   onDismiss,
 }: {
@@ -33,9 +37,14 @@ export function AccountSessionWindow({
   accountName: string;
   address: string;
   focusTeamChoice?: boolean;
+  currentPresence?: OwnPresence;
+  onPresenceAnnouncement: (value: string) => void;
   onTeamChoice: () => void;
   onDismiss: () => void;
 }) {
+  const [choosingPresence, setChoosingPresence] = useState(false);
+  const presenceButton = useRef<HTMLButtonElement>(null);
+  const returningFromPresence = useRef(false);
   const [page, setPage] = useState<Page>("account");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -51,12 +60,17 @@ export function AccountSessionWindow({
   const { cleanup, run } = workspace.exit;
   const code = cleanupCode(cleanup?.cause);
   const isMenu = page === "account";
+  const presenceAllowed =
+    workspace.policy.server.value?.userStatusesEnabled === true;
+  const availablePresence =
+    presenceAllowed && workspace.online ? currentPresence : undefined;
 
   useLayoutEffect(() => {
+    if (choosingPresence) return;
     const node = dialog.current;
     node?.showModal();
     return () => node?.close();
-  }, []);
+  }, [choosingPresence]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -64,9 +78,15 @@ export function AccountSessionWindow({
     };
   }, []);
   useLayoutEffect(() => {
-    const menuFocus = focusTeamChoice
-      ? teamChoiceButton.current
-      : heading.current;
+    if (choosingPresence) return;
+    const menuFocus = returningFromPresence.current
+      ? presenceButton.current && !presenceButton.current.disabled
+        ? presenceButton.current
+        : heading.current
+      : focusTeamChoice
+        ? teamChoiceButton.current
+        : heading.current;
+    returningFromPresence.current = false;
     const target =
       page === "account"
         ? menuFocus
@@ -74,7 +94,7 @@ export function AccountSessionWindow({
           ? primary.current
           : neutral.current;
     target?.focus({ preventScroll: true });
-  }, [page, focusTeamChoice]);
+  }, [page, focusTeamChoice, choosingPresence]);
 
   async function signOut() {
     if (working.current) return;
@@ -114,6 +134,22 @@ export function AccountSessionWindow({
       progress: text.cleaningExplanation,
     },
   };
+  if (choosingPresence)
+    return (
+      <OwnPresenceMenu
+        current={availablePresence}
+        ownerId={workspace.userId}
+        connected={workspace.online && presenceAllowed}
+        observer={workspace.connection.presence}
+        language={language}
+        announce={onPresenceAnnouncement}
+        close={onDismiss}
+        back={() => {
+          returningFromPresence.current = true;
+          setChoosingPresence(false);
+        }}
+      />
+    );
   return (
     <dialog
       ref={dialog}
@@ -199,6 +235,19 @@ export function AccountSessionWindow({
       <footer className="entry-session-actions">
         {isMenu ? (
           <>
+            {presenceAllowed && (
+              <button
+                ref={presenceButton}
+                className="entry-secondary"
+                type="button"
+                disabled={!availablePresence}
+                onClick={() => setChoosingPresence(true)}
+              >
+                {currentPresence
+                  ? workspaceCopy[language].presence[currentPresence]
+                  : presenceMenuCopy[language].title}
+              </button>
+            )}
             <button
               className="entry-secondary"
               ref={teamChoiceButton}

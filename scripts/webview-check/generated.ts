@@ -50,6 +50,7 @@ import { checkOpenChannelEvents } from "./open-channel-events.tsx";
 import { checkOpenTimelineCommits } from "./open-timeline-commits.tsx";
 import { checkOriginalAcquisition } from "./original-acquisition.ts";
 import { checkOwnMembershipEvents } from "./own-membership-events.ts";
+import { checkOwnPresenceIndicator } from "./own-presence-indicator.tsx";
 import { checkOwnStatusWrite } from "./own-status-write.ts";
 import { checkCollectionRemoval } from "./post-collections.ts";
 import { checkPostContext } from "./post-context.ts";
@@ -754,6 +755,11 @@ export async function checkGeneratedRequests(ports: string[]) {
     );
     await fixtureStep("custom-emoji-catalog", () =>
       checkCustomEmojiCatalog(accountPrefix, accountRoot, userId),
+    );
+    await fixtureStep("own-presence-indicator", () =>
+      withVisibleTestWindow(() =>
+        checkOwnPresenceIndicator(accountPrefix, userId),
+      ),
     );
     // The account responses below retire this disposable second login.
     await androidFixtureStep("open-channel-events", () =>

@@ -85,16 +85,51 @@
   height: 26px;
   margin-inline-start: 4px;
 }
-.channels-account span {
+.channels-account-glyph {
+  position: relative;
   display: grid;
   place-items: center;
   box-sizing: border-box;
   width: 100%;
   height: 100%;
   border: 1px solid currentColor;
-  border-radius: 9px;
+  border-radius: 8px;
   font-weight: 650;
   font-size: 0.75rem;
+}
+.channels-account[data-profile="ready"] .channels-account-glyph {
+  border: 0;
+  color: #061839;
+  background: #faf2eb;
+  font-weight: 400;
+}
+.channels-account-glyph[data-presence]::after {
+  content: "";
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 7px;
+  height: 7px;
+  box-sizing: content-box;
+  border: 2px solid var(--topbar);
+  border-radius: 50%;
+  background: var(--presence);
+  pointer-events: none;
+}
+.channels-account-glyph[data-presence="away"]::after {
+  background: #ddac42;
+}
+.channels-account-glyph[data-presence="dnd"]::after {
+  background: #d35768;
+  border-radius: 2px;
+}
+.channels-account-glyph:is(
+  [data-presence="offline"],
+  [data-presence="invisible"],
+  [data-presence="ooo"]
+)::after {
+  background: var(--topbar);
+  border-color: var(--on-topbar);
 }
 .channels-account:hover {
   background: #ffffff1c;
