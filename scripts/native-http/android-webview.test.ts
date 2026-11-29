@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { waitForAndroidBoot } from "./android.ts";
 import { checkNativeInstrumentation } from "./android-instrumentation.ts";
 import {
-  type AndroidImeBack,
+  type AndroidIme,
   launchWebview,
   type PreviewSwipeAndroid,
   type RotateAndroid,
@@ -207,12 +207,18 @@ for (const scenario of [
   },
   {
     name: "requires that keyboard Back to hide the keyboard",
-    events: ["IME true", "keyevent KEYCODE_BACK", "IME true"],
+    events: ["IME true", "IME true", "keyevent KEYCODE_BACK", "IME true"],
     error: /hidden after the keyboard's Back \(mInputShown=true\)/u,
+  },
+  {
+    name: "requires that the keyboard is still up before sending its Back",
+    events: ["IME true", "IME false"],
+    error: /shown before keyboard Back \(mInputShown=false\)/u,
   },
   {
     name: "permits app Back only after keyboard Back hid a visible keyboard",
     events: [
+      "IME true",
       "IME true",
       "keyevent KEYCODE_BACK",
       "IME false",
@@ -230,7 +236,7 @@ for (const scenario of [
       .map((event) => event.slice(4));
     const events: string[] = [];
     let appBack!: SendAndroidKey;
-    let keyboardBack!: AndroidImeBack;
+    let ime!: AndroidIme;
     const adb = async (...args: string[]) => {
       if (args[1] === "am") return "Status: ok";
       if (args[1] === "pidof") return "125";
@@ -249,10 +255,13 @@ for (const scenario of [
         return "";
       }
       assert.equal(args[0], "logcat");
-      if (scenario.error)
-        await assert.rejects(keyboardBack(200, 330), scenario.error);
+      async function dismiss() {
+        await ime.show(200, 330);
+        await ime.back();
+      }
+      if (scenario.error) await assert.rejects(dismiss(), scenario.error);
       else {
-        await keyboardBack(200, 330);
+        await dismiss();
         await appBack("KEYCODE_BACK");
       }
       return "UMMKA_WEBVIEW_CHECK browser-checked";
@@ -262,15 +271,76 @@ for (const scenario of [
       "app",
       "app/.MainActivity",
       "browser-checked",
-      (send, _swipe, _rotate, _clipboard, _swipePreview, _tap, dismiss) => {
+      (send, _swipe, _rotate, _clipboard, _swipePreview, _tap, inputMethod) => {
         appBack = send;
-        keyboardBack = dismiss;
+        ime = inputMethod;
       },
     );
     assert.equal(states.length, 0);
     assert.deepEqual(events, ["tap 200 330", ...scenario.events]);
   });
 }
+
+test("Directory sends separate Back events to the owners of the activity window", async () => {
+  const snapshots = [
+    "ImeCallback=ImeOnBackInvokedCallback@42",
+    "ImeCallback=ImeOnBackInvokedCallback@42",
+    "null",
+    "ActivityCallback@24",
+  ];
+  const input: string[] = [];
+  let ime!: AndroidIme;
+  let imeVisible = true;
+  const adb = async (...args: string[]) => {
+    if (args[1] === "am") return "Status: ok";
+    if (args[1] === "pidof") return "125";
+    if (args[1] === "log") return "";
+    if (args[1] === "dumpsys" && args[2] === "input_method") {
+      input.push(`mInputShown=${imeVisible}`);
+      return input.at(-1) ?? "";
+    }
+    if (args[1] === "dumpsys" && args[2] === "activity") {
+      assert.deepEqual(args, ["shell", "dumpsys", "activity", "top"]);
+      const callback = snapshots.shift();
+      assert(callback, "the driver continued polling after the handoff");
+      input.push(callback);
+      return [
+        "  ACTIVITY launcher/.Launcher 456 pid=4",
+        "    Top Callback: LauncherCallback@56",
+        "  ACTIVITY app/app.MainActivity 123 pid=125",
+        `    Top Callback: ${callback}`,
+      ].join("\n");
+    }
+    if (args[1] === "input") {
+      assert.deepEqual(args, ["shell", "input", "keyevent", "KEYCODE_BACK"]);
+      input.push("BACK");
+      imeVisible = false;
+      return "";
+    }
+    assert.equal(args[0], "logcat");
+    await ime.back(2);
+    return "UMMKA_WEBVIEW_CHECK browser-checked";
+  };
+  await launchWebview(
+    adb,
+    "app",
+    "app/.MainActivity",
+    "browser-checked",
+    (_send, _swipe, _rotate, _clipboard, _swipePreview, _tap, inputMethod) => {
+      ime = inputMethod;
+    },
+  );
+  assert.deepEqual(input, [
+    "mInputShown=true",
+    "ImeCallback=ImeOnBackInvokedCallback@42",
+    "BACK",
+    "ImeCallback=ImeOnBackInvokedCallback@42",
+    "null",
+    "ActivityCallback@24",
+    "BACK",
+    "mInputShown=false",
+  ]);
+});
 
 test("rotation waits for WindowManager to finish the requested transition", async () => {
   let rotate!: RotateAndroid;
@@ -418,8 +488,13 @@ test("the new document receives its control response only after the keyboard eve
       async () => {
         assert.fail("The reload check does not tap");
       },
-      async () => {
-        assert.fail("The reload check does not use keyboard Back");
+      {
+        async show() {
+          assert.fail("The reload check does not open the keyboard");
+        },
+        async back() {
+          assert.fail("The reload check does not use keyboard Back");
+        },
       },
     );
     let first: Promise<number | undefined> | undefined;

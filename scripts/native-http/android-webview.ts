@@ -38,7 +38,10 @@ export type RotateAndroid = (
   orientation: "landscape" | "portrait",
 ) => Promise<void>;
 export type TapAndroid = (x: number, y: number) => Promise<void>;
-export type AndroidImeBack = (x: number, y: number) => Promise<void>;
+export type AndroidIme = {
+  show: TapAndroid;
+  back: (presses?: 1 | 2) => Promise<void>;
+};
 export type AssertAndroidIme = (shown: boolean, phase: string) => Promise<void>;
 export type OnAndroidInputReady = (
   send: SendAndroidKey,
@@ -47,7 +50,7 @@ export type OnAndroidInputReady = (
   clipboard: ClipboardPolicyStep,
   swipePreview: PreviewSwipeAndroid,
   tap: TapAndroid,
-  imeBack: AndroidImeBack,
+  ime: AndroidIme,
   assertIme: AssertAndroidIme,
 ) => void;
 
@@ -59,6 +62,7 @@ export async function launchWebview(
   onAndroidInputReady?: OnAndroidInputReady,
   webviewProgress?: () => string,
 ) {
+  let handoffBackStart: number | undefined;
   async function waitForIme(shown: boolean, phase: string) {
     const deadline = Date.now() + 5_000;
     for (;;) {
@@ -75,6 +79,37 @@ export async function launchWebview(
   const keyevent = async (key: Parameters<SendAndroidKey>[0]) => {
     await adb("shell", "input", "keyevent", key);
   };
+  function componentName(component: string) {
+    const [pkg, name] = component.split("/");
+    return name?.startsWith(".") ? `${pkg}/${pkg}${name}` : component;
+  }
+  async function waitForDirectoryBackOwner(owner: "IME" | "Activity") {
+    const target = componentName(activity);
+    const deadline = Date.now() + 5_000;
+    for (;;) {
+      const dump = await adb("shell", "dumpsys", "activity", "top");
+      let selected = false;
+      let callback: string | undefined;
+      for (const line of dump.split("\n")) {
+        const component = /^\s*ACTIVITY\s+(\S+)/u.exec(line)?.[1];
+        if (component) selected = componentName(component) === target;
+        else if (selected) {
+          callback = /^\s*Top Callback:\s*(.+)/u.exec(line)?.[1];
+          if (callback) break;
+        }
+      }
+      if (callback && callback !== "null") {
+        const current = callback.startsWith("ImeCallback=")
+          ? "IME"
+          : "Activity";
+        if (owner === current) return callback;
+      }
+      assert(
+        Date.now() < deadline,
+        `Directory Back did not reach ${owner} in ${activity} (Top Callback: ${callback ?? "missing"})`,
+      );
+    }
+  }
   const send: SendAndroidKey = async (key) => {
     if (key === "KEYCODE_BACK")
       await waitForIme(false, "before app navigation");
@@ -193,11 +228,37 @@ export async function launchWebview(
       await motion("UP", end);
     },
     tap,
-    async (x, y) => {
-      await tap(x, y);
-      await waitForIme(true, "after tapping the search field");
-      await keyevent("KEYCODE_BACK");
-      await waitForIme(false, "after the keyboard's Back");
+    {
+      async show(x, y) {
+        await tap(x, y);
+        await waitForIme(true, "after tapping the search field");
+      },
+      async back(presses = 1) {
+        if (presses === 2) {
+          handoffBackStart = Date.now();
+          await adb(
+            "shell",
+            "log",
+            "-t",
+            "UmmkaDirectoryBack",
+            `directory-handoff-back-${handoffBackStart}`,
+          );
+        }
+        await waitForIme(true, "before keyboard Back");
+        const firstOwner =
+          presses === 2 ? await waitForDirectoryBackOwner("IME") : null;
+        await keyevent("KEYCODE_BACK");
+        if (firstOwner) {
+          const firstBack = Date.now();
+          const secondOwner = await waitForDirectoryBackOwner("Activity");
+          const handoffMs = Date.now() - firstBack;
+          await keyevent("KEYCODE_BACK");
+          console.log(
+            `Directory Back owners: ${firstOwner} → ${secondOwner}. Observed the handoff after ${handoffMs} ms and sent the second Back immediately.`,
+          );
+        }
+        await waitForIme(false, "after the keyboard's Back");
+      },
     },
     waitForIme,
   );
@@ -251,6 +312,49 @@ export async function launchWebview(
     }
     const result = /UMMKA_WEBVIEW_CHECK ([\w-]+)/u.exec(output);
     if (result) {
+      if (
+        result[1] !== expected &&
+        handoffBackStart !== undefined &&
+        webviewProgress?.().includes("directory-handoff-back")
+      ) {
+        const marker = `directory-handoff-back-${handoffBackStart}`;
+        const [ime, input] = await Promise.allSettled([
+          adb(
+            "logcat",
+            "-d",
+            "-v",
+            "threadtime",
+            "-s",
+            "UmmkaDirectoryBack:I",
+            "ImeTracker:I",
+            "InputMethodService:E",
+          ),
+          adb("shell", "dumpsys", "input"),
+        ]);
+        if (ime.status === "fulfilled") {
+          const lines = ime.value.split("\n");
+          const start = lines.findIndex((line) => line.includes(marker));
+          if (start >= 0) {
+            const records = lines
+              .slice(start + 1)
+              .filter((line) =>
+                /ImeTracker:|Back callback invoked on a hidden IME/u.test(line),
+              );
+            console.log([lines[start], ...records.slice(0, 23)].join("\n"));
+          }
+        }
+        if (input.status === "fulfilled") {
+          const elapsed = Date.now() - handoffBackStart;
+          const backKeys = input.value.split("\n").filter((line) => {
+            const match =
+              /\b(?:KeyEvent|KeyEntry)\b.*\b(?:KEYCODE_BACK|keyCode=(?:4|BACK\(4\)))(?=[,\s]|$).*\bage=(\d+)ms/u.exec(
+                line,
+              );
+            return match && Number(match[1]) <= elapsed;
+          });
+          if (backKeys.length) console.log(backKeys.slice(-4).join("\n"));
+        }
+      }
       assert.equal(result[1], expected, `${progress()}\n${output}`);
       console.log(`Android WebView process ${pid} verified ${expected}.`);
       return pid;

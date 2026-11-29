@@ -2,9 +2,18 @@ package io.github.muxx.ummka.dev
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.View
 import android.webkit.WebView
-import androidx.annotation.Keep
+import androidx.activity.BackEventCompat
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.annotation.Keep
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsAnimationCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 
 class MainActivity : TauriActivity() {
   private var content: WebView? = null
@@ -66,6 +75,86 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    giveKeyboardFirstBack()
     documents.restore(savedInstanceState)
+  }
+
+  private fun giveKeyboardFirstBack() {
+    val root = findViewById<View>(android.R.id.content)
+    val ime = WindowInsetsCompat.Type.ime()
+    // Moving focus off an editor can send Back to the Activity while the IME
+    // is still on screen. Insets report target visibility before it animates out.
+    var registered = false
+    var visible = false
+    var editingAtBackStart: Boolean? = null
+    var dismissed = false
+    val transitions = mutableSetOf<WindowInsetsAnimationCompat>()
+    lateinit var keyboard: OnBackPressedCallback
+    fun updateKeyboardBack() {
+      val active = editingAtBackStart != null || (!dismissed && (visible || transitions.isNotEmpty()))
+      if (active == registered) return
+      registered = active
+      if (active) onBackPressedDispatcher.addCallback(this, keyboard)
+      else keyboard.remove()
+    }
+    keyboard = object : OnBackPressedCallback(true) {
+      override fun handleOnBackStarted(backEvent: BackEventCompat) {
+        // Predictive Back keeps its first owner even if the IME finishes hiding mid-swipe.
+        editingAtBackStart = currentFocus?.onCheckIsTextEditor() == true
+      }
+
+      override fun handleOnBackCancelled() {
+        editingAtBackStart = null
+        updateKeyboardBack()
+      }
+
+      override fun handleOnBackPressed() {
+        val editing = editingAtBackStart ?: (currentFocus?.onCheckIsTextEditor() == true)
+        editingAtBackStart = null
+        // A separate Back can continue navigating while this dismissal animates.
+        dismissed = true
+        updateKeyboardBack()
+        // Android gives its IME the Back in a focused editor. A separate Back
+        // can reach the Activity before it receives the insets for that hide.
+        if (editing) onBackPressedDispatcher.onBackPressed()
+        else WindowCompat.getInsetsController(window, root).hide(ime)
+      }
+    }
+    ViewCompat.setWindowInsetsAnimationCallback(root, object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+      override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+        if (animation.typeMask and ime == 0) return
+        transitions.add(animation)
+        updateKeyboardBack()
+      }
+
+      override fun onProgress(
+        insets: WindowInsetsCompat,
+        runningAnimations: List<WindowInsetsAnimationCompat>,
+      ): WindowInsetsCompat = insets
+
+      override fun onEnd(animation: WindowInsetsAnimationCompat) {
+        if (transitions.remove(animation)) updateKeyboardBack()
+      }
+    })
+    ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+      val showing = insets.isVisible(ime)
+      if (showing && !visible) dismissed = false
+      visible = showing
+      updateKeyboardBack()
+      ViewCompat.onApplyWindowInsets(view, insets)
+    }
+    lifecycle.addObserver(object : DefaultLifecycleObserver {
+      override fun onStart(owner: LifecycleOwner) {
+        ViewCompat.requestApplyInsets(root)
+      }
+
+      override fun onStop(owner: LifecycleOwner) {
+        transitions.clear()
+        visible = false
+        editingAtBackStart = null
+        dismissed = false
+        updateKeyboardBack()
+      }
+    })
   }
 }
