@@ -15,6 +15,7 @@ export async function checkComposerTools({
   const editor = reply.closest<HTMLElement>(".draft-box");
   if (!editor) throw Error("The thread composer has no toolbar");
   const ui = within(editor);
+  const emojiButton = ui.getByRole("button", { name: "Insert emoji" });
   const start = reply.value;
   const neighbor = channel.value;
   const selected = start.slice(0, 6);
@@ -44,7 +45,7 @@ export async function checkComposerTools({
 
   async function open() {
     flushSync(() =>
-      fireEvent.click(ui.getByRole("button", { name: "Insert emoji" }), {
+      fireEvent.click(emojiButton, {
         detail: dismissKeyboard ? 1 : 0,
       }),
     );
@@ -57,6 +58,8 @@ export async function checkComposerTools({
     const search = within(dialog).getByRole<HTMLInputElement>("combobox");
     if ((document.activeElement === search) === Boolean(dismissKeyboard))
       throw Error("The picker focused the wrong control on open");
+    if (dialog.querySelector("h2"))
+      throw Error("The compact picker contains a visible heading");
     await waitFor(
       () => {
         if (within(dialog).queryByText("Loading server emoji…"))
@@ -128,7 +131,7 @@ export async function checkComposerTools({
   await waitFor(() => {
     if (
       next.dialog.isConnected ||
-      document.activeElement !== reply ||
+      document.activeElement !== emojiButton ||
       reply.selectionStart !== 3 ||
       reply.selectionEnd !== 8 ||
       reply.selectionDirection !== "backward" ||

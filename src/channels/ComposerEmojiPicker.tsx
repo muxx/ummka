@@ -1,7 +1,5 @@
 import {
-  createContext,
   type KeyboardEvent,
-  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -10,25 +8,19 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { createPortal } from "react-dom";
 import type { EntryLanguage } from "../entry/language.ts";
-import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
+import { EmojiPaletteDialog } from "./EmojiPaletteDialog.tsx";
 import { openEmojiPaletteResults } from "./emoji-palette-results.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
-import "./composer-emoji-picker.css";
 
 export type ComposerEmojiAccount = Pick<
   WorkspaceConnection,
   "readCustomEmojiPage" | "searchCustomEmoji" | "readCustomEmojiImage"
 >;
-export const ComposerEmojiModal = createContext<
-  ((modal: HTMLDialogElement | null) => void) | null
->(null);
 
 const labels = {
   en: {
     title: "Insert emoji",
-    close: "Close",
     search: "Find emoji by name",
     clear: "Clear search",
     standard: "Standard",
@@ -46,7 +38,6 @@ const labels = {
   },
   ru: {
     title: "Вставить эмодзи",
-    close: "Закрыть",
     search: "Найти эмодзи по имени",
     clear: "Очистить поиск",
     standard: "Стандартные",
@@ -76,35 +67,6 @@ type PickEntry =
 
 function entryKey(entry: PickEntry) {
   return entry.kind === "standard" ? `standard-${entry.name}` : entry.id;
-}
-
-function placePicker(modal: HTMLDialogElement, anchor: HTMLElement) {
-  const viewport = window.visualViewport;
-  const compact = window.matchMedia("(max-width: 740px)").matches;
-  const top = viewport?.offsetTop ?? 0;
-  const visibleHeight = viewport?.height ?? window.innerHeight;
-  modal.style.setProperty("--emoji-viewport-height", `${visibleHeight}px`);
-  modal.toggleAttribute("data-compact", compact);
-  if (compact) {
-    modal.style.removeProperty("left");
-    modal.style.top = `${top + visibleHeight - modal.offsetHeight}px`;
-    return;
-  }
-  const bounds = anchor.getBoundingClientRect();
-  const width = modal.offsetWidth;
-  const height = modal.offsetHeight;
-  const above = bounds.top - top - 8;
-  const below = top + visibleHeight - bounds.bottom - 8;
-  const y =
-    above >= height || above > below
-      ? bounds.top - height - 4
-      : bounds.bottom + 4;
-  const x =
-    bounds.left + bounds.width / 2 > window.innerWidth / 2
-      ? bounds.right - width
-      : bounds.left;
-  modal.style.left = `${Math.max(8, Math.min(x, window.innerWidth - width - 8))}px`;
-  modal.style.top = `${Math.max(top + 8, Math.min(y, top + visibleHeight - height - 8))}px`;
 }
 
 function EmojiFace({
@@ -179,11 +141,8 @@ export function ComposerEmojiPicker({
 }) {
   const text = labels[language];
   const id = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const register = useContext(ComposerEmojiModal);
   const edge = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [term, setTerm] = useState("");
@@ -202,31 +161,6 @@ export function ComposerEmojiPicker({
     results?.getSnapshot ?? emptySnapshot,
   );
   const [localSearch, setLocalSearch] = useState<StandardSearch | "failed">();
-
-  useLayoutEffect(() => {
-    const modal = dialog.current;
-    if (!modal) return;
-    const viewport = window.visualViewport;
-    const measure = () => placePicker(modal, anchor);
-    register?.(modal);
-    modal.showModal();
-    measure();
-    const target =
-      modal.hasAttribute("data-compact") && !keyboard
-        ? heading.current
-        : search.current;
-    target?.focus({ preventScroll: true });
-    window.addEventListener("resize", measure);
-    viewport?.addEventListener("resize", measure);
-    viewport?.addEventListener("scroll", measure);
-    return () => {
-      modal.close();
-      register?.(null);
-      window.removeEventListener("resize", measure);
-      viewport?.removeEventListener("resize", measure);
-      viewport?.removeEventListener("scroll", measure);
-    };
-  }, [anchor, keyboard, register]);
 
   useEffect(() => {
     const next = openEmojiPaletteResults(account);
@@ -440,47 +374,15 @@ export function ComposerEmojiPicker({
     setShownSearch(firstStandardPage);
     setTerm(next);
   }
-  return createPortal(
-    <dialog
-      ref={dialog}
-      className="composer-emoji-picker"
-      aria-labelledby={`${id}-title`}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!composing) close();
-      }}
-      onKeyDown={(event) => {
-        if (
-          event.key === "Escape" &&
-          !composing &&
-          !event.nativeEvent.isComposing &&
-          event.nativeEvent.keyCode !== 229
-        ) {
-          event.preventDefault();
-          event.stopPropagation();
-          close();
-        }
-      }}
-      onClick={(event) => {
-        if (event.currentTarget !== event.target) return;
-        const { left, right, top, bottom } =
-          event.currentTarget.getBoundingClientRect();
-        if (
-          event.clientX < left ||
-          event.clientX > right ||
-          event.clientY < top ||
-          event.clientY > bottom
-        )
-          close();
-      }}
+  return (
+    <EmojiPaletteDialog
+      anchor={anchor}
+      keyboard={keyboard}
+      title={text.title}
+      search={search}
+      composing={composing}
+      close={close}
     >
-      <ContextPanelHeader
-        id={`${id}-title`}
-        title={text.title}
-        dialog
-        heading={heading}
-        close={{ label: text.close, run: () => close(), compact: true }}
-      />
       <div className="composer-emoji-search">
         <svg
           aria-hidden="true"
@@ -637,7 +539,6 @@ export function ComposerEmojiPicker({
           </>
         )}
       </div>
-    </dialog>,
-    document.body,
+    </EmojiPaletteDialog>
   );
 }

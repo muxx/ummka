@@ -59,7 +59,6 @@ import {
 } from "./CollectionChannelMenu.tsx";
 import { CollectionResultSteps } from "./CollectionResultSteps.tsx";
 import { ComposerAccessNotice } from "./ComposerAccessNotice.tsx";
-import { ComposerEmojiModal } from "./ComposerEmojiPicker.tsx";
 import { ConversationTimeline } from "./ConversationTimeline.tsx";
 import type { ArchiveAction } from "./channel-archive-write.ts";
 import { channelBookmarkAccess } from "./channel-bookmark-access.ts";
@@ -88,6 +87,7 @@ import {
 import { DraftComposer, type DraftSelection } from "./DraftComposer.tsx";
 import { draftCopy } from "./draft-copy.ts";
 import { EditTeamChannelDialog } from "./EditTeamChannelDialog.tsx";
+import { ComposerEmojiModal } from "./EmojiPaletteDialog.tsx";
 import { editTeamChannelCopy } from "./edit-team-channel-copy.ts";
 import { createLiveUnread } from "./live-unread.ts";
 import { MentionMark, MentionsPane, mentionCopy } from "./MentionsPane.tsx";
