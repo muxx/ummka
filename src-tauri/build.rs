@@ -29,6 +29,7 @@ fn main() {
         "read_composer_draft",
         "save_composer_draft",
         "transition_draft_command",
+        "read_draft_collection",
         "open_draft_file_workspace",
         "open_post_edit_files",
         "close_post_edit_files",

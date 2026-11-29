@@ -260,13 +260,19 @@ export function createComposerFileWorkspace(
         if (!closed && !retired && !view.busy) await read();
       },
       async resync() {
-        if (closed || retired || view.busy || !view.syncFailed) return;
+        if (closed || retired || view.busy) return;
+        const recovering = Boolean(view.syncFailed);
+        if (!recovering && (edit || !view.files.length)) return;
         publish({ busy: true });
         try {
-          await read(() => {
-            for (const listener of announcements)
-              listener.beforeResyncPublish?.();
-          });
+          await read(
+            recovering
+              ? () => {
+                  for (const listener of announcements)
+                    listener.beforeResyncPublish?.();
+                }
+              : undefined,
+          );
         } finally {
           publish({ busy: false });
         }

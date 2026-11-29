@@ -1,16 +1,17 @@
 //! The local WebView can address files by their draft and native IDs.
 use super::{
     self as files, AddResult, DraftAddress, DraftFile, DraftFilesError, EditAddress, UploadFailure,
-    UploadPolicy, UploadState, account, with_workspace,
+    UploadPolicy, UploadState, account, prepare_files, publish_files, with_current_draft,
 };
 use crate::{
     device_document::{DocumentInfo, picker},
-    history::StagePost,
+    history::{DraftMembership, StagePost},
     rest::file_upload::{FileUploadError, SourceError},
     rest::is_mattermost_id,
+    sessions::AccountSessions,
 };
 use serde::{Deserialize, Serialize};
-use tauri::{ResourceId, Runtime, Webview, WebviewWindow};
+use tauri::{Manager, ResourceId, Runtime, Webview, WebviewWindow};
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -305,36 +306,59 @@ pub(crate) async fn choose_draft_files<R: Runtime>(
     let webview = window.as_ref();
     let account = account(webview, rid)?;
     let draft = draft.address()?;
-    let lifetime = with_workspace(&account, workspace, |owner| {
-        let state = owner.state.lock().unwrap();
-        let lifetime = owner.file_lifetime(&state, &draft)?;
-        if state.channel_denials.contains_key(&draft.channel_id) {
-            Err(DraftFilesError::PermissionDenied)
-        } else {
-            Ok(lifetime)
-        }
-    })??;
+    let sessions = webview.state::<AccountSessions>();
     let max_file_bytes = match policy.native()? {
         UploadPolicy::Allowed { max_file_bytes } => max_file_bytes,
         UploadPolicy::Denied => return Err(DraftFilesError::PermissionDenied.into()),
         UploadPolicy::Unknown => return Err(DraftFilesError::PolicyUnavailable.into()),
     };
+    let (lifetime, before) = with_current_draft(
+        &account,
+        &sessions,
+        workspace,
+        draft.clone(),
+        |owner, state, draft, membership| {
+            if membership == DraftMembership::Departed {
+                return Err(DraftFilesError::Cancelled);
+            }
+            if state.channel_denials.contains_key(&draft.channel_id) {
+                return Err(DraftFilesError::PermissionDenied);
+            }
+            Ok((owner.file_lifetime(state, draft)?, membership))
+        },
+    )
+    .await?;
     let selected = picker::pick_for_draft_files(&window, &lifetime)
         .await
         .map_err(SelectionError::Picker)?;
-    files::add(
-        webview,
-        rid,
-        workspace,
-        &draft,
+    let prepared = prepare_files(
+        &lifetime,
         max_file_bytes,
         selected
             .into_iter()
             .map(picker::PickedDocument::into_source),
     )
-    .await
-    .map(|results| results.into_iter().map(Selection::from).collect())
-    .map_err(Into::into)
+    .await?;
+    let owner_lifetime = lifetime.clone();
+    let result = with_current_draft(
+        &account,
+        &sessions,
+        workspace,
+        draft,
+        move |_, state, draft, membership| match membership {
+            DraftMembership::Active(revision)
+                if before == DraftMembership::Active(revision.clone()) =>
+            {
+                publish_files(state, draft, &owner_lifetime, revision, prepared)
+            }
+            _ => Err(DraftFilesError::Cancelled),
+        },
+    )
+    .await;
+    if lifetime.is_cancelled() {
+        return Err(DraftFilesError::Cancelled.into());
+    }
+    Ok(result?.into_iter().map(Selection::from).collect())
 }
 
 #[tauri::command]
@@ -346,24 +370,30 @@ pub(crate) async fn read_draft_files<R: Runtime>(
 ) -> Result<Snapshot, DraftFilesError> {
     let account = account(&webview, rid)?;
     let draft = draft.address()?;
-    with_workspace(&account, workspace, |owner| {
-        let state = owner.state.lock().unwrap();
-        Ok(Snapshot {
-            files: state
-                .files(&draft)
-                .into_iter()
-                .map(FileSnapshot::from)
-                .collect(),
-            channel_denial: state
-                .channel_denials
-                .get(&draft.channel_id)
-                .map(|denial| Denial {
-                    revision: denial.revision,
-                    status: denial.response.status_code,
-                }),
-            retained_file_ids: state.edit(&draft)?.map(|edit| edit.retained.clone()),
-        })
-    })?
+    with_current_draft(
+        &account,
+        &webview.state::<AccountSessions>(),
+        workspace,
+        draft,
+        |_, state, draft, _| {
+            Ok(Snapshot {
+                files: state
+                    .files(draft)
+                    .into_iter()
+                    .map(FileSnapshot::from)
+                    .collect(),
+                channel_denial: state
+                    .channel_denials
+                    .get(&draft.channel_id)
+                    .map(|denial| Denial {
+                        revision: denial.revision,
+                        status: denial.response.status_code,
+                    }),
+                retained_file_ids: state.edit(draft)?.map(|edit| edit.retained.clone()),
+            })
+        },
+    )
+    .await
 }
 
 #[tauri::command]
@@ -379,10 +409,11 @@ pub(crate) async fn start_draft_file_upload<R: Runtime>(
         &webview,
         rid,
         workspace,
-        &draft.address()?,
+        draft.address()?,
         file,
         policy.native()?,
     )
+    .await
     .map(FileSnapshot::from)
 }
 

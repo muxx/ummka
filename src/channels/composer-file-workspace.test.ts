@@ -41,6 +41,7 @@ const ready: DraftFile = {
 
 function fixture() {
   const native = {
+    readDraftCollection: vi.fn<Native["readDraftCollection"]>(),
     choose: vi
       .fn<Native["choose"]>()
       .mockResolvedValue([{ kind: "added", file: selected }]),
@@ -61,6 +62,37 @@ function fixture() {
 }
 
 afterEach(() => vi.useRealTimers());
+
+test("revalidates an existing selection on return without clearing current chips during the read", async () => {
+  const { space, native } = fixture();
+  const draft = space.draft(channel);
+  native.read.mockResolvedValue({ files: [ready], channelDenial: null });
+  await draft.choose(allowed);
+  const observer = { visible: () => true, notify: vi.fn() };
+  const stop = draft.observe("Design", observer);
+  await vi.waitFor(() => expect(draft.snapshot().busy).toBe(false));
+  stop();
+  const check = deferred<Awaited<ReturnType<Native["read"]>>>();
+  native.read.mockReturnValueOnce(check.promise);
+  const count = native.read.mock.calls.length;
+  const reopened = draft.observe("Design", observer);
+  expect(draft.snapshot().files).toEqual([ready]);
+  await vi.waitFor(() => expect(native.read).toHaveBeenCalledTimes(count + 1));
+  expect(draft.snapshot().files).toEqual([ready]);
+  check.resolve({ files: [ready], channelDenial: null });
+  await vi.waitFor(() => expect(draft.snapshot().busy).toBe(false));
+  expect(draft.snapshot().files).toEqual([ready]);
+  expect(observer.notify).not.toHaveBeenCalled();
+  reopened();
+
+  native.read.mockResolvedValue({ files: [], channelDenial: null });
+  const afterRejoining = draft.observe("Design", observer);
+  expect(draft.prepareSubmission()).toBeUndefined();
+  await vi.waitFor(() => expect(draft.snapshot().files).toEqual([]));
+  expect(native.startUpload).toHaveBeenCalledOnce();
+  afterRejoining();
+  space.close();
+});
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

@@ -2,9 +2,7 @@ use super::{
     DraftAddress, DraftFilesError, EntryState, MAX_FILES, Session, account, with_workspace,
 };
 use crate::{
-    history::{HistoryError, StagePost},
-    rest::TransportError,
-    rest_ipc::exchange::ExchangeError,
+    history::{HistoryError, StagePost, draft_membership},
     sessions::AccountSessions,
 };
 use std::sync::Arc;
@@ -56,7 +54,12 @@ pub(super) async fn stage_in_workspace(
                 if owner.lifetime.is_cancelled() {
                     return Ok(Err(DraftFilesError::Cancelled));
                 }
-                let entries = state.drafts.get(&draft).map_or(&[][..], Vec::as_slice);
+                let membership = history.read(|tx| draft_membership(tx, &draft.channel_id))?;
+                state.discard_stale_selection(&draft, &membership);
+                let entries = state
+                    .drafts
+                    .get(&draft)
+                    .map_or(&[][..], |selection| selection.entries.as_slice());
                 if !entries.iter().map(|entry| entry.id).eq(selected) {
                     return Ok(Err(DraftFilesError::FilesChanged));
                 }
@@ -72,6 +75,7 @@ pub(super) async fn stage_in_workspace(
                     draft.root_id.as_deref(),
                     revision.as_deref(),
                     &files,
+                    Some(&membership),
                     || {
                         // An account close can win while SQLite waits for another
                         // process. Reserve this connection only for the commit.
@@ -91,13 +95,5 @@ pub(super) async fn stage_in_workspace(
             }
         })
         .await
-        .map_err(|error| match error {
-            ExchangeError::Cancelled => DraftFilesError::Cancelled,
-            ExchangeError::UnknownConnection
-            | ExchangeError::Transport(TransportError::SessionUnavailable) => {
-                DraftFilesError::AccountUnavailable
-            }
-            ExchangeError::InvalidHistoryRequest => DraftFilesError::InvalidDraft,
-            _ => DraftFilesError::HistoryUnavailable,
-        })?
+        .map_err(DraftFilesError::from)?
 }

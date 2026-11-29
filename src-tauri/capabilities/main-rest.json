@@ -20,6 +20,7 @@
     "allow-read-composer-draft",
     "allow-save-composer-draft",
     "allow-transition-draft-command",
+    "allow-read-draft-collection",
     "allow-open-draft-file-workspace",
     "allow-open-post-edit-files",
     "allow-close-post-edit-files",

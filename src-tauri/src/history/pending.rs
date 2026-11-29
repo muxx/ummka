@@ -148,7 +148,7 @@ pub(super) fn load_files(tx: &Transaction<'_>, posts: &mut [PendingPost]) -> rus
 }
 
 /// Text-only posts use the official editor's JavaScript String.trim() semantics.
-pub(super) fn has_text(message: &str) -> bool {
+pub(crate) fn has_text(message: &str) -> bool {
     message
         .chars()
         .any(|c| c != '\u{feff}' && (!c.is_whitespace() || c == '\u{0085}'))
@@ -173,7 +173,7 @@ impl AccountHistory {
         revision: Option<&str>,
         files: &[UploadedFile],
     ) -> Result<StagePost, HistoryError> {
-        self.stage_post_with_files_guarded(channel, root, revision, files, || Ok(()))
+        self.stage_post_with_files_guarded(channel, root, revision, files, None, || Ok(()))
     }
 
     /// Ask the caller to claim the operation after the writer is acquired.
@@ -184,6 +184,7 @@ impl AccountHistory {
         root: Option<&str>,
         revision: Option<&str>,
         files: &[UploadedFile],
+        membership: Option<&drafts::DraftMembership>,
         claim: impl FnOnce() -> Result<G, HistoryError>,
     ) -> Result<StagePost, HistoryError> {
         let root = drafts::root_key(channel, root)?;
@@ -214,10 +215,15 @@ impl AccountHistory {
                 .access(&self.owner, TransactionBehavior::Immediate, |tx| {
                     let claim = claim()?;
                     let draft = drafts::draft(tx, channel, root)?;
+                    let membership_matches = match membership {
+                        Some(expected) => drafts::draft_membership(tx, channel)? == *expected,
+                        None => true,
+                    };
                     if draft.command_pending
                         || draft.revision.as_deref() != revision
                         || (files.is_empty() && !has_text(&draft.message))
                         || (!files.is_empty() && departure::is_departed(tx, channel)?)
+                        || !membership_matches
                     {
                         return Ok((StagePost::NotStaged { draft }, claim));
                     }

@@ -816,7 +816,10 @@ export function webviewServers(
   const emojiCatalog = customEmojiCatalogFixture();
   const originalAcquisition = originalAcquisitionServer();
   const viewer = originalViewerServer();
+  let duringDraftCollection = false;
+  let draftCollectionRequests = 0;
   const data = https.createServer(trusted, async (req, res) => {
+    if (duringDraftCollection) draftCollectionRequests++;
     if (await emojiCatalog.respond(req, res)) return;
     if (await ownPresence(req, res)) return;
     if (await originalAcquisition.respond(req, res)) return;
@@ -2848,6 +2851,25 @@ export function webviewServers(
     const url = new URL(req.url ?? "/", "https://localhost");
     assert.equal(url.pathname, "/api/v4/system/ping");
     const step = url.searchParams.get("step");
+    if (step === "draft-collection-start") {
+      assert(!duringDraftCollection);
+      draftCollectionRequests = 0;
+      duringDraftCollection = true;
+      res.writeHead(204).end();
+      return;
+    }
+    if (step === "draft-collection-finish") {
+      const clean = duringDraftCollection && draftCollectionRequests === 0;
+      duringDraftCollection = false;
+      if (!clean)
+        console.error(
+          "Draft collection data requests:",
+          draftCollectionRequests,
+        );
+      else console.log("Signed draft collection used zero data requests");
+      res.writeHead(clean ? 204 : 409).end();
+      return;
+    }
     if (await eventWindow.control(step, url.searchParams.get("case"))) {
       res.writeHead(204).end();
       return;

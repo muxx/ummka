@@ -1,18 +1,22 @@
 //! Native sources scoped to one open workspace and its account connection.
-use super::{Session, session};
+use super::{Session, exchange::ExchangeError, session};
 use crate::{
     device_document::{DocumentInfo, DocumentUnavailable, SelectedDocument},
-    rest::is_mattermost_id,
+    history::{DraftMembership, draft_membership},
+    rest::{TransportError, is_mattermost_id},
+    sessions::AccountSessions,
 };
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::{Resource, ResourceId, Runtime, Webview};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 pub(crate) mod bridge;
+pub(crate) mod collection;
 mod stage;
 mod transfer;
 pub use stage::stage_post;
@@ -70,6 +74,21 @@ pub struct DraftFile {
     pub upload: UploadState,
 }
 
+/// Information for a native draft-list row, without an openable document identity.
+#[derive(Debug, Eq, PartialEq)]
+pub struct SelectedDraftFiles {
+    pub channel_id: String,
+    pub root_id: Option<String>,
+    pub edited_at: i64,
+    pub files: Vec<SelectedFileSummary>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct SelectedFileSummary {
+    pub name: String,
+    pub size: Option<u64>,
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub enum AddResult {
     Added(DraftFile),
@@ -97,6 +116,20 @@ pub enum DraftFilesError {
     Cancelled,
 }
 
+impl From<ExchangeError> for DraftFilesError {
+    fn from(error: ExchangeError) -> Self {
+        match error {
+            ExchangeError::Cancelled => Self::Cancelled,
+            ExchangeError::UnknownConnection
+            | ExchangeError::Transport(TransportError::SessionUnavailable) => {
+                Self::AccountUnavailable
+            }
+            ExchangeError::InvalidHistoryRequest => Self::InvalidDraft,
+            _ => Self::HistoryUnavailable,
+        }
+    }
+}
+
 struct Entry {
     id: Uuid,
     document: DocumentInfo,
@@ -113,7 +146,52 @@ impl Entry {
     }
 }
 
-type Drafts = HashMap<DraftAddress, Vec<Entry>>;
+#[derive(Default)]
+struct DraftSelection {
+    entries: Vec<Entry>,
+    edited_at: i64,
+    membership_revision: Option<String>,
+}
+
+impl DraftSelection {
+    fn is_current(&self, membership: &DraftMembership) -> bool {
+        matches!(membership, DraftMembership::Active(revision) if revision == &self.membership_revision)
+    }
+
+    fn cancel(&self) {
+        for entry in &self.entries {
+            entry.state.cancel();
+        }
+    }
+
+    fn summary(&self, draft: &DraftAddress) -> SelectedDraftFiles {
+        SelectedDraftFiles {
+            channel_id: draft.channel_id.clone(),
+            root_id: draft.root_id.clone(),
+            edited_at: self.edited_at,
+            files: self
+                .entries
+                .iter()
+                .map(|entry| SelectedFileSummary {
+                    name: entry.document.name.clone(),
+                    size: entry.document.size,
+                })
+                .collect(),
+        }
+    }
+}
+
+fn edit_time() -> i64 {
+    let millis = |duration: Duration| {
+        i64::try_from(duration.as_millis()).expect("system time fits in i64 milliseconds")
+    };
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(after) => millis(after),
+        Err(before) => -millis(before.duration()),
+    }
+}
+
+type Drafts = HashMap<DraftAddress, DraftSelection>;
 
 #[derive(Default)]
 struct WorkspaceState {
@@ -144,9 +222,19 @@ impl WorkspaceState {
         self.drafts
             .get(draft)
             .into_iter()
-            .flatten()
+            .flat_map(|selection| &selection.entries)
             .map(Entry::info)
             .collect()
+    }
+
+    fn discard_stale_selection(&mut self, draft: &DraftAddress, membership: &DraftMembership) {
+        if self
+            .drafts
+            .get(draft)
+            .is_some_and(|selection| !selection.is_current(membership))
+        {
+            self.drafts.remove(draft).unwrap().cancel();
+        }
     }
 }
 
@@ -255,6 +343,47 @@ fn with_workspace<T>(
     }
 }
 
+async fn with_current_draft<T: Send + 'static>(
+    account: &Arc<Session>,
+    sessions: &AccountSessions,
+    workspace: ResourceId,
+    draft: DraftAddress,
+    operation: impl FnOnce(
+        &Arc<Workspace>,
+        &mut WorkspaceState,
+        &DraftAddress,
+        DraftMembership,
+    ) -> Result<T, DraftFilesError>
+    + Send
+    + 'static,
+) -> Result<T, DraftFilesError> {
+    if draft.edit.is_some() {
+        return with_workspace(account, workspace, |owner| {
+            operation(
+                owner,
+                &mut owner.state.lock().unwrap(),
+                &draft,
+                DraftMembership::Active(None),
+            )
+        })?;
+    }
+    let connection = account.clone();
+    account
+        .with_history(sessions, move |history| {
+            match with_workspace(&connection, workspace, |owner| {
+                let mut state = owner.state.lock().unwrap();
+                let membership = history.read(|tx| draft_membership(tx, &draft.channel_id))?;
+                state.discard_stale_selection(&draft, &membership);
+                Ok(operation(owner, &mut state, &draft, membership))
+            }) {
+                Ok(result) => result,
+                Err(error) => Ok(Err(error)),
+            }
+        })
+        .await
+        .map_err(DraftFilesError::from)?
+}
+
 fn open_edit(
     account: &Session,
     workspace: ResourceId,
@@ -353,6 +482,31 @@ async fn add_to_workspace(
     let lifetime = with_workspace(account, workspace, |owner| {
         owner.file_lifetime(&owner.state.lock().unwrap(), draft)
     })??;
+    let prepared = prepare_files(&lifetime, max_size, documents).await?;
+    let result = with_workspace(account, workspace, |owner| {
+        publish_files(
+            &mut owner.state.lock().unwrap(),
+            draft,
+            &lifetime,
+            None,
+            prepared,
+        )
+    });
+    if lifetime.is_cancelled() {
+        return Err(DraftFilesError::Cancelled);
+    }
+    result?
+}
+
+type PreparedFile = Result<Arc<SelectedDocument>, AddResult>;
+
+async fn prepare_files(
+    lifetime: &CancellationToken,
+    max_size: u64,
+    documents: impl IntoIterator<
+        Item = impl Future<Output = Result<Arc<SelectedDocument>, DocumentUnavailable>>,
+    >,
+) -> Result<Vec<PreparedFile>, DraftFilesError> {
     let prepare = async {
         let mut prepared = Vec::new();
         let mut usable = 0;
@@ -375,44 +529,56 @@ async fn add_to_workspace(
         }
         prepared
     };
-    let prepared = tokio::select! {
+    tokio::select! {
         biased;
-        _ = lifetime.cancelled() => return Err(DraftFilesError::Cancelled),
-        prepared = prepare => prepared,
-    };
-    let result = with_workspace(account, workspace, |owner| {
-        let mut state = owner.state.lock().unwrap();
-        if lifetime.is_cancelled() {
-            return Err(DraftFilesError::Cancelled);
-        }
-        let retained = state.edit(draft)?.map_or(0, |edit| edit.retained.len());
-        let limit = MAX_FILES.saturating_sub(retained);
-        Ok(prepared
-            .into_iter()
-            .map(|source| {
-                let source = match source {
-                    Ok(source) => source,
-                    Err(result) => return result,
-                };
-                if state.drafts.get(draft).map_or(0, Vec::len) >= limit {
-                    return AddResult::LimitReached(source.info().clone());
-                }
-                let entries = state.drafts.entry(draft.clone()).or_default();
-                let entry = Entry {
-                    id: Uuid::new_v4(),
-                    document: source.info().clone(),
-                    state: EntryState::Selected(source),
-                };
-                let info = entry.info();
-                entries.push(entry);
-                AddResult::Added(info)
-            })
-            .collect())
-    });
+        _ = lifetime.cancelled() => Err(DraftFilesError::Cancelled),
+        prepared = prepare => Ok(prepared),
+    }
+}
+
+fn publish_files(
+    state: &mut WorkspaceState,
+    draft: &DraftAddress,
+    lifetime: &CancellationToken,
+    membership_revision: Option<String>,
+    prepared: Vec<PreparedFile>,
+) -> Result<Vec<AddResult>, DraftFilesError> {
     if lifetime.is_cancelled() {
         return Err(DraftFilesError::Cancelled);
     }
-    result?
+    let retained = state.edit(draft)?.map_or(0, |edit| edit.retained.len());
+    let limit = MAX_FILES.saturating_sub(retained);
+    let edited_at = edit_time();
+    Ok(prepared
+        .into_iter()
+        .map(|source| {
+            let source = match source {
+                Ok(source) => source,
+                Err(result) => return result,
+            };
+            if state
+                .drafts
+                .get(draft)
+                .map_or(0, |selection| selection.entries.len())
+                >= limit
+            {
+                return AddResult::LimitReached(source.info().clone());
+            }
+            let selection = state.drafts.entry(draft.clone()).or_default();
+            let entry = Entry {
+                id: Uuid::new_v4(),
+                document: source.info().clone(),
+                state: EntryState::Selected(source),
+            };
+            let info = entry.info();
+            selection.entries.push(entry);
+            selection.edited_at = edited_at;
+            selection
+                .membership_revision
+                .clone_from(&membership_revision);
+            AddResult::Added(info)
+        })
+        .collect())
 }
 
 pub fn list<R: Runtime>(
@@ -436,6 +602,30 @@ fn list_workspace(
     })?
 }
 
+/// Read all selected files for new drafts in this workspace in one snapshot.
+pub fn snapshot<R: Runtime>(
+    view: &Webview<R>,
+    rid: ResourceId,
+    workspace: ResourceId,
+) -> Result<Vec<SelectedDraftFiles>, DraftFilesError> {
+    snapshot_workspace(account(view, rid)?.as_ref(), workspace)
+}
+
+fn snapshot_workspace(
+    account: &Session,
+    workspace: ResourceId,
+) -> Result<Vec<SelectedDraftFiles>, DraftFilesError> {
+    with_workspace(account, workspace, |owner| {
+        let state = owner.state.lock().unwrap();
+        state
+            .drafts
+            .iter()
+            .filter(|(draft, _)| draft.edit.is_none())
+            .map(|(draft, selection)| selection.summary(draft))
+            .collect()
+    })
+}
+
 pub fn source<R: Runtime>(
     view: &Webview<R>,
     rid: ResourceId,
@@ -451,7 +641,7 @@ pub fn source<R: Runtime>(
             .drafts
             .get(draft)
             .into_iter()
-            .flatten()
+            .flat_map(|selection| &selection.entries)
             .find(|entry| entry.id == file)
             .ok_or(DraftFilesError::UnknownFile)?
             .state
@@ -481,17 +671,20 @@ fn remove_from_workspace(
         let mut state = owner.state.lock().unwrap();
         state.edit(draft)?;
         let drafts = &mut state.drafts;
-        let entries = drafts.get_mut(draft).ok_or(DraftFilesError::UnknownFile)?;
-        let index = entries
+        let selection = drafts.get_mut(draft).ok_or(DraftFilesError::UnknownFile)?;
+        let index = selection
+            .entries
             .iter()
             .position(|entry| entry.id == file)
             .ok_or(DraftFilesError::UnknownFile)?;
-        let removed = entries.remove(index);
+        let removed = selection.entries.remove(index);
         removed.state.cancel();
-        if entries.is_empty() {
+        if selection.entries.is_empty() {
             drafts.remove(draft);
+        } else {
+            selection.edited_at = edit_time();
         }
-        Ok(removed)
+        Ok::<_, DraftFilesError>(removed)
     })??;
     drop(removed);
     Ok(())
