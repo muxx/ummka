@@ -1,0 +1,78 @@
+import { afterEach, expect, test, vi } from "vitest";
+import { queueLiveReactionReads } from "./live-post-reactions.ts";
+
+const root = { channelId: "c".repeat(26), postId: "r".repeat(26) };
+const reply = { ...root, postId: "p".repeat(26) };
+afterEach(() => vi.useRealTimers());
+
+test("a burst coalesces by post and permits just one follow-up behind a running read", async () => {
+  vi.useFakeTimers();
+  const owner = new AbortController();
+  const scope = new AbortController();
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const read = vi
+    .fn<Parameters<typeof queueLiveReactionReads>[0]>()
+    .mockResolvedValue()
+    .mockReturnValueOnce(pending);
+  const queue = queueLiveReactionReads(read, owner.signal);
+  for (let i = 0; i < 80; i++) queue([root], scope.signal);
+  await vi.runAllTimersAsync();
+  expect(read.mock.calls.map(([address]) => address)).toEqual([root]);
+  for (let i = 0; i < 70; i++) queue([root, reply], scope.signal);
+  await vi.runAllTimersAsync();
+  expect(read.mock.calls.map(([address]) => address)).toEqual([root, reply]);
+  release();
+  await vi.runAllTimersAsync();
+  expect(read.mock.calls.map(([address]) => address)).toEqual([
+    root,
+    reply,
+    root,
+  ]);
+});
+
+test("a queued visit that is closed sends nothing, and closing the owner aborts active work", async () => {
+  vi.useFakeTimers();
+  const owner = new AbortController();
+  const old = new AbortController();
+  const current = new AbortController();
+  let operation: AbortSignal | undefined;
+  const read = vi
+    .fn<Parameters<typeof queueLiveReactionReads>[0]>()
+    .mockImplementation(async (_address, signal) => {
+      operation = signal;
+      await new Promise<void>((resolve) =>
+        signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    });
+  const queue = queueLiveReactionReads(read, owner.signal);
+  queue([root], old.signal);
+  old.abort();
+  queue([reply], current.signal);
+  await vi.runAllTimersAsync();
+  expect(read.mock.calls.map(([address]) => address)).toEqual([reply]);
+  expect(operation?.aborted).toBe(false);
+  queue([reply], current.signal);
+  owner.abort();
+  await vi.runAllTimersAsync();
+  expect(operation?.aborted).toBe(true);
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+test("failure leaves a future event able to read without an implicit loop", async () => {
+  vi.useFakeTimers();
+  const signal = new AbortController().signal;
+  const read = vi
+    .fn<Parameters<typeof queueLiveReactionReads>[0]>()
+    .mockResolvedValue()
+    .mockRejectedValueOnce(new Error("network unavailable"));
+  const queue = queueLiveReactionReads(read, signal);
+  queue([root], signal);
+  await vi.runAllTimersAsync();
+  expect(read).toHaveBeenCalledTimes(1);
+  queue([root], signal);
+  await vi.runAllTimersAsync();
+  expect(read).toHaveBeenCalledTimes(2);
+});

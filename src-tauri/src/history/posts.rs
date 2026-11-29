@@ -1,6 +1,6 @@
 use super::attachments::{self, PostAttachments};
 use super::cards::{self, CardSnapshot, IntegrationCard};
-use super::reactions::{self, PostReaction};
+use super::reactions::{self, PostReaction, ReactionSnapshot};
 use super::thread_summary::{LAST_OBSERVATION, ThreadSummary};
 use super::{
     AccountHistory, ChannelHistoryPage, HistoryError, HistoryOwner, WindowSource, windows,
@@ -194,6 +194,7 @@ pub enum PageWrite {
     Applied,
     Thread {
         cards: Vec<Option<CardSnapshot>>,
+        reactions: Vec<Option<ReactionSnapshot>>,
     },
     /// A removal was accepted in this channel since the load began. Retain the caller's cursor.
     Superseded,
@@ -707,15 +708,27 @@ impl AccountHistory {
                 if let Some(page) = page {
                     page.validate(&load.channel_id)?;
                     if matches!(page.source, WindowSource::Thread { .. }) {
-                        let mut read = tx.prepare_cached(cards::READ)?;
-                        let cards = changes
+                        let projection = reactions::projection(tx)?;
+                        let mut read = tx.prepare_cached(
+                            "SELECT cards,card_update_at,card_observation,reactions
+                               FROM history_post WHERE id=?1 AND channel_id=?2",
+                        )?;
+                        let (cards, reactions) = changes
                             .iter()
                             .map(|change| {
                                 let (id, channel) = change.identity()?;
-                                cards::read(&mut read, id, channel)?.ok_or(HistoryError::Storage)
+                                read.query_row(params![id, channel], |row| {
+                                    let cards = cards::snapshot(row)?;
+                                    let reactions = reactions::from_row(row, 3, id, channel)?
+                                        .map(|rows| ReactionSnapshot::at(rows, projection));
+                                    Ok((cards, reactions))
+                                })
+                                .map_err(HistoryError::from)
                             })
-                            .collect::<Result<_, _>>()?;
-                        return Ok(PageWrite::Thread { cards });
+                            .collect::<Result<Vec<_>, _>>()?
+                            .into_iter()
+                            .unzip();
+                        return Ok(PageWrite::Thread { cards, reactions });
                     }
                     return windows::record(tx, page, &removed);
                 }
@@ -737,6 +750,7 @@ fn write_changes(
     let mut save = tx.prepare_cached(SAVE)?;
     let mut ids = HashSet::with_capacity(changes.len());
     let mut removals = Vec::new();
+    let mut reactions_changed = false;
     for change in changes {
         let (id, incoming_channel) = change.identity()?;
         if incoming_channel != channel || !is_mattermost_id(id) || !ids.insert(id) {
@@ -832,7 +846,7 @@ fn write_changes(
                     )?;
                 }
                 if let Some(payload) = reactions {
-                    reactions::store(
+                    reactions_changed |= reactions::store(
                         tx,
                         id,
                         channel,
@@ -848,6 +862,11 @@ fn write_changes(
             }
             PostChange::Remove { .. } => removals.push(id),
         }
+    }
+    if reactions_changed {
+        // Readers need a publication order independent of the dispatch order of
+        // a REST page. Only a transaction that changed reactions advances it.
+        reserve_observation(tx)?;
     }
     let mut removed = HashSet::new();
     if !removals.is_empty() {

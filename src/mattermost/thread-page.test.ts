@@ -262,12 +262,28 @@ test("the signed thread stores complete and unknown reactions through the histor
   vi.mocked(invoke)
     .mockResolvedValueOnce(21)
     .mockResolvedValueOnce(22)
-    .mockResolvedValueOnce({ kind: "thread", cards: [null, null, null] });
+    .mockResolvedValueOnce({
+      kind: "thread",
+      cards: [null, null, null],
+      reactions: [
+        { reactions: [], observation: "26" },
+        null,
+        { reactions: [], observation: "25" },
+      ],
+    });
   const account = await openAccountRestConnection(
     "https://fixture.test",
     reactor,
   );
-  await account.readThreadPage(request);
+  const committed = await account.readThreadPage(request);
+  expect(committed).toMatchObject({
+    kind: "page",
+    root: { reactions: [], reactionObservation: "26" },
+    replies: [
+      { reactions: undefined },
+      { reactions: [], reactionObservation: "25" },
+    ],
+  });
   expect(invoke).toHaveBeenNthCalledWith(2, "begin_channel_history_load", {
     rid: 21,
     channelId,

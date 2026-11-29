@@ -329,6 +329,16 @@ function ThreadContent({
     [reader, feedRef],
   );
   const state = useSyncExternalStore(subscribe, reader.getSnapshot);
+  useLayoutEffect(
+    () =>
+      connection.subscribeToChannelHistory(
+        reader.channelId,
+        (_source, _posts, _order, _dispatch, reaction) => {
+          if (reaction) reader.applyReactionSnapshot(reaction);
+        },
+      ),
+    [connection, reader],
+  );
   const review = useSyncExternalStore(
     readVisit?.subscribeAutoReview ?? noSubscription,
     readVisit?.getAutoReview ?? noReview,

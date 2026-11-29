@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { PostReactionAddress } from "./live-post-reactions.ts";
 
 export type ChannelPostChange = {
   kind: "created" | "edited" | "deleted";
@@ -11,8 +12,14 @@ export type ChannelHistoryNotice =
   | { kind: "posts"; changes: ChannelPostChange[] }
   | { kind: "reconcile" };
 
+export type ChannelReactionNotice = {
+  kind: "reactions";
+  addresses: PostReactionAddress[];
+};
+
 export type ChannelEventNotice =
   | ChannelHistoryNotice
+  | ChannelReactionNotice
   | {
       kind: "ownChannelMembership";
       change: "joined";

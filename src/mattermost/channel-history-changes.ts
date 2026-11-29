@@ -1,4 +1,5 @@
 import type { ChannelPostChange } from "./channel-post-records.ts";
+import type { ReactionPublication } from "./live-post-reactions.ts";
 
 /** Confirmed local observations for one open account and a specific channel. */
 export function createChannelHistoryChanges() {
@@ -7,6 +8,7 @@ export function createChannelHistoryChanges() {
     posts?: readonly ChannelPostChange[],
     latestOrder?: readonly string[],
     signedReadStartedAt?: number,
+    reaction?: ReactionPublication,
   ) => void;
   const channels = new Map<string, Set<Listener>>();
   const publications = new Map<string, Promise<void>>();
@@ -54,6 +56,10 @@ export function createChannelHistoryChanges() {
       if (signedReadStartedAt !== undefined) observed.push(signedReadStartedAt);
       for (const listener of channels.get(channelId) ?? [])
         listener(...observed);
+    },
+    notifyReaction(source: AbortSignal, reaction: ReactionPublication) {
+      for (const listener of channels.get(reaction.channelId) ?? [])
+        listener(source, undefined, undefined, undefined, reaction);
     },
     close() {
       closed = true;
