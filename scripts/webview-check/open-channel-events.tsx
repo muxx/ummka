@@ -298,12 +298,14 @@ export async function checkOpenChannelEvents(
                 "The deleted thread did not keep only its own readonly draft",
               );
             if (
+              locked !== restored ||
               document.activeElement !== locked ||
               locked.selectionStart !== 6 ||
-              locked.selectionEnd !== 11
+              locked.selectionEnd !== 11 ||
+              locked.selectionDirection !== "backward"
             )
               throw Error(
-                `The deleted reply field lost its focus or selection in ${mode}: before ${before}, after ${selectionState(locked)}`,
+                `The deleted reply field lost its node, focus or selection in ${mode}: same node ${locked === restored}, before ${before}, after ${selectionState(locked)}`,
               );
             locked.select();
             if (

@@ -1,4 +1,4 @@
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { openDraftEditor } from "./draft-editor.ts";
@@ -48,8 +48,15 @@ async function fixture(message: string, signal?: AbortSignal) {
   const sessionIssue = vi.fn();
   const field = createRef<HTMLTextAreaElement>();
   const hook = renderHook(
-    ({ online }) =>
-      useDraftSend(editor, ctx, online, field, sessionIssue, report),
+    ({ online, writable = true }: { online: boolean; writable?: boolean }) =>
+      useDraftSend(
+        editor,
+        writable ? ctx : undefined,
+        online,
+        field,
+        sessionIssue,
+        report,
+      ),
     { initialProps: { online: true } },
   );
   return { ctx, storage, editor, report, ...hook };
@@ -71,6 +78,29 @@ test("one accepted warning submits exactly the draft that raised it", async () =
   });
   expect(result.current.confirmation).toBeNull();
   expect(report).not.toHaveBeenCalled();
+});
+test("retiring the edit surface cancels a prepared route before it can send", async () => {
+  const { ctx, result, rerender, storage } = await fixture("Keep for copying");
+  let finishRoute!: (route: { kind: "post" }) => void;
+  vi.mocked(ctx.route).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finishRoute = resolve;
+    }),
+  );
+  let running!: Promise<void>;
+  act(() => {
+    running = result.current.begin();
+  });
+  await waitFor(() => expect(ctx.route).toHaveBeenCalledOnce());
+  const signal = vi.mocked(ctx.route).mock.calls[0][1];
+  rerender({ online: true, writable: false });
+  expect(signal.aborted).toBe(true);
+  expect(result.current.busy).toBe(false);
+  await act(async () => {
+    finishRoute({ kind: "post" });
+    await running;
+  });
+  expect(storage.submitDraft).not.toHaveBeenCalled();
 });
 test("a local edit, an offline event, or cancellation invalidates an offered warning", async () => {
   for (const reason of ["edited", "offline", "cancel"]) {

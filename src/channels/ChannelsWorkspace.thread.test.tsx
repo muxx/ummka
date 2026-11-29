@@ -3987,6 +3987,7 @@ test("the current unsaved reply stays selectable after the signed root deletion"
       name: "Reply in thread…",
       description: "Message deleted",
     });
+    expect(locked === field).toBe(true);
     expect(locked.readOnly).toBe(true);
     expect(locked.disabled).toBe(false);
     expect(document.activeElement).toBe(close);
@@ -4006,6 +4007,8 @@ test("the current unsaved reply stays selectable after the signed root deletion"
     fireEvent.keyDown(locked, { key: "Enter", ctrlKey: true });
     send.click();
     expect(account.submitDraft).not.toHaveBeenCalled();
+    await act(async () => write.resolve());
+    expect(locked.value).toBe(message);
     fireEvent.click(close);
     expect(locked.isConnected).toBe(false);
     expect(screen.queryByDisplayValue(message)).toBeNull();
@@ -4013,6 +4016,44 @@ test("the current unsaved reply stays selectable after the signed root deletion"
     write.resolve();
   }
 });
+
+test.each([false, true])(
+  "the active reply keeps its DOM and backward selection when the signed root is deleted (CRT %s)",
+  async (collapsed) => {
+    const { account, openThread, deliver } = liveWorkspace(collapsed);
+    const pane = within(await openThread());
+    const field = pane.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply in thread…",
+    });
+    const message = " Keep this thread draft 🐻\nLast typed line  ";
+    fireEvent.change(field, { target: { value: message } });
+    field.focus();
+    field.setSelectionRange(6, 11, "backward");
+    const focusLost = vi.fn();
+    field.addEventListener("focusout", focusLost);
+    account.applyChannelPostEvents.mockResolvedValue({
+      result: { kind: "applied" },
+      changes: [{ kind: "remove", id: root.id, channelId: general }],
+    });
+
+    await deliver(removedOpenRoot);
+
+    const locked = pane.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply in thread…",
+      description: "Message deleted",
+    });
+    expect(locked === field).toBe(true);
+    expect(focusLost).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(locked);
+    expect([
+      locked.selectionStart,
+      locked.selectionEnd,
+      locked.selectionDirection,
+    ]).toEqual([6, 11, "backward"]);
+    expect(locked.value).toBe(message);
+    expect(locked.readOnly).toBe(true);
+  },
+);
 
 test.each([
   { status: 404, restricted: false, keepsDraft: true },
