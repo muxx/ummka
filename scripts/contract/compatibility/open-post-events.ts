@@ -120,7 +120,13 @@ export function openPostEventFlow(
       } else if (kind === "deleted") {
         assert.equal(rows.has(postId), false);
         assert.ok(!state.replies.some(({ id }) => id === postId));
-        if (rootId === null) assert.equal(state.unavailable, "forbidden");
+        if (rootId === null) {
+          assert.equal(state.unavailable, "deleted");
+          assert.equal(state.root, null);
+          assert.equal(state.replies.length, 0);
+        } else {
+          assert.equal(state.root?.id, rootId);
+        }
       }
     },
     verify() {
