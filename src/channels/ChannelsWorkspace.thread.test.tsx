@@ -11,7 +11,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Configuration, ResponseError } from "../../vendor/mattermost/index.js";
-import { isAndroid, usesMacOSOverlay } from "../build-platform.ts";
+import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
@@ -25,6 +25,7 @@ import type {
   DraftLocation,
 } from "../mattermost/native-rest.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
+import { ConfirmedPostHistoryError } from "../mattermost/own-post.ts";
 import { createSavedPostState } from "../mattermost/saved-post-state.ts";
 import { projectTeamSidebar } from "../mattermost/team-sidebar.ts";
 import {
@@ -140,6 +141,7 @@ function mount(
     viewer?: string;
     coordination?: ReturnType<typeof createThreadReadCoordination>;
     directoryPermissions?: string[];
+    editWindowSeconds?: string;
     eventSlot?: { current: OpenEventTarget | null };
   } = {},
 ) {
@@ -278,6 +280,9 @@ function mount(
       .mockResolvedValue({ items: [], nextBefore: null }),
     readPostDestination: vi.fn<Connection["readPostDestination"]>(),
     readPostAnchor: vi.fn<Connection["readPostAnchor"]>(),
+    editOwnPostMessage: vi.fn<Connection["editOwnPostMessage"]>(),
+    deleteOwnPost: vi.fn<Connection["deleteOwnPost"]>(),
+    readPostEditHistory: vi.fn<Connection["readPostEditHistory"]>(),
     readFollowedThreadState: vi.fn<Connection["readFollowedThreadState"]>(),
     markFollowedThreadRead: vi.fn<Connection["markFollowedThreadRead"]>(),
     readTeamSidebar: vi
@@ -328,6 +333,15 @@ function mount(
     ),
     refreshChannelHistory: vi.fn(),
     readPostFiles: vi.fn<Connection["readPostFiles"]>().mockResolvedValue([]),
+    readCustomEmojiPage: vi
+      .fn<Connection["readCustomEmojiPage"]>()
+      .mockResolvedValue({ kind: "ready", emoji: [] }),
+    searchCustomEmoji: vi
+      .fn<Connection["searchCustomEmoji"]>()
+      .mockResolvedValue({ kind: "ready", emoji: [] }),
+    readCustomEmojiImage: vi
+      .fn<Connection["readCustomEmojiImage"]>()
+      .mockResolvedValue({ kind: "missing" }),
     applyChannelPostEvents: vi.fn<Connection["applyChannelPostEvents"]>(),
     readThreadPage,
     setThreadFollowing: vi
@@ -423,11 +437,12 @@ function mount(
               options.presenceEnabled ?? Boolean(options.presence),
             ),
             CollapsedThreads: collapsed ? "always_on" : "disabled",
+            PostEditTimeLimit: options.editWindowSeconds,
             TeammateNameDisplay: options.directProfile
               ? "full_name"
               : undefined,
           },
-          {},
+          { IsLicensed: options.editWindowSeconds ? "true" : "false" },
         ),
       },
       user: sidebarPreferences(viewer, []),
@@ -4477,6 +4492,818 @@ test.each(["earlier", "later"] as const)(
     expect(account.submitDraft).not.toHaveBeenCalled();
   },
 );
+
+const ownPostRights = ["edit_post", "delete_post"];
+
+async function invokeOwnAction(
+  text: string,
+  name: "Edit" | "Delete" | "Edit history",
+  pane: Pick<typeof screen, "findByText"> = screen,
+) {
+  const row = (await pane.findByText(text)).closest("article");
+  if (!row) throw Error("Missing published post");
+  const opener = within(row).getByRole("button", { name: /Message actions/ });
+  fireEvent.click(opener);
+  const menu = await screen.findByRole("dialog", { name: "Message actions" });
+  fireEvent.click(within(menu).getByRole("button", { name }));
+  return opener;
+}
+
+function localRoot(): LocalPost {
+  return {
+    ...root,
+    rootId: null,
+    messageSource: null,
+    threadSummary: {
+      replyCount: 1,
+      lastReplyAt: reply.createAt,
+      participantIds: null,
+    },
+  };
+}
+
+test("own post mutation follows its menu, accepts a single save and opens signed edit history", async () => {
+  const account = mount(true, true, { directoryPermissions: ownPostRights });
+  const hold =
+    deferred<Awaited<ReturnType<Connection["editOwnPostMessage"]>>>();
+  account.editOwnPostMessage.mockReturnValue(hold.promise);
+  const draft = await screen.findByRole("textbox", {
+    name: "Message #General…",
+  });
+  fireEvent.change(draft, { target: { value: "Ordinary draft" } });
+  const origin = await invokeOwnAction(root.message, "Edit");
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  expect(field.value).toBe(root.message);
+  expect(document.activeElement).toBe(field);
+  fireEvent.change(field, { target: { value: "Updated in this window" } });
+  const form = field.closest("form");
+  if (!form) throw Error("Missing inline editor");
+  fireEvent.submit(form);
+  fireEvent.submit(form);
+  expect(account.editOwnPostMessage).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ id: root.id, rootId: null }),
+    "Updated in this window",
+    expect.any(AbortSignal),
+  );
+  expect(field.readOnly).toBe(true);
+  await act(async () =>
+    hold.resolve({
+      ...localRoot(),
+      kind: "save",
+      message: field.value,
+      updateAt: 300,
+      editAt: 300,
+    }),
+  );
+  await screen.findByText("Updated in this window");
+  await waitFor(() =>
+    expect(document.activeElement).toBe(origin.closest("article")),
+  );
+  expect((draft as HTMLTextAreaElement).value).toBe("Ordinary draft");
+  const revisions =
+    deferred<Awaited<ReturnType<Connection["readPostEditHistory"]>>>();
+  account.readPostEditHistory.mockReturnValue(revisions.promise);
+  await invokeOwnAction("Updated in this window", "Edit history");
+  const history = within(
+    await screen.findByRole("dialog", { name: "Edit history" }),
+  );
+  expect(history.getByText("Loading edit history…")).toBeTruthy();
+  await act(async () =>
+    revisions.resolve([
+      { id: "1", message: "First revision", timestamp: 100, fileIds: [] },
+      { id: "2", message: "Second revision", timestamp: 200, fileIds: [] },
+    ]),
+  );
+  expect(
+    history
+      .getAllByRole("listitem")
+      .map((item) => item.querySelector(".published-post")?.textContent),
+  ).toEqual(["Updated in this window", "Second revision", "First revision"]);
+  expect(account.readPostEditHistory).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ id: root.id }),
+    expect.any(AbortSignal),
+  );
+});
+
+test("own post mutation ArrowUp respects the active input before opening the latest reply", async () => {
+  const account = mount(true, true, { directoryPermissions: ownPostRights });
+  const rootRow = (await screen.findByText(root.message)).closest("article");
+  if (!rootRow) throw Error("Missing original channel row");
+  fireEvent.click(within(rootRow).getByRole("button", { name: /Open thread/ }));
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText(reply.message);
+  const draft = await pane.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  draft.focus();
+  draft.setAttribute("aria-expanded", "true");
+  fireEvent.keyDown(draft, { key: "ArrowUp" });
+  expect(pane.queryByRole("textbox", { name: "Edit message" })).toBeNull();
+  draft.removeAttribute("aria-expanded");
+  fireEvent.change(draft, { target: { value: "Unsent reply" } });
+  fireEvent.keyDown(draft, { key: "ArrowUp" });
+  expect(pane.queryByRole("textbox", { name: "Edit message" })).toBeNull();
+  fireEvent.change(draft, { target: { value: "" } });
+  fireEvent.keyDown(draft, { key: "ArrowUp" });
+  const edit = await pane.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  expect(edit.value).toBe(reply.message);
+  fireEvent.keyDown(edit, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(draft));
+  expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+});
+
+test("own post mutation relays a newer external revision and ignores a late response", async () => {
+  const account = mount(true, true, { directoryPermissions: ownPostRights });
+  const hold =
+    deferred<Awaited<ReturnType<Connection["editOwnPostMessage"]>>>();
+  account.editOwnPostMessage.mockReturnValue(hold.promise);
+  await invokeOwnAction(root.message, "Edit");
+  const edit = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  fireEvent.change(edit, { target: { value: "My submitted copy" } });
+  const form = edit.closest("form");
+  if (!form) throw Error("Missing inline editor");
+  fireEvent.submit(form);
+  const newer = {
+    ...localRoot(),
+    kind: "save" as const,
+    message: "Newer external edit",
+    editAt: 500,
+    updateAt: 500,
+  };
+  act(() =>
+    account.notifyChannelHistoryChanged(general, new AbortController().signal, [
+      newer,
+    ]),
+  );
+  expect(
+    await screen.findByText(/The message was edited in another window/),
+  ).toBeTruthy();
+  expect(edit.value).toBe("My submitted copy");
+  await act(async () =>
+    hold.resolve({
+      ...newer,
+      message: "Late confirmation",
+      updateAt: 300,
+      editAt: 300,
+    }),
+  );
+  expect(edit.value).toBe("My submitted copy");
+  fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+  expect(await screen.findByText("Newer external edit")).toBeTruthy();
+  expect(screen.queryByText("Late confirmation")).toBeNull();
+  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+});
+
+test("own post mutation checks a lost response once and hides published material after 403", async () => {
+  const file = "f".repeat(26);
+  const account = mount(true, true, {
+    directoryPermissions: ownPostRights,
+    contents: {
+      message: root.message,
+      attachments: {
+        fileIds: [file],
+        files: [{ id: file, name: "Private file" }],
+      },
+    },
+  });
+  account.editOwnPostMessage.mockRejectedValue(new TypeError("response lost"));
+  account.readPostAnchor.mockRejectedValue(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
+  await invokeOwnAction(root.message, "Edit");
+  const edit = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  const form = edit.closest("form");
+  if (!form) throw Error("Missing inline editor");
+  fireEvent.change(edit, { target: { value: "My private unsaved text" } });
+  fireEvent.submit(form);
+  const check = await screen.findByRole("button", { name: "Check" });
+  expect(document.activeElement).toBe(check);
+  fireEvent.submit(form);
+  fireEvent.click(check);
+  await screen.findByText(
+    "Message unavailable. It was deleted or you no longer have access.",
+    { selector: ".own-post-removed" },
+  );
+  expect(
+    (
+      screen.getByRole("textbox", {
+        name: "Edit message",
+      }) as HTMLTextAreaElement
+    ).value,
+  ).toBe("My private unsaved text");
+  expect(screen.queryByText(root.message)).toBeNull();
+  expect(screen.queryByText("Private file")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Message actions" })).toBeNull();
+  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+  expect(account.readPostAnchor).toHaveBeenCalledExactlyOnceWith(
+    root.id,
+    expect.any(AbortSignal),
+  );
+});
+
+test.each([404, 403] as const)(
+  "own post mutation holds confirmed delete proof until a %s read",
+  async (status) => {
+    const account = mount(true, true, { directoryPermissions: ownPostRights });
+    const retry = {
+      apply: vi.fn(async () => "applied" as const),
+      dispose: vi.fn(async () => {}),
+    };
+    account.deleteOwnPost.mockRejectedValue(
+      new ConfirmedPostHistoryError("sqlite", retry),
+    );
+    account.readPostAnchor.mockRejectedValue(
+      new ResponseError(new Response(null, { status })),
+    );
+    await invokeOwnAction(root.message, "Delete");
+    const dialog = await screen.findByRole("dialog", {
+      name: "Delete message?",
+    });
+    expect(document.activeElement).toBe(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    );
+    expect(within(dialog).getByText(/1 reply in the thread/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await screen.findByText("Deleted. This device didn’t update.");
+    expect(screen.queryByText(root.message)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(retry.dispose).toHaveBeenCalledTimes(1));
+    expect(account.readPostAnchor).toHaveBeenCalledExactlyOnceWith(
+      root.id,
+      expect.any(AbortSignal),
+    );
+    expect(retry.apply).toHaveBeenCalledTimes(status === 404 ? 1 : 0);
+    expect(account.deleteOwnPost).toHaveBeenCalledTimes(1);
+  },
+);
+
+test("own post mutation enforces the signed edit cutoff at the instant of saving", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(1099);
+  const account = mount(true, true, {
+    directoryPermissions: ownPostRights,
+    editWindowSeconds: "1",
+  });
+  await invokeOwnAction(root.message, "Edit");
+  const input = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  fireEvent.change(input, { target: { value: "Just over the limit" } });
+  clock.mockReturnValue(1100);
+  const form = input.closest("form");
+  if (!form) throw Error("Missing inline editor");
+  fireEvent.submit(form);
+  expect(await screen.findByText(/The edit window has expired/)).toBeTruthy();
+  expect(input.value).toBe("Just over the limit");
+  expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+  const row = form.closest("article");
+  if (!row) throw Error("Missing post row");
+  fireEvent.click(within(row).getByRole("button", { name: /Message actions/ }));
+  const menu = within(
+    await screen.findByRole("dialog", { name: "Message actions" }),
+  );
+  expect(
+    menu
+      .getByRole("button", { name: /Edit.*1 second/ })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
+  expect(
+    menu.getByRole("button", { name: "Delete" }).getAttribute("aria-disabled"),
+  ).toBeNull();
+});
+
+test("own post mutation rechecks once on reconnect and distinguishes the same text with a different file", async () => {
+  const prior = "f".repeat(26),
+    other = "o".repeat(26);
+  const account = mount(true, true, {
+    directoryPermissions: ownPostRights,
+    contents: {
+      message: root.message,
+      attachments: {
+        fileIds: [prior],
+        files: [{ id: prior, name: "Original file" }],
+      },
+    },
+  });
+  account.editOwnPostMessage.mockRejectedValue(new TypeError("response lost"));
+  account.readPostAnchor.mockRejectedValueOnce(
+    new TypeError("temporary read failure"),
+  );
+  await invokeOwnAction(root.message, "Edit");
+  const input = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  const text = "Same text with different files";
+  fireEvent.change(input, { target: { value: text } });
+  const form = input.closest("form");
+  if (!form) throw Error("Missing inline editor");
+  fireEvent.submit(form);
+  await within(form).findByRole("button", { name: "Check" });
+  await act(async () => account.setOnline(false));
+  await act(async () => account.setOnline(true));
+  await within(form).findByText(/Couldn’t check the message/);
+  await act(async () => account.setOnline(false));
+  await act(async () => account.setOnline(true));
+  expect(account.readPostAnchor).toHaveBeenCalledTimes(1);
+  account.readPostAnchor.mockResolvedValue({
+    postId: root.id,
+    rootId: null,
+    channelId: general,
+    post: {
+      ...localRoot(),
+      updateAt: 300,
+      editAt: 300,
+      message: text,
+      attachments: { fileIds: [other] },
+    },
+  });
+  fireEvent.click(within(form).getByRole("button", { name: "Check" }));
+  await within(form).findByText("On the server now");
+  expect(input.value).toBe(text);
+  expect(document.activeElement).toBe(
+    within(form).getByRole("button", { name: "Save my text" }),
+  );
+  expect(account.readPostAnchor).toHaveBeenCalledTimes(2);
+  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+});
+
+async function denyOwnEditCheck(
+  account: ReturnType<typeof mount>,
+  original: string,
+  pane: Pick<typeof screen, "findByText" | "findByRole"> = screen,
+) {
+  account.editOwnPostMessage.mockRejectedValue(new TypeError("response lost"));
+  account.readPostAnchor.mockRejectedValue(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
+  await invokeOwnAction(original, "Edit", pane);
+  const field = await pane.findByRole("textbox", { name: "Edit message" });
+  const form = field.closest("form");
+  if (!form) throw Error("Missing inline editor");
+  fireEvent.change(field, { target: { value: "My typed copy" } });
+  fireEvent.submit(form);
+  fireEvent.click(await within(form).findByRole("button", { name: "Check" }));
+  await pane.findByText(
+    "Message unavailable. It was deleted or you no longer have access.",
+    { selector: ".own-post-removed" },
+  );
+  return pane.findByRole("button", { name: "Close" });
+}
+
+test("own post mutation restores the row after an ordinary signed history refresh proves it is available again", async () => {
+  const startedBeforeDenial = performance.now();
+  const account = mount(true, true, { directoryPermissions: ownPostRights });
+  const cancel = await denyOwnEditCheck(account, root.message);
+  fireEvent.click(cancel);
+  expect(screen.queryByText(root.message)).toBeNull();
+  const restored = {
+    ...localRoot(),
+    message: "Available after signed refresh",
+    updateAt: 300,
+    editAt: 300,
+  };
+  act(() =>
+    account.notifyChannelHistoryChanged(
+      general,
+      new AbortController().signal,
+      [{ kind: "save", ...restored }],
+      [root.id],
+      startedBeforeDenial,
+    ),
+  );
+  expect(screen.queryByText(restored.message)).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Design" }));
+  await screen.findByRole("textbox", { name: "Message #Design…" });
+  const signed = deferred<void>();
+  const read = account.readChannelWindow.getMockImplementation();
+  if (!read) throw Error("Missing normal channel reader");
+  account.refreshChannelHistory.mockClear();
+  account.refreshChannelHistory.mockImplementation(
+    async ({ channelId }, signal) => {
+      const startedAt = performance.now();
+      if (channelId === general) {
+        await signed.promise;
+        account.readChannelWindow.mockImplementation(async (where) => {
+          const page = await read(where);
+          return page && where.channelId === general
+            ? { ...page, posts: [restored] }
+            : page;
+        });
+        account.notifyChannelHistoryChanged(
+          general,
+          signal,
+          [{ kind: "save", ...restored }],
+          [root.id],
+          startedAt,
+        );
+      }
+      return { kind: "applied" };
+    },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  await waitFor(() =>
+    expect(account.refreshChannelHistory).toHaveBeenCalledWith(
+      expect.objectContaining({ channelId: general, kind: "latest" }),
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(screen.queryByText(root.message)).toBeNull();
+  expect(screen.queryByText(restored.message)).toBeNull();
+  await act(async () => signed.resolve());
+  const present = await screen.findByText(restored.message);
+  expect(present.closest("article")?.dataset.postId).toBe(root.id);
+  expect(screen.queryByText(/Message unavailable/)).toBeNull();
+  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+  expect(account.readPostAnchor).toHaveBeenCalledTimes(1);
+});
+
+test("own post mutation cannot refocus a new thread from a delayed removal in the old thread", async () => {
+  const account = mount(true, true, {
+    directoryPermissions: ownPostRights,
+    second: true,
+  });
+  await screen.findByText(root.message);
+  fireEvent.click(screen.getByRole("button", { name: /Open thread, 1 reply/ }));
+  const oldPane = await screen.findByRole("complementary", { name: "Thread" });
+  const oldThread = within(oldPane);
+  const cancel = await denyOwnEditCheck(account, reply.message, oldThread);
+  const oldFeed = oldPane.querySelector(".thread-window");
+  if (!oldFeed) throw Error("Missing old thread window");
+  const frames: FrameRequestCallback[] = [];
+  const holdFrame = vi
+    .spyOn(window, "requestAnimationFrame")
+    .mockImplementation((frame) => frames.push(frame));
+  fireEvent.click(cancel);
+  holdFrame.mockRestore();
+  expect(frames).toHaveLength(1);
+
+  fireEvent.click(oldThread.getByRole("button", { name: "Close thread" }));
+  const nextRow = screen.getByText(secondRoot.message).closest("article");
+  if (!nextRow) throw Error("Missing next thread's root");
+  fireEvent.click(within(nextRow).getByRole("button", { name: /Open thread/ }));
+  const nextPane = await screen.findByRole("complementary", { name: "Thread" });
+  const nextInput = await within(nextPane).findByRole("textbox", {
+    name: "Reply in thread…",
+  });
+  expect(oldFeed.isConnected).toBe(false);
+  const intended = screen.getByRole("button", { name: "Design" });
+  intended.focus();
+  act(() => frames[0](performance.now()));
+  expect(document.activeElement).toBe(intended);
+  expect(document.activeElement).not.toBe(nextInput);
+});
+
+test.each([false, true])(
+  "own post removal leaves user-selected focus alone before its next frame (remount %s)",
+  async (remount) => {
+    const account = mount(true, true, { directoryPermissions: ownPostRights });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const pane = await screen.findByRole("complementary", { name: "Thread" });
+    const before = pane.querySelector(".thread-window");
+    if (!before) throw Error("Missing current thread window");
+    const cancel = await denyOwnEditCheck(account, reply.message, within(pane));
+    cancel.focus();
+    const frames: FrameRequestCallback[] = [];
+    const hold = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((frame) => frames.push(frame));
+    fireEvent.click(cancel);
+    hold.mockRestore();
+    expect(frames).toHaveLength(1);
+    if (remount) {
+      account.disableThreads();
+      const same = await screen.findByRole("complementary", { name: "Thread" });
+      await within(same).findByRole("textbox", { name: "Reply in thread…" });
+    }
+    expect(before.isConnected).toBe(!remount);
+    const search = screen.getByRole("button", { name: "Search" });
+    search.focus();
+    act(() => frames[0](performance.now()));
+    expect(document.activeElement).toBe(search);
+  },
+);
+
+test.each(["Edit", "Delete"] as const)(
+  "own post mutation keeps %s locked during a newer signed observation",
+  async (action) => {
+    const account = mount(true, true, { directoryPermissions: ownPostRights });
+    const edit =
+      deferred<Awaited<ReturnType<Connection["editOwnPostMessage"]>>>();
+    const remove = deferred<void>();
+    account.editOwnPostMessage.mockReturnValue(edit.promise);
+    account.deleteOwnPost.mockReturnValue(remove.promise);
+    const opener = await invokeOwnAction(root.message, action);
+    let save: () => void;
+    const write =
+      action === "Edit" ? account.editOwnPostMessage : account.deleteOwnPost;
+    if (action === "Edit") {
+      const field = await screen.findByRole("textbox", {
+        name: "Edit message",
+      });
+      const form = field.closest("form");
+      if (!form) throw Error("Missing inline editor");
+      fireEvent.change(field, { target: { value: "My pending edit" } });
+      save = () => fireEvent.submit(form);
+    } else {
+      const dialog = within(
+        await screen.findByRole("dialog", { name: "Delete message?" }),
+      );
+      save = () =>
+        fireEvent.click(dialog.getByRole("button", { name: /Delet/ }));
+    }
+    save();
+    expect(write).toHaveBeenCalledTimes(1);
+    const observation = {
+      ...localRoot(),
+      kind: "save" as const,
+      message: "A newer signed observation",
+      editAt: 500,
+      updateAt: 500,
+    };
+    act(() =>
+      account.notifyChannelHistoryChanged(
+        general,
+        new AbortController().signal,
+        [observation],
+      ),
+    );
+    expect(opener.closest("article")?.isConnected).toBe(true);
+    save();
+    expect(write).toHaveBeenCalledTimes(1);
+    if (action === "Edit") {
+      await act(async () =>
+        edit.resolve({
+          ...observation,
+          message: "My pending edit",
+          editAt: 300,
+          updateAt: 300,
+        }),
+      );
+      expect(
+        await screen.findByText(/The message was edited in another window/),
+      ).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(await screen.findByText(observation.message)).toBeTruthy();
+    } else {
+      await act(async () => remove.resolve());
+      expect(screen.queryByText(observation.message)).toBeNull();
+    }
+  },
+);
+
+test("own post mutation ArrowUp skips a row whose published content is unavailable", async () => {
+  const account = mount(true, true, {
+    directoryPermissions: ownPostRights,
+    second: true,
+  });
+  fireEvent.click(await denyOwnEditCheck(account, root.message));
+  const composer = await screen.findByRole("textbox", {
+    name: "Message #General…",
+  });
+  composer.focus();
+  fireEvent.keyDown(composer, { key: "ArrowUp" });
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  expect(field.value).toBe(secondRoot.message);
+});
+
+test.skipIf(isMobile)(
+  "own post mutation returns a confirmed keyboard edit to its published row",
+  async () => {
+    const account = mount(true, true, { directoryPermissions: ownPostRights });
+    const saved = "Saved from the keyboard";
+    account.editOwnPostMessage.mockResolvedValue({
+      ...localRoot(),
+      kind: "save",
+      message: saved,
+      editAt: 300,
+      updateAt: 300,
+    });
+    const composer = await screen.findByRole("textbox", {
+      name: "Message #General…",
+    });
+    composer.focus();
+    fireEvent.keyDown(composer, { key: "ArrowUp" });
+    const field = await screen.findByRole("textbox", { name: "Edit message" });
+    fireEvent.change(field, { target: { value: saved } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    const row = (
+      await screen.findByText(saved, { selector: ".published-post p" })
+    ).closest("article");
+    await waitFor(() => expect(document.activeElement).toBe(row));
+  },
+);
+
+test("own post mutation announces an unknown root outcome once across both panes", async () => {
+  const account = mount(true, true, { directoryPermissions: ownPostRights });
+  account.editOwnPostMessage.mockRejectedValue(new TypeError("response lost"));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await invokeOwnAction(root.message, "Edit", pane);
+  const field = await pane.findByRole("textbox", { name: "Edit message" });
+  const form = field.closest("form");
+  if (!form) throw Error("Missing inline editor");
+  fireEvent.change(field, { target: { value: "Unconfirmed root edit" } });
+  fireEvent.submit(form);
+  await within(form).findByRole("button", { name: "Check" });
+  fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+  expect(
+    screen.getAllByText("Edit unconfirmed", { selector: "[role=status]" }),
+  ).toHaveLength(1);
+  expect(
+    pane.getByRole("button", {
+      name: "Check",
+      description: "Edit unconfirmed",
+    }),
+  ).toBeTruthy();
+});
+
+test("own post mutation keeps the pending write proof when leaving after a competing edit", async () => {
+  const account = mount(true, true, { directoryPermissions: ownPostRights });
+  const edit =
+    deferred<Awaited<ReturnType<Connection["editOwnPostMessage"]>>>();
+  account.editOwnPostMessage.mockReturnValue(edit.promise);
+  await invokeOwnAction(root.message, "Edit");
+  const field = await screen.findByRole("textbox", { name: "Edit message" });
+  const form = field.closest("form");
+  if (!form) throw Error("Missing inline editor");
+  fireEvent.change(field, { target: { value: "Typed before leaving" } });
+  fireEvent.submit(form);
+  const signal = account.editOwnPostMessage.mock.calls[0]?.[2];
+  const observation = {
+    ...localRoot(),
+    kind: "save" as const,
+    message: "Signed edit while writing",
+    updateAt: 500,
+    editAt: 500,
+  };
+  act(() =>
+    account.notifyChannelHistoryChanged(general, new AbortController().signal, [
+      observation,
+    ]),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Design" }));
+  await screen.findByRole("textbox", { name: "Message #Design…" });
+  expect(signal?.aborted).toBe(true);
+  await act(async () =>
+    edit.resolve({
+      ...observation,
+      message: "Late acknowledgement from the retired window",
+      updateAt: 300,
+      editAt: 300,
+    }),
+  );
+  expect(screen.queryByText(/Late acknowledgement/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  expect(await screen.findByText(observation.message)).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Check" })).toBeTruthy();
+  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+});
+
+test("own post tools edit only the published reply while the channel and ordinary reply keep their drafts", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: false })),
+  );
+  const account = mount(true, true, { directoryPermissions: ownPostRights });
+  const ordinary = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #General…",
+  });
+  fireEvent.change(ordinary, { target: { value: "Unsent channel draft" } });
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  const replyDraft = await pane.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  fireEvent.change(replyDraft, { target: { value: "Unsent reply draft" } });
+  await invokeOwnAction(reply.message, "Edit", pane);
+  const changed = await pane.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  const editor = changed.closest("form");
+  if (!editor) throw Error("No editor for the published reply");
+  const tools = within(editor);
+  changed.setSelectionRange(0, "Selected".length, "backward");
+  fireEvent.click(tools.getByRole("button", { name: "Formatting" }));
+  fireEvent.click(tools.getByRole("button", { name: "Bold" }));
+  const marked = "**Selected** reply";
+  expect(changed.value).toBe(marked);
+  fireEvent.click(tools.getByRole("button", { name: "Preview" }));
+  const preview = tools.getByRole("region", { name: "Message preview" });
+  expect(preview.querySelector("strong")?.textContent).toBe("Selected");
+  fireEvent.keyDown(preview, { key: "Escape" });
+  expect(document.activeElement).toBe(changed);
+  expect([
+    changed.selectionStart,
+    changed.selectionEnd,
+    changed.selectionDirection,
+  ]).toEqual([2, 10, "backward"]);
+  fireEvent.click(tools.getByRole("button", { name: "Insert emoji" }));
+  const picker = screen.getByRole("dialog", { name: "Insert emoji" });
+  const search = within(picker).getByRole("combobox");
+  fireEvent.change(search, { target: { value: "no-such-emoji" } });
+  await within(picker).findByText("No emoji found.");
+  fireEvent.keyDown(search, { key: "Enter" });
+  expect(picker.isConnected).toBe(true);
+  expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+  fireEvent.change(search, { target: { value: "clap" } });
+  const option = await within(picker).findByRole("option", { name: "clap" });
+  fireEvent.click(option);
+  expect(changed.value).toBe("**👏Selected** reply");
+  expect(ordinary.value).toBe("Unsent channel draft");
+  expect(replyDraft.value).toBe("Unsent reply draft");
+  expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+  expect(account.submitDraft).not.toHaveBeenCalled();
+});
+
+test("closing an escalated delete after external removal keeps the post unavailable", async () => {
+  const account = mount(true, true, { directoryPermissions: ownPostRights });
+  await invokeOwnAction(root.message, "Edit");
+  const field = await screen.findByRole("textbox", { name: "Edit message" });
+  const form = field.closest("form");
+  if (!form) throw Error("Missing inline editor");
+  fireEvent.change(field, { target: { value: "" } });
+  fireEvent.submit(form);
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Delete message?" }),
+  );
+  expect(dialog.getByRole("button", { name: "Delete" })).toBeTruthy();
+
+  act(() =>
+    account.notifyChannelHistoryChanged(general, new AbortController().signal, [
+      { kind: "remove", id: root.id, channelId: general },
+    ]),
+  );
+  await dialog.findByText("The message was deleted in another window.");
+  const close = dialog.getAllByRole("button", { name: "Close" }).at(-1);
+  if (!close) throw Error("Missing close button");
+  expect(dialog.queryByRole("button", { name: "Delete" })).toBeNull();
+  fireEvent.click(close);
+  expect(screen.queryByRole("dialog", { name: "Delete message?" })).toBeNull();
+  expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull();
+  expect(screen.queryByText(root.message)).toBeNull();
+  expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+  expect(account.deleteOwnPost).not.toHaveBeenCalled();
+});
+
+test("a matching signed WebSocket edit keeps one submission in progress until its HTTP confirmation", async () => {
+  const account = mount(true, true, { directoryPermissions: ownPostRights });
+  const hold =
+    deferred<Awaited<ReturnType<Connection["editOwnPostMessage"]>>>();
+  account.editOwnPostMessage.mockReturnValue(hold.promise);
+  await invokeOwnAction(root.message, "Edit");
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  const form = field.closest("form");
+  if (!form) throw Error("Missing inline editor");
+  const saved = {
+    ...localRoot(),
+    kind: "save" as const,
+    message: "My change arrives by WebSocket first",
+    editAt: 500,
+    updateAt: 500,
+  };
+  fireEvent.change(field, { target: { value: saved.message } });
+  fireEvent.submit(form);
+  const eventSource = new AbortController().signal;
+  expect(eventSource).not.toBe(account.editOwnPostMessage.mock.lastCall?.[2]);
+  act(() => account.notifyChannelHistoryChanged(general, eventSource, [saved]));
+  expect(field.readOnly).toBe(true);
+  expect(
+    screen.queryByText(/The message was edited in another window/),
+  ).toBeNull();
+  fireEvent.submit(form);
+  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+  await act(async () => hold.resolve(saved));
+  expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull();
+  expect(await screen.findByText(saved.message)).toBeTruthy();
+  expect(
+    screen.queryByText(/The message was edited in another window/),
+  ).toBeNull();
+  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+});
 
 function presenceFixture(initial: string, enabled = true, owner = userId) {
   let serverStatus = initial;

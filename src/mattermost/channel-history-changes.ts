@@ -6,6 +6,7 @@ export function createChannelHistoryChanges() {
     source?: AbortSignal,
     posts?: readonly ChannelPostChange[],
     latestOrder?: readonly string[],
+    signedReadStartedAt?: number,
   ) => void;
   const channels = new Map<string, Set<Listener>>();
   const publications = new Map<string, Promise<void>>();
@@ -47,9 +48,12 @@ export function createChannelHistoryChanges() {
       source?: AbortSignal,
       posts?: readonly ChannelPostChange[],
       latestOrder?: readonly string[],
+      signedReadStartedAt?: number,
     ) {
+      const observed: Parameters<Listener> = [source, posts, latestOrder];
+      if (signedReadStartedAt !== undefined) observed.push(signedReadStartedAt);
       for (const listener of channels.get(channelId) ?? [])
-        listener(source, posts, latestOrder);
+        listener(...observed);
     },
     close() {
       closed = true;

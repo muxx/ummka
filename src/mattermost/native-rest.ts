@@ -443,7 +443,9 @@ export async function openAccountRestConnection(
               ? change
               : null;
         if (!saved) throw new ConfirmedPostHistoryError("unavailable");
-        historyChanges.notify(channelId, active, [saved]);
+        // The caller correlates its publication with the write it opened.
+        // The combined signal still owns transport and SQLite cancellation.
+        historyChanges.notify(channelId, signal ?? active, [saved]);
         return saved;
       });
     }, signal);
@@ -531,6 +533,7 @@ export async function openAccountRestConnection(
       );
     },
     readThreadPage(query: ThreadPageRequest, signal?: AbortSignal) {
+      const signedReadStartedAt = performance.now();
       return readWhileOpen(async () => {
         signal?.throwIfAborted();
         const { channelId, rootId } = query;
@@ -586,7 +589,13 @@ export async function openAccountRestConnection(
               : undefined,
           };
         };
-        historyChanges.notify(channelId, signal, changes);
+        historyChanges.notify(
+          channelId,
+          signal,
+          changes,
+          undefined,
+          signedReadStartedAt,
+        );
         return {
           ...page,
           root: attachCards(page.root, 0),
@@ -1210,6 +1219,7 @@ export async function openAccountRestConnection(
       signal?: AbortSignal,
     ) {
       if (retired) return Promise.reject<ChannelRefreshResult>(retired);
+      const signedReadStartedAt = performance.now();
       const { channelId } = query;
       return refreshChannelHistory(
         posts,
@@ -1222,6 +1232,7 @@ export async function openAccountRestConnection(
             signal,
             changes,
             query.kind === "latest" ? order : undefined,
+            signedReadStartedAt,
           ),
       );
     },
