@@ -3,6 +3,7 @@ import {
   type DraftLocation,
   openAccountRestConnection,
 } from "../../src/mattermost/native-rest.ts";
+import type { TeamSidebar } from "../../src/mattermost/team-sidebar.ts";
 import { fixtureDeadline } from "./fixture-step.ts";
 
 type Account = Awaited<ReturnType<typeof openAccountRestConnection>>;
@@ -42,7 +43,8 @@ function prepare(
     | "heldPicker"
     | "latePicker"
     | "observeLatePicker"
-    | "releaseLatePicker",
+    | "releaseLatePicker"
+    | "completeLatePicker",
 ) {
   return invoke<void>("prepare_draft_picker_fixture", { choice });
 }
@@ -84,6 +86,197 @@ function waitForFile<K extends Upload["kind"]>(
       await new Promise<void>((resolve) => setTimeout(resolve, 10));
     }
   });
+}
+
+export async function checkDraftCollection(
+  account: Account,
+  other: Account,
+  teamId: string,
+  userId: string,
+  control: Control,
+) {
+  const original = await account.readTeamSidebar(teamId);
+  const template = original?.data.channels[0];
+  if (!original || !template) throw Error("No signed draft collection sidebar");
+  const place = { channelId: "draftcollectionprivate".padEnd(26, "0") };
+  const root = { ...place, rootId: "draftcollectionthread".padEnd(26, "0") };
+  const fileOnly = {
+    ...place,
+    rootId: "draftcollectionfile".padEnd(26, "0"),
+  };
+  const blank = { ...place, rootId: "draftcollectionblank".padEnd(26, "0") };
+  const message = "  Exact signed text\n";
+  const data = {
+    ...original.data,
+    channels: [
+      ...original.data.channels,
+      { ...template, id: place.channelId, kind: "P" as const },
+    ],
+  };
+  async function publish(value: TeamSidebar["data"]) {
+    const rid = account.rid;
+    const load = await invoke<number>("begin_sidebar_load", { rid, teamId });
+    check(
+      await invoke<boolean>("store_team_sidebar", { rid, load, data: value }),
+      "could not publish actual local membership",
+    );
+  }
+
+  const workspace = await account.openDraftFileWorkspace();
+  const peer = await openAccountRestConnection(account.basePath, userId);
+  async function membership(change: "join" | "leave") {
+    const rid = peer.rid;
+    const receipt = await invoke<number | null>(
+      "begin_channel_membership_change",
+      {
+        rid,
+        teamId,
+        channelId: place.channelId,
+        change,
+      },
+    );
+    check(receipt !== null, "expected a confirmed membership receipt");
+    try {
+      check(
+        await invoke<boolean>("apply_channel_membership_change", {
+          rid,
+          receipt,
+        }),
+        "did not apply membership proof",
+      );
+    } finally {
+      await invoke<void>("release_channel_membership_change", { rid, receipt });
+    }
+  }
+  const ownRows = async () =>
+    (await workspace.readDraftCollection(teamId)).filter(
+      (row) => row.channelId === place.channelId,
+    );
+  let pending: Promise<unknown> | undefined;
+  try {
+    await control("draft-collection-start", "wire");
+    await publish(data);
+    for (const [address, text] of [
+      [place, message],
+      [root, "Reply"],
+      [blank, " \t  "],
+    ] as const) {
+      const saved = await account.saveDraft({
+        ...address,
+        expectedRevision: (await account.readDraft(address)).revision,
+        message: text,
+      });
+      check(saved.kind === "saved", "could not save the signed text");
+    }
+    await prepare("pair");
+    const pair = await workspace.choose(place, allowed);
+    await prepare("fast");
+    check(
+      (await workspace.choose(fileOnly, allowed))[0]?.kind === "added",
+      "could not choose a file-only draft",
+    );
+    const rows = await ownRows();
+    const main = rows.find((row) => row.rootId === null);
+    const only = rows.find((row) => row.rootId === fileOnly.rootId);
+    const reply = rows.find((row) => row.rootId === root.rootId);
+    check(
+      rows.length === 3 &&
+        main?.message === message &&
+        main.files.length === 2 &&
+        reply?.message === "Reply" &&
+        reply.files.length === 0 &&
+        only?.message === "" &&
+        only.files.length === 1 &&
+        rows.every((row) => typeof row.editedAt === "number") &&
+        Object.keys(main).sort().join(",") ===
+          "channelId,editedAt,files,message,rootId" &&
+        main.files.every(
+          (file) =>
+            file.size === "11" &&
+            Object.keys(file).sort().join(",") === "name,size",
+        ) &&
+        main.files.map((file) => file.name).join(",") ===
+          "bridge-slow.txt,bridge-fast.txt",
+      "local collection lost its address, literal text, original metadata or count",
+    );
+    const plain = (await account.readDraftCollection(teamId)).filter(
+      (row) => row.channelId === place.channelId,
+    );
+    check(
+      plain.length === 2 && plain.every((row) => row.files.length === 0),
+      "files leaked into a text-only read",
+    );
+    await prepare("latePicker");
+    pending = failure(workspace.choose(place, allowed));
+    await waitForPicker("observeLatePicker");
+    await membership("leave");
+    check((await ownRows()).length === 0, "departed channel has retained rows");
+    await membership("join");
+    await publish(data);
+    await prepare("completeLatePicker");
+    check(
+      (await pending) === "cancelled",
+      "old picker result crossed the membership change",
+    );
+    pending = undefined;
+    const old = pair[0];
+    check(
+      old?.kind === "added" &&
+        (await workspace.read(place)).files.length === 0 &&
+        (await workspace.read(fileOnly)).files.length === 0 &&
+        (await ownRows()).length === 0,
+      "previous selection returned to the reopened editor",
+    );
+    await rejects(
+      workspace.startUpload(place, old.file.id, allowed),
+      "unknown_file",
+    );
+    const revision = (await account.readDraft(place)).revision;
+    await rejects(
+      workspace.stage(place, revision, [old.file.id]),
+      "files_changed",
+    );
+    await prepare("fast");
+    check(
+      (await workspace.choose(place, allowed))[0]?.kind === "added",
+      "a new selection failed after rejoining",
+    );
+    check(
+      (await ownRows()).length === 1 &&
+        (await workspace.read(place)).files.length === 1,
+      "current choice disagrees with the next editor",
+    );
+    const handle = await invoke<number>("open_draft_file_workspace", {
+      rid: account.rid,
+    });
+    await rejects(
+      invoke("read_draft_collection", {
+        rid: other.rid,
+        teamId,
+        workspace: handle,
+      }),
+      "unknown_workspace",
+    );
+    await invoke("close_draft_file_workspace", {
+      rid: account.rid,
+      workspace: handle,
+    });
+    await rejects(
+      invoke("read_draft_collection", {
+        rid: account.rid,
+        teamId,
+        workspace: handle,
+      }),
+      "unknown_workspace",
+    );
+    await control("draft-collection-finish", "wire");
+  } finally {
+    await workspace.close();
+    await pending;
+    await peer.close();
+    await publish(original.data);
+  }
+  await rejects(workspace.readDraftCollection(teamId), "unknown_workspace");
 }
 
 export async function checkPostEditFileOwnership(

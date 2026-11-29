@@ -25,7 +25,10 @@ import {
 } from "./account-custom-emoji.ts";
 import { accountDelivery } from "./account-delivery.ts";
 import { atDirectoryStep } from "./account-directory-error.ts";
-import { openDraftFileWorkspace } from "./account-draft-files.ts";
+import {
+  openDraftFileWorkspace,
+  readDraftCollection,
+} from "./account-draft-files.ts";
 import { accountFollowedThreads } from "./account-followed-threads.ts";
 import { accountMembership } from "./account-membership.ts";
 import { accountPostCollections } from "./account-post-collections.ts";
@@ -1029,6 +1032,9 @@ export async function openAccountRestConnection(
       }
     },
     ...delivery,
+    readDraftCollection(teamId: string) {
+      return readWhileOpen(() => readDraftCollection(rid, teamId));
+    },
     async openDraftFileWorkspace() {
       const workspace = await openDraftFileWorkspace(rid, readWhileOpen);
       return {

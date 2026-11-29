@@ -38,6 +38,7 @@ import { checkDraftWrites } from "./composer-drafts.ts";
 import { checkConnectServer } from "./connect-server.tsx";
 import { checkCustomEmojiCatalog } from "./custom-emoji-catalog.ts";
 import {
+  checkDraftCollection,
   checkDraftFileWorkspace,
   checkPostEditFileOwnership,
 } from "./draft-file-workspace.ts";
@@ -1161,6 +1162,15 @@ export async function checkGeneratedRequests(ports: string[]) {
       "publish-channel-catalog",
     );
     await checkMembershipChanges(accountPrefix, teamId, userId);
+    await fixtureStep("draft-collection", () =>
+      checkDraftCollection(
+        accountPrefix,
+        accountRoot,
+        teamId,
+        userId,
+        observed,
+      ),
+    );
     await checkRoleStorage(accountPrefix, accountRoot, userId);
     check(
       await accountPrefix.selectSidebarChannel(teamId, channelId),

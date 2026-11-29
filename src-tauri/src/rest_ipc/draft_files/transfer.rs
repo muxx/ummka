@@ -202,17 +202,28 @@ pub(super) fn confirm_workspace_upload(
 }
 
 /// Start an explicit attempt. The workspace owns it after this function returns.
-pub fn start_upload<R: Runtime>(
+pub async fn start_upload<R: Runtime>(
     view: &Webview<R>,
     rid: ResourceId,
     workspace: ResourceId,
-    draft: &DraftAddress,
+    draft: DraftAddress,
     file: Uuid,
     policy: UploadPolicy,
 ) -> Result<DraftFile, DraftFilesError> {
-    start_workspace_upload(account(view, rid)?.as_ref(), workspace, draft, file, policy)
+    use tauri::Manager;
+    let account = account(view, rid)?;
+    let http = account.http.clone();
+    with_current_draft(
+        &account,
+        &view.state::<AccountSessions>(),
+        workspace,
+        draft,
+        move |owner, state, draft, _| start_file(owner, state, http, draft, file, policy),
+    )
+    .await
 }
 
+#[cfg(all(feature = "native-http-check", any(test, target_os = "android")))]
 pub(super) fn start_workspace_upload(
     account: &Session,
     workspace: ResourceId,
@@ -220,73 +231,89 @@ pub(super) fn start_workspace_upload(
     file: Uuid,
     policy: UploadPolicy,
 ) -> Result<DraftFile, DraftFilesError> {
-    policy.validate()?;
     with_workspace(account, workspace, |owner| {
-        let mut state = owner.state.lock().unwrap();
-        let lifetime = owner.file_lifetime(&state, draft)?;
-        let WorkspaceState {
-            drafts,
-            channel_denials,
-            ..
-        } = &mut *state;
-        let entry = drafts
-            .get_mut(draft)
-            .into_iter()
-            .flat_map(|selection| &mut selection.entries)
-            .find(|entry| entry.id == file)
-            .ok_or(DraftFilesError::UnknownFile)?;
-        let source = match &entry.state {
-            EntryState::Selected(source) | EntryState::Failed(Some(source), _) => source,
-            EntryState::Failed(None, _) | EntryState::Transferring(..) | EntryState::Ready(_) => {
-                return Ok(entry.info());
-            }
-        }
-        .clone();
-        let limit = match (channel_denials.get(&draft.channel_id), policy) {
-            (Some(denial), _) => Err(UploadFailure::PermissionDenied(Some(
-                denial.response.clone(),
-            ))),
-            (None, UploadPolicy::Denied) => Err(UploadFailure::PermissionDenied(None)),
-            (None, UploadPolicy::Unknown) => Err(UploadFailure::PolicyUnavailable),
-            (None, UploadPolicy::Allowed { max_file_bytes })
-                if entry
-                    .document
-                    .size
-                    .is_some_and(|size| size > max_file_bytes) =>
-            {
-                Err(UploadFailure::TooLarge(None))
-            }
-            (None, UploadPolicy::Allowed { max_file_bytes }) => Ok(max_file_bytes),
-        };
-        let max_size = match limit {
-            Ok(max_size) => max_size,
-            Err(failure) => {
-                entry.state = EntryState::failed(&source, failure);
-                return Ok(entry.info());
-            }
-        };
-        let (report, progress) = watch::channel(UploadProgress::Reading(0));
-        let length = entry.document.size.map(OnceLock::from).unwrap_or_default();
-        let attempt = Arc::new(Attempt {
-            cancel: lifetime.child_token(),
-            progress,
-            length,
-        });
-        entry.state = EntryState::Transferring(source.clone(), attempt.clone());
-        let snapshot = entry.info();
-        let owner = Arc::downgrade(owner);
-        let http = account.http.clone();
-        let draft = draft.clone();
-        tauri::async_runtime::spawn(async move {
-            let result = tokio::select! {
-                biased;
-                _ = attempt.cancel.cancelled() => return,
-                result = transfer(&http, &attempt, &draft, source, max_size, report) => result,
-            };
-            complete(owner, &draft, file, &attempt, result.map_err(Into::into));
-        });
-        Ok(snapshot)
+        start_file(
+            owner,
+            &mut owner.state.lock().unwrap(),
+            account.http.clone(),
+            draft,
+            file,
+            policy,
+        )
     })?
+}
+
+fn start_file(
+    owner: &Arc<Workspace>,
+    state: &mut WorkspaceState,
+    http: Arc<RestConnection>,
+    draft: &DraftAddress,
+    file: Uuid,
+    policy: UploadPolicy,
+) -> Result<DraftFile, DraftFilesError> {
+    policy.validate()?;
+    let lifetime = owner.file_lifetime(state, draft)?;
+    let WorkspaceState {
+        drafts,
+        channel_denials,
+        ..
+    } = state;
+    let entry = drafts
+        .get_mut(draft)
+        .into_iter()
+        .flat_map(|selection| &mut selection.entries)
+        .find(|entry| entry.id == file)
+        .ok_or(DraftFilesError::UnknownFile)?;
+    let source = match &entry.state {
+        EntryState::Selected(source) | EntryState::Failed(Some(source), _) => source,
+        EntryState::Failed(None, _) | EntryState::Transferring(..) | EntryState::Ready(_) => {
+            return Ok(entry.info());
+        }
+    }
+    .clone();
+    let limit = match (channel_denials.get(&draft.channel_id), policy) {
+        (Some(denial), _) => Err(UploadFailure::PermissionDenied(Some(
+            denial.response.clone(),
+        ))),
+        (None, UploadPolicy::Denied) => Err(UploadFailure::PermissionDenied(None)),
+        (None, UploadPolicy::Unknown) => Err(UploadFailure::PolicyUnavailable),
+        (None, UploadPolicy::Allowed { max_file_bytes })
+            if entry
+                .document
+                .size
+                .is_some_and(|size| size > max_file_bytes) =>
+        {
+            Err(UploadFailure::TooLarge(None))
+        }
+        (None, UploadPolicy::Allowed { max_file_bytes }) => Ok(max_file_bytes),
+    };
+    let max_size = match limit {
+        Ok(max_size) => max_size,
+        Err(failure) => {
+            entry.state = EntryState::failed(&source, failure);
+            return Ok(entry.info());
+        }
+    };
+    let (report, progress) = watch::channel(UploadProgress::Reading(0));
+    let length = entry.document.size.map(OnceLock::from).unwrap_or_default();
+    let attempt = Arc::new(Attempt {
+        cancel: lifetime.child_token(),
+        progress,
+        length,
+    });
+    entry.state = EntryState::Transferring(source.clone(), attempt.clone());
+    let snapshot = entry.info();
+    let owner = Arc::downgrade(owner);
+    let draft = draft.clone();
+    tauri::async_runtime::spawn(async move {
+        let result = tokio::select! {
+            biased;
+            _ = attempt.cancel.cancelled() => return,
+            result = transfer(&http, &attempt, &draft, source, max_size, report) => result,
+        };
+        complete(owner, &draft, file, &attempt, result.map_err(Into::into));
+    });
+    Ok(snapshot)
 }
 
 async fn transfer(

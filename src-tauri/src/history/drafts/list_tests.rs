@@ -429,6 +429,13 @@ fn populated_text_list_seeks_membership_and_reads_drafts_in_index_order() {
                 .collect::<rusqlite::Result<Vec<_>>>()
         };
         let fresh = explain()?;
+        let candidate_json = serde_json::json!([format!("{:026}", 5000), format!("s{:025}", 2), format!("z{:025}", 1)]).to_string();
+        let explain_files = || {
+            tx.prepare(&format!("EXPLAIN QUERY PLAN {FILE_DRAFT_CHANNELS}"))?
+                .query_map([TEAM, &candidate_json], |row| row.get::<_, String>(3))?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        };
+        let fresh_files = explain_files()?;
         tx.execute_batch("ANALYZE")?;
         let analyzed = explain()?;
         for (label, plan) in [("fresh", fresh), ("analyzed", analyzed)] {
@@ -438,6 +445,18 @@ fn populated_text_list_seeks_membership_and_reads_drafts_in_index_order() {
             assert!(plan.iter().any(|step| step.contains("(team_id=? AND channel_id=?)")));
             assert!(!plan.iter().any(|step| step.contains("TEMP B-TREE")));
         }
+        for (label, plan) in [("file fresh", fresh_files), ("file analyzed", explain_files()?)] {
+            println!("{label}: {}", plan.join("\n"));
+            assert!(plan.iter().any(|step| step.contains("SCAN json_each VIRTUAL TABLE")));
+            assert!(plan.iter().any(|step| step.contains("USING PRIMARY KEY (channel_id=?)")));
+            assert!(plan.iter().any(|step| step.contains("USING INDEX sidebar_active_direct_by_channel (channel_id=?")));
+            assert!(plan.iter().any(|step| step.contains("(team_id=? AND channel_id=?)")));
+            assert!(!plan.iter().any(|step| step.contains("composer_draft")));
+            assert!(!plan.iter().any(|step| step.contains("TEMP B-TREE")));
+        }
+        let candidates = file_draft_channels(tx, TEAM, &candidate_json)?;
+        assert_eq!(candidates.len(), 3);
+        assert_eq!(candidates.values().filter(|(_, visible)| *visible).count(), 2);
         Ok(())
     }).unwrap();
     let list = history.read_text_drafts(TEAM).unwrap();

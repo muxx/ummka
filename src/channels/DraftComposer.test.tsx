@@ -180,6 +180,7 @@ test("preview shows only ready files without transferring or submitting any atta
       ],
     }),
     remove: vi.fn(),
+    readDraftCollection: vi.fn(),
     close: vi.fn(),
     stage: vi.fn(),
     submit: vi.fn(),
@@ -189,12 +190,25 @@ test("preview shows only ready files without transferring or submitting any atta
   const workspace = createComposerFileWorkspace(async () => native, vi.fn());
   const attachments = workspace.draft({ channelId: "A" });
   await attachments.poll();
-  const { connection } = storage();
+  const { connection, rows } = storage();
+  rows.set("A/", { message: "Draft source", revision: "1" });
   const view = render(
     <DraftComposer {...inputs(connection)} attachments={attachments} />,
   );
   try {
-    await field();
+    const message = await field();
+    message.focus();
+    message.setSelectionRange(1, 6, "backward");
+    await waitFor(() => {
+      expect(native.read).toHaveBeenCalledTimes(2);
+      expect(attachments.snapshot().busy).toBe(false);
+    });
+    expect(document.activeElement).toBe(message);
+    expect([
+      message.selectionStart,
+      message.selectionEnd,
+      message.selectionDirection,
+    ]).toEqual([1, 6, "backward"]);
     fireEvent.click(screen.getByRole("button", { name: "Предпросмотр" }));
     const preview = within(
       screen.getByRole("region", { name: "Предпросмотр сообщения" }),

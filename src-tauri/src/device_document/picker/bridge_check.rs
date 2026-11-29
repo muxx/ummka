@@ -14,6 +14,7 @@ pub(crate) enum Choice {
     LatePicker,
     ObserveLatePicker,
     ReleaseLatePicker,
+    CompleteLatePicker,
     ComposerPair,
     ComposerReply,
 }
@@ -43,6 +44,17 @@ pub(crate) fn prepare_draft_picker_fixture(choice: Choice) -> Result<(), Present
                 return Err(PresentationError::Busy);
             }
             return Ok(());
+        }
+        Choice::CompleteLatePicker => {
+            let id = LATE_PICKER
+                .lock()
+                .unwrap()
+                .take()
+                .ok_or(PresentationError::Unavailable)?;
+            return ACTIVE
+                .deliver(id, Ok(vec![document("bridge-slow")?]))
+                .then_some(())
+                .ok_or(PresentationError::Unavailable);
         }
         _ => {}
     }
@@ -81,7 +93,9 @@ pub(super) fn show<R: Runtime>(
             *LATE_PICKER.lock().unwrap() = Some(id);
             return Ok(());
         }
-        Choice::ObserveLatePicker | Choice::ReleaseLatePicker => unreachable!(),
+        Choice::ObserveLatePicker | Choice::ReleaseLatePicker | Choice::CompleteLatePicker => {
+            unreachable!()
+        }
     };
     let selected = files.iter().map(|name| document(name)).collect();
     ACTIVE.deliver(id, selected);
