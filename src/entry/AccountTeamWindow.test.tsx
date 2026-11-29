@@ -74,6 +74,9 @@ function fixture(snapshot: JoinedTeams | null) {
       .fn<(signal?: AbortSignal) => Promise<boolean>>()
       .mockResolvedValue(true),
     subscribeToWorkspacePreferences: vi.fn(() => () => {}),
+    readSavedComposerPreferences: async () => ({
+      formattingBarHidden: { post: null, comment: null, edit: null },
+    }),
     signOutOnDevice: vi.fn().mockResolvedValue("removed"),
     close: vi.fn().mockResolvedValue(undefined),
   };

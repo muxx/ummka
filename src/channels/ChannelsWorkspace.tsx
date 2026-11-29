@@ -3628,6 +3628,7 @@ export function ChannelsWorkspace({
         connection={connection}
         channelId={target.id}
         rootId={rootId}
+        formattingKey={rootId && !selection ? "comment" : "post"}
         commands={{
           teamId: team.id,
           catalog: workspace.commandCatalog,

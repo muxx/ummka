@@ -66,6 +66,9 @@ async function fixture() {
     readStoredCommandCatalog: vi.fn().mockResolvedValue(null),
     refreshJoinedTeams,
     subscribeToWorkspacePreferences: () => () => {},
+    readSavedComposerPreferences: async () => ({
+      formattingBarHidden: { post: null, comment: null, edit: null },
+    }),
     refreshWorkspaceServerPolicy: async () => true,
     observeChannelEvents: async () => {},
     close: async () => {},

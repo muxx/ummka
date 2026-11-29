@@ -164,6 +164,7 @@ export function TimelinePost({
   addressed,
   continuation = false,
   inThread,
+  threadInbox,
   collapsedThreads,
   onOpenThread,
   expanded = false,
@@ -183,6 +184,7 @@ export function TimelinePost({
   addressed?: boolean;
   continuation?: boolean;
   inThread?: boolean;
+  threadInbox?: boolean;
   collapsedThreads?: boolean;
   onOpenThread?: (post: LocalPost) => void;
   expanded?: boolean;
@@ -208,6 +210,7 @@ export function TimelinePost({
       form={edit}
       language={locale}
       actions={own}
+      formattingKey={inThread && !threadInbox ? "edit" : "post"}
       workspace={own.files}
       upload={own.upload(edit.post.channelId)}
       readFiles={own.readFiles}
