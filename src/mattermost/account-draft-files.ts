@@ -39,6 +39,26 @@ type Snapshot = {
 type EditSnapshot = Snapshot & { retainedFileIds: string[] };
 type PostEditLocation = { channelId: string; postId: string };
 
+type DraftCollectionEntry = {
+  channelId: string;
+  rootId: string | null;
+  message: string;
+  editedAt: number | null;
+  files: { name: string; size: string | null }[];
+};
+
+export function readDraftCollection(
+  rid: number,
+  teamId: string,
+  workspace?: number,
+) {
+  return invoke<DraftCollectionEntry[]>("read_draft_collection", {
+    rid,
+    teamId,
+    workspace,
+  });
+}
+
 function address({ channelId, rootId }: DraftLocation) {
   return { channelId, rootId: rootId ?? null };
 }
@@ -99,6 +119,9 @@ export async function openDraftFileWorkspace(
     },
   };
   return {
+    readDraftCollection(teamId: string) {
+      return whileOpen(() => readDraftCollection(rid, teamId, workspace));
+    },
     choose: (draft: DraftLocation, policy: UploadPolicy) =>
       files.choose(address(draft), policy),
     read: (draft: DraftLocation) => files.read(address(draft)),

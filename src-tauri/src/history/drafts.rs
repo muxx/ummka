@@ -2,6 +2,7 @@ use super::{AccountHistory, HistoryError};
 use crate::rest::is_mattermost_id;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,11 +41,9 @@ pub enum DraftCommandAction {
 }
 
 const READ: &str = "SELECT message, revision, cleared_by_submission, command_pending FROM composer_draft WHERE channel_id=?1 AND root_id=?2";
-const LIST_TEXT_DRAFTS: &str =
-    "SELECT draft.channel_id, NULLIF(draft.root_id, ''), draft.message, draft.edited_at
-    FROM composer_draft AS draft
-    WHERE draft.message <> ''
-        AND EXISTS (SELECT 1 FROM joined_team WHERE team_id = ?1)
+macro_rules! visible_draft_channel {
+    () => {
+        "EXISTS (SELECT 1 FROM joined_team WHERE team_id = ?1)
         AND NOT EXISTS (
             SELECT 1 FROM channel_membership_change AS membership
             WHERE membership.channel_id = draft.channel_id AND membership.departed = 1
@@ -63,8 +62,23 @@ const LIST_TEXT_DRAFTS: &str =
                 WHERE channel.channel_id = draft.channel_id
                     AND channel.kind IN ('D', 'G') AND channel.delete_at = 0 AND sidebar.published = 1
             )
-        )
-    ORDER BY draft.edited_at DESC, draft.channel_id, draft.root_id";
+        )"
+    };
+}
+
+const LIST_TEXT_DRAFTS: &str = concat!(
+    "SELECT draft.channel_id, NULLIF(draft.root_id, ''), draft.message, draft.edited_at
+     FROM composer_draft AS draft WHERE draft.message <> '' AND ",
+    visible_draft_channel!(),
+    " ORDER BY draft.edited_at DESC, draft.channel_id, draft.root_id"
+);
+
+const FILE_DRAFT_CHANNELS: &str = concat!(
+    "SELECT draft.channel_id, membership.departed, membership.empty_revision, ",
+    visible_draft_channel!(),
+    " FROM (SELECT value AS channel_id FROM json_each(?2)) AS draft
+       LEFT JOIN channel_membership_change AS membership USING (channel_id)"
+);
 const SAVE: &str =
     "INSERT INTO composer_draft(channel_id, root_id, message, revision, cleared_by_submission, command_pending, edited_at)
     VALUES (?1, ?2, ?3, lower(hex(randomblob(16))), ?4, ?5,
@@ -108,6 +122,67 @@ fn empty_revision(tx: &Transaction<'_>, channel: &str) -> rusqlite::Result<Optio
         )
         .optional()?
         .flatten())
+}
+
+/// The empty text revision rotates on each confirmed membership transition.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum DraftMembership {
+    Active(Option<String>),
+    Departed,
+}
+
+impl DraftMembership {
+    fn from_row(row: &Row<'_>, departed: usize, revision: usize) -> rusqlite::Result<Self> {
+        if row.get::<_, Option<bool>>(departed)?.unwrap_or(false) {
+            Ok(Self::Departed)
+        } else {
+            Ok(Self::Active(row.get(revision)?))
+        }
+    }
+}
+
+pub(crate) fn draft_membership(
+    tx: &Transaction<'_>,
+    channel: &str,
+) -> rusqlite::Result<DraftMembership> {
+    Ok(tx
+        .prepare_cached(
+            "SELECT departed, empty_revision FROM channel_membership_change WHERE channel_id=?1",
+        )?
+        .query_row([channel], |row| DraftMembership::from_row(row, 0, 1))
+        .optional()?
+        .unwrap_or(DraftMembership::Active(None)))
+}
+
+pub(crate) fn file_draft_channels(
+    tx: &Transaction<'_>,
+    team: &str,
+    channels: &str,
+) -> rusqlite::Result<HashMap<String, (DraftMembership, bool)>> {
+    tx.prepare_cached(FILE_DRAFT_CHANNELS)?
+        .query_map([team, channels], |row| {
+            Ok((
+                row.get(0)?,
+                (DraftMembership::from_row(row, 1, 2)?, row.get(3)?),
+            ))
+        })?
+        .collect()
+}
+
+pub(crate) fn text_drafts(
+    tx: &Transaction<'_>,
+    team: &str,
+) -> rusqlite::Result<Vec<TextDraftListEntry>> {
+    tx.prepare_cached(LIST_TEXT_DRAFTS)?
+        .query_map([team], |row| {
+            Ok(TextDraftListEntry {
+                channel_id: row.get(0)?,
+                root_id: row.get(1)?,
+                message: row.get(2)?,
+                edited_at: row.get(3)?,
+            })
+        })?
+        .collect()
 }
 
 pub(super) fn root_key<'a>(channel: &str, root: Option<&'a str>) -> Result<&'a str, HistoryError> {
@@ -159,18 +234,7 @@ impl AccountHistory {
         if !is_mattermost_id(team) {
             return Err(HistoryError::InvalidDirectory);
         }
-        self.read(|tx| {
-            tx.prepare_cached(LIST_TEXT_DRAFTS)?
-                .query_map([team], |row| {
-                    Ok(TextDraftListEntry {
-                        channel_id: row.get(0)?,
-                        root_id: row.get(1)?,
-                        message: row.get(2)?,
-                        edited_at: row.get(3)?,
-                    })
-                })?
-                .collect()
-        })
+        self.read(|tx| text_drafts(tx, team))
     }
 
     pub fn read_draft(

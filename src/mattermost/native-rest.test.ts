@@ -99,6 +99,53 @@ test("a local read uses only this account's native resource and keeps an unknown
   await expect(account.readChannelWindow(localQuery)).resolves.toEqual(empty);
 });
 
+test.each([undefined, 42])(
+  "reads the draft collection through the signed owner and discards a late reply (workspace %s)",
+  async (workspace) => {
+    ipc.mockResolvedValueOnce(27);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "a".repeat(26),
+    );
+    if (workspace !== undefined) ipc.mockResolvedValueOnce(workspace);
+    const source =
+      workspace === undefined
+        ? account
+        : await account.openDraftFileWorkspace();
+    const teamId = "t".repeat(26);
+    const rows = [
+      {
+        channelId: localQuery.channelId,
+        rootId: null,
+        message: "draft",
+        files: [],
+        editedAt: null,
+      },
+    ];
+    ipc.mockResolvedValueOnce(rows);
+    await expect(source.readDraftCollection(teamId)).resolves.toEqual(rows);
+    expect(ipc).toHaveBeenLastCalledWith("read_draft_collection", {
+      rid: 27,
+      teamId,
+      workspace,
+    });
+
+    let finish!: (reply: typeof rows) => void;
+    ipc.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const late = source.readDraftCollection(teamId);
+    await account.close();
+    finish(rows);
+    await expect(late).rejects.toBe("cancelled");
+    await expect(source.readDraftCollection(teamId)).rejects.toBe(
+      "unknown_connection",
+    );
+  },
+);
+
 test.each(["edit", "delete"])(
   "closing the account drops a late %s confirmation",
   async (action) => {
@@ -768,6 +815,7 @@ test("passes the canonical installation and closes the exact native handle", asy
   expect("addOwnReaction" in connection).toBe(false);
   expect("removeOwnReaction" in connection).toBe(false);
   expect("openDraftFileWorkspace" in connection).toBe(false);
+  expect("readDraftCollection" in connection).toBe(false);
   expect("readPendingPosts" in connection).toBe(false);
   expect("confirmPostDelivery" in connection).toBe(false);
   expect("retireDeliveredPosts" in connection).toBe(false);
@@ -857,6 +905,7 @@ test("opens a native account by installation and user ID", async () => {
     "readCustomEmojiImage",
     "readCustomEmojiPage",
     "readDraft",
+    "readDraftCollection",
     "readFileAnchor",
     "readFileSearchPage",
     "readFollowedThreadState",
