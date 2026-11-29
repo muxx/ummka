@@ -55,10 +55,9 @@ pub(super) fn finish_online<R: Runtime>(view: &Webview<R>) {
     });
 }
 
-async fn verify<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), &'static str> {
+async fn verify<R: Runtime>(app: &tauri::AppHandle<R>, site: &str) -> Result<(), &'static str> {
     let sessions = app.state::<AccountSessions>();
-    let site = format!("{}/original-restart", origin(app)?);
-    let signed = open_transport(&site)
+    let signed = open_transport(site)
         .map_err(|_| "HTTP pool")?
         .for_account(&sessions, USER)
         .await
@@ -100,7 +99,17 @@ async fn verify<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), &'static st
 pub(super) fn finish_restart<R: Runtime>(webview: &Webview<R>) {
     let app = webview.app_handle().clone();
     tauri::async_runtime::spawn(async move {
-        let result = verify(&app).await;
+        let result = async {
+            let site = format!("{}/original-restart", origin(&app)?);
+            let result = verify(&app, &site).await;
+            let cleanup = app
+                .state::<AccountSessions>()
+                .forget(&site, USER)
+                .await
+                .map_err(|_| "remove fixture account");
+            result.and(cleanup)
+        }
+        .await;
         match &result {
             Ok(()) => println!("UMMKA_WEBVIEW_CHECK registry-removed"),
             Err(error) => eprintln!("UMMKA_WEBVIEW_CHECK FAIL original restart {error}"),
