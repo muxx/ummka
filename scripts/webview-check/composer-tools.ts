@@ -15,7 +15,6 @@ export async function checkComposerTools({
   const editor = reply.closest<HTMLElement>(".draft-box");
   if (!editor) throw Error("The thread composer has no toolbar");
   const ui = within(editor);
-  const emojiButton = ui.getByRole("button", { name: "Insert emoji" });
   const start = reply.value;
   const neighbor = channel.value;
   const selected = start.slice(0, 6);
@@ -44,6 +43,8 @@ export async function checkComposerTools({
     throw Error("Leaving preview lost the editor’s focus or selection");
 
   async function open() {
+    // Preview unmounts the composer controls. Activate the current button.
+    const emojiButton = ui.getByRole("button", { name: "Insert emoji" });
     flushSync(() =>
       fireEvent.click(emojiButton, {
         detail: dismissKeyboard ? 1 : 0,
@@ -68,7 +69,7 @@ export async function checkComposerTools({
       },
       { timeout: 8000 },
     );
-    return { dialog, search };
+    return { dialog, search, emojiButton };
   }
   const { dialog, search } = await open();
   flushSync(() =>
@@ -132,7 +133,7 @@ export async function checkComposerTools({
   await waitFor(() => {
     if (
       next.dialog.isConnected ||
-      document.activeElement !== emojiButton ||
+      document.activeElement !== next.emojiButton ||
       reply.selectionStart !== 3 ||
       reply.selectionEnd !== 8 ||
       reply.selectionDirection !== "backward" ||

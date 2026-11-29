@@ -7,6 +7,7 @@ export type JoinedTeam = {
   preferenceRank: number | null;
   roles?: string;
   groupConstrained?: boolean;
+  lastTeamIconUpdate?: number;
 };
 
 export type JoinedTeams = { teams: JoinedTeam[]; selectedTeam: string | null };
@@ -33,6 +34,9 @@ export function projectJoinedTeams({
     displayName: team.displayName,
     preferenceRank: ranks.get(team.id) ?? null,
     ...(membership.roles === undefined ? {} : { roles: membership.roles }),
+    ...(team.lastTeamIconUpdate
+      ? { lastTeamIconUpdate: team.lastTeamIconUpdate }
+      : {}),
   }));
 }
 

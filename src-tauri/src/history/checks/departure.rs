@@ -50,6 +50,7 @@ pub(super) fn seed_sidebar(view: &mut AccountHistory) -> Result<(), HistoryError
         preference_rank: None,
         roles: None,
         group_constrained: None,
+        last_team_icon_update: None,
     });
     let load = view.begin_team_directory_load()?;
     assert!(view.store_team_directory(load, &teams, None)?);

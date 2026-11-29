@@ -134,6 +134,7 @@ mod tests {
                 preference_rank: None,
                 roles: None,
                 group_constrained: None,
+                last_team_icon_update: None,
             })
             .collect::<Vec<_>>();
         let load = view.begin_team_directory_load().unwrap();

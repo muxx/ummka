@@ -28,6 +28,7 @@ fn team() -> DirectoryTeam {
         preference_rank: None,
         roles: None,
         group_constrained: None,
+        last_team_icon_update: None,
     }
 }
 fn preferences(
