@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
+import { channelPostChanges } from "../mattermost/channel-post-records.ts";
 import { openThreadInbox, type ParkedThreadWindow } from "./thread-inbox.ts";
 
 type Reader = Parameters<typeof openThreadInbox>[0];
@@ -757,6 +758,76 @@ test("parks four windows within one inbox and removes them on access loss or clo
   const replacement = openThreadInbox(account, teamId);
   expect(replacement.takeWindow(channelId, b.id)).toBeUndefined();
 });
+
+test.each(["compact", "equal"])(
+  "a parked thread preserves complete reaction information across %s observations",
+  async (scenario) => {
+    const { account } = setup();
+    const history = createChannelHistoryChanges();
+    const view = openThreadInbox(account, teamId, history.subscribe);
+    const { id, channelId } = observedRoot;
+    const reaction = {
+      postId: id,
+      channelId,
+      userId: observedRoot.userId,
+      emojiName: "wave",
+      createAt: 2,
+      updateAt: 2,
+      deleteAt: 0,
+      remoteId: "",
+    };
+    const latest = { ...observedRoot, updateAt: 3 };
+    const compact = { ...visibleA, post: latest };
+    account.readFollowedThreads.mockResolvedValue(page([compact]));
+    await view.show("followed");
+    view.parkWindow({
+      place: { top: 0, atEnd: true },
+      replies: {
+        root:
+          scenario === "compact"
+            ? observedRoot
+            : { ...latest, reactions: [reaction] },
+        replies: [],
+        up: { status: "end" },
+        down: { status: "end" },
+        cardRevisions: new Map(),
+      },
+    });
+
+    function deliver(includeReaction: boolean, startedAt: number) {
+      const root = { ...latest, rootId: "", messageSource: undefined };
+      const post = includeReaction
+        ? { ...root, hasReactions: true, metadata: { reactions: [reaction] } }
+        : root;
+      history.notify(
+        channelId,
+        undefined,
+        channelPostChanges(channelId, { order: [id], posts: { [id]: post } }),
+        [id],
+        startedAt,
+      );
+    }
+
+    if (scenario === "compact") {
+      deliver(true, 10);
+      expect(view.getSnapshot().page.rows?.[0].post?.reactions).toEqual([
+        reaction,
+      ]);
+      view.hide();
+      await view.show("followed");
+      expect(view.getSnapshot().page.rows?.[0].post?.reactions).toEqual([
+        reaction,
+      ]);
+    } else {
+      deliver(false, 20);
+      deliver(true, 10);
+      expect(view.takeWindow(channelId, id)?.replies.root.reactions).toEqual(
+        [],
+      );
+    }
+    view.close();
+  },
+);
 
 test("a confirmed root deletion drops its parked window only in the observing account", async () => {
   const { account } = setup();

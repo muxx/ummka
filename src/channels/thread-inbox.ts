@@ -91,13 +91,25 @@ function withKnownFileNames(post: Root, prior?: Root | null): Root {
     : post;
 }
 
-function updatedPost(prior: LocalPost, change: ChannelPostChange | undefined) {
+function updatedPost(
+  prior: LocalPost,
+  change: ChannelPostChange | undefined,
+  allowEqualReactions: boolean,
+) {
   if (
     change?.kind !== "save" ||
     change.rootId !== prior.rootId ||
-    change.updateAt <= prior.updateAt
+    change.updateAt < prior.updateAt
   )
     return prior;
+  if (change.updateAt === prior.updateAt) {
+    const { reactions } = change;
+    return allowEqualReactions &&
+      reactions !== undefined &&
+      reactions !== prior.reactions
+      ? { ...prior, reactions }
+      : prior;
+  }
   const { kind: _kind, ...post } = change;
   return mergePostObservation(prior, post, "keep");
 }
@@ -132,6 +144,11 @@ export function openThreadInbox(
   >();
   const roots = new Map<string, { order: number; post: Row["post"] }>();
   const parked = new Map<string, ParkedThreadWindow>();
+  // A reaction list survives partial post updates and carries its read order with it.
+  const reactionReadTimes = new WeakMap<
+    NonNullable<LocalPost["reactions"]>,
+    number
+  >();
   const historySubscriptions = new Map<string, () => void>();
   const pending = new Map<
     Key,
@@ -218,10 +235,16 @@ export function openThreadInbox(
       order = prior.order;
     }
     if (post && prior?.post) {
-      post =
-        post.updateAt < prior.post.updateAt
-          ? prior.post
-          : withKnownFileNames(post, prior.post);
+      if (post.updateAt < prior.post.updateAt) post = prior.post;
+      else {
+        post = withKnownFileNames(post, prior.post);
+        if (
+          post.channelId === prior.post.channelId &&
+          post.reactions === undefined &&
+          prior.post.reactions !== undefined
+        )
+          post = { ...post, reactions: prior.post.reactions };
+      }
     }
     if (!post) discardRootWindow(id);
     roots.set(id, { order, post });
@@ -286,16 +309,38 @@ export function openThreadInbox(
       if (historySubscriptions.has(channelId)) continue;
       historySubscriptions.set(
         channelId,
-        subscribeToHistory(channelId, (_source, changes) => {
-          if (changes?.length) observeParkedPosts(channelId, changes);
-        }),
+        subscribeToHistory(
+          channelId,
+          (_source, changes, _order, signedReadStartedAt) => {
+            if (changes?.length)
+              observeParkedPosts(channelId, changes, signedReadStartedAt);
+          },
+        ),
       );
     }
   }
   function observeParkedPosts(
     channelId: string,
     changes: readonly ChannelPostChange[],
+    signedReadStartedAt?: number,
   ) {
+    function update(prior: LocalPost, change: ChannelPostChange | undefined) {
+      const priorRead =
+        prior.reactions && reactionReadTimes.get(prior.reactions);
+      const allowEqualReactions =
+        priorRead === undefined ||
+        (signedReadStartedAt !== undefined && signedReadStartedAt > priorRead);
+      const next = updatedPost(prior, change, allowEqualReactions);
+      if (
+        change?.kind === "save" &&
+        next !== prior &&
+        signedReadStartedAt !== undefined &&
+        next.reactions !== undefined &&
+        next.reactions === change.reactions
+      )
+        reactionReadTimes.set(next.reactions, signedReadStartedAt);
+      return next;
+    }
     const byId = new Map(
       changes
         .filter((change) => change.channelId === channelId)
@@ -309,10 +354,10 @@ export function openThreadInbox(
         revokeRoot(root.id);
         continue;
       }
-      const nextRoot = updatedPost(root, rootChange);
+      const nextRoot = update(root, rootChange);
       const nextReplies = replies.flatMap((reply) => {
         const change = byId.get(reply.id);
-        return change?.kind === "remove" ? [] : [updatedPost(reply, change)];
+        return change?.kind === "remove" ? [] : [update(reply, change)];
       });
       if (
         nextRoot === root &&
