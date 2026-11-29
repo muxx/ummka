@@ -140,6 +140,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::history::begin_channel_history_load,
             rest_ipc::history::begin_own_post_history_change,
             rest_ipc::history::store_own_post_history_change,
+            rest_ipc::history::retry_own_post_history_change,
             rest_ipc::history::store_channel_history_page,
             rest_ipc::history::store_channel_history_changes,
             rest_ipc::history::cancel_channel_history_load,

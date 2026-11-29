@@ -99,6 +99,28 @@ impl Session {
         Ok(active)
     }
 
+    /// Release a retained result if the parent login retires before the WebView closes.
+    pub(super) fn retain_until_retired<T: Resource>(
+        self: &Arc<Self>,
+        resource: T,
+        released: CancellationToken,
+    ) -> Result<ResourceId, ExchangeError> {
+        let id = self.open_resources()?.add(resource);
+        let owner = Arc::downgrade(self);
+        let lifetime = self.lifetime.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::select! {
+                _ = released.cancelled() => {},
+                _ = lifetime.cancelled() => {
+                    if let Some(owner) = owner.upgrade() {
+                        let _ = owner.resources.lock().unwrap().take::<T>(id);
+                    }
+                }
+            }
+        });
+        Ok(id)
+    }
+
     pub(super) fn prepare(&self) -> Result<ResourceId, ExchangeError> {
         let mut active = self.open_resources()?;
         Ok(active.add(Exchange {

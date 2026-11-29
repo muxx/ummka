@@ -115,6 +115,7 @@ import { readOwnChannelMembership } from "./own-channel-membership.ts";
 import {
   assertOwnPostTarget,
   ConfirmedPostHistoryError,
+  type ConfirmedPostHistoryRetry,
   deleteOwnPost,
   type OwnPostEdit,
   type OwnPostTarget,
@@ -288,6 +289,60 @@ export async function openAccountRestConnection(
   };
   let latestPolicyRead: symbol | undefined;
   let liveFileUpload: ServerPolicy["fileUpload"];
+  function retainedOwnPostCommit(
+    load: number,
+    change: Extract<ReturnType<typeof channelPostChange>, { kind: "remove" }>,
+  ): ConfirmedPostHistoryRetry {
+    const { channelId } = change;
+    const retry: ConfirmedPostHistoryRetry = {
+      apply(signal) {
+        return withAccountLifetime(
+          (active) =>
+            historyChanges.publishAfterCommit(channelId, async () => {
+              active.throwIfAborted();
+              let commit:
+                | { kind: "removed" | "unavailable" }
+                | { retry: number };
+              try {
+                commit = await invoke("retry_own_post_history_change", {
+                  rid,
+                  load,
+                });
+              } catch (error) {
+                active.throwIfAborted();
+                if (error === "invalid_exchange_state")
+                  throw new ConfirmedPostHistoryError(error, retry);
+                if (
+                  error === "unknown_history_load" ||
+                  error === "session_unavailable"
+                )
+                  return "unavailable";
+                throw new ConfirmedPostHistoryError(error);
+              }
+              active.throwIfAborted();
+              if ("retry" in commit)
+                throw new ConfirmedPostHistoryError(
+                  "history_storage_unavailable",
+                  retry,
+                );
+              if (commit.kind !== "removed") return "unavailable";
+              historyChanges.notify(channelId, active, [change]);
+              return "applied";
+            }),
+          signal,
+        );
+      },
+      async dispose() {
+        try {
+          await historyWriter.cancel(load);
+        } catch (error) {
+          if (error !== "unknown_history_load") throw error;
+        }
+      },
+    };
+    return retry;
+  }
+
   async function changeOwnPostHistory(
     target: OwnPostTarget,
     submit: (
@@ -316,7 +371,8 @@ export async function openAccountRestConnection(
       return historyChanges.publishAfterCommit(channelId, async () => {
         type OwnPostCommit =
           | { kind: "current"; post: LocalPost }
-          | { kind: "removed" | "unavailable" };
+          | { kind: "removed" | "unavailable" }
+          | { retry: number };
         let commit: OwnPostCommit;
         try {
           active.throwIfAborted();
@@ -333,7 +389,20 @@ export async function openAccountRestConnection(
           active.throwIfAborted();
           throw new ConfirmedPostHistoryError(error);
         }
+        if ("retry" in commit && change.kind === "remove") {
+          const retry = retainedOwnPostCommit(commit.retry, change);
+          if (active.aborted) {
+            await retry.dispose().catch(() => {});
+            active.throwIfAborted();
+          }
+          throw new ConfirmedPostHistoryError(
+            "history_storage_unavailable",
+            retry,
+          );
+        }
         active.throwIfAborted();
+        if ("retry" in commit)
+          throw new ConfirmedPostHistoryError("invalid_history_result");
         const saved =
           commit.kind === "current" && change.kind === "save"
             ? { ...commit.post, kind: "save" as const }

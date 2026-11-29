@@ -74,6 +74,7 @@
     "allow-begin-channel-history-load",
     "allow-begin-own-post-history-change",
     "allow-store-own-post-history-change",
+    "allow-retry-own-post-history-change",
     "allow-store-channel-history-page",
     "allow-store-channel-history-changes",
     "allow-cancel-channel-history-load",
