@@ -84,6 +84,7 @@ import { checkMentionLimit } from "./mention-limit.ts";
 import { checkMentionText } from "./mention-text.ts";
 import { checkMobileFilePolicy } from "./mobile-file-policy.ts";
 import { checkNamedRoutes } from "./named-channel.ts";
+import { checkOwnChannelJoinRequests } from "./own-channel-join-request.ts";
 import { checkPostAttributionPriority } from "./post-attribution-priority.ts";
 import {
   checkPostCollections,
@@ -1561,6 +1562,15 @@ if (version === "12.1.0") {
     `Mattermost ${version} verified that all three own join request methods are unavailable.`,
   );
 }
+await checkOwnChannelJoinRequests(
+  version,
+  target.channelId,
+  {
+    config: new Configuration({ basePath: base, accessToken: readerToken }),
+    id: reader.id,
+  },
+  { config: session, id: user.id },
+);
 const membershipsAfterPreview = await closedReader.getChannelMembersForUser({
   teamId: team.id,
   userId: "me",

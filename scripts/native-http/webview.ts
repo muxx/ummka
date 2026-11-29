@@ -3133,6 +3133,7 @@ export function webviewServers(
         "own-channel-join-GET",
         "own-channel-join-DELETE",
         "absent-own-request-GET",
+        "absent-own-request-GET",
         "absent-own-request-DELETE",
         "own-channel-join-error-403",
         "own-channel-join-error-404",
