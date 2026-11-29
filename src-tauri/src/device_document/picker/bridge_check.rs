@@ -10,6 +10,8 @@ pub(crate) enum Choice {
     HeldUpload,
     Cancel,
     HeldPicker,
+    ComposerPair,
+    ComposerReply,
 }
 
 static NEXT: Mutex<Option<Choice>> = Mutex::new(None);
@@ -39,6 +41,8 @@ pub(super) fn show<R: Runtime>(
         Choice::Retry => &["bridge-retry"],
         Choice::Denied => &["bridge-denied"],
         Choice::HeldUpload => &["bridge-hold"],
+        Choice::ComposerPair => &["composer-slow", "composer-ready"],
+        Choice::ComposerReply => &["composer-reply"],
         Choice::Cancel => {
             ACTIVE.deliver(id, Err(PresentationError::Cancelled));
             return Ok(());

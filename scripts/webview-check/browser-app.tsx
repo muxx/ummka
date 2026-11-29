@@ -17,6 +17,10 @@ import {
   openChannelNavigation,
 } from "./account-team-window.tsx";
 import { checkAvailableDirectoryWindow } from "./available-directory-window.ts";
+import {
+  checkChannelFilePicker,
+  checkThreadFilePicker,
+} from "./composer-file-picker.ts";
 import { fixtureStep } from "./fixture-step.ts";
 import { systemReply, systemRoot } from "./link-examples.ts";
 import { checkModalScroll } from "./modal-scroll.ts";
@@ -53,16 +57,27 @@ async function workspaceFixtureStep(
     | "search-result-back"
     | "allow-design-posts"
     | "table-back"
+    | "attachment-search-input"
+    | "attachment-search-submit"
+    | "attachment-search-results"
     | "copy-true"
     | "copy-false"
     | "copy-unset",
+  target?: HTMLElement,
 ) {
+  const query = new URLSearchParams({ step });
+  if (target) {
+    const rect = target.getBoundingClientRect();
+    const x = Math.round((rect.left + rect.width / 2) * devicePixelRatio);
+    const y = Math.round((rect.top + rect.height / 2) * devicePixelRatio);
+    query.set("case", `${x},${y}`);
+  }
   const control = await openNativeRestConnection(
     `https://127.0.0.1:${controlPort}`,
   );
   try {
     const response = await control.fetchApi(
-      `${control.basePath}/api/v4/system/ping?step=${step}`,
+      `${control.basePath}/api/v4/system/ping?${query}`,
     );
     if (response.status !== 204)
       throw Error("The workspace fixture did not accept " + step);
@@ -114,6 +129,8 @@ async function checkThreadReply(
   host: HTMLElement,
   opener: HTMLElement,
   townDraft: HTMLTextAreaElement,
+  server: string,
+  controlPort: string,
 ) {
   const ui = within(host);
   openThreadFromMessageMenu(opener);
@@ -151,6 +168,9 @@ async function checkThreadReply(
     "button",
     { name: "Following", pressed: true },
     { timeout: 10_000 },
+  );
+  await fixtureStep("thread-file-picker", () =>
+    checkThreadFilePicker(field, server, controlPort),
   );
   flushSync(() =>
     fireEvent.click(thread.getByRole("button", { name: "Close thread" })),
@@ -291,6 +311,9 @@ async function checkBrowserWorkspace(
   } finally {
     await delivery.close();
   }
+  await fixtureStep("channel-file-picker", () =>
+    checkChannelFilePicker(townDraft, server, controlPort),
+  );
   flushSync(() =>
     fireEvent.input(townDraft, {
       target: { value: "Draft from the channel window" },
@@ -372,7 +395,7 @@ async function checkBrowserWorkspace(
   if (town.getClientRects().length || document.activeElement === townDraft)
     throw Error("The compact thread did not take over the conversation");
   await verifyWorkspaceBack(host, controlPort, townActions, townDraft);
-  await checkThreadReply(host, townActions, townDraft);
+  await checkThreadReply(host, townActions, townDraft, server, controlPort);
   return townDraft;
 }
 
@@ -391,12 +414,20 @@ async function checkBrowserSearchAndChannels(
   if (document.activeElement !== terms)
     throw Error("The online search dialog did not focus the query");
   checkModalScroll(terms);
+  if (isAndroid)
+    await fixtureStep("attachment-search-real-input", () =>
+      workspaceFixtureStep(controlPort, "attachment-search-input", terms),
+    );
   flushSync(() =>
     fireEvent.input(terms, { target: { value: "window fixture" } }),
   );
-  flushSync(() =>
-    fireEvent.click(dialog.getByRole("button", { name: "Search" })),
-  );
+  const submit = dialog.getByRole("button", { name: "Search" });
+  if (isAndroid) {
+    submit.scrollIntoView({ block: "nearest", behavior: "instant" });
+    await fixtureStep("attachment-search-real-submit", () =>
+      workspaceFixtureStep(controlPort, "attachment-search-submit", submit),
+    );
+  } else flushSync(() => fireEvent.click(submit));
   let results = within(
     await ui.findByRole(
       "complementary",
@@ -407,6 +438,8 @@ async function checkBrowserSearchAndChannels(
   await results.findByRole("button", {
     name: "Search found this fixture post",
   });
+  if (isAndroid)
+    await workspaceFixtureStep(controlPort, "attachment-search-results");
   results = await verifySearchAttachment(host, controlPort, townDraft);
   flushSync(() =>
     fireEvent.click(results.getByRole("button", { name: /Messages/ })),

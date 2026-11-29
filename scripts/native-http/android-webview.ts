@@ -42,6 +42,7 @@ export type AndroidIme = {
   show: TapAndroid;
   back: (presses?: 1 | 2) => Promise<void>;
 };
+export type AssertAndroidIme = (shown: boolean, phase: string) => Promise<void>;
 export type OnAndroidInputReady = (
   send: SendAndroidKey,
   swipe: SwipeAndroid,
@@ -50,6 +51,7 @@ export type OnAndroidInputReady = (
   swipePreview: PreviewSwipeAndroid,
   tap: TapAndroid,
   ime: AndroidIme,
+  assertIme: AssertAndroidIme,
 ) => void;
 
 export async function launchWebview(
@@ -258,6 +260,7 @@ export async function launchWebview(
         await waitForIme(false, "after the keyboard's Back");
       },
     },
+    waitForIme,
   );
   assert.match(
     await adb("shell", "am", "start", "-W", "-n", activity),

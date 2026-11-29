@@ -18,6 +18,19 @@ function storage(initial: ComposerDraft = empty) {
 }
 afterEach(() => vi.useRealTimers());
 
+test("a file-only draft with no text row reaches staging with a null revision", async () => {
+  const store = storage();
+  const editor = await openDraftEditor(store, channel);
+  const refused = { kind: "notStaged", draft: empty } as const;
+  const submitFiles = vi.fn().mockResolvedValue(refused);
+  const prepared = await editor.prepareSubmission(undefined, submitFiles);
+  expect(prepared?.revision).toBeNull();
+  await expect(prepared?.submitPost()).resolves.toBe(refused);
+  expect(submitFiles).toHaveBeenCalledExactlyOnceWith(null);
+  expect(store.saveDraft).not.toHaveBeenCalled();
+  expect(store.submitDraft).not.toHaveBeenCalled();
+});
+
 test.each(["flush", "refresh", "submit"] as const)(
   "keeps the user's reverted text when SQLite committed a write whose reply was lost (%s)",
   async (operation) => {
