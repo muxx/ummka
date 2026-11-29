@@ -331,6 +331,7 @@ export async function openAccountRestConnection(
       active.throwIfAborted();
       if (reservation === null) throw new ComposerPreferenceBusyError();
       const confirmed = await readWhileOpen(() => write(active), active);
+      active.throwIfAborted();
       // After handoff, the acknowledged change belongs to this account transaction.
       await readWhileOpen(() =>
         invoke<void>("store_composer_preference", { rid, reservation }),

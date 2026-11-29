@@ -1706,6 +1706,49 @@ test("aborting a pending reservation releases its handle before any write", asyn
   }
 });
 
+test("an abort after the signed acknowledgement but before SQLite handoff releases the preference", async () => {
+  ipc.mockResolvedValueOnce(18);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/mm",
+    "a".repeat(26),
+  );
+  const abort = new AbortController();
+  const reason = Error("Withdrawn acknowledged settings choice");
+  const write = vi
+    .spyOn(PreferencesApi.prototype, "updatePreferencesRaw")
+    .mockResolvedValue({
+      raw: Response.json({ status: "OK" }),
+      value() {
+        const acknowledged = Promise.resolve({ status: "OK" });
+        // Let the signed response, preference helper and account check unwind.
+        // Withdraw before the last continuation dispatches SQLite.
+        void acknowledged
+          .then(() => {})
+          .then(() => {})
+          .then(() => {})
+          .then(() => abort.abort(reason));
+        return acknowledged;
+      },
+    });
+  try {
+    ipc.mockResolvedValueOnce(19);
+    await expect(
+      account.updateEmojiTonePreference("1F3FB", abort.signal),
+    ).rejects.toBe(reason);
+    expect(write).toHaveBeenCalledOnce();
+    expect(ipc.mock.calls.slice(1)).toEqual([
+      [
+        "begin_composer_preference_write",
+        { rid: 18, change: { kind: "emojiTone", tone: "1F3FB" } },
+      ],
+      ["end_composer_preference_write", { rid: 18, reservation: 19 }],
+    ]);
+  } finally {
+    write.mockRestore();
+    await account.close();
+  }
+});
+
 test("only an explicit local sign-out sends the device command", async () => {
   ipc
     .mockResolvedValueOnce(27)
