@@ -11,10 +11,21 @@ import {
 import { isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { SidebarPreferences } from "../mattermost/workspace-preferences.ts";
+import {
+  type ComposerEmojiAccount,
+  ComposerEmojiPicker,
+} from "./ComposerEmojiPicker.tsx";
+import {
+  ComposerFormatRow,
+  ComposerPreview,
+  ComposerToolButtons,
+  composerLinkLabel,
+} from "./ComposerTools.tsx";
 import { composerEnter } from "./composer-enter.ts";
 import {
   composerFileCopy,
   draftFileAnnouncement,
+  draftFileName,
 } from "./composer-file-copy.ts";
 import {
   type ComposerDraftFiles,
@@ -29,6 +40,7 @@ import {
 import { draftCopy } from "./draft-copy.ts";
 import { openVisibleDraft, type VisibleDraft } from "./open-visible-draft.ts";
 import { PendingCommandActions } from "./PendingCommandActions.tsx";
+import { useComposerTools } from "./use-composer-tools.ts";
 import { type DraftSendContext, useDraftSend } from "./use-draft-send.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -55,7 +67,8 @@ type DraftOwner = {
   connection: Pick<
     WorkspaceConnection,
     "readDraft" | "saveDraft" | "submitDraft" | "rid"
-  >;
+  > &
+    ComposerEmojiAccount;
   channelId: string;
   rootId?: string;
 };
@@ -138,6 +151,7 @@ function DraftPlace({ connection, channelId, rootId, ...field }: Props) {
     return (
       <DraftField
         editor={result}
+        emojiAccount={connection}
         channelId={channelId}
         switchedAt={switchedAt}
         afterRetry={attempt > 0}
@@ -169,6 +183,7 @@ function DraftPlace({ connection, channelId, rootId, ...field }: Props) {
 
 function DraftField({
   editor,
+  emojiAccount,
   attachments,
   upload,
   channelId,
@@ -186,6 +201,7 @@ function DraftField({
   replyFocus,
 }: FieldProps & {
   editor: VisibleDraft;
+  emojiAccount: ComposerEmojiAccount;
   channelId: string;
   afterRetry: boolean;
   switchedAt: number | undefined;
@@ -215,22 +231,6 @@ function DraftField({
     attachments?.snapshot ?? noFiles,
   );
   const checkButton = useRef<HTMLButtonElement>(null);
-  useEffect(
-    () =>
-      attachments?.observe(conversation.name, {
-        visible: () => Boolean(fieldRef.current?.getClientRects().length),
-        notify: (notice) =>
-          announceFile(draftFileAnnouncement(notice, language)),
-        beforeResyncPublish() {
-          if (
-            checkButton.current &&
-            document.activeElement === checkButton.current
-          )
-            fieldRef.current?.focus({ preventScroll: true });
-        },
-      }),
-    [attachments, conversation.name, fieldRef, language, announceFile],
-  );
   const [focusRequest, requestFocus] = useState(afterRetry ? 1 : 0);
   const retryButton = useRef<HTMLButtonElement>(null);
   const id = useId();
@@ -300,6 +300,61 @@ function DraftField({
     const stageFiles = attachments?.prepareSubmission();
     void sending.begin(amended, textRevision, stageFiles);
   }
+  function changeMessage(message: string) {
+    setSendError("");
+    sending.clearFeedback();
+    editor.edit(message);
+  }
+  const readyFiles = (files?.files ?? []).flatMap((file) =>
+    file.upload.kind === "ready"
+      ? [
+          {
+            id: file.upload.id,
+            name: draftFileName(file),
+            image: file.document.mimeType?.startsWith("image/"),
+          },
+        ]
+      : [],
+  );
+  const toolsDisabled = sending.busy || Boolean(pending) || state.conflict;
+  const tools = useComposerTools({
+    field: fieldRef,
+    message: state.message,
+    change: changeMessage,
+    disabled: toolsDisabled,
+    readyFiles: readyFiles.length > 0,
+    linkLabel: composerLinkLabel(language),
+    submit: () => submit(),
+  });
+  useEffect(
+    () =>
+      attachments?.observe(conversation.name, {
+        visible: () =>
+          Boolean(
+            fieldRef.current?.closest(".draft-box")?.getClientRects().length,
+          ),
+        notify: (notice) =>
+          announceFile(draftFileAnnouncement(notice, language)),
+        beforeResyncPublish() {
+          if (
+            checkButton.current &&
+            document.activeElement === checkButton.current
+          )
+            (fieldRef.current?.hidden
+              ? tools.previewRef.current
+              : fieldRef.current
+            )?.focus({ preventScroll: true });
+        },
+      }),
+    [
+      attachments,
+      conversation.name,
+      fieldRef,
+      language,
+      announceFile,
+      tools.previewRef,
+    ],
+  );
   const empty = !state.stored.message;
   const conflictTitle = !empty
     ? copy.changed
@@ -549,9 +604,15 @@ function DraftField({
           {sendError}
         </p>
       )}
-      <div className="draft-box">
+      <div className="draft-box" onKeyDownCapture={tools.keyDown}>
+        <ComposerFormatRow
+          language={language}
+          tools={tools}
+          disabled={toolsDisabled}
+        />
         <textarea
           ref={fieldRef}
+          hidden={tools.preview}
           rows={1}
           aria-label={label}
           placeholder={label}
@@ -574,14 +635,17 @@ function DraftField({
             if (decision.kind === "submit" && !pending)
               submit(decision.message);
           }}
-          onChange={(event) => {
-            setSendError("");
-            sending.clearFeedback();
-            editor.edit(event.currentTarget.value);
-          }}
+          onChange={(event) => changeMessage(event.currentTarget.value)}
           onBlur={() => {
             void editor.flush().catch(() => {});
           }}
+        />
+        <ComposerPreview
+          language={language}
+          tools={tools}
+          message={state.message}
+          files={readyFiles}
+          inThread={Boolean(editor.location.rootId)}
         />
         {attachments && files?.syncFailed && (
           <p className="draft-attachment-hold">
@@ -604,7 +668,7 @@ function DraftField({
             </button>
           </p>
         )}
-        {attachments && files && (
+        {!tools.preview && attachments && files && (
           <DraftAttachmentList
             language={language}
             thread={Boolean(editor.location.rootId)}
@@ -623,37 +687,46 @@ function DraftField({
           />
         )}
         <div className="draft-send-row">
-          {attachments && upload?.kind === "allowed" && !files?.denied && (
-            <button
-              className="draft-attach"
-              type="button"
-              aria-label={fileCopy.attach}
-              aria-describedby={holdId}
-              title={fileCopy.attach}
-              aria-disabled={
-                !online ||
-                files?.busy ||
-                Boolean(holdId) ||
-                sending.busy ||
-                Boolean(pending) ||
-                undefined
-              }
-              onClick={() => {
-                if (
-                  !online ||
-                  files?.busy ||
-                  files?.syncFailed ||
-                  sending.busy ||
-                  pending
-                )
-                  return;
-                setFileAnnouncement(null);
-                void attachments.choose(upload);
-              }}
-            >
-              <DraftFileIcon name="attachment" />
-            </button>
-          )}
+          <ComposerToolButtons
+            language={language}
+            tools={tools}
+            disabled={toolsDisabled}
+            attachment={
+              attachments &&
+              upload?.kind === "allowed" &&
+              !files?.denied && (
+                <button
+                  className="draft-attach"
+                  type="button"
+                  aria-label={fileCopy.attach}
+                  aria-describedby={holdId}
+                  title={fileCopy.attach}
+                  aria-disabled={
+                    !online ||
+                    files?.busy ||
+                    Boolean(holdId) ||
+                    sending.busy ||
+                    Boolean(pending) ||
+                    undefined
+                  }
+                  onClick={() => {
+                    if (
+                      !online ||
+                      files?.busy ||
+                      files?.syncFailed ||
+                      sending.busy ||
+                      pending
+                    )
+                      return;
+                    setFileAnnouncement(null);
+                    void attachments.choose(upload);
+                  }}
+                >
+                  <DraftFileIcon name="attachment" />
+                </button>
+              )
+            }
+          />
           {blockedByFiles && !holdId && (
             <small id={fileStateId}>{blockReason}</small>
           )}
@@ -679,6 +752,15 @@ function DraftField({
             <SendIcon />
           </button>
         </div>
+        {tools.emoji && (
+          <ComposerEmojiPicker
+            account={emojiAccount}
+            anchor={tools.emoji.anchor}
+            keyboard={tools.emoji.keyboard}
+            language={language}
+            close={tools.closeEmoji}
+          />
+        )}
       </div>
       {pending && !state.conflict && state.stored.revision && (
         <PendingCommandActions

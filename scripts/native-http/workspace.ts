@@ -6,6 +6,10 @@ import {
   systemRoot as townRoot,
 } from "../webview-check/link-examples.ts";
 import { composerFileIds } from "./composer-file-picker.ts";
+import {
+  emojiCatalogIds,
+  emojiCatalogPng,
+} from "./emoji-catalog-fixture-data.ts";
 
 const team = "Team0123456789012345678901";
 const town = "c".repeat(26);
@@ -19,6 +23,14 @@ const townMessage =
 const cardEmbed = { embeds: [{ type: "message_attachment" }] };
 const self = "s".repeat(26);
 const directCategory = "m".repeat(26);
+type FixtureGroup = {
+  id: string;
+  name: string;
+  display_name: string;
+  message: string;
+  postId: string;
+  shown?: boolean;
+};
 
 const townRoom = {
   id: town,
@@ -125,6 +137,7 @@ export async function respondToWorkspace(
     browserToken = "fixture-browser-action",
     creation,
     visible,
+    groups = [],
   }: {
     joinedPublicRoom?: boolean;
     systemLinks?: boolean;
@@ -133,6 +146,7 @@ export async function respondToWorkspace(
     browserToken?: string;
     creation?: { channel?: typeof publicRoom };
     visible?: { selfOpenedAt?: string };
+    groups?: readonly FixtureGroup[];
   } = {},
 ): Promise<string | undefined> {
   function json(value: unknown, name: string, status = 200) {
@@ -157,6 +171,63 @@ export async function respondToWorkspace(
   const base = "/browser-action-check/api/v4/";
   if (!url.pathname.startsWith(base)) return;
   const path = url.pathname.slice(base.length);
+  const groupPreferences = groups
+    .filter(({ shown }) => shown !== false)
+    .map(({ id }) => ({
+      user_id: member,
+      category: "group_channel_show",
+      name: id,
+      value: "true",
+    }));
+  if (
+    path === "emoji" ||
+    path === "emoji/search" ||
+    path === `emoji/${emojiCatalogIds.wave}/image`
+  ) {
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    assert.equal(req.headers.cookie, undefined);
+    if (path === "emoji") {
+      assert.equal(req.method, "GET");
+      assert.deepEqual(Object.fromEntries(url.searchParams), {
+        page: "0",
+        per_page: "48",
+        sort: "name",
+      });
+      return json([], "composer-emoji-catalog");
+    }
+    assert.equal(url.search, "");
+    if (path === "emoji/search") {
+      assert.equal(req.method, "POST");
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString()), {
+        term: "fixture_wave",
+        prefix_only: false,
+      });
+      return json(
+        [
+          {
+            id: emojiCatalogIds.wave,
+            name: "fixture_wave",
+            creator_id: member,
+            create_at: 1,
+            update_at: 1,
+            delete_at: 0,
+          },
+        ],
+        "composer-emoji-search",
+      );
+    }
+    assert.equal(req.method, "GET");
+    const image = Buffer.from(emojiCatalogPng.prefix, "base64");
+    res
+      .writeHead(200, {
+        "Content-Type": "image/png",
+        "Content-Length": image.length,
+      })
+      .end(image);
+    return "composer-emoji-image";
+  }
   if (
     visible &&
     path === "users/me/preferences" &&
@@ -193,9 +264,16 @@ export async function respondToWorkspace(
     assert.equal(req.method, "GET");
     assert.ok(visible.selfOpenedAt);
     return json(
-      ownRows(visible.selfOpenedAt),
+      [...ownRows(visible.selfOpenedAt), ...groupPreferences],
       "browser-entry-users/me/preferences",
     );
+  }
+  if (groups.length && path === "users/me/preferences") {
+    assert.equal(req.method, "GET");
+    assert.equal(url.search, "");
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    assert.equal(req.headers.cookie, undefined);
+    return json(groupPreferences, "browser-entry-users/me/preferences");
   }
   if (
     path === `users/me/teams/${team}/threads` &&
@@ -222,6 +300,7 @@ export async function respondToWorkspace(
     ...(creation?.channel ? [creation.channel] : []),
   ];
   const joinedIds = [town, design, ...additionalRooms.map((room) => room.id)];
+  const directIds = [...(visible ? [self] : []), ...groups.map(({ id }) => id)];
   const routes = new Map<string, unknown>([
     [
       `users/me/teams/${team}/channels`,
@@ -236,6 +315,14 @@ export async function respondToWorkspace(
           delete_at: 0,
         },
         ...additionalRooms,
+        ...groups.map(({ id, name, display_name }) => ({
+          id,
+          name,
+          display_name,
+          team_id: "",
+          type: "G",
+          delete_at: 0,
+        })),
         ...(visible
           ? [
               {
@@ -252,7 +339,7 @@ export async function respondToWorkspace(
     ],
     [
       `users/me/teams/${team}/channels/members`,
-      [...joinedIds, ...(visible ? [self] : [])].map((channel_id) => ({
+      [...joinedIds, ...directIds].map((channel_id) => ({
         channel_id,
         user_id: member,
         roles: channel_id === design ? "fixture_reader" : "channel_user",
@@ -285,7 +372,7 @@ export async function respondToWorkspace(
             sort_order: 1,
             muted: false,
             collapsed: false,
-            channel_ids: visible ? [self] : [],
+            channel_ids: directIds,
           },
         ],
       },
@@ -391,6 +478,7 @@ export async function respondToWorkspace(
           ? self
           : null;
   const countRoom = joinedIds.find((id) => path === `channels/${id}/stats`);
+  const groupPosts = groups.find(({ id }) => path === `channels/${id}/posts`);
   const listRooms = path === `teams/${team}/channels`;
   const queryRooms = path === `teams/${team}/channels/autocomplete`;
   const joinRoom = path === `channels/${publicRoom.id}/members`;
@@ -416,6 +504,7 @@ export async function respondToWorkspace(
     !routes.has(path) &&
     !anchors.has(path) &&
     !channelId &&
+    !groupPosts &&
     !countRoom &&
     !listRooms &&
     !queryRooms &&
@@ -433,6 +522,13 @@ export async function respondToWorkspace(
   );
   assert.equal(req.headers.cookie, undefined);
   assert.equal(req.method, post ? "POST" : "GET");
+  if (groupPosts) {
+    latest(url);
+    return json(
+      postList(groupPosts.id, member, groupPosts.message, groupPosts.postId),
+      `live-posts-${groupPosts.id}`,
+    );
+  }
   if (countRoom) {
     assert.equal(url.search, "?exclude_files_count=true");
     return json(

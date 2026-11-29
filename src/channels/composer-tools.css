@@ -1,0 +1,114 @@
+.composer-tool-buttons,
+.composer-format-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+.composer-tool-buttons {
+  margin-inline-end: auto;
+}
+.composer-format-row {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 4px 6px;
+  border: 0;
+  border-block-end: 1px solid var(--divider);
+}
+.composer-format-row button,
+.composer-format-row a,
+.composer-tool-buttons > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 28px;
+  block-size: 26px;
+  padding: 2px 5px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.composer-format-row :is(button, a):hover,
+.composer-tool-buttons > button:hover {
+  background: var(--row-hover);
+  color: var(--text);
+}
+.composer-tool-buttons
+  > button:is([aria-pressed="true"], [aria-expanded="true"]) {
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+.composer-format-row button:disabled,
+.composer-tool-buttons > button:disabled {
+  background: transparent;
+  color: var(--muted);
+  cursor: default;
+  opacity: 0.48;
+}
+.composer-markdown-help {
+  margin-inline-start: auto;
+}
+.composer-tool-buttons .composer-preview-toggle {
+  gap: 6px;
+  padding-inline: 6px;
+  font-size: 0.75rem;
+  font-weight: 570;
+}
+.composer-preview {
+  margin: 5px 6px 2px;
+  padding: 8px 7px;
+  border-radius: 5px;
+  min-block-size: 38px;
+  max-block-size: min(31dvh, 240px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  outline-offset: -2px;
+}
+.composer-preview > ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.composer-preview > ul > li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--divider);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.76rem;
+}
+.composer-preview > ul > li > svg {
+  flex: none;
+  color: var(--muted);
+}
+.draft-box:has(> .composer-preview) {
+  border-color: var(--focus);
+}
+.draft-box > textarea[hidden],
+.own-post-editor > textarea[hidden] {
+  display: none;
+}
+@media (max-width: 520px) {
+  .composer-preview-toggle[aria-pressed="false"] span {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .composer-tool-buttons > button {
+    min-inline-size: 44px;
+    block-size: 44px;
+  }
+  .composer-tool-buttons .draft-attach::after {
+    display: none;
+  }
+}

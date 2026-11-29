@@ -55,6 +55,7 @@ import {
 } from "./CollectionChannelMenu.tsx";
 import { CollectionResultSteps } from "./CollectionResultSteps.tsx";
 import { ComposerAccessNotice } from "./ComposerAccessNotice.tsx";
+import { ComposerEmojiModal } from "./ComposerEmojiPicker.tsx";
 import { ConversationTimeline } from "./ConversationTimeline.tsx";
 import type { ArchiveAction } from "./channel-archive-write.ts";
 import { channelBookmarkAccess } from "./channel-bookmark-access.ts";
@@ -303,8 +304,10 @@ export function ChannelsWorkspace({
     null,
   );
   const accountOverlayReturn = useRef<HTMLButtonElement | null>(null);
-  const [recipientOpener, setRecipientOpener] =
-    useState<HTMLButtonElement | null>(null);
+  const [recipientDialog, setRecipientDialog] = useState<{
+    opener: HTMLButtonElement;
+    group?: { channelId: string; scope: string };
+  } | null>(null);
   const draftSelections = useRef(new Map<string, DraftSelection>());
   const [fileAnnouncement, setFileAnnouncement] = useState("");
   const composerFiles = useComposerFileWorkspace(
@@ -1670,7 +1673,7 @@ export function ChannelsWorkspace({
           sections={sections}
           language={language}
           choose={choose}
-          startConversation={setRecipientOpener}
+          startConversation={(opener) => setRecipientDialog({ opener })}
         />
       )}
       {choiceFailed && notice(text.selected, undefined, true)}
@@ -2588,6 +2591,20 @@ export function ChannelsWorkspace({
     collections.view?.key,
     Boolean(search.panel),
   ]);
+  const regroupChannel =
+    manageableChannel?.kind === "G" && manageableChannel.deleteAt === 0
+      ? manageableChannel.id
+      : null;
+  const activeRecipient =
+    recipientDialog &&
+    (!recipientDialog.group ||
+      (recipientDialog.group.channelId === regroupChannel &&
+        recipientDialog.group.scope === presentationScope))
+      ? recipientDialog
+      : null;
+  useLayoutEffect(() => {
+    if (recipientDialog && !activeRecipient) setRecipientDialog(null);
+  }, [recipientDialog, activeRecipient]);
   const attachments = useAttachmentWindow(
     workspace,
     presentationScope,
@@ -2609,9 +2626,12 @@ export function ChannelsWorkspace({
     online,
     sessionIssue,
   );
+  const [composerEmoji, setComposerEmoji] = useState<HTMLDialogElement | null>(
+    null,
+  );
   const overlayOpen =
     accountOverlay !== null ||
-    recipientOpener !== null ||
+    activeRecipient !== null ||
     Boolean(quickSwitch.dialog) ||
     Boolean(editingChannel) ||
     Boolean(ownedArchive) ||
@@ -2619,7 +2639,8 @@ export function ChannelsWorkspace({
     workspace.messages.dialogOpen ||
     Boolean(attachments.selected) ||
     Boolean(reader.opening) ||
-    Boolean(actions.anchor);
+    Boolean(actions.anchor) ||
+    composerEmoji !== null;
   const readingBlocked = overlayOpen || Boolean(workspace.systemPost);
   function backToReading() {
     if (settings && !readingBlocked)
@@ -3310,6 +3331,20 @@ export function ChannelsWorkspace({
                     onArchive={
                       archiveAction === "archive"
                         ? openChannelArchive
+                        : undefined
+                    }
+                    onRegroup={
+                      regroupChannel
+                        ? (opener) => {
+                            setChannelMenuOpen(null);
+                            setRecipientDialog({
+                              opener,
+                              group: {
+                                channelId: regroupChannel,
+                                scope: presentationScope,
+                              },
+                            });
+                          }
                         : undefined
                     }
                     onRestore={
@@ -4040,9 +4075,16 @@ export function ChannelsWorkspace({
         </div>
       </ChannelsFrame>
       {quickSwitch.dialog}
-      {recipientOpener && settings && (
+      {activeRecipient && settings && (
         <StartConversationDialog
+          key={activeRecipient.group?.scope ?? "new"}
           account={connection}
+          origin={
+            activeRecipient.group && {
+              id: activeRecipient.group.channelId,
+              read: connection.readPrivateConversationRoster,
+            }
+          }
           teamId={team.id}
           userId={userId}
           language={language}
@@ -4052,12 +4094,12 @@ export function ChannelsWorkspace({
           refresh={directory.retry}
           sessionIssue={sessionIssue}
           dismiss={() => {
-            setRecipientOpener(null);
-            recipientOpener.focus({ preventScroll: true });
+            setRecipientDialog(null);
+            activeRecipient.opener.focus({ preventScroll: true });
           }}
           choose={(room) => {
-            setRecipientOpener(null);
-            chooseKnownConversation(room.id, recipientOpener, room);
+            setRecipientDialog(null);
+            chooseKnownConversation(room.id, activeRecipient.opener, room);
           }}
         />
       )}
@@ -4200,7 +4242,9 @@ export function ChannelsWorkspace({
       <AttachmentWindow value={attachments}>
         <PublishedReaderWindow value={reader.value}>
           <SearchPostHighlight value={searchHighlight}>
-            <PostActionScope value={actions}>{content}</PostActionScope>
+            <ComposerEmojiModal value={setComposerEmoji}>
+              <PostActionScope value={actions}>{content}</PostActionScope>
+            </ComposerEmojiModal>
           </SearchPostHighlight>
           {composerFiles && (
             <span className="draft-announcement" role="status">
