@@ -79,4 +79,21 @@ export async function checkObservedPresence(
       if (error !== "unknown_connection") throw error;
     });
   }
+  const unconfirmed = await presence.setOwn({ status: "offline" }).then(
+    () => false,
+    () => true,
+  );
+  if (!unconfirmed || presence.get(userId)?.status !== "dnd")
+    throw Error("The lost write reply was treated as confirmation");
+  const checked = await presence.refreshOwn();
+  if (
+    checked.userId !== userId ||
+    checked.status !== "offline" ||
+    !checked.manual ||
+    presence.get(userId) !== checked ||
+    presence.get(peer)?.status !== "dnd"
+  )
+    throw Error(
+      "Fresh signed readback did not publish the confirmed owner row",
+    );
 }

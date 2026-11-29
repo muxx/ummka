@@ -17,6 +17,11 @@ export type OwnPresenceChoice =
 type UserPresence = Readonly<Required<Status>>;
 type Issue = "network" | "failed" | "unauthorized" | "session";
 type Watch = { ids: Set<string>; changed: (issue?: Issue) => void };
+type Readback = {
+  controller: AbortController;
+  signal: AbortSignal;
+  finish: (outcome: { row: UserPresence } | { error: unknown }) => void;
+};
 
 const batchSize = 200;
 const refreshInterval = 60_000;
@@ -54,16 +59,19 @@ export function accountPresence(config: Configuration, ownerId: string) {
   const cache = new Map<string, UserPresence>();
   let wanted = new Set<string>();
   const queued = new Set<string>();
-  let running: { ids: string[]; controller: AbortController } | undefined;
+  let running:
+    | { ids: string[]; controller: AbortController; explicit: boolean }
+    | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
   let active = false;
   let closed = false;
   let ownRevision = 0;
   let writing: AbortController | undefined;
+  let readback: Readback | undefined;
 
   function cancelRead() {
     // Native fetch acknowledges cancellation before releasing the request slot.
-    running?.controller.abort();
+    if (!running?.explicit) running?.controller.abort();
   }
 
   function stop() {
@@ -77,6 +85,8 @@ export function accountPresence(config: Configuration, ownerId: string) {
     if (closed) return;
     closed = true;
     writing?.abort();
+    readback?.controller.abort();
+    running?.controller.abort();
     stop();
     cache.clear();
     wanted.clear();
@@ -86,20 +96,30 @@ export function accountPresence(config: Configuration, ownerId: string) {
   }
 
   async function readNext() {
-    if (!active || closed || running || !queued.size) return;
+    const verify = readback;
+    if (closed || running || (!verify && (!active || !queued.size))) return;
     const ids: string[] = [];
-    for (const id of queued) {
-      queued.delete(id);
-      ids.push(id);
-      if (ids.length === batchSize) break;
+    if (verify) {
+      queued.delete(ownerId);
+      ids.push(ownerId);
+    } else {
+      for (const id of queued) {
+        queued.delete(id);
+        ids.push(id);
+        if (ids.length === batchSize) break;
+      }
     }
     const readRevision = ownRevision;
     // A completed PUT supersedes only the owner's row in an earlier batch.
     const relevant = (id: string) =>
       id !== ownerId || readRevision === ownRevision;
-    const request = { ids, controller: new AbortController() };
+    const request = {
+      ids,
+      controller: verify?.controller ?? new AbortController(),
+      explicit: Boolean(verify),
+    };
     running = request;
-    const { signal } = request.controller;
+    const signal = verify?.signal ?? request.controller.signal;
     let issue: Issue | undefined;
     try {
       const rows = await api.getUsersStatusesByIds(
@@ -112,17 +132,28 @@ export function accountPresence(config: Configuration, ownerId: string) {
       for (const row of rows) {
         if (!row?.userId || !requested.has(row.userId))
           throw TypeError("Unexpected Mattermost presence owner.");
-        if (relevant(row.userId)) values.set(row.userId, userPresence(row));
+        if (verify || relevant(row.userId))
+          values.set(row.userId, userPresence(row));
       }
+      if (verify && (rows.length !== 1 || !values.has(ownerId)))
+        throw TypeError("Mattermost did not return the owning user's status.");
       for (const id of ids) {
         if (!relevant(id)) continue;
         const value = values.get(id);
         if (value) cache.set(id, value);
         else cache.delete(id);
       }
+      if (verify) {
+        // A PUT that completed after this request started owns the newer row.
+        const current = cache.get(ownerId);
+        if (!current)
+          throw TypeError("Mattermost did not confirm own presence.");
+        verify.finish({ row: current });
+      }
     } catch (error) {
       // The generated client rejects a non-2xx reply as soon as it reads headers.
       if (error instanceof ResponseError) await releaseErrorBody(error);
+      verify?.finish({ error });
       if (
         signal.aborted &&
         !(error instanceof ResponseError && error.response.status === 401)
@@ -173,6 +204,34 @@ export function accountPresence(config: Configuration, ownerId: string) {
   }
 
   return {
+    async refreshOwn(signal?: AbortSignal) {
+      signal?.throwIfAborted();
+      if (closed) throw "unknown_connection";
+      if (readback) throw Error("A presence check is already in progress.");
+      const controller = new AbortController();
+      const cancel = signal
+        ? AbortSignal.any([signal, controller.signal])
+        : controller.signal;
+      return new Promise<UserPresence>((resolve, reject) => {
+        function onAbort() {
+          pending.finish({ error: cancel.reason });
+        }
+        const pending: Readback = {
+          controller,
+          signal: cancel,
+          finish(outcome) {
+            if (readback !== pending) return;
+            readback = undefined;
+            cancel.removeEventListener("abort", onAbort);
+            if ("row" in outcome) resolve(outcome.row);
+            else reject(outcome.error);
+          },
+        };
+        readback = pending;
+        cancel.addEventListener("abort", onAbort, { once: true });
+        queueMicrotask(() => void readNext());
+      });
+    },
     async setOwn(choice: OwnPresenceChoice, signal?: AbortSignal) {
       signal?.throwIfAborted();
       if (closed) throw "unknown_connection";

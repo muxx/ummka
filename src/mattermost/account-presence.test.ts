@@ -492,3 +492,117 @@ test("a later read can see a cancelled write, and an already-started read cannot
   expect(presence.get(ownerId)).toBeUndefined();
   expect(changed).not.toHaveBeenCalled();
 });
+
+test("an explicit fresh read uses the existing slot and carries exactly the owner's ID", async () => {
+  const { presence, ownerId, peerId, visits } = editablePresence();
+  const watch = vi.fn();
+  presence.watch([ownerId, peerId], watch);
+  presence.setActive(true);
+  await flush();
+  const afterClick = presence.refreshOwn();
+  await flush();
+  expect(visits.map((visit) => visit.body)).toEqual([[ownerId, peerId]]);
+  visits[0].finish([row(ownerId, "online"), row(peerId, "away")]);
+  await flush();
+  expect(visits[1]).toMatchObject({
+    method: "POST",
+    path: "/mm/api/v4/users/status/ids",
+    body: [ownerId],
+  });
+  expect(presence.get(ownerId)?.status).toBe("online");
+  expect(visits).toHaveLength(2);
+  visits[1].finish([{ ...row(ownerId), dnd_end_time: 1700003700 }]);
+  await expect(afterClick).resolves.toMatchObject({
+    userId: ownerId,
+    status: "dnd",
+    dndEndTime: 1700003700,
+  });
+  expect(presence.get(peerId)?.status).toBe("away");
+  expect(watch).toHaveBeenCalledTimes(2);
+  presence.close();
+});
+
+test("an explicit read finishing after a newer PUT exposes only the latest confirmed owner row", async () => {
+  const { presence, ownerId, visits } = editablePresence();
+  const watch = vi.fn();
+  presence.watch([ownerId], watch);
+  const read = presence.refreshOwn();
+  await flush();
+  const write = presence.setOwn({ status: "away" });
+  await flush();
+  visits[1].finish(row(ownerId, "away"));
+  await write;
+  visits[0].finish([row(ownerId, "dnd")]);
+  await expect(read).resolves.toMatchObject({
+    userId: ownerId,
+    status: "away",
+  });
+  expect(presence.get(ownerId)?.status).toBe("away");
+  expect(watch).toHaveBeenCalledTimes(1);
+  expect(visits.map((visit) => visit.method)).toEqual(["POST", "PUT"]);
+  presence.close();
+});
+
+test("fresh presence rejects unavailable or foreign rows without replacing the last confirmed row", async () => {
+  const { presence, ownerId, peerId, visits } = editablePresence();
+  const initial = presence.setOwn({ status: "away" });
+  await flush();
+  visits[0].finish(row(ownerId, "away"));
+  await initial;
+  for (const [response, code] of [
+    [[], 200],
+    [[row(peerId, "online")], 200],
+    [[{ ...row(ownerId), dnd_end_time: "invalid" }], 200],
+    [{}, 503],
+  ] as const) {
+    const check = presence.refreshOwn();
+    const rejected = expect(check).rejects.toThrow();
+    await flush();
+    visits.at(-1)?.finish(response, code);
+    await rejected;
+    expect(presence.get(ownerId)?.status).toBe("away");
+  }
+  expect(visits.map((visit) => visit.method)).toEqual([
+    "PUT",
+    "POST",
+    "POST",
+    "POST",
+    "POST",
+  ]);
+  presence.close();
+});
+
+test("explicit read cancellation, even before a slot opens, cannot publish after cancellation or retirement", async () => {
+  const { presence, ownerId, visits } = editablePresence();
+  const watch = vi.fn();
+  presence.watch([ownerId], watch);
+  presence.setActive(true);
+  await flush();
+  const first = new AbortController();
+  const queued = presence.refreshOwn(first.signal);
+  first.abort();
+  await expect(queued).rejects.toMatchObject({ name: "AbortError" });
+  expect(visits).toHaveLength(1);
+  visits[0].finish([row(ownerId, "online")]);
+  await flush();
+  const second = new AbortController();
+  const running = presence.refreshOwn(second.signal);
+  await flush();
+  expect(visits[1].signal.aborted).toBe(false);
+  second.abort();
+  await expect(running).rejects.toMatchObject({ name: "AbortError" });
+  expect(visits[1].signal.aborted).toBe(true);
+  const latest = presence.refreshOwn();
+  await flush();
+  expect(visits).toHaveLength(2);
+  visits[1].finish([row(ownerId)]);
+  await flush();
+  expect(presence.get(ownerId)?.status).toBe("online");
+  expect(visits[2].body).toEqual([ownerId]);
+  presence.close();
+  expect(visits[2].signal.aborted).toBe(true);
+  await expect(latest).rejects.toMatchObject({ name: "AbortError" });
+  visits[2].finish([row(ownerId, "away")]);
+  await flush();
+  expect(presence.get(ownerId)).toBeUndefined();
+});

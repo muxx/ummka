@@ -20,6 +20,15 @@ export async function respondToOwnStatusWrite(
   const chunks: Buffer[] = [];
   for await (const chunk of request) chunks.push(Buffer.from(chunk));
   const body = JSON.parse(Buffer.concat(chunks).toString());
+  if (body?.status === "offline") {
+    assert.deepEqual(body, { user_id: userId, status: "offline" });
+    response.writeHead(200, {
+      "Content-Type": "application/json",
+      "Content-Length": 64,
+    });
+    response.write("{", () => response.destroy());
+    return "own-presence-unconfirmed-write";
+  }
   if (body?.status === "away") {
     assert.deepEqual(body, { user_id: userId, status: "away" });
     onPending();

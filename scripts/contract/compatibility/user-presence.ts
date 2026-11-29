@@ -66,8 +66,29 @@ export async function checkUserPresence(
         error instanceof ResponseError && error.response.status === 400,
     );
   }
+  let loseReply = false;
+  const readbackTraffic: string[] = [];
   const observed = accountPresence(
-    new Configuration({ basePath, accessToken: reader.token }),
+    new Configuration({
+      basePath,
+      accessToken: reader.token,
+      fetchApi: async (url, init) => {
+        if (loseReply) {
+          readbackTraffic.push(String(init?.method));
+          if (init?.method === "POST")
+            assert.deepEqual(JSON.parse(String(init.body)), [reader.id]);
+        }
+        const response = await fetch(url, init);
+        if (loseReply && init?.method === "PUT") {
+          assert.equal(response.status, 200);
+          await response.arrayBuffer();
+          throw TypeError("The test discarded the successful reply.", {
+            cause: "network",
+          });
+        }
+        return response;
+      },
+    }),
     reader.id,
   );
   try {
@@ -98,6 +119,24 @@ export async function checkUserPresence(
     assert.equal((await observed.setOwn({ status: "online" })).manual, false);
     console.log(
       "Confirmed account status write and independent readback matched.",
+    );
+    loseReply = true;
+    await assert.rejects(
+      observed.setOwn({ status: "dnd", dndEndTime: minute + 29 }),
+    );
+    assert.equal(observed.get(reader.id)?.status, "online");
+    const actual = await observed.refreshOwn();
+    loseReply = false;
+    const [independent] = await peerApi.getUsersStatusesByIds({
+      requestBody: [reader.id],
+    });
+    assert.deepEqual(actual, independent);
+    assert.equal(actual.status, "dnd");
+    assert.equal(actual.dndEndTime, minute);
+    assert.deepEqual(readbackTraffic, ["PUT", "POST"]);
+    assert.equal((await observed.setOwn({ status: "online" })).manual, false);
+    console.log(
+      "One owner-only account read confirmed the discarded status reply and server minute.",
     );
   } finally {
     observed.close();
