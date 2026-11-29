@@ -255,3 +255,113 @@ test("retiring the account withdraws a pending formatting control and ignores it
   expect(controls(next).a().getAttribute("aria-expanded")).toBe("true");
   expect(newOwner.updateFormattingBarPreference).not.toHaveBeenCalled();
 });
+
+test.each([false, true])(
+  "an explicit Check preserves a newer directory publication (newest resolves first: %s)",
+  async (newestFirst) => {
+    let holdReads = false;
+    const reads: ((value: SavedComposerPreferences) => void)[] = [];
+    const { account } = fixture({
+      readFormatting: () =>
+        holdReads
+          ? new Promise((resolve) => {
+              reads.push(resolve);
+            })
+          : Promise.resolve(base),
+    });
+    account.readChannelWindow.mockImplementation(async (query) => ({
+      posts:
+        query.channelId === design
+          ? [
+              {
+                ...root,
+                threadSummary: {
+                  replyCount: 1,
+                  participantIds: [root.userId],
+                  lastReplyAt: reply.createAt,
+                },
+              },
+            ]
+          : [],
+      newer: { kind: "end" },
+      older: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    }));
+    fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message #Design…",
+    });
+    const normal = controls(field);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    const replyField = await pane.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply in thread…",
+    });
+    const replyEditor = controls(replyField);
+    account.updateFormattingBarPreference.mockRejectedValueOnce(
+      new TypeError("PUT response lost"),
+    );
+    fireEvent.click(normal.a());
+    const check = await normal.ui.findByRole("button", { name: "Check" });
+    let answer!: (value: SavedComposerPreferences) => void;
+    account.refreshComposerPreferences.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    fireEvent.click(check);
+    account.updateFormattingBarPreference.mockResolvedValueOnce("confirmed");
+    fireEvent.click(replyEditor.a());
+    await waitFor(() =>
+      expect(replyEditor.a().getAttribute("aria-expanded")).toBe("true"),
+    );
+    holdReads = true;
+    await act(async () => {
+      await account.refreshJoinedTeams();
+    });
+    expect(reads).toHaveLength(1);
+    const receipt = {
+      formattingBarHidden: { post: true, comment: true, edit: true },
+    };
+    await act(async () => answer(receipt));
+    expect(reads).toHaveLength(2);
+    // The second account publication starts while the post-ACK cache read is held.
+    await act(async () => {
+      await account.refreshJoinedTeams();
+    });
+    expect(reads).toHaveLength(3);
+    const older = {
+      formattingBarHidden: { post: true, comment: false, edit: true },
+    };
+    const newer = {
+      formattingBarHidden: { post: false, comment: false, edit: true },
+    };
+    if (newestFirst) {
+      await act(async () => reads[2](newer));
+      await act(async () => reads[1](older));
+    } else {
+      await act(async () => reads[1](older));
+      expect(normal.a().getAttribute("aria-expanded")).toBe("false");
+      await act(async () => reads[2](newer));
+    }
+    await act(async () => reads[0](older));
+    expect(normal.a().getAttribute("aria-expanded")).toBe("true");
+    expect(replyEditor.a().getAttribute("aria-expanded")).toBe("true");
+    expect(account.refreshComposerPreferences).toHaveBeenCalledOnce();
+    expect(
+      account.updateFormattingBarPreference.mock.calls.map(([key, hidden]) => [
+        key,
+        hidden,
+      ]),
+    ).toEqual([
+      ["post", true],
+      ["comment", false],
+    ]);
+    expect(account.refreshJoinedTeams).toHaveBeenCalledTimes(3);
+  },
+);

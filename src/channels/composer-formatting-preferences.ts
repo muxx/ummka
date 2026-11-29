@@ -1,10 +1,7 @@
 import { createContext } from "react";
 import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
 import { mutationFailure } from "../mattermost/mutation-error.ts";
-import {
-  ComposerPreferenceBusyError,
-  type SavedComposerPreferences,
-} from "../mattermost/saved-composer-preferences.ts";
+import { ComposerPreferenceBusyError } from "../mattermost/saved-composer-preferences.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 type Account = Pick<
@@ -73,7 +70,7 @@ export function observeComposerFormatting(account: Account) {
     comment: unknownFormatting,
     edit: unknownFormatting,
   };
-  const confirmed = { post: 0, comment: 0, edit: 0 };
+  const publishedRead = { post: 0, comment: 0, edit: 0 };
   const listeners = new Set<() => void>();
   const lifetime = new AbortController();
   const { signal } = lifetime;
@@ -81,38 +78,50 @@ export function observeComposerFormatting(account: Account) {
 
   function publish(key: FormattingBarContext, snapshot: FormattingPreference) {
     if (signal.aborted) return;
-    if (snapshot.hidden !== preferences[key].hidden) confirmed[key]++;
     preferences[key] = snapshot;
     for (const listener of listeners) listener();
   }
 
-  function accept(
-    received: SavedComposerPreferences,
-    observed: typeof confirmed,
-  ) {
-    for (const key of keys) {
-      const hidden = received.formattingBarHidden[key];
-      if (
-        hidden != null &&
-        hidden !== preferences[key].hidden &&
-        confirmed[key] === observed[key]
-      ) {
-        publish(key, { ...preferences[key], hidden });
+  async function reload(version = ++readVersion) {
+    try {
+      const saved = await account.readSavedComposerPreferences();
+      if (signal.aborted) return;
+      for (const key of keys) {
+        const hidden = saved.formattingBarHidden[key];
+        if (hidden === null || version <= publishedRead[key]) continue;
+        publishedRead[key] = version;
+        if (hidden !== preferences[key].hidden)
+          publish(key, { ...preferences[key], hidden });
       }
+    } catch {
+      // A delayed or unavailable local snapshot does not prevent composing.
     }
   }
 
-  async function reload() {
+  async function acceptReceipt(
+    key: FormattingBarContext,
+    hidden: boolean,
+    before: number,
+    settle: (value: boolean) => void,
+  ) {
+    if (signal.aborted) return;
+    if (before === readVersion) {
+      publishedRead[key] = before;
+      settle(hidden);
+      return;
+    }
+
+    // This read starts after native confirmation. Later reads can supersede
+    // it, but an earlier response must not undo the confirmed value.
     const version = ++readVersion;
-    const observed = { ...confirmed };
-    try {
-      const saved = await account.readSavedComposerPreferences();
-      if (version !== readVersion || signal.aborted) return false;
-      accept(saved, observed);
-      return true;
-    } catch {
-      // A delayed or unavailable local snapshot does not prevent composing.
-      return false;
+    await reload(version);
+    if (signal.aborted) return;
+    const current = preferences[key].hidden;
+    if (publishedRead[key] >= version && current !== null) {
+      settle(current);
+    } else {
+      publishedRead[key] = version;
+      settle(hidden);
     }
   }
 
@@ -153,19 +162,12 @@ export function observeComposerFormatting(account: Account) {
     try {
       await account.updateFormattingBarPreference(key, change.hidden, signal);
       cancelSlow();
-      // A directory publication may already have observed a newer committed
-      // choice in another process. Resolve that race from the shared store.
-      const reread = version !== readVersion && (await reload());
-      const current = reread ? preferences[key].hidden : change.hidden;
-      if (current === null) {
-        show("unknown");
-        return;
-      }
-      confirmed[key]++;
-      publish(key, {
-        hidden: current,
-        attempt: null,
-        announcement: { source, hidden: current },
+      await acceptReceipt(key, change.hidden, version, (current) => {
+        publish(key, {
+          hidden: current,
+          attempt: null,
+          announcement: { source, hidden: current },
+        });
       });
     } catch (error) {
       cancelSlow();
@@ -210,26 +212,22 @@ export function observeComposerFormatting(account: Account) {
       try {
         const refreshed = await account.refreshComposerPreferences(signal);
         if (signal.aborted) return;
-        if (refreshed.formattingBarHidden[key] != null) {
-          // The native read gives the committed SQLite snapshot. A local
-          // observation which overlapped it can be confirmed from that store.
-          const current = refreshed.formattingBarHidden[key];
-          if (version !== readVersion && (await reload())) {
-            if (signal.aborted) return;
-          } else {
-            readVersion++;
-            accept(refreshed, { ...confirmed });
-          }
-          if (signal.aborted) return;
-          const hidden = preferences[key].hidden ?? current;
-          restoreFocus();
-          if (hidden === attempt.hidden)
-            publish(key, {
-              hidden,
-              attempt: null,
-              announcement: { source, hidden },
-            });
-          else show("previous");
+        const confirmed = refreshed.formattingBarHidden[key];
+        if (confirmed !== null) {
+          await acceptReceipt(key, confirmed, version, (hidden) => {
+            restoreFocus();
+            if (hidden === attempt.hidden)
+              publish(key, {
+                hidden,
+                attempt: null,
+                announcement: { source, hidden },
+              });
+            else
+              publish(key, {
+                hidden,
+                attempt: { ...attempt, source, kind: "previous" },
+              });
+          });
           return;
         }
       } catch (error) {
