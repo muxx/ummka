@@ -822,7 +822,27 @@ pub(super) const MIGRATIONS: &[Migration] = &[
             SERVER_DRAFT_ORDER
         ),
     },
+    Migration {
+        statements: &[CONVERSATION_VISIBILITY, VISIBILITY_VERSION_INDEX],
+        objects: &card_objects!(
+            @sidebar SIDEBAR_TEAM_V37;
+            COMPOSER_DRAFT_V36,
+            PENDING_POST_FILE,
+            TEXT_DRAFT_ORDER,
+            ACTIVE_DIRECT_BY_CHANNEL,
+            SERVER_DRAFT,
+            SERVER_DRAFT_TEAM,
+            SERVER_DRAFT_STATE,
+            SERVER_DRAFT_ORDER,
+            CONVERSATION_VISIBILITY,
+            VISIBILITY_VERSION_INDEX
+        ),
+    },
 ];
+
+const CONVERSATION_VISIBILITY: &str = include_str!("migrations/0038_conversation_visibility.sql");
+const VISIBILITY_VERSION_INDEX: &str =
+    "CREATE INDEX conversation_visibility_versions ON conversation_visibility(version)";
 
 const CARD_OBJECTS: &[&str] = &card_objects!(COMPOSER_DRAFT_V21);
 

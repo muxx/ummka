@@ -1,4 +1,4 @@
-use super::{AccountHistory, HistoryError, HistoryOwner};
+use super::{AccountHistory, ConversationVisibility, HistoryError, HistoryOwner, visibility};
 use crate::rest::is_mattermost_id;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
@@ -30,9 +30,11 @@ pub struct SidebarPreferences {
     collapsed_threads: Option<bool>,
     separate_unreads: Option<bool>,
     limit: Option<u64>,
-    direct_shown: BTreeMap<String, bool>,
-    group_shown: BTreeMap<String, bool>,
-    view_times: BTreeMap<String, u64>,
+    pub(super) direct_shown: BTreeMap<String, bool>,
+    pub(super) group_shown: BTreeMap<String, bool>,
+    pub(super) view_times: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing)]
+    pub(super) precise_visibility: Option<ConversationVisibility>,
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -53,6 +55,10 @@ impl SidebarPreferences {
                 .iter()
                 .all(|(id, value)| is_mattermost_id(id) && *value < (1 << 53))
             && self.limit.is_none_or(|value| value < (1 << 53))
+            && self
+                .precise_visibility
+                .as_ref()
+                .is_none_or(ConversationVisibility::valid)
     }
     pub(super) fn publish(&self, tx: &Transaction<'_>) -> rusqlite::Result<()> {
         let data = serde_json::to_string(self)
@@ -147,6 +153,8 @@ impl MentionSettings {
 pub struct WorkspaceSettings {
     pub preferences: Option<SidebarPreferences>,
     pub server: Option<ServerPolicy>,
+    #[serde(skip_serializing_if = "ConversationVisibility::is_empty")]
+    pub conversation_visibility: ConversationVisibility,
 }
 
 pub struct ServerPolicyLoad {
@@ -172,15 +180,19 @@ fn stored<T: DeserializeOwned>(row: &Row<'_>, column: usize) -> rusqlite::Result
 impl AccountHistory {
     pub fn read_workspace_settings(&mut self) -> Result<WorkspaceSettings, HistoryError> {
         self.read(|tx| {
-            Ok(tx
+            let mut settings = tx
                 .query_row(READ, [], |row| {
                     Ok(WorkspaceSettings {
                         preferences: stored(row, 0)?,
                         server: stored(row, 1)?,
+                        ..Default::default()
                     })
                 })
                 .optional()?
-                .unwrap_or_default())
+                .unwrap_or_default();
+            settings.conversation_visibility =
+                visibility::read_visibility(tx, settings.preferences.as_mut())?;
+            Ok(settings)
         })
     }
 

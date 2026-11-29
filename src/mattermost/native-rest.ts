@@ -108,11 +108,6 @@ import type {
 } from "./integration-cards.ts";
 import { type JoinedTeams, projectJoinedTeams } from "./joined-teams.ts";
 import {
-  closeKnownConversation,
-  readKnownConversationVisibility,
-  reopenKnownConversation,
-} from "./known-conversation-visibility.ts";
-import {
   type ConversationRecipientTarget,
   readConversationRecipient,
 } from "./link-recipient.ts";
@@ -173,6 +168,7 @@ import {
   type SidebarDisplaySetting,
   updateSidebarDisplaySetting,
 } from "./sidebar-display-settings.ts";
+import { storedConversationVisibility } from "./stored-conversation-visibility.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
 import {
   projectTeamSidebar,
@@ -188,7 +184,7 @@ import {
 import {
   type SavedWorkspaceSettings,
   type ServerPolicy,
-  sidebarPreferences,
+  signedSidebarPreferences,
 } from "./workspace-preferences.ts";
 import {
   type AccountEventRoute,
@@ -303,6 +299,12 @@ export async function openAccountRestConnection(
   }
   const readTeamSidebar = (teamId: string) =>
     invoke<StoredTeamSidebar | null>("read_team_sidebar", { rid, teamId });
+  const visibility = storedConversationVisibility(
+    config,
+    userId,
+    rid,
+    readTeamSidebar,
+  );
   const readWorkspaceSettings = () =>
     invoke<SavedWorkspaceSettings>("read_workspace_settings", { rid });
   const { submitStagedDraft, ...delivery } = accountDelivery(
@@ -1050,7 +1052,7 @@ export async function openAccountRestConnection(
               return {
                 teams: projectJoinedTeams(directory),
                 preferences: await atDirectoryStep("sidebar", () =>
-                  sidebarPreferences(userId, directory.preferences),
+                  signedSidebarPreferences(userId, directory.preferences),
                 ),
               };
             },
@@ -1236,21 +1238,10 @@ export async function openAccountRestConnection(
       channelId: string,
       signal?: AbortSignal,
     ) {
-      return withAccountLifetime(async (active) => {
+      return withAccountLifetime((active) => {
         active.throwIfAborted();
         assertKnownConversationIdentity(teamId, channelId);
-        const [sidebar, settings] = await Promise.all([
-          readTeamSidebar(teamId),
-          readWorkspaceSettings(),
-        ]);
-        return reopenKnownConversation(
-          config,
-          userId,
-          channelId,
-          sidebar?.data,
-          settings.preferences,
-          active,
-        );
+        return visibility.change(teamId, channelId, "open", active);
       }, signal);
     },
     closeKnownConversation(
@@ -1261,14 +1252,8 @@ export async function openAccountRestConnection(
       return withAccountLifetime(async (active) => {
         active.throwIfAborted();
         assertKnownConversationIdentity(teamId, channelId);
-        const sidebar = await readTeamSidebar(teamId);
-        return closeKnownConversation(
-          config,
-          userId,
-          channelId,
-          sidebar?.data,
-          active,
-        );
+        await visibility.change(teamId, channelId, "closed", active);
+        return "confirmed" as const;
       }, signal);
     },
     readKnownConversationVisibility(
@@ -1276,17 +1261,10 @@ export async function openAccountRestConnection(
       channelId: string,
       signal?: AbortSignal,
     ) {
-      return withAccountLifetime(async (active) => {
+      return withAccountLifetime((active) => {
         active.throwIfAborted();
         assertKnownConversationIdentity(teamId, channelId);
-        const sidebar = await readTeamSidebar(teamId);
-        return readKnownConversationVisibility(
-          config,
-          userId,
-          channelId,
-          sidebar?.data,
-          active,
-        );
+        return visibility.read(teamId, channelId, active);
       }, signal);
     },
     selectSidebarChannel(teamId: string, channelId: string) {

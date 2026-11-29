@@ -364,6 +364,18 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
             ),
             ("read_team_sidebar", json!({"rid":0,"teamId":"x"})),
             (
+                "begin_conversation_visibility_write",
+                json!({"rid":0,"teamId":"x","channelId":"y","desired":false}),
+            ),
+            (
+                "read_conversation_visibility_version",
+                json!({"rid":0,"teamId":"x","channelId":"y","desired":false}),
+            ),
+            (
+                "store_conversation_visibility",
+                json!({"rid":0,"teamId":"x","channelId":"y","expected":"0","observation":{"shown":false}}),
+            ),
+            (
                 "select_sidebar_channel",
                 json!({"rid":0,"teamId":"x","channelId":"y"}),
             ),

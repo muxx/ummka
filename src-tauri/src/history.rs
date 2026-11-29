@@ -1,14 +1,23 @@
 use crate::sessions::{Account, validate_installation};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
-use std::{fmt, fmt::Write, fs, path::Path};
+use std::{
+    fmt,
+    fmt::Write,
+    fs,
+    path::{Path, PathBuf},
+};
 
 #[cfg(any(test, all(target_os = "android", feature = "native-http-check")))]
 pub(crate) mod checks;
 
+mod visibility;
+pub(crate) use visibility::VisibilityWrite;
+pub use visibility::{ConversationVisibility, VisibilityObservation, VisibilityVersion};
 mod attachments;
 mod attempts;
 mod cards;
+mod file_reservation;
 pub use attempts::{PostRefusal, RefusalScope, RetryPost};
 mod departure;
 pub use departure::ChannelMembershipUpdate;
@@ -101,17 +110,21 @@ struct HistoryOwner {
 /// A file-backed history connection. Open it and execute its transactions on a blocking thread.
 pub(crate) struct HistoryDatabase {
     connection: Connection,
+    directory: PathBuf,
     installation: String,
     version: i64,
 }
 
-fn filename(installation: &str) -> String {
-    let mut name = String::with_capacity(64 + ".sqlite".len());
-    for byte in Sha256::digest(installation.as_bytes()) {
-        write!(name, "{byte:02x}").expect("writing to a String is infallible");
+fn hex(bytes: &[u8]) -> String {
+    let mut value = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(value, "{byte:02x}").expect("writing to a string is infallible");
     }
-    name.push_str(".sqlite");
-    name
+    value
+}
+
+fn filename(installation: &str) -> String {
+    format!("{}.sqlite", hex(&Sha256::digest(installation.as_bytes())))
 }
 
 fn stored_owner(connection: &Connection) -> rusqlite::Result<Option<(String, String, [u8; 16])>> {
@@ -150,6 +163,7 @@ impl HistoryDatabase {
         let version = schema::upgrade(&mut connection, installation, migrations)?;
         Ok(Self {
             connection,
+            directory: dir,
             installation: installation.to_owned(),
             version,
         })

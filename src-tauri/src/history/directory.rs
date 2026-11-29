@@ -1,4 +1,4 @@
-use super::{AccountHistory, HistoryError, HistoryOwner, SidebarPreferences};
+use super::{AccountHistory, HistoryError, HistoryOwner, SidebarPreferences, visibility};
 use crate::rest::is_mattermost_id;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,7 @@ pub struct TeamDirectory {
 pub struct TeamDirectoryLoad {
     owner: HistoryOwner,
     id: [u8; 16],
+    visibility_epoch: i64,
 }
 
 const ORDERED: &str = "SELECT team_id, name, display_name, preference_rank, selected, roles, group_constrained FROM joined_team ORDER BY position";
@@ -70,17 +71,19 @@ impl AccountHistory {
     }
 
     pub fn begin_team_directory_load(&mut self) -> Result<TeamDirectoryLoad, HistoryError> {
-        let id = self.write(|tx| {
-            tx.query_row(
+        let (id, visibility_epoch) = self.write(|tx| {
+            let id = tx.query_row(
                 "INSERT INTO team_directory(owner, pending) VALUES (1, randomblob(16))
                  ON CONFLICT(owner) DO UPDATE SET pending = excluded.pending RETURNING pending",
                 [],
                 |row| row.get(0),
-            )
+            )?;
+            Ok((id, visibility::visibility_epoch(tx)?))
         })?;
         Ok(TeamDirectoryLoad {
             owner: self.owner.clone(),
             id,
+            visibility_epoch,
         })
     }
 
@@ -114,6 +117,9 @@ impl AccountHistory {
                 return Ok(false);
             }
             if let Some(prefs) = preferences {
+                if let Some(visibility) = &prefs.precise_visibility {
+                    visibility::publish_visibility(tx, load.visibility_epoch, visibility)?;
+                }
                 prefs.publish(tx)?;
             }
             let selected: Option<String> = tx.query_row(SELECTED, [], |row| row.get(0)).optional()?;

@@ -1,19 +1,14 @@
-use super::{AccountHistory, HistoryError};
+use super::{
+    AccountHistory, HistoryError,
+    file_reservation::{directory, private_file, try_exclusive},
+    hex,
+};
 use crate::rest::original_cache::OriginalError;
 use crate::sessions::Account;
 use sha2::{Digest, Sha256};
-use std::fmt::Write;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-
-fn hex(bytes: &[u8]) -> String {
-    let mut value = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        write!(value, "{byte:02x}").expect("writing to a string is infallible");
-    }
-    value
-}
 
 pub(crate) struct OriginalLocations {
     cache: PathBuf,
@@ -73,45 +68,10 @@ fn remove_directory(path: &Path) -> io::Result<()> {
     }
 }
 
-fn directory(path: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(path)
-}
-
-fn private_file() -> OpenOptions {
-    let mut options = OpenOptions::new();
-    options.read(true).write(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options
-}
-
-#[cfg(target_os = "android")]
-fn reserve(file: &File) -> Result<(), OriginalError> {
-    // Rust 1.95 exposes File::try_lock on Android but always returns Unsupported there.
-    // Android's kernel supports the same open-file-description lock as macOS.
-    use rustix::fs::{FlockOperation, flock};
-    match flock(file, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(()),
-        Err(rustix::io::Errno::WOULDBLOCK) => Err(OriginalError::Busy),
-        Err(error) => Err(io::Error::from(error).into()),
-    }
-}
-
-#[cfg(not(target_os = "android"))]
-fn reserve(file: &File) -> Result<(), OriginalError> {
-    match file.try_lock() {
-        Ok(()) => Ok(()),
-        Err(std::fs::TryLockError::WouldBlock) => Err(OriginalError::Busy),
-        Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
-    }
-}
-
 fn reserve_named(file: &File, path: &Path) -> Result<(), OriginalError> {
-    reserve(file)?;
+    if !try_exclusive(file)? {
+        return Err(OriginalError::Busy);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;

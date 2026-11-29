@@ -32,6 +32,7 @@ pub(crate) mod server_drafts;
 pub(crate) mod settings;
 pub(crate) mod sidebar;
 pub(crate) mod team_roles;
+pub(crate) mod visibility;
 #[cfg(all(feature = "webview-check", target_os = "macos"))]
 mod window_check;
 
