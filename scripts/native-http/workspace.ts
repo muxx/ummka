@@ -6,6 +6,10 @@ import {
   systemRoot as townRoot,
 } from "../webview-check/link-examples.ts";
 import { composerFileIds } from "./composer-file-picker.ts";
+import {
+  emojiCatalogIds,
+  emojiCatalogPng,
+} from "./emoji-catalog-fixture-data.ts";
 
 const team = "Team0123456789012345678901";
 const town = "c".repeat(26);
@@ -155,6 +159,51 @@ export async function respondToWorkspace(
   const base = "/browser-action-check/api/v4/";
   if (!url.pathname.startsWith(base)) return;
   const path = url.pathname.slice(base.length);
+  if (
+    path === "emoji" ||
+    path === "emoji/search" ||
+    path === `emoji/${emojiCatalogIds.wave}/image`
+  ) {
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    assert.equal(req.headers.cookie, undefined);
+    if (path === "emoji") {
+      assert.equal(req.method, "GET");
+      assert.deepEqual(Object.fromEntries(url.searchParams), {
+        page: "0",
+        per_page: "48",
+        sort: "name",
+      });
+      return json([], "composer-emoji-catalog");
+    }
+    assert.equal(url.search, "");
+    if (path === "emoji/search") {
+      assert.equal(req.method, "POST");
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString()), {
+        term: "fixture_wave",
+        prefix_only: false,
+      });
+      return json(
+        [
+          {
+            id: emojiCatalogIds.wave,
+            name: "fixture_wave",
+            creator_id: member,
+            create_at: 1,
+            update_at: 1,
+            delete_at: 0,
+          },
+        ],
+        "composer-emoji-search",
+      );
+    }
+    assert.equal(req.method, "GET");
+    res
+      .writeHead(200, { "Content-Type": "image/png" })
+      .end(Buffer.from(emojiCatalogPng.prefix, "base64"));
+    return "composer-emoji-image";
+  }
   if (
     visible &&
     path === "users/me/preferences" &&

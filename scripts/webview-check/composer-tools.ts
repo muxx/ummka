@@ -1,0 +1,119 @@
+import { fireEvent, waitFor, within } from "@testing-library/dom";
+import { flushSync } from "react-dom";
+
+export async function checkComposerTools({
+  reply,
+  channel,
+  dismissKeyboard,
+  dismissPicker,
+}: {
+  reply: HTMLTextAreaElement;
+  channel: HTMLTextAreaElement;
+  dismissKeyboard?: (field: HTMLInputElement) => Promise<void>;
+  dismissPicker: (dialog: HTMLDialogElement) => Promise<void>;
+}) {
+  const editor = reply.closest(".draft-box");
+  if (!editor) throw Error("The thread composer has no toolbar");
+  const ui = within(editor);
+  const start = reply.value;
+  const neighbor = channel.value;
+  const selected = start.slice(0, 6);
+  const marked = `**${selected}**${start.slice(6)}`;
+  reply.focus({ preventScroll: true });
+  reply.setSelectionRange(0, 6, "backward");
+  flushSync(() => fireEvent.keyDown(reply, { key: "b", ctrlKey: true }));
+  if (
+    reply.value !== marked ||
+    reply.selectionStart !== 2 ||
+    reply.selectionEnd !== 8
+  )
+    throw Error("Formatting lost the source text or selection");
+  flushSync(() => fireEvent.click(ui.getByRole("button", { name: "Preview" })));
+  const preview = ui.getByRole("region", { name: "Message preview" });
+  if (
+    preview.querySelector("strong")?.textContent !== selected ||
+    document.activeElement !== preview
+  )
+    throw Error("Preview did not render and focus the formatted reply");
+  flushSync(() => fireEvent.keyDown(preview, { key: "Escape" }));
+  if (
+    document.activeElement !== reply ||
+    reply.selectionDirection !== "backward"
+  )
+    throw Error("Leaving preview lost the editor’s focus or selection");
+
+  async function open() {
+    flushSync(() =>
+      fireEvent.click(ui.getByRole("button", { name: "Insert emoji" }), {
+        detail: dismissKeyboard ? 1 : 0,
+      }),
+    );
+    const dialog = ui.getByRole<HTMLDialogElement>("dialog", {
+      name: "Insert emoji",
+    });
+    const search = within(dialog).getByRole<HTMLInputElement>("combobox");
+    if ((document.activeElement === search) === Boolean(dismissKeyboard))
+      throw Error("The picker focused the wrong control on open");
+    await waitFor(
+      () => {
+        if (within(dialog).queryByText("Loading server emoji…"))
+          throw Error("Waiting for the signed emoji catalog");
+      },
+      { timeout: 8000 },
+    );
+    return { dialog, search };
+  }
+  const { dialog, search } = await open();
+  flushSync(() =>
+    fireEvent.input(search, { target: { value: "fixture_wave" } }),
+  );
+  const item = await within(dialog).findByRole("option", {
+    name: "fixture_wave",
+  });
+  await waitFor(
+    () => {
+      const image = item.querySelector("img");
+      if (
+        !image?.complete ||
+        !image.naturalWidth ||
+        !image.src.startsWith("blob:")
+      )
+        throw Error("The signed catalog image has not loaded");
+    },
+    { timeout: 8000 },
+  );
+  flushSync(() => fireEvent.click(item));
+  const withEmoji = `**:fixture_wave:${selected}**${start.slice(6)}`;
+  if (
+    reply.value !== withEmoji ||
+    document.activeElement !== reply ||
+    channel.value !== neighbor
+  )
+    throw Error(
+      "Picking the signed emoji changed the wrong field or selection",
+    );
+
+  reply.setSelectionRange(3, 8, "backward");
+  const next = await open();
+  if (dismissKeyboard) {
+    await dismissKeyboard(next.search);
+    if (!next.dialog.open || document.activeElement !== next.search)
+      throw Error("IME Back closed the emoji picker");
+  }
+  await dismissPicker(next.dialog);
+  await waitFor(() => {
+    if (
+      next.dialog.isConnected ||
+      document.activeElement !== reply ||
+      reply.selectionStart !== 3 ||
+      reply.selectionEnd !== 8 ||
+      reply.selectionDirection !== "backward" ||
+      reply.value !== withEmoji ||
+      channel.value !== neighbor
+    )
+      throw Error(
+        "Closing the picker altered either draft or lost the reply selection",
+      );
+  });
+  flushSync(() => fireEvent.input(reply, { target: { value: start } }));
+}

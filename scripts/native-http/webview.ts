@@ -239,6 +239,7 @@ export function webviewServers(
     "collection-back-mentions-list",
   ];
   const backSteps = [
+    "composer-emoji",
     "post-actions",
     "attachment-reply",
     "appearance",
@@ -280,6 +281,7 @@ export function webviewServers(
   let directoryImeStep = 0;
   let searchImeClosed = false;
   let composerImeClosed = false;
+  let emojiImeClosed = false;
   let clipboard: ClipboardPolicyStep | undefined;
   let disconnect: Socket | undefined;
   let profileImageSocket: Socket | undefined;
@@ -2615,6 +2617,7 @@ export function webviewServers(
           "external-handoff",
           "search-ime-back",
           "composer-ime-back",
+          "emoji-ime-back",
           "attachment-search-input",
           "attachment-search-submit",
           "attachment-search-results",
@@ -2727,6 +2730,7 @@ export function webviewServers(
       step === "recipient-picker-ime-back" ||
       step === "search-ime-back" ||
       step === "composer-ime-back" ||
+      step === "emoji-ime-back" ||
       step === "directory-ime-back" ||
       step === "directory-handoff-back"
     ) {
@@ -2736,7 +2740,9 @@ export function webviewServers(
       if (step === "search-ime-back")
         assert(backSteps[stepIndex] === "dialog" && !searchImeClosed);
       if (step === "composer-ime-back")
-        assert(backSteps[stepIndex] === "post-actions" && !composerImeClosed);
+        assert(backSteps[stepIndex] === "composer-emoji" && !composerImeClosed);
+      if (step === "emoji-ime-back")
+        assert(backSteps[stepIndex] === "composer-emoji" && !emojiImeClosed);
       const directory =
         step === "directory-ime-back" || step === "directory-handoff-back";
       if (directory)
@@ -2753,6 +2759,7 @@ export function webviewServers(
         return;
       if (step === "search-ime-back") searchImeClosed = true;
       if (step === "composer-ime-back") composerImeClosed = true;
+      if (step === "emoji-ime-back") emojiImeClosed = true;
       if (directory) directoryImeStep++;
     } else if (step === "directory-tap-result") {
       const tap = tapAndroid;
@@ -3028,6 +3035,7 @@ export function webviewServers(
         assert(systemPostReads.has("dismissed"), "Missing system-link Back");
         assert(searchImeClosed, "Missing Android search keyboard Back");
         assert(composerImeClosed, "Missing Android composer keyboard Back");
+        assert(emojiImeClosed, "Missing Android emoji picker keyboard Back");
         assert.equal(directoryImeStep, directoryImeSteps.length);
         console.log(
           "Android Directory checked Back with the IME shown and hidden.",
@@ -3555,6 +3563,12 @@ export function webviewServers(
         "live-members",
       );
       assert.equal(stepIndex, backSteps.length);
+      expected.push(
+        "composer-emoji-catalog",
+        "composer-emoji-catalog",
+        "composer-emoji-search",
+        "composer-emoji-image",
+      );
       recipientWindow.verify();
       console.log(
         `${platform} verified native return through search, the quick switcher and the thread with both composer drafts intact.`,
