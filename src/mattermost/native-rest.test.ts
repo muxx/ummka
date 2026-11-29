@@ -9,6 +9,7 @@ import {
   PostsApi,
   type Reaction,
   ReactionsApi,
+  SystemApi,
   TeamsApi,
   type User,
   UsersApi,
@@ -44,6 +45,61 @@ const localQuery = {
   collapsedThreads: true,
   limit: 20,
 } as const;
+
+test("a replaced account discards a managed category map returned by its old connection", async () => {
+  const base = "https://chat.example.test/mm";
+  const oldUser = "a".repeat(26);
+  const nextUser = "b".repeat(26);
+  const team = "t".repeat(26);
+  const channel = "c".repeat(26);
+  ipc.mockResolvedValueOnce(27);
+  const old = await openAccountRestConnection(base, oldUser);
+  const config = vi
+    .spyOn(SystemApi.prototype, "getClientConfigRaw")
+    .mockImplementation(async () => ({
+      raw: Response.json({ FeatureFlagManagedChannelCategories: "true" }),
+      value: async () => {},
+    }));
+  const read = vi.spyOn(ChannelsApi.prototype, "getManagedCategoriesRaw");
+  let publish!: () => void;
+  const held = new Promise<void>((resolve) => {
+    publish = resolve;
+  });
+  const response = (label: string) => ({
+    raw: new Response(null),
+    value: async () => ({ [channel]: label }),
+  });
+  read
+    .mockImplementationOnce(async () => {
+      await held;
+      return response("Old team");
+    })
+    .mockResolvedValueOnce(response("Current team"));
+  try {
+    const pending = old.readManagedChannelCategories(team);
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    await old.close();
+    ipc.mockResolvedValueOnce(42);
+    const next = await openAccountRestConnection(base, nextUser);
+    await expect(next.readManagedChannelCategories(team)).resolves.toEqual({
+      kind: "available",
+      teamId: team,
+      assignments: new Map([[channel, "Current team"]]),
+    });
+    publish();
+    await expect(pending).rejects.toBe("cancelled");
+    await expect(old.readManagedChannelCategories(team)).rejects.toBe(
+      "unknown_connection",
+    );
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read.mock.calls[0]?.[1]).toMatchObject({
+      signal: { aborted: true },
+    });
+  } finally {
+    config.mockRestore();
+    read.mockRestore();
+  }
+});
 
 test("an open account owns and releases its channel commit listeners", async () => {
   ipc.mockResolvedValueOnce(27).mockResolvedValueOnce(28);
@@ -810,6 +866,7 @@ test("passes the canonical installation and closes the exact native handle", asy
   expect("readFollowedThreads" in connection).toBe(false);
   expect("readFollowedThreadTotals" in connection).toBe(false);
   expect("changeOwnMembership" in connection).toBe(false);
+  expect("readManagedChannelCategories" in connection).toBe(false);
   expect("openRecipientConversation" in connection).toBe(false);
   expect("readConversationRecipients" in connection).toBe(false);
   expect("addOwnReaction" in connection).toBe(false);
@@ -914,6 +971,7 @@ test("opens a native account by installation and user ID", async () => {
     "readGroupLinkDestination",
     "readJoinedTeams",
     "readLinkTeamDestination",
+    "readManagedChannelCategories",
     "readMentionGroupCounts",
     "readNamedChannelDestination",
     "readOwnChannelJoinRequest",

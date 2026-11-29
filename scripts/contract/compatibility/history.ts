@@ -4,6 +4,7 @@ import { latestReactionTarget } from "../../../src/channels/latest-reaction-targ
 import { nextPostDestinationStep } from "../../../src/channels/post-destination-step.ts";
 import { accountBookmarkChanges } from "../../../src/mattermost/account-bookmark-changes.ts";
 import { accountChannelReadState } from "../../../src/mattermost/account-channel-read-state.ts";
+import { readManagedChannelCategories } from "../../../src/mattermost/account-managed-channel-categories.ts";
 import { readChannelBookmarks } from "../../../src/mattermost/channel-bookmarks.ts";
 import { channelHistoryPage } from "../../../src/mattermost/channel-history-page.ts";
 import { readChannelIdentity } from "../../../src/mattermost/channel-identity.ts";
@@ -1111,6 +1112,39 @@ assert.equal(unavailableManaged.response.status, hasManagedRoute ? 501 : 404);
 assert.equal(
   (await unavailableManaged.response.json()).id,
   hasManagedRoute ? "api.license_error" : "api.context.404.app_error",
+);
+const managedRequests: string[] = [];
+const accountManaged = await readManagedChannelCategories(
+  new Configuration({
+    basePath: base,
+    accessToken: readerToken,
+    fetchApi: async (input, init) => {
+      const request = new Request(input, init);
+      assert.equal(request.method, "GET");
+      assert.equal(
+        request.headers.get("Authorization"),
+        `Bearer ${readerToken}`,
+      );
+      const url = new URL(request.url);
+      managedRequests.push(url.pathname + url.search);
+      return fetch(request);
+    },
+  }),
+  team.id,
+);
+assert.deepEqual(accountManaged, { kind: "unavailable", teamId: team.id });
+assert.deepEqual(managedRequests, [
+  "/api/v4/config/client?format=old",
+  ...(hasManagedRoute
+    ? [`/api/v4/teams/${team.id}/channels/managed_categories`]
+    : []),
+]);
+console.log(
+  `Mattermost ${version} signed managed categories: ${
+    hasManagedRoute
+      ? "true flag, one team request, 501 api.license_error"
+      : "flag absent, no team request"
+  }.`,
 );
 await checkNavigationMemberships(
   new Configuration({ basePath: base, accessToken: readerToken }),
