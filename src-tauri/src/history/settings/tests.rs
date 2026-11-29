@@ -60,6 +60,7 @@ fn team() -> DirectoryTeam {
         preference_rank: None,
         roles: Some("team_user".into()),
         group_constrained: None,
+        last_team_icon_update: None,
     }
 }
 

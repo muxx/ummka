@@ -426,6 +426,7 @@ fn late_reply_respects_rejoin_and_preserves_local_clear_staging_and_command() {
                 preference_rank: None,
                 roles: None,
                 group_constrained: None,
+                last_team_icon_update: None,
             })
             .collect::<Vec<_>>();
         assert!(b.store_team_directory(directory, &current, None).unwrap());
