@@ -39,6 +39,7 @@ fn save(id: &str, stamp: i64) -> PostChange {
         thread_summary: None,
         attachments: None,
         cards: None,
+        reactions: None,
     }))
 }
 

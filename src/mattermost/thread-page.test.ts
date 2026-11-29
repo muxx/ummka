@@ -231,6 +231,69 @@ test("validates the query before requesting the root", async () => {
     ).rejects.toThrow();
   expect(api.getPostThread).not.toHaveBeenCalled();
 });
+test("the signed thread stores complete and unknown reactions through the history ticket", async () => {
+  const reactor = "u".repeat(26);
+  const baseRow = {
+    userId: reactor,
+    updateAt: 1002,
+    editAt: 0,
+    type: "",
+    hashtags: "",
+    isPinned: false,
+  };
+  const reaction = {
+    userId: reactor,
+    postId: rootId,
+    channelId,
+    emojiName: "thumbsup_tone3",
+    createAt: 1001,
+    updateAt: 1001,
+    deleteAt: 0,
+    remoteId: null,
+  };
+  vi.spyOn(PostsApi.prototype, "getPostThread").mockResolvedValue({
+    ...page([rootId, idA, idB]),
+    posts: {
+      [rootId]: { ...root, ...baseRow, metadata: { reactions: [reaction] } },
+      [idA]: { ...first, ...baseRow, hasReactions: true },
+      [idB]: { ...last, ...baseRow },
+    },
+  });
+  vi.mocked(invoke)
+    .mockResolvedValueOnce(21)
+    .mockResolvedValueOnce(22)
+    .mockResolvedValueOnce({ kind: "thread", cards: [null, null, null] });
+  const account = await openAccountRestConnection(
+    "https://fixture.test",
+    reactor,
+  );
+  await account.readThreadPage(request);
+  expect(invoke).toHaveBeenNthCalledWith(2, "begin_channel_history_load", {
+    rid: 21,
+    channelId,
+  });
+  expect(invoke).toHaveBeenNthCalledWith(
+    3,
+    "store_channel_history_page",
+    expect.objectContaining({
+      rid: 21,
+      load: 22,
+      page: expect.objectContaining({
+        source: { kind: "thread", rootId },
+        changes: [
+          expect.objectContaining({ id: rootId, reactions: [reaction] }),
+          expect.objectContaining({ id: idA }),
+          expect.objectContaining({ id: idB, reactions: [] }),
+        ],
+      }),
+    }),
+  );
+  const write = vi.mocked(invoke).mock.calls[2]?.[1] as {
+    page: { changes: { reactions?: unknown }[] };
+  };
+  expect(write.page.changes[1]).not.toHaveProperty("reactions");
+});
+
 test.each(["abort", "close"] as const)(
   "discards an in-flight page on %s",
   async (action) => {

@@ -42,6 +42,7 @@ pub(crate) use pending::has_text;
 pub use pending::{PendingCursor, PendingPost, PendingPostFile, StagePost};
 mod posts;
 mod profiles;
+mod reactions;
 mod thread_summary;
 pub(crate) use profiles::ProfileLoad;
 pub use profiles::{ChannelProfile, ProfileLookup, ProfileQuery};

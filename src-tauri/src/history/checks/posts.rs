@@ -41,6 +41,7 @@ fn save(id: &str, channel: &str, root: Option<&str>, version: i64, text: &str) -
         thread_summary: None,
         attachments: None,
         cards: None,
+        reactions: None,
     }))
 }
 

@@ -67,6 +67,7 @@ export async function checkPostReactions(
     const before = reads.length;
     rawResponses.clear();
     let published: readonly ChannelPostChange[] = [];
+    let transported: readonly ChannelPostChange[] = [];
     assert.deepEqual(
       await refreshChannelHistory(
         observed,
@@ -75,9 +76,7 @@ export async function checkPostReactions(
             return 1;
           },
           async store(_load, page) {
-            assert(
-              page.changes.every((row) => !Object.hasOwn(row, "reactions")),
-            );
+            transported = page.changes;
             return { kind: "applied" };
           },
           async cancel() {
@@ -92,6 +91,7 @@ export async function checkPostReactions(
       ),
       { kind: "applied" },
     );
+    assert.deepEqual(transported, published);
     const thread = await readThreadPage(observed, {
       channelId,
       rootId: postId,
