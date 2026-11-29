@@ -16,7 +16,13 @@ import {
   PaneSizeToggle,
   PaneWidthNotice,
 } from "./PaneWidthControls.tsx";
+import {
+  type OwnPresence,
+  type OwnPresenceSource,
+  useOwnPresence,
+} from "./use-own-presence.ts";
 import { usePaneWidths } from "./use-pane-widths.ts";
+import { workspaceCopy } from "./workspace-copy.ts";
 import "./frame.css";
 
 type FrameLabels = {
@@ -31,6 +37,8 @@ type FrameProps = {
   teamName: string;
   accountName: string;
   accountDescription?: string;
+  accountPresence?: OwnPresenceSource;
+  accountMenu?: (status: OwnPresence | undefined) => ReactNode;
   accountRef?: RefObject<HTMLButtonElement | null>;
   channel: { id: string; title: string } | null;
   emptyTitle: string;
@@ -115,6 +123,8 @@ export function ChannelsFrame({
   teamName,
   accountName,
   accountDescription,
+  accountPresence,
+  accountMenu,
   accountRef,
   channel,
   emptyTitle,
@@ -144,6 +154,12 @@ export function ChannelsFrame({
   thread,
   inboxPlaceholder,
 }: FrameProps) {
+  const presence = useOwnPresence(accountPresence);
+  const accountReady = accountName.trim();
+  const status = accountReady ? presence : undefined;
+  const statusLabel = status && workspaceCopy[language].presence[status];
+  const statusDescription = useId();
+  const profileDescription = accountDescription ?? labels.account;
   const root = useRef<HTMLDivElement>(null);
   const sidebar = useRef<HTMLElement>(null);
   const team = useRef<HTMLButtonElement>(null);
@@ -385,16 +401,32 @@ export function ChannelsFrame({
             ref={accountRef}
             aria-haspopup={accountRef ? "dialog" : undefined}
             className="channels-account"
-            data-profile={accountName.trim() ? "ready" : "pending"}
+            data-profile={accountReady ? "ready" : "pending"}
             type="button"
             onClick={onAccount}
             aria-label={labels.account}
             aria-description={accountDescription}
-            title={accountDescription ?? labels.account}
+            aria-describedby={statusLabel ? statusDescription : undefined}
+            title={
+              statusLabel
+                ? `${profileDescription} · ${statusLabel}`
+                : profileDescription
+            }
           >
-            <span aria-hidden="true">
-              {Array.from(accountName.trim())[0]?.toLocaleUpperCase()}
+            <span
+              className="channels-account-glyph"
+              data-presence={status}
+              aria-hidden="true"
+            >
+              {Array.from(accountReady)[0]?.toLocaleUpperCase()}
             </span>
+            {statusLabel && (
+              <span id={statusDescription} hidden>
+                {accountDescription
+                  ? `${accountDescription}. ${statusLabel}`
+                  : statusLabel}
+              </span>
+            )}
           </button>
         </div>
       </header>
@@ -581,6 +613,7 @@ export function ChannelsFrame({
           )}
         </PaneExpansion.Provider>
       </div>
+      {accountMenu?.(status)}
     </div>
   );
 }
