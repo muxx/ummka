@@ -13,6 +13,37 @@ import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 import { openThreadFromMessageMenu } from "./published-post-actions.ts";
 import { withVisibleTestWindow } from "./visible-window.ts";
 
+function inspectThreadPane(pane: Element | null) {
+  if (!pane) return null;
+  const body = pane.querySelector(".channels-pane-body");
+  const describe = (target: Element) => ({
+    type: target.tagName,
+    role: target.getAttribute("role"),
+    label: target.getAttribute("aria-label"),
+    id: target.getAttribute("data-post-id"),
+    text: target.textContent?.replace(/\s+/g, " ").trim().slice(0, 160),
+    hidden: target.getClientRects().length === 0,
+  });
+  return {
+    connected: pane.isConnected,
+    root: body
+      ?.querySelector(".thread-root")
+      ?.textContent?.replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 180),
+    composer: body?.querySelector("textarea")?.getAttribute("aria-label"),
+    controls: Array.from(
+      body?.querySelectorAll(
+        "textarea, button, [role=status], [role=alert], .timeline-empty, .workspace-notice",
+      ) ?? [],
+      describe,
+    ).slice(0, 16),
+    posts: Array.from(body?.querySelectorAll("[data-post-id]") ?? [], (post) =>
+      post.getAttribute("data-post-id"),
+    ),
+  };
+}
+
 export async function checkOpenChannelEvents(
   base: string,
   observe: (step: string, name: string) => Promise<void>,
@@ -42,6 +73,49 @@ export async function checkOpenChannelEvents(
             )
               throw Error("The edit did not reach the open channel");
           }, options);
+        async function replyField(pane: HTMLElement, phase: string) {
+          try {
+            return await within(pane).findByRole<HTMLTextAreaElement>(
+              "textbox",
+              { name: "Reply in thread…" },
+              options,
+            );
+          } catch (cause) {
+            const current = host.querySelector(".channels-thread");
+            const focus = document.activeElement;
+            const snapshot = {
+              mode,
+              phase,
+              focus: focus?.getAttribute("aria-label") ?? focus?.tagName,
+              visible: document.visibilityState,
+              online: navigator.onLine,
+              page: host
+                .querySelector(".channels-panes")
+                ?.getAttribute("data-page"),
+              same: pane === current,
+              observed: inspectThreadPane(pane),
+              ...(pane !== current && { current: inspectThreadPane(current) }),
+              rootInTimeline: Boolean(item("a")),
+              replyInTimeline: Boolean(item("q")),
+            };
+            try {
+              await observe(
+                "event-window-reply-diagnostic",
+                encodeURIComponent(JSON.stringify(snapshot)),
+              );
+            } catch (error) {
+              console.error(
+                "Could not report the thread snapshot",
+                error,
+                snapshot,
+              );
+            }
+            throw new Error(
+              `Reply check ${mode}/${phase}: ${JSON.stringify(snapshot)}`,
+              { cause },
+            );
+          }
+        }
         function openThread(row: HTMLElement) {
           const message = within(row);
           if (import.meta.env.UMMKA_PLATFORM === "android") {
@@ -146,11 +220,7 @@ export async function checkOpenChannelEvents(
               options,
             ),
             thread = within(pane);
-          const reply = await thread.findByRole<HTMLTextAreaElement>(
-            "textbox",
-            { name: "Reply in thread…" },
-            options,
-          );
+          const reply = await replyField(pane, "open");
           fireEvent.input(reply, {
             target: { value: "Keep this thread draft" },
           });
@@ -175,14 +245,13 @@ export async function checkOpenChannelEvents(
               throw Error("CRT did not update its root summary");
           }, options);
           openThread(first);
-          const reopened = within(
-            await room.findByRole("complementary", { name: "Thread" }, options),
-          );
-          const restored = await reopened.findByRole<HTMLTextAreaElement>(
-            "textbox",
-            { name: "Reply in thread…" },
+          const reopenedPane = await room.findByRole(
+            "complementary",
+            { name: "Thread" },
             options,
           );
+          const reopened = within(reopenedPane);
+          const restored = await replyField(reopenedPane, "reopen");
           await waitFor(() => {
             if (restored.value !== "Keep this thread draft")
               throw Error("Returning to the thread lost the draft");

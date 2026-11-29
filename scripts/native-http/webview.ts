@@ -2469,7 +2469,7 @@ export function webviewServers(
     const url = new URL(req.url ?? "/", "https://localhost");
     assert.equal(url.pathname, "/api/v4/system/ping");
     const step = url.searchParams.get("step");
-    if (await eventWindow.control(step)) {
+    if (await eventWindow.control(step, url.searchParams.get("case"))) {
       res.writeHead(204).end();
       return;
     }
