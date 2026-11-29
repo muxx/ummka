@@ -41,6 +41,7 @@ import { androidFixtureStep, fixtureStep } from "./fixture-step.ts";
 import { checkChannelHistory } from "./history.ts";
 import { prepareHistoryLoads } from "./history-loads.ts";
 import { checkUnavailableHistoryServer } from "./local-history.ts";
+import { checkObservedPresence } from "./observed-presence.ts";
 import { checkOpenChannelEvents } from "./open-channel-events.tsx";
 import { checkOpenTimelineCommits } from "./open-timeline-commits.tsx";
 import { checkCollectionRemoval } from "./post-collections.ts";
@@ -602,6 +603,9 @@ export async function checkGeneratedRequests(ports: string[]) {
         selfStatus.status === "offline" &&
         selfStatus.dndEndTime === 0,
       "generated-presence-batch",
+    );
+    await fixtureStep("observe-account-presence", () =>
+      checkObservedPresence(accountPrefix, userId, observed),
     );
     const unsignedBatch = await rejected(anonymousUser.getUsersByIdsRaw(batch));
     check(
