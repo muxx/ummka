@@ -5352,7 +5352,7 @@ test("own post tools edit only the published reply while the channel and ordinar
   expect(picker.isConnected).toBe(true);
   expect(account.editOwnPostMessage).not.toHaveBeenCalled();
   fireEvent.change(search, { target: { value: "clap" } });
-  const option = await within(picker).findByRole("option", { name: "clap" });
+  const option = await within(picker).findByRole("gridcell", { name: "clap" });
   fireEvent.click(option);
   expect(changed.value).toBe("**👏Selected** reply");
   expect(ordinary.value).toBe("Unsent channel draft");

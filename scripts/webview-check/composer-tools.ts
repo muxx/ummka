@@ -74,7 +74,7 @@ export async function checkComposerTools({
   flushSync(() =>
     fireEvent.input(search, { target: { value: "fixture_wave" } }),
   );
-  const item = await within(dialog).findByRole("option", {
+  const item = await within(dialog).findByRole("gridcell", {
     name: "fixture_wave",
   });
   flushSync(() => fireEvent.pointerMove(item));

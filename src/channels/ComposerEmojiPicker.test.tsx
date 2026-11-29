@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
@@ -95,17 +96,27 @@ test("preserves the browse position and selection while a late page arrives duri
   );
   const combobox = screen.getByRole<HTMLInputElement>("combobox");
   const scroll = screen
-    .getByRole("listbox")
+    .getByRole("grid")
     .closest<HTMLElement>(".composer-emoji-scroll");
   if (!scroll) throw Error("Picker scroller not mounted");
-  const selection = await screen.findByRole("option", {
+  Object.defineProperties(scroll, {
+    clientWidth: { value: 346 },
+    clientHeight: { value: 230 },
+  });
+  act(() => window.dispatchEvent(new Event("resize")));
+  scroll.scrollTop = 260;
+  fireEvent.scroll(scroll);
+  const selection = await screen.findByRole("gridcell", {
     name: "server_emoji_40",
   });
-  const end = scroll.querySelector(".composer-emoji-pagination");
+  const end = scroll.querySelector(
+    '[data-category="custom"] .composer-emoji-pagination',
+  );
   if (!end) throw Error("Custom catalog boundary not mounted");
   await waitFor(() => expect(intersections.has(end)).toBe(true));
   fireEvent.pointerMove(selection, { clientX: 15, clientY: 25 });
-  scroll.scrollTop = 572;
+  scroll.scrollTop = 260;
+  fireEvent.scroll(scroll);
   expect(combobox.getAttribute("aria-activedescendant")).toBe(selection.id);
   act(() => {
     intersections.get(end)?.();
@@ -127,7 +138,7 @@ test("preserves the browse position and selection while a late page arrives duri
   expect(close).not.toHaveBeenCalled();
   expect(combobox.getAttribute("aria-activedescendant")).toBe(selection.id);
   fireEvent.compositionEnd(combobox, { data: "LATE" });
-  await screen.findByRole("option", { name: "late_match" });
+  await screen.findByRole("gridcell", { name: "late_match" });
   expect(account.searchCustomEmoji).toHaveBeenCalledExactlyOnceWith(
     "late",
     expect.any(AbortSignal),
@@ -136,12 +147,16 @@ test("preserves the browse position and selection while a late page arrives duri
   await act(async () =>
     finishPage({ kind: "ready", emoji: [emoji(47), emoji(48)] }),
   );
-  expect(screen.queryByRole("option", { name: "server_emoji_48" })).toBeNull();
-  expect(screen.getByRole("option", { name: "late_match" })).toBeDefined();
+  expect(
+    screen.queryByRole("gridcell", { name: "server_emoji_48" }),
+  ).toBeNull();
+  expect(screen.getByRole("gridcell", { name: "late_match" })).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
-  const added = await screen.findByRole("option", { name: "server_emoji_48" });
-  expect(screen.queryByRole("option", { name: "late_match" })).toBeNull();
-  expect(scroll.scrollTop).toBe(572);
+  const added = await screen.findByRole("gridcell", {
+    name: "server_emoji_48",
+  });
+  expect(screen.queryByRole("gridcell", { name: "late_match" })).toBeNull();
+  expect(scroll.scrollTop).toBe(260);
   expect(combobox.getAttribute("aria-activedescendant")).toBe(selection.id);
   expect(document.activeElement).toBe(combobox);
   fireEvent.pointerMove(added, { clientX: 15, clientY: 25 });
@@ -150,4 +165,64 @@ test("preserves the browse position and selection while a late page arrives duri
   expect(combobox.getAttribute("aria-activedescendant")).toBe(added.id);
   expect(account.readCustomEmojiPage).toHaveBeenCalledTimes(2);
   expect(account.readCustomEmojiImage).not.toHaveBeenCalled();
+});
+
+test("uses supplied history as recorded and applies the preferred tone without replacing explicit search matches", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: false })),
+  );
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const account = {
+    readCustomEmojiPage: vi
+      .fn<ComposerEmojiAccount["readCustomEmojiPage"]>()
+      .mockResolvedValue({ kind: "disabled" }),
+    searchCustomEmoji: vi
+      .fn<ComposerEmojiAccount["searchCustomEmoji"]>()
+      .mockResolvedValue({ kind: "ready", emoji: [] }),
+    readCustomEmojiImage: vi
+      .fn<ComposerEmojiAccount["readCustomEmojiImage"]>()
+      .mockResolvedValue({ kind: "missing" }),
+  };
+  const close = vi.fn();
+  render(
+    <ComposerEmojiPicker
+      account={account}
+      anchor={document.createElement("button")}
+      keyboard
+      language="en"
+      recent={[
+        { kind: "standard", name: "thumbsup" },
+        { kind: "custom", id: "c".repeat(26), name: "from_history" },
+      ]}
+      tone="1F3FF"
+      close={close}
+    />,
+  );
+  const history = within(screen.getByRole("rowgroup", { name: "Recent" }));
+  expect(
+    (await history.findByRole("gridcell", { name: "+1" })).textContent,
+  ).toBe("👍");
+  expect(history.getByRole("gridcell", { name: "from_history" })).toBeTruthy();
+  expect(history.queryByText("Emoji you use will appear here.")).toBeNull();
+  const search = screen.getByRole("combobox");
+  fireEvent.change(search, { target: { value: "thumbsup" } });
+  const preferred = await screen.findByRole("gridcell", {
+    name: "+1_dark_skin_tone",
+  });
+  expect(preferred.textContent).toContain("👍🏿");
+  expect(search.getAttribute("aria-activedescendant")).toBe(preferred.id);
+  fireEvent.change(search, { target: { value: "thumbsup_light_skin_tone" } });
+  const exact = await screen.findByRole("gridcell", {
+    name: "+1_light_skin_tone",
+  });
+  expect(exact.textContent).toContain("👍🏻");
+  fireEvent.keyDown(search, { key: "Enter" });
+  expect(close).toHaveBeenCalledExactlyOnceWith("👍🏻");
 });
