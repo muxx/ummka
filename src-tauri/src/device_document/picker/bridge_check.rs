@@ -5,19 +5,47 @@ use std::sync::Mutex;
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Choice {
     Pair,
+    Fast,
     Retry,
     Denied,
     HeldUpload,
     Cancel,
     HeldPicker,
+    LatePicker,
+    ObserveLatePicker,
+    ReleaseLatePicker,
     ComposerPair,
     ComposerReply,
 }
 
 static NEXT: Mutex<Option<Choice>> = Mutex::new(None);
+static LATE_PICKER: Mutex<Option<Uuid>> = Mutex::new(None);
 
 #[tauri::command]
 pub(crate) fn prepare_draft_picker_fixture(choice: Choice) -> Result<(), PresentationError> {
+    match choice {
+        Choice::ObserveLatePicker => {
+            return LATE_PICKER
+                .lock()
+                .unwrap()
+                .map(|_| ())
+                .ok_or(PresentationError::Unavailable);
+        }
+        Choice::ReleaseLatePicker => {
+            let mut late = LATE_PICKER.lock().unwrap();
+            let id = late.ok_or(PresentationError::Unavailable)?;
+            if ACTIVE.waiting().is_none_or(|waiting| waiting == id) {
+                return Err(PresentationError::Unavailable);
+            }
+            late.take();
+            drop(late);
+            if ACTIVE.deliver(id, Ok(vec![document("bridge-slow")?])) {
+                return Err(PresentationError::Busy);
+            }
+            return Ok(());
+        }
+        _ => {}
+    }
     let mut next = NEXT.lock().unwrap();
     if next.is_some() {
         return Err(PresentationError::Busy);
@@ -38,6 +66,7 @@ pub(super) fn show<R: Runtime>(
         .ok_or(PresentationError::Unavailable)?;
     let files: &[&str] = match choice {
         Choice::Pair => &["bridge-slow", "bridge-fast"],
+        Choice::Fast => &["bridge-fast"],
         Choice::Retry => &["bridge-retry"],
         Choice::Denied => &["bridge-denied"],
         Choice::HeldUpload => &["bridge-hold"],
@@ -48,6 +77,11 @@ pub(super) fn show<R: Runtime>(
             return Ok(());
         }
         Choice::HeldPicker => return Ok(()),
+        Choice::LatePicker => {
+            *LATE_PICKER.lock().unwrap() = Some(id);
+            return Ok(());
+        }
+        Choice::ObserveLatePicker | Choice::ReleaseLatePicker => unreachable!(),
     };
     let selected = files.iter().map(|name| document(name)).collect();
     ACTIVE.deliver(id, selected);

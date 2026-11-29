@@ -53,6 +53,7 @@ function fixture() {
     stage: vi.fn<Native["stage"]>(),
     submit: vi.fn<Native["submit"]>(),
     confirmUploadPolicy: vi.fn<Native["confirmUploadPolicy"]>(),
+    openEdit: vi.fn<Native["openEdit"]>(),
   };
   const background = vi.fn();
   const space = createComposerFileWorkspace(async () => native, background);

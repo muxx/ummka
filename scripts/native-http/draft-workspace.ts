@@ -10,6 +10,10 @@ const fileIds = new Map([
   ["bridge-hold", "h"],
 ]);
 const channelId = "draftfileworkspace".padEnd(26, "0");
+const rootId = "draftworkspaceownroot".padEnd(26, "0");
+const replies = ["draftworkspaceownleft", "draftworkspaceownright"].map((id) =>
+  id.padEnd(26, "0"),
+);
 
 export function draftWorkspaceFixture(
   userId: string,
@@ -18,6 +22,9 @@ export function draftWorkspaceFixture(
   const attempts = new Map<string, number>();
   const requestIds = new Set<string>();
   let releaseSlow: (() => void) | undefined;
+  let savedFiles = Array.from({ length: 10 }, (_, index) =>
+    `original${index}`.padEnd(26, "0"),
+  );
   return {
     release() {
       assert(releaseSlow, "missing held draft upload");
@@ -25,6 +32,51 @@ export function draftWorkspaceFixture(
       releaseSlow = undefined;
     },
     async respond(req: IncomingMessage, res: ServerResponse, url: URL) {
+      const edit =
+        /^\/team\/chat\/api\/v4\/posts\/([a-z0-9]+)(\/patch)?$/u.exec(
+          url.pathname,
+        );
+      if (edit?.[1] && (edit[1] === rootId || replies.includes(edit[1]))) {
+        assert.equal(
+          req.headers.authorization,
+          "Bearer fixture-prefixed-session",
+        );
+        const id = edit[1];
+        const patch = edit[2] === "/patch";
+        const message = "Published reply with independently owned files";
+        if (patch) {
+          assert.equal(req.method, "PUT");
+          assert.equal(id, replies[0]);
+          const requested = JSON.parse(
+            Buffer.from(await arrayBuffer(req)).toString(),
+          );
+          assert.deepEqual(requested, {
+            message,
+            file_ids: [...savedFiles.slice(1), "f".repeat(26)],
+          });
+          savedFiles = requested.file_ids;
+        } else {
+          assert.equal(req.method, "GET");
+        }
+        res.writeHead(200, { "Content-Type": "application/json" }).end(
+          JSON.stringify({
+            id,
+            channel_id: channelId,
+            user_id: userId,
+            root_id: id === rootId ? "" : rootId,
+            message,
+            file_ids: id === replies[0] ? savedFiles : [],
+            create_at: 1,
+            edit_at: patch ? 2 : 0,
+            update_at: patch ? 2 : 1,
+            delete_at: 0,
+            type: "",
+            hashtags: "",
+            is_pinned: false,
+          }),
+        );
+        return patch ? "edit-owned-published-files" : "edit-owned-read";
+      }
       if (url.pathname !== "/team/chat/api/v4/files") return;
       assert.equal(req.method, "POST");
       assert.equal(url.search, "");
@@ -80,6 +132,7 @@ export function draftWorkspaceFixture(
       } else if (name === "bridge-slow") {
         assert.equal(releaseSlow, undefined);
         releaseSlow = accept;
+        res.once("close", () => signal(visit, "closed"));
         signal(visit, "received");
       } else if (name === "bridge-hold") {
         res.once("close", () => signal(visit, "closed"));
