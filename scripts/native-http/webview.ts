@@ -2558,7 +2558,7 @@ export function webviewServers(
       { multipleBrowserTeams: true, emptyBrowserTeams },
     );
     if (account) {
-      visits.push(account);
+      if (account !== "workspace-command-catalog") visits.push(account);
       return;
     }
     if (url.pathname === "/team/chat/api/v4/commands/execute") {
@@ -3948,6 +3948,7 @@ export function webviewServers(
       assert.equal(entrySettings.size, 2);
       assert.equal(untrustedRequests, 0);
       const expected = [
+        "command-catalog-readable",
         "command-catalog-readable",
         "command-catalog-refused",
         "command-catalog-secondary",

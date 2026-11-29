@@ -230,6 +230,21 @@ export async function resumeRegistryCheck(): Promise<boolean> {
     }
   }
   // Read the saved outgoing row on the first restart, then remove it on the second.
+  const offline = await openAccountRestConnection(`${root}/team/chat`, firstId);
+  try {
+    const catalog = await offline.readStoredCommandCatalog(
+      "Team0123456789012345678901",
+    );
+    if (
+      catalog?.length !== 2 ||
+      catalog[0].trigger !== "help" ||
+      catalog[0].id !== "" ||
+      catalog[1].trigger !== "release"
+    )
+      throw Error("Offline restart lost the signed command catalog");
+  } finally {
+    await offline.close();
+  }
   await checkSavedTeamWindow(
     `${root}/team/chat`,
     firstId,

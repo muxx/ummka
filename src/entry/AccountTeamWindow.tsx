@@ -728,6 +728,21 @@ function AccountWindow({
     opening &&
     !picker &&
     (!systemPost || messages.position?.system !== systemPost);
+  const catalogOwner = connection.current;
+  const catalogTeam = waitingForLink ? undefined : selected?.id;
+  useEffect(() => {
+    if (!catalogOwner || !catalogTeam || !online) return;
+    const lifetime = new AbortController();
+    void catalogOwner
+      .refreshCommandCatalog(catalogTeam, lifetime.signal)
+      .catch((error) => {
+        if (lifetime.signal.aborted) return;
+        const issue = directoryProblem(error);
+        if (issue === "session" || issue === "unauthorized")
+          sessionIssue(issue);
+      });
+    return () => lifetime.abort();
+  }, [catalogOwner, catalogTeam, online, sessionIssue]);
   useWorkspaceBack(
     Boolean(messageDialog && (!hasWorkspace || waitingForLink)),
     null,

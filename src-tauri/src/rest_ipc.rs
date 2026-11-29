@@ -1,5 +1,6 @@
 #[cfg(all(feature = "native-http-check", any(test, target_os = "android")))]
 pub(crate) mod attachment_check;
+pub(crate) mod command_catalog;
 pub(crate) mod delivery;
 pub(crate) mod directory;
 #[cfg(any(target_os = "macos", target_os = "android"))]
