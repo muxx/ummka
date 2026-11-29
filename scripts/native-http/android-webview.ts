@@ -39,7 +39,7 @@ export type RotateAndroid = (
 ) => Promise<void>;
 export type TapAndroid = (x: number, y: number) => Promise<void>;
 export type AndroidIme = {
-  show: TapAndroid;
+  show: (x: number, y: number, mode?: "docked") => Promise<void>;
   back: (presses?: 1 | 2) => Promise<void>;
   inspect(): Promise<void>;
 };
@@ -73,6 +73,37 @@ export async function launchWebview(
       assert(
         Date.now() < deadline,
         `Expected the Android IME to be ${shown ? "shown" : "hidden"} ${phase} (mInputShown=${state ?? "missing"})`,
+      );
+      await delay(50);
+    }
+  }
+  async function waitForDockedIme() {
+    const deadline = Date.now() + 5_000;
+    for (;;) {
+      const dump = await adb("shell", "dumpsys", "window", "displays");
+      const display =
+        /mDisplayFrame=Rect\((-?\d+), -?\d+ - (-?\d+), (-?\d+)\)/u.exec(dump);
+      const source = dump
+        .split("\n")
+        .find((line) => /InsetsSource id=\S+ type=ime /u.test(line));
+      const frame =
+        /frame=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\].*\bvisible=true\b/u.exec(
+          source ?? "",
+        );
+      if (
+        display &&
+        frame &&
+        frame[1] === display[1] &&
+        frame[3] === display[2] &&
+        frame[4] === display[3] &&
+        Number(frame[4]) > Number(frame[2])
+      ) {
+        console.log(`Android channel edit docked keyboard: ${source?.trim()}`);
+        return;
+      }
+      assert(
+        Date.now() < deadline,
+        `Android channel edit needs a docked keyboard: ${source?.trim() ?? "missing IME source"}`,
       );
       await delay(50);
     }
@@ -290,9 +321,10 @@ export async function launchWebview(
           console.log(`Android edit IME ${name}:\n${output}`);
         }
       },
-      async show(x, y) {
+      async show(x, y, mode) {
         await tap(x, y);
-        await waitForIme(true, "after tapping the search field");
+        await waitForIme(true, "after tapping the editor field");
+        if (mode === "docked") await waitForDockedIme();
       },
       async back(presses = 1) {
         if (presses === 2) {

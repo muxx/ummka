@@ -260,6 +260,16 @@ export async function checkAndroid(
       (await adb("shell", "getprop", "ro.build.fingerprint")).trim(),
     );
     assert.equal((await adb("emu", "avd", "name")).split(/\r?\n/)[0], name);
+    // Keep hardware key injection and explicitly enable the software keyboard
+    // in this disposable AVD. A visible IME window can otherwise contain no keys.
+    const settings = ["shell", "settings", "--user", "0"];
+    const imeSetting = ["secure", "show_ime_with_hard_keyboard"];
+    await adb(...settings, "put", ...imeSetting, "1");
+    assert.equal(
+      (await adb(...settings, "get", ...imeSetting)).trim(),
+      "1",
+      "The Android test emulator must show software keys with hardware input",
+    );
     await adb("shell", "wm", "dismiss-keyguard");
     for (const port of [...ports, ...webviewPorts])
       await adb("reverse", `tcp:${port}`, `tcp:${port}`);

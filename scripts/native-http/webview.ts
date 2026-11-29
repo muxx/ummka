@@ -140,7 +140,7 @@ export function webviewServers(
     },
     async (action, x, y) => {
       assert(androidIme && tapAndroid);
-      if (action === "show-keyboard") await androidIme.show(x, y);
+      if (action === "show-keyboard") await androidIme.show(x, y, "docked");
       else {
         await tapAndroid(x, y);
       }
