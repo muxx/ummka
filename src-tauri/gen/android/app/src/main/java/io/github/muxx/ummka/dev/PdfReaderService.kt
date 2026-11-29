@@ -71,6 +71,8 @@ class PdfReaderService : Service() {
                         if (stopped) throw PdfFailure("closed")
                         // The Rust attachment decoder holds its permit until the pipe is drained.
                         writeImagePixels(file, width, height, sink)
+                        // Android 7 FilterOutputStream.close swallows IOException from flush.
+                        sink.flush()
                     }
                 }
                 null
