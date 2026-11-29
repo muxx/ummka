@@ -32,7 +32,7 @@ export function useAccountPostObserver(
     if (!account) return;
     const owner = new AbortController();
     async function apply(notice: ChannelEventNotice, delivery: AbortSignal) {
-      if (notice.kind === "ownChannelMembership") return;
+      if (notice.kind !== "posts" && notice.kind !== "reconcile") return;
       while (active.current) {
         delivery.throwIfAborted();
         const target = active.current;

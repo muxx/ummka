@@ -8,6 +8,7 @@ import {
   ResponseError,
 } from "../../../vendor/mattermost/index.js";
 import { checkAccountSyncedDrafts } from "./account-synced-drafts.ts";
+import { checkDraftEventFanout } from "./draft-events.ts";
 import { subscribe } from "./event-stream.ts";
 import { uploadFixtureFile } from "./file-upload.ts";
 
@@ -304,6 +305,15 @@ export async function checkSyncedDrafts(
     } finally {
       await Promise.all([origin.close(), other.close()]);
     }
+
+    await checkDraftEventFanout(
+      basePath,
+      version,
+      owner,
+      peer,
+      channelId,
+      rootId,
+    );
 
     await checkAccountSyncedDrafts(
       basePath,

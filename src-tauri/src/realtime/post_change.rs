@@ -36,25 +36,6 @@ fn malformed() -> EventConnectionError {
 }
 
 impl ServerEvent {
-    pub(super) fn decode_post<'a, T: Deserialize<'a>>(&'a self) -> Result<T, EventConnectionError> {
-        let text = self
-            .data
-            .get("post")
-            .and_then(|v| v.as_str())
-            .ok_or_else(malformed)?;
-        // Serde also accepts a positional array for a struct. The server sends an object.
-        if !text.trim_start().starts_with('{') {
-            return Err(malformed());
-        }
-        serde_json::from_str(text).map_err(|_| malformed())
-    }
-
-    pub(super) fn broadcast_address(&self, key: &str) -> Result<&str, EventConnectionError> {
-        self.broadcast
-            .get(key)
-            .map_or(Ok(""), |v| v.as_str().ok_or_else(malformed))
-    }
-
     pub fn channel_post_change(
         &self,
         account_user: &str,
@@ -75,7 +56,7 @@ impl ServerEvent {
         if !recipient.is_empty() && recipient != account_user {
             return Ok(None);
         }
-        let post: Address = self.decode_post()?;
+        let post: Address = self.decode_object("post")?;
         if post.post_type == "system_ephemeral" {
             return Ok(None);
         }

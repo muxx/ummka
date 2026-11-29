@@ -19,7 +19,13 @@ export type ChannelEventNotice =
       channelId: string;
       teamId: string | null;
     }
-  | { kind: "ownChannelMembership"; change: "left"; channelId: string };
+  | { kind: "ownChannelMembership"; change: "left"; channelId: string }
+  | {
+      kind: "ownDraftChange";
+      change: "upserted" | "deleted";
+      channelId: string;
+      rootId: string | null;
+    };
 
 type Packet =
   | {

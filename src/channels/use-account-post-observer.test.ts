@@ -30,7 +30,15 @@ function observer() {
   return { observe, account };
 }
 
-test("a membership notice does not reach the existing history consumer", async () => {
+test.each<ChannelEventNotice>([
+  { kind: "ownChannelMembership", change: "left", channelId: "c".repeat(26) },
+  {
+    kind: "ownDraftChange",
+    change: "upserted",
+    channelId: "c".repeat(26),
+    rootId: "r".repeat(26),
+  },
+])("$kind does not reach the existing history consumer", async (ignored) => {
   const { observe, account } = observer();
   const { result } = renderHook(() => useAccountPostObserver(account, session));
   const [receive, owner] = observe.mock.calls[0];
@@ -39,10 +47,7 @@ test("a membership notice does not reach the existing history consumer", async (
     signal: new AbortController().signal,
     apply,
   };
-  await receive(
-    { kind: "ownChannelMembership", change: "left", channelId: "c".repeat(26) },
-    owner,
-  );
+  await receive(ignored, owner);
   expect(apply).not.toHaveBeenCalled();
   await receive(notice, owner);
   expect(apply).toHaveBeenCalledExactlyOnceWith(
