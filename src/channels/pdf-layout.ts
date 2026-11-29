@@ -103,11 +103,13 @@ export function viewportTiles(
   );
   const pageWidth = Math.max(1, Math.floor(layout.paperWidth * density));
   const scale = pageWidth / layout.paperWidth;
+  const originX = Math.round(viewport.x * scale);
+  const originY = Math.round(viewport.y * scale);
   const tiles = [];
   for (const page of layout.papers) {
     if (!page.size) continue;
-    const left = Math.round((layout.left - viewport.x) * scale);
-    const top = Math.round((page.top - viewport.y) * scale);
+    const left = Math.round(layout.left * scale) - originX;
+    const top = Math.round(page.top * scale) - originY;
     const fromX = Math.max(0, -left),
       fromY = Math.max(0, -top);
     const endX = Math.min(pageWidth, canvasWidth - left);
@@ -132,5 +134,5 @@ export function viewportTiles(
       }
   }
   // The CSS size uses the same scale as the source pixels, avoiding a seam at fractional DPR.
-  return { canvasWidth, canvasHeight, scale, tiles };
+  return { canvasWidth, canvasHeight, scale, originX, originY, tiles };
 }

@@ -107,11 +107,59 @@ function OfflineTimeline({
   );
 }
 
+function markedPageTwo(
+  inside: ReturnType<typeof within>,
+  canvas: HTMLCanvasElement,
+) {
+  const paper = inside
+    .getByRole("group", { name: "Page 2 of 5" })
+    .getBoundingClientRect();
+  const surface = canvas.getBoundingClientRect();
+  const x = Math.floor(
+    ((paper.x + paper.width * 0.2 - surface.x) / surface.width) * canvas.width,
+  );
+  const y = Math.floor(
+    ((paper.y + paper.height * 0.1 - surface.y) / surface.height) *
+      canvas.height,
+  );
+  if (x < 0 || y < 0 || x >= canvas.width || y >= canvas.height)
+    throw Error("Selected sample outside the document viewport");
+  const mark = canvas.getContext("2d")?.getImageData(x, y, 1, 1).data;
+  if (mark?.[0] !== 255 || mark[1] !== 0 || mark[2] !== 0 || mark[3] !== 255)
+    throw Error("Expected the actual red mark of rotated page 2");
+}
+
 export async function checkVisiblePdfReader(signed: Connection) {
   const mount = document.body.appendChild(document.createElement("div"));
   const root = createRoot(mount);
   const ui = within(mount);
   const samples: number[] = [];
+  let heldTile: Promise<void> | undefined;
+  let requests = 0;
+  let drawing = 0;
+  let parallel = 0;
+  const connection: Connection = {
+    ...signed,
+    async openCachedPdf(id) {
+      const opened = await signed.openCachedPdf(id);
+      return {
+        ...opened,
+        async renderPageRegion(number, region) {
+          const hold = heldTile;
+          requests++;
+          drawing++;
+          parallel = Math.max(drawing, parallel);
+          try {
+            const rgba = await opened.renderPageRegion(number, region);
+            await hold;
+            return rgba;
+          } finally {
+            drawing--;
+          }
+        },
+      };
+    },
+  };
   const thread = openThreadReplyWindow(
     signed,
     {
@@ -124,7 +172,7 @@ export async function checkVisiblePdfReader(signed: Connection) {
   );
   try {
     flushSync(() =>
-      root.render(<OfflineTimeline connection={signed} thread={thread} />),
+      root.render(<OfflineTimeline connection={connection} thread={thread} />),
     );
     const conversation = mount.querySelector<HTMLElement>(".channel-timeline");
     if (!conversation) throw Error("Missing the published channel timeline");
@@ -152,37 +200,42 @@ export async function checkVisiblePdfReader(signed: Connection) {
       }
       const canvas = dialog.querySelector("canvas");
       if (!canvas) throw Error("Missing visible PDF surface");
-      await waitFor(
-        () => {
-          const paper = inside
-              .getByRole("group", { name: "Page 2 of 5" })
-              .getBoundingClientRect(),
-            surface = canvas.getBoundingClientRect();
-          const x = Math.floor(
-            ((paper.x + paper.width * 0.2 - surface.x) / surface.width) *
-              canvas.width,
-          );
-          const y = Math.floor(
-            ((paper.y + paper.height * 0.1 - surface.y) / surface.height) *
-              canvas.height,
-          );
-          if (x < 0 || y < 0 || x >= canvas.width || y >= canvas.height)
-            throw Error("Selected sample outside the document viewport");
-          const mark = canvas.getContext("2d")?.getImageData(x, y, 1, 1).data;
-          if (
-            mark?.[0] !== 255 ||
-            mark[1] !== 0 ||
-            mark[2] !== 0 ||
-            mark[3] !== 255
-          )
-            throw Error("Expected the actual red mark of rotated page 2");
-        },
-        { timeout: 9000 },
-      );
+      await waitFor(() => markedPageTwo(inside, canvas), { timeout: 9000 });
       samples.push(performance.now() - start);
       if (canvas.width * canvas.height > 4_194_304)
         throw Error("PDF surface exceeded the viewport limit");
       if (round === 0) {
+        await waitFor(() => {
+          if (drawing !== 0) throw Error("Wait for the already visible page");
+        });
+        const start = region.scrollTop;
+        const before = requests;
+        let release = () => {};
+        heldTile = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        try {
+          region.scrollTop = start + 8;
+          await waitFor(() => {
+            if (requests === before || drawing !== 1)
+              throw Error("Scroll has not requested a tile yet");
+          });
+          for (const offset of [8, 18, 27, 12]) {
+            region.scrollTop = start + offset;
+            await new Promise<void>((resolve) =>
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => resolve()),
+              ),
+            );
+            markedPageTwo(inside, canvas);
+          }
+          if (parallel !== 1)
+            throw Error("The PDF rendered more than one native region at once");
+        } finally {
+          region.scrollTop = start;
+          heldTile = undefined;
+          release();
+        }
         fireEvent.click(inside.getByRole("button", { name: "Zoom in" }));
       }
       await inside.findByRole("button", { name: "Zoom 125 %, Fit to width" });

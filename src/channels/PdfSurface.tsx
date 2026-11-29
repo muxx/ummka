@@ -11,6 +11,42 @@ type Props = {
   viewport: { x: number; y: number; width: number; height: number };
   fail: (error: unknown) => void;
 };
+type PaintedViewport = Pick<Props, "document" | "layout"> & {
+  scale: number;
+  originX: number;
+  originY: number;
+};
+
+function shiftPixels(
+  context: CanvasRenderingContext2D,
+  canvas: HTMLCanvasElement,
+  x: number,
+  y: number,
+) {
+  if (!x && !y) return;
+  const width = canvas.width - Math.abs(x);
+  const height = canvas.height - Math.abs(y);
+  if (width <= 0 || height <= 0) {
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    return;
+  }
+  // Copy from the same canvas. The uncovered strips become transparent until their tiles arrive.
+  context.save();
+  context.globalCompositeOperation = "copy";
+  context.drawImage(
+    canvas,
+    Math.max(0, -x),
+    Math.max(0, -y),
+    width,
+    height,
+    Math.max(0, x),
+    Math.max(0, y),
+    width,
+    height,
+  );
+  context.restore();
+}
+
 // An old native render can outlive its dialog. Keep only one outstanding RGBA buffer in this WebView.
 let painting = Promise.resolve();
 
@@ -18,6 +54,7 @@ export const PdfSurface = memo(function PdfSurface(props: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const next = useRef<Props | null>(null);
   const working = useRef(false);
+  const painted = useRef<PaintedViewport | null>(null);
   useLayoutEffect(() => {
     const element = canvas.current;
     if (!element) return;
@@ -40,13 +77,35 @@ export const PdfSurface = memo(function PdfSurface(props: Props) {
             element.width = 0;
             element.height = plan.canvasHeight;
             element.width = plan.canvasWidth;
+            painted.current = null;
           }
           element.style.width = `${plan.canvasWidth / plan.scale}px`;
           element.style.height = `${plan.canvasHeight / plan.scale}px`;
           element.style.transform = `translate(${frame.viewport.x}px,${frame.viewport.y}px)`;
           const context = element.getContext("2d");
           if (!context) throw Error("Canvas unavailable");
-          context.clearRect(0, 0, element.width, element.height);
+          const previous = painted.current;
+          if (
+            previous?.document === frame.document &&
+            previous.layout === frame.layout &&
+            previous.scale === plan.scale
+          ) {
+            shiftPixels(
+              context,
+              element,
+              previous.originX - plan.originX,
+              previous.originY - plan.originY,
+            );
+          } else {
+            context.clearRect(0, 0, element.width, element.height);
+          }
+          painted.current = {
+            document: frame.document,
+            layout: frame.layout,
+            scale: plan.scale,
+            originX: plan.originX,
+            originY: plan.originY,
+          };
           try {
             for (const tile of plan.tiles) {
               const rgba = await frame.document.renderPageRegion(
@@ -83,6 +142,7 @@ export const PdfSurface = memo(function PdfSurface(props: Props) {
   useLayoutEffect(() => {
     const element = canvas.current;
     return () => {
+      painted.current = null;
       if (element) {
         element.width = 0;
         element.height = 0;
