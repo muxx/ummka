@@ -45,7 +45,7 @@ block2 = "=0.6.2"
 dispatch2 = { version = "=0.3.1", optional = true, default-features = false, features = ["std", "objc2"] }
 objc2 = "=0.6.5"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "block2", "NSApplication", "NSEvent", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSWindow"] }
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSError", "NSProcessInfo", "NSObject", "NSString", "NSURL"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSError", "NSFileManager", "NSObject", "NSPathUtilities", "NSProcessInfo", "NSString", "NSURL"] }
 objc2-authentication-services = { version = "=0.3.2", default-features = false, features = ["std", "ASFoundation", "ASWebAuthenticationSession", "block2"] }
 core-foundation = "=0.10.1"
 dirs = "=7.0.0"

@@ -1,0 +1,340 @@
+#[cfg(all(test, feature = "native-http-check"))]
+pub(super) mod checks;
+mod destination;
+mod panel;
+#[cfg(feature = "webview-check")]
+pub(crate) mod panel_check;
+
+use super::{exchange::ExchangeError, session};
+use crate::{
+    app_error::PublicError,
+    rest::{
+        TransportError,
+        file_transfer::{FileRepresentation, FileTransferError},
+        is_mattermost_id,
+    },
+};
+use serde::Serialize;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use tauri::{Resource, ResourceId, Runtime, Webview};
+use tokio_util::sync::CancellationToken;
+
+struct Export {
+    file: String,
+    cancel: CancellationToken,
+    started: AtomicBool,
+}
+impl Resource for Export {}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum ExportError {
+    Busy,
+    Dialog,
+    Destination,
+    Connection {
+        cause: ExchangeError,
+    },
+    Transport {
+        cause: TransportError,
+    },
+    Server {
+        error: PublicError,
+        history_limited: bool,
+    },
+    UnexpectedStatus {
+        status: u16,
+    },
+}
+impl From<ExchangeError> for ExportError {
+    fn from(cause: ExchangeError) -> Self {
+        Self::Connection { cause }
+    }
+}
+impl From<TransportError> for ExportError {
+    fn from(cause: TransportError) -> Self {
+        Self::Transport { cause }
+    }
+}
+impl From<FileTransferError> for ExportError {
+    fn from(error: FileTransferError) -> Self {
+        match error {
+            FileTransferError::Transport(cause) => Self::Transport { cause },
+            FileTransferError::Server {
+                error,
+                history_limited,
+            } => Self::Server {
+                error,
+                history_limited,
+            },
+            FileTransferError::UnexpectedStatus(status) => Self::UnexpectedStatus { status },
+            FileTransferError::Destination(_) => Self::Destination,
+        }
+    }
+}
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SaveResult {
+    Saved,
+    Cancelled,
+}
+
+fn name_for_panel(name: Option<String>) -> Option<String> {
+    name.filter(|value| {
+        let trimmed = value.trim();
+        !trimmed.is_empty()
+            && trimmed != "."
+            && trimmed != ".."
+            && value.len() <= 255
+            && !value
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':'))
+    })
+}
+
+#[tauri::command]
+pub(crate) fn prepare_file_export<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    file_id: String,
+) -> Result<Option<ResourceId>, ExportError> {
+    if !is_mattermost_id(&file_id) {
+        return Err(TransportError::OperationDenied.into());
+    }
+    let account = session(&webview, rid)?;
+    if !account.http.has_account() {
+        return Err(TransportError::SessionUnavailable.into());
+    }
+    let Ok(mut resources) = account.open_resources() else {
+        return Ok(None);
+    };
+    Ok(Some(resources.add(Export {
+        file: file_id,
+        cancel: account.lifetime.child_token(),
+        started: AtomicBool::new(false),
+    })))
+}
+
+#[tauri::command]
+pub(crate) fn cancel_file_export<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    operation: ResourceId,
+) -> Result<(), ExportError> {
+    let account = session(&webview, rid)?;
+    if let Ok(request) = account.open_resources()?.take::<Export>(operation) {
+        request.cancel.cancel();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn save_attachment<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    operation: ResourceId,
+    suggested_name: Option<String>,
+) -> Result<SaveResult, ExportError> {
+    let account = session(&webview, rid)?;
+    let request = {
+        let Ok(resources) = account.open_resources() else {
+            return Ok(SaveResult::Cancelled);
+        };
+        resources
+            .get::<Export>(operation)
+            .map_err(|_| ExchangeError::UnknownExchange)?
+    };
+    if request.started.swap(true, Ordering::AcqRel) {
+        return Err(ExportError::Busy);
+    }
+    let attempt = async {
+        let Some(choice) = panel::choose(
+            webview.window(),
+            name_for_panel(suggested_name),
+            &request.cancel,
+        )
+        .await?
+        else {
+            return Ok(SaveResult::Cancelled);
+        };
+        if request.cancel.is_cancelled() {
+            return Ok(SaveResult::Cancelled);
+        }
+        let output = tokio::task::spawn_blocking(move || destination::Destination::open(choice))
+            .await
+            .map_err(|_| ExportError::Destination)?
+            .map_err(|_| ExportError::Destination)?;
+        account
+            .http
+            .write_attachment(
+                &request.file,
+                FileRepresentation::Original,
+                output,
+                &request.cancel,
+            )
+            .await
+            .map(|_| SaveResult::Saved)
+            .map_err(ExportError::from)
+    }
+    .await;
+    if let Ok(mut resources) = account.open_resources()
+        && resources
+            .get::<Export>(operation)
+            .is_ok_and(|current| Arc::ptr_eq(&current, &request))
+    {
+        let _ = resources.take::<Export>(operation);
+    }
+    if request.cancel.is_cancelled() && !matches!(attempt, Ok(SaveResult::Saved)) {
+        return Ok(SaveResult::Cancelled);
+    }
+    attempt
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        rest::RestConnection,
+        rest_ipc::exchange::Session,
+        sessions::fixture::{TestVault, using},
+    };
+    use std::sync::Arc;
+    use tauri::test::mock_builder;
+    use tauri::{Manager, WebviewWindowBuilder};
+
+    #[tokio::test]
+    async fn cancelling_one_signed_export_only_consumes_its_own_operation() {
+        let app = crate::build(mock_builder(), crate::context()).unwrap();
+        let main = WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let view: &Webview<_> = main.as_ref();
+        let accounts = using(Arc::new(TestVault::default()));
+        let user = "u".repeat(26);
+        let mut connections = Vec::new();
+        for base in ["https://first.example.test", "https://second.example.test"] {
+            accounts
+                .activate(base, &user, "local-file-test")
+                .await
+                .unwrap();
+            let native = RestConnection::new(base)
+                .unwrap()
+                .for_account(&accounts, &user)
+                .await
+                .unwrap();
+            let rid = view.resources_table().add(Session::new(native));
+            let op = prepare_file_export(view.clone(), rid, "f".repeat(26))
+                .unwrap()
+                .unwrap();
+            let held = session(view, rid)
+                .unwrap()
+                .open_resources()
+                .unwrap()
+                .get::<Export>(op)
+                .unwrap();
+            connections.push((rid, op, held));
+        }
+        let (one, op, first) = &connections[0];
+        let (_, _, second) = &connections[1];
+        assert!(prepare_file_export(view.clone(), *one, "bad".into()).is_err());
+        cancel_file_export(view.clone(), *one, *op).unwrap();
+        assert!(first.cancel.is_cancelled());
+        assert!(!second.cancel.is_cancelled());
+        assert!(
+            session(view, *one)
+                .unwrap()
+                .open_resources()
+                .unwrap()
+                .get::<Export>(*op)
+                .is_err()
+        );
+        super::super::close_rest_connection(view.clone(), connections[1].0).unwrap();
+        assert!(second.cancel.is_cancelled());
+    }
+
+    #[test]
+    fn suggestions_are_single_editable_file_names() {
+        for name in [
+            "",
+            ".",
+            "..",
+            "  .. ",
+            "a/b",
+            "a\\b",
+            "line\nfeed",
+            "path:name",
+        ] {
+            assert_eq!(name_for_panel(Some(name.to_owned())), None);
+        }
+        assert_eq!(name_for_panel(Some("x".repeat(256))), None);
+        assert_eq!(name_for_panel(None), None);
+        assert_eq!(
+            name_for_panel(Some("Прогноз за год.pdf".into())).as_deref(),
+            Some("Прогноз за год.pdf")
+        );
+    }
+    #[tokio::test]
+    async fn retiring_a_registered_owner_ends_prepared_and_new_exports() {
+        let app = crate::build(mock_builder(), crate::context()).unwrap();
+        let main = WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let view: &Webview<_> = main.as_ref();
+        let accounts = using(Arc::new(TestVault::default()));
+        let base = "https://retired-owner.example.test";
+        let user = "u".repeat(26);
+        let file = "f".repeat(26);
+        accounts
+            .activate(base, &user, "export-fixture")
+            .await
+            .unwrap();
+        let signed = RestConnection::new(base)
+            .unwrap()
+            .for_account(&accounts, &user)
+            .await
+            .unwrap();
+        let rid = view.resources_table().add(Session::new(signed));
+        let operation = prepare_file_export(view.clone(), rid, file.clone())
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            save_attachment(view.clone(), rid, operation.wrapping_add(1), None).await,
+            Err(ExportError::Connection {
+                cause: ExchangeError::UnknownExchange
+            })
+        ));
+
+        // Keep the WebView resource registered. Another caller has forgotten this login.
+        accounts.forget(base, &user).await.unwrap();
+        assert!(session(view, rid).unwrap().lifetime.is_cancelled());
+        assert!(
+            prepare_file_export(view.clone(), rid, file.clone())
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches!(
+            save_attachment(view.clone(), rid, operation, None).await,
+            Ok(SaveResult::Cancelled)
+        ));
+
+        crate::rest_ipc::clear_connections(view);
+        assert!(matches!(
+            prepare_file_export(view.clone(), rid, file.clone()),
+            Err(ExportError::Connection {
+                cause: ExchangeError::UnknownConnection
+            })
+        ));
+        let anonymous = view
+            .resources_table()
+            .add(Session::new(RestConnection::new(base).unwrap()));
+        assert!(matches!(
+            prepare_file_export(view.clone(), anonymous, file),
+            Err(ExportError::Transport {
+                cause: TransportError::SessionUnavailable
+            })
+        ));
+    }
+}

@@ -22,6 +22,11 @@ use tokio_util::sync::CancellationToken;
 type CheckResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const USER: &str = "Abc01234567890123456789012";
 
+pub(super) const ORIGINAL_SHA256: [u8; 32] = [
+    0xb0, 0x57, 0xf2, 0x6f, 0xaa, 0x65, 0x2e, 0x99, 0x16, 0xaa, 0x08, 0xee, 0xd7, 0xe5, 0x09, 0x06,
+    0x15, 0x1f, 0x83, 0xde, 0x0e, 0x87, 0x81, 0x73, 0xe9, 0xd0, 0x6e, 0x35, 0x9c, 0x0d, 0xd7, 0x5e,
+];
+
 #[derive(Default)]
 struct DigestWriter {
     hash: Sha256,
@@ -81,6 +86,8 @@ async fn signed(
 }
 
 pub(crate) async fn wire(client: &NativeHttp, base: &str) -> CheckResult {
+    #[cfg(target_os = "macos")]
+    super::file_export::checks::wire(client, base).await?;
     let accounts = using(Arc::new(TestVault::default()));
     let address = format!("{base}/Files%20Site//A%2FB");
     let peer_address = format!("{base}/Peer%20Site//A%2FB");
@@ -118,14 +125,7 @@ pub(crate) async fn wire(client: &NativeHttp, base: &str) -> CheckResult {
         .await?;
     assert!(writer.flushed && writer.writes > 1);
     assert_eq!(size, 2_097_169);
-    assert_eq!(
-        writer.hash.finalize().as_slice(),
-        &[
-            0xb0, 0x57, 0xf2, 0x6f, 0xaa, 0x65, 0x2e, 0x99, 0x16, 0xaa, 0x08, 0xee, 0xd7, 0xe5,
-            0x09, 0x06, 0x15, 0x1f, 0x83, 0xde, 0x0e, 0x87, 0x81, 0x73, 0xe9, 0xd0, 0x6e, 0x35,
-            0x9c, 0x0d, 0xd7, 0x5e
-        ]
-    );
+    assert_eq!(writer.hash.finalize().as_slice(), &ORIGINAL_SHA256);
     for (file, kind, expected) in [
         ("a", Thumbnail, &[255, 0, 2][..]),
         ("a", Preview, &[0, 1][..]),

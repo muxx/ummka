@@ -81,6 +81,7 @@ import {
   readConversationRecipients,
 } from "./conversation-recipients.ts";
 import { shareCustomEmojiImages } from "./custom-emoji-images.ts";
+import { saveDesktopAttachment } from "./desktop-file-export.ts";
 import { executeAccountCommand } from "./execute-account-command.ts";
 import {
   type CommandIntent,
@@ -474,6 +475,18 @@ export async function openAccountRestConnection(
     hasCachedOriginal,
     observeOriginal: originals.observe,
     acquireOriginal,
+    ...(import.meta.env.UMMKA_PLATFORM === "darwin" && {
+      saveAttachment(
+        fileId: string,
+        suggestedName?: string,
+        signal?: AbortSignal,
+      ) {
+        const active = signal
+          ? AbortSignal.any([signal, accountLifetime.signal])
+          : accountLifetime.signal;
+        return saveDesktopAttachment(rid, fileId, suggestedName, active);
+      },
+    }),
     ...accountFollowedThreads(config, readWhileOpen),
     ...accountPostCollections(config, userId, readWhileOpen, savedPosts),
     ...accountCollectionActions(config, userId, readWhileOpen, savedPosts),

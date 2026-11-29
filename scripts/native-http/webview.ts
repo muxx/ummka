@@ -133,6 +133,7 @@ export function webviewServers(
     ]),
   );
   const visits: string[] = [];
+  const exportRequests: string[] = [];
   let composerReply: "awaiting-follow-source" | "following" | undefined;
   const typingDisabled = {
     EnableUserTypingMessages: "false",
@@ -825,6 +826,23 @@ export function webviewServers(
       return;
     }
     const url = new URL(req.url ?? "/", "https://localhost");
+    const desktopExport =
+      /^\/team\/chat\/desktop-export\/api\/v4\/files\/([qrzx])\1{25}$/u.exec(
+        url.pathname,
+      );
+    if (desktopExport) {
+      const [, id] = desktopExport;
+      assert.equal(req.method, "GET");
+      assert.equal(req.headers.authorization, "Bearer fixture-desktop-export");
+      assert.equal(req.headers.cookie, undefined);
+      assert.equal(url.search, "");
+      exportRequests.push(id);
+      assert.notEqual(id, "x", "cancelled picker started an HTTP request");
+      const bytes = Buffer.alloc(id === "z" ? 0 : 2 * 1024 * 1024 + 17);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
+      res.writeHead(200, { "Content-Length": bytes.length }).end(bytes);
+      return;
+    }
     for (const [letter, status, body] of [
       ["b", 404, "private fixture text"],
       ["f", 403, ""],
@@ -3171,6 +3189,13 @@ export function webviewServers(
     },
     verify(platform: "macos" | "android") {
       imageRestart.verify(platform === "android");
+      assert.deepEqual(
+        exportRequests,
+        platform === "macos" &&
+          process.env.UMMKA_CHECK_MACOS_FILE_EXPORT === "1"
+          ? ["q", "z", "r"]
+          : [],
+      );
       emojiCatalog.verify();
       originalAcquisition.verify(platform);
       assert.equal(liveVisibility.ownPresence, "away");
