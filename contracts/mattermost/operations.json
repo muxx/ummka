@@ -285,6 +285,13 @@
   },
   {
     "file": "users.yaml",
+    "method": "GET",
+    "path": "/api/v4/users/autocomplete",
+    "id": "AutocompleteUsers",
+    "selfOnly": true
+  },
+  {
+    "file": "users.yaml",
     "method": "POST",
     "path": "/api/v4/users/search",
     "id": "SearchUsers",

@@ -108,6 +108,10 @@ import {
 } from "./thread-list-corrections.ts";
 import { correctThreadMutation } from "./thread-mutation-correction.ts";
 import { correctThreadRead } from "./thread-read-correction.ts";
+import {
+  correctUserAutocomplete,
+  correctUserAutocompleteModel,
+} from "./user-autocomplete-correction.ts";
 import { correctUserStatus } from "./user-status-correction.ts";
 
 const methods = new Set([
@@ -251,6 +255,16 @@ export function buildSpecification(
           "Review ChannelBookmark against both pinned server models",
         );
       group[name] = newer;
+    } else if (name === "UserAutocomplete") {
+      const definitions = object(
+        read("definitions-12.1.0.yaml").components,
+        "components",
+      );
+      const schemas = object(definitions.schemas, "schemas");
+      group[name] = correctUserAutocompleteModel(
+        source,
+        object(schemas[name], name),
+      );
     } else if (name === "Status")
       group[name] = correctUserStatus(source, read("definitions-12.1.0.yaml"));
     else if (name === "UserThreads" || name === "UserThread")
@@ -463,6 +477,11 @@ export function buildSpecification(
         operation,
         read("posts-12.1.0.yaml"),
         path,
+      );
+    else if (id === "AutocompleteUsers")
+      paths[path][method] = correctUserAutocomplete(
+        operation,
+        object(object(read("users-12.1.0.yaml")[path], path).get, id),
       );
     else if (draftOperations.has(id))
       paths[path][method] = correctDraftOperation(

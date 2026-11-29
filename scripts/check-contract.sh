@@ -141,6 +141,15 @@ attachments satisfies FileInfo[];
 // @ts-expect-error A post ID is required even when includeDeleted is absent.
 attachmentPosts.getFileInfosForPost({});
 declare const users: UsersApi;
+const autocomplete = await users.autocompleteUsers({ inTeam: "team", inChannel: "room", name: "", limit: 25 });
+autocomplete.users satisfies User[];
+autocomplete.outOfChannel satisfies User[] | undefined;
+// @ts-expect-error Autocomplete must specify a channel to avoid a global search.
+users.autocompleteUsers({ inTeam: "team", name: "al", limit: 25 });
+// @ts-expect-error Autocomplete must specify a workspace team even for private conversations.
+users.autocompleteUsers({ inChannel: "room", name: "al", limit: 25 });
+// @ts-expect-error Autocomplete passes an explicit per-bucket limit.
+users.autocompleteUsers({ inTeam: "team", inChannel: "room", name: "al" });
 (await users.getUsers({page: 0, perPage: 20, inTeam: "team", active: true})) satisfies User[];
 (await users.searchUsers({searchUsersRequest: {term: "name", teamId: "team", limit: 20, allowInactive: false}})) satisfies User[];
 // @ts-expect-error The search term is required.

@@ -51,6 +51,7 @@ import {
 } from "./browser-sign-in.ts";
 import { checkChannelArchive } from "./channel-archive.ts";
 import { checkChannelAudience } from "./channel-audience.ts";
+import { checkChannelAutocomplete } from "./channel-autocomplete.ts";
 import { checkChannelDirectoryPages } from "./channel-directory-pages.ts";
 import {
   checkChannelMemberDirectory,
@@ -2546,6 +2547,7 @@ await checkThreadObservation(
   ],
   version,
 );
+await checkChannelAutocomplete(base, token, version, create);
 await allowFixtureBrowserSignIn(base, token);
 const logout = await fetch(`${base}/api/v4/users/logout`, {
   method: "POST",
