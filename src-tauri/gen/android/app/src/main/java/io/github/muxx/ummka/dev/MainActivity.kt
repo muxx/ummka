@@ -143,14 +143,13 @@ class MainActivity : TauriActivity() {
       if (showing && !visible) dismissed = false
       visible = showing
       updateKeyboardBack()
-      // Size the WebView to the visible window on every supported WebView version.
+      // Reserve the area covered by the docked keyboard in the native content view.
       // Child views still receive system bars and cutouts, and never apply the IME twice.
       val bottom = baseBottom + insets.getInsets(ime).bottom
       if (view.paddingBottom != bottom) {
         view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, bottom)
       }
-      val remaining = WindowInsetsCompat.Builder(insets).setInsets(ime, Insets.NONE).build()
-      ViewCompat.onApplyWindowInsets(view, remaining)
+      WindowInsetsCompat.Builder(insets).setInsets(ime, Insets.NONE).build()
     }
     lifecycle.addObserver(object : DefaultLifecycleObserver {
       override fun onStart(owner: LifecycleOwner) {

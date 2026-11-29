@@ -224,6 +224,7 @@ export async function checkThreadInboxWindow(url: string) {
       () => controlStep(url, "directory-create-release"),
     );
     await controlStep(url, "directory-create-verify");
+    let keyboardDownHeight = 0;
     await checkEditChannelWindow(
       host,
       async (step, field) => {
@@ -243,26 +244,37 @@ export async function checkThreadInboxWindow(url: string) {
             throw Error("The keyboard Back closed the edit dialog");
         }
         await controlStep(url, step);
+        if (step === "channel-edit-menu-back")
+          keyboardDownHeight = window.visualViewport?.height ?? 0;
       },
       android
         ? async (name, action) => {
             const viewport = window.visualViewport;
             if (!viewport) throw Error("Missing Android visual viewport");
-            const fullHeight = viewport.height;
+            let lastGeometry: string | undefined;
             await controlStep(url, "channel-edit-show-keyboard", name);
             await waitFor(
               () => {
                 const rect = action.getBoundingClientRect();
                 const x = rect.x + rect.width / 2,
                   y = rect.y + rect.height / 2;
+                const geometry = [
+                  x,
+                  y,
+                  viewport.height,
+                  viewport.offsetTop,
+                ].join(",");
+                const stable = lastGeometry === geometry;
+                lastGeometry = geometry;
                 if (
-                  viewport.height >= fullHeight ||
+                  !stable ||
+                  viewport.height >= keyboardDownHeight ||
                   y < viewport.offsetTop ||
                   y >= viewport.offsetTop + viewport.height ||
                   !action.contains(document.elementFromPoint(x, y))
                 )
                   throw Error(
-                    `Cannot tap ${action.textContent} at ${x},${y} with keyboard, visual viewport ${viewport.offsetTop}+${viewport.height}, before ${fullHeight}`,
+                    `Cannot tap ${action.textContent} at ${x},${y} with keyboard, visual viewport ${viewport.offsetTop}+${viewport.height}, keyboard down ${keyboardDownHeight}`,
                   );
               },
               { timeout: 4000 },
