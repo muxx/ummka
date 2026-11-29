@@ -3636,7 +3636,14 @@ test.each([
     }
     if (isMobile) pressBack();
     fireEvent.click(screen.getByRole("button", { name: /^(# )?Home$/ }));
-    await screen.findByText(initial.message);
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("main")
+          .querySelector(`.timeline-scroll [data-post-id="${initial.id}"]`)
+          ?.textContent,
+      ).toContain(initial.message),
+    );
     expect(
       screen.getByRole<HTMLTextAreaElement>("textbox", channelField).value,
     ).toBe(channelDraft);

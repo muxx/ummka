@@ -111,6 +111,7 @@ type WindowState = ReturnType<Reader["getSnapshot"]>;
 type Direction = "up" | "down";
 type InboxWindow = {
   confirmedRoot?: LocalPost;
+  replyCount?: number;
   opening?: boolean;
   retained?: ParkedThreadWindow;
   restoreFocus?: boolean;
@@ -609,17 +610,17 @@ function ThreadContent({
         {inaccessible === "limited" ? text.limited : text.unavailable}
       </p>
     );
-  const summary =
-    !deletedRoot &&
-    collapsedThreads &&
-    (root?.threadSummary ??
-      (post.rootId ? (savedRoot ?? preparedRoot) : published)?.threadSummary);
+  const replyCount =
+    root?.threadSummary?.replyCount ??
+    (post.rootId ? (savedRoot ?? preparedRoot) : published)?.threadSummary
+      ?.replyCount ??
+    inboxWindow?.replyCount;
   const waitingForReplies =
     !deletedRoot &&
-    inboxWindow &&
-    !inboxWindow.retained &&
+    online &&
+    !inboxWindow?.retained &&
     state.replies.length === 0 &&
-    (inboxWindow.opening ||
+    (inboxWindow?.opening ||
       state.up.status === "loading" ||
       state.down.status === "loading");
   const replyComposer =
@@ -690,6 +691,7 @@ function ThreadContent({
         firstUnread={firstUnread}
         liveUnread={liveUnread}
         retainedPlace={inboxWindow?.retained?.place}
+        replyCount={replyCount}
         state={state}
         label={text.replies}
       >
@@ -733,17 +735,20 @@ function ThreadContent({
             {localFailure === "storage" ? workspace.storage : text.noRoot}
           </p>
         )}
-        {summary && summary.replyCount > 0 && (
-          <p className="thread-count">
-            {formatReplyCount(summary.replyCount, locale)}
-          </p>
-        )}
+        {!deletedRoot &&
+          collapsedThreads &&
+          replyCount !== undefined &&
+          replyCount > 0 && (
+            <p className="thread-count">
+              {formatReplyCount(replyCount, locale)}
+            </p>
+          )}
         {waitingForReplies && (
           <p
             className="thread-window-loading panel-text--secondary"
             role="status"
           >
-            {text.loading}
+            {workspace.loadingHistory}
           </p>
         )}
         {!waitingForReplies && (
@@ -935,6 +940,7 @@ type FeedProps = {
   firstUnread?: string;
   liveUnread?: LiveUnread;
   retainedPlace?: ThreadReadingPlace;
+  replyCount?: number;
   label: string;
   children: ReactNode;
 };
@@ -967,7 +973,7 @@ class ThreadFeed extends Component<FeedProps> {
         const block = `${height}px`;
         if (pane.style.width === inline && pane.style.height === block) return;
         // Measure against the previous line wrapping before sizing the feed.
-        const place = this.getSnapshotBeforeUpdate();
+        const place = this.capturePlace();
         pane.style.width = inline;
         pane.style.height = block;
         if (place)
@@ -1038,7 +1044,11 @@ class ThreadFeed extends Component<FeedProps> {
       }
     }
   }
-  getSnapshotBeforeUpdate(): Place | null {
+  getSnapshotBeforeUpdate(previous: FeedProps): Place | null {
+    return this.capturePlace(previous.replyCount !== this.props.replyCount);
+  }
+
+  private capturePlace(preserveFirstReply = false): Place | null {
     const pane = this.pane.current;
     if (!pane) return null;
     const bounds = pane.getBoundingClientRect();
@@ -1056,6 +1066,7 @@ class ThreadFeed extends Component<FeedProps> {
       pane.scrollTop === 0 &&
       !this.props.retainedPlace &&
       !this.props.focusedId &&
+      !preserveFirstReply &&
       !edge
     )
       return place;
@@ -1076,7 +1087,7 @@ class ThreadFeed extends Component<FeedProps> {
     return place;
   }
   getReadingPlace(): ThreadReadingPlace | null {
-    const place = this.getSnapshotBeforeUpdate();
+    const place = this.capturePlace();
     if (!place) return null;
     const { edge: _edge, ...reading } = place;
     return { ...reading, atEnd: this.followsEnd(place) };

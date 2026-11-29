@@ -14,15 +14,13 @@ function timeField(value: number | undefined, minimum = 0) {
   return value;
 }
 
-export function channelProfile(user: User) {
+export function profileNames(user: User) {
   if (
     !isMattermostId(user.id) ||
     typeof user.username !== "string" ||
     !user.username.trim()
   )
     throw new TypeError("Invalid Mattermost profile identity.");
-  if (user.isBot !== undefined && typeof user.isBot !== "boolean")
-    throw new TypeError("Invalid Mattermost bot flag.");
   const remoteId = textField(user.remoteId);
   if (remoteId && !isMattermostId(remoteId))
     throw new TypeError("Invalid remote profile identity.");
@@ -39,6 +37,18 @@ export function channelProfile(user: User) {
     firstName: textField(user.firstName),
     lastName: textField(user.lastName),
     nickname: textField(user.nickname),
+    remoteUsername: typeof alias === "string" ? alias : "",
+  };
+}
+
+type ProfileNames = ReturnType<typeof profileNames>;
+
+export function channelProfile(user: User) {
+  const names = profileNames(user);
+  if (user.isBot !== undefined && typeof user.isBot !== "boolean")
+    throw new TypeError("Invalid Mattermost bot flag.");
+  return {
+    ...names,
     position: textField(user.position),
     updateAt: timeField(user.updateAt),
     deleteAt: timeField(user.deleteAt),
@@ -49,7 +59,6 @@ export function channelProfile(user: User) {
     ),
     isBot: user.isBot === true,
     isGuest: textField(user.roles).split(" ").includes("system_guest"),
-    remoteUsername: typeof alias === "string" ? alias : "",
   };
 }
 
@@ -90,7 +99,7 @@ export function normalizedNameFormat(value: string | undefined): NameFormat {
     : "username";
 }
 
-export function teammateName(profile: ChannelProfile, format: NameFormat) {
+export function teammateName(profile: ProfileNames, format: NameFormat) {
   if (format === "username") {
     return profile.remoteUsername.trim()
       ? profile.remoteUsername

@@ -76,6 +76,7 @@ import { checkFileContent } from "./file-content.ts";
 import { checkFileSearch } from "./file-search.ts";
 import { uploadFixtureFile } from "./file-upload.ts";
 import { checkFocusedConversation } from "./focused-conversation.ts";
+import { checkFormattingBarPreferences } from "./formatting-bar.ts";
 import { checkGuestTagPolicy } from "./guest-tag-policy.ts";
 import { verifyHistoryRefresh } from "./history-refresh.ts";
 import { checkIntegrationCards } from "./integration-cards.ts";
@@ -1597,6 +1598,18 @@ await checkSidebarDisplaySettings(
   },
   [team.id, emptyTeam.id],
   knownGroup.id,
+  version,
+);
+await checkFormattingBarPreferences(
+  {
+    write: new Configuration({ basePath: base, accessToken: readerToken }),
+    read: new Configuration({ basePath: base, accessToken: sidebarReadToken }),
+    id: reader.id,
+  },
+  {
+    config: new Configuration({ basePath: base, accessToken: observerToken }),
+    id: observer.id,
+  },
   version,
 );
 for (const [source, expectedTeam, expectedName] of [

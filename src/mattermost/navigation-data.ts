@@ -15,6 +15,7 @@ import {
   type atDirectoryStep,
   DirectoryValueError,
 } from "./account-directory-error.ts";
+import { projectFormattingBarHidden } from "./account-formatting-bar.ts";
 import {
   assertAccountPreference,
   isMattermostId,
@@ -150,7 +151,11 @@ export function loadAccountDirectory(
         ? [{ team, membership }]
         : [];
     });
-    return { teams: joined, preferences };
+    return {
+      teams: joined,
+      preferences,
+      formattingBarHidden: projectFormattingBarHidden(preferences),
+    };
   });
 }
 

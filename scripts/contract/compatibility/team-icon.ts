@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { inflateSync } from "node:zlib";
+import { readTeamImage } from "../../../src/mattermost/account-team-image.ts";
 import { projectJoinedTeams } from "../../../src/mattermost/joined-teams.ts";
 import { loadAccountDirectory } from "../../../src/mattermost/navigation-data.ts";
 import {
@@ -56,7 +57,7 @@ export async function checkTeamIcon(
     teamId,
     addTeamMemberRequest: { teamId, userId: member.id },
   });
-  function configuration(token?: string) {
+  function connection(token?: string) {
     return new Configuration({
       basePath: base + prefix,
       accessToken: token,
@@ -79,8 +80,8 @@ export async function checkTeamIcon(
       },
     });
   }
-  const signed = configuration(member.token);
-  const account = new TeamsApi(signed);
+  const memberConfig = connection(member.token);
+  const account = new TeamsApi(memberConfig);
   const iconPath = `/api/v4/teams/${teamId}/image`;
   const headers = { Authorization: `Bearer ${adminToken}` };
   function expectRequest(path: string, u?: number) {
@@ -91,7 +92,7 @@ export async function checkTeamIcon(
   }
   async function iconVersion() {
     const rows = projectJoinedTeams(
-      await loadAccountDirectory(signed, member.id),
+      await loadAccountDirectory(memberConfig, member.id),
     );
     const requested = wire.splice(0);
     assert.deepEqual(
@@ -131,9 +132,27 @@ export async function checkTeamIcon(
     assert.deepEqual(iconColor(bytes), color);
     return bytes;
   }
-  async function denied(api: TeamsApi, status: number, u?: number) {
+  async function verifiedIcon(u: number, color: number[]) {
+    const blob = await readTeamImage(memberConfig, {
+      id: teamId,
+      lastTeamIconUpdate: u,
+    });
+    expectRequest(iconPath, u);
+    assert.equal(blob?.type, "image/png");
+    const bytes = Buffer.from(await blob.arrayBuffer());
+    assert.deepEqual(iconColor(bytes), color);
+    return bytes;
+  }
+  async function changed(u: number) {
     await assert.rejects(
-      api.getTeamIcon({ teamId, u }),
+      readTeamImage(memberConfig, { id: teamId, lastTeamIconUpdate: u }),
+      /team icon version changed/,
+    );
+    expectRequest(iconPath, u);
+  }
+  async function denied(config: Configuration, status: number, u: number) {
+    await assert.rejects(
+      readTeamImage(config, { id: teamId, lastTeamIconUpdate: u }),
       (error) =>
         error instanceof ResponseError && error.response.status === status,
     );
@@ -141,28 +160,37 @@ export async function checkTeamIcon(
   }
 
   assert.equal(await iconVersion(), undefined);
-  await denied(account, 404);
+  assert.equal(await readTeamImage(memberConfig, { id: teamId }), null);
+  assert.equal(wire.length, 0);
+  await denied(memberConfig, 404, 1);
   await upload(blue);
   const first = await iconVersion();
   assert.ok(first && Number.isSafeInteger(first) && first > 0);
-  const original = await icon(first, first, [24, 93, 179]);
-  await denied(new TeamsApi(configuration(outsiderToken)), 403, first);
-  await denied(new TeamsApi(configuration()), 401, first);
+  const original = await verifiedIcon(first, [24, 93, 179]);
+  await denied(connection(outsiderToken), 403, first);
+  await denied(connection(), 401, first);
 
   await upload(red);
   const next = await iconVersion();
   assert.ok(next && Number.isSafeInteger(next) && next > first);
-  const replacement = await icon(next, next, [188, 58, 78]);
+  const replacement = await verifiedIcon(next, [188, 58, 78]);
   assert.notDeepEqual(original, replacement);
   // The version in the URL is a cache key and does not address old bytes.
   assert.deepEqual(await icon(first, next, [188, 58, 78]), replacement);
+  await changed(first);
 
   const removed = await fetch(base + iconPath, { method: "DELETE", headers });
   assert.equal(removed.status, 200);
   assert.equal(await iconVersion(), undefined);
   // The server clears the revision and leaves the last file on disk.
   assert.deepEqual(await icon(next, 0, [188, 58, 78]), replacement);
+  await changed(next);
+  assert.equal(
+    await readTeamImage(memberConfig, { id: teamId, lastTeamIconUpdate: 0 }),
+    null,
+  );
+  assert.equal(wire.length, 0);
   console.log(
-    `Mattermost ${version} verified scoped 128×128 PNG pixels, versions in the signed joined-team projection, installation prefix and _, absent version and ETag 0 on removal, current bytes with a stale cache key, and HTTP 401/403/404.`,
+    `Mattermost ${version} verified account-scoped 128×128 PNG pixels, dedicated signed read accepts only the matching ETag, absent version does not request, replacement and removal discard stale ETags, and HTTP 401/403/404.`,
   );
 }

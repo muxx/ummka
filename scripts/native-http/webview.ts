@@ -67,6 +67,11 @@ export function webviewServers(
     ["98", "profile-image-retire"],
     ["99", "profile-image-network"],
   ]);
+  const pendingTeamImages = new Map<string, readonly [string, string]>([
+    ["24", ["stale-team-image", "25"]],
+    ["25", ["removed-team-image", "0"]],
+    ["26", ["retired-team-image", "26"]],
+  ]);
   const exactProfiles = new Map([
     ["/team/chat/api/v4/users/username/fixture", "exact-username"],
     ["/team/chat/api/v4/users/username/fixture%3Aremote", "remote-username"],
@@ -105,6 +110,7 @@ export function webviewServers(
     "account-error-body",
     "account-retire",
     ...pendingProfileImages.values(),
+    ...Array.from(pendingTeamImages.values(), ([name]) => name),
     "refresh-late",
     "card-race-thread",
     "card-race-point",
@@ -121,6 +127,8 @@ export function webviewServers(
     "composer-slow-1",
     "composer-reply-follow-source",
     "recipient-hold",
+    "mention-cancel-body",
+    "mention-close",
     "remote-recipient",
     "remote-recipient-cancel",
     "typing-cancel",
@@ -1621,6 +1629,73 @@ export function webviewServers(
         .end('{"status_code":404}');
       return;
     }
+    if (
+      url.pathname === "/team/chat/api/v4/users/autocomplete" ||
+      url.pathname === "/team/chat/secondary/api/v4/users/autocomplete"
+    ) {
+      assert.equal(req.method, "GET");
+      assert.equal(req.headers.cookie, undefined);
+      const peer = url.pathname.includes("/secondary/");
+      assert.equal(
+        req.headers.authorization,
+        peer
+          ? "Bearer fixture-second-session"
+          : "Bearer fixture-prefixed-session",
+      );
+      const name = url.searchParams.get("name");
+      assert.deepEqual(Object.fromEntries(url.searchParams), {
+        in_team: "t".repeat(26),
+        in_channel: "c".repeat(26),
+        name,
+        limit: "25",
+      });
+      if (peer) {
+        assert.equal(name, "И +&");
+        visits.push("mention-denied");
+        res
+          .writeHead(403, { "Content-Type": "application/json" })
+          .end('{"message":"denied"}');
+        return;
+      }
+      if (name === "mention-cancel-body" || name === "mention-close") {
+        visits.push(name);
+        hold(name, req, res);
+        return;
+      }
+      const replies = new Map<string, object>([
+        [
+          "И +&",
+          {
+            users: [
+              {
+                id: "z".repeat(26),
+                username: "zeta",
+                first_name: "Zeta",
+                last_name: "Name",
+                email: "hidden@example.test",
+              },
+              {
+                id: "a".repeat(26),
+                username: "alice:remote",
+                remote_id: "r".repeat(26),
+                props: { RemoteUsername: "alice" },
+              },
+            ],
+            out_of_channel: [{ id: "o".repeat(26), username: "other" }],
+          },
+        ],
+        ["", { users: [] }],
+        ["malformed", { out_of_channel: [] }],
+        ["unsafe", { users: [{ id: "u".repeat(26), username: "bad @here" }] }],
+      ]);
+      const result = name === null ? undefined : replies.get(name);
+      assert(result, "Unexpected signed mention prefix");
+      visits.push(`mention-response:${name}`);
+      res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify(result));
+      return;
+    }
     if (url.pathname === "/team/chat/api/v4/users/username/recipient-hold") {
       assert.equal(req.method, "GET");
       assert.equal(
@@ -1715,6 +1790,55 @@ export function webviewServers(
             ),
           ),
         );
+      return;
+    }
+    const teamImage = url.pathname.match(
+      /^\/team\/chat(\/command-suggestions-peer)?\/api\/v4\/teams\/([A-Za-z0-9]{26})\/image$/,
+    );
+    if (teamImage) {
+      const [, peer, team] = teamImage;
+      assert.equal(team, teamId);
+      assert.equal(req.method, "GET");
+      assert.equal(
+        req.headers.authorization,
+        peer
+          ? "Bearer fixture-command-suggestions-peer"
+          : "Bearer fixture-prefixed-session",
+      );
+      assert.equal(req.headers.cookie, undefined);
+      assert.equal(await text(req), "");
+      const version = url.searchParams.get("_");
+      assert.equal(url.search, `?_=${version}`);
+      if (peer) {
+        assert.equal(version, "23");
+        visits.push("denied-team-image");
+        res
+          .writeHead(403, { "Content-Type": "application/json" })
+          .end(JSON.stringify({ status_code: 403 }));
+        return;
+      }
+      if (version === "23") {
+        visits.push("signed-team-image");
+        res
+          .writeHead(200, { "Content-Type": "image/png", ETag: version })
+          .end(
+            readFileSync(
+              new URL(
+                "../../src-tauri/icons/linux/hicolor/48x48/apps/ummka.png",
+                import.meta.url,
+              ),
+            ),
+          );
+        return;
+      }
+      const pending = pendingTeamImages.get(version ?? "");
+      assert.ok(pending);
+      const [name, etag] = pending;
+      visits.push(name);
+      hold(name, req, res);
+      res
+        .writeHead(200, { "Content-Type": "image/png", ETag: etag })
+        .write(Buffer.from([0x89, 0x50]));
       return;
     }
     if (refresh.handle(req, res, url)) return;
@@ -4030,6 +4154,13 @@ export function webviewServers(
         "known-remote-recipient",
         "unseen-remote-recipient",
         "recipient-hold",
+        "mention-denied",
+        "mention-cancel-body",
+        "mention-close",
+        "mention-response:И +&",
+        "mention-response:",
+        "mention-response:malformed",
+        "mention-response:unsafe",
         "recipient-search-federated",
         "recipient-search-root-federated",
         "recipient-search-federated-hold",
@@ -4049,6 +4180,11 @@ export function webviewServers(
         "profile-image-cancel",
         "profile-image-retire",
         "profile-image-network",
+        "signed-team-image",
+        "denied-team-image",
+        "stale-team-image",
+        "removed-team-image",
+        "retired-team-image",
         "account-logout-confirmed",
         "account-logout-unconfirmed",
         "account-first",
