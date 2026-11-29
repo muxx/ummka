@@ -12,9 +12,11 @@ mod connection;
 mod route;
 pub(crate) use route::{ClientEventAddress, EventRoute};
 mod delivery;
+mod membership;
 mod post_change;
 mod typing;
 pub use connection::{EventConnectionError, EventReader, EventSettings};
+pub use membership::{ChannelMembershipEvent, MembershipChange};
 pub use post_change::{ChannelPostChange, PostChangeKind};
 pub use typing::TypingEvent;
 

@@ -1,0 +1,94 @@
+use super::{ServerEvent, StreamError};
+use crate::{rest::is_mattermost_id, sessions::Account};
+use serde_json::{Map, Value};
+
+/// Identities from the received event. A removal has no authoritative team or channel type.
+#[derive(Debug, PartialEq, Eq)]
+pub enum MembershipChange<'a> {
+    Joined { team_id: Option<&'a str> },
+    Left { remover_id: Option<&'a str> },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ChannelMembershipEvent<'a> {
+    pub channel_id: &'a str,
+    pub user_id: &'a str,
+    pub own: bool,
+    pub change: MembershipChange<'a>,
+}
+
+fn optional_id<'a>(
+    fields: &'a Map<String, Value>,
+    key: &str,
+) -> Result<Option<&'a str>, StreamError> {
+    match fields.get(key) {
+        None => Ok(None),
+        Some(Value::String(s)) if s.is_empty() => Ok(None),
+        Some(Value::String(s)) if is_mattermost_id(s) => Ok(Some(s)),
+        _ => Err(StreamError::InvalidFrame),
+    }
+}
+
+impl ServerEvent {
+    /// Interpret only membership changes visible to this account. Reading never acknowledges them.
+    pub fn channel_membership(
+        &self,
+        account: &Account,
+    ) -> Result<Option<ChannelMembershipEvent<'_>>, StreamError> {
+        if !matches!(self.name.as_str(), "user_added" | "user_removed") {
+            return Ok(None);
+        }
+        let recipient = optional_id(&self.broadcast, "user_id")?;
+        if recipient.is_some_and(|id| id != account.user_id()) {
+            return Ok(None);
+        }
+        let addressed_channel = optional_id(&self.broadcast, "channel_id")?;
+        let subject = optional_id(&self.data, "user_id")?;
+        let data_channel = optional_id(&self.data, "channel_id")?;
+        if recipient.zip(subject).is_some_and(|(a, b)| a != b)
+            || addressed_channel
+                .zip(data_channel)
+                .is_some_and(|(a, b)| a != b)
+        {
+            return Err(StreamError::InvalidFrame);
+        }
+
+        let (channel_id, user_id, change) = if self.name == "user_added" {
+            if !self.data.contains_key("team_id") {
+                return Err(StreamError::InvalidFrame);
+            }
+            (
+                addressed_channel.ok_or(StreamError::InvalidFrame)?,
+                subject.ok_or(StreamError::InvalidFrame)?,
+                MembershipChange::Joined {
+                    team_id: optional_id(&self.data, "team_id")?,
+                },
+            )
+        } else {
+            // The departed member receives a personal copy. Other members receive a channel copy.
+            let (channel, user) = match recipient {
+                Some(target) => (data_channel.ok_or(StreamError::InvalidFrame)?, target),
+                None => (
+                    addressed_channel.ok_or(StreamError::InvalidFrame)?,
+                    subject.ok_or(StreamError::InvalidFrame)?,
+                ),
+            };
+            (
+                channel,
+                user,
+                MembershipChange::Left {
+                    remover_id: optional_id(&self.data, "remover_id")?,
+                },
+            )
+        };
+        Ok(Some(ChannelMembershipEvent {
+            channel_id,
+            user_id,
+            own: user_id == account.user_id(),
+            change,
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests;
