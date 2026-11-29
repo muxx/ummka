@@ -11,20 +11,22 @@ const channelId = "c".repeat(26),
   fileId = "f".repeat(26);
 const name = "longfilename".repeat(32) + ".txt";
 const context = "UnbrokenChannelName".repeat(32);
+const connection = {
+  async readPostFiles() {
+    throw Error("Already known metadata");
+  },
+  observeOriginal() {
+    throw Error("The text attachment does not need a PDF observer");
+  },
+  async openCachedPdf() {
+    throw Error("The text attachment must not open a PDF");
+  },
+};
+
 function Fixture() {
   const attachment = useAttachmentWindow(
     {
-      connection: {
-        async readPostFiles() {
-          throw Error("Already known metadata");
-        },
-        observeOriginal() {
-          throw Error("The text attachment does not need a PDF observer");
-        },
-        async openCachedPdf() {
-          throw Error("The text attachment must not open a PDF");
-        },
-      },
+      connection,
       online: false,
       sessionIssue() {
         throw Error("Unexpected test session change");
