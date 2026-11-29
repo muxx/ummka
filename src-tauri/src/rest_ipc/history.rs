@@ -68,7 +68,8 @@ impl From<HistoryError> for ExchangeError {
         match cause {
             HistoryError::InvalidPost
             | HistoryError::InvalidInstallation
-            | HistoryError::InvalidDraft => ExchangeError::InvalidHistoryRequest,
+            | HistoryError::InvalidDraft
+            | HistoryError::InvalidRecentEmoji => ExchangeError::InvalidHistoryRequest,
             HistoryError::InvalidDirectory => ExchangeError::InvalidDirectory,
             HistoryError::Cancelled => ExchangeError::Cancelled,
             HistoryError::StaleOwner | HistoryError::OwnerConflict => {

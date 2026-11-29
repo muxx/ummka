@@ -28,6 +28,7 @@ pub(crate) mod original_acquisition;
 pub(crate) mod original_viewer;
 pub(crate) mod pdf;
 pub(crate) mod profiles;
+pub(crate) mod recent_emoji;
 mod response;
 pub(crate) mod server_drafts;
 pub(crate) mod settings;

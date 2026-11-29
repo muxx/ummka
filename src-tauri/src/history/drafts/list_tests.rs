@@ -213,6 +213,7 @@ fn team_text_list_uses_membership_and_keeps_one_row_per_address() {
         preference_rank: None,
         roles: None,
         group_constrained: None,
+        last_team_icon_update: None,
     };
     assert!(history.store_team_directory(load, &[kept], None).unwrap());
     assert_eq!(listed(&mut history, TEAM), ["Direct"]);

@@ -29,6 +29,7 @@ fn teams(db: &mut AccountHistory, ids: &[&str]) {
             preference_rank: None,
             roles: Some("team_user".into()),
             group_constrained: None,
+            last_team_icon_update: None,
         })
         .collect::<Vec<_>>();
     assert!(db.store_team_directory(load, &rows, None).unwrap());

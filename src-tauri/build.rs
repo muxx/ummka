@@ -81,6 +81,8 @@ fn main() {
         "store_workspace_policy",
         "cancel_workspace_policy_load",
         "read_joined_teams",
+        "read_recent_emoji",
+        "remember_recent_emoji",
         "read_recent_team_searches",
         "remember_team_search",
         "forget_team_search",

@@ -21,6 +21,7 @@ fn team(id: &str, rank: Option<u32>) -> DirectoryTeam {
         preference_rank: rank,
         roles: Some("team_user".into()),
         group_constrained: None,
+        last_team_icon_update: None,
     }
 }
 
@@ -91,13 +92,25 @@ fn a_newer_refresh_and_an_explicit_choice_survive_other_writers() {
 fn failed_replacement_preserves_the_whole_snapshot_and_its_selection() {
     let root = tempdir().unwrap();
     let mut a = open(root.path());
-    publish(&mut a, &[team(FIRST, None)]);
+    let stamped = DirectoryTeam {
+        last_team_icon_update: Some(1700000000123),
+        ..team(FIRST, None)
+    };
+    publish(&mut a, &[stamped]);
     assert!(a.select_team(FIRST).unwrap());
     let previous = a.read_team_directory().unwrap();
     for invalid in [
         vec![team(FIRST, None), team(FIRST, None)],
         vec![team("short", None)],
         vec![team(FIRST, Some(7)), team(SECOND, Some(7))],
+        vec![DirectoryTeam {
+            last_team_icon_update: Some(-1),
+            ..team(FIRST, None)
+        }],
+        vec![DirectoryTeam {
+            last_team_icon_update: Some(MAX_SAFE_INTEGER + 1),
+            ..team(SECOND, None)
+        }],
     ] {
         let load = a.begin_team_directory_load().unwrap();
         assert_eq!(
@@ -122,10 +135,63 @@ fn failed_replacement_preserves_the_whole_snapshot_and_its_selection() {
 }
 
 #[test]
+fn confirmed_icon_versions_are_replaced_and_cleared_without_reviving_a_stale_refresh() {
+    let root = tempdir().unwrap();
+    let mut writer = open(root.path());
+    let mut reader = open(root.path());
+    let original = DirectoryTeam {
+        last_team_icon_update: Some(1700000000123),
+        ..team(FIRST, None)
+    };
+    publish(&mut writer, &[original]);
+    let delayed = writer.begin_team_directory_load().unwrap();
+    let updated = DirectoryTeam {
+        last_team_icon_update: Some(1700000000456),
+        ..team(FIRST, None)
+    };
+    publish(&mut reader, &[updated]);
+    assert_eq!(
+        writer.read_team_directory().unwrap().unwrap().teams[0].last_team_icon_update,
+        Some(1700000000456)
+    );
+    publish(&mut reader, &[team(FIRST, None)]);
+    assert!(
+        !writer
+            .store_team_directory(
+                delayed,
+                &[DirectoryTeam {
+                    last_team_icon_update: Some(1700000000123),
+                    ..team(FIRST, None)
+                }],
+                None
+            )
+            .unwrap()
+    );
+    let mut reopened = open(root.path());
+    let restored = reopened.read_team_directory().unwrap().unwrap();
+    assert_eq!(restored.teams, [team(FIRST, None)]);
+    assert!(
+        serde_json::to_value(restored).unwrap()["teams"][0]
+            .get("lastTeamIconUpdate")
+            .is_none()
+    );
+}
+
+#[test]
 fn a_new_login_keeps_teams_but_revokes_old_loads_and_sign_out_purges_them() {
     let root = tempdir().unwrap();
     let mut old = open(root.path());
-    publish(&mut old, &[team(FIRST, None)]);
+    let stamped = DirectoryTeam {
+        last_team_icon_update: Some(1700000000123),
+        ..team(FIRST, None)
+    };
+    publish(&mut old, &[stamped]);
+    let other_user = "d".repeat(26);
+    let different_account = Account::new(URL, &other_user).unwrap();
+    assert_eq!(
+        AccountHistory::open(root.path(), &different_account).err(),
+        Some(HistoryError::OwnerConflict)
+    );
     let load = old.begin_team_directory_load().unwrap();
     old.database.new_login(&account()).unwrap();
     let mut fresh = open(root.path());
@@ -135,8 +201,8 @@ fn a_new_login_keeps_teams_but_revokes_old_loads_and_sign_out_purges_them() {
         Err(HistoryError::StaleOwner)
     );
     assert_eq!(
-        fresh.read_team_directory().unwrap().unwrap().teams,
-        [team(FIRST, None)]
+        fresh.read_team_directory().unwrap().unwrap().teams[0].last_team_icon_update,
+        Some(1700000000123)
     );
     HistoryDatabase::purge_account(root.path(), &account()).unwrap();
     assert_eq!(fresh.read_team_directory(), Err(HistoryError::StaleOwner));
@@ -154,6 +220,49 @@ fn a_new_login_keeps_teams_but_revokes_old_loads_and_sign_out_purges_them() {
             Ok(())
         })
         .unwrap();
+}
+
+#[test]
+fn version_41_upgrades_a_populated_version_40_directory_and_preserves_its_other_rows() {
+    let root = tempdir().unwrap();
+    let mut previous = HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..40]).unwrap();
+    let owner = previous.restore(&account()).unwrap();
+    let teams = [team(SECOND, Some(4)), team(FIRST, Some(1))];
+    previous.write(&owner, |tx| {
+        tx.execute("INSERT INTO team_directory(owner,published) VALUES (1,1)", [])?;
+        for (position, value) in (0_i64..).zip(&teams) {
+            tx.execute(
+                "INSERT INTO joined_team(position,team_id,name,display_name,preference_rank,selected,roles)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                params![position, value.id, value.name, value.display_name, value.preference_rank, value.id == FIRST, value.roles],
+            )?;
+        }
+        tx.execute(
+            "INSERT INTO team_command_catalog(team_id,generation,issued,snapshot) VALUES (?1,?2,1,'[]')",
+            params![FIRST, owner.generation],
+        )?;
+        Ok(())
+    }).unwrap();
+
+    let mut upgraded = open(root.path());
+    assert!(upgraded.owner == owner);
+    let restored = upgraded.read_team_directory().unwrap().unwrap();
+    assert_eq!(restored.selected_team.as_deref(), Some(FIRST));
+    assert_eq!(restored.teams, teams);
+    assert_eq!(upgraded.read_command_catalog(FIRST).unwrap(), Some(vec![]));
+    assert_eq!(
+        previous.read(&owner, |_| Ok(())),
+        Err(HistoryError::UnsupportedSchema)
+    );
+    assert_eq!(
+        HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..40]).err(),
+        Some(HistoryError::UnsupportedSchema)
+    );
+    drop(upgraded);
+    assert_eq!(
+        open(root.path()).read_team_directory().unwrap().unwrap(),
+        restored
+    );
 }
 
 #[test]
