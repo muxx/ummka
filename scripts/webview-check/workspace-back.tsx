@@ -13,6 +13,7 @@ import {
 import { checkComposerTools } from "./composer-tools.ts";
 import { fixtureStep } from "./fixture-step.ts";
 import { systemReply, systemRoot } from "./link-examples.ts";
+import { checkOwnPresenceMenu } from "./own-presence-menu.ts";
 import {
   verifyAttachmentReturn,
   verifySearchAttachment,
@@ -21,6 +22,7 @@ import {
   checkRowPermalink,
   openThreadFromMessageMenu,
 } from "./published-post-actions.ts";
+import { withVisibleTestWindow } from "./visible-window.ts";
 
 export function inspectChannelTable(table: ReturnType<typeof within>) {
   const score = table.getByRole("columnheader", { name: "Score" });
@@ -538,15 +540,18 @@ export async function checkDesktopBack(port: string, server: string) {
   await fixtureStep("channel-file-picker", () =>
     checkChannelFilePicker(channel, server, port),
   );
+  flushSync(() =>
+    fireEvent.input(channel, {
+      target: { value: "Unsent desktop channel draft" },
+    }),
+  );
+  await fixtureStep("browser-set-own-presence", () =>
+    withVisibleTestWindow(() => checkOwnPresenceMenu(host, channel, port)),
+  );
   const opener = within(town).getByRole("button", { name: "Message actions" });
-  await fixtureStep("open-desktop-thread", () => {
-    flushSync(() =>
-      fireEvent.input(channel, {
-        target: { value: "Unsent desktop channel draft" },
-      }),
-    );
-    openThreadFromMessageMenu(opener);
-  });
+  await fixtureStep("open-desktop-thread", () =>
+    openThreadFromMessageMenu(opener),
+  );
   await fixtureStep("copy-desktop-reply-permalink", async () => {
     const { thread, field } = await findThreadDraft(host);
     const reply = thread

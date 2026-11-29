@@ -363,9 +363,13 @@ export async function checkSavedTeamWindow(
     }
     if (!ui.getByRole("heading", { name: "Town Square" }))
       throw Error("offline startup lost the selected room");
-    flushSync(() =>
-      fireEvent.click(ui.getByRole("button", { name: "Аккаунт" })),
-    );
+    const profile = ui.getByRole("button", { name: "Аккаунт" });
+    if (
+      profile.hasAttribute("aria-describedby") ||
+      profile.querySelector("[data-presence]")
+    )
+      throw Error("The offline account still displays server presence");
+    flushSync(() => fireEvent.click(profile));
     const menu = ui.getByRole("dialog");
     within(menu).getByText(serverUrl.replace(/^https?:\/\//u, ""), {
       exact: true,

@@ -163,6 +163,17 @@ export async function checkTeamReads(
     destination.postId !== postId
   )
     throw Error("signed named conversation post target");
+  const requestable = await prefixedAccount.readNamedChannelDestination(
+    "fixture-team",
+    "by-request",
+  );
+  if (
+    requestable.kind !== "channel" ||
+    requestable.channel.id !== "q".repeat(26) ||
+    requestable.channel.membership !== "absent" ||
+    requestable.channel.privateAdmission !== "request"
+  )
+    throw Error("signed private channel admission");
   const location = "j".repeat(26);
   const inspected = await prefixedAccount.readChannelIdentity(location);
   if (

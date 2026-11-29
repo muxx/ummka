@@ -3,8 +3,10 @@ import {
   ChannelsApi,
   type Configuration,
   ResponseError,
+  SystemApi,
   TeamsApi,
 } from "../../vendor/mattermost/index.js";
+import { readStringFields } from "./installation-profile.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import { indexOwnTeamMemberships } from "./navigation-data.ts";
 import { readOwnChannelMembership } from "./own-channel-membership.ts";
@@ -18,13 +20,17 @@ function validName(value: string) {
   );
 }
 
-async function complete<T>(request: Promise<ApiResponse<T>>) {
+async function okResponse<T>(request: Promise<ApiResponse<T>>) {
   const result = await request;
   if (result.raw.status !== 200) {
     await result.raw.body?.cancel().catch(() => {});
     throw new TypeError("Incomplete Mattermost link destination response.");
   }
-  return result.value();
+  return result;
+}
+
+async function complete<T>(request: Promise<ApiResponse<T>>) {
+  return (await okResponse(request)).value();
 }
 
 async function visible<T>(request: Promise<ApiResponse<T>>) {
@@ -135,6 +141,33 @@ export async function readNamedChannelDestination(
     signal,
   );
   signal?.throwIfAborted();
+  let privateAdmission: "confirm" | "request" | undefined;
+  if (
+    channel.type === "P" &&
+    channel.deleteAt === 0 &&
+    membership === "absent"
+  ) {
+    if (
+      channel.discoverable !== undefined &&
+      typeof channel.discoverable !== "boolean"
+    )
+      throw new TypeError("Invalid Mattermost channel discovery flag.");
+    privateAdmission = "confirm";
+    if (channel.discoverable) {
+      const flags = await readStringFields(
+        okResponse(
+          new SystemApi(config).getClientConfigRaw(
+            { format: "old" },
+            { signal },
+          ),
+        ),
+        ["FeatureFlagDiscoverableChannels"],
+      );
+      signal?.throwIfAborted();
+      if (flags.FeatureFlagDiscoverableChannels === "true")
+        privateAdmission = "request";
+    }
+  }
   return {
     kind: "channel",
     team,
@@ -145,6 +178,7 @@ export async function readNamedChannelDestination(
       type: channel.type,
       archived: channel.deleteAt > 0,
       membership,
+      ...(privateAdmission && { privateAdmission }),
     },
   } as const;
 }

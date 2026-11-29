@@ -303,6 +303,10 @@ export function ChannelsWorkspace({
   const [accountOverlay, setAccountOverlay] = useState<AccountOverlay | null>(
     null,
   );
+  const [presenceAnnouncement, setPresenceAnnouncement] = useState<{
+    rid: number;
+    value: string;
+  }>();
   const accountOverlayReturn = useRef<HTMLButtonElement | null>(null);
   const [recipientDialog, setRecipientDialog] = useState<{
     opener: HTMLButtonElement;
@@ -3710,6 +3714,34 @@ export function ChannelsWorkspace({
           directoryOpen || selected?.id !== chosen || selected?.focus !== false
         }
         accountName={accountName}
+        accountMenu={
+          accountOverlay?.kind === "account"
+            ? (currentPresence) => (
+                <AccountSessionWindow
+                  key={connection.rid}
+                  workspace={workspace}
+                  language={language}
+                  accountName={accountName}
+                  address={serverAddress}
+                  focusTeamChoice={accountOverlay.focusTeamChoice}
+                  onTeamChoice={() =>
+                    setAccountOverlay({ kind: "team-from-account" })
+                  }
+                  onDismiss={closed}
+                  currentPresence={currentPresence}
+                  onPresenceAnnouncement={(value) =>
+                    setPresenceAnnouncement({ rid: connection.rid, value })
+                  }
+                />
+              )
+            : undefined
+        }
+        accountPresence={{
+          observer: connection.presence,
+          userId,
+          enabled: online && policy.server.value?.userStatusesEnabled === true,
+          sessionIssue,
+        }}
         accountDescription={
           accountName ? undefined : teamChoiceText[language].profilePending
         }
@@ -3753,6 +3785,7 @@ export function ChannelsWorkspace({
           setPage("navigation");
         }}
         onAccount={() => {
+          setPresenceAnnouncement(undefined);
           workspace.systemPost?.stop("paused");
           search.abortPending();
           collections.abort();
@@ -4168,17 +4201,6 @@ export function ChannelsWorkspace({
           {appearanceNotice}
         </div>
       )}
-      {accountOverlay?.kind === "account" && (
-        <AccountSessionWindow
-          workspace={workspace}
-          language={language}
-          accountName={accountName}
-          address={serverAddress}
-          focusTeamChoice={accountOverlay.focusTeamChoice}
-          onTeamChoice={() => setAccountOverlay({ kind: "team-from-account" })}
-          onDismiss={closed}
-        />
-      )}
       {accountOverlay && accountOverlay.kind !== "account" && (
         <TeamSwitchDialog
           workspace={workspace}
@@ -4194,6 +4216,15 @@ export function ChannelsWorkspace({
           onClose={closeTeamChoice}
         />
       )}
+      <span
+        className="workspace-presence-announcement"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {presenceAnnouncement && presenceAnnouncement.rid === connection.rid
+          ? presenceAnnouncement.value
+          : undefined}
+      </span>
       {actions.notice && !revocationActive && !resultRevocation && (
         <div className="post-action-notice" role="status">
           {actions.notice.message}
