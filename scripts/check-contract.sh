@@ -78,8 +78,8 @@ mkdir "$work/templates"
 for template in apis.mustache apisReturnType.mustache modelGeneric.mustache; do
     unzip -p "$cache/$generator" "typescript-fetch/$template" > "$work/templates/$template"
 done
-# Pinned typescript-fetch otherwise drops nullable on a top-level array response.
-patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/nullable-array.patch
+# Pinned typescript-fetch otherwise drops nullable on a top-level response.
+patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/nullable-response.patch
 # Convert the models inside array-valued response dictionaries in both directions.
 patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/model-array-map.patch
 "$JAVA_HOME/bin/java" -jar "$cache/$generator" generate -g typescript-fetch \
@@ -159,6 +159,27 @@ users.getUserByEmail({ email: 42 });
 users.getUsersByUsernames({ requestBody: [42] });
 // @ts-expect-error A profile image belongs to one user.
 users.getProfileImage({});
+import type { Draft, DraftsApi } from "./compiled/index.js";
+declare const drafts: DraftsApi;
+const draftList = await drafts.getDrafts({userId: "me", teamId: "team"});
+draftList satisfies Draft[] | null;
+// @ts-expect-error The empty list is JSON null in both server versions.
+draftList satisfies Draft[];
+const upsert = await drafts.upsertDraft({
+    connectionId: "connection",
+    draftUpsertRequest: {channelId: "channel", message: "draft", createAt: 1577934245000, fileIds: ["file"], priority: {priority: "urgent"}},
+});
+upsert satisfies Draft | null;
+// @ts-expect-error An empty-message upsert succeeds with JSON null.
+upsert satisfies Draft;
+upsert?.metadata?.files?.[0]?.name satisfies string | undefined;
+upsert?.type satisfies string | undefined;
+// @ts-expect-error Mutation times are set by the server.
+drafts.upsertDraft({draftUpsertRequest: {channelId: "channel", message: "draft", updateAt: 1577934245000}});
+(await drafts.deleteDraft({userId: "me", channelId: "channel", connectionId: "connection"})).status satisfies string | undefined;
+(await drafts.deleteDraftForThread({userId: "me", channelId: "channel", threadId: "root", connectionId: "connection"})).status satisfies string | undefined;
+// @ts-expect-error The exact thread draft delete requires its root ID.
+drafts.deleteDraftForThread({userId: "me", channelId: "channel"});
 declare const user: User;
 user.position satisfies string | undefined;
 user.isBot satisfies boolean | undefined;

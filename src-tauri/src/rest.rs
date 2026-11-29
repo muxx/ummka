@@ -904,6 +904,56 @@ mod tests {
     }
 
     #[test]
+    fn synced_drafts_require_a_signed_self_route_and_exact_request() {
+        let base = "https://fixture.test/sub";
+        let connection = RestConnection::new(base).unwrap();
+        let team = "t".repeat(26);
+        let channel = "c".repeat(26);
+        let root = "r".repeat(26);
+        let channel_route = format!("/api/v4/users/me/channels/{channel}/drafts");
+        for (method, route, json_body) in [
+            (
+                reqwest::Method::GET,
+                format!("/api/v4/users/me/teams/{team}/drafts"),
+                false,
+            ),
+            (reqwest::Method::POST, "/api/v4/drafts".to_owned(), true),
+            (reqwest::Method::DELETE, channel_route.clone(), false),
+            (
+                reqwest::Method::DELETE,
+                format!("{channel_route}/{root}"),
+                false,
+            ),
+        ] {
+            let operation = OPERATIONS
+                .iter()
+                .find(|op| op.allows(&method, &route))
+                .unwrap();
+            assert!(operation.self_only && operation.no_query);
+            assert!(!operation.allows(&reqwest::Method::PUT, &route));
+            assert!(!operation.allows(&method, &format!("{route}/extra")));
+            if route.contains("/me/") {
+                let foreign = route.replace("/me/", &format!("/{root}/"));
+                assert!(OPERATIONS.iter().all(|op| !op.allows(&method, &foreign)));
+            }
+            let mut request = Request::new(method, Url::parse(&format!("{base}{route}")).unwrap());
+            assert_eq!(operation.accepts_body(&request), !json_body);
+            *request.body_mut() = Some("{}".into());
+            request
+                .headers_mut()
+                .insert(CONTENT_TYPE, "application/json".parse().unwrap());
+            assert_eq!(operation.accepts_body(&request), json_body);
+            if !json_body {
+                *request.body_mut() = None;
+            }
+            assert_eq!(
+                connection.check_request(&request),
+                Err(TransportError::OperationDenied)
+            );
+        }
+    }
+
+    #[test]
     fn personal_notification_changes_require_a_signed_connection_and_self_route() {
         let base = "https://fixture.test/sub";
         let connection = RestConnection::new(base).unwrap();
