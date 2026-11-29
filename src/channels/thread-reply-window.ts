@@ -19,6 +19,7 @@ import {
 } from "../mattermost/model-fields.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import type { ThreadPageRequest } from "../mattermost/thread-page.ts";
+import { prepareSavedAuthors } from "./warm-author-profiles.ts";
 import {
   type HistoryPageFailure,
   historyPageFailure,
@@ -27,8 +28,9 @@ import {
 
 type Account = Pick<
   Awaited<ReturnType<typeof openAccountRestConnection>>,
-  "readThreadPage"
+  "readThreadPage" | "readSavedProfiles"
 >;
+type ThreadPage = Awaited<ReturnType<Account["readThreadPage"]>>;
 type Scope = Pick<
   ThreadPageRequest,
   "channelId" | "rootId" | "collapsedThreads"
@@ -45,6 +47,7 @@ type Edge =
 
 interface ReplyWindow {
   isFollowing?: boolean;
+  savedAuthorsPrepared?: boolean;
   unavailable?:
     | "deleted"
     | "forbidden"
@@ -67,6 +70,7 @@ export type RetainedThreadReplies = {
   root: LocalPost;
   replies: readonly LocalPost[];
   isFollowing?: boolean;
+  savedAuthorsPrepared?: boolean;
   up: RetainedEdge;
   down: RetainedEdge;
   cardRevisions: ReadonlyMap<string, CardRevision>;
@@ -172,6 +176,7 @@ export function openThreadReplyWindow(
         (time === Number.MAX_SAFE_INTEGER ? "end" : "ready"),
     },
     ...(retained && { isFollowing: retained.isFollowing }),
+    ...(retained?.savedAuthorsPrepared && { savedAuthorsPrepared: true }),
   };
   const seen = new Set(state.replies.map(({ id }) => id));
   let observation = 0;
@@ -183,6 +188,26 @@ export function openThreadReplyWindow(
   let observedUnavailable: "missing" | "deleted" | undefined;
   const canShow = (post: Pick<LocalPost, "id" | "createAt">) =>
     post.createAt > cutoff && !deleted.has(post.id);
+
+  function preparePageAuthors(
+    root: LocalPost,
+    rows: readonly LocalPost[],
+    signal: AbortSignal,
+  ) {
+    return prepareSavedAuthors(
+      account,
+      () => {
+        if (!canShow(root)) return [];
+        const authors = new Set([root.userId]);
+        if (!state.savedAuthorsPrepared)
+          for (const row of state.replies)
+            if (canShow(row)) authors.add(row.userId);
+        for (const row of rows) if (canShow(row)) authors.add(row.userId);
+        return [...authors];
+      },
+      signal,
+    );
+  }
   function publish(next: ReplyWindow) {
     state = next;
     for (const listener of listeners) listener();
@@ -235,6 +260,24 @@ export function openThreadReplyWindow(
     } else if (failure === "session" || failure === "unauthorized")
       stop(failure);
     return failure;
+  }
+  function acceptRoot(root: LocalPost) {
+    if (canShow(root)) return true;
+    stop("limited", cutoff);
+    return false;
+  }
+  function visiblePage(page: ThreadPage) {
+    if (page.kind === "inaccessible") {
+      // getPostThread omits all posts when the thread is outside the history limit.
+      stop("limited", page.firstInaccessiblePostTime);
+      return;
+    }
+    const root = visibleRow(channelId, page.root, collapsedThreads);
+    if (!acceptRoot(root)) return;
+    const replies = page.replies
+      .filter(canShow)
+      .map((post) => visibleRow(channelId, post));
+    return { page, root, replies };
   }
   function deleteRoot(row: ChannelPostChange) {
     if (
@@ -298,19 +341,13 @@ export function openThreadReplyWindow(
         signal,
       );
       if (signal.aborted) return;
-      if (page.kind === "inaccessible") {
-        // getPostThread omits all posts when the thread is outside the history limit.
-        stop("limited", page.firstInaccessiblePostTime);
-        return;
-      }
-      const root = visibleRow(channelId, page.root, collapsedThreads);
-      if (!canShow(root)) {
-        stop("limited", cutoff);
-        return;
-      }
-      const received = page.replies
-        .filter(canShow)
-        .map((post) => visibleRow(channelId, post));
+      const visible = visiblePage(page);
+      if (!visible) return;
+      const { root, replies: candidates } = visible;
+      const labels = preparePageAuthors(root, candidates, signal);
+      if (labels) await labels;
+      if (signal.aborted || !acceptRoot(root)) return;
+      const received = candidates.filter(canShow);
       if (direction === "up") received.reverse();
       const newReply =
         quietly && retained?.down.status === "end"
@@ -333,14 +370,15 @@ export function openThreadReplyWindow(
       }
       for (const row of received) seen.add(row.id);
       readReplies = true;
-      cursors[direction] = page.next ?? undefined;
+      cursors[direction] = visible.page.next ?? undefined;
       finish(direction, {
         ...state,
+        savedAuthorsPrepared: true,
         ...(newReply && { newReply: { id: newReply.id, source: "reopened" } }),
-        isFollowing: page.root.isFollowing,
+        isFollowing: visible.page.root.isFollowing,
         root: merge(state.root, root, "refresh", stamp),
         replies,
-        [direction]: { status: page.next ? "ready" : "end" },
+        [direction]: { status: visible.page.next ? "ready" : "end" },
       });
     } catch (error) {
       if (lifetime.signal.aborted) return;
@@ -420,9 +458,11 @@ export function openThreadReplyWindow(
           : prior[0]
       : undefined;
     const stamp = ++observation;
-    let page: Awaited<ReturnType<Account["readThreadPage"]>>;
+    let visible: ReturnType<typeof visiblePage>;
+    let gap: boolean;
+    const last = prior.at(-1);
     try {
-      page = await retryPostObservation(
+      const page = await retryPostObservation(
         () =>
           account.readThreadPage(
             {
@@ -434,38 +474,49 @@ export function openThreadReplyWindow(
           ),
         signal,
       );
+      attempt.throwIfAborted();
+      if (lifetime.signal.aborted) return;
+      visible = visiblePage(page);
+      if (!visible) return;
+      gap = Boolean(
+        !reconcile &&
+          visible.page.next &&
+          last &&
+          !visible.replies.some((row) => seen.has(row.id)),
+      );
+      const labels = preparePageAuthors(
+        visible.root,
+        gap ? [] : visible.replies,
+        signal,
+      );
+      if (labels) await labels;
     } catch (error) {
       attempt.throwIfAborted();
       if (lifetime.signal.aborted) return;
-      if (stopOnReadRefusal(error) === "forbidden") return;
+      if (stopOnReadRefusal(error) === "forbidden" || lifetime.signal.aborted)
+        return;
       throw error;
     }
     attempt.throwIfAborted();
-    if (lifetime.signal.aborted) return;
-    if (page.kind === "inaccessible") {
-      stop("limited", page.firstInaccessiblePostTime);
-      return;
-    }
-    const root = visibleRow(channelId, page.root, collapsedThreads);
-    if (!canShow(root)) {
-      stop("limited", cutoff);
-      return;
-    }
-    const received = page.replies
-      .filter(canShow)
-      .map((row) => visibleRow(channelId, row));
-    const last = prior.at(-1);
+    const { page, root, replies: candidates } = visible;
+    if (lifetime.signal.aborted || !acceptRoot(root)) return;
+    const received = candidates.filter(canShow);
     const newestRoot = merge(state.root, root, "refresh", stamp);
     if (
       !reconcile &&
       page.next &&
       last &&
-      !received.some((row) => seen.has(row.id))
+      (gap || !received.some((row) => seen.has(row.id)))
     ) {
       // No overlap between the fresh end and the previous end. Leave the gap
       // on the existing forward control; the unread tail is not contiguous.
       cursors.down = { id: last.id, createAt: last.createAt };
-      publish({ ...state, root: newestRoot, down: { status: "ready" } });
+      publish({
+        ...state,
+        savedAuthorsPrepared: true,
+        root: newestRoot,
+        down: { status: "ready" },
+      });
       return;
     }
     const merged = new Map(state.replies.map((row) => [row.id, row]));
@@ -497,6 +548,7 @@ export function openThreadReplyWindow(
     if (!reconcile && !prior.length) cursors.up = page.next ?? undefined;
     publish({
       ...state,
+      savedAuthorsPrepared: true,
       root: newestRoot,
       replies: rows,
       ...(newReply && { newReply: { id: newReply.id, source: "event" } }),
@@ -589,6 +641,7 @@ export function openThreadReplyWindow(
         root,
         replies: kept,
         isFollowing,
+        savedAuthorsPrepared: state.savedAuthorsPrepared,
         up:
           start > 0
             ? { status: "ready", cursor: cursorFor(kept[0]) }

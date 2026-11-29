@@ -477,6 +477,9 @@ test("Enter on a quick emoji in a thread reacts to its latest reply and clears o
     readThreadPage: vi
       .fn()
       .mockResolvedValue({ kind: "page", root, replies: [reply], next: null }),
+    readSavedProfiles: vi
+      .fn()
+      .mockResolvedValue({ profiles: {}, usernames: {} }),
     readChannelWindow: vi.fn(),
     readPostReactions: vi.fn().mockResolvedValue([]),
     addOwnReaction: vi.fn(() => accepted),
