@@ -1,5 +1,7 @@
 use super::{
-    super::{Entry, UploadFailure, close, list, open, remove},
+    super::{
+        Entry, SelectedDraftFiles, UploadFailure, close, edit_time, list, open, remove, snapshot,
+    },
     *,
 };
 use crate::{
@@ -86,22 +88,18 @@ impl Fixture {
     fn append(&self, state: EntryState) -> Uuid {
         let id = Uuid::new_v4();
         with_workspace(&self.owner(), self.workspace, |owner| {
-            owner
-                .state
-                .lock()
-                .unwrap()
-                .drafts
-                .entry(self.draft.clone())
-                .or_default()
-                .push(Entry {
-                    id,
-                    document: DocumentInfo {
-                        name: "selected.txt".into(),
-                        size: Some(5),
-                        mime_type: None,
-                    },
-                    state,
-                });
+            let mut state_map = owner.state.lock().unwrap();
+            let selection = state_map.drafts.entry(self.draft.clone()).or_default();
+            selection.edited_at = edit_time();
+            selection.entries.push(Entry {
+                id,
+                document: DocumentInfo {
+                    name: "selected.txt".into(),
+                    size: Some(5),
+                    mime_type: None,
+                },
+                state,
+            });
         })
         .unwrap();
         id
@@ -121,6 +119,10 @@ impl Fixture {
             .into_iter()
             .map(|file| file.id)
             .collect()
+    }
+
+    fn snapshot(&self) -> Vec<SelectedDraftFiles> {
+        snapshot(self.view(), self.rid, self.workspace).unwrap()
     }
 
     async fn stage(
@@ -189,12 +191,14 @@ async fn stale_order_failed_upload_and_refused_queue_transaction_keep_the_draft(
         Err(DraftFilesError::FilesChanged)
     );
     let files = vec![first, second];
+    let selection = fixture.snapshot();
     let Ok(StagePost::NotStaged { draft: observed }) =
         fixture.stage(old.revision, files.clone()).await
     else {
         panic!("a stale text revision must return the current draft");
     };
     assert_eq!(observed, current);
+    assert_eq!(fixture.snapshot(), selection);
     history
         .write(|db| {
             db.execute_batch(
@@ -208,6 +212,7 @@ async fn stale_order_failed_upload_and_refused_queue_transaction_keep_the_draft(
         Err(DraftFilesError::HistoryUnavailable)
     );
     assert_eq!(fixture.file_ids(), files);
+    assert_eq!(fixture.snapshot(), selection);
     assert_eq!(history.read_draft(CHANNEL, None).unwrap(), current);
     assert!(
         history
@@ -223,6 +228,7 @@ async fn stale_order_failed_upload_and_refused_queue_transaction_keep_the_draft(
         panic!("same file set should succeed once SQLite accepts the write");
     };
     assert_eq!(post.message, "edited in another window");
+    assert!(fixture.snapshot().is_empty());
     let next = fixture.append_ready("n");
     assert_eq!(
         fixture.stage(None, files).await,
@@ -407,6 +413,7 @@ async fn sqlite_contention_leaves_other_resources_available_and_late_close_keeps
         .await
         .unwrap();
     let workspace = with_workspace(&owner, fixture.workspace, Arc::clone).unwrap();
+    assert_eq!(fixture.snapshot()[0].files.len(), 1);
     let (release, writer) = hold_writer(&fixture).await;
     let stage = fixture.stage(None, vec![file]);
     tokio::pin!(stage);
@@ -418,6 +425,16 @@ async fn sqlite_contention_leaves_other_resources_available_and_late_close_keeps
     // The writer prevents the stage from committing. Wait until the stage owns
     // the workspace lock before asking the same connection for another resource.
     await_held_workspace(&workspace).await;
+    let view = fixture.view().clone();
+    let rid = fixture.rid;
+    let id = fixture.workspace;
+    let (starting, started) = oneshot::channel();
+    let reading = tokio::task::spawn_blocking(move || {
+        starting.send(()).unwrap();
+        snapshot(&view, rid, id)
+    });
+    started.await.unwrap();
+    assert!(!reading.is_finished());
     let independent = tokio::task::spawn_blocking(move || {
         let pending = owner.prepare().unwrap();
         owner.cancel(pending).unwrap();
@@ -428,6 +445,7 @@ async fn sqlite_contention_leaves_other_resources_available_and_late_close_keeps
     independent
         .expect("account resource was blocked behind SQLite")
         .unwrap();
+    assert!(reading.await.unwrap().unwrap().is_empty());
     // Keep the first responder unpolled while a new reader observes the commit.
     let mut observer = fixture.reopen().await;
     let post = tokio::time::timeout(Duration::from_secs(8), async {
