@@ -127,7 +127,7 @@ function EmojiFace({
   return <ServerEmojiFace account={account} id={entry.id} />;
 }
 
-function ServerEmojiFace({
+export function ServerEmojiFace({
   account,
   id,
 }: {
@@ -193,6 +193,7 @@ export function ComposerEmojiPicker({
   language,
   online,
   close,
+  reaction,
 }: {
   account: ComposerEmojiAccount;
   anchor: HTMLButtonElement;
@@ -200,6 +201,16 @@ export function ComposerEmojiPicker({
   language: EntryLanguage;
   online: boolean;
   close: (choice?: EmojiInsertion) => boolean;
+  reaction?: {
+    title: string;
+    onPostTitle: string;
+    entries: readonly EmojiGridEntry[];
+    busy: boolean;
+    issue?: string;
+    waiting?: string;
+    unavailable(entry: EmojiGridEntry, exact: boolean): string | undefined;
+    choose(entry: EmojiGridEntry, exact: boolean): void;
+  };
 }) {
   const text = labels[language];
   const id = useId();
@@ -494,6 +505,15 @@ export function ComposerEmojiPicker({
         entries: history,
         tail: history.length === 0,
       },
+      ...(reaction?.entries.length
+        ? [
+            {
+              id: "on-post",
+              title: reaction.onPostTitle,
+              entries: reaction.entries,
+            },
+          ]
+        : []),
       {
         id: "custom",
         title: text.custom,
@@ -502,7 +522,15 @@ export function ComposerEmojiPicker({
       },
       ...standard,
     ];
-  }, [browsingEntries, local, recent, text, tone]);
+  }, [
+    browsingEntries,
+    local,
+    recent,
+    reaction?.entries,
+    reaction?.onPostTitle,
+    text,
+    tone,
+  ]);
 
   const filtered = useMemo<readonly EmojiGridGroup[]>(() => {
     if (!term) return [];
@@ -590,7 +618,13 @@ export function ComposerEmojiPicker({
     return `${id}-${cell.section.id}-${emojiKey(cell.entry)}`;
   }
 
-  function choose(entry: EmojiGridEntry) {
+  function choose({ entry, section }: EmojiCell) {
+    if (reaction) {
+      const exact = section.id === "on-post";
+      if (!reaction.busy && !reaction.unavailable(entry, exact))
+        reaction.choose(entry, exact);
+      return;
+    }
     const choice: EmojiInsertion =
       entry.kind === "standard"
         ? {
@@ -656,7 +690,7 @@ export function ComposerEmojiPicker({
       return;
     if (event.key === "Enter" || (!inSearch && event.key === " ")) {
       event.preventDefault();
-      if (selected) choose(selected.entry);
+      if (selected) choose(selected);
       return;
     }
     const startsAt = layout.sections.findIndex(({ id }) => id === active);
@@ -715,6 +749,7 @@ export function ComposerEmojiPicker({
     if (!cell) return null;
     const { entry } = cell;
     const key = optionId(cell);
+    const unavailable = reaction?.unavailable(entry, section.id === "on-post");
     return (
       // biome-ignore lint/a11y/useSemanticElements: A virtualized gridcell activates this actual button.
       <button
@@ -724,6 +759,14 @@ export function ComposerEmojiPicker({
         role="gridcell"
         tabIndex={-1}
         aria-label={entry.name}
+        aria-disabled={Boolean(reaction?.busy || unavailable) || undefined}
+        aria-busy={
+          (reaction?.busy &&
+            selected?.section === section &&
+            selected.index === index) ||
+          undefined
+        }
+        title={unavailable}
         aria-colindex={(index % columns) + 1}
         aria-selected={
           selected?.section === section && selected.index === index
@@ -763,7 +806,7 @@ export function ComposerEmojiPicker({
         onClick={() => {
           const previewed = held.current === key;
           held.current = undefined;
-          if (!previewed) choose(entry);
+          if (!previewed) choose(cell);
         }}
       >
         <span className="composer-emoji-face" aria-hidden="true">
@@ -786,7 +829,7 @@ export function ComposerEmojiPicker({
     <EmojiPaletteDialog
       anchor={anchor}
       keyboard={keyboard}
-      title={text.title}
+      title={reaction?.title ?? text.title}
       search={search}
       composing={composing}
       close={close}
@@ -894,7 +937,7 @@ export function ComposerEmojiPicker({
           ref={grid}
           role="grid"
           tabIndex={layout.rowCount ? 0 : -1}
-          aria-label={term ? text.results : text.title}
+          aria-label={term ? text.results : (reaction?.title ?? text.title)}
           aria-rowcount={layout.rowCount}
           aria-colcount={columns}
           aria-activedescendant={selected && optionId(selected)}
@@ -1014,7 +1057,7 @@ export function ComposerEmojiPicker({
         )}
       </div>
       <div
-        aria-hidden={toneStatus == null}
+        aria-hidden={toneStatus == null && !reaction}
         data-tone-choice={toneOpen || undefined}
         className="composer-emoji-preview"
       >
@@ -1067,18 +1110,31 @@ export function ComposerEmojiPicker({
                   :{selected.entry.name}:
                 </strong>
                 <small>
-                  {selected.entry.kind === "standard" &&
-                  selected.entry.aliases.length
-                    ? selected.entry.aliases
-                        .map((alias) => `:${alias}:`)
-                        .join(" ")
-                    : selected.entry.kind === "custom"
-                      ? text.custom
-                      : selected.section.id === "recent" ||
-                          selected.section.id === "results"
-                        ? text.standard
-                        : selected.section.title}
+                  {reaction?.unavailable(
+                    selected.entry,
+                    selected.section.id === "on-post",
+                  ) ??
+                    (selected.entry.kind === "standard" &&
+                    selected.entry.aliases.length
+                      ? selected.entry.aliases
+                          .map((alias) => `:${alias}:`)
+                          .join(" ")
+                      : selected.entry.kind === "custom"
+                        ? text.custom
+                        : selected.section.id === "recent" ||
+                            selected.section.id === "results"
+                          ? text.standard
+                          : selected.section.title)}
                 </small>
+                {(reaction?.waiting || reaction?.issue) && (
+                  <small
+                    className="composer-emoji-reaction-receipt"
+                    data-error={Boolean(reaction.issue) || undefined}
+                    role="status"
+                  >
+                    {reaction.waiting ?? reaction.issue}
+                  </small>
+                )}
               </div>
             </>
           )

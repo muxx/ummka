@@ -22,6 +22,10 @@ import {
   postEditLimitLabel,
 } from "./own-published-post-copy.ts";
 import { CollectionMark } from "./PostCollectionPane.tsx";
+import {
+  PostReactionPeopleAction,
+  PostReactionToolbar,
+} from "./PublishedPostReactions.tsx";
 import { copyToClipboard, PostActionScope } from "./post-action-scope.ts";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostSummary } from "./published-post-summary.ts";
@@ -34,6 +38,7 @@ type Scope = NonNullable<ContextType<typeof PostActionScope>>;
 type PostTime = { label: string; dateTime: string; dayLabel: string };
 type PublishedActions = {
   post: LocalPost;
+  reactionPost?: LocalPost;
   author: string;
   avatar: ReactNode;
   language: EntryLanguage;
@@ -70,6 +75,7 @@ export function PublishedPostActions(props: PublishedActions) {
 
 function AvailableActions({
   post,
+  reactionPost = post,
   author,
   avatar,
   language,
@@ -89,6 +95,7 @@ function AvailableActions({
   const anchor = scope.anchor?.id === id ? scope.anchor : null;
   return (
     <>
+      <PostReactionToolbar post={reactionPost} surface={surface} />
       {!isMobile && (
         <SaveButton
           bookmark={bookmark}
@@ -136,6 +143,7 @@ function AvailableActions({
             author={author}
             avatar={avatar}
             post={post}
+            reactionPost={reactionPost}
             language={language}
             surface={surface}
             scope={scope}
@@ -224,6 +232,7 @@ function ActionDialog({
   author,
   avatar,
   post,
+  reactionPost,
   language,
   surface,
   scope,
@@ -236,6 +245,7 @@ function ActionDialog({
   author: string;
   avatar: ReactNode;
   post: LocalPost;
+  reactionPost: LocalPost;
   language: EntryLanguage;
   surface: PostSurface;
   scope: Scope;
@@ -438,7 +448,19 @@ function ActionDialog({
           </svg>
         </button>
       </div>
+      <PostReactionToolbar
+        post={reactionPost}
+        surface={surface}
+        menuAnchor={anchor}
+        dismiss={dismiss}
+      />
       <div className="post-actions-options">
+        <PostReactionPeopleAction
+          post={reactionPost}
+          surface={surface}
+          anchor={anchor}
+          dismiss={dismiss}
+        />
         {openThread && (
           <button
             type="button"
