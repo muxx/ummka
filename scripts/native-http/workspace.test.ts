@@ -3,8 +3,8 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import { parseChannelsLink } from "../../src/mattermost/channels-link.ts";
 import { accountChannelAudience } from "../../src/mattermost/channel-audience.ts";
+import { parseChannelsLink } from "../../src/mattermost/channels-link.ts";
 import {
   readGroupLinkDestination,
   readNamedChannelDestination,
