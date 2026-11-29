@@ -104,7 +104,10 @@ import type {
   IntegrationCard,
 } from "./integration-cards.ts";
 import { type JoinedTeams, projectJoinedTeams } from "./joined-teams.ts";
-import { reopenKnownConversation } from "./known-conversation-visibility.ts";
+import {
+  closeKnownConversation,
+  reopenKnownConversation,
+} from "./known-conversation-visibility.ts";
 import {
   type ConversationRecipientTarget,
   readConversationRecipient,
@@ -280,6 +283,10 @@ export async function openAccountRestConnection(
       ? AbortSignal.any([signal, accountLifetime.signal])
       : accountLifetime.signal;
     return readWhileOpen(() => read(active), active);
+  }
+  function assertKnownConversationIdentity(teamId: string, channelId: string) {
+    if (![userId, teamId, channelId].every(isMattermostId))
+      throw new TypeError("Invalid Mattermost conversation identity.");
   }
   const readTeamSidebar = (teamId: string) =>
     invoke<TeamSidebar | null>("read_team_sidebar", { rid, teamId });
@@ -1174,30 +1181,45 @@ export async function openAccountRestConnection(
     readTeamSidebar(teamId: string) {
       return readWhileOpen(() => readTeamSidebar(teamId));
     },
-    async reopenKnownConversation(
+    reopenKnownConversation(
       teamId: string,
       channelId: string,
       signal?: AbortSignal,
     ) {
-      signal?.throwIfAborted();
-      if (![userId, teamId, channelId].every(isMattermostId))
-        throw new TypeError("Invalid Mattermost conversation identity.");
-      const [sidebar, settings] = await readWhileOpen(
-        () => Promise.all([readTeamSidebar(teamId), readWorkspaceSettings()]),
-        signal,
-      );
-      return readWhileOpen(
-        () =>
-          reopenKnownConversation(
-            config,
-            userId,
-            channelId,
-            sidebar?.data,
-            settings.preferences,
-            signal,
-          ),
-        signal,
-      );
+      return withAccountLifetime(async (active) => {
+        active.throwIfAborted();
+        assertKnownConversationIdentity(teamId, channelId);
+        const [sidebar, settings] = await Promise.all([
+          readTeamSidebar(teamId),
+          readWorkspaceSettings(),
+        ]);
+        return reopenKnownConversation(
+          config,
+          userId,
+          channelId,
+          sidebar?.data,
+          settings.preferences,
+          active,
+        );
+      }, signal);
+    },
+    closeKnownConversation(
+      teamId: string,
+      channelId: string,
+      signal?: AbortSignal,
+    ) {
+      return withAccountLifetime(async (active) => {
+        active.throwIfAborted();
+        assertKnownConversationIdentity(teamId, channelId);
+        const sidebar = await readTeamSidebar(teamId);
+        return closeKnownConversation(
+          config,
+          userId,
+          channelId,
+          sidebar?.data,
+          active,
+        );
+      }, signal);
     },
     selectSidebarChannel(teamId: string, channelId: string) {
       return readWhileOpen(() =>
