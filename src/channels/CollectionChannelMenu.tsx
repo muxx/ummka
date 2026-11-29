@@ -3,12 +3,18 @@ import type { EntryLanguage } from "../entry/language.ts";
 import { archiveTeamChannelCopy } from "./archive-team-channel-copy.ts";
 import { BookmarkIcon } from "./BookmarkIcon.tsx";
 import { bookmarkCopy } from "./ChannelBookmarksPanel.tsx";
+import {
+  ChannelFavoriteItem,
+  ChannelFavoriteStar,
+  FavoriteMenuStatus,
+} from "./ChannelFavorite.tsx";
 import { FileIcon, filePanelCopy } from "./ChannelFilesPanel.tsx";
 import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
 import { notificationCopy } from "./channel-notification-copy.ts";
 import { collectionCopy } from "./collection-copy.ts";
 import { editTeamChannelCopy } from "./edit-team-channel-copy.ts";
 import { startConversationCopy } from "./start-conversation-copy.ts";
+import type { FavoriteControl } from "./use-channel-favorites.ts";
 import "./conversation-heading.css";
 
 // These Tabler icons are shared with the interactive channel menu prototype.
@@ -126,6 +132,7 @@ export function CollectionChannelMenu({
   quickTrigger,
   open,
   setOpen,
+  favorite,
   onInfo,
   onMembers,
   onRegroup,
@@ -149,6 +156,7 @@ export function CollectionChannelMenu({
   quickTrigger: RefObject<HTMLButtonElement | null>;
   open: ChannelMenu;
   setOpen: (value: ChannelMenu) => void;
+  favorite?: FavoriteControl;
   onInfo?: (trigger: HTMLButtonElement) => void;
   onMembers?: (trigger: HTMLButtonElement) => void;
   onRegroup?: (trigger: HTMLButtonElement) => void;
@@ -256,7 +264,10 @@ export function CollectionChannelMenu({
       actionList.current?.querySelectorAll<HTMLButtonElement>("button") ?? [],
     );
     const item = quick
-      ? items[0]
+      ? !document.documentElement.hasAttribute("data-keyboard-navigation")
+        ? (items.find((entry) => !entry.hasAttribute("data-favorite-action")) ??
+          items[0])
+        : items[0]
       : (items.find((entry) => entry.dataset.action === selected.current) ??
         items[0]);
     item?.focus({ preventScroll: true });
@@ -347,19 +358,38 @@ export function CollectionChannelMenu({
       )}
     </div>
   );
-  const quickActions = onInfo && (
-    <div ref={actionList} className="collection-sheet-actions">
-      <button
-        type="button"
-        className="collection-channel-action"
-        onClick={() => {
-          const opener = quickTrigger.current;
-          if (opener) onInfo(opener);
-        }}
-      >
-        <SheetIcon name="info" />
-        {labels.details}
-      </button>
+  const quickActions = (
+    <div ref={actionList}>
+      {favorite && (
+        <div className="channel-favorite-shelf">
+          <ChannelFavoriteItem
+            tile
+            action={favorite}
+            use={() => {
+              sheet.current?.close();
+              setOpen(null);
+              trigger.current?.focus({ preventScroll: true });
+              favorite.activate();
+            }}
+          />
+          <FavoriteMenuStatus action={favorite} open={quick} />
+        </div>
+      )}
+      {onInfo && (
+        <div className="collection-sheet-actions">
+          <button
+            type="button"
+            className="collection-channel-action"
+            onClick={() => {
+              const opener = quickTrigger.current;
+              if (opener) onInfo(opener);
+            }}
+          >
+            <SheetIcon name="info" />
+            {labels.details}
+          </button>
+        </div>
+      )}
     </div>
   );
   const menuHeader = (
@@ -435,6 +465,7 @@ export function CollectionChannelMenu({
           </span>
           {compact && topic}
         </button>
+        {!compact && favorite && <ChannelFavoriteStar action={favorite} />}
       </h1>
       {!compact && topic}
       {open && compact ? (

@@ -5,6 +5,7 @@ import { App } from "../../src/App.tsx";
 import { openNativeRestConnection } from "../../src/mattermost/native-rest.ts";
 import { checkFirstTeamChoice } from "./account-team-window.tsx";
 import { checkAvailableDirectoryWindow } from "./available-directory-window.ts";
+import { checkChannelFavorite } from "./channel-favorite.ts";
 import { checkChannelNotificationsWindow } from "./channel-notifications-window.ts";
 import {
   checkChannelFilePicker,
@@ -544,6 +545,9 @@ export async function checkDesktopBack(port: string, server: string) {
     fireEvent.input(channel, {
       target: { value: "Unsent desktop channel draft" },
     }),
+  );
+  await fixtureStep("channel-favorite", () =>
+    checkChannelFavorite(host, channel, false),
   );
   await fixtureStep("browser-set-own-presence", () =>
     withVisibleTestWindow(() => checkOwnPresenceMenu(host, channel, port)),

@@ -3972,6 +3972,21 @@ export function webviewServers(
         "live-channels",
         "live-members",
       );
+      assert.equal(liveVisibility.favoriteWrites, 2);
+      assert.equal(liveVisibility.townFavorite, false);
+      expected.push(
+        "live-favorite-write",
+        "live-favorite-write",
+        "live-categories",
+        "live-categories",
+        "live-categories",
+        "live-categories",
+        "live-channels",
+        "live-channels",
+        "live-channels",
+        "live-members",
+        "live-members",
+      );
       assert.equal(stepIndex, backSteps.length);
       expected.push(
         "composer-emoji-catalog",

@@ -288,6 +288,10 @@ function mount(
     readTeamSidebar: vi
       .fn()
       .mockResolvedValue({ selectedChannel: general, data }),
+    readManagedChannelCategories: vi.fn(async (teamId: string) => ({
+      kind: "unavailable" as const,
+      teamId,
+    })),
     refreshTeamSidebar: vi.fn(),
     selectSidebarChannel: vi.fn().mockResolvedValue(true),
     readSavedTeamRoles: vi.fn().mockResolvedValue({

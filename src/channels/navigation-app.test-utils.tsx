@@ -234,6 +234,9 @@ export function fixture({
       return true;
     }),
     readTeamSidebar: vi.fn<Account["readTeamSidebar"]>(readSidebar),
+    moveSidebarChannels: vi
+      .fn<Account["moveSidebarChannels"]>()
+      .mockResolvedValue(undefined),
     readConversationRecipients: vi.fn<Account["readConversationRecipients"]>(),
     openRecipientConversation: vi.fn<Account["openRecipientConversation"]>(),
     readChannelMemberCount: vi
@@ -247,6 +250,12 @@ export function fixture({
       .fn<Account["readChannelNotifications"]>()
       .mockResolvedValue({ account: {}, channel: {} }),
     updateChannelNotifications: vi.fn<Account["updateChannelNotifications"]>(),
+    readManagedChannelCategories: vi.fn<
+      Account["readManagedChannelCategories"]
+    >(async (teamId) => ({
+      kind: "unavailable" as const,
+      teamId,
+    })),
     refreshTeamSidebar: vi.fn().mockResolvedValue(true),
     changeTeamChannelArchive: vi.fn<Account["changeTeamChannelArchive"]>(),
     selectSidebarChannel: vi.fn(async (t: string, c: string) => {

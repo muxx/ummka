@@ -39,6 +39,10 @@ import { effectiveWorkspacePreferences } from "../mattermost/workspace-preferenc
 import { ArchiveTeamChannelDialog } from "./ArchiveTeamChannelDialog.tsx";
 import { archiveTeamChannelCopy } from "./archive-team-channel-copy.ts";
 import { ChannelBookmarksPanel } from "./ChannelBookmarksPanel.tsx";
+import {
+  SidebarFavoriteMenu,
+  SidebarFavoriteTrigger,
+} from "./ChannelFavorite.tsx";
 import { ChannelFilesPanel } from "./ChannelFilesPanel.tsx";
 import {
   ChannelInformationButton,
@@ -135,6 +139,7 @@ import {
   ChannelEventTargetContext,
   type OpenEventTarget,
 } from "./use-account-post-observer.ts";
+import { useChannelFavorites } from "./use-channel-favorites.ts";
 import { useChannelTimeline } from "./use-channel-timeline.ts";
 import { useComposerFileWorkspace } from "./use-composer-file-workspace.ts";
 import { useInfoRead } from "./use-info-read.ts";
@@ -173,17 +178,50 @@ function Sidebar({
   sections,
   choose,
   startConversation,
+  favorite,
+  compact,
   language,
 }: {
   sections: Sections;
+  favorite: ReturnType<typeof useChannelFavorites>;
+  compact: boolean;
   choose: (id: string) => void;
   startConversation: (opener: HTMLButtonElement) => void;
   language: EntryLanguage;
 }) {
   const text = workspaceCopy[language],
     prefix = useId();
+  const root = useRef<HTMLElement>(null);
+  const [menu, setMenu] = useState<{
+    room: string;
+    section: string;
+    opener: HTMLButtonElement;
+  } | null>(null);
+  const row =
+    menu &&
+    sections
+      .flatMap((section) => section.rows)
+      .find(({ id }) => id === menu.room);
+  const openAction =
+    !compact && row && favorite.action(row.id, row.kind, row.archived);
+  const anchor = () => {
+    if (!menu) return null;
+    if (menu.opener.isConnected) return menu.opener;
+    return (
+      root.current?.querySelector<HTMLButtonElement>(
+        `[data-sidebar-favorite="${CSS.escape(menu.room)}"]`,
+      ) ?? null
+    );
+  };
+  useLayoutEffect(() => {
+    if (menu && !openAction) setMenu(null);
+  }, [menu, openAction]);
   return (
-    <section className="workspace-categories" aria-label={text.sidebar}>
+    <section
+      ref={root}
+      className="workspace-categories"
+      aria-label={text.sidebar}
+    >
       {sections
         .filter(
           (section) =>
@@ -206,18 +244,60 @@ function Sidebar({
               <h2 id={`${prefix}-${i}`}>{section.title}</h2>
             )}
             <ul>
-              {section.rows.map((row) => (
-                <li key={row.id}>
-                  <SidebarConversationRow
-                    row={row}
-                    language={language}
-                    choose={choose}
-                  />
-                </li>
-              ))}
+              {section.rows.map((row) => {
+                const action =
+                  !compact && favorite.action(row.id, row.kind, row.archived);
+                return (
+                  <li
+                    key={row.id}
+                    className={
+                      action ? "sidebar-conversation-actions" : undefined
+                    }
+                  >
+                    <SidebarConversationRow
+                      row={row}
+                      language={language}
+                      choose={choose}
+                    />
+                    {action && (
+                      <SidebarFavoriteTrigger
+                        channelId={row.id}
+                        title={row.displayName}
+                        kind={row.kind}
+                        language={language}
+                        expanded={
+                          menu?.room === row.id &&
+                          (menu.section === section.id ||
+                            !menu.opener.isConnected)
+                        }
+                        menuId={`${prefix}-favorite`}
+                        show={(opener) => {
+                          setMenu({
+                            room: row.id,
+                            section: section.id,
+                            opener,
+                          });
+                          favorite.openMenu();
+                        }}
+                      />
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </section>
         ))}
+      {row && openAction && (
+        <SidebarFavoriteMenu
+          id={`${prefix}-favorite`}
+          title={row.displayName}
+          kind={row.kind}
+          language={language}
+          action={openAction}
+          anchor={anchor}
+          dismiss={() => setMenu(null)}
+        />
+      )}
     </section>
   );
 }
@@ -653,6 +733,41 @@ export function ChannelsWorkspace({
     !["forbidden", "unauthorized", "session"].includes(status)
       ? position.sidebar
       : published;
+  const favoriteFocus = useRef<{ channel: string; opener: HTMLElement } | null>(
+    null,
+  );
+  const publishSidebar = directory.publish;
+  const publishFavoriteSidebar = useCallback(
+    (sidebar: TeamSidebar) => {
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        host.current?.contains(active) &&
+        active.dataset.sidebarFavorite
+      )
+        favoriteFocus.current = {
+          channel: active.dataset.sidebarFavorite,
+          opener: active,
+        };
+      publishSidebar(sidebar);
+    },
+    [publishSidebar],
+  );
+  const favorite = useChannelFavorites({
+    connection,
+    teamId: team.id,
+    online,
+    snapshot,
+    catalogUnavailable: !["ready", "loading", "refreshing"].includes(status),
+    confirmedCatalog: status === "ready" ? published : null,
+    language,
+    publish: publishFavoriteSidebar,
+    sessionIssue,
+  });
+  const reopenFavoriteMenu = () => {
+    favorite.openMenu();
+    if (status === "network" || status === "storage") directory.retry();
+  };
   const requestedReturn = workspace.messages.savedReturn;
   const savedReturn =
     requestedReturn &&
@@ -1027,6 +1142,21 @@ export function ChannelsWorkspace({
         : [],
     [current, settings, userId, profiles, language, compact],
   );
+  useLayoutEffect(() => {
+    const pending = favoriteFocus.current;
+    favoriteFocus.current = null;
+    if (
+      !pending ||
+      pending.opener.isConnected ||
+      document.activeElement !== document.body
+    )
+      return;
+    host.current
+      ?.querySelector<HTMLButtonElement>(
+        `[data-sidebar-favorite="${CSS.escape(pending.channel)}"]`,
+      )
+      ?.focus({ preventScroll: true });
+  });
   const resultRooms = useMemo(() => {
     const result = new Map<
       string,
@@ -1744,6 +1874,8 @@ export function ChannelsWorkspace({
           sections={sections}
           language={language}
           choose={choose}
+          compact={compact}
+          favorite={{ ...favorite, openMenu: reopenFavoriteMenu }}
           startConversation={(opener) => setRecipientDialog({ opener })}
         />
       )}
@@ -1869,6 +2001,10 @@ export function ChannelsWorkspace({
     (Boolean(position) || (!search.panel && !collections.view));
   if (infoChannel !== null && !infoOpen && !pinsFromInfo && !fileDestination)
     setInfoChannel(null);
+  const channelFavorite =
+    infoAvailable && channel
+      ? favorite.action(channel.id, channel.kind, channel.deleteAt > 0)
+      : undefined;
   const headerMembers =
     widthClass === "wide" &&
     infoAvailable &&
@@ -3466,7 +3602,10 @@ export function ChannelsWorkspace({
                   language={language}
                   button={quickActionsButton}
                   open={channelMenuOpen === "quick"}
-                  show={() => setChannelMenuOpen("quick")}
+                  show={() => {
+                    if (channelFavorite) reopenFavoriteMenu();
+                    setChannelMenuOpen("quick");
+                  }}
                 />
               )}
             </>
@@ -3505,6 +3644,7 @@ export function ChannelsWorkspace({
                     compact={compact}
                     trigger={channelMenuButton}
                     quickTrigger={quickActionsButton}
+                    favorite={channelFavorite}
                     onInfo={infoAvailable ? openChannelInfo : undefined}
                     onMembers={
                       infoAvailable
@@ -4467,6 +4607,14 @@ export function ChannelsWorkspace({
           {editTeamChannelCopy[language].unavailable}
         </div>
       )}
+      <div role="status" aria-atomic="true">
+        {favorite.notice && (
+          <div className="post-action-notice favorite-notice">
+            {favorite.notice.success && <span aria-hidden="true">✓</span>}
+            <span>{favorite.notice.text}</span>
+          </div>
+        )}
+      </div>
       {archiveNotice && (
         <div className="post-action-notice" role="status">
           {archiveNotice}
