@@ -424,9 +424,7 @@ async function checkBrowserWorkspace(
   await workspaceFixtureStep(controlPort, "copy-unset");
   if (town.getClientRects().length || document.activeElement === townDraft)
     throw Error("The compact thread did not take over the conversation");
-  await verifyWorkspaceBack(host, controlPort, townActions, townDraft);
-  await checkThreadReply(host, townActions, townDraft, server, controlPort);
-  return townDraft;
+  return { townActions, townDraft };
 }
 
 async function checkBrowserSearchAndChannels(
@@ -880,8 +878,15 @@ export async function checkBrowserApp(server: string, controlPort: string) {
       flushSync(() => root.render(<App language="en" />));
       return checkBrowserEntry(host, server, otherServer, controlPort);
     });
-    const townDraft = await fixtureStep("browser-workspace", () =>
-      checkBrowserWorkspace(host, server, controlPort),
+    const { townActions, townDraft } = await fixtureStep(
+      "browser-workspace",
+      () => checkBrowserWorkspace(host, server, controlPort),
+    );
+    await fixtureStep("browser-workspace-back", () =>
+      verifyWorkspaceBack(host, controlPort, townActions, townDraft),
+    );
+    await fixtureStep("browser-thread-reply", () =>
+      checkThreadReply(host, townActions, townDraft, server, controlPort),
     );
     await fixtureStep("browser-search-and-channels", () =>
       checkBrowserSearchAndChannels(host, server, controlPort, townDraft),
