@@ -630,6 +630,12 @@ function offlineWorkspace() {
           signal?: AbortSignal,
         ) => Promise<"confirmed" | "alreadyShown">
       >(),
+    readKnownConversationVisibility:
+      vi.fn<
+        Awaited<
+          ReturnType<typeof openAccountRestConnection>
+        >["readKnownConversationVisibility"]
+      >(),
     selectJoinedTeam: vi.fn().mockResolvedValue(true),
     refreshJoinedTeams: vi.fn(),
     close: vi.fn().mockResolvedValue(undefined),
@@ -788,6 +794,16 @@ async function openHiddenFromFinder(kind: "D" | "G") {
     profiles: { [peer]: person },
     usernames: { "winter-owl": peer },
   });
+  const storeVisibility = (shown: boolean) => {
+    connection.readWorkspaceSettings.mockResolvedValue({
+      ...saved,
+      preferences: {
+        ...saved.preferences,
+        directShown: kind === "D" ? { [peer]: shown } : {},
+        groupShown: kind === "G" ? { [id]: shown } : {},
+      },
+    });
+  };
   connection.refreshJoinedTeams.mockResolvedValue(true);
   const view = render(<App language="en" />);
   const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
@@ -809,9 +825,8 @@ async function openHiddenFromFinder(kind: "D" | "G") {
     team,
     channelId,
     id,
-    peer,
     rowTitle,
-    saved,
+    storeVisibility,
     field,
     connection,
     pick,
@@ -823,29 +838,15 @@ async function openHiddenFromFinder(kind: "D" | "G") {
 test.each(["D", "G"] as const)(
   "returns hidden %s to the personal sidebar after choosing a different channel",
   async (kind) => {
-    const { team, id, peer, rowTitle, saved, field, connection, pick } =
+    const { team, id, rowTitle, storeVisibility, field, connection, pick } =
       await openHiddenFromFinder(kind);
     let confirm!: () => void;
     connection.reopenKnownConversation.mockImplementation(
       () =>
         new Promise((resolve) => {
-          confirm = () => resolve("confirmed");
-        }),
-    );
-    let publish!: () => void;
-    connection.refreshJoinedTeams.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          publish = () => {
-            connection.readWorkspaceSettings.mockResolvedValue({
-              ...saved,
-              preferences: {
-                ...saved.preferences,
-                directShown: kind === "D" ? { [peer]: true } : {},
-                groupShown: kind === "G" ? { [id]: true } : {},
-              },
-            });
-            resolve(true);
+          confirm = () => {
+            storeVisibility(true);
+            resolve("confirmed");
           };
         }),
     );
@@ -863,8 +864,6 @@ test.each(["D", "G"] as const)(
     await pick("#general", "General");
     expect(screen.queryByRole("button", { name: rowTitle })).toBeNull();
     await act(async () => confirm());
-    expect(connection.refreshJoinedTeams).toHaveBeenCalledTimes(1);
-    await act(async () => publish());
     await screen.findByRole("button", { name: rowTitle });
     const draft = screen.getByRole<HTMLTextAreaElement>("textbox", {
       name: "Message #General…",
@@ -876,6 +875,7 @@ test.each(["D", "G"] as const)(
       expect(connection.selectSidebarChannel).toHaveBeenCalledTimes(3),
     );
     expect(connection.reopenKnownConversation).toHaveBeenCalledTimes(1);
+    expect(connection.refreshJoinedTeams).not.toHaveBeenCalled();
     expect(connection.saveDraft).not.toHaveBeenCalled();
   },
 );
@@ -883,37 +883,26 @@ test.each(["D", "G"] as const)(
 test.each(["D", "G"] as const)(
   "chooses %s again after a confirmed preference was hidden on another device",
   async (kind) => {
-    const { team, id, peer, rowTitle, saved, connection, pick } =
+    const { team, id, rowTitle, storeVisibility, connection, pick, unmount } =
       await openHiddenFromFinder(kind);
-    let shownOnServer = false;
     connection.reopenKnownConversation.mockImplementation(async () => {
-      shownOnServer = true;
+      storeVisibility(true);
       return "confirmed";
     });
-    connection.refreshJoinedTeams
-      .mockRejectedValueOnce("network")
-      .mockImplementation(async () => {
-        connection.readWorkspaceSettings.mockResolvedValue({
-          ...saved,
-          preferences: {
-            ...saved.preferences,
-            directShown: kind === "D" && shownOnServer ? { [peer]: true } : {},
-            groupShown: kind === "G" && shownOnServer ? { [id]: true } : {},
-          },
-        });
-        return true;
-      });
-
     await pick("winter-owl", rowTitle);
-    const failure =
-      "The server saved your change. Couldn’t update the sidebar on this device.";
-    await screen.findByText(failure);
-    expect(shownOnServer).toBe(true);
-    expect(connection.reopenKnownConversation).toHaveBeenCalledTimes(1);
-    expect(connection.refreshJoinedTeams).toHaveBeenCalledTimes(1);
-
     await pick("#general", "General");
-    shownOnServer = false;
+    await screen.findByRole("button", { name: rowTitle });
+    expect(connection.reopenKnownConversation).toHaveBeenCalledTimes(1);
+    expect(connection.refreshJoinedTeams).not.toHaveBeenCalled();
+
+    unmount();
+    storeVisibility(false);
+    render(<App language="en" />);
+    await screen.findByRole("heading", { name: "General" });
+    await waitFor(() =>
+      expect(connection.refreshJoinedTeams).toHaveBeenCalled(),
+    );
+    connection.refreshJoinedTeams.mockClear();
     expect(screen.queryByRole("button", { name: rowTitle })).toBeNull();
     await pick("winter-owl", rowTitle);
     await waitFor(() =>
@@ -924,63 +913,51 @@ test.each(["D", "G"] as const)(
       id,
       expect.any(AbortSignal),
     );
-    await waitFor(() => expect(screen.queryByText(failure)).toBeNull());
-
     await pick("#general", "General");
     await screen.findByRole("button", { name: rowTitle });
-    expect(shownOnServer).toBe(true);
     await pick("winter-owl", rowTitle);
     await waitFor(() =>
       expect(connection.selectSidebarChannel).toHaveBeenCalledTimes(5),
     );
     expect(connection.reopenKnownConversation).toHaveBeenCalledTimes(2);
-    expect(connection.refreshJoinedTeams).toHaveBeenCalledTimes(2);
+    expect(connection.refreshJoinedTeams).not.toHaveBeenCalled();
   },
 );
 
-test("retry after an unconfirmed write retries the PUT; confirmed write retries only publishing preferences", async () => {
-  const { rowTitle, connection, pick, unmount } =
+test("only the exact read retries an unconfirmed write and the retired window cannot publish its result", async () => {
+  const { team, id, rowTitle, connection, pick, unmount } =
     await openHiddenFromFinder("D");
-  connection.reopenKnownConversation
-    .mockRejectedValueOnce("network")
-    .mockResolvedValueOnce("confirmed");
-  connection.refreshJoinedTeams.mockRejectedValueOnce("network");
+  connection.reopenKnownConversation.mockRejectedValueOnce("network");
+  connection.readKnownConversationVisibility.mockRejectedValueOnce("network");
   await pick("winter-owl", rowTitle);
   const writeError = await screen.findByText(
     "Couldn’t confirm that this conversation is visible on your other devices.",
   );
   expect(connection.reopenKnownConversation).toHaveBeenCalledTimes(1);
   expect(connection.refreshJoinedTeams).not.toHaveBeenCalled();
-  fireEvent.click(
-    within(writeError.parentElement as HTMLElement).getByRole("button", {
-      name: "Try again",
-    }),
-  );
-  const readError = await screen.findByText(
-    "The server saved your change. Couldn’t update the sidebar on this device.",
-  );
-  expect(connection.reopenKnownConversation).toHaveBeenCalledTimes(2);
+  expect(
+    connection.readKnownConversationVisibility,
+  ).toHaveBeenCalledExactlyOnceWith(team.id, id, expect.any(AbortSignal));
   let finish!: () => void;
-  connection.refreshJoinedTeams.mockImplementation(
+  connection.readKnownConversationVisibility.mockImplementationOnce(
     () =>
-      new Promise((resolve) => {
-        finish = () => resolve(true);
+      new Promise<"open">((resolve) => {
+        finish = () => resolve("open");
       }),
   );
-  const retryRead = within(readError.parentElement as HTMLElement).getByRole(
+  const retryRead = within(writeError.parentElement as HTMLElement).getByRole(
     "button",
-    { name: "Try again" },
+    { name: "Check visibility" },
   );
   fireEvent.click(retryRead);
   fireEvent.click(retryRead);
   await waitFor(() =>
-    expect(connection.refreshJoinedTeams).toHaveBeenCalledTimes(2),
+    expect(connection.readKnownConversationVisibility).toHaveBeenCalledTimes(2),
   );
   const reads = connection.readWorkspaceSettings.mock.calls.length;
-  const signal = connection.refreshJoinedTeams.mock
-    .lastCall?.[0] as AbortSignal;
+  const signal = connection.readKnownConversationVisibility.mock.lastCall?.[2];
   unmount();
-  expect(signal.aborted).toBe(true);
+  expect(signal?.aborted).toBe(true);
   const secondUser = "t".repeat(26);
   const second = offlineWorkspace().connection;
   launch.mockResolvedValue({
@@ -998,7 +975,8 @@ test("retry after an unconfirmed write retries the PUT; confirmed write retries 
   const secondReads = second.readWorkspaceSettings.mock.calls.length;
   await act(async () => finish());
   expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(reads);
-  expect(connection.reopenKnownConversation).toHaveBeenCalledTimes(2);
+  expect(connection.reopenKnownConversation).toHaveBeenCalledTimes(1);
+  expect(connection.refreshJoinedTeams).not.toHaveBeenCalled();
   expect(second.readWorkspaceSettings).toHaveBeenCalledTimes(secondReads);
   expect(second.reopenKnownConversation).not.toHaveBeenCalled();
   expect(screen.queryByRole("button", { name: rowTitle })).toBeNull();

@@ -9,6 +9,7 @@ const paths = {
   create: "M3 19h18V7h-9l-2-2H3zM12 10v6m-3-3h6",
   move: "M4 12h15m-6-6 6 6-6 6",
   back: "M19 12H5m7-7-7 7 7 7",
+  logout: "M10 4H4v16h6m4-4 4-4-4-4m4 4H8",
   trash: "M3 6h18M8 6V3h8v3m3 0-1 15H6L5 6m5 4v7m4-7v7",
   chat: "M3 6h18v12H7l-4 3z",
 };

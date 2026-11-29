@@ -44,6 +44,7 @@ type FrameProps = {
   emptyTitle: string;
   page: "navigation" | "conversation";
   onNavigation: () => void;
+  dismissNavigation?: { label: string; run: () => void };
   onTeam: (opener: HTMLButtonElement) => void;
   onAccount: () => void;
   navigation: ReactNode;
@@ -59,6 +60,7 @@ type FrameProps = {
   language?: EntryLanguage;
   sidePanelHidden?: boolean;
   informationButton?: ReactNode;
+  conversationNotice?: ReactNode;
   resultReturn?: ReactNode;
   threadReturn?: ReactNode;
   returnInThread?: boolean;
@@ -66,6 +68,7 @@ type FrameProps = {
   draftRef?: RefObject<HTMLElement | null>;
   focusConversation?: () => boolean;
   focusChannelChange?: boolean;
+  focusChannelHeading?: boolean;
   inboxPlaceholder?: { title: string; message: string };
   conversationFocus?: number;
   thread?: {
@@ -147,6 +150,7 @@ export function ChannelsFrame({
   emptyTitle,
   page,
   onNavigation,
+  dismissNavigation,
   onTeam,
   onAccount,
   navigation,
@@ -159,6 +163,7 @@ export function ChannelsFrame({
   language = "en",
   sidePanelHidden,
   informationButton,
+  conversationNotice,
   resultReturn,
   threadReturn,
   returnInThread,
@@ -166,6 +171,7 @@ export function ChannelsFrame({
   draftRef,
   focusConversation,
   focusChannelChange = true,
+  focusChannelHeading,
   conversationFocus,
   thread,
   inboxPlaceholder,
@@ -178,6 +184,7 @@ export function ChannelsFrame({
   const profileDescription = accountDescription ?? labels.account;
   const root = useRef<HTMLDivElement>(null);
   const sidebar = useRef<HTMLElement>(null);
+  const dismissList = useRef<HTMLButtonElement>(null);
   const team = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const threadHeading = useRef<HTMLHeadingElement>(null);
@@ -272,7 +279,7 @@ export function ChannelsFrame({
       const current = sidebar.current?.querySelector<HTMLElement>(
         '[aria-current="page"]',
       );
-      (current ?? team.current)?.focus();
+      (dismissList.current ?? current ?? team.current)?.focus();
     }
     function focusVisiblePane() {
       if (!openThread && page === "navigation") {
@@ -293,7 +300,11 @@ export function ChannelsFrame({
         return;
       }
       if (!openThread && focusConversation?.()) return;
-      const field = openThread ? replyRef?.current : draftRef?.current;
+      const field = openThread
+        ? replyRef?.current
+        : focusChannelHeading
+          ? null
+          : draftRef?.current;
       // Compact layouts focus the title so navigating never raises the on-screen keyboard.
       if (field && (root.current?.clientWidth ?? 0) > 740) {
         field.focus();
@@ -374,6 +385,7 @@ export function ChannelsFrame({
     draftRef,
     focusConversation,
     focusChannelChange,
+    focusChannelHeading,
     replyRef,
     showingPanel,
     retainOpener,
@@ -467,6 +479,26 @@ export function ChannelsFrame({
             <span>{teamName}</span>
             <Chevron direction="down" />
           </button>
+          {dismissNavigation && (
+            <button
+              ref={dismissList}
+              type="button"
+              className="channels-icon-action close-conversation-dismiss-list"
+              aria-label={dismissNavigation.label}
+              onClick={dismissNavigation.run}
+            >
+              <svg
+                viewBox="0 0 16 16"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                aria-hidden="true"
+              >
+                <path d="m3 3 10 10M13 3 3 13" />
+              </svg>
+            </button>
+          )}
           <div className="channels-pane-body">{navigation}</div>
         </nav>
         {geometry && (
@@ -515,6 +547,7 @@ export function ChannelsFrame({
             )}
             {informationButton}
           </header>
+          {conversationNotice}
           {!returnInThread && resultReturn}
           <div className="channels-conversation-body">{children}</div>
           {composer}

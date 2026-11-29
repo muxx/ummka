@@ -15,12 +15,14 @@ import {
   FavoriteMenuStatus,
   SidebarFavoriteTrigger,
 } from "./ChannelFavorite.tsx";
+import { CloseConversationItem } from "./CloseConversation.tsx";
 import { SidebarActionIcon, SidebarActionMenu } from "./SidebarActionMenu.tsx";
 import { SidebarCategoryEditor } from "./SidebarCategoryEditor.tsx";
 import { SidebarConversationRow } from "./SidebarConversationRow.tsx";
 import { StartConversationCategoryMenu } from "./StartConversationCategoryMenu.tsx";
 import { sidebarCategoryCopy } from "./sidebar-category-copy.ts";
 import type { useChannelFavorites } from "./use-channel-favorites.ts";
+import type { CloseConversationControl } from "./use-close-conversations.ts";
 import type { CustomSidebarCategories } from "./use-custom-sidebar-categories.ts";
 import type { SidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
@@ -41,6 +43,7 @@ export function WorkspaceSidebar({
   startConversation,
   currentRoomIn,
   favorite,
+  closeConversation,
   categories,
   catalog,
   compact,
@@ -48,6 +51,11 @@ export function WorkspaceSidebar({
 }: {
   sections: Sections;
   favorite: ReturnType<typeof useChannelFavorites>;
+  closeConversation?: (
+    id: string,
+    kind: string,
+    archived: boolean,
+  ) => CloseConversationControl | undefined;
   categories: CustomSidebarCategories;
   catalog: SidebarCategoryCatalog;
   compact: boolean;
@@ -84,6 +92,8 @@ export function WorkspaceSidebar({
       : undefined;
   const rowAction =
     !compact && row && favorite.action(row.id, row.kind, row.archived);
+  const closeAction =
+    !compact && row && closeConversation?.(row.id, row.kind, row.archived);
   const targets =
     row && picked.includes(row.id)
       ? rows.filter((item) => picked.includes(item.id))
@@ -304,11 +314,15 @@ export function WorkspaceSidebar({
                 const action =
                   !compact &&
                   favorite.action(item.id, item.kind, item.archived);
+                const hasActions =
+                  action ||
+                  (!compact &&
+                    closeConversation?.(item.id, item.kind, item.archived));
                 return (
                   <li
                     key={item.id}
                     className={
-                      action ? "sidebar-conversation-actions" : undefined
+                      hasActions ? "sidebar-conversation-actions" : undefined
                     }
                   >
                     <SidebarConversationRow
@@ -326,10 +340,10 @@ export function WorkspaceSidebar({
                         if (event.key === "Enter") modified(event, item.id);
                       }}
                     />
-                    {action && (
+                    {hasActions && (
                       <SidebarFavoriteTrigger
                         channelId={item.id}
-                        title={item.displayName}
+                        title={item.title}
                         kind={item.kind}
                         language={language}
                         expanded={
@@ -345,7 +359,7 @@ export function WorkspaceSidebar({
                             kind: "row",
                             opener,
                           });
-                          favorite.openMenu();
+                          if (action) favorite.openMenu();
                         }}
                       />
                     )}
@@ -432,6 +446,16 @@ export function WorkspaceSidebar({
                   {movementIssue && <small>{movementIssue}</small>}
                 </span>
               </button>
+              {closeAction && (
+                <CloseConversationItem
+                  action={closeAction}
+                  use={() => {
+                    setMenu(null);
+                    anchor()?.focus({ preventScroll: true });
+                    closeAction.activate();
+                  }}
+                />
+              )}
               <FavoriteMenuStatus action={rowAction} open />
             </>
           ) : (

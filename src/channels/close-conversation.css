@@ -1,0 +1,48 @@
+.collection-channel-action[data-sidebar-menu-option="close-conversation"]
+  > svg {
+  color: var(--error);
+}
+.collection-channel-sheet [data-sidebar-menu-option="close-conversation"] {
+  color: var(--error);
+}
+.collection-channel-sheet
+  [data-sidebar-menu-option="close-conversation"][aria-disabled="true"] {
+  color: var(--muted);
+}
+.close-conversation-confirmation .directory-join-close {
+  position: relative;
+}
+.close-conversation-confirmation .directory-join-close::before {
+  position: absolute;
+  inset: -6px;
+  content: "";
+}
+.close-conversation-empty {
+  display: grid;
+  min-height: 160px;
+  place-content: center;
+}
+.channels-sidebar:has(.close-conversation-dismiss-list) {
+  position: relative;
+}
+.close-conversation-dismiss-list {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 44px;
+  min-height: 44px;
+}
+.channels-sidebar:has(.close-conversation-dismiss-list) .channels-team {
+  padding-inline-end: 48px;
+}
+.conversation-visibility-notice {
+  flex: none;
+}
+.conversation-visibility-notice button[aria-disabled="true"] {
+  color: var(--muted);
+}
+@media (max-width: 740px) {
+  .conversation-visibility-notice button {
+    min-height: 44px;
+  }
+}

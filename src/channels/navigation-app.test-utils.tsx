@@ -83,6 +83,7 @@ export function fixture({
   homeHeader = "",
   homeName = "Home",
   initialTeam = winter,
+  preferences = sidebarPreferences(user, []),
   launch,
 }: {
   collapsed?: boolean;
@@ -95,6 +96,7 @@ export function fixture({
   homeHeader?: string;
   homeName?: string;
   initialTeam?: string | null;
+  preferences?: ReturnType<typeof sidebarPreferences>;
   launch?: typeof getDeviceLaunchContext;
 } = {}) {
   const serverUrl = "https://example.test";
@@ -283,7 +285,7 @@ export function fixture({
         },
         {},
       ),
-      preferences: sidebarPreferences(user, []),
+      preferences,
     }),
     refreshWorkspaceServerPolicy: vi.fn(),
     readSavedTeamRoles: vi.fn().mockResolvedValue({

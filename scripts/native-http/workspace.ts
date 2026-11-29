@@ -359,9 +359,7 @@ export async function respondToWorkspace(
           : []),
         ...groupPreferences,
       ],
-      systemLinks && visible.selfOpenedAt && visible.groupOpenedAt
-        ? "system-visible-personal-preferences"
-        : "browser-entry-users/me/preferences",
+      "browser-entry-users/me/preferences",
     );
   }
   if (groups.length && path === "users/me/preferences") {

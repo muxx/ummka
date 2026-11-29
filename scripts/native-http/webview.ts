@@ -1101,6 +1101,27 @@ export function webviewServers(
       return;
     }
     if (url.pathname.startsWith("/system-post-check/api/v4/")) {
+      if (
+        url.pathname === "/system-post-check/api/v4/system/ping" &&
+        url.searchParams.get("step") === "system-personal-visibility-committed"
+      ) {
+        assert.equal(req.method, "GET");
+        const { selfOpenedAt, groupOpenedAt } = systemVisibility;
+        assert(
+          selfOpenedAt && groupOpenedAt,
+          "Both signed visibility writes must succeed",
+        );
+        if (
+          url.searchParams.get("direct") !== selfOpenedAt ||
+          url.searchParams.get("group") !== groupOpenedAt
+        ) {
+          res.writeHead(409).end();
+          return;
+        }
+        systemPostReads.add("system-personal-visibility-committed");
+        res.writeHead(204).end();
+        return;
+      }
       const requestAccessStep =
         /^system-request-(POST|DELETE)-(back|resume)$/u.exec(
           url.searchParams.get("step") ?? "",
@@ -3759,7 +3780,7 @@ export function webviewServers(
         "system-personal-history",
         "system-show-direct",
         "system-show-group",
-        "system-visible-personal-preferences",
+        "system-personal-visibility-committed",
         "system-named-team",
         "system-named-channel",
         "system-reply-destination",
@@ -4241,12 +4262,10 @@ export function webviewServers(
           "live-channels",
           "live-members",
           "live-categories",
+          // Reopening the hidden conversation publishes the confirmed local preference.
           "live-show-personal-conversation",
           "live-posts-" + "s".repeat(26),
           "live-posts-" + "d".repeat(26),
-          "browser-entry-users/me/teams",
-          "browser-entry-users/me/teams/members",
-          "browser-entry-users/me/preferences",
           "live-window-send",
           "live-window-thread",
           ...clipboardPolicySteps.map((action) => `copy-${action}`),

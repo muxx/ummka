@@ -2,6 +2,7 @@ import {
   type CSSProperties,
   type FocusEvent,
   lazy,
+  type RefObject,
   Suspense,
   useCallback,
   useContext,
@@ -48,6 +49,10 @@ import { ChannelMembersPanel } from "./ChannelMembersPanel.tsx";
 import { ChannelNotificationsDialog } from "./ChannelNotificationsDialog.tsx";
 import { ChannelsFrame, ThreadMark } from "./ChannelsFrame.tsx";
 import {
+  CloseConversationPrompt,
+  WorkspaceActionNotice,
+} from "./CloseConversation.tsx";
+import {
   type ChannelMenu,
   ChannelQuickActionsButton,
   CollectionChannelMenu,
@@ -65,6 +70,10 @@ import {
 } from "./channel-list-reading.ts";
 import { channelManagementAccess } from "./channel-management-access.ts";
 import { channelUploadCapability } from "./channel-upload-policy.ts";
+import {
+  closeConversationCopy,
+  reopenConversationCopy,
+} from "./close-conversation-copy.ts";
 import { collectionCopy } from "./collection-copy.ts";
 import { channelComposerAccess } from "./composer-access.ts";
 import {
@@ -133,6 +142,7 @@ import {
 } from "./use-account-post-observer.ts";
 import { useChannelFavorites } from "./use-channel-favorites.ts";
 import { useChannelTimeline } from "./use-channel-timeline.ts";
+import { useCloseConversations } from "./use-close-conversations.ts";
 import { useComposerFileWorkspace } from "./use-composer-file-workspace.ts";
 import { useCustomSidebarCategories } from "./use-custom-sidebar-categories.ts";
 import { useInfoRead } from "./use-info-read.ts";
@@ -173,17 +183,33 @@ function Notice({
   retry,
   label,
   alert = false,
+  retryRef,
+  retryDisabled = false,
+  className = "",
 }: {
   message: string;
   retry?: () => void;
   label: string;
   alert?: boolean;
+  retryRef?: RefObject<HTMLButtonElement | null>;
+  retryDisabled?: boolean;
+  className?: string;
 }) {
   return (
-    <div className="workspace-notice" role={alert ? "alert" : "status"}>
+    <div
+      className={
+        className ? `workspace-notice ${className}` : "workspace-notice"
+      }
+      role={alert ? "alert" : "status"}
+    >
       <span>{message}</span>
       {retry && (
-        <button type="button" onClick={retry}>
+        <button
+          type="button"
+          ref={retryRef}
+          aria-disabled={retryDisabled || undefined}
+          onClick={retryDisabled ? undefined : retry}
+        >
           {label}
         </button>
       )}
@@ -478,8 +504,20 @@ export function ChannelsWorkspace({
   );
   const [selected, setSelected] = useState<{
     id: string;
-    focus: boolean;
+    focus: boolean | "heading";
   } | null>(null);
+  const [explicitList, setExplicitList] = useState<string | null>(null);
+  const [emptyConversationVisible, setEmptyConversationVisible] = useState<
+    string | null
+  >(null);
+  const [confirmClose, setConfirmClose] = useState<{
+    scope: string;
+    id: string;
+    requestId: number | undefined;
+    back: () => void;
+  } | null>(null);
+  const closeRoute = useRef<object>(null);
+  const closeFocus = useRef<HTMLButtonElement>(null);
   const selectedChannelId = selected?.id;
   const [thread, setThread] = useState<LocalPost | null>(null);
   const requestedPosition =
@@ -660,6 +698,15 @@ export function ChannelsWorkspace({
     favorite.openMenu();
     if (status === "network" || status === "storage") directory.retry();
   };
+  const closing = useCloseConversations({
+    connection,
+    teamId: team.id,
+    online,
+    language,
+    sessionIssue,
+    reloadVisibility: policy.reloadUser,
+    prepare: prepareConversationClose,
+  });
   const requestedReturn = workspace.messages.savedReturn;
   const savedReturn =
     requestedReturn &&
@@ -679,6 +726,12 @@ export function ChannelsWorkspace({
             (channelRequest?.channelId ?? focusRequest?.post.channelId),
         ) ?? null
       );
+    if (
+      !selectedChannelId &&
+      !readingInbox &&
+      (explicitList === directoryScope || snapshot.selection?.kind === "list")
+    )
+      return null;
     const sidebar = excludedChannel
       ? {
           ...snapshot,
@@ -705,8 +758,17 @@ export function ChannelsWorkspace({
     focusRequest,
     excludedChannel,
     readingInbox,
+    directoryScope,
+    explicitList,
   ]);
   const chosen = channel?.id ?? null;
+  const intentionalList =
+    !chosen &&
+    !directoryOpen &&
+    Boolean(
+      explicitList === directoryScope || snapshot?.selection?.kind === "list",
+    );
+  const closeText = closeConversationCopy[language];
   const recent = useRef(new Set<string>());
   useEffect(() => {
     if (chosen) {
@@ -1049,6 +1111,38 @@ export function ChannelsWorkspace({
       )
       ?.focus({ preventScroll: true });
   });
+  useLayoutEffect(() => {
+    closeRoute.current = {
+      chosen,
+      page,
+      thread: thread?.id,
+      position: requestedPosition?.request.requestId,
+      directoryOpen,
+      inbox: inbox.visible,
+      collection: collections.view?.kind,
+      search: search.panel,
+    };
+  }, [
+    chosen,
+    page,
+    thread?.id,
+    requestedPosition?.request.requestId,
+    directoryOpen,
+    inbox.visible,
+    collections.view?.kind,
+    search.panel,
+  ]);
+  useLayoutEffect(() => {
+    const opener = closeFocus.current;
+    if (!opener || (opener.isConnected && document.activeElement === opener))
+      return;
+    closeFocus.current = null;
+    if (!opener.isConnected && document.activeElement === document.body)
+      (
+        host.current?.querySelector<HTMLElement>('[aria-current="page"]') ??
+        host.current?.querySelector<HTMLElement>(".channels-team")
+      )?.focus({ preventScroll: true });
+  });
   const resultRooms = useMemo(() => {
     const result = new Map<
       string,
@@ -1154,7 +1248,33 @@ export function ChannelsWorkspace({
     roles.state.status,
   ]);
 
-  const reopen = useReopenConversation(workspace);
+  const reopenRetry = useRef<HTMLButtonElement>(null);
+  const reopenFocus = useRef<{
+    control: HTMLButtonElement;
+    route: object | null;
+  }>(null);
+  const reopen = useReopenConversation(workspace, (channelId) => {
+    const control = reopenRetry.current;
+    if (chosen === channelId && control && document.activeElement === control)
+      reopenFocus.current = { control, route: closeRoute.current };
+  });
+  useLayoutEffect(() => {
+    const settled = reopenFocus.current;
+    reopenFocus.current = null;
+    if (
+      settled &&
+      settled.route === closeRoute.current &&
+      !settled.control.isConnected &&
+      document.activeElement === document.body
+    ) {
+      const heading = host.current?.querySelector<HTMLElement>(
+        ".channels-conversation .channels-pane-head h1",
+      );
+      (compact ? heading : (draftField.current ?? heading))?.focus({
+        preventScroll: true,
+      });
+    }
+  });
   const reopenLandedConversation = useEffectEvent((id: string) => {
     void reopen.open(id);
   });
@@ -1252,6 +1372,7 @@ export function ChannelsWorkspace({
     const version = ++choice.current;
     const owner = active.current;
     if (!outcome) setSelected({ id, focus: true });
+    setExplicitList(null);
     setPage("conversation");
     setChoiceFailed(null);
     void workspace.messages.enqueue(async () => {
@@ -1274,6 +1395,124 @@ export function ChannelsWorkspace({
       }
       return accepted;
     });
+  }
+  async function prepareConversationClose(id: string) {
+    const owner = active.current;
+    const marker = closeRoute.current;
+    const userChoice = choice.current;
+    const wasSelected =
+      chosen === id &&
+      !directoryOpen &&
+      !inbox.visible &&
+      !collections.view &&
+      !visibleSearchPanel;
+    const current = () =>
+      owner &&
+      active.current === owner &&
+      closeRoute.current === marker &&
+      choice.current === userChoice;
+    const stored =
+      wasSelected && owner
+        ? await workspace.messages
+            .enqueue(() => connection.readTeamSidebar(team.id))
+            .catch(() => null)
+        : null;
+    const prior = stored?.selection;
+    if (wasSelected && current() && !prior) return null;
+    return async () => {
+      const focus = document.activeElement;
+      if (
+        focus instanceof HTMLButtonElement &&
+        focus.dataset.sidebarFavorite === id
+      )
+        closeFocus.current = focus;
+      if (
+        !current() ||
+        !prior ||
+        prior.kind === "list" ||
+        (prior.kind === "channel" && prior.channelId !== id)
+      )
+        return true;
+      const available =
+        stored?.data.channels.filter(
+          (room) => !room.deleteAt && room.id !== id,
+        ) ?? [];
+      const first =
+        !compact &&
+        stored &&
+        openingChannel(
+          {
+            ...stored,
+            selectedChannel: null,
+            data: { ...stored.data, channels: available },
+          },
+          language,
+        );
+      let target = first ? first.id : null;
+      if (!target && !compact) {
+        const workspaceSettings = await connection
+          .readWorkspaceSettings()
+          .catch(() => null);
+        if (!current()) return true;
+        const recentPreferences = workspaceSettings?.preferences;
+        const precise = workspaceSettings?.conversationVisibility;
+        for (const room of available) {
+          const peer = room.kind === "D" && directPartnerId(room.name, userId);
+          const shown = peer
+            ? (precise?.directShown[peer] ??
+              recentPreferences?.directShown[peer])
+            : room.kind === "G" &&
+              (precise?.groupShown[room.id] ??
+                recentPreferences?.groupShown[room.id]);
+          if (!shown) continue;
+          const saved = await connection
+            .readChannelWindow({
+              kind: "latest",
+              channelId: room.id,
+              limit: 1,
+              collapsedThreads: settings?.collapsedThreads ?? false,
+            })
+            .catch(() => null);
+          if (!current()) return true;
+          if (saved) {
+            target = room.id;
+            break;
+          }
+        }
+      }
+      const destination = target
+        ? { kind: "channel" as const, channelId: target }
+        : { kind: "list" as const };
+      return workspace.messages
+        .enqueue(async () => {
+          if (!current()) return true;
+          const applied = await connection.replaceSidebarSelection(
+            team.id,
+            prior.version,
+            destination,
+          );
+          if (!applied || !current()) return true;
+          choice.current++;
+          rememberChannelReading();
+          closeThread();
+          workspace.messages.clear();
+          setInfoChannel(null);
+          setChannelMenuOpen(null);
+          setChoiceFailed(null);
+          if (target) {
+            setSelected({ id: target, focus: "heading" });
+            setPage("conversation");
+          } else {
+            setSelected(null);
+            setExplicitList(directoryScope);
+            setEmptyConversationVisible(null);
+            setPage("navigation");
+            focusConversation((request) => request + 1);
+          }
+          return true;
+        })
+        .catch(() => !current());
+    };
   }
   function postingAccess(room: typeof channel | undefined) {
     return channelComposerAccess({
@@ -1348,8 +1587,8 @@ export function ChannelsWorkspace({
     const peer = directPartnerId(room.name, userId);
     return Boolean(peer && !settings.directShown[peer]);
   }
-  const reopenIssue =
-    chosen && hiddenPreference(channel) ? reopen.failures[chosen] : undefined;
+  const reopenStatus = chosen ? reopen.status(chosen) : undefined;
+  const reopenText = reopenConversationCopy[language];
   const own = profiles.byId.get(userId);
   const accountName = own
     ? teammateName(own, settings?.nameFormat ?? "full_name")
@@ -1779,6 +2018,7 @@ export function ChannelsWorkspace({
               : undefined
           }
           favorite={{ ...favorite, openMenu: reopenFavoriteMenu }}
+          closeConversation={closing.action}
           startConversation={(opener) => setRecipientDialog({ opener })}
         />
       )}
@@ -2842,7 +3082,20 @@ export function ChannelsWorkspace({
         })
       : false;
   }
+  const closePrompt =
+    confirmClose?.scope === directoryScope &&
+    confirmClose.id === chosen &&
+    confirmClose.requestId === requestId &&
+    page === "conversation" &&
+    !directoryOpen &&
+    !inbox.visible
+      ? confirmClose
+      : null;
+  useLayoutEffect(() => {
+    if (confirmClose && !closePrompt) setConfirmClose(null);
+  }, [confirmClose, closePrompt]);
   const overlayOpen =
+    Boolean(closePrompt) ||
     accountOverlay !== null ||
     activeRecipient !== null ||
     Boolean(quickSwitch.dialog) ||
@@ -3319,6 +3572,11 @@ export function ChannelsWorkspace({
         online={online}
         sessionIssue={sessionIssue}
         fieldRef={rootId ? replyField : draftField}
+        focusWhenReady={
+          Boolean(rootId) ||
+          selected?.id !== target.id ||
+          selected.focus !== "heading"
+        }
         selections={rootId ? undefined : draftSelections.current}
         editLast={(field) => editLast(field, rootId, reader)}
       />
@@ -3549,6 +3807,20 @@ export function ChannelsWorkspace({
                     trigger={channelMenuButton}
                     quickTrigger={quickActionsButton}
                     favorite={channelFavorite}
+                    closeConversation={closing.action(
+                      channel.id,
+                      channel.kind,
+                      channel.deleteAt > 0,
+                      true,
+                    )}
+                    onCloseConversation={(back) =>
+                      setConfirmClose({
+                        id: channel.id,
+                        scope: directoryScope,
+                        requestId,
+                        back,
+                      })
+                    }
                     onInfo={infoAvailable ? openChannelInfo : undefined}
                     onMembers={
                       infoAvailable
@@ -3974,6 +4246,30 @@ export function ChannelsWorkspace({
         focusChannelChange={
           directoryOpen || selected?.id !== chosen || selected?.focus !== false
         }
+        focusChannelHeading={
+          selected?.id === chosen && selected.focus === "heading"
+        }
+        conversationNotice={
+          chosen &&
+          !directoryOpen &&
+          !inbox.visible &&
+          reopenStatus && (
+            <Notice
+              className="conversation-visibility-notice"
+              message={reopenText[reopenStatus.step]}
+              retry={
+                reopenStatus.action ? () => reopen.retry(chosen) : undefined
+              }
+              label={reopenStatus.action ? reopenText[reopenStatus.action] : ""}
+              retryRef={reopenRetry}
+              retryDisabled={
+                !online ||
+                reopenStatus.step === "writing" ||
+                reopenStatus.step === "checking"
+              }
+            />
+          )
+        }
         accountName={accountName}
         accountMenu={
           accountOverlay?.kind === "account"
@@ -4022,16 +4318,34 @@ export function ChannelsWorkspace({
         emptyTitle={
           canReturnToResults
             ? (directoryIssue ?? (snapshot ? text.forbidden : text.noCache))
-            : text.choose
+            : intentionalList
+              ? closeText.none
+              : text.choose
         }
         page={
           collectionDestination
             ? "conversation"
-            : inbox.visible || chosen || directoryOpen || canReturnToResults
-              ? page
-              : "navigation"
+            : intentionalList && !inbox.visible
+              ? compact && emptyConversationVisible !== directoryScope
+                ? "navigation"
+                : "conversation"
+              : inbox.visible || chosen || directoryOpen || canReturnToResults
+                ? page
+                : "navigation"
+        }
+        dismissNavigation={
+          compact &&
+          intentionalList &&
+          !inbox.visible &&
+          emptyConversationVisible !== directoryScope
+            ? {
+                label: closeText.closeList,
+                run: () => setEmptyConversationVisible(directoryScope),
+              }
+            : undefined
         }
         onNavigation={() => {
+          setEmptyConversationVisible(null);
           if (!inbox.visible && !inbox.paused) {
             rememberChannelReading();
             rememberInboxChannel();
@@ -4288,17 +4602,18 @@ export function ChannelsWorkspace({
           className="workspace-conversation-route"
           hidden={directoryOpen || inbox.visible}
         >
-          {chosen &&
-            reopenIssue &&
-            notice(
-              reopenIssue === "refresh" ? text.reopenRefresh : text.reopenWrite,
-              online
-                ? () => {
-                    void reopen.retry(chosen);
-                  }
-                : undefined,
-              true,
-            )}
+          {intentionalList && !inbox.visible && (
+            <section className="close-conversation-empty">
+              <button
+                type="button"
+                className="workspace-quick-trigger"
+                aria-haspopup="dialog"
+                onClick={(event) => quickSwitch.show(event.currentTarget)}
+              >
+                {closeText.find}
+              </button>
+            </section>
+          )}
           {timeline.status === "positionLost" && (
             <Notice
               message={text.positionLost}
@@ -4508,38 +4823,38 @@ export function ChannelsWorkspace({
               : searchCopy[language].returnUnavailable}
         </span>
       )}
+      {closePrompt && channel && (
+        <CloseConversationPrompt
+          language={language}
+          unread={Boolean(
+            sections
+              .flatMap(({ rows }) => rows)
+              .find(({ id }) => id === channel.id)?.unread,
+          )}
+          dismiss={() => {
+            setConfirmClose(null);
+            quickActionsButton.current?.focus({ preventScroll: true });
+          }}
+          cancel={() => {
+            setConfirmClose(null);
+            closePrompt.back();
+          }}
+          submit={() => {
+            setConfirmClose(null);
+            quickActionsButton.current?.focus({ preventScroll: true });
+            closing
+              .action(channel.id, channel.kind, channel.deleteAt > 0)
+              ?.activate();
+          }}
+        />
+      )}
+      <WorkspaceActionNotice notice={closing.notice} />
       {editUnavailable && (
         <div className="post-action-notice" role="status">
           {editTeamChannelCopy[language].unavailable}
         </div>
       )}
-      <div role="status" aria-atomic="true">
-        {favorite.notice && (
-          <div
-            key={favorite.notice.sequence}
-            className="post-action-notice workspace-feedback favorite-notice"
-            data-shown={favorite.notice.shown}
-            aria-hidden={!favorite.notice.shown || undefined}
-          >
-            {favorite.notice.success && (
-              <svg
-                className="workspace-feedback-check"
-                width="17"
-                height="17"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-                fill="none"
-                stroke="currentColor"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M5 12l5 5l10 -10" />
-              </svg>
-            )}
-            <span>{favorite.notice.text}</span>
-          </div>
-        )}
-      </div>
+      <WorkspaceActionNotice notice={favorite.notice ?? null} />
       <span
         className="workspace-presence-announcement"
         role="status"

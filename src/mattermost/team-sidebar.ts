@@ -94,6 +94,7 @@ export type SidebarSelection = (
 export type TeamSidebar = {
   data: { categories: FreshSidebar["categories"]; channels: SavedChannel[] };
   selectedChannel: string | null;
+  selection?: SidebarSelection;
 };
 
 export type StoredTeamSidebar = TeamSidebar & { selection: SidebarSelection };

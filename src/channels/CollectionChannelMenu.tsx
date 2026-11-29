@@ -9,12 +9,14 @@ import {
   FavoriteMenuStatus,
 } from "./ChannelFavorite.tsx";
 import { FileIcon, filePanelCopy } from "./ChannelFilesPanel.tsx";
+import { CloseConversationItem } from "./CloseConversation.tsx";
 import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
 import { notificationCopy } from "./channel-notification-copy.ts";
 import { collectionCopy } from "./collection-copy.ts";
 import { editTeamChannelCopy } from "./edit-team-channel-copy.ts";
 import { startConversationCopy } from "./start-conversation-copy.ts";
 import type { FavoriteControl } from "./use-channel-favorites.ts";
+import type { CloseConversationControl } from "./use-close-conversations.ts";
 import "./conversation-heading.css";
 
 // These Tabler icons are shared with the interactive channel menu prototype.
@@ -133,6 +135,8 @@ export function CollectionChannelMenu({
   open,
   setOpen,
   favorite,
+  closeConversation,
+  onCloseConversation,
   onInfo,
   onMembers,
   onRegroup,
@@ -157,6 +161,8 @@ export function CollectionChannelMenu({
   open: ChannelMenu;
   setOpen: (value: ChannelMenu) => void;
   favorite?: FavoriteControl;
+  closeConversation?: CloseConversationControl;
+  onCloseConversation?: (back: () => void) => void;
   onInfo?: (trigger: HTMLButtonElement) => void;
   onMembers?: (trigger: HTMLButtonElement) => void;
   onRegroup?: (trigger: HTMLButtonElement) => void;
@@ -263,13 +269,20 @@ export function CollectionChannelMenu({
     const items = Array.from(
       actionList.current?.querySelectorAll<HTMLButtonElement>("button") ?? [],
     );
-    const item = quick
-      ? !document.documentElement.hasAttribute("data-keyboard-navigation")
-        ? (items.find((entry) => !entry.hasAttribute("data-favorite-action")) ??
-          items[0])
-        : items[0]
-      : (items.find((entry) => entry.dataset.action === selected.current) ??
-        items[0]);
+    const restored = quick && selected.current === "close-conversation";
+    if (restored) selected.current = "info";
+    const item = restored
+      ? items.find(
+          (entry) => entry.dataset.sidebarMenuOption === "close-conversation",
+        )
+      : quick
+        ? !document.documentElement.hasAttribute("data-keyboard-navigation")
+          ? (items.find(
+              (entry) => !entry.hasAttribute("data-favorite-action"),
+            ) ?? items[0])
+          : items[0]
+        : (items.find((entry) => entry.dataset.action === selected.current) ??
+          items[0]);
     item?.focus({ preventScroll: true });
     return () => modal?.close();
   }, [compact, open, quick]);
@@ -375,19 +388,38 @@ export function CollectionChannelMenu({
           <FavoriteMenuStatus action={favorite} open={quick} />
         </div>
       )}
-      {onInfo && (
+      {(onInfo || closeConversation) && (
         <div className="collection-sheet-actions">
-          <button
-            type="button"
-            className="collection-channel-action"
-            onClick={() => {
-              const opener = quickTrigger.current;
-              if (opener) onInfo(opener);
-            }}
-          >
-            <SheetIcon name="info" />
-            {labels.details}
-          </button>
+          {onInfo && (
+            <button
+              type="button"
+              className="collection-channel-action"
+              onClick={() => {
+                const opener = quickTrigger.current;
+                if (opener) onInfo(opener);
+              }}
+            >
+              <SheetIcon name="info" />
+              {labels.details}
+            </button>
+          )}
+          {closeConversation && (
+            <CloseConversationItem
+              action={closeConversation}
+              use={() => {
+                if (closeConversation.confirm) {
+                  dismissMenu();
+                  onCloseConversation?.(() => {
+                    selected.current = "close-conversation";
+                    setOpen("quick");
+                  });
+                } else {
+                  dismissMenu();
+                  closeConversation.activate();
+                }
+              }}
+            />
+          )}
         </div>
       )}
     </div>
