@@ -306,7 +306,15 @@ fn guest_tag_policy_upgrades_v31_and_survives_downgrade_refusals() {
     let open_v32 = || {
         let mut database = HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..32]).unwrap();
         let owner = database.restore(&account()).unwrap();
-        AccountHistory { database, owner }
+        AccountHistory {
+            database,
+            owner,
+            originals: crate::history::originals::OriginalLocations::new(
+                root.path(),
+                &root.path().join("cache"),
+                &account(),
+            ),
+        }
     };
     let mut old = HistoryDatabase::open_with(root.path(), URL, prior).unwrap();
     let owner = old.restore(&account()).unwrap();

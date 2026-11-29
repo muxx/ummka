@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 pub mod file_transfer;
 pub mod file_upload;
+pub mod original_cache;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]

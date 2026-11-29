@@ -328,6 +328,12 @@ pub(crate) fn trace_webview_check(step: &str, finished: bool) -> Result<(), &'st
     Ok(())
 }
 
+#[cfg(all(
+    feature = "webview-check",
+    any(target_os = "macos", target_os = "android")
+))]
+mod original_restart_check;
+
 #[cfg(feature = "webview-check")]
 pub(crate) fn report_check<R: Runtime>(webview: &Webview<R>, url: &tauri::Url) {
     let local = match (url.scheme(), url.host_str()) {
@@ -348,20 +354,20 @@ pub(crate) fn report_check<R: Runtime>(webview: &Webview<R>, url: &tauri::Url) {
             | "external-handoff"),
         ) = url.query()
         {
+            #[cfg(any(target_os = "macos", target_os = "android"))]
+            if phase == "registry-removed" {
+                original_restart_check::finish_restart(webview);
+                return;
+            }
             println!("UMMKA_WEBVIEW_CHECK {phase}");
             #[cfg(not(target_os = "android"))]
             webview.app_handle().exit(0);
             return;
         }
         let passed = url.query() == Some("pass");
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "android"))]
         if passed {
-            window_check::run(webview);
-            return;
-        }
-        #[cfg(target_os = "android")]
-        if passed {
-            crate::authentication::system_browser::android_check::run(webview);
+            original_restart_check::finish_online(webview);
             return;
         }
         println!(

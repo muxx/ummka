@@ -738,7 +738,35 @@ export function webviewServers(
       res.writeHead(200, { "Content-Length": "100" }).write("A");
   }
   const eventWindow = openChannelEventFixture();
+  const originalRestartRequests: string[] = [];
+  const originalRestartFile =
+    "/original-restart/api/v4/files/CacheRestart01234567890123";
+  const originalRestartPolicy =
+    "/original-restart/api/v4/config/client?format=old";
+  let originalNetworkAvailable = true;
   const data = https.createServer(trusted, async (req, res) => {
+    if (req.url?.startsWith("/original-restart/api/v4/")) {
+      assert.equal(req.method, "GET");
+      assert.equal(
+        req.headers.authorization,
+        "Bearer fixture-restart-original",
+      );
+      assert.equal(req.headers.cookie, undefined);
+      originalRestartRequests.push(req.url);
+      if (!originalNetworkAvailable) {
+        req.destroy();
+      } else if (req.url === originalRestartPolicy) {
+        res.setHeader("Content-Type", "application/json");
+        res.end('{"EnableMobileFileDownload":"true"}');
+      } else {
+        assert.equal(req.url, originalRestartFile);
+        originalNetworkAvailable = false;
+        const bytes = Buffer.alloc(2 * 1024 * 1024 + 9);
+        for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
+        res.end(bytes);
+      }
+      return;
+    }
     const url = new URL(req.url ?? "/", "https://localhost");
     const roomPath = `/team/chat/api/v4/channels/${channelMutationId}`;
     if (url.pathname === roomPath || url.pathname === `${roomPath}/restore`) {
@@ -2937,6 +2965,10 @@ export function webviewServers(
       sendEnter = () => send("KEYCODE_ENTER");
     },
     verify(platform: "macos" | "android") {
+      assert.deepEqual(originalRestartRequests, [
+        ...(platform === "android" ? [originalRestartPolicy] : []),
+        originalRestartFile,
+      ]);
       if (platform === "android") {
         assert(systemPostReads.has("dismissed"), "Missing system-link Back");
         assert(searchImeClosed, "Missing Android search keyboard Back");
