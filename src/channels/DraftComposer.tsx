@@ -62,6 +62,7 @@ type FieldProps = {
   online: boolean;
   label: string;
   fieldRef: RefObject<HTMLTextAreaElement | null>;
+  focusWhenReady?: boolean;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 };
 type DraftOwner = {
@@ -190,6 +191,7 @@ function DraftField({
     editLast,
     upload,
     selections,
+    focusWhenReady = true,
     label,
     online = false,
     sendContext,
@@ -382,7 +384,8 @@ function DraftField({
       (focusRequest &&
         (document.activeElement === document.body ||
           document.activeElement === field)) ||
-      (pane?.querySelector("h1, h2") === document.activeElement &&
+      (focusWhenReady &&
+        pane?.querySelector("h1, h2") === document.activeElement &&
         !(
           editor.location.rootId &&
           (isMobile || pane?.closest("[data-inbox-single]"))
@@ -407,7 +410,15 @@ function DraftField({
         ]);
       }
     };
-  }, [channelId, fieldRef, focusRequest, selections, editor, deletedRoot]);
+  }, [
+    channelId,
+    fieldRef,
+    focusRequest,
+    selections,
+    editor,
+    deletedRoot,
+    focusWhenReady,
+  ]);
 
   useEffect(() => {
     if (deletedRoot) return;

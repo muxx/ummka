@@ -557,6 +557,7 @@ export function useWorkspaceQuickSwitch(
     return () => document.removeEventListener("keydown", shortcut);
   }, [open, show, dismiss]);
   return {
+    show,
     trigger: (
       <button
         ref={trigger}
