@@ -1,0 +1,43 @@
+use serde::{Deserialize, Serialize};
+
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "android")]
+pub(crate) use android::Document;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::Document;
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum PdfError {
+    Missing,
+    Password,
+    Invalid,
+    Size,
+    Page,
+    TextLimit,
+    Closed,
+    Storage,
+    Unsupported,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Page {
+    pub(crate) width: f64,
+    pub(crate) height: f64,
+    pub(crate) text: String,
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "android")))]
+pub(crate) struct Document;
+#[cfg(not(any(target_os = "macos", target_os = "android")))]
+impl Document {
+    pub(crate) fn open(_: std::fs::File) -> Result<(Self, i32), PdfError> {
+        Err(PdfError::Unsupported)
+    }
+    pub(crate) fn read(&self, _: i32) -> Result<Page, PdfError> {
+        Err(PdfError::Unsupported)
+    }
+}

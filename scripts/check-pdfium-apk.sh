@@ -41,15 +41,8 @@ readelf_root="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt"
 for readelf in "$readelf_root"/*/bin/llvm-readelf; do
     test -x "$readelf"
 done
-for abi do
-    member="lib/$abi/libpdfium.so"
-    verify_member "$member" "$abi.library"
-    unzip -v "$apk" "$member" | awk -v name="$member" '$NF == name && $2 == "Stored" { stored++ } END { exit stored != 1 }'
-    "$readelf" -dW "$stage/member" > "$stage/dynamic"
-    awk '/\(NEEDED\)/ { gsub(/[][]/, "", $NF); print $NF }' "$stage/dynamic" | sort > "$stage/needed"
-    printf '%s\n' libc.so libdl.so libm.so > "$stage/system"
-    diff -u "$stage/system" "$stage/needed"
-    case $abi in
+check_segments() {
+    case $1 in
         arm64-v8a|x86_64)
             "$readelf" -lW "$stage/member" | awk '$1 == "LOAD" {print $NF}' > "$stage/segments"
             test -s "$stage/segments"
@@ -58,5 +51,28 @@ for abi do
             done < "$stage/segments"
             ;;
     esac
+}
+for abi do
+    member="lib/$abi/libpdfium.so"
+    verify_member "$member" "$abi.library"
+    unzip -v "$apk" "$member" | awk -v name="$member" '$NF == name && $2 == "Stored" { stored++ } END { exit stored != 1 }'
+    "$readelf" -dW "$stage/member" > "$stage/dynamic"
+    awk '/\(NEEDED\)/ { gsub(/[][]/, "", $NF); print $NF }' "$stage/dynamic" | sort > "$stage/needed"
+    printf '%s\n' libc.so libdl.so libm.so > "$stage/system"
+    diff -u "$stage/system" "$stage/needed"
+    check_segments "$abi"
+
+    adapter="lib/$abi/libummka_pdf_reader.so"
+    unzip -p "$apk" "$adapter" > "$stage/member"
+    "$readelf" -dW "$stage/member" | awk '/\(NEEDED\)/ {gsub(/[][]/, "", $NF); print $NF}' | sort > "$stage/needed"
+    printf '%s\n' libc.so libdl.so libpdfium.so > "$stage/system"
+    diff -u "$stage/system" "$stage/needed"
+    "$readelf" --dyn-syms --wide "$stage/member" |
+        awk '$7 != "UND" && $8 ~ /^Java_io_github_muxx_ummka_dev_IsolatedPdf_/ { print $8 }' | sort > "$stage/methods"
+    for method in close open read; do
+        printf 'Java_io_github_muxx_ummka_dev_IsolatedPdf_%s\n' "$method"
+    done > "$stage/expected-methods"
+    diff -u "$stage/expected-methods" "$stage/methods"
+    check_segments "$abi"
 done
 "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"

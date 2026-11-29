@@ -15,7 +15,13 @@ ditto -x -k artifacts/ummka-macos-arm64.zip "$install_dir"
 open "$install_dir/ummka.app"
 ```
 
-The first run downloads pinned versions of actionlint, ShellCheck, Trivy and jq into `.check-tools/`. To keep the locally built app, move the extracted `ummka.app` to Applications in Finder. For live editing, run `npm run tauri -- dev`.
+The first run downloads pinned versions of actionlint, ShellCheck, Trivy and jq into `.check-tools/`. To keep the locally built app, move the extracted `ummka.app` to Applications in Finder. For live frontend editing, run `npm run tauri -- dev`.
+To test the native PDF reader, launch the signed application bundle. macOS starts the PDFKit service in its `Contents/XPCServices` directory.
+
+```sh
+npm run tauri -- build --bundles app -- --locked
+open src-tauri/target/release/bundle/macos/ummka.app
+```
 
 The GitHub Actions ZIP is a development build. Tauri signs the bundle ad hoc by default. To use an Apple signing identity configured on your Mac, set `APPLE_SIGNING_IDENTITY` before building. For an internet release outside the App Store, Gatekeeper expects a Developer ID–signed, notarized app. [Apple notarization requirements](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 

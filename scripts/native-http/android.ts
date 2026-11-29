@@ -13,6 +13,7 @@ import {
   checkNativeInstrumentation,
   NativeInstrumentationError,
 } from "./android-instrumentation.ts";
+import { checkAndroidPdfService } from "./android-pdf.ts";
 import {
   checkWebviewProcesses,
   type OnAndroidInputReady,
@@ -303,6 +304,7 @@ export async function checkAndroid(
       ),
       /Success/,
     );
+    await checkAndroidPdfService(adb, component);
     const vaultProcesses = new Set<string>();
     for (const phase of ["seed", "reject", "remove", "confirm"]) {
       const result = await adb(

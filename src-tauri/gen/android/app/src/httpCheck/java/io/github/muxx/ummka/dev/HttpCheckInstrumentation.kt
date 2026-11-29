@@ -54,6 +54,12 @@ class HttpCheckInstrumentation : Instrumentation() {
                 finish(Activity.RESULT_OK, result)
                 return
             }
+            arguments.getString("pdf")?.let { fixture ->
+                checkPdfService(app, Base64.decode(fixture, Base64.DEFAULT))
+                result.putString("pdf", "PASS")
+                finish(Activity.RESULT_OK, result)
+                return
+            }
             if (phase != null) {
                 val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
                 val alias = "${app.packageName}.mattermost.sessions.v1"

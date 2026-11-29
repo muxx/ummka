@@ -25,6 +25,8 @@ check-macos: .check-tools/installed
 	npm run unused
 	npm test
 	npm run tauri -- build --bundles app -- --locked
+	codesign --verify --deep --strict src-tauri/target/release/bundle/macos/ummka.app
+	codesign -d --entitlements :- src-tauri/target/release/bundle/macos/ummka.app/Contents/XPCServices/Reader.xpc | plutil -convert json -o - - | jq -es '. == [{"com.apple.security.app-sandbox": true}]'
 	cd src-tauri && cargo fmt --all -- --check
 	cd src-tauri && cargo clippy --all-targets --all-features --locked -- -D warnings
 	cd src-tauri && cargo test --locked

@@ -72,6 +72,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_1_8
     }
     buildFeatures {
+        aidl = true
         buildConfig = true
     }
 }
@@ -147,6 +148,16 @@ androidComponents.onVariants { variant ->
     }
     variant.sources.jniLibs!!.addGeneratedSourceDirectory(prepare, PreparePdfium::jniLibs)
     variant.sources.assets!!.addGeneratedSourceDirectory(prepare, PreparePdfium::assets)
+    val adapter = tasks.register<CompilePdfReader>("compile${variant.name.replaceFirstChar { it.uppercase() }}PdfReader") {
+        source.set(layout.projectDirectory.file("src/main/pdf/document.c"))
+        headers.set(prepare.flatMap { it.headers })
+        libraries.set(prepare.flatMap { it.jniLibs })
+        ndk.set(androidComponents.sdkComponents.ndkDirectory)
+        sdkProperties.set(androidComponents.sdkComponents.ndkDirectory.map { it.file("source.properties") })
+        minSdk.set(variant.minSdk.apiLevel)
+    }
+    variant.sources.jniLibs!!.addGeneratedSourceDirectory(adapter, CompilePdfReader::output)
+
 }
 
 // AGP resolves Lint and device-test utilities on their own JVM classpaths.

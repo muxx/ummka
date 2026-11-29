@@ -16,6 +16,7 @@ mod installation_url;
 mod ipc_test;
 pub mod models;
 mod native_http;
+mod pdf;
 pub mod realtime;
 pub mod registry;
 mod registry_ipc;
@@ -108,6 +109,9 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::draft_files::bridge::stage_draft_post_with_files,
             #[cfg(any(target_os = "android", target_os = "macos"))]
             rest_ipc::draft_files::bridge::close_draft_file_workspace,
+            rest_ipc::pdf::open_cached_pdf,
+            rest_ipc::pdf::read_cached_pdf_page,
+            rest_ipc::pdf::close_cached_pdf,
             rest_ipc::delivery::stage_composer_post,
             rest_ipc::delivery::read_pending_posts,
             rest_ipc::delivery::confirm_post_delivery,
@@ -255,6 +259,13 @@ pub fn run() {
     #[cfg(all(feature = "webview-check", target_os = "macos"))]
     let config = {
         let mut config = config;
+        let store = config.config().plugins.0["ummkaFixture"]["webkitStore"]
+            .as_str()
+            .map(|id| uuid::Uuid::parse_str(id).expect("fixture WebKit store identifier"));
+        if let Some(store) = store {
+            // Share this run's WebKit profile across fresh application processes.
+            config.config_mut().app.windows[0].data_store_identifier = Some(*store.as_bytes());
+        }
         if check_picker {
             let main = &mut config.config_mut().app.windows[0];
             main.url = tauri::WebviewUrl::App("picker-check.html".into());
