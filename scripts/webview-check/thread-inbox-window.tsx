@@ -267,7 +267,7 @@ export async function checkThreadInboxWindow(url: string) {
         }
         if (field) {
           const dialog = field.closest("dialog");
-          await controlStep(url, "channel-edit-ime-back", field);
+          await controlStep(url, "channel-edit-ime-back");
           if (!dialog?.open || document.activeElement !== field) {
             const focused = document.activeElement;
             throw Error(

@@ -170,10 +170,9 @@ export function webviewServers(
       assert(pressWorkspaceBack, "The workspace needs the native Back driver");
       await pressWorkspaceBack();
     },
-    async (point) => {
+    async () => {
       const ime = androidIme;
       assert(ime, "The workspace needs the native keyboard driver");
-      if (point) await ime.show(...point);
       await ime.back();
     },
     async (action, x, y) => {
