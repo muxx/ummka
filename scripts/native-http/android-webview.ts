@@ -11,6 +11,7 @@ import { checkAndroidViewerGrant } from "./android-original-viewer.ts";
 type Adb = (...args: string[]) => Promise<string>;
 export type SendAndroidKey = (
   key: "KEYCODE_TAB" | "KEYCODE_BACK" | "KEYCODE_DPAD_RIGHT" | "KEYCODE_ENTER",
+  backOwner?: "Activity",
 ) => Promise<void>;
 export const clipboardPolicySteps = [
   "true",
@@ -143,10 +144,14 @@ export async function launchWebview(
       );
     }
   }
-  const send: SendAndroidKey = async (key) => {
-    if (key === "KEYCODE_BACK")
+  const send: SendAndroidKey = async (key, backOwner) => {
+    let callback: string | undefined;
+    if (key === "KEYCODE_BACK") {
       await waitForIme(false, "before app navigation");
+      if (backOwner) callback = await waitForBackOwner(backOwner);
+    }
     await keyevent(key);
+    if (callback) console.log(`Android app Back owner: ${callback}`);
   };
   const tap: TapAndroid = async (x, y) => {
     await adb("shell", "input", "tap", String(x), String(y));

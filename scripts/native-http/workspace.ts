@@ -58,6 +58,15 @@ const publicRoom = {
   purpose: "Release announcements",
   delete_at: 0,
 };
+const quickSwitchRooms = Array.from({ length: 14 }, (_, index) => {
+  const number = String(index + 1).padStart(2, "0");
+  return {
+    ...townRoom,
+    id: `quickswitch${number}`.padEnd(26, "0"),
+    name: `quick-switch-fixture-${number}`,
+    display_name: `Quick Switch fixture ${number}`,
+  };
+});
 
 const category = `channels_${member}_${team}`;
 const categoryPath = `users/me/teams/${team}/channels/categories`;
@@ -165,6 +174,7 @@ export async function respondToWorkspace(
   restoredPosting: boolean,
   {
     joinedPublicRoom = false,
+    exerciseQuickSwitch = false,
     systemLinks = false,
     acceptedThreadReply = false,
     ordinaryReadingThread = false,
@@ -177,6 +187,7 @@ export async function respondToWorkspace(
     groups = [],
   }: {
     joinedPublicRoom?: boolean;
+    exerciseQuickSwitch?: boolean;
     systemLinks?: boolean;
     acceptedThreadReply?: boolean;
     ordinaryReadingThread?: boolean;
@@ -390,6 +401,7 @@ export async function respondToWorkspace(
     );
   }
   const additionalRooms = [
+    ...(exerciseQuickSwitch ? quickSwitchRooms : []),
     ...(joinedPublicRoom ? [publicRoom] : []),
     ...(creation?.channel ? [creation.channel] : []),
   ];

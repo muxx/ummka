@@ -78,6 +78,136 @@ export function findThreadDraft(host: HTMLElement) {
   );
 }
 
+async function checkQuickSwitchIme(
+  host: HTMLElement,
+  picker: HTMLDialogElement,
+  before: number,
+  nativeInput: (step: string, coordinates?: number[]) => Promise<void>,
+) {
+  const field = within(picker).getByRole<HTMLInputElement>("combobox");
+  const results = picker.querySelector<HTMLElement>(".quick-switch-results");
+  const viewport = window.visualViewport;
+  if (!results || !viewport) throw Error("Missing Quick Switch scroll surface");
+  const devicePoint = (value: number) => Math.round(value * devicePixelRatio);
+  const { left, top, width, height } = field.getBoundingClientRect();
+  await nativeInput("quick-switch-ime-show", [
+    devicePoint(left + width / 2),
+    devicePoint(top + height / 2),
+  ]);
+  const query = "Quick Switch fixture";
+  flushSync(() => fireEvent.input(field, { target: { value: query } }));
+  await waitFor(() => {
+    const box = field.getBoundingClientRect();
+    if (
+      viewport.height >= before - 40 ||
+      box.top < viewport.offsetTop ||
+      box.bottom > viewport.offsetTop + viewport.height ||
+      document.activeElement !== field ||
+      window.scrollY !== 0 ||
+      results.scrollHeight <= results.clientHeight
+    )
+      throw Error(
+        `Quick Switch with docked IME: field=${box.top}..${box.bottom}, viewport=${viewport.offsetTop}+${viewport.height} (before ${before}), rootY=${window.scrollY}, results=${results.clientHeight}/${results.scrollHeight}, focus=${document.activeElement === field}`,
+      );
+  });
+  const fixed = [
+    document.documentElement,
+    picker,
+    field,
+    ...picker.querySelectorAll("header, footer"),
+    ...host.querySelectorAll(
+      ".channels-bar, .channels-sidebar .channels-pane-body, .timeline-scroll, textarea",
+    ),
+  ];
+  const position = () => [
+    window.scrollY,
+    viewport.offsetTop,
+    viewport.height,
+    ...fixed.flatMap((node) => {
+      const box = node.getBoundingClientRect();
+      return [box.top, box.bottom, node.scrollTop];
+    }),
+  ];
+  const swipe = async (step: string, expectScroll: boolean) => {
+    const box = results.getBoundingClientRect();
+    const top = Math.max(box.top, viewport.offsetTop);
+    const bottom = Math.min(box.bottom, viewport.offsetTop + viewport.height);
+    const span = bottom - top;
+    if (span < 60)
+      throw Error(`Only ${span}px of results visible over the IME`);
+    const start = results.scrollTop;
+    const initial = position();
+    const listeners = new AbortController();
+    let touched = false;
+    let moved = false;
+    results.addEventListener(
+      "pointerdown",
+      (event) => {
+        touched = event.isTrusted && event.pointerType === "touch";
+      },
+      { signal: listeners.signal },
+    );
+    results.addEventListener(
+      "pointercancel",
+      (event) => {
+        moved = event.isTrusted && event.pointerType === "touch";
+      },
+      { signal: listeners.signal },
+    );
+    let displacement: number[] | undefined;
+    let frame = requestAnimationFrame(function measure() {
+      const current = position();
+      if (current.some((value, index) => Math.abs(value - initial[index]) > 1))
+        displacement ??= current;
+      frame = requestAnimationFrame(measure);
+    });
+    try {
+      await nativeInput(step, [
+        devicePoint(box.left + box.width / 2),
+        devicePoint(top + span * 0.8),
+        devicePoint(top + span * 0.2),
+      ]);
+      await waitFor(() => {
+        if (
+          !touched ||
+          !moved ||
+          (expectScroll && results.scrollTop <= start + 8)
+        )
+          throw Error(
+            `${step} did not reach the results as a native scroll gesture`,
+          );
+      });
+      await new Promise<void>((done) => requestAnimationFrame(() => done()));
+      if (
+        displacement ||
+        (!expectScroll && Math.abs(results.scrollTop - start) > 1)
+      )
+        throw Error(
+          `${step} moved a fixed surface or the list past its edge: ${JSON.stringify({ initial, displacement, listBefore: start, listAfter: results.scrollTop })}`,
+        );
+    } finally {
+      listeners.abort();
+      cancelAnimationFrame(frame);
+    }
+  };
+  await swipe("quick-switch-scroll-results", true);
+  results.scrollTop = results.scrollHeight;
+  if (
+    Math.abs(results.scrollHeight - results.clientHeight - results.scrollTop) >
+    1
+  )
+    throw Error("Quick Switch did not reach the end of the results");
+  await swipe("quick-switch-scroll-edge", false);
+  await nativeInput("quick-switch-ime-back");
+  if (
+    !picker.open ||
+    !picker.isConnected ||
+    document.activeElement !== field ||
+    field.value !== query
+  )
+    throw Error("Android keyboard Back closed Quick Switch or lost its query");
+}
+
 export async function verifyWorkspaceBack(
   host: HTMLElement,
   port: string,
@@ -313,6 +443,7 @@ export async function verifyWorkspaceBack(
         );
     });
     await fixtureStep("return-from-quick-switch", async () => {
+      const before = window.visualViewport?.height ?? window.innerHeight;
       const threadClose = within(restored).getByRole("button", {
         name: "Close thread",
       });
@@ -325,9 +456,20 @@ export async function verifyWorkspaceBack(
           ctrlKey: !mac,
         }),
       );
-      const picker = await ui.findByRole("dialog", { name: "Find a channel" });
-      // Keep the keyboard hidden so Android sends this Back to the app.
-      if (!mac) within(picker).getByRole("button", { name: "Close" }).focus();
+      const picker = await ui.findByRole<HTMLDialogElement>("dialog", {
+        name: "Find a channel",
+      });
+      if (!mac) {
+        const endpoint = `${control.basePath}/api/v4/system/ping`;
+        await checkQuickSwitchIme(host, picker, before, async (step, point) => {
+          const coordinates = point ? `&case=${point.join(",")}` : "";
+          const response = await control.fetchApi(
+            `${endpoint}?step=${step}${coordinates}`,
+          );
+          if (response.status !== 204)
+            throw Error(`Native input failed: ${step}`);
+        });
+      }
       await press("quick-switch");
       await waitFor(
         () => {

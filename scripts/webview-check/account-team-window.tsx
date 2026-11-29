@@ -180,6 +180,17 @@ export async function checkSavedTeamWindow(
     ui.getByText("Черновик · без сети");
     openChannelNavigation(element, "Каналы");
     const findChannel = ui.getByRole("button", { name: "Найти канал" });
+    const checkWorkspaceViewport = (stage: string) => {
+      const viewport = document.scrollingElement;
+      if (
+        viewport?.scrollTop !== 0 ||
+        viewport.scrollHeight !== viewport.clientHeight
+      )
+        throw Error(
+          `Quick switch ${stage}: workspace scroll ${viewport?.scrollTop}, height ${viewport?.scrollHeight}/${viewport?.clientHeight}`,
+        );
+    };
+    checkWorkspaceViewport("before opening");
     flushSync(() => fireEvent.click(findChannel));
     const quick = within(
       await ui.findByRole("dialog", { name: "Найти канал" }),
@@ -191,6 +202,7 @@ export async function checkSavedTeamWindow(
     const hit = await quick.findByRole("option", { name: /Town Square/ });
     if (query.getAttribute("aria-activedescendant") !== hit.id)
       throw Error("Offline quick switch did not select the saved channel");
+    checkWorkspaceViewport("with short results");
     flushSync(() => fireEvent.keyDown(query, { key: "Enter" }));
     await waitFor(() => {
       const heading = ui.getByRole("heading", { name: "Town Square" });
@@ -235,6 +247,7 @@ export async function checkSavedTeamWindow(
         );
       }
     });
+    checkWorkspaceViewport("after closing");
     const searchTrigger = ui.getByRole("button", { name: "Поиск" });
     searchTrigger.focus();
     flushSync(() => fireEvent.click(searchTrigger));
