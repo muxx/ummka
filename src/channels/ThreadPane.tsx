@@ -5,6 +5,7 @@ import {
   type ReactNode,
   type RefObject,
   useCallback,
+  useContext,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -29,6 +30,7 @@ import {
   useLiveUnread,
 } from "./LiveUnread.tsx";
 import type { LiveUnread } from "./live-unread.ts";
+import { OwnPostDeleteUpdates } from "./OwnPublishedPost.tsx";
 import { showPostArrival } from "./post-arrival.ts";
 import { ThreadFollowButton } from "./ThreadFollowButton.tsx";
 import { TimelineDays } from "./TimelineDays.tsx";
@@ -52,6 +54,7 @@ import {
   type TimelineScrollCorrection,
 } from "./timeline-viewport.ts";
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
+import { OwnPublishedPost, retainPostRows } from "./use-own-published-post.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
@@ -475,13 +478,16 @@ function ThreadContent({
     localFailure === "forbidden"
       ? localFailure
       : undefined;
+  const own = useContext(OwnPublishedPost);
+  const ownRoot = own?.readings.get(reader.rootId);
+  const hidePublished = ownRoot?.kind === "unavailable";
   const inaccessible =
     localDenial ??
     (historyAccess?.revoked ? "forbidden" : undefined) ??
     (rootCreatedAt !== undefined && rootCreatedAt <= historyCutoff
       ? "limited"
       : undefined) ??
-    state.unavailable;
+    (hidePublished ? "deleted" : state.unavailable);
   const deletedRoot = inaccessible === "deleted";
   useEffect(() => {
     if (inaccessible === "session" || inaccessible === "unauthorized")
@@ -558,6 +564,15 @@ function ThreadContent({
     accepted: following?.acceptedReply,
     sessionIssue,
   });
+  const liveRows =
+    own && !deletedRoot
+      ? retainPostRows(outgoing.messages, own.readings, {
+          route: own.route,
+          surface: "thread",
+          channelId: post.channelId,
+          rootId: reader.rootId,
+        })
+      : outgoing.messages;
   const query = {
     ids: [
       ...new Set(
@@ -679,9 +694,20 @@ function ThreadContent({
       >
         {deletedRoot && (
           <div className="thread-root thread-root-deleted">
-            <p className="panel-text--secondary" role="status">
-              {draftCopy[locale].deletedRoot}
-            </p>
+            {ownRoot?.kind === "deleted" || ownRoot?.kind === "unavailable" ? (
+              <TimelinePost
+                post={ownRoot.post}
+                inThread
+                locale={locale}
+                time={time.clock}
+                menuDate={time}
+                author={resolve}
+              />
+            ) : (
+              <p className="panel-text--secondary" role="status">
+                {draftCopy[locale].deletedRoot}
+              </p>
+            )}
           </div>
         )}
         {!deletedRoot && !online && (
@@ -730,14 +756,14 @@ function ThreadContent({
         )}
         {outgoing.localNotice}
         <TimelineDays
-          messages={[...outgoing.messages, ...outgoing.afterGap]}
+          messages={deletedRoot ? [] : [...liveRows, ...outgoing.afterGap]}
           locale={locale}
           author={resolve}
           unknownDate={text.unknownDate}
           boundary={
-            !waitingForReplies
+            !waitingForReplies && !deletedRoot
               ? {
-                  index: outgoing.messages.length,
+                  index: liveRows.length,
                   node: (
                     <ThreadEdge
                       key="reply-window-boundary"
@@ -755,7 +781,8 @@ function ThreadContent({
         >
           {renderReply}
         </TimelineDays>
-        {state.root &&
+        {!deletedRoot &&
+          state.root &&
           state.up.status === "end" &&
           state.down.status === "end" &&
           !outgoing.messages.length && (
@@ -798,6 +825,13 @@ function ThreadContent({
           host={controlsHost}
           locale={locale}
           online={online}
+        />
+      )}
+      {canReply && (
+        <OwnPostDeleteUpdates
+          channelId={post.channelId}
+          rootId={reader.rootId}
+          language={locale}
         />
       )}
       {(canReply || deletedRoot) &&

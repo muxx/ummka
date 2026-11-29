@@ -3,6 +3,7 @@ import {
   createRef,
   Fragment,
   type ReactNode,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -42,6 +43,7 @@ import {
   type TimelineScrollCorrection,
   type TimelineViewport,
 } from "./timeline-viewport.ts";
+import { OwnPublishedPost, retainPostRows } from "./use-own-published-post.ts";
 import "./timeline.css";
 
 const copy = {
@@ -456,8 +458,15 @@ export function ChannelTimeline({
       />
     );
   }
-  const ordered: readonly TimelineMessage[] =
-    messages ?? [...(page?.posts ?? [])].reverse();
+  const own = useContext(OwnPublishedPost);
+  const feed = messages ?? [...(page?.posts ?? [])].reverse();
+  const ordered = own
+    ? retainPostRows(feed, own.readings, {
+        channelId,
+        surface: "channel",
+        route: own.route,
+      })
+    : feed;
   const live = useLiveUnread(unread, ordered);
   const empty =
     page?.older.kind === "end" && page.newer.kind === "end" && !limited;
