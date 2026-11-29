@@ -13,8 +13,9 @@ test("the native fixture ships its terminal page alongside the actual notificati
   const dir = await mkdtemp(join(tmpdir(), "ummka-webview-assets-"));
   try {
     const config = JSON.parse(
-      await buildWebviewFixture(dir, [1, 2], "android"),
+      await buildWebviewFixture(dir, [1, 2, 3, 4], "android"),
     );
+    assert.equal(config.plugins.ummkaFixture.cacheRestartPort, 4);
     const output = config.build.frontendDist;
     const marker = "ipc-result.html";
     assert.deepEqual(
