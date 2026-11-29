@@ -44,28 +44,23 @@ async function visible<T>(request: Promise<ApiResponse<T>>) {
   }
 }
 
-export async function readNamedChannelDestination(
+const unavailable = { kind: "unavailable" } as const;
+
+export async function readLinkTeamDestination(
   config: Configuration,
   userId: string,
   teamName: string,
-  channelName: string,
   signal?: AbortSignal,
 ) {
   signal?.throwIfAborted();
-  if (
-    !isMattermostId(userId) ||
-    !validName(teamName) ||
-    !validName(channelName)
-  )
+  if (!isMattermostId(userId) || !validName(teamName))
     throw new TypeError("Invalid Mattermost named channel address.");
   const teamSlug = teamName.toLowerCase();
-  const channelSlug = channelName.toLowerCase();
   const teams = new TeamsApi(config);
   const row = await visible(
     teams.getTeamByNameRaw({ name: teamSlug }, { signal }),
   );
   signal?.throwIfAborted();
-  const unavailable = { kind: "unavailable" } as const;
   if (!row) return unavailable;
   if (
     !isMattermostId(row.id) ||
@@ -91,9 +86,32 @@ export async function readNamedChannelDestination(
       ? ({ kind: "join-team", team } as const)
       : unavailable;
   }
+  return { kind: "joined-team", team } as const;
+}
+
+export async function readNamedChannelDestination(
+  config: Configuration,
+  userId: string,
+  teamName: string,
+  channelName: string,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  if (!validName(channelName))
+    throw new TypeError("Invalid Mattermost named channel address.");
+  const destination = await readLinkTeamDestination(
+    config,
+    userId,
+    teamName,
+    signal,
+  );
+  signal?.throwIfAborted();
+  if (destination.kind !== "joined-team") return destination;
+  const { team } = destination;
+  const channelSlug = channelName.toLowerCase();
   const channel = await visible(
     new ChannelsApi(config).getChannelByNameForTeamNameRaw(
-      { teamName: teamSlug, channelName: channelSlug, includeDeleted: true },
+      { teamName: team.name, channelName: channelSlug, includeDeleted: true },
       { signal },
     ),
   );
@@ -129,4 +147,61 @@ export async function readNamedChannelDestination(
       membership,
     },
   } as const;
+}
+
+export async function readGroupLinkDestination(
+  config: Configuration,
+  userId: string,
+  teamName: string,
+  groupName: string,
+  knownId?: string,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  if (
+    !validName(groupName) ||
+    groupName.length !== 40 ||
+    (knownId !== undefined && !isMattermostId(knownId))
+  ) {
+    throw new TypeError("Invalid Mattermost group conversation address.");
+  }
+  const destination = await readLinkTeamDestination(
+    config,
+    userId,
+    teamName,
+    signal,
+  );
+  signal?.throwIfAborted();
+  if (destination.kind !== "joined-team") return destination;
+  const { team } = destination;
+  const name = groupName.toLowerCase();
+  const api = new ChannelsApi(config);
+  const channel = await visible(
+    knownId === undefined
+      ? api.getChannelByNameForTeamNameRaw(
+          { teamName: team.name, channelName: name, includeDeleted: true },
+          { signal },
+        )
+      : api.getChannelRaw({ channelId: knownId }, { signal }),
+  );
+  signal?.throwIfAborted();
+  if (!channel) return unavailable;
+  if (!isMattermostId(channel.id) || !isMattermostTime(channel.deleteAt, 0))
+    throw new TypeError("Invalid Mattermost group conversation.");
+  if (
+    channel.type !== "G" ||
+    channel.name !== name ||
+    channel.teamId !== "" ||
+    channel.deleteAt !== 0 ||
+    (knownId !== undefined && channel.id !== knownId)
+  )
+    return unavailable;
+  const member = await visible(
+    api.getChannelMemberRaw({ channelId: channel.id, userId }, { signal }),
+  );
+  signal?.throwIfAborted();
+  if (!member) return unavailable;
+  if (member.channelId !== channel.id || member.userId !== userId)
+    throw new TypeError("Invalid Mattermost group conversation member.");
+  return { kind: "group", team, channelId: channel.id } as const;
 }
