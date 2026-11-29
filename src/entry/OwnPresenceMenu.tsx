@@ -1,4 +1,11 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { ContextPanelHeader } from "../channels/ContextPanelHeader.tsx";
 import type {
   OwnPresence,
   OwnPresenceSource,
@@ -15,6 +22,8 @@ export const presenceMenuCopy = {
     times: ["30 minutes", "1 hour", "4 hours", "Until I turn it off"],
     enable: "Turn on",
     back: "Back",
+    close: "Close",
+    cancelDuration: "Cancel",
     confirm: "Change status",
     warning: "Changing your status will turn off automatic replies.",
     cancel: "Keep Out of Office",
@@ -28,6 +37,8 @@ export const presenceMenuCopy = {
     times: ["30 минут", "1 час", "4 часа", "До отключения"],
     enable: "Включить",
     back: "Назад",
+    close: "Закрыть",
+    cancelDuration: "Отмена",
     confirm: "Сменить статус",
     warning: "При смене статуса автоматические ответы отключатся.",
     cancel: "Оставить «Вне офиса»",
@@ -57,16 +68,18 @@ export function OwnPresenceMenu({
   const [step, setStep] = useState<"list" | "duration" | "confirm">("list");
   const [minutes, setMinutes] = useState(60);
   const [confirm, setConfirm] = useState<OwnPresenceChoice["status"]>("online");
-  const [busy, setBusy] = useState(false),
-    [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   const pending = useRef<AbortController>(null);
-  const dialog = useRef<HTMLDialogElement>(null),
-    heading = useRef<HTMLHeadingElement>(null);
-  const [selected, setSelected] = useState(
-    () => choices.find((status) => status === current) ?? "online",
-  );
-  const selectedButton = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const duration = useRef<HTMLSelectElement>(null);
+  const options = useRef<HTMLUListElement>(null);
+  const lastChoice = useRef<(typeof choices)[number]>(null);
+  const automaticFocus = useRef<HTMLButtonElement>(null);
+  const movedFocus = useRef(false);
   const title = useId();
+  const currentChoice = choices.find((status) => status === current);
   const available = Boolean(current);
   useLayoutEffect(() => {
     const node = dialog.current;
@@ -74,10 +87,23 @@ export function OwnPresenceMenu({
     return () => node?.close();
   }, []);
   useLayoutEffect(() => {
-    if (step === "list" && selectedButton.current)
-      selectedButton.current.focus({ preventScroll: true });
-    else heading.current?.focus({ preventScroll: true });
+    if (step === "list") return;
+    automaticFocus.current = null;
+    movedFocus.current = false;
+    (step === "duration" && duration.current && !duration.current.disabled
+      ? duration.current
+      : heading.current
+    )?.focus({ preventScroll: true });
   }, [step]);
+  useLayoutEffect(() => {
+    if (step !== "list" || movedFocus.current) return;
+    const status = lastChoice.current ?? currentChoice ?? "online";
+    const target = options.current?.querySelector<HTMLButtonElement>(
+      `[data-status="${status}"]`,
+    );
+    automaticFocus.current = target ?? null;
+    target?.focus({ preventScroll: true });
+  }, [step, currentChoice]);
   useLayoutEffect(() => {
     if (!available) setBusy(false);
     return () => {
@@ -85,24 +111,38 @@ export function OwnPresenceMenu({
       pending.current = null;
     };
   }, [available]);
-  function goBack() {
+  function abortPending() {
     if (pending.current) {
       pending.current.abort();
       pending.current = null;
       setBusy(false);
     }
+  }
+  function goBack() {
+    abortPending();
     setFailed(false);
     if (step === "list") back();
     else setStep(step === "confirm" && confirm === "dnd" ? "duration" : "list");
   }
+  function closeMenu() {
+    abortPending();
+    close();
+  }
+  function keepOutOfOffice() {
+    abortPending();
+    setFailed(false);
+    setStep("list");
+  }
+  function canChoose() {
+    return (
+      available &&
+      !pending.current &&
+      navigator.onLine &&
+      document.visibilityState === "visible"
+    );
+  }
   async function save(status: OwnPresenceChoice["status"], consent = false) {
-    if (
-      !current ||
-      pending.current ||
-      !navigator.onLine ||
-      document.visibilityState !== "visible"
-    )
-      return;
+    if (!canChoose()) return;
     setFailed(false);
     if (current === "ooo" && !consent) {
       setConfirm(status);
@@ -135,75 +175,150 @@ export function OwnPresenceMenu({
       }
     }
   }
+
+  function navigateOptions(event: KeyboardEvent<HTMLUListElement>) {
+    if (!(event.target instanceof HTMLButtonElement)) return;
+    const buttons = [...event.currentTarget.querySelectorAll("button")];
+    const index = buttons.indexOf(event.target);
+    if (index < 0) return;
+    const move =
+      event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? buttons.length - 1
+          : event.key === "ArrowUp"
+            ? (index + buttons.length - 1) % buttons.length
+            : event.key === "ArrowDown"
+              ? (index + 1) % buttons.length
+              : undefined;
+    if (move === undefined) return;
+    event.preventDefault();
+    buttons[move].focus();
+  }
+
+  const feedback = !available ? (
+    <p role="status">{text.unavailable}</p>
+  ) : busy ? (
+    <p role="status">{text.pending}</p>
+  ) : failed ? (
+    <p role="alert">{text.failed}</p>
+  ) : null;
   return (
     <dialog
       ref={dialog}
-      className="workspace-account-menu workspace-presence-menu"
+      className={
+        step === "confirm"
+          ? "workspace-account-menu workspace-presence-confirm"
+          : "workspace-presence-menu modal-layout"
+      }
+      data-step={step}
       aria-labelledby={title}
+      onFocusCapture={() => {
+        if (
+          automaticFocus.current &&
+          document.activeElement !== automaticFocus.current
+        )
+          movedFocus.current = true;
+      }}
       onCancel={(event) => {
         event.preventDefault();
         goBack();
       }}
     >
-      <h1 id={title} ref={heading} tabIndex={-1}>
-        {step === "duration"
-          ? labels.dnd
-          : step === "confirm"
-            ? text.confirm
-            : text.title}
-      </h1>
+      {step === "confirm" ? (
+        <h1 id={title} ref={heading} tabIndex={-1}>
+          {text.confirm}
+        </h1>
+      ) : (
+        <ContextPanelHeader
+          id={title}
+          heading={heading}
+          title={step === "duration" ? labels.dnd : text.title}
+          dialog
+          back={{ label: text.back, run: goBack }}
+          close={{ label: text.close, run: closeMenu, compact: true }}
+        />
+      )}
       {step === "list" ? (
-        <ul>
+        <ul className="modal-scroll" ref={options} onKeyDown={navigateOptions}>
           {choices.map((status) => (
             <li key={status}>
               <button
                 type="button"
-                ref={status === selected ? selectedButton : undefined}
+                data-status={status}
                 aria-current={current === status ? "true" : undefined}
-                aria-disabled={!available || busy}
+                aria-disabled={!available || busy || undefined}
                 onClick={() => {
-                  if (!available || pending.current) return;
-                  setSelected(status);
+                  if (!canChoose()) return;
+                  lastChoice.current = status;
                   if (status === "dnd") {
+                    setMinutes(60);
                     setFailed(false);
                     setStep("duration");
                   } else void save(status === "invisible" ? "offline" : status);
                 }}
               >
-                {labels[status]}
-                {current === status && <span aria-hidden="true">✓</span>}
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.65"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  {current === status ? (
+                    <path d="m5 12 4 4L19 6" />
+                  ) : (
+                    <>
+                      <circle cx="12" cy="8" r="3.5" />
+                      <path d="M5 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2" />
+                    </>
+                  )}
+                </svg>
+                <span>{labels[status]}</span>
               </button>
             </li>
           ))}
         </ul>
       ) : step === "duration" ? (
         <form
+          className="modal-form"
           onSubmit={(event) => {
             event.preventDefault();
             void save("dnd");
           }}
         >
-          <label>
-            {text.duration}
-            <select
-              value={minutes}
-              onChange={(event) => setMinutes(Number(event.target.value))}
-              disabled={!available || busy}
+          <div className="modal-scroll workspace-presence-fields">
+            <label>
+              {text.duration}
+              <select
+                ref={duration}
+                value={minutes}
+                onChange={(event) => setMinutes(Number(event.target.value))}
+                disabled={!available || busy}
+              >
+                {durations.map((value, i) => (
+                  <option key={value} value={value}>
+                    {text.times[i]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {feedback}
+          </div>
+          <footer>
+            <button type="button" className="entry-secondary" onClick={goBack}>
+              {text.cancelDuration}
+            </button>
+            <button
+              className="entry-primary"
+              type="submit"
+              aria-disabled={!available || busy || undefined}
             >
-              {durations.map((value, i) => (
-                <option key={value} value={value}>
-                  {text.times[i]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            className="entry-primary"
-            type="submit"
-            disabled={!available || busy}
-          >
-            {text.enable}
-          </button>
+              {text.enable}
+            </button>
+          </footer>
         </form>
       ) : (
         <>
@@ -216,14 +331,17 @@ export function OwnPresenceMenu({
           >
             {text.confirm}
           </button>
+          <button
+            type="button"
+            className="entry-secondary"
+            onClick={keepOutOfOffice}
+          >
+            {text.cancel}
+          </button>
+          {feedback}
         </>
       )}
-      <button type="button" className="entry-secondary" onClick={goBack}>
-        {step === "confirm" ? text.cancel : text.back}
-      </button>
-      {!available && <p role="status">{text.unavailable}</p>}
-      {busy && <p role="status">{text.pending}</p>}
-      {failed && <p role="alert">{text.failed}</p>}
+      {step === "list" && feedback}
     </dialog>
   );
 }

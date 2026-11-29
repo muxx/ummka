@@ -4479,6 +4479,7 @@ test.each(["earlier", "later"] as const)(
 );
 
 function presenceFixture(initial: string, enabled = true, owner = userId) {
+  let serverStatus = initial;
   const reads: unknown[] = [];
   const writes: {
     body: { user_id: string; status: string; dnd_end_time?: number };
@@ -4503,12 +4504,15 @@ function presenceFixture(initial: string, enabled = true, owner = userId) {
           );
           reads.push(body);
           return Response.json(
-            initial === "unknown"
+            serverStatus === "unknown"
               ? []
               : [
                   {
-                    ...wire(initial),
-                    manual: initial !== "online" && initial !== "offline",
+                    ...wire(
+                      serverStatus === "invisible" ? "offline" : serverStatus,
+                    ),
+                    manual:
+                      serverStatus !== "online" && serverStatus !== "offline",
                   },
                 ],
           );
@@ -4544,7 +4548,16 @@ function presenceFixture(initial: string, enabled = true, owner = userId) {
     presence: observer,
     presenceEnabled: enabled,
   });
-  return { reads, writes, workspace };
+  return {
+    reads,
+    writes,
+    workspace,
+    readStatus(value: string) {
+      serverStatus = value;
+      observer.setActive(false);
+      observer.setActive(true);
+    },
+  };
 }
 async function openPresence(label: string) {
   const owner = await screen.findByRole("button", {
@@ -4699,8 +4712,9 @@ test("switching account windows cancels the request and keeps a late acknowledge
   const { choices } = await openPresence("Online");
   fireEvent.click(choices.getByRole("button", { name: "Away" }));
   await waitFor(() => expect(previous.writes).toHaveLength(1));
-  cleanup();
+  previous.workspace.replaceRid(2);
   expect(previous.writes[0].signal.aborted).toBe(true);
+  cleanup();
   const next = presenceFixture("dnd", true, "z".repeat(26));
   await screen.findByRole("button", {
     name: "Account",
@@ -4736,4 +4750,116 @@ test("an offline user and an unavailable status keep their distinct account acti
     menu.getByRole<HTMLButtonElement>("button", { name: "Presence" }).disabled,
   ).toBe(true);
   expect(unknown.writes).toHaveLength(0);
+});
+
+test("a remote presence change updates the default focus but respects the row the user reached", async () => {
+  const fixture = presenceFixture("away");
+  const { choices } = await openPresence("Away");
+  const online = choices.getByRole("button", { name: "Online" });
+  const invisible = choices.getByRole("button", { name: "Invisible" });
+  await act(async () => fixture.readStatus("online"));
+  expect(online.getAttribute("aria-current")).toBe("true");
+  expect(document.activeElement).toBe(online);
+  await userEvent.setup().keyboard("{End}");
+  expect(document.activeElement).toBe(invisible);
+  await act(async () => fixture.readStatus("dnd"));
+  expect(
+    choices
+      .getByRole("button", { name: "Do not disturb" })
+      .getAttribute("aria-current"),
+  ).toBe("true");
+  expect(document.activeElement).toBe(invisible);
+  await act(async () => fixture.readStatus("invisible"));
+  expect(invisible.getAttribute("aria-current")).toBe("true");
+  expect(fixture.writes).toHaveLength(0);
+});
+
+test("the open presence menu disables selection on a missing row and returns focus to the account heading", async () => {
+  const fixture = presenceFixture("away");
+  const { owner, choices } = await openPresence("Away");
+  await act(async () => fixture.readStatus("unknown"));
+  const away = choices.getByRole("button", { name: "Away" });
+  expect(away.getAttribute("aria-disabled")).toBe("true");
+  expect(choices.getByRole("status").textContent).toContain("unavailable");
+  fireEvent.click(away);
+  fireEvent.click(choices.getByRole("button", { name: "Back" }));
+  const account = within(await screen.findByRole("dialog"));
+  expect(document.activeElement).toBe(account.getByRole("heading"));
+  expect(
+    account.getByRole<HTMLButtonElement>("button", { name: "Presence" })
+      .disabled,
+  ).toBe(true);
+  expect(document.activeElement).not.toBe(owner);
+  expect(fixture.writes).toHaveLength(0);
+});
+
+test("a suspended presence menu aborts its write, disables choices, and waits for fresh confirmation on return", async () => {
+  const visibility = vi.spyOn(document, "visibilityState", "get");
+  visibility.mockReturnValue("visible");
+  try {
+    const fixture = presenceFixture("online");
+    const { owner, choices } = await openPresence("Online");
+    const away = choices.getByRole("button", { name: "Away" });
+    fireEvent.click(away);
+    await waitFor(() => expect(fixture.writes).toHaveLength(1));
+    visibility.mockReturnValue("hidden");
+    fireEvent(document, new Event("visibilitychange"));
+    expect(away.getAttribute("aria-disabled")).toBe("true");
+    expect(fixture.writes[0].signal.aborted).toBe(true);
+    fireEvent.click(away);
+    await act(async () => fixture.writes[0].reply());
+    expect(fixture.writes).toHaveLength(1);
+    expect(owner.getAttribute("aria-describedby")).toBeNull();
+    visibility.mockReturnValue("visible");
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(away.hasAttribute("aria-disabled")).toBe(false));
+    expect(owner.title).toContain("Online");
+    expect(fixture.reads).toEqual([[userId], [userId]]);
+  } finally {
+    visibility.mockRestore();
+  }
+});
+
+test("keeping Out of Office cancels DND and returns to the status list with no pending change", async () => {
+  const { writes } = presenceFixture("ooo");
+  const { choices } = await openPresence("Out of office");
+  const dnd = choices.getByRole("button", { name: "Do not disturb" });
+  fireEvent.click(dnd);
+  fireEvent.change(screen.getByRole("combobox", { name: "Duration" }), {
+    target: { value: "240" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  fireEvent.click(screen.getByRole("button", { name: "Keep Out of Office" }));
+  expect(screen.getByRole("dialog", { name: "Presence" })).toBeTruthy();
+  const returned = choices.getByRole("button", { name: "Do not disturb" });
+  expect(document.activeElement).toBe(returned);
+  fireEvent.click(returned);
+  expect(
+    screen.getByRole<HTMLSelectElement>("combobox", { name: "Duration" }).value,
+  ).toBe("60");
+  expect(writes).toHaveLength(0);
+});
+
+test("closing a pending DND returns to the account button while a refusal permits retry in the same form", async () => {
+  const fixture = presenceFixture("away");
+  const { owner, choices } = await openPresence("Away");
+  fireEvent.click(choices.getByRole("button", { name: "Do not disturb" }));
+  const form = within(
+    await screen.findByRole("dialog", { name: "Do not disturb" }),
+  );
+  const enable = form.getByRole("button", { name: "Turn on" });
+  fireEvent.click(enable);
+  await waitFor(() => expect(fixture.writes).toHaveLength(1));
+  expect(enable.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => fixture.writes[0].reply(403));
+  expect(form.getByRole("alert")).toBeTruthy();
+  expect(owner.title).toContain("Away");
+  fireEvent.click(enable);
+  await waitFor(() => expect(fixture.writes).toHaveLength(2));
+  fireEvent.click(form.getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(owner);
+  expect(fixture.writes[1].signal.aborted).toBe(true);
+  await act(async () => fixture.writes[1].reply());
+  expect(owner.title).toContain("Away");
 });

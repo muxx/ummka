@@ -58,6 +58,10 @@ export function AccountSessionWindow({
   const { cleanup, run } = workspace.exit;
   const code = cleanupCode(cleanup?.cause);
   const isMenu = page === "account";
+  const presenceAllowed =
+    workspace.policy.server.value?.userStatusesEnabled === true;
+  const availablePresence =
+    presenceAllowed && workspace.online ? currentPresence : undefined;
 
   useLayoutEffect(() => {
     if (choosingPresence) return;
@@ -74,7 +78,9 @@ export function AccountSessionWindow({
   useLayoutEffect(() => {
     if (choosingPresence) return;
     const menuFocus = returningFromPresence.current
-      ? presenceButton.current
+      ? presenceButton.current && !presenceButton.current.disabled
+        ? presenceButton.current
+        : heading.current
       : focusTeamChoice
         ? teamChoiceButton.current
         : heading.current;
@@ -129,7 +135,7 @@ export function AccountSessionWindow({
   if (choosingPresence)
     return (
       <OwnPresenceMenu
-        current={currentPresence}
+        current={availablePresence}
         observer={workspace.connection.presence}
         language={language}
         close={onDismiss}
@@ -224,12 +230,12 @@ export function AccountSessionWindow({
       <footer className="entry-session-actions">
         {isMenu ? (
           <>
-            {workspace.policy.server.value?.userStatusesEnabled === true && (
+            {presenceAllowed && (
               <button
                 ref={presenceButton}
                 className="entry-secondary"
                 type="button"
-                disabled={!workspace.online || !currentPresence}
+                disabled={!availablePresence}
                 onClick={() => setChoosingPresence(true)}
               >
                 {currentPresence

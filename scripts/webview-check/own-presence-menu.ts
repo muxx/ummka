@@ -9,10 +9,14 @@ export async function checkOwnPresenceMenu(
 ) {
   const ui = within(host);
   const original = draft.value;
-  const avatar = await ui.findByRole("button", {
-    name: "Account",
-    description: "Do not disturb",
-  });
+  const avatar = await ui
+    .findByRole("button", { name: "Account", description: "Do not disturb" })
+    .catch(() => {
+      const account = ui.queryByRole("button", { name: "Account" });
+      throw Error(
+        `Signed presence was not visible: document=${document.visibilityState}, online=${navigator.onLine}, profile=${account?.dataset.profile ?? "missing"}`,
+      );
+    });
   flushSync(() => fireEvent.click(avatar));
   const account = within(await ui.findByRole("dialog"));
   flushSync(() =>
