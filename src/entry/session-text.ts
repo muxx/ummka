@@ -1,6 +1,6 @@
 export const sessionText = {
   en: {
-    opening: "Opening ummka…",
+    opening: "Opening Ummka…",
     storage: "Couldn’t read or save this device’s account data.",
     retry: "Try again",
     waiting: "Continue in your browser",
@@ -16,7 +16,7 @@ export const sessionText = {
       "Couldn’t save your sign-in. Mattermost hasn’t confirmed that the new server session was closed.",
   },
   ru: {
-    opening: "Открываем ummka…",
+    opening: "Открываем Ummka…",
     storage:
       "Не удалось прочитать или сохранить данные аккаунта на устройстве.",
     retry: "Повторить",

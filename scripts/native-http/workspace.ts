@@ -58,6 +58,15 @@ const publicRoom = {
   purpose: "Release announcements",
   delete_at: 0,
 };
+const quickSwitchRooms = Array.from({ length: 14 }, (_, index) => {
+  const number = String(index + 1).padStart(2, "0");
+  return {
+    ...townRoom,
+    id: `quickswitch${number}`.padEnd(26, "0"),
+    name: `quick-switch-fixture-${number}`,
+    display_name: `Quick Switch fixture ${number}`,
+  };
+});
 
 const category = `channels_${member}_${team}`;
 const categoryPath = `users/me/teams/${team}/channels/categories`;
@@ -66,7 +75,7 @@ const customCategory = {
   user_id: member,
   team_id: team,
   type: "custom",
-  display_name: "Release plans",
+  display_name: "Teams",
   sorting: "manual",
   sort_order: 1,
   muted: false,
@@ -152,6 +161,8 @@ export type WorkspaceFixtureState = {
   customCategoryWrites?: number;
   customCategoryPresent?: boolean;
   customCategoryStaleRead?: boolean;
+  customCategoryMove?: boolean;
+  customCategoryDrag?: boolean;
   townFavorite?: boolean;
   checkedOwnPresence?: boolean;
   ownEarlierReply?: "lost" | "confirmed" | "deleted";
@@ -165,6 +176,7 @@ export async function respondToWorkspace(
   restoredPosting: boolean,
   {
     joinedPublicRoom = false,
+    exerciseQuickSwitch = false,
     systemLinks = false,
     acceptedThreadReply = false,
     ordinaryReadingThread = false,
@@ -177,6 +189,7 @@ export async function respondToWorkspace(
     groups = [],
   }: {
     joinedPublicRoom?: boolean;
+    exerciseQuickSwitch?: boolean;
     systemLinks?: boolean;
     acceptedThreadReply?: boolean;
     ordinaryReadingThread?: boolean;
@@ -234,6 +247,8 @@ export async function respondToWorkspace(
     assert.equal(visible.customCategoryPresent, true);
     visible.customCategoryWrites = 2;
     visible.customCategoryPresent = false;
+    visible.customCategoryMove = undefined;
+    visible.customCategoryDrag = undefined;
     return json({ status: "OK" }, "live-category-delete");
   }
   const showCustom =
@@ -390,6 +405,7 @@ export async function respondToWorkspace(
     );
   }
   const additionalRooms = [
+    ...(exerciseQuickSwitch ? quickSwitchRooms : []),
     ...(joinedPublicRoom ? [publicRoom] : []),
     ...(creation?.channel ? [creation.channel] : []),
   ];
@@ -461,7 +477,14 @@ export async function respondToWorkspace(
             collapsed: false,
             channel_ids: visible?.townFavorite ? [town] : [],
           },
-          ...(showCustom ? [customCategory] : []),
+          ...(showCustom
+            ? [
+                {
+                  ...customCategory,
+                  channel_ids: visible?.customCategoryMove ? [town] : [],
+                },
+              ]
+            : []),
           {
             id: category,
             user_id: member,
@@ -472,9 +495,13 @@ export async function respondToWorkspace(
             sort_order: 1,
             muted: false,
             collapsed: false,
-            channel_ids: joinedIds.filter(
-              (id) => !visible?.townFavorite || id !== town,
-            ),
+            channel_ids: visible?.customCategoryDrag
+              ? [design, town, ...joinedIds.slice(2)]
+              : joinedIds.filter(
+                  (id) =>
+                    id !== town ||
+                    (!visible?.townFavorite && !visible?.customCategoryMove),
+                ),
           },
           {
             id: directCategory,
@@ -774,6 +801,35 @@ export async function respondToWorkspace(
       sorting: string;
     }>;
     assert.equal(rows.length, 2);
+    const custom = rows.find((row) => row.id === customCategory.id);
+    if (custom) {
+      assert.equal(visible.customCategoryPresent, true);
+      const ordinary = rows.find((row) => row.id === category);
+      assert(ordinary);
+      assert.equal(ordinary.user_id, member);
+      assert.equal(ordinary.team_id, team);
+      assert.equal(ordinary.sorting, "manual");
+      if (visible.customCategoryMove) {
+        assert.equal(visible.customCategoryDrag, undefined);
+        assert.deepEqual(custom, customCategory);
+        assert.deepEqual(ordinary.channel_ids, [
+          design,
+          town,
+          ...joinedIds.slice(2),
+        ]);
+        visible.customCategoryMove = false;
+        visible.customCategoryDrag = true;
+        return json(rows, "live-category-drag");
+      }
+      assert.equal(visible.customCategoryMove, undefined);
+      assert.deepEqual(custom, { ...customCategory, channel_ids: [town] });
+      assert.deepEqual(
+        ordinary.channel_ids,
+        joinedIds.filter((id) => id !== town),
+      );
+      visible.customCategoryMove = true;
+      return json(rows, "live-category-move");
+    }
     const favorites = rows.find((row) => row.id === favoritesCategory);
     const others = rows.find((row) => row.id === category);
     assert(favorites && others);

@@ -129,7 +129,7 @@ export async function checkChannelsFrame() {
     const second = control('[data-open-thread="second"]');
     const brand = control(".channels-bar-brand");
     const mark = brand.querySelector("img");
-    if (isMobile !== Boolean(mark) || (mark && mark.alt !== "ummka"))
+    if (isMobile !== Boolean(mark) || (mark && mark.alt !== "Ummka"))
       throw Error("frame-brand-platform");
     await mark?.decode();
     const bar = control(".channels-bar");

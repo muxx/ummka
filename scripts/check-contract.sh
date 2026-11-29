@@ -141,6 +141,15 @@ attachments satisfies FileInfo[];
 // @ts-expect-error A post ID is required even when includeDeleted is absent.
 attachmentPosts.getFileInfosForPost({});
 declare const users: UsersApi;
+const autocomplete = await users.autocompleteUsers({ inTeam: "team", inChannel: "room", name: "", limit: 25 });
+autocomplete.users satisfies User[];
+autocomplete.outOfChannel satisfies User[] | undefined;
+// @ts-expect-error Autocomplete must specify a channel to avoid a global search.
+users.autocompleteUsers({ inTeam: "team", name: "al", limit: 25 });
+// @ts-expect-error Autocomplete must specify a workspace team even for private conversations.
+users.autocompleteUsers({ inChannel: "room", name: "al", limit: 25 });
+// @ts-expect-error Autocomplete passes an explicit per-bucket limit.
+users.autocompleteUsers({ inTeam: "team", inChannel: "room", name: "al" });
 (await users.getUsers({page: 0, perPage: 20, inTeam: "team", active: true})) satisfies User[];
 (await users.searchUsers({searchUsersRequest: {term: "name", teamId: "team", limit: 20, allowInactive: false}})) satisfies User[];
 // @ts-expect-error The search term is required.
@@ -351,6 +360,12 @@ teamChannels[0]?.lastRootPostAt satisfies number | undefined;
 const members = await channels.getChannelMembersForUser({ userId: "me", teamId: "team" });
 import type { TeamsApi } from "./compiled/index.js";
 declare const teams: TeamsApi;
+(await teams.getTeamsForUser({ userId: "me" }))[0]?.lastTeamIconUpdate satisfies number | undefined;
+(await teams.getTeamIcon({ teamId: "team", u: 1577934245000 })) satisfies Blob;
+// @ts-expect-error An icon belongs to one team.
+teams.getTeamIcon({});
+// @ts-expect-error Icon versions are millisecond numbers.
+teams.getTeamIcon({ teamId: "team", u: "1577934245000" });
 (await teams.addTeamMember({teamId: "team", addTeamMemberRequest: {teamId: "team", userId: "user"}})).teamId satisfies string | undefined;
 (await teams.removeTeamMember({teamId: "team", userId: "user"})).status satisfies string | undefined;
 // @ts-expect-error Mattermost compares the body team ID with the path.

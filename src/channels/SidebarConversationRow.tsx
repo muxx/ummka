@@ -49,12 +49,14 @@ export function SidebarConversationRow({
   choose,
   picked,
   pick,
+  moveHandle,
 }: {
   row: ReturnType<typeof conversationRow>;
   language: EntryLanguage;
   choose: (id: string, event: MouseEvent<HTMLButtonElement>) => void;
   picked?: boolean;
   pick?: (event: KeyboardEvent<HTMLButtonElement>) => void;
+  moveHandle?: boolean;
 }) {
   const text = workspaceCopy[language];
   const hasMentions = row.mentions > 0;
@@ -82,6 +84,7 @@ export function SidebarConversationRow({
       data-unread={row.unread || undefined}
       aria-pressed={picked || undefined}
       data-picked={picked || undefined}
+      data-sidebar-room-id={moveHandle ? row.id : undefined}
       onClick={(event) => choose(row.id, event)}
       onKeyDown={pick}
     >

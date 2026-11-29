@@ -7,13 +7,35 @@ import {
   PostToJSON,
   ResponseError,
 } from "../../vendor/mattermost/index.js";
+import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import {
   readThreadPage,
   type ThreadPageRequest,
 } from "../mattermost/thread-page.ts";
-import { openThreadReplyWindow } from "./thread-reply-window.ts";
+import { openThreadReplyWindow as openWithProfiles } from "./thread-reply-window.ts";
+import { authorsFor } from "./warm-author-profiles.ts";
+
+type ThreadAccount = Parameters<typeof openWithProfiles>[0];
+function openThreadReplyWindow(
+  account: Pick<ThreadAccount, "readThreadPage"> &
+    Partial<Pick<ThreadAccount, "readSavedProfiles">>,
+  ...position: Parameters<typeof openWithProfiles> extends [
+    unknown,
+    ...infer Args,
+  ]
+    ? Args
+    : never
+) {
+  return openWithProfiles(
+    {
+      readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
+      ...account,
+    },
+    ...position,
+  );
+}
 
 const channelId = "c".repeat(26),
   rootId = "r".repeat(26);
@@ -68,6 +90,167 @@ function pendingPage<T = ReturnType<typeof page>>() {
 const cursor = (row: LocalPost) => ({ id: row.id, createAt: row.createAt });
 const messages = (view: ReturnType<typeof openThreadReplyWindow>) =>
   view.getSnapshot().replies.map((r) => r.message);
+
+const diskAuthor = "v".repeat(26);
+const savedAuthor = channelProfile({
+  id: diskAuthor,
+  username: "saved",
+  updateAt: 100,
+});
+const savedProfiles = {
+  profiles: { [diskAuthor]: savedAuthor },
+  usernames: {},
+};
+
+test("publishes replies with only one local batch for the unknown visible authors", async () => {
+  const disk = { ...local("b", 130), userId: diskAuthor };
+  const unknown = { ...local("e", 160), userId: "w".repeat(26) };
+  const hidden = { ...local("f", 170), userId: "x".repeat(26) };
+  const stored = pendingPage<typeof savedProfiles>();
+  const account = {
+    readThreadPage: vi.fn(async () =>
+      page([
+        local("a", 125),
+        disk,
+        { ...disk, id: "d".repeat(26) },
+        unknown,
+        hidden,
+      ]),
+    ),
+    readSavedProfiles: vi.fn(() => stored.promise),
+  };
+  const authors = authorsFor(account);
+  const observed = authors.begin([root.userId]);
+  const catalog = channelProfile({ id: root.userId, username: "catalog" });
+  observed.publish([catalog.id], () => catalog, "server");
+  observed.stop();
+  const reader = openWithProfiles(account, scope);
+  reader.restrictHistory({ kind: "unavailable", postId: hidden.id });
+  const labels = authors.select([catalog.id, diskAuthor, unknown.userId]);
+  const frames: (string | undefined)[][] = [];
+  reader.subscribe(() => {
+    const { replies } = reader.getSnapshot();
+    if (replies.length)
+      frames.push(replies.map(({ userId }) => labels().get(userId)?.username));
+  });
+  const loading = reader.open();
+  await vi.waitFor(() =>
+    expect(account.readSavedProfiles).toHaveBeenCalledOnce(),
+  );
+  expect(account.readSavedProfiles).toHaveBeenCalledWith({
+    ids: [diskAuthor, unknown.userId],
+    usernames: [],
+  });
+  expect(frames).toEqual([]);
+  stored.resolve(savedProfiles);
+  await loading;
+  expect(reader.getSnapshot().savedAuthorsPrepared).toBe(true);
+  expect(frames).toEqual([["catalog", "saved", "saved", undefined]]);
+
+  const kept = reader.retain();
+  reader.close();
+  account.readThreadPage.mockResolvedValueOnce(page([]));
+  const reopened = openWithProfiles(
+    account,
+    scope,
+    undefined,
+    undefined,
+    kept ?? undefined,
+  );
+  expect(reopened.getSnapshot().replies).toHaveLength(4);
+  expect(labels().get(diskAuthor)?.username).toBe("saved");
+  await reopened.open();
+  expect(account.readSavedProfiles).toHaveBeenCalledOnce();
+  reopened.close();
+});
+
+test("a later profile receipt and a reply deletion stay effective during a held local read", async () => {
+  const removed = { ...local("e", 160), userId: "w".repeat(26) };
+  const stored = pendingPage<typeof savedProfiles>();
+  const account = {
+    readThreadPage: async () =>
+      page([{ ...local("b", 130), userId: diskAuthor }, removed]),
+    readSavedProfiles: vi.fn(() => stored.promise),
+  };
+  const reader = openWithProfiles(account, scope);
+  const loading = reader.open();
+  await vi.waitFor(() =>
+    expect(account.readSavedProfiles).toHaveBeenCalledOnce(),
+  );
+  reader.restrictHistory({ kind: "unavailable", postId: removed.id });
+  const authors = authorsFor(account);
+  const visible = authors.begin([diskAuthor]);
+  const newer = { ...savedAuthor, firstName: "New", nameObservation: "8" };
+  visible.publish([diskAuthor], () => newer, "server");
+  visible.stop();
+  const inaccessible = channelProfile({
+    id: removed.userId,
+    username: "removed",
+  });
+  stored.resolve({
+    ...savedProfiles,
+    profiles: { ...savedProfiles.profiles, [removed.userId]: inaccessible },
+  });
+  await loading;
+  expect(messages(reader)).toEqual(["b"]);
+  expect(authors.select([diskAuthor])().get(diskAuthor)).toBe(newer);
+  expect(authors.select([removed.userId])().has(removed.userId)).toBe(false);
+  reader.close();
+});
+
+test.each(["close", "forbidden"] as const)(
+  "drops the prepared page and its profiles after %s",
+  async (outcome) => {
+    const stored = pendingPage<typeof savedProfiles>();
+    const account = {
+      readThreadPage: async () =>
+        page([{ ...local("b", 130), userId: diskAuthor }]),
+      readSavedProfiles: vi.fn(() => stored.promise),
+    };
+    const reader = openWithProfiles(account, scope);
+    const loading = reader.open();
+    await vi.waitFor(() =>
+      expect(account.readSavedProfiles).toHaveBeenCalledOnce(),
+    );
+    if (outcome === "close") reader.close();
+    else reader.unavailable("forbidden");
+    stored.resolve(savedProfiles);
+    await loading;
+    expect(reader.getSnapshot().replies).toEqual([]);
+    expect(authorsFor(account).knows(diskAuthor)).toBe(false);
+  },
+);
+
+test("keeps accepted replies when local profiles are unavailable and stops on account retirement", async () => {
+  const readThreadPage = async () =>
+    page([{ ...local("b", 130), userId: diskAuthor }]);
+  const degraded = openWithProfiles(
+    {
+      readThreadPage,
+      readSavedProfiles: vi
+        .fn()
+        .mockRejectedValue("history_storage_unavailable"),
+    },
+    scope,
+  );
+  await degraded.open();
+  expect(messages(degraded)).toEqual(["b"]);
+  expect(degraded.getSnapshot().savedAuthorsPrepared).toBe(true);
+  degraded.close();
+
+  const retired = openWithProfiles(
+    {
+      readThreadPage,
+      readSavedProfiles: vi.fn().mockRejectedValue("session_unavailable"),
+    },
+    scope,
+  );
+  await retired.open();
+  expect(retired.getSnapshot()).toMatchObject({
+    unavailable: "session",
+    replies: [],
+  });
+});
 
 test("parks a bounded interval around the visible reply and quietly reads after its last cursor", async () => {
   const rows = Array.from({ length: 180 }, (_, index) => ({

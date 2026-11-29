@@ -72,6 +72,9 @@ export async function checkAccountResponses(
         check(profile?.username === "fixture", "neighbor-has-saved-profile");
         await invoke("store_channel_profiles", {
           rid: locked.rid,
+          load: await invoke<number>("begin_channel_profile_load", {
+            rid: locked.rid,
+          }),
           profiles: [profile],
         });
         check(

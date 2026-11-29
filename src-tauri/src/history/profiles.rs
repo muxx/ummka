@@ -1,4 +1,4 @@
-use super::{AccountHistory, HistoryError};
+use super::{AccountHistory, HistoryError, HistoryOwner, posts::reserve_observation};
 use crate::rest::is_mattermost_id;
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,8 @@ pub struct ChannelProfile {
     pub is_bot: bool,
     pub is_guest: bool,
     pub remote_username: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_observation: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -36,18 +38,27 @@ pub struct ProfileLookup {
     pub usernames: BTreeMap<String, String>,
 }
 
+pub(crate) struct ProfileLoad {
+    owner: HistoryOwner,
+    order: i64,
+}
+
 const BY_ID: &str = "SELECT id, username, first_name, last_name, nickname, position, update_at,
-    delete_at, last_picture_update, is_bot, is_guest, remote_username FROM channel_profile WHERE id = ?1";
+    delete_at, last_picture_update, is_bot, is_guest, remote_username, name_observation FROM channel_profile WHERE id = ?1";
 const BY_NAME: &str = "SELECT id FROM channel_profile WHERE username = ?1 LIMIT 2";
 const UPSERT: &str = "INSERT INTO channel_profile(id, username, first_name, last_name, nickname, position,
-    update_at, delete_at, last_picture_update, is_bot, is_guest, remote_username)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+    update_at, delete_at, last_picture_update, is_bot, is_guest, remote_username, name_observation)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
     ON CONFLICT(id) DO UPDATE SET username=excluded.username, first_name=excluded.first_name,
     last_name=excluded.last_name, nickname=excluded.nickname, position=excluded.position,
     update_at=excluded.update_at, delete_at=excluded.delete_at, last_picture_update=excluded.last_picture_update,
-    is_bot=excluded.is_bot, is_guest=excluded.is_guest, remote_username=excluded.remote_username
+    is_bot=excluded.is_bot, is_guest=excluded.is_guest, remote_username=excluded.remote_username,
+    name_observation=excluded.name_observation
     WHERE excluded.update_at IS NOT NULL
       AND (channel_profile.update_at IS NULL OR excluded.update_at > channel_profile.update_at)";
+const UPDATE_NAME: &str =
+    "UPDATE channel_profile SET first_name=?3,last_name=?4,name_observation=?5
+    WHERE id=?1 AND update_at=?2 AND (name_observation IS NULL OR name_observation < ?5)";
 
 impl ChannelProfile {
     fn valid(&self) -> bool {
@@ -76,12 +87,32 @@ impl ChannelProfile {
             is_bot: row.get(9)?,
             is_guest: row.get(10)?,
             remote_username: row.get(11)?,
+            name_observation: row
+                .get::<_, Option<i64>>(12)?
+                .map(|order| order.to_string()),
         })
     }
 }
 
 impl AccountHistory {
-    pub fn store_profiles(&mut self, rows: &[ChannelProfile]) -> Result<(), HistoryError> {
+    pub(crate) fn begin_profile_load(&mut self) -> Result<ProfileLoad, HistoryError> {
+        let owner = self.owner.clone();
+        self.write(|tx| {
+            Ok(ProfileLoad {
+                owner,
+                order: reserve_observation(tx)?,
+            })
+        })
+    }
+
+    pub(crate) fn store_profiles(
+        &mut self,
+        load: ProfileLoad,
+        rows: Vec<ChannelProfile>,
+    ) -> Result<Vec<ChannelProfile>, HistoryError> {
+        if self.owner != load.owner {
+            return Err(HistoryError::StaleOwner);
+        }
         let mut seen = HashSet::with_capacity(rows.len());
         if !rows
             .iter()
@@ -91,8 +122,12 @@ impl AccountHistory {
         }
         self.write(|tx| {
             let mut insert = tx.prepare_cached(UPSERT)?;
-            for profile in rows {
-                insert.execute(params![
+            let mut update_name = tx.prepare_cached(UPDATE_NAME)?;
+            let mut by_id = tx.prepare_cached(BY_ID)?;
+            let mut observed = Vec::with_capacity(rows.len());
+            for mut profile in rows {
+                let order = profile.update_at.map(|_| load.order);
+                let inserted = insert.execute(params![
                     profile.id,
                     profile.username,
                     profile.first_name,
@@ -104,10 +139,35 @@ impl AccountHistory {
                     profile.last_picture_update,
                     profile.is_bot,
                     profile.is_guest,
-                    profile.remote_username
+                    profile.remote_username,
+                    order,
                 ])?;
+                profile.name_observation = None;
+                if let (Some(revision), Some(order)) = (profile.update_at, order) {
+                    if inserted != 0
+                        || update_name.execute(params![
+                            profile.id,
+                            revision,
+                            profile.first_name,
+                            profile.last_name,
+                            order,
+                        ])? != 0
+                    {
+                        profile.name_observation = Some(order.to_string());
+                    } else {
+                        let accepted = by_id.query_row([&profile.id], ChannelProfile::from_row)?;
+                        if accepted.update_at == Some(revision) {
+                            profile.first_name = accepted.first_name;
+                            profile.last_name = accepted.last_name;
+                            profile.name_observation = accepted.name_observation;
+                        } else {
+                            profile = accepted;
+                        }
+                    }
+                }
+                observed.push(profile);
             }
-            Ok(())
+            Ok(observed)
         })
     }
 

@@ -97,7 +97,10 @@ export async function checkPostWebhookOrigin(
     },
   });
   const thread = openThreadReplyWindow(
-    { readThreadPage: (query, signal) => readThreadPage(posts, query, signal) },
+    {
+      readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
+      readThreadPage: (query, signal) => readThreadPage(posts, query, signal),
+    },
     { channelId, rootId: webhookId, collapsedThreads: true },
   );
   try {

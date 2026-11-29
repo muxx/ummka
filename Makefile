@@ -25,8 +25,8 @@ check-macos: .check-tools/installed
 	npm run unused
 	npm test
 	npm run tauri -- build --bundles app -- --locked
-	codesign --verify --deep --strict src-tauri/target/release/bundle/macos/ummka.app
-	codesign -d --entitlements :- src-tauri/target/release/bundle/macos/ummka.app/Contents/XPCServices/Reader.xpc | plutil -convert json -o - - | jq -es '. == [{"com.apple.security.app-sandbox": true}]'
+	codesign --verify --deep --strict src-tauri/target/release/bundle/macos/Ummka.app
+	codesign -d --entitlements :- src-tauri/target/release/bundle/macos/Ummka.app/Contents/XPCServices/Reader.xpc | plutil -convert json -o - - | jq -es '. == [{"com.apple.security.app-sandbox": true}]'
 	cd src-tauri && cargo fmt --all -- --check
 	cd src-tauri && cargo clippy --all-targets --all-features --locked -- -D warnings
 	cd src-tauri && cargo test --locked
@@ -36,7 +36,7 @@ check-macos: .check-tools/installed
 	$(MAKE) package-macos
 
 package-macos:
-	bash scripts/package-macos.sh src-tauri/target/release/bundle/macos/ummka.app artifacts/ummka-macos-arm64.zip
+	bash scripts/package-macos.sh src-tauri/target/release/bundle/macos/Ummka.app artifacts/ummka-macos-arm64.zip
 
 check-android: check-android-package check-android-http
 
@@ -45,6 +45,10 @@ check-android-package:
 	mkdir -p artifacts
 	cp src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk artifacts/ummka-android-arm64-debug.apk
 	"$(ANDROID_HOME)/build-tools/36.0.0/apksigner" verify artifacts/ummka-android-arm64-debug.apk
+	"$(ANDROID_HOME)/build-tools/36.0.0/aapt" dump badging artifacts/ummka-android-arm64-debug.apk | awk '\
+		/^application-label:/ { app = $$0 == "application-label:\047Ummka\047" } \
+		/^launchable-activity:/ { launcher = / label=\047Ummka\047 / } \
+		END { if (!(app && launcher)) { print "Expected Ummka application and launcher labels." > "/dev/stderr"; exit 1 } }'
 	sh scripts/check-pdfium-apk.sh artifacts/ummka-android-arm64-debug.apk arm64-v8a
 
 check-android-http:

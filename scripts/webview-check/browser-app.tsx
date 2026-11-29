@@ -406,7 +406,7 @@ async function checkBrowserWorkspace(
     checkChannelFavorite(host, townDraft, true),
   );
   await fixtureStep("sidebar-custom-category", () =>
-    checkSidebarCategory(host, townDraft, true),
+    checkSidebarCategory(host, townDraft, "android"),
   );
   openThreadFromMessageMenu(townActions);
   const thread = await ui.findByRole("complementary", { name: "Thread" });

@@ -8,6 +8,22 @@ export const sidebarCategoryCopy = {
     remove: "Delete category",
     removeButton: "Delete",
     move: "Move to…",
+    moving: "Moving…",
+    moveLifted: (name: string, count: number) =>
+      count > 1
+        ? `Lifted ${count} selected conversations.`
+        : `Lifted “${name}”.`,
+    movePosition: (name: string, at: number, total: number) =>
+      `${name}, ${at} of ${total}.`,
+    moveCancelled: "Move cancelled.",
+    offlineMove:
+      "No connection. Move the channels when the connection returns.",
+    moveUnconfirmed: "Could not confirm the move. Check the category list.",
+    notMoved: "The move was not confirmed.",
+    movePlacementChanged: "The category list changed after the move.",
+    partlyMovedTo: (count: number, all: number, name: string) =>
+      `“${name}” now contains ${count} of ${all} selected conversations.`,
+    movedTo: (count: number, name: string) => `Moved ${count} to “${name}”.`,
     name: "Category name",
     cancel: "Cancel",
     back: "Back",
@@ -76,6 +92,21 @@ export const sidebarCategoryCopy = {
     remove: "Удалить категорию",
     removeButton: "Удалить",
     move: "Переместить в…",
+    moving: "Перемещаем…",
+    moveLifted: (name: string, count: number) =>
+      count > 1 ? `Подняты выбранные: ${count}.` : `«${name}» поднят.`,
+    movePosition: (name: string, at: number, total: number) =>
+      `${name}, ${at} из ${total}.`,
+    moveCancelled: "Перемещение отменено.",
+    offlineMove: "Нет подключения. Переместите каналы, когда связь вернётся.",
+    moveUnconfirmed:
+      "Не удалось подтвердить перенос. Проверьте список категорий.",
+    notMoved: "Перенос не подтверждён.",
+    movePlacementChanged: "Список категорий изменился после переноса.",
+    partlyMovedTo: (count: number, all: number, name: string) =>
+      `В категории «${name}» теперь ${count} из ${all} выбранных бесед.`,
+    movedTo: (count: number, name: string) =>
+      `Перенесено: ${count}, «${name}».`,
     name: "Название категории",
     cancel: "Отмена",
     back: "Назад",

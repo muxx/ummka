@@ -12,15 +12,15 @@ npm ci
 make check-macos
 install_dir=$(mktemp -d)
 ditto -x -k artifacts/ummka-macos-arm64.zip "$install_dir"
-open "$install_dir/ummka.app"
+open "$install_dir/Ummka.app"
 ```
 
-The first run downloads pinned versions of actionlint, ShellCheck, Trivy and jq into `.check-tools/`. To keep the locally built app, move the extracted `ummka.app` to Applications in Finder. For live frontend editing, run `npm run tauri -- dev`.
+The first run downloads pinned versions of actionlint, ShellCheck, Trivy and jq into `.check-tools/`. To keep the locally built app, move the extracted `Ummka.app` to Applications in Finder. For live frontend editing, run `npm run tauri -- dev`.
 To test the native PDF reader, launch the signed application bundle. macOS starts the PDFKit service in its `Contents/XPCServices` directory.
 
 ```sh
 npm run tauri -- build --bundles app -- --locked
-open src-tauri/target/release/bundle/macos/ummka.app
+open src-tauri/target/release/bundle/macos/Ummka.app
 ```
 
 The GitHub Actions ZIP is a development build. Tauri signs the bundle ad hoc by default. To use an Apple signing identity configured on your Mac, set `APPLE_SIGNING_IDENTITY` before building. For an internet release outside the App Store, Gatekeeper expects a Developer ID–signed, notarized app. [Apple notarization requirements](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
@@ -39,7 +39,7 @@ make check-android-package
 
 Gradle downloads the pinned GitHub CLI verifier and the selected PDFium archives into its dependency cache during the first Android build. Signature verification uses the checked-in evidence and works without a GitHub account. A warmed cache supports offline verification. [Android PDFium supply](../vendor/pdfium-android/README.md)
 
-The APK uses Gradle's local debug signing key. Open **ummka** from the launcher on an ARM64 device or emulator.
+The APK uses Gradle's local debug signing key. Open **Ummka** from the launcher on an ARM64 device or emulator.
 
 `make check-android` builds the APK and verifies the native HTTP client on a disposable Android API 36 emulator. The network tests use the system OpenSSL CLI to generate temporary certificates. Install the emulator and its system image, replacing `arm64-v8a` with `x86_64` on an x86_64 host. The check packages all four Android ABIs in one release APK and verifies its PDFium libraries and licenses before installing it on the selected emulator.
 

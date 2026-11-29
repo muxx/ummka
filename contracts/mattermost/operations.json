@@ -52,6 +52,12 @@
   {
     "file": "teams.yaml",
     "method": "GET",
+    "path": "/api/v4/teams/{team_id}/image",
+    "id": "GetTeamIcon"
+  },
+  {
+    "file": "teams.yaml",
+    "method": "GET",
     "path": "/api/v4/users/{user_id}/teams/members",
     "id": "GetTeamMembersForUser"
   },
@@ -281,6 +287,13 @@
     "method": "GET",
     "path": "/api/v4/users",
     "id": "GetUsers",
+    "selfOnly": true
+  },
+  {
+    "file": "users.yaml",
+    "method": "GET",
+    "path": "/api/v4/users/autocomplete",
+    "id": "AutocompleteUsers",
     "selfOnly": true
   },
   {

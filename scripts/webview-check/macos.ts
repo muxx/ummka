@@ -339,10 +339,10 @@ export async function checkMacWebview(
     });
     if (isGitHubHostedMac(process.platform, env)) {
       const bundle = join(dir, "BrowserCheck.app");
-      await cp("src-tauri/target/release/bundle/macos/ummka.app", bundle, {
+      await cp("src-tauri/target/release/bundle/macos/Ummka.app", bundle, {
         recursive: true,
       });
-      const executable = join(bundle, "Contents", "MacOS", "ummka");
+      const executable = await macWebviewExecutable(bundle);
       await copyFile("src-tauri/target/release/ummka", executable);
       await exec("/usr/bin/codesign", ["--force", "--sign", "-", bundle]);
       const picker = await exec(executable, [], {
