@@ -1,0 +1,363 @@
+use super::{RestConnection, TransportError, is_mattermost_id};
+use crate::history::{AccountHistory, CardImageVisibility, HistoryError};
+use crate::native_http::limited_body;
+use crate::sessions::AccountSessions;
+use reqwest::{Method, Request, StatusCode};
+use serde_json::Value;
+use std::{
+    fmt,
+    sync::{Arc, Mutex},
+};
+use tokio::sync::{Mutex as AsyncMutex, OnceCell};
+use tokio_util::sync::CancellationToken;
+
+#[cfg(test)]
+mod tests;
+
+// A direct post can carry up to 800,000 serialized property runes and an image
+// metadata map with the original URLs as keys. Keep the complete read bounded.
+const MAX_POST_BYTES: usize = 8 * 1024 * 1024;
+const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardImageRole {
+    AuthorIcon,
+    Thumbnail,
+    Image,
+    FooterIcon,
+}
+
+impl CardImageRole {
+    const ALL: [Self; 4] = [
+        Self::AuthorIcon,
+        Self::Thumbnail,
+        Self::Image,
+        Self::FooterIcon,
+    ];
+
+    fn field(self) -> &'static str {
+        match self {
+            Self::AuthorIcon => "author_icon",
+            Self::Thumbnail => "thumb_url",
+            Self::Image => "image_url",
+            Self::FooterIcon => "footer_icon",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardImageDimensions {
+    pub width: u64,
+    pub height: u64,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct CardImageSource {
+    pub url: String,
+    pub dimensions: Option<CardImageDimensions>,
+}
+
+impl fmt::Debug for CardImageSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CardImageSource")
+            .field("dimensions", &self.dimensions)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CardImagePlace {
+    pub card: usize,
+    pub role: CardImageRole,
+}
+
+type Card = [Option<CardImageSource>; CardImageRole::ALL.len()];
+
+// Each object in the projected attachment list reserves its position.
+#[derive(Clone, PartialEq, Eq)]
+struct SignedCardImages(Vec<Card>);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CardImageError {
+    InvalidTarget,
+    UnexpectedPost,
+    Unavailable,
+    Superseded,
+    Transport(TransportError),
+}
+
+impl fmt::Display for CardImageError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidTarget => f.write_str("Invalid card image target"),
+            Self::UnexpectedPost => f.write_str("Invalid signed post response"),
+            Self::Unavailable => f.write_str("Post unavailable for card image selection"),
+            Self::Superseded => f.write_str("Card image observation has changed"),
+            Self::Transport(cause) => cause.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for CardImageError {}
+
+impl From<TransportError> for CardImageError {
+    fn from(error: TransportError) -> Self {
+        Self::Transport(error)
+    }
+}
+
+/// A native consumer's visible post, tied to one signed connection.
+pub struct CardImageWindow<'a> {
+    connection: &'a RestConnection,
+    history: Arc<AsyncMutex<AccountHistory>>,
+    channel_id: String,
+    post_id: String,
+    active: Mutex<Option<(i64, CancellationToken)>>,
+}
+
+/// Reuse this observation on redraw. Open a new one when the visible cards change.
+pub struct CardImageObservation<'a> {
+    window: &'a CardImageWindow<'a>,
+    update_at: i64,
+    lifetime: CancellationToken,
+    confirmed: OnceCell<Result<(CardImageVisibility, SignedCardImages), CardImageError>>,
+}
+
+impl CardImageWindow<'_> {
+    pub fn observe(&self, update_at: i64) -> Result<CardImageObservation<'_>, CardImageError> {
+        if !u64::try_from(update_at).is_ok_and(|value| (1..=MAX_SAFE_INTEGER).contains(&value)) {
+            return Err(CardImageError::InvalidTarget);
+        }
+        let mut active = self.active.lock().unwrap();
+        if active
+            .as_ref()
+            .is_some_and(|(version, _)| update_at < *version)
+        {
+            return Err(CardImageError::Superseded);
+        }
+        let lifetime = self.connection.lifetime().child_token();
+        if let Some((_, previous)) = active.replace((update_at, lifetime.clone())) {
+            previous.cancel();
+        }
+        Ok(CardImageObservation {
+            window: self,
+            update_at,
+            lifetime,
+            confirmed: OnceCell::new(),
+        })
+    }
+
+    /// End the current observation when the target closes or becomes unavailable.
+    pub fn invalidate(&self) {
+        if let Some((_, lifetime)) = self.active.lock().unwrap().take() {
+            lifetime.cancel();
+        }
+    }
+
+    async fn visibility(&self) -> Result<CardImageVisibility, CardImageError> {
+        let mut history = self.history.clone().lock_owned().await;
+        let channel = self.channel_id.clone();
+        let post = self.post_id.clone();
+        tauri::async_runtime::spawn_blocking(move || history.card_image_visibility(&channel, &post))
+            .await
+            .map_err(|_| TransportError::HistoryStorageUnavailable)?
+            .map_err(|error| match error {
+                HistoryError::StaleOwner => TransportError::SessionUnavailable,
+                _ => TransportError::HistoryStorageUnavailable,
+            })
+            .map_err(CardImageError::Transport)
+    }
+}
+
+impl CardImageObservation<'_> {
+    /// Return sources in requested order using one GET for the entire observation.
+    pub async fn select(
+        &self,
+        places: &[CardImagePlace],
+    ) -> Result<Vec<Option<CardImageSource>>, CardImageError> {
+        if places.is_empty() {
+            return Ok(Vec::new());
+        }
+        let window = self.window;
+        tokio::select! {
+            biased;
+            _ = self.lifetime.cancelled() => {
+                if window.connection.owner.is_cancelled() {
+                    Err(TransportError::SessionUnavailable.into())
+                } else {
+                    Err(CardImageError::Superseded)
+                }
+            }
+            result = self.select_current(places) => result,
+        }
+    }
+
+    async fn select_current(
+        &self,
+        places: &[CardImagePlace],
+    ) -> Result<Vec<Option<CardImageSource>>, CardImageError> {
+        let window = self.window;
+        let (before, cards) = self
+            .confirmed
+            .get_or_init(|| async {
+                let visibility = window.visibility().await?;
+                self.check_version(&visibility)?;
+                let cards = window
+                    .connection
+                    .read_signed_card_images(&window.channel_id, &window.post_id, self.update_at)
+                    .await?;
+                Ok((visibility, cards))
+            })
+            .await
+            .as_ref()
+            .map_err(Clone::clone)?;
+        let current = window.visibility().await?;
+        self.check_version(&current)?;
+        if (before.post_version.is_some() && current.post_version.is_none())
+            || (current.departed && !before.departed)
+        {
+            return Err(CardImageError::Unavailable);
+        }
+        if before.membership_revision != current.membership_revision
+            || before.departed != current.departed
+            || (current.post_version.is_none()
+                && before.deletion_revision != current.deletion_revision)
+        {
+            return Err(CardImageError::Superseded);
+        }
+        Ok(places
+            .iter()
+            .map(|place| {
+                cards
+                    .0
+                    .get(place.card)
+                    .and_then(|card| card[place.role as usize].clone())
+            })
+            .collect())
+    }
+
+    fn check_version(&self, visibility: &CardImageVisibility) -> Result<(), CardImageError> {
+        if visibility
+            .post_version
+            .is_some_and(|current| current > self.update_at)
+        {
+            return Err(CardImageError::Superseded);
+        }
+        Ok(())
+    }
+}
+
+impl Drop for CardImageObservation<'_> {
+    fn drop(&mut self) {
+        self.lifetime.cancel();
+    }
+}
+
+fn dimensions(value: &Value) -> Option<CardImageDimensions> {
+    let dimension = |key| {
+        value
+            .get(key)?
+            .as_u64()
+            .filter(|value| (1..=MAX_SAFE_INTEGER).contains(value))
+    };
+    Some(CardImageDimensions {
+        width: dimension("width")?,
+        height: dimension("height")?,
+    })
+}
+
+fn post_images(
+    bytes: &[u8],
+    channel_id: &str,
+    post_id: &str,
+    update_at: i64,
+) -> Result<SignedCardImages, CardImageError> {
+    let post: Value = serde_json::from_slice(bytes).map_err(|_| CardImageError::UnexpectedPost)?;
+    if post["id"].as_str() != Some(post_id) || post["channel_id"].as_str() != Some(channel_id) {
+        return Err(CardImageError::UnexpectedPost);
+    }
+    match post["delete_at"].as_i64() {
+        Some(0) => {}
+        Some(deleted) if deleted > 0 => return Err(CardImageError::Unavailable),
+        _ => return Err(CardImageError::UnexpectedPost),
+    }
+    if post["update_at"].as_i64() != Some(update_at) {
+        return Err(CardImageError::Superseded);
+    }
+    let metadata = &post["metadata"];
+    let mut cards = Vec::new();
+    if metadata["embeds"][0]["type"].as_str() == Some("message_attachment")
+        && let Some(attachments) = post["props"]["attachments"].as_array()
+    {
+        let images = &metadata["images"];
+        for card in attachments.iter().filter(|value| value.is_object()) {
+            cards.push(CardImageRole::ALL.map(|role| {
+                let url = card[role.field()].as_str().filter(|url| !url.is_empty())?;
+                Some(CardImageSource {
+                    url: url.to_owned(),
+                    dimensions: dimensions(&images[url]),
+                })
+            }));
+        }
+    }
+    Ok(SignedCardImages(cards))
+}
+
+impl RestConnection {
+    pub async fn card_image_window(
+        &self,
+        sessions: &AccountSessions,
+        channel_id: &str,
+        post_id: &str,
+    ) -> Result<CardImageWindow<'_>, CardImageError> {
+        if !is_mattermost_id(channel_id) || !is_mattermost_id(post_id) {
+            return Err(CardImageError::InvalidTarget);
+        }
+        let history = self.open_history(sessions).await?;
+        Ok(CardImageWindow {
+            connection: self,
+            history: Arc::new(AsyncMutex::new(history)),
+            channel_id: channel_id.to_owned(),
+            post_id: post_id.to_owned(),
+            active: Mutex::default(),
+        })
+    }
+
+    async fn read_signed_card_images(
+        &self,
+        channel_id: &str,
+        post_id: &str,
+        update_at: i64,
+    ) -> Result<SignedCardImages, CardImageError> {
+        if self.account.is_none() || self.owner.is_cancelled() {
+            return Err(CardImageError::Transport(
+                TransportError::SessionUnavailable,
+            ));
+        }
+        let mut url = self.base.clone();
+        url.path_segments_mut()
+            .expect("the selected installation has an origin")
+            .pop_if_empty()
+            .extend(["api", "v4", "posts", post_id]);
+        let mut response = self
+            .send(Request::new(Method::GET, url))
+            .await
+            .map_err(CardImageError::Transport)?;
+        match response.status() {
+            StatusCode::OK => {}
+            StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
+                return Err(CardImageError::Unavailable);
+            }
+            StatusCode::UNAUTHORIZED => {
+                return Err(CardImageError::Transport(
+                    TransportError::SessionUnavailable,
+                ));
+            }
+            _ => return Err(CardImageError::UnexpectedPost),
+        }
+        let bytes = limited_body(&mut response, MAX_POST_BYTES)
+            .await
+            .ok_or(CardImageError::UnexpectedPost)?;
+        post_images(&bytes, channel_id, post_id, update_at)
+    }
+}
