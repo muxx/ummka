@@ -24,7 +24,7 @@ function onVisibility(changed: () => void) {
   return () => document.removeEventListener("visibilitychange", changed);
 }
 
-function currentBadge(
+export function currentBadge(
   row: ReturnType<Presence["get"]>,
 ): OwnPresence | undefined {
   switch (row?.status) {

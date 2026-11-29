@@ -1,7 +1,7 @@
 import type { ReactNode, RefObject } from "react";
 import "./context-panel.css";
 
-type Action = { label: string; run: () => void };
+type Action = { label: string; run: () => void; disabled?: boolean };
 
 export function ContextPanelHeader({
   id,
@@ -43,6 +43,7 @@ export function ContextPanelHeader({
           type="button"
           aria-label={back.label}
           title={back.label}
+          disabled={back.disabled}
           onClick={back.run}
         >
           <svg
@@ -95,6 +96,7 @@ export function ContextPanelHeader({
               type="button"
               aria-label={close.label}
               title={close.label}
+              disabled={close.disabled}
               onClick={close.run}
             >
               <svg

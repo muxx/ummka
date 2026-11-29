@@ -381,7 +381,11 @@ export function webviewServers(
   const channelId = "c".repeat(26);
   const groupId = "g".repeat(26);
   let groupOpenedAt: string | undefined;
-  const liveVisibility: { selfOpenedAt?: string; ownPresence?: "away" } = {};
+  const liveVisibility: {
+    selfOpenedAt?: string;
+    ownPresence?: "away";
+    checkedOwnPresence?: boolean;
+  } = {};
   let presenceBack = false;
   const collections = collectionFixture(channelId, userId);
   const teamReads = new Map<
@@ -1987,6 +1991,7 @@ export function webviewServers(
         workspace !== "background-thread-totals" &&
         workspace !== "live-own-presence" &&
         workspace !== "live-own-presence-write" &&
+        workspace !== "live-own-presence-readback" &&
         (workspace !== "info-channel-members" || !visits.includes(workspace))
       )
         visits.push(workspace);
@@ -3136,6 +3141,10 @@ export function webviewServers(
       emojiCatalog.verify();
       originalAcquisition.verify(platform);
       assert.equal(liveVisibility.ownPresence, "away");
+      assert(
+        liveVisibility.checkedOwnPresence,
+        "Missing signed owner-only presence readback",
+      );
       assert(presenceBack, "Missing native presence duration Back");
       assert.deepEqual(originalRestartRequests, [
         ...(platform === "android" ? [originalRestartPolicy] : []),

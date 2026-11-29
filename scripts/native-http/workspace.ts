@@ -11,6 +11,7 @@ import {
   emojiCatalogIds,
   emojiCatalogPng,
 } from "./emoji-catalog-fixture-data.ts";
+import { truncateStatusAcknowledgement } from "./own-status-write.ts";
 
 const team = "Team0123456789012345678901";
 const town = "c".repeat(26);
@@ -146,7 +147,11 @@ export async function respondToWorkspace(
     ordinaryReadingThread?: boolean;
     browserToken?: string;
     creation?: { channel?: typeof publicRoom };
-    visible?: { selfOpenedAt?: string; ownPresence?: "away" };
+    visible?: {
+      selfOpenedAt?: string;
+      ownPresence?: "away";
+      checkedOwnPresence?: boolean;
+    };
     groups?: readonly FixtureGroup[];
   } = {},
 ): Promise<string | undefined> {
@@ -502,16 +507,8 @@ export async function respondToWorkspace(
     assert.equal(visible.ownPresence, undefined);
     assert.deepEqual(await readJson(req), { user_id: member, status: "away" });
     visible.ownPresence = "away";
-    return json(
-      {
-        user_id: member,
-        status: "away",
-        manual: true,
-        last_activity_at: 0,
-        dnd_end_time: 0,
-      },
-      "live-own-presence-write",
-    );
+    truncateStatusAcknowledgement(res);
+    return "live-own-presence-write";
   }
   const ownPresence = path === "users/status/ids";
   const post =
@@ -746,17 +743,20 @@ export async function respondToWorkspace(
     }
     if (ownPresence) {
       assert.deepEqual(body, [member]);
+      const checking =
+        visible?.ownPresence === "away" && !visible.checkedOwnPresence;
+      if (checking) visible.checkedOwnPresence = true;
       return json(
         [
           {
             user_id: member,
-            status: visible?.ownPresence ?? "dnd",
+            status: visible ? (visible.ownPresence ?? "ooo") : "dnd",
             manual: true,
             last_activity_at: 0,
             dnd_end_time: 0,
           },
         ],
-        "live-own-presence",
+        checking ? "live-own-presence-readback" : "live-own-presence",
       );
     }
     if (searchPosts || searchFiles) {

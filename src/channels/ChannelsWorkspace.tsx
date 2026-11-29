@@ -303,6 +303,10 @@ export function ChannelsWorkspace({
   const [accountOverlay, setAccountOverlay] = useState<AccountOverlay | null>(
     null,
   );
+  const [presenceAnnouncement, setPresenceAnnouncement] = useState<{
+    rid: number;
+    value: string;
+  }>();
   const accountOverlayReturn = useRef<HTMLButtonElement | null>(null);
   const [recipientDialog, setRecipientDialog] = useState<{
     opener: HTMLButtonElement;
@@ -3725,6 +3729,9 @@ export function ChannelsWorkspace({
                   }
                   onDismiss={closed}
                   currentPresence={currentPresence}
+                  onPresenceAnnouncement={(value) =>
+                    setPresenceAnnouncement({ rid: connection.rid, value })
+                  }
                 />
               )
             : undefined
@@ -3778,6 +3785,7 @@ export function ChannelsWorkspace({
           setPage("navigation");
         }}
         onAccount={() => {
+          setPresenceAnnouncement(undefined);
           workspace.systemPost?.stop("paused");
           search.abortPending();
           collections.abort();
@@ -4208,6 +4216,15 @@ export function ChannelsWorkspace({
           onClose={closeTeamChoice}
         />
       )}
+      <span
+        className="workspace-presence-announcement"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {presenceAnnouncement && presenceAnnouncement.rid === connection.rid
+          ? presenceAnnouncement.value
+          : undefined}
+      </span>
       {actions.notice && !revocationActive && !resultRevocation && (
         <div className="post-action-notice" role="status">
           {actions.notice.message}

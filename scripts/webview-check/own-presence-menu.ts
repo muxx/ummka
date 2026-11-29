@@ -10,7 +10,7 @@ export async function checkOwnPresenceMenu(
   const ui = within(host);
   const original = draft.value;
   const avatar = await ui
-    .findByRole("button", { name: "Account", description: "Do not disturb" })
+    .findByRole("button", { name: "Account", description: "Out of office" })
     .catch(() => {
       const account = ui.queryByRole("button", { name: "Account" });
       throw Error(
@@ -20,7 +20,7 @@ export async function checkOwnPresenceMenu(
   flushSync(() => fireEvent.click(avatar));
   const account = within(await ui.findByRole("dialog"));
   flushSync(() =>
-    fireEvent.click(account.getByRole("button", { name: "Do not disturb" })),
+    fireEvent.click(account.getByRole("button", { name: "Out of office" })),
   );
   const choices = within(await ui.findByRole("dialog", { name: "Presence" }));
   flushSync(() =>
@@ -56,6 +56,26 @@ export async function checkOwnPresenceMenu(
   flushSync(() =>
     fireEvent.click(returned.getByRole("button", { name: "Away" })),
   );
+  const warning = within(
+    await ui.findByRole("dialog", { name: "Turn off automatic replies?" }),
+  );
+  if (
+    document.activeElement !==
+    warning.getByRole("button", { name: "Keep Out of Office" })
+  )
+    throw Error("The safe action did not receive initial focus");
+  flushSync(() =>
+    fireEvent.click(warning.getByRole("button", { name: "Change to “Away”" })),
+  );
+  const check = await warning.findByRole("button", { name: "Check" });
+  if (
+    !warning.getByRole("alert").textContent?.includes("unclear") ||
+    !avatar.title.includes("Out of office")
+  )
+    throw Error(
+      "The lost status reply was treated as a refusal or confirmation",
+    );
+  flushSync(() => fireEvent.click(check));
   await waitFor(
     () => {
       if (
@@ -63,6 +83,7 @@ export async function checkOwnPresenceMenu(
         ui.getByRole("button", { name: "Account", description: "Away" }) !==
           avatar ||
         document.activeElement !== avatar ||
+        !ui.queryByText("Status is “Away”. Automatic replies turned off.") ||
         draft.value !== original ||
         ui.getByRole("textbox", { name: "Message #Town Square…" }) !== draft
       )

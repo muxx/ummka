@@ -28,6 +28,7 @@ export function AccountSessionWindow({
   address,
   focusTeamChoice,
   currentPresence,
+  onPresenceAnnouncement,
   onTeamChoice,
   onDismiss,
 }: {
@@ -37,6 +38,7 @@ export function AccountSessionWindow({
   address: string;
   focusTeamChoice?: boolean;
   currentPresence?: OwnPresence;
+  onPresenceAnnouncement: (value: string) => void;
   onTeamChoice: () => void;
   onDismiss: () => void;
 }) {
@@ -136,8 +138,11 @@ export function AccountSessionWindow({
     return (
       <OwnPresenceMenu
         current={availablePresence}
+        ownerId={workspace.userId}
+        connected={workspace.online && presenceAllowed}
         observer={workspace.connection.presence}
         language={language}
+        announce={onPresenceAnnouncement}
         close={onDismiss}
         back={() => {
           returningFromPresence.current = true;

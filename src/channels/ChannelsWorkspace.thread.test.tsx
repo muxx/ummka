@@ -4480,6 +4480,8 @@ test.each(["earlier", "later"] as const)(
 
 function presenceFixture(initial: string, enabled = true, owner = userId) {
   let serverStatus = initial;
+  let deadline = 0;
+  let readError = 0;
   const reads: unknown[] = [];
   const writes: {
     body: { user_id: string; status: string; dnd_end_time?: number };
@@ -4503,6 +4505,7 @@ function presenceFixture(initial: string, enabled = true, owner = userId) {
             "/mm/api/v4/users/status/ids",
           );
           reads.push(body);
+          if (readError) return Response.json({}, { status: readError });
           return Response.json(
             serverStatus === "unknown"
               ? []
@@ -4513,6 +4516,7 @@ function presenceFixture(initial: string, enabled = true, owner = userId) {
                     ),
                     manual:
                       serverStatus !== "online" && serverStatus !== "offline",
+                    dnd_end_time: deadline,
                   },
                 ],
           );
@@ -4552,6 +4556,11 @@ function presenceFixture(initial: string, enabled = true, owner = userId) {
     reads,
     writes,
     workspace,
+    replyToRead(status: string, deadlineSeconds = 0, failure = 0) {
+      serverStatus = status;
+      deadline = deadlineSeconds;
+      readError = failure;
+    },
     readStatus(value: string) {
       serverStatus = value;
       observer.setActive(false);
@@ -4675,28 +4684,42 @@ test("leaving Out of Office explicitly confirms the automatic reply change, and 
   const { owner, choices } = await openPresence("Out of office");
   fireEvent.click(choices.getByRole("button", { name: "Invisible" }));
   let consent = within(
-    await screen.findByRole("dialog", { name: "Change status" }),
+    await screen.findByRole("dialog", { name: "Turn off automatic replies?" }),
   );
-  expect(
-    consent.getByText("Changing your status will turn off automatic replies."),
-  ).toBeTruthy();
-  fireEvent.click(consent.getByRole("button", { name: "Keep Out of Office" }));
+  expect(consent.getByText(/Your status is Out of office/u)).toBeTruthy();
   expect(document.activeElement).toBe(
-    choices.getByRole("button", { name: "Invisible" }),
+    consent.getByRole("button", { name: "Keep Out of Office" }),
   );
+  fireEvent.click(consent.getByRole("button", { name: "Keep Out of Office" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(owner);
   expect(writes).toHaveLength(0);
-  fireEvent.click(choices.getByRole("button", { name: "Invisible" }));
+  const reopened = await openPresence("Out of office");
+  fireEvent.click(reopened.choices.getByRole("button", { name: "Invisible" }));
   consent = within(
-    await screen.findByRole("dialog", { name: "Change status" }),
+    await screen.findByRole("dialog", { name: "Turn off automatic replies?" }),
   );
-  fireEvent.click(consent.getByRole("button", { name: "Change status" }));
+  const confirm = consent.getByRole("button", {
+    name: "Change to “Invisible”",
+  });
+  fireEvent.click(confirm);
   await waitFor(() => expect(writes).toHaveLength(1));
+  expect(document.activeElement).toBe(confirm);
+  expect(
+    consent.getByRole<HTMLButtonElement>("button", { name: "Back" }).disabled,
+  ).toBe(true);
+  fireEvent(
+    screen.getByRole("dialog"),
+    new Event("cancel", { cancelable: true }),
+  );
+  expect(screen.getByRole("dialog")).toBeTruthy();
   expect(writes[0].body).toEqual({ user_id: userId, status: "offline" });
   workspace.setOnline(false);
   expect(writes[0].signal.aborted).toBe(true);
   await act(async () => writes[0].reply());
   expect(owner.hasAttribute("aria-describedby")).toBe(false);
   expect(screen.queryByText("Updating status…")).toBeNull();
+  expect(consent.getByText(/You’re offline/u)).toBeTruthy();
 });
 test("a disabled server does not expose presence actions or fetch its user's status", async () => {
   const { reads, writes } = presenceFixture("online", false);
@@ -4820,24 +4843,155 @@ test("a suspended presence menu aborts its write, disables choices, and waits fo
   }
 });
 
-test("keeping Out of Office cancels DND and returns to the status list with no pending change", async () => {
+test("going back keeps the chosen duration, and keeping Out of Office closes the DND flow", async () => {
   const { writes } = presenceFixture("ooo");
-  const { choices } = await openPresence("Out of office");
+  const { choices, owner } = await openPresence("Out of office");
   const dnd = choices.getByRole("button", { name: "Do not disturb" });
   fireEvent.click(dnd);
   fireEvent.change(screen.getByRole("combobox", { name: "Duration" }), {
     target: { value: "240" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
-  fireEvent.click(screen.getByRole("button", { name: "Keep Out of Office" }));
-  expect(screen.getByRole("dialog", { name: "Presence" })).toBeTruthy();
-  const returned = choices.getByRole("button", { name: "Do not disturb" });
-  expect(document.activeElement).toBe(returned);
-  fireEvent.click(returned);
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
   expect(
     screen.getByRole<HTMLSelectElement>("combobox", { name: "Duration" }).value,
-  ).toBe("60");
+  ).toBe("240");
+  const apply = screen.getByRole("button", { name: "Turn on" });
+  expect(document.activeElement).toBe(apply);
+  fireEvent.click(apply);
+  fireEvent.click(screen.getByRole("button", { name: "Keep Out of Office" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(owner);
   expect(writes).toHaveLength(0);
+});
+
+test.each(["applied", "previous", "unknown"])(
+  "checking an unknown Out of Office reply reads the owner once (%s)",
+  async (outcome) => {
+    const fixture = presenceFixture("ooo");
+    const { owner, choices } = await openPresence("Out of office");
+    fireEvent.click(choices.getByRole("button", { name: "Online" }));
+    const confirm = within(
+      await screen.findByRole("dialog", {
+        name: "Turn off automatic replies?",
+      }),
+    );
+    fireEvent.click(
+      confirm.getByRole("button", { name: "Change to “Online”" }),
+    );
+    await waitFor(() => expect(fixture.writes).toHaveLength(1));
+    await act(async () => fixture.writes[0].reply(503));
+    expect(confirm.getByRole("alert").textContent).toContain("unclear");
+    fixture.replyToRead(
+      outcome === "applied" ? "online" : "ooo",
+      0,
+      outcome === "unknown" ? 503 : 0,
+    );
+    fireEvent.click(confirm.getByRole("button", { name: "Check" }));
+    await waitFor(() => expect(fixture.reads).toEqual([[userId], [userId]]));
+    expect(fixture.writes).toHaveLength(1);
+    if (outcome === "applied") {
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(owner.title).toContain("Online");
+      expect(document.activeElement).toBe(owner);
+      expect(
+        screen.getByText("Status is “Online”. Automatic replies turned off."),
+      ).toBeTruthy();
+    } else if (outcome === "previous") {
+      await confirm.findByText("Status did not change.");
+      expect(document.activeElement).toBe(
+        confirm.getByRole("button", { name: "Change to “Online”" }),
+      );
+      expect(owner.title).toContain("Out of office");
+    } else {
+      await waitFor(() =>
+        expect(confirm.getByRole("alert").textContent).toContain("unclear"),
+      );
+      expect(document.activeElement).toBe(
+        confirm.getByRole("button", { name: "Check" }),
+      );
+    }
+  },
+);
+
+test("a confirmed refusal lets the owner explicitly retry, while a new observed status does not claim a source", async () => {
+  const fixture = presenceFixture("ooo");
+  const { choices } = await openPresence("Out of office");
+  fireEvent.click(choices.getByRole("button", { name: "Online" }));
+  const action = screen.getByRole("button", { name: "Change to “Online”" });
+  fireEvent.click(action);
+  await waitFor(() => expect(fixture.writes).toHaveLength(1));
+  await act(async () => fixture.writes[0].reply(403));
+  expect(screen.getByRole("alert").textContent).toContain("server refused");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Retry: change to “Online”" }),
+  );
+  await act(async () => fixture.readStatus("away"));
+  const changed = within(
+    await screen.findByRole("dialog", { name: "Status already changed" }),
+  );
+  expect(
+    changed.getByText("Current status is “Away”. Automatic replies are off."),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(
+    within(changed.getByRole("contentinfo")).getByRole("button", {
+      name: "Close",
+    }),
+  );
+  expect(fixture.writes).toHaveLength(1);
+  await act(async () => fixture.readStatus("online"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(
+    screen.getByText("Status is “Online”. Automatic replies turned off."),
+  ).toBeTruthy();
+  expect(fixture.writes).toHaveLength(1);
+});
+
+test.each([true, false])(
+  "the readback distinguishes DND requests with a matching minute (%s)",
+  async (matches) => {
+    const fixture = presenceFixture("ooo");
+    const { choices } = await openPresence("Out of office");
+    fireEvent.click(choices.getByRole("button", { name: "Do not disturb" }));
+    fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Turn on “Do not disturb”" }),
+    );
+    await waitFor(() => expect(fixture.writes).toHaveLength(1));
+    const requested = fixture.writes[0].body.dnd_end_time;
+    const rounded = Math.floor(Number(requested) / 60) * 60;
+    await act(async () => fixture.writes[0].reply(503));
+    fixture.replyToRead("dnd", rounded + (matches ? 0 : 60));
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    await waitFor(() => expect(fixture.reads).toHaveLength(2));
+    if (matches)
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    else
+      expect(
+        await screen.findByRole("dialog", { name: "Status already changed" }),
+      ).toBeTruthy();
+    expect(fixture.writes).toHaveLength(1);
+  },
+);
+
+test("changing the signed connection cancels a locked Out of Office write without announcing it", async () => {
+  const fixture = presenceFixture("ooo");
+  const { choices } = await openPresence("Out of office");
+  fireEvent.click(choices.getByRole("button", { name: "Online" }));
+  fireEvent.click(screen.getByRole("button", { name: "Change to “Online”" }));
+  await waitFor(() => expect(fixture.writes).toHaveLength(1));
+  fixture.workspace.replaceRid(2);
+  expect(fixture.writes[0].signal.aborted).toBe(true);
+  await act(async () => fixture.writes[0].reply());
+  expect(
+    screen.queryByText("Status is “Online”. Automatic replies turned off."),
+  ).toBeNull();
+  expect(
+    await screen.findByRole("button", {
+      name: "Account",
+      description: "Out of office",
+    }),
+  ).toBeTruthy();
 });
 
 test("closing a pending DND returns to the account button while a refusal permits retry in the same form", async () => {
