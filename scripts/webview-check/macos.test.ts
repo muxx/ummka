@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
-import { get } from "node:https";
+import { get, request } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,6 +9,7 @@ import { runInNewContext } from "node:vm";
 import { startExternalLinkReceiver } from "../native-http/external-link.ts";
 import { startFixture } from "../native-http/fixture.ts";
 import { fixtureDeadline, fixtureStep } from "./fixture-step.ts";
+import { systemRequestChannel } from "./link-examples.ts";
 import { isGitHubHostedMac, watchWebviewSteps } from "./macos.ts";
 
 test("interactive presentations require a GitHub-hosted Mac", () => {
@@ -233,4 +234,104 @@ test("a driver failure closes the control request without recording a completed 
     "Native input failed at format-right(code-320):",
     failure,
   ]);
+});
+
+test("system link Back uses the current fixture and waits for native key dispatch", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ummka-link-key-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const fixture = await startFixture(dir);
+  t.after(() => fixture.close());
+  const prefix = "/system-post-check/api/v4";
+  function send(path: string, method = "GET", body = "") {
+    return new Promise<number | undefined>((resolve, reject) => {
+      const req = request(
+        {
+          host: "127.0.0.1",
+          port: fixture.webviewPorts[0],
+          ca: fixture.ca,
+          path: prefix + path,
+          method,
+          headers: {
+            Authorization: "Bearer fixture-system-post",
+            "Content-Type": "application/json",
+            "Content-Length": Buffer.byteLength(body),
+          },
+          signal: AbortSignal.timeout(4000),
+        },
+        (response) => {
+          response.resume();
+          resolve(response.statusCode);
+        },
+      );
+      req.on("error", reject);
+      req.end(body);
+    });
+  }
+
+  const releaseWorkspace = fixture.onMacInputReady(
+    async () =>
+      assert.fail("A retired workspace received the system link Escape"),
+    () => {},
+  );
+  assert.throws(
+    () => fixture.onMacInputReady(async () => {}),
+    /already owns input/u,
+  );
+  releaseWorkspace();
+
+  function keyReceipt() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  }
+  let ready = keyReceipt();
+  let dispatched = keyReceipt();
+  const releaseLink = fixture.onMacInputReady(async (key) => {
+    assert.equal(key, "escape");
+    ready.resolve();
+    await dispatched.promise;
+  });
+
+  assert.equal(
+    await send(
+      "/teams/name/browser/channels/name/by-request?include_deleted=true",
+    ),
+    200,
+  );
+  const route = `/channels/${systemRequestChannel}/join_request`;
+  for (const method of ["POST", "DELETE"]) {
+    let writeDone = false;
+    const write = send(
+      route,
+      method,
+      method === "POST" ? JSON.stringify({ message: "Need access 🚀" }) : "",
+    ).then((status) => {
+      writeDone = true;
+      return status;
+    });
+    let backDone = false;
+    const back = send(`/system/ping?step=system-request-${method}-back`).then(
+      (status) => {
+        backDone = true;
+        return status;
+      },
+    );
+    await ready.promise;
+    assert.equal(backDone, false);
+    dispatched.resolve();
+    assert.equal(await back, 204);
+    assert.equal(writeDone, false);
+    assert.equal(
+      await send(`/system/ping?step=system-request-${method}-resume`),
+      204,
+    );
+    assert.equal(await write, method === "POST" ? 201 : 200);
+    ready = keyReceipt();
+    dispatched = keyReceipt();
+  }
+
+  releaseLink();
+  fixture.onMacInputReady(async () => {})();
 });

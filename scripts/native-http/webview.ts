@@ -13,7 +13,7 @@ import {
   systemRequestChannel,
   systemRoot,
 } from "../webview-check/link-examples.ts";
-import type { SendMacKey } from "../webview-check/macos.ts";
+import type { KeyDriver } from "../webview-check/macos.ts";
 import { respondToAccount } from "./account.ts";
 import {
   type AndroidIme,
@@ -1058,8 +1058,13 @@ export function webviewServers(
         assert(method === "POST" || method === "DELETE");
         const request = systemRequestWrites[method];
         await request.arrived;
-        if (action === "back") await pressWorkspaceBack?.();
-        else events.emit(`system-request-${method}-resume`);
+        if (action === "back") {
+          assert(
+            pressWorkspaceBack,
+            "The system link needs its active Back driver",
+          );
+          await pressWorkspaceBack();
+        } else events.emit(`system-request-${method}-resume`);
         res.writeHead(204).end();
         return;
       }
@@ -3319,13 +3324,27 @@ export function webviewServers(
     servers: [data, control, foreign, imageRestart.server],
     progress: () =>
       `control=${controlProgress}, window data=${windowDataProgress}, data visits=${visits.length} [${visits.slice(-6).join(", ")}], completed Back steps=${stepIndex}`,
-    onMacInputReady(send: SendMacKey, completed: (stage: string) => void) {
+    onMacInputReady: ((send, completed?: (stage: string) => void) => {
+      assert(!pressWorkspaceBack, "A macOS fixture already owns input");
+      const back = () => send("escape");
       onMacStep = completed;
-      pressWorkspaceBack = () => send("escape");
+      pressWorkspaceBack = back;
       sendRight = () => send("right-down");
       releaseRight = () => send("right-up");
       sendEnter = () => send("enter");
-    },
+      return () => {
+        assert.equal(
+          pressWorkspaceBack,
+          back,
+          "Only the active fixture can release input",
+        );
+        pressWorkspaceBack = undefined;
+        sendRight = undefined;
+        releaseRight = undefined;
+        sendEnter = undefined;
+        onMacStep = undefined;
+      };
+    }) satisfies KeyDriver,
     onAndroidInputReady(
       send: SendAndroidKey,
       swipe: SwipeAndroid,
