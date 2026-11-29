@@ -15,6 +15,15 @@ pub struct ComposerDraft {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextDraftListEntry {
+    pub channel_id: String,
+    pub root_id: Option<String>,
+    pub message: String,
+    pub edited_at: Option<i64>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", content = "draft", rename_all = "camelCase")]
 pub enum DraftSave {
     Saved(ComposerDraft),
@@ -31,12 +40,40 @@ pub enum DraftCommandAction {
 }
 
 const READ: &str = "SELECT message, revision, cleared_by_submission, command_pending FROM composer_draft WHERE channel_id=?1 AND root_id=?2";
+const LIST_TEXT_DRAFTS: &str =
+    "SELECT draft.channel_id, NULLIF(draft.root_id, ''), draft.message, draft.edited_at
+    FROM composer_draft AS draft
+    WHERE draft.message <> ''
+        AND EXISTS (SELECT 1 FROM joined_team WHERE team_id = ?1)
+        AND NOT EXISTS (
+            SELECT 1 FROM channel_membership_change AS membership
+            WHERE membership.channel_id = draft.channel_id AND membership.departed = 1
+        )
+        AND (
+            EXISTS (
+                SELECT 1 FROM sidebar_channel AS channel
+                JOIN sidebar_team AS sidebar USING (team_id)
+                WHERE channel.team_id = ?1 AND channel.channel_id = draft.channel_id
+                    AND channel.kind IN ('O', 'P') AND channel.delete_at = 0 AND sidebar.published = 1
+            )
+            OR EXISTS (
+                SELECT 1 FROM sidebar_channel AS channel
+                JOIN sidebar_team AS sidebar USING (team_id)
+                JOIN joined_team AS team USING (team_id)
+                WHERE channel.channel_id = draft.channel_id
+                    AND channel.kind IN ('D', 'G') AND channel.delete_at = 0 AND sidebar.published = 1
+            )
+        )
+    ORDER BY draft.edited_at DESC, draft.channel_id, draft.root_id";
 const SAVE: &str =
-    "INSERT INTO composer_draft(channel_id, root_id, message, revision, cleared_by_submission, command_pending)
-    VALUES (?1, ?2, ?3, lower(hex(randomblob(16))), ?4, ?5)
+    "INSERT INTO composer_draft(channel_id, root_id, message, revision, cleared_by_submission, command_pending, edited_at)
+    VALUES (?1, ?2, ?3, lower(hex(randomblob(16))), ?4, ?5,
+        CASE WHEN ?3 <> '' THEN CAST(unixepoch('subsec') * 1000 AS INTEGER) END)
     ON CONFLICT(channel_id, root_id) DO UPDATE SET message=excluded.message,
         revision=excluded.revision, cleared_by_submission=excluded.cleared_by_submission,
-        command_pending=excluded.command_pending
+        command_pending=excluded.command_pending,
+        edited_at=CASE WHEN composer_draft.message=excluded.message
+            THEN composer_draft.edited_at ELSE excluded.edited_at END
     RETURNING message, revision, cleared_by_submission, command_pending";
 
 fn read_row(row: &Row<'_>) -> rusqlite::Result<ComposerDraft> {
@@ -114,6 +151,28 @@ pub(super) fn write_draft(
 }
 
 impl AccountHistory {
+    /// Read the visible text drafts in one snapshot, with undated drafts after dated ones.
+    pub fn read_text_drafts(
+        &mut self,
+        team: &str,
+    ) -> Result<Vec<TextDraftListEntry>, HistoryError> {
+        if !is_mattermost_id(team) {
+            return Err(HistoryError::InvalidDirectory);
+        }
+        self.read(|tx| {
+            tx.prepare_cached(LIST_TEXT_DRAFTS)?
+                .query_map([team], |row| {
+                    Ok(TextDraftListEntry {
+                        channel_id: row.get(0)?,
+                        root_id: row.get(1)?,
+                        message: row.get(2)?,
+                        edited_at: row.get(3)?,
+                    })
+                })?
+                .collect()
+        })
+    }
+
     pub fn read_draft(
         &mut self,
         channel: &str,
@@ -201,5 +260,7 @@ impl AccountHistory {
     }
 }
 
+#[cfg(test)]
+mod list_tests;
 #[cfg(test)]
 mod tests;

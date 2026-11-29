@@ -82,6 +82,10 @@ const ADD_TEAM_ROLES: &str = "ALTER TABLE joined_team ADD COLUMN roles TEXT";
 const ADD_CHANNEL_ROLES: &str = "ALTER TABLE sidebar_channel ADD COLUMN roles TEXT";
 const ADD_DRAFT_COMMAND_PENDING: &str = "ALTER TABLE composer_draft ADD COLUMN command_pending INTEGER NOT NULL DEFAULT 0 CHECK (command_pending IN (0,1) AND (command_pending = 0 OR substr(message,1,1) = '/'))";
 const COMPOSER_DRAFT_V21: &str = include_str!("migrations/0021_composer_draft_schema.sql");
+const ADD_DRAFT_EDITED_AT: &str = "ALTER TABLE composer_draft ADD COLUMN edited_at INTEGER";
+const COMPOSER_DRAFT_V34: &str = include_str!("migrations/0034_composer_draft_schema.sql");
+const TEXT_DRAFT_ORDER: &str = "CREATE INDEX composer_draft_visible_order ON composer_draft(edited_at DESC, channel_id, root_id) WHERE message <> ''";
+const ACTIVE_DIRECT_BY_CHANNEL: &str = "CREATE INDEX sidebar_active_direct_by_channel ON sidebar_channel(channel_id, team_id) WHERE delete_at = 0 AND kind IN ('D', 'G')";
 const JOINED_TEAMS_V13: &str = include_str!("migrations/0013_joined_team_schema.sql");
 const SIDEBAR_CHANNEL_V13: &str = include_str!("migrations/0013_sidebar_channel_schema.sql");
 const POST_ATTEMPT_V14: &str = include_str!("migrations/0014_post_attempt.sql");
@@ -151,12 +155,12 @@ macro_rules! directory_objects {
 }
 
 macro_rules! card_objects {
-    ($($extra:expr),* $(,)?) => {
+    ($drafts:expr $(, $extra:expr)* $(,)?) => {
         directory_objects!(
             @history POSTS_V31, DELETIONS_V31;
             JOINED_TEAM_V19,
             SIDEBAR_CHANNEL_V19,
-            COMPOSER_DRAFT_V21,
+            $drafts,
             TEAM_SEARCH,
             TEAM_SEARCH_ORDER,
             THREAD_SUMMARY,
@@ -737,11 +741,24 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         statements: &[PENDING_POST_FILE],
-        objects: &card_objects!(PENDING_POST_FILE),
+        objects: &card_objects!(COMPOSER_DRAFT_V21, PENDING_POST_FILE),
+    },
+    Migration {
+        statements: &[
+            ADD_DRAFT_EDITED_AT,
+            TEXT_DRAFT_ORDER,
+            ACTIVE_DIRECT_BY_CHANNEL,
+        ],
+        objects: &card_objects!(
+            COMPOSER_DRAFT_V34,
+            PENDING_POST_FILE,
+            TEXT_DRAFT_ORDER,
+            ACTIVE_DIRECT_BY_CHANNEL
+        ),
     },
 ];
 
-const CARD_OBJECTS: &[&str] = &card_objects!();
+const CARD_OBJECTS: &[&str] = &card_objects!(COMPOSER_DRAFT_V21);
 
 const ADD_POST_WEBHOOK_ORIGIN: &str =
     "ALTER TABLE history_post ADD COLUMN from_webhook INTEGER CHECK (from_webhook IN (0, 1))";
