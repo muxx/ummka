@@ -799,6 +799,7 @@ test("opens a native account by installation and user ID", async () => {
     userId,
   });
   expect(Object.keys(connection).sort()).toEqual([
+    "acquireOriginal",
     "addOwnReaction",
     "applyChannelPostEvents",
     "basePath",

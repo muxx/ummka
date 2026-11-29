@@ -30,6 +30,7 @@ import {
   signInLinkServer,
 } from "./link-examples.ts";
 import { checkOfflineWindows } from "./local-history.ts";
+import { checkColdOriginalAcquisition } from "./original-acquisition.ts";
 import { checkSubmissionRestore } from "./submission.ts";
 import { checkSystemLinks } from "./system-links.ts";
 import { checkSystemPostApp, preserveSourceDraft } from "./system-post-app.tsx";
@@ -236,6 +237,7 @@ export async function resumeRegistryCheck(): Promise<boolean> {
     throw Error("offline permalink lost its target or current account");
   }
   if (urls.length === 2 && urls[0] === first && urls[1] === second) {
+    await checkColdOriginalAcquisition(root, firstId);
     if (launch.status !== "sign_in_required" || launch.serverUrl !== first)
       throw Error("lost selected signed-out installation on restart");
     const pending = await routeChannelsLink(`${first}/team/pl/${message}`);
@@ -254,6 +256,8 @@ export async function resumeRegistryCheck(): Promise<boolean> {
       throw Error("a removed installation still owns a pending link");
     location.replace("/ipc-result.html?registry-removed");
   } else if (urls.length === 1 && urls[0] === second) {
+    if ((await listAccountIds(`${root}/original-acquisition`)).length !== 0)
+      throw Error("the original acquisition fixture account was not removed");
     if (
       launch.status !== "ready" ||
       launch.serverUrl !== second ||

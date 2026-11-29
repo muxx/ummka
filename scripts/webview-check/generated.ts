@@ -47,6 +47,7 @@ import { checkUnavailableHistoryServer } from "./local-history.ts";
 import { checkObservedPresence } from "./observed-presence.ts";
 import { checkOpenChannelEvents } from "./open-channel-events.tsx";
 import { checkOpenTimelineCommits } from "./open-timeline-commits.tsx";
+import { checkOriginalAcquisition } from "./original-acquisition.ts";
 import { checkCollectionRemoval } from "./post-collections.ts";
 import { checkPostContext } from "./post-context.ts";
 import { checkPostMutations } from "./post-mutations.ts";
@@ -659,6 +660,9 @@ export async function checkGeneratedRequests(ports: string[]) {
     check(await accountPrefix.refreshJoinedTeams(), "team-directory-published");
     await androidFixtureStep("workspace-settings", () =>
       checkWorkspaceSettings(accountPrefix, accountRoot, userId, observed),
+    );
+    await androidFixtureStep("original-acquisition", () =>
+      checkOriginalAcquisition(root.basePath, userId),
     );
     // The account responses below retire this disposable second login.
     await androidFixtureStep("open-channel-events", () =>

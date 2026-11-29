@@ -106,6 +106,18 @@ impl RestConnection {
         destination: W,
         cancel: &CancellationToken,
     ) -> Result<(W, u64), FileTransferError> {
+        self.write_observed_attachment(id, representation, destination, cancel, |_, _| {})
+            .await
+    }
+
+    pub(super) async fn write_observed_attachment<W: AsyncWrite + Unpin>(
+        &self,
+        id: &str,
+        representation: FileRepresentation,
+        destination: W,
+        cancel: &CancellationToken,
+        progress: impl FnMut(u64, Option<u64>),
+    ) -> Result<(W, u64), FileTransferError> {
         let account = self
             .account
             .as_ref()
@@ -120,7 +132,7 @@ impl RestConnection {
                     result = async {
                         token.authorize(&mut request);
                         let response = self.http.send(request).await?;
-                        write_response(response, &token, destination).await
+                        write_response(response, &token, destination, progress).await
                     } => Ok(result),
                 }
             })
@@ -132,6 +144,7 @@ async fn write_response<W: AsyncWrite + Unpin>(
     mut response: Response,
     token: &SessionToken,
     mut destination: W,
+    mut progress: impl FnMut(u64, Option<u64>),
 ) -> Result<(W, u64), FileTransferError> {
     let status = response.status();
     if status.is_client_error() || status.is_server_error() {
@@ -161,6 +174,7 @@ async fn write_response<W: AsyncWrite + Unpin>(
             .await
             .map_err(FileTransferError::Destination)?;
         written += chunk.len() as u64;
+        progress(written, expected);
     }
     if expected.is_some_and(|length| length != written) {
         return Err(TransportError::Network.into());

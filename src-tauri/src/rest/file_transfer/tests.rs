@@ -40,12 +40,15 @@ async fn write_and_flush_errors_return_no_destination() {
             .status(200)
             .body(b"bytes".as_slice())
             .unwrap();
+        let mut observed = Vec::new();
         let result = write_response(
             Response::from(response),
             &token,
             RejectDestination { at_flush },
+            |written, _| observed.push(written),
         )
         .await;
+        assert_eq!(observed, if at_flush { vec![5] } else { vec![] });
         assert!(
             matches!(result, Err(FileTransferError::Destination(error)) if error.kind() == expected)
         );
@@ -72,7 +75,7 @@ async fn using_only_the_exact_file_retention_marker_and_public_error_fields() {
         let Err(FileTransferError::Server {
             error,
             history_limited,
-        }) = write_response(Response::from(response), &token, Vec::new()).await
+        }) = write_response(Response::from(response), &token, Vec::new(), |_, _| {}).await
         else {
             panic!("expected a projected public HTTP error");
         };

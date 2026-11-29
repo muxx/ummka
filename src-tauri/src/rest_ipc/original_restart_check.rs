@@ -9,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 const USER: &str = "Abc01234567890123456789012";
 const ID: &str = "CacheRestart01234567890123";
+const ACQUIRED_ID: &str = "kkkkkkkkkkkkkkkkkkkkkkkkkk";
 const SIZE: usize = 2 * 1024 * 1024 + 9;
 
 async fn seed(sessions: &AccountSessions, origin: &str) -> Result<(), TransportError> {
@@ -55,7 +56,25 @@ pub(super) fn finish_online<R: Runtime>(view: &Webview<R>) {
     });
 }
 
-async fn verify<R: Runtime>(app: &tauri::AppHandle<R>, site: &str) -> Result<(), &'static str> {
+async fn verify_then_remove<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    site: &str,
+    file_id: &str,
+) -> Result<(), &'static str> {
+    let result = verify(app, site, file_id).await;
+    let cleanup = app
+        .state::<AccountSessions>()
+        .forget(site, USER)
+        .await
+        .map_err(|_| "remove fixture account");
+    result.and(cleanup)
+}
+
+async fn verify<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    site: &str,
+    file_id: &str,
+) -> Result<(), &'static str> {
     let sessions = app.state::<AccountSessions>();
     let signed = open_transport(site)
         .map_err(|_| "HTTP pool")?
@@ -67,7 +86,7 @@ async fn verify<R: Runtime>(app: &tauri::AppHandle<R>, site: &str) -> Result<(),
         .await
         .map_err(|_| "cold owner")?;
     let mut file = cache
-        .open(ID)
+        .open(file_id)
         .await
         .map_err(|_| "open")?
         .ok_or("missing file")?;
@@ -100,14 +119,12 @@ pub(super) fn finish_restart<R: Runtime>(webview: &Webview<R>) {
     let app = webview.app_handle().clone();
     tauri::async_runtime::spawn(async move {
         let result = async {
-            let site = format!("{}/original-restart", origin(&app)?);
-            let result = verify(&app, &site).await;
-            let cleanup = app
-                .state::<AccountSessions>()
-                .forget(&site, USER)
-                .await
-                .map_err(|_| "remove fixture account");
-            result.and(cleanup)
+            let origin = origin(&app)?;
+            let restart = verify_then_remove(&app, &format!("{origin}/original-restart"), ID).await;
+            let acquired =
+                verify_then_remove(&app, &format!("{origin}/original-acquisition"), ACQUIRED_ID)
+                    .await;
+            restart.and(acquired)
         }
         .await;
         match &result {
