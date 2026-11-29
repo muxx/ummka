@@ -272,18 +272,29 @@ impl ConfirmedOwnPost {
         sessions: &AccountSessions,
     ) -> Result<Option<OwnPostWrite>, ExchangeError> {
         let confirmed = self.clone();
-        session
+        let result = session
             .with_history(sessions, move |view| {
-                match view.store_own_post_change(&confirmed.ticket, &confirmed.change) {
-                    Err(HistoryError::Storage)
-                        if matches!(confirmed.change, PostChange::Remove { .. }) =>
-                    {
-                        Ok(None)
-                    }
-                    applied => applied.map(Some),
-                }
+                Ok(view.store_own_post_change(&confirmed.ticket, &confirmed.change))
             })
-            .await
+            .await;
+        self.write_result(result)
+    }
+
+    fn write_result(
+        &self,
+        result: Result<Result<OwnPostWrite, HistoryError>, ExchangeError>,
+    ) -> Result<Option<OwnPostWrite>, ExchangeError> {
+        match result {
+            Ok(Ok(written)) => Ok(Some(written)),
+            Ok(Err(HistoryError::Storage))
+            | Err(ExchangeError::Transport(TransportError::HistoryStorageUnavailable))
+                if matches!(self.change, PostChange::Remove { .. }) =>
+            {
+                Ok(None)
+            }
+            Ok(Err(error)) => Err(error.into()),
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -336,7 +347,7 @@ pub(crate) async fn retry_own_post_history_change<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     load: ResourceId,
-) -> Result<OwnPostWrite, ExchangeError> {
+) -> Result<OwnPostCommit, ExchangeError> {
     let session = super::session(&webview, rid)?;
     let pending = session
         .open_resources()?
@@ -359,9 +370,10 @@ pub(crate) async fn retry_own_post_history_change<R: Runtime>(
             let _ = resources.take::<PendingOwnPostRetry>(load);
         }
     }
-    written?.ok_or(ExchangeError::Transport(
-        TransportError::HistoryStorageUnavailable,
-    ))
+    Ok(match written? {
+        Some(written) => OwnPostCommit::Written(written),
+        None => OwnPostCommit::Retryable { retry: load },
+    })
 }
 
 #[tauri::command]
@@ -560,6 +572,66 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn own_post_storage_retries_when_opening_history_fails_before_the_writer_runs() {
+        let base = "https://chat.example.test/missing-local-store";
+        let user = "u".repeat(26);
+        let channel = "c".repeat(26);
+        let id = "p".repeat(26);
+        let root = tempfile::tempdir().unwrap();
+        let sessions = fixture::using(Arc::new(fixture::TestVault::default()));
+        sessions
+            .activate(base, &user, "fixture-token")
+            .await
+            .unwrap();
+        let account = Account::new(base, &user).unwrap();
+        let mut history = AccountHistory::open(root.path(), &account).unwrap();
+        let session = Session::new(
+            RestConnection::new(base)
+                .unwrap()
+                .for_account(&sessions, &user)
+                .await
+                .unwrap(),
+        );
+        let operation = Arc::new(ConfirmedOwnPost {
+            ticket: history
+                .begin_own_post_change(OwnPostTarget {
+                    id: id.clone(),
+                    user_id: user,
+                    channel_id: channel.clone(),
+                    root_id: None,
+                })
+                .unwrap(),
+            change: PostChange::Remove {
+                id,
+                channel_id: channel,
+            },
+        });
+        // The signed test vault has a credential and deliberately lacks a history store.
+        assert_eq!(operation.write(&session, &sessions).await, Ok(None));
+        assert!(session.history.get().is_none());
+        assert!(session.history.set(session.cache_history(history)).is_ok());
+        let failed_worker: Result<Result<OwnPostWrite, HistoryError>, ExchangeError> = session
+            .with_history(&sessions, |_: &mut AccountHistory| {
+                panic!("fixture worker failure")
+            })
+            .await;
+        assert_eq!(
+            failed_worker,
+            Err(ExchangeError::Transport(
+                TransportError::HistoryStorageUnavailable
+            ))
+        );
+        assert_eq!(operation.write_result(failed_worker), Ok(None));
+        // An unsupported schema is terminal even when projected to the same public string.
+        assert_eq!(
+            operation.write_result(Ok(Err(HistoryError::UnsupportedSchema))),
+            Err(ExchangeError::Transport(
+                TransportError::HistoryStorageUnavailable
+            ))
+        );
+    }
+
     fn trigger(view: &Mutex<AccountHistory>, statement: &str) {
         view.blocking_lock()
             .write(|tx| tx.execute_batch(statement))
@@ -579,9 +651,14 @@ mod tests {
         let root = "r".repeat(26);
         let other = "o".repeat(26);
         let root_dir = tempfile::tempdir().unwrap();
-        let history = Arc::new(Mutex::new(
-            AccountHistory::open(root_dir.path(), &Account::new(base, &user).unwrap()).unwrap(),
-        ));
+        let account = Account::new(base, &user).unwrap();
+        let open_history = || {
+            Arc::new(Mutex::new(
+                AccountHistory::open(root_dir.path(), &account).unwrap(),
+            ))
+        };
+        let history = open_history();
+        let observer = open_history();
         let cancel = |rid, load| {
             invoke(
                 main,
@@ -604,7 +681,7 @@ mod tests {
         );
         let sessions = fixture::using(Arc::new(fixture::TestVault::default()));
         tauri::async_runtime::block_on(sessions.activate(base, &user, "fixture-token")).unwrap();
-        let open = || {
+        let open = |view: &Arc<Mutex<AccountHistory>>| {
             let connection = tauri::async_runtime::block_on(
                 RestConnection::new(base)
                     .unwrap()
@@ -612,11 +689,11 @@ mod tests {
             )
             .unwrap();
             let signed = Session::new(connection);
-            signed.history.set(Arc::downgrade(&history)).unwrap();
+            signed.history.set(Arc::downgrade(view)).unwrap();
             main.resources_table().add(signed)
         };
-        let rid = open();
-        let other_rid = open();
+        let rid = open(&history);
+        let other_rid = open(&observer);
         let call =
             |name, args| invoke(main, name, LOCAL, args).map(|r| r.deserialize::<Value>().unwrap());
         let confirmed_deletion = |post: &str| {
@@ -642,7 +719,7 @@ mod tests {
             result["retry"].as_u64().unwrap() as ResourceId
         };
         let draft = |post: &str| {
-            history
+            observer
                 .blocking_lock()
                 .read_draft(&channel, Some(post))
                 .unwrap()
@@ -670,11 +747,12 @@ mod tests {
             let _in_flight = retained.applying.blocking_lock();
             assert_eq!(retry(rid, proof), Err(json!("invalid_exchange_state")));
         }
-        assert_eq!(retry(rid, proof), Err(json!("history_storage_unavailable")));
+        assert_eq!(retry(rid, proof), Ok(json!({"retry":proof})));
         assert_eq!(draft(&root), "saved");
         cancel(rid, discarded).unwrap();
         assert_eq!(retry(rid, discarded), Err(json!("unknown_history_load")));
         let retired = confirmed_deletion(&other);
+        let superseded = confirmed_deletion(&other);
         let released = Arc::downgrade(
             &session
                 .open_resources()
@@ -688,11 +766,26 @@ mod tests {
         assert_eq!(retry(rid, proof), Err(json!("unknown_history_load")));
         assert_eq!(draft(&root), "");
         assert_eq!(draft(&other), "saved");
+        observer
+            .blocking_lock()
+            .write(|tx| {
+                tx.execute(
+                    "INSERT INTO channel_membership_change(channel_id,team_id,empty_revision)
+                 VALUES (?1,?2,lower(hex(randomblob(16))))",
+                    [&channel, &"t".repeat(26)],
+                )
+            })
+            .unwrap();
+        assert_eq!(retry(rid, superseded), Ok(json!({"kind":"unavailable"})));
+        assert_eq!(retry(rid, superseded), Err(json!("unknown_history_load")));
 
         tauri::async_runtime::block_on(sessions.activate(base, &user, "next-fixture-token"))
             .unwrap();
         assert_eq!(retry(rid, retired), Err(json!("unknown_connection")));
-        assert_eq!(retry(open(), retired), Err(json!("unknown_history_load")));
+        assert_eq!(
+            retry(open(&observer), retired),
+            Err(json!("unknown_history_load"))
+        );
         tauri::async_runtime::block_on(async {
             tokio::time::timeout(Duration::from_secs(1), async {
                 while released.strong_count() > 0 {

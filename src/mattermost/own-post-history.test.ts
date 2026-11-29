@@ -401,7 +401,7 @@ test("after a confirmed deletion, local storage can be retried without another D
   ipc.mockImplementation(async (command, args) => {
     if (command === "store_own_post_history_change") return { retry: 32 };
     if (command === "retry_own_post_history_change") {
-      if (stillFailing) throw "history_storage_unavailable";
+      if (stillFailing) return { retry: 32 };
       return transport?.("store_own_post_history_change", {
         change: { kind: "remove", channelId, id: target.id },
       });
@@ -443,7 +443,7 @@ test("after a confirmed deletion, local storage can be retried without another D
   ]);
 });
 
-test.each(["discarded", "superseded"] as const)(
+test.each(["discarded", "superseded", "terminal storage"] as const)(
   "the local delete permission ends when it is %s",
   async (state) => {
     const { account, updates } = await fixture();
@@ -459,6 +459,7 @@ test.each(["discarded", "superseded"] as const)(
       if (command === "retry_own_post_history_change") {
         if (!active) throw "unknown_history_load";
         active = false;
+        if (state === "terminal storage") throw "history_storage_unavailable";
         return { kind: "unavailable" };
       }
       return transport?.(command, args);
@@ -470,7 +471,14 @@ test.each(["discarded", "superseded"] as const)(
     const retry = (failed as ConfirmedPostHistoryError).retry;
     expect(retry).toBeDefined();
     if (state === "discarded") await retry?.dispose();
-    await expect(retry?.apply()).resolves.toBe("unavailable");
+    if (state === "terminal storage") {
+      await expect(retry?.apply()).rejects.toMatchObject({
+        cause: "history_storage_unavailable",
+        retry: undefined,
+      });
+    } else {
+      await expect(retry?.apply()).resolves.toBe("unavailable");
+    }
     expect(updates).toEqual([]);
     expect(remove).toHaveBeenCalledOnce();
   },

@@ -293,7 +293,9 @@ export async function openAccountRestConnection(
           (active) =>
             historyChanges.publishAfterCommit(channelId, async () => {
               active.throwIfAborted();
-              let commit: { kind: string };
+              let commit:
+                | { kind: "removed" | "unavailable" }
+                | { retry: number };
               try {
                 commit = await invoke("retry_own_post_history_change", {
                   rid,
@@ -301,10 +303,7 @@ export async function openAccountRestConnection(
                 });
               } catch (error) {
                 active.throwIfAborted();
-                if (
-                  error === "history_storage_unavailable" ||
-                  error === "invalid_exchange_state"
-                )
+                if (error === "invalid_exchange_state")
                   throw new ConfirmedPostHistoryError(error, retry);
                 if (
                   error === "unknown_history_load" ||
@@ -314,6 +313,11 @@ export async function openAccountRestConnection(
                 throw new ConfirmedPostHistoryError(error);
               }
               active.throwIfAborted();
+              if ("retry" in commit)
+                throw new ConfirmedPostHistoryError(
+                  "history_storage_unavailable",
+                  retry,
+                );
               if (commit.kind !== "removed") return "unavailable";
               historyChanges.notify(channelId, active, [change]);
               return "applied";
