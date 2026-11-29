@@ -1,6 +1,10 @@
-use super::{RestConnection, TransportError, is_mattermost_id};
+use super::{
+    RestConnection, TransportError,
+    card_image_delivery::{CardImageDeliveryError, anonymous_client},
+    is_mattermost_id,
+};
 use crate::history::{AccountHistory, CardImageVisibility, HistoryError};
-use crate::native_http::limited_body;
+use crate::native_http::{NativeHttp, limited_body};
 use crate::sessions::AccountSessions;
 use reqwest::{Method, Request, StatusCode};
 use serde_json::Value;
@@ -178,24 +182,61 @@ impl CardImageObservation<'_> {
         if places.is_empty() {
             return Ok(Vec::new());
         }
-        let window = self.window;
         tokio::select! {
             biased;
-            _ = self.lifetime.cancelled() => {
-                if window.connection.owner.is_cancelled() {
-                    Err(TransportError::SessionUnavailable.into())
-                } else {
-                    Err(CardImageError::Superseded)
-                }
-            }
-            result = self.select_current(places) => result,
+            _ = self.lifetime.cancelled() => Err(self.inactive()),
+            result = self.confirmed_current() => {
+                let cards = result?;
+                Ok(places.iter().map(|place| cards.at(*place).cloned()).collect())
+            },
         }
     }
 
-    async fn select_current(
+    /// Read one native image only while this signed observation still owns the place.
+    pub async fn deliver(
         &self,
-        places: &[CardImagePlace],
-    ) -> Result<Vec<Option<CardImageSource>>, CardImageError> {
+        place: CardImagePlace,
+        cancel: &CancellationToken,
+    ) -> Result<Option<Vec<u8>>, CardImageDeliveryError> {
+        self.deliver_with(place, cancel, anonymous_client).await
+    }
+
+    async fn deliver_with(
+        &self,
+        place: CardImagePlace,
+        cancel: &CancellationToken,
+        anonymous: impl FnOnce() -> Result<NativeHttp, TransportError>,
+    ) -> Result<Option<Vec<u8>>, CardImageDeliveryError> {
+        tokio::select! {
+            biased;
+            _ = self.lifetime.cancelled() => Err(self.inactive().into()),
+            _ = cancel.cancelled() => Err(CardImageDeliveryError::Cancelled),
+            result = async {
+                let Some(source) = self.confirmed_current().await?.at(place) else {
+                    return Ok(None);
+                };
+                let result = self.window.connection.read_selected_image(&source.url, anonymous).await;
+                self.confirmed_current().await?;
+                if self.lifetime.is_cancelled() {
+                    return Err(self.inactive().into());
+                }
+                if cancel.is_cancelled() {
+                    return Err(CardImageDeliveryError::Cancelled);
+                }
+                result.map(Some)
+            } => result,
+        }
+    }
+
+    fn inactive(&self) -> CardImageError {
+        if self.window.connection.owner.is_cancelled() {
+            TransportError::SessionUnavailable.into()
+        } else {
+            CardImageError::Superseded
+        }
+    }
+
+    async fn confirmed_current(&self) -> Result<&SignedCardImages, CardImageError> {
         let window = self.window;
         let (before, cards) = self
             .confirmed
@@ -226,15 +267,7 @@ impl CardImageObservation<'_> {
         {
             return Err(CardImageError::Superseded);
         }
-        Ok(places
-            .iter()
-            .map(|place| {
-                cards
-                    .0
-                    .get(place.card)
-                    .and_then(|card| card[place.role as usize].clone())
-            })
-            .collect())
+        Ok(cards)
     }
 
     fn check_version(&self, visibility: &CardImageVisibility) -> Result<(), CardImageError> {
@@ -245,6 +278,12 @@ impl CardImageObservation<'_> {
             return Err(CardImageError::Superseded);
         }
         Ok(())
+    }
+}
+
+impl SignedCardImages {
+    fn at(&self, place: CardImagePlace) -> Option<&CardImageSource> {
+        self.0.get(place.card)?.get(place.role as usize)?.as_ref()
     }
 }
 

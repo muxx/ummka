@@ -1,0 +1,328 @@
+use super::{
+    RestConnection, TransportError, card_image_sources::CardImageError,
+    file_transfer::FileRepresentation,
+};
+use crate::{
+    installation_url::has_credentials,
+    native_http::{BoundedBodyError, NativeHttp, bounded_body, limited_body},
+};
+use reqwest::{Method, Request, Response, StatusCode, Url, header::LOCATION};
+use serde::Deserialize;
+use std::fmt;
+
+#[cfg(test)]
+mod tests;
+
+const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_CONFIG_BYTES: usize = 1024 * 1024;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CardImageDeliveryError {
+    Selection(CardImageError),
+    Transport(TransportError),
+    Cancelled,
+    InvalidSource,
+    InvalidConfiguration,
+    Redirect,
+    Status(u16),
+    TooLarge,
+    InvalidImage,
+}
+
+impl fmt::Display for CardImageDeliveryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Selection(cause) => cause.fmt(f),
+            Self::Transport(cause) => cause.fmt(f),
+            Self::Cancelled => f.write_str("Card image delivery cancelled"),
+            Self::InvalidSource => f.write_str("Invalid card image source"),
+            Self::InvalidConfiguration => f.write_str("Invalid Mattermost image proxy setting"),
+            Self::Redirect => f.write_str("Unexpected card image redirect"),
+            Self::Status(status) => write!(f, "Unexpected card image HTTP status ({status})"),
+            Self::TooLarge => f.write_str("Card image exceeds its download limit"),
+            Self::InvalidImage => f.write_str("Invalid card image response"),
+        }
+    }
+}
+
+impl std::error::Error for CardImageDeliveryError {}
+
+impl From<CardImageError> for CardImageDeliveryError {
+    fn from(error: CardImageError) -> Self {
+        Self::Selection(error)
+    }
+}
+
+impl From<TransportError> for CardImageDeliveryError {
+    fn from(error: TransportError) -> Self {
+        match error {
+            TransportError::Redirect => Self::Redirect,
+            error => Self::Transport(error),
+        }
+    }
+}
+
+enum Target {
+    File(Request),
+    External(Url),
+}
+
+fn installation_route(base: &Url, ending: &[&str]) -> Url {
+    let mut url = base.clone();
+    url.path_segments_mut()
+        .expect("the selected installation has an origin")
+        .pop_if_empty()
+        .extend(ending.iter().copied());
+    url
+}
+
+fn proxy_route(base: &Url) -> Url {
+    installation_route(base, &["api", "v4", "image"])
+}
+
+fn safe_http(url: &Url) -> bool {
+    matches!(url.scheme(), "https" | "http")
+        && url.host().is_some()
+        && !has_credentials(url)
+        && url.fragment().is_none()
+}
+
+fn exact_file(base: &Url, url: &Url) -> Option<Request> {
+    let (representation, id) = FileRepresentation::at(base, url)?;
+    representation.request(base, id).ok()
+}
+
+fn selected_target(base: &Url, raw: &str) -> Result<Target, CardImageDeliveryError> {
+    use CardImageDeliveryError::InvalidSource;
+    let url = if raw.starts_with('/') {
+        base.join(raw)
+    } else {
+        Url::parse(raw)
+    }
+    .map_err(|_| InvalidSource)?;
+    if !safe_http(&url) {
+        return Err(InvalidSource);
+    }
+    if url.origin() != base.origin() {
+        return Ok(Target::External(url));
+    }
+    if let Some(file) = exact_file(base, &url) {
+        return Ok(Target::File(file));
+    }
+    if url.path() != proxy_route(base).path() {
+        return Err(InvalidSource);
+    }
+    let mut query = url.query_pairs();
+    let (name, source) = query.next().ok_or(InvalidSource)?;
+    if name != "url" || query.next().is_some() {
+        return Err(InvalidSource);
+    }
+    let source = Url::parse(&source).map_err(|_| InvalidSource)?;
+    if !safe_http(&source) {
+        return Err(InvalidSource);
+    }
+    if source.origin() != base.origin() {
+        return Ok(Target::External(source));
+    }
+    exact_file(base, &source)
+        .map(Target::File)
+        .ok_or(InvalidSource)
+}
+
+fn camo_source(path: &[u8], source: &str) -> bool {
+    fn nibble(byte: u8) -> Option<u8> {
+        (byte as char).to_digit(16).map(|digit| digit as u8)
+    }
+    let mut segments = path.rsplit(|&byte| byte == b'/');
+    let (Some(encoded), Some(digest)) = (segments.next(), segments.next()) else {
+        return false;
+    };
+    digest.len() == 40
+        && digest.iter().all(u8::is_ascii_hexdigit)
+        && encoded.len() == source.len() * 2
+        && encoded
+            .chunks_exact(2)
+            .zip(source.bytes())
+            .all(|(hex, byte)| nibble(hex[0]).zip(nibble(hex[1])) == Some((byte >> 4, byte & 15)))
+}
+
+fn proxy_location(
+    base: &Url,
+    proxy: &Url,
+    source: &Url,
+    headers: &reqwest::header::HeaderMap,
+) -> Result<Target, CardImageDeliveryError> {
+    use CardImageDeliveryError::Redirect;
+    let locations = headers.get_all(LOCATION);
+    let mut locations = locations.iter();
+    let location = locations.next().ok_or(Redirect)?;
+    if locations.next().is_some() {
+        return Err(Redirect);
+    }
+    let url = proxy
+        .join(location.to_str().map_err(|_| Redirect)?)
+        .map_err(|_| Redirect)?;
+    if !safe_http(&url) || url.scheme() != "https" {
+        return Err(Redirect);
+    }
+    if let Some(file) = exact_file(base, &url) {
+        return Ok(Target::File(file));
+    }
+    if url.query().is_some() || !camo_source(url.path().as_bytes(), source.as_str()) {
+        return Err(Redirect);
+    }
+    Ok(Target::External(url))
+}
+
+#[derive(Deserialize)]
+struct ProxyConfig {
+    #[serde(rename = "HasImageProxy")]
+    enabled: String,
+}
+
+fn image_proxy_enabled(document: &[u8]) -> Result<bool, CardImageDeliveryError> {
+    use CardImageDeliveryError::InvalidConfiguration;
+    // A struct can also be deserialized from an array. This API returns an object.
+    if document.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
+        return Err(InvalidConfiguration);
+    }
+    match serde_json::from_slice::<ProxyConfig>(document)
+        .map_err(|_| InvalidConfiguration)?
+        .enabled
+        .as_str()
+    {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err(InvalidConfiguration),
+    }
+}
+
+async fn image_bytes(mut response: Response) -> Result<Vec<u8>, CardImageDeliveryError> {
+    let status = response.status();
+    if status.is_redirection() {
+        return Err(CardImageDeliveryError::Redirect);
+    }
+    if status != StatusCode::OK {
+        return Err(CardImageDeliveryError::Status(status.as_u16()));
+    }
+    let bytes =
+        bounded_body(&mut response, MAX_IMAGE_BYTES)
+            .await
+            .map_err(|cause| match cause {
+                BoundedBodyError::TooLarge => CardImageDeliveryError::TooLarge,
+                BoundedBodyError::Network => TransportError::Network.into(),
+            })?;
+    // The decoder owns image format and structural validation. Reject empty
+    // responses and documents even if the upstream labels them as images.
+    let head = bytes
+        .strip_prefix(b"\xef\xbb\xbf")
+        .unwrap_or(&bytes)
+        .trim_ascii_start();
+    let wide_text = [b"\xff\xfe".as_slice(), b"\xfe\xff", b"\0\0\xfe\xff"]
+        .iter()
+        .any(|bom| head.starts_with(bom));
+    if head.is_empty() || head.starts_with(b"<") || wide_text {
+        return Err(CardImageDeliveryError::InvalidImage);
+    }
+    Ok(bytes)
+}
+
+pub(super) fn anonymous_client() -> Result<NativeHttp, TransportError> {
+    // The HTTP build has no cookie store. This client is independent of the
+    // installation pool and never receives a Mattermost account or credential.
+    NativeHttp::from_builder(reqwest::Client::builder().referer(false))
+}
+
+async fn anonymous_image(
+    url: Url,
+    client: impl FnOnce() -> Result<NativeHttp, TransportError>,
+) -> Result<Vec<u8>, CardImageDeliveryError> {
+    if url.scheme() != "https" {
+        return Err(CardImageDeliveryError::InvalidSource);
+    }
+    image_bytes(client()?.send(Request::new(Method::GET, url)).await?).await
+}
+
+impl RestConnection {
+    pub(super) async fn read_selected_image(
+        &self,
+        raw: &str,
+        anonymous: impl FnOnce() -> Result<NativeHttp, TransportError>,
+    ) -> Result<Vec<u8>, CardImageDeliveryError> {
+        if self.account.is_none() || self.owner.is_cancelled() {
+            return Err(TransportError::SessionUnavailable.into());
+        }
+        let external = match selected_target(&self.base, raw)? {
+            Target::File(request) => return self.read_card_file(request).await,
+            Target::External(external) => external,
+        };
+        if !self.card_image_proxy_enabled().await? {
+            return anonymous_image(external, anonymous).await;
+        }
+        let (proxy, response) = self.request_card_proxy(&external).await?;
+        if response.status() != StatusCode::FOUND {
+            return image_bytes(response).await;
+        }
+        let target = proxy_location(&self.base, &proxy, &external, response.headers())?;
+        drop(response);
+        match target {
+            Target::File(request) => self.read_card_file(request).await,
+            Target::External(camo) => anonymous_image(camo, anonymous).await,
+        }
+    }
+
+    async fn card_image_proxy_enabled(&self) -> Result<bool, CardImageDeliveryError> {
+        let mut url = installation_route(&self.base, &["api", "v4", "config", "client"]);
+        url.set_query(Some("format=old"));
+        let mut response = self.send(Request::new(Method::GET, url)).await?;
+        if response.status() != StatusCode::OK {
+            return Err(CardImageDeliveryError::Status(response.status().as_u16()));
+        }
+        let bytes = limited_body(&mut response, MAX_CONFIG_BYTES)
+            .await
+            .ok_or(CardImageDeliveryError::InvalidConfiguration)?;
+        image_proxy_enabled(&bytes)
+    }
+
+    async fn read_card_file(
+        &self,
+        mut request: Request,
+    ) -> Result<Vec<u8>, CardImageDeliveryError> {
+        let account = self
+            .account
+            .as_ref()
+            .ok_or(TransportError::SessionUnavailable)?;
+        account
+            .dispatch(|token| async move {
+                token.authorize(&mut request);
+                Ok(image_bytes(self.http.send(request).await?).await)
+            })
+            .await?
+    }
+
+    async fn request_card_proxy(&self, source: &Url) -> Result<(Url, Response), TransportError> {
+        let account = self
+            .account
+            .as_ref()
+            .ok_or(TransportError::SessionUnavailable)?;
+        if self.base.scheme() != "https" {
+            return Err(TransportError::CleartextDenied);
+        }
+        let mut proxy = proxy_route(&self.base);
+        proxy.query_pairs_mut().append_pair("url", source.as_str());
+        let mut request = Request::new(Method::GET, proxy.clone());
+        account
+            .dispatch(|token| async move {
+                token.authorize(&mut request);
+                // The pool still never follows redirects. Only this exact signed route
+                // returns 302 to the caller for Camo or a separately checked file.
+                self.http
+                    .prepare(request)
+                    .send()
+                    .await
+                    .map(|response| (proxy, response))
+                    .map_err(|_| TransportError::Network)
+            })
+            .await
+    }
+}
