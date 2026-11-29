@@ -34,6 +34,10 @@ import {
   readWorkingDrafts,
 } from "./account-draft-files.ts";
 import { accountFollowedThreads } from "./account-followed-threads.ts";
+import {
+  type FormattingBarContext,
+  updateFormattingBarPreference,
+} from "./account-formatting-bar.ts";
 import { readManagedChannelCategories } from "./account-managed-channel-categories.ts";
 import { accountMembership } from "./account-membership.ts";
 import { accountPostCollections } from "./account-post-collections.ts";
@@ -1187,6 +1191,23 @@ export async function openAccountRestConnection(
             }
           : saved;
       });
+    },
+    updateFormattingBarPreference(
+      context: FormattingBarContext,
+      hidden: boolean,
+      signal?: AbortSignal,
+    ) {
+      return withAccountLifetime(
+        (active) =>
+          updateFormattingBarPreference(
+            config,
+            userId,
+            context,
+            hidden,
+            active,
+          ),
+        signal,
+      );
     },
     updateSidebarDisplaySetting(
       setting: SidebarDisplaySetting,

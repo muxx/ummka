@@ -1103,6 +1103,7 @@ test("opens a native account by installation and user ID", async () => {
     "transitionDraftCommand",
     "updateChannelBookmark",
     "updateChannelNotifications",
+    "updateFormattingBarPreference",
     "updateSidebarCategory",
     "updateSidebarDisplaySetting",
     "upsertSyncedDraft",
@@ -1354,7 +1355,9 @@ test("a directory delivered after the account signs out is discarded", async () 
     "https://chat.example.test",
     user,
   );
-  let finish!: (value: { teams: []; preferences: [] }) => void;
+  let finish!: (
+    value: Awaited<ReturnType<typeof directory.loadAccountDirectory>>,
+  ) => void;
   const read = vi
     .spyOn(directory, "loadAccountDirectory")
     .mockImplementationOnce(
@@ -1368,12 +1371,80 @@ test("a directory delivered after the account signs out is discarded", async () 
     expect(read.mock.calls[0]?.[1]).toBe(user);
     ipc.mockResolvedValueOnce({ status: "signed_out" });
     await account.signOut();
-    finish({ teams: [], preferences: [] });
+    finish({
+      teams: [],
+      preferences: [],
+      formattingBarHidden: { post: false, comment: false, edit: false },
+    });
     await expect(pending).rejects.toBe("cancelled");
     await expect(account.readAccountDirectory()).rejects.toBe("cancelled");
     expect(read).toHaveBeenCalledTimes(1);
   } finally {
     read.mockRestore();
+  }
+});
+
+test("sign-out cancels a pending formatting preference and rejects another write", async () => {
+  const userId = "a".repeat(26);
+  const basePath = "https://chat.example.test/mm";
+  let deliver!: (head: unknown) => void;
+  const delayed = new Promise((resolve) => {
+    deliver = resolve;
+  });
+  ipc.mockImplementation(async (command) => {
+    switch (command) {
+      case "open_rest_connection":
+        return 18;
+      case "prepare_rest_request":
+        return 27;
+      case "send_rest_request":
+        return delayed;
+      case "cancel_rest_request":
+        return undefined;
+      case "sign_out_account":
+        return { status: "signed_out" };
+      default:
+        throw Error(`Unexpected native command ${command}`);
+    }
+  });
+  const account = await openAccountRestConnection(basePath, userId);
+  const pending = account
+    .updateFormattingBarPreference("comment", true)
+    .catch((error: unknown) => error);
+  await vi.waitFor(() =>
+    expect(ipc).toHaveBeenCalledWith(
+      "send_rest_request",
+      expect.objectContaining({
+        connection: 18,
+        exchange: 27,
+        method: "PUT",
+        url: `${basePath}/api/v4/users/me/preferences`,
+        body: JSON.stringify([
+          {
+            user_id: userId,
+            category: "advanced_text_editor",
+            name: "comment",
+            value: "true",
+          },
+        ]),
+      }),
+    ),
+  );
+  try {
+    await expect(account.signOut()).resolves.toEqual({ status: "signed_out" });
+    expect(await pending).toBe("cancelled");
+    expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+      connection: 18,
+      exchange: 27,
+    });
+    await expect(
+      account.updateFormattingBarPreference("edit", false),
+    ).rejects.toBe("cancelled");
+    expect(
+      ipc.mock.calls.filter(([command]) => command === "prepare_rest_request"),
+    ).toHaveLength(1);
+  } finally {
+    deliver({ status: 200, headers: [], hasBody: true });
   }
 });
 
@@ -1429,7 +1500,11 @@ test("an aborted directory refresh releases its ticket without publishing teams"
     .spyOn(directory, "loadAccountDirectory")
     .mockImplementation(async () => {
       abort.abort(reason);
-      return { teams: [], preferences: [] };
+      return {
+        teams: [],
+        preferences: [],
+        formattingBarHidden: { post: false, comment: false, edit: false },
+      };
     });
   try {
     ipc.mockResolvedValueOnce(21).mockResolvedValueOnce(undefined);
