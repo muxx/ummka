@@ -29,6 +29,7 @@ async function controlStep(
     | "inbox-verify"
     | "directory-create-tap"
     | "directory-create-ime-back"
+    | "directory-create-list-back"
     | "directory-create-back"
     | "directory-create-release"
     | "directory-create-verify"
@@ -257,7 +258,13 @@ export async function checkThreadInboxWindow(url: string) {
               tapChannelControl(trigger, "directory-create-tap"),
             dismissKeyboard: () =>
               controlStep(url, "directory-create-ime-back"),
-            back: () => controlStep(url, "directory-create-back"),
+            back: (layer) =>
+              controlStep(
+                url,
+                layer === "list"
+                  ? "directory-create-list-back"
+                  : "directory-create-back",
+              ),
           }
         : undefined,
       () => controlStep(url, "directory-create-release"),
