@@ -145,7 +145,7 @@ async function checkThreadReply(
   const { pane, thread, field } = await findThreadDraft(host);
   if (document.activeElement === field || field.value)
     throw Error("Opening the compact thread focused or populated its editor");
-  await thread.findByRole("button", { name: "Follow", pressed: false });
+  await thread.findByRole("button", { name: "Follow thread", pressed: false });
   const message = "Posted from the thread window";
   const keyboardClosedHeight = isAndroid ? window.innerHeight : undefined;
   if (keyboardClosedHeight !== undefined) {
@@ -197,7 +197,7 @@ async function checkThreadReply(
   );
   await thread.findByRole(
     "button",
-    { name: "Following", pressed: true },
+    { name: "Follow thread", pressed: true },
     { timeout: 10_000 },
   );
   await fixtureStep("thread-file-picker", () =>
