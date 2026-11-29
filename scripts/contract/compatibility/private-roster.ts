@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readPrivateConversationRoster } from "../../../src/mattermost/private-conversation-roster.ts";
+import { openRecipientConversation } from "../../../src/mattermost/recipient-conversation.ts";
 import {
   Configuration,
   ResponseError,
@@ -64,14 +65,34 @@ export async function checkPrivateRoster(
     roster.profiles.map((p) => p.id).sort(),
     [otherId, disposable.id].sort(),
   );
-  await assert.rejects(
-    readPrivateConversationRoster(
-      new Configuration({ basePath: base, accessToken: outsider.token }),
-      outsider.id,
-      group.id,
+  const otherConnection = new Configuration({
+    basePath: base,
+    accessToken: outsider.token,
+  });
+  const otherRoster = (id: string) =>
+    readPrivateConversationRoster(otherConnection, outsider.id, id);
+  const denied = (error: unknown) =>
+    error instanceof ResponseError && error.response.status === 403;
+  await assert.rejects(otherRoster(group.id), denied);
+  const changed = await openRecipientConversation(config, owner.id, [
+    otherId,
+    disposable.id,
+    outsider.id,
+  ]);
+  assert.equal(changed.kind, "applied");
+  assert.equal(changed.channelKind, "G");
+  assert.notEqual(changed.channelId, group.id);
+  assert.deepEqual(
+    new Set(
+      (await otherRoster(changed.channelId)).profiles.map(({ id }) => id),
     ),
-    (e: unknown) => e instanceof ResponseError && e.response.status === 403,
+    new Set([owner.id, otherId, disposable.id]),
   );
+  assert.deepEqual(
+    new Set((await read(group.id)).profiles.map(({ id }) => id)),
+    new Set([otherId, disposable.id]),
+  );
+  await assert.rejects(otherRoster(group.id), denied);
   const adminHeaders = {
     Authorization: `Bearer ${adminToken}`,
     "Content-Type": "application/json",
@@ -123,6 +144,6 @@ export async function checkPrivateRoster(
     await setFixtureDeletion(original);
   }
   console.log(
-    `Mattermost ${version} verified the current private conversation roster through deactivation and permanent removal.`,
+    `Mattermost ${version} verified the current private conversation roster through deactivation and permanent removal, and both signed participants verified the different group without changing its source.`,
   );
 }

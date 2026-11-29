@@ -151,7 +151,143 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
     });
     openChannelNavigation(host, "Channels");
     await ui.findByRole("button", { name: "fixture-author" });
+    await verifyGroup();
     await press("recipient-picker-complete");
+
+    async function verifyGroup() {
+      async function visitSource() {
+        openChannelNavigation(host, "Channels");
+        click(await ui.findByRole("button", { name: /north, south/ }));
+        await ui.findByText("Original group history");
+        return ui.findByRole<HTMLTextAreaElement>("textbox", {
+          name: /^Message .*north, south/,
+        });
+      }
+      const sourceDraft = await visitSource();
+      type(sourceDraft, "This draft belongs to the original group");
+      const heading = await ui.findByRole<HTMLButtonElement>("button", {
+        name: /^Channel menu, .*north, south/,
+      });
+      const initialHeight = window.visualViewport?.height;
+      async function openGroup() {
+        click(heading);
+        const regroup = await ui.findByRole("menuitem", {
+          name: "Conversation with different people…",
+        });
+        const previous = regroup.previousElementSibling;
+        if (previous?.textContent !== "Members")
+          throw Error("Group action must follow Members");
+        click(regroup);
+        const panel = await ui.findByRole("dialog", {
+          name: "Conversation with different people",
+        });
+        const controls = within(panel);
+        const search = controls.getByRole<HTMLInputElement>("searchbox", {
+          name: "Find people",
+        });
+        if (android && document.activeElement === search)
+          throw Error(
+            "Opening the group picker focused Android search without a tap",
+          );
+        return { panel, controls, search };
+      }
+      function checkSelected(panel: HTMLElement) {
+        const selected = within(panel)
+          .getAllByRole<HTMLInputElement>("checkbox")
+          .filter((input) => input.checked);
+        if (
+          selected
+            .map((input) => input.getAttribute("aria-label"))
+            .join(",") !== "north,south"
+        )
+          throw Error("The confirmed North and South roster was not selected");
+      }
+      async function atSource() {
+        await waitFor(() => {
+          if (
+            document.activeElement !== heading ||
+            sourceDraft.value !== "This draft belongs to the original group"
+          )
+            throw Error(
+              "Group cancel lost the original heading focus or draft",
+            );
+        });
+      }
+      const firstGroup = await openGroup();
+      const retry = await firstGroup.controls.findByRole("button", {
+        name: "Retry",
+      });
+      if (
+        firstGroup.controls.queryByRole("checkbox") ||
+        document.activeElement !== retry
+      )
+        throw Error("A partial roster showed a name or lost Retry focus");
+      click(retry);
+      await firstGroup.controls.findByText("Same people · this conversation");
+      checkSelected(firstGroup.panel);
+      if (
+        android &&
+        (document.activeElement === firstGroup.search ||
+          window.visualViewport?.height !== initialHeight)
+      )
+        throw Error("Roster retry opened the Android keyboard");
+      click(
+        firstGroup.controls.getByRole("button", {
+          name: "Return to the conversation",
+        }),
+      );
+      await atSource();
+
+      const keyboardGroup = await openGroup();
+      await keyboardGroup.controls.findByText(
+        "Same people · this conversation",
+      );
+      if (android) {
+        const { left, top, width, height } =
+          keyboardGroup.search.getBoundingClientRect();
+        const x = Math.round((left + width / 2) * devicePixelRatio);
+        const y = Math.round((top + height / 2) * devicePixelRatio);
+        await press(`recipient-picker-ime-back&case=${x},${y}`);
+        if (!keyboardGroup.panel.hasAttribute("open"))
+          throw Error("Android IME Back closed the group picker");
+      }
+      await press("recipient-picker-back");
+      await atSource();
+
+      const nextGroup = await openGroup();
+      await nextGroup.controls.findByText("Same people · this conversation");
+      checkSelected(nextGroup.panel);
+      click(
+        await nextGroup.controls.findByRole("checkbox", { name: "remote" }),
+      );
+      click(
+        nextGroup.controls.getByRole("button", { name: "Open conversation" }),
+      );
+      await nextGroup.controls.findByText(
+        "Conversation created. Couldn’t refresh the sidebar to open it.",
+      );
+      click(nextGroup.controls.getByRole("button", { name: "Retry opening" }));
+      await ui.findByText("Different group history");
+      if (ui.queryByText("Original group history"))
+        throw Error("Opening a different group kept the old history visible");
+      const newDraft = await ui.findByRole<HTMLTextAreaElement>("textbox", {
+        name: /^Message .*north, remote, south/,
+      });
+      if (
+        newDraft.value ||
+        (android && window.visualViewport?.height !== initialHeight)
+      )
+        throw Error(
+          "The new group inherited the source draft or opened Android IME",
+        );
+      const restoredGroup = await visitSource();
+      await waitFor(() => {
+        if (restoredGroup.value !== "This draft belongs to the original group")
+          throw Error(
+            "The original group's composer did not restore its draft",
+          );
+      });
+    }
   } finally {
     root.unmount();
     host.remove();
