@@ -257,6 +257,38 @@ mod tests {
     }
 
     #[test]
+    fn explicit_account_purge_removes_catalog_rows_from_disk() {
+        let root = tempfile::tempdir().unwrap();
+        let current = account(INSTALLATION);
+        let mut view = AccountHistory::open(root.path(), &current).unwrap();
+        set_teams(&mut view, &[A, B]);
+
+        let saved = load(&mut view, A);
+        assert!(
+            view.publish_command_catalog(saved, Some(vec![command("help")]))
+                .unwrap()
+        );
+        let pending = load(&mut view, B);
+        let stored_rows = || {
+            HistoryDatabase::open(root.path(), INSTALLATION)
+                .unwrap()
+                .connection
+                .query_row("SELECT count(*) FROM team_command_catalog", [], |row| {
+                    row.get::<_, u32>(0)
+                })
+                .unwrap()
+        };
+        assert_eq!(stored_rows(), 2);
+
+        HistoryDatabase::purge_account(root.path(), &current).unwrap();
+        assert_eq!(stored_rows(), 0);
+        assert_eq!(
+            view.publish_command_catalog(pending, Some(vec![command("late")])),
+            Err(HistoryError::StaleOwner)
+        );
+    }
+
+    #[test]
     fn migration_retains_directory_and_older_reader_refuses_to_change_it() {
         let root = tempfile::tempdir().unwrap();
         let current = account(INSTALLATION);
