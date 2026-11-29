@@ -274,37 +274,15 @@ export async function checkOpenChannelEvents(
             )
               throw Error("The flat reply was never saved in SQLite");
             const message = " Keep this thread draft 🐻\nLast typed line  ";
-            const snapshot = (field: HTMLTextAreaElement) => ({
-              ms: Math.round(performance.now()),
-              active:
-                document.activeElement === field
-                  ? "field"
-                  : document.activeElement?.tagName,
-              focused: document.hasFocus(),
-              connected: field.isConnected,
-              length: field.value.length,
-              range: [
-                field.selectionStart,
-                field.selectionEnd,
-                field.selectionDirection,
-              ],
-            });
-            const before = snapshot(restored);
-            const probe = document.documentElement.dataset;
-            probe.openReplySelectionProbe = "";
             restored.focus({ preventScroll: true });
             fireEvent.input(restored, { target: { value: message } });
             restored.setSelectionRange(6, 11, "backward");
-            const selected = snapshot(restored);
             await control("delete-root");
-            const received = snapshot(restored);
             const locked = await reopened.findByRole<HTMLTextAreaElement>(
               "textbox",
               { name: "Reply in thread…", description: "Message deleted" },
               options,
             );
-            const layout = probe.openReplySelectionProbe;
-            delete probe.openReplySelectionProbe;
             const send = reopened.getByRole<HTMLButtonElement>("button", {
               name: "Send message",
             });
@@ -324,17 +302,7 @@ export async function checkOpenChannelEvents(
               locked.selectionEnd !== 11
             )
               throw Error(
-                "The deleted reply field lost its focus or selection " +
-                  JSON.stringify({
-                    mode,
-                    before,
-                    selected,
-                    received,
-                    locked: snapshot(locked),
-                    layout,
-                    height: window.visualViewport?.height,
-                    draftMatches: locked.value === message,
-                  }),
+                "The deleted reply field lost its focus or selection",
               );
             locked.select();
             if (

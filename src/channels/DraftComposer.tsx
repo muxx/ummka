@@ -392,28 +392,6 @@ function DraftField({
     if (!focusRequest && remembered) field.setSelectionRange(...remembered);
     else field.setSelectionRange(field.value.length, field.value.length);
     return () => {
-      const probe = document.documentElement.dataset;
-      if (replyFocus && probe.openReplySelectionProbe !== undefined) {
-        const draft = editor.getSnapshot();
-        probe.openReplySelectionProbe +=
-          JSON.stringify({
-            phase: "cleanup",
-            ms: Math.round(performance.now()),
-            active:
-              document.activeElement === field
-                ? "field"
-                : document.activeElement?.tagName,
-            connected: field.isConnected,
-            length: field.value.length,
-            matchesDraft: field.value === draft.message,
-            pendingDraft: draft.message !== draft.stored.message,
-            range: [
-              field.selectionStart,
-              field.selectionEnd,
-              field.selectionDirection,
-            ],
-          }) + "\n";
-      }
       if (replyFocus)
         replyFocus.current =
           document.activeElement === field
@@ -851,28 +829,6 @@ function DeletedReplyField({
   const copy = draftCopy[language];
   useLayoutEffect(() => {
     const selection = replyFocus.current;
-    const probe = document.documentElement.dataset;
-    function sample(phase: string) {
-      if (probe.openReplySelectionProbe === undefined) return;
-      const input = field.current;
-      probe.openReplySelectionProbe +=
-        JSON.stringify({
-          phase,
-          ms: Math.round(performance.now()),
-          active:
-            document.activeElement === input
-              ? "field"
-              : document.activeElement?.tagName,
-          selection,
-          length: input?.value.length,
-          range: [
-            input?.selectionStart,
-            input?.selectionEnd,
-            input?.selectionDirection,
-          ],
-        }) + "\n";
-    }
-    sample("beforeRestore");
     replyFocus.current = undefined;
     if (
       !selection ||
@@ -882,7 +838,6 @@ function DeletedReplyField({
       return;
     field.current.focus({ preventScroll: true });
     field.current.setSelectionRange(...selection);
-    sample("afterRestore");
   }, [replyFocus]);
   if (!message) return null;
   return (
