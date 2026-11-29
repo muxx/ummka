@@ -37,7 +37,10 @@ test("only a signed desktop connection offers the system dialog", async () => {
   expect(await save(file, "Report.pdf")).toBe("saved");
   expect(ipc.mock.calls.slice(-2)).toEqual([
     ["prepare_file_export", { rid: 8, fileId: file }],
-    ["save_attachment", { rid: 8, operation: 11, suggestedName: "Report.pdf" }],
+    [
+      "save_attachment",
+      { source: "server", rid: 8, operation: 11, suggestedName: "Report.pdf" },
+    ],
   ]);
 });
 test("an abort while preparing releases just that request before any panel", async () => {
@@ -138,4 +141,34 @@ test("a retired export owner skips its panel and unrelated errors stay visible",
   ipc.mockClear();
   expect(await save(file)).toBe("cancelled");
   expect(ipc).not.toHaveBeenCalled();
+});
+
+test("an offline Save As reads only the selected signed cache and reports a miss", async () => {
+  const { session } = await signed();
+  for (const result of ["missing", "saved"] as const) {
+    ipc.mockResolvedValueOnce(27).mockResolvedValueOnce(result);
+    expect(await session.saveCachedAttachment?.(file, "Local.pdf")).toBe(
+      result,
+    );
+    expect(ipc.mock.calls.slice(-2)).toEqual([
+      ["prepare_file_export", { rid: 8, fileId: file }],
+      [
+        "save_attachment",
+        { source: "cache", rid: 8, operation: 27, suggestedName: "Local.pdf" },
+      ],
+    ]);
+  }
+  await session.close();
+  ipc.mockClear();
+  expect(await session.saveCachedAttachment?.(file)).toBe("cancelled");
+  expect(ipc).not.toHaveBeenCalled();
+  vi.stubEnv("UMMKA_PLATFORM", "android");
+  ipc.mockResolvedValue(4);
+  expect(await openAccountRestConnection(host, user)).not.toHaveProperty(
+    "saveCachedAttachment",
+  );
+  vi.stubEnv("UMMKA_PLATFORM", "darwin");
+  expect(await openNativeRestConnection(host)).not.toHaveProperty(
+    "saveCachedAttachment",
+  );
 });

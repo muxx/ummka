@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { postLinks } from "./link-examples.ts";
-import { checkMacFileExport } from "./macos-file-export.ts";
+import { checkMacFileExport, seedCachedExport } from "./macos-file-export.ts";
 import { checkMacSystemLinks } from "./macos-links.ts";
 
 const exec = promisify(execFile);
@@ -233,14 +233,24 @@ export async function checkMacWebview(
   security("create-keychain", "-p", password, keychain);
   try {
     security("unlock-keychain", "-p", password, keychain);
-    await launch("credentials-seeded", {
-      ...env,
-      UMMKA_CHECK_SEED_ACCOUNTS: "1",
-    });
+    const seed = (port?: string) =>
+      launch("credentials-seeded", {
+        ...env,
+        UMMKA_CHECK_SEED_ACCOUNTS: "1",
+        UMMKA_CHECK_CACHE_EXPORT_PORT: port,
+      });
+    const cachedPort =
+      !workspaceBackOnly && !inboxOnly
+        ? await seedCachedExport(dir, seed)
+        : undefined;
+    if (!cachedPort) await seed();
     // A width has its own scrolling tree and dies before the next window opens.
     if (!workspaceBackOnly && !inboxOnly) {
-      await checkMacFileExport(dir, env, (expected, options, timeout) =>
-        launch(expected, options, undefined, undefined, timeout),
+      await checkMacFileExport(
+        dir,
+        { ...env, UMMKA_CHECK_CACHE_EXPORT_PORT: cachedPort },
+        (expected, options, timeout) =>
+          launch(expected, options, undefined, undefined, timeout),
       );
       for (const width of [320, 820])
         await launch(

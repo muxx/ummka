@@ -246,3 +246,61 @@ fn a_directory_in_the_ready_slot_is_a_storage_error() {
         Err(HistoryError::Storage)
     ));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_staged_export_checks_its_generation_and_the_same_ready_file_before_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let user = account(URL);
+    let mut first = history(dir.path(), &user);
+    let mut second = history(dir.path(), &user);
+    let mut sibling = history(dir.path(), &account("https://sibling.test"));
+    let one = write(&mut first, ID, b"first");
+    let held = first.publish_original(one, || Ok(())).unwrap();
+    let other = write(&mut sibling, ID, b"sibling");
+    let theirs = sibling.publish_original(other, || Ok(())).unwrap();
+    let output = dir.path().join("user-selected-file");
+    std::fs::write(&output, b"old destination").unwrap();
+    let publish = || std::fs::write(&output, b"new destination").unwrap();
+    assert!(
+        sibling
+            .if_current_original(ID, &held, publish)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        second
+            .if_current_original(ID, &theirs, publish)
+            .unwrap()
+            .is_none()
+    );
+    fs::remove_file(second.originals.ready(ID)).unwrap();
+    assert!(
+        first
+            .if_current_original(ID, &held, publish)
+            .unwrap()
+            .is_none()
+    );
+    let replacement = write(&mut second, ID, b"first");
+    let fresh = second.publish_original(replacement, || Ok(())).unwrap();
+    assert!(
+        first
+            .if_current_original(ID, &held, publish)
+            .unwrap()
+            .is_none()
+    );
+    super::super::HistoryDatabase::retire_existing(dir.path(), &user, true).unwrap();
+    assert!(matches!(
+        second.if_current_original(ID, &fresh, publish),
+        Err(HistoryError::StaleOwner)
+    ));
+    assert_eq!(std::fs::read(&output).unwrap(), b"old destination");
+    let mut next = history(dir.path(), &user);
+    let reopened = next.open_original(ID).unwrap().unwrap();
+    assert!(
+        next.if_current_original(ID, &reopened, publish)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(std::fs::read(&output).unwrap(), b"new destination");
+}

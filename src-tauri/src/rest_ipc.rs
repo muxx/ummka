@@ -321,6 +321,10 @@ pub(crate) fn seed_check_sessions(
                 "fixture-browser-action",
             )
             .await?;
+        #[cfg(target_os = "macos")]
+        if std::env::var_os("UMMKA_CHECK_CACHE_EXPORT_PORT").is_some() {
+            file_export::panel_check::seed(sessions).await?;
+        }
         history_check::seed(sessions, &root).await?;
         #[cfg(target_os = "android")]
         sessions
