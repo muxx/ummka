@@ -1820,6 +1820,11 @@ test("a confirmed removal from the joined sidebar evicts the closed pinned colle
   if (!before) throw Error("Fixture sidebar required");
   account.readTeamSidebar.mockResolvedValue({
     selectedChannel: other,
+    selection: {
+      kind: "channel",
+      channelId: other,
+      version: before.selection.version,
+    },
     data: {
       ...before.data,
       channels: before.data.channels.filter(({ id }) => id !== home),
@@ -2643,6 +2648,7 @@ test("removing the selected channel from the joined sidebar closes its notificat
   if (!before) throw Error("Fixture sidebar required");
   account.readTeamSidebar.mockResolvedValue({
     selectedChannel: null,
+    selection: { kind: "initial", version: before.selection.version },
     data: { ...before.data, channels: [] },
   });
   const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);

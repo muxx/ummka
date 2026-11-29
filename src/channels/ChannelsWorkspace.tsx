@@ -536,7 +536,7 @@ export function ChannelsWorkspace({
     return () => observer.disconnect();
   }, []);
   const read = useCallback(
-    () => connection.readTeamSidebar(team.id),
+    (): Promise<TeamSidebar | null> => connection.readTeamSidebar(team.id),
     [connection, team.id],
   );
   const sidebarReadAttempt = useRef(0);

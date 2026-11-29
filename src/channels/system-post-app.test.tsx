@@ -2252,6 +2252,7 @@ test.each(["absent", "forbidden"] as const)(
         if (id !== winter || !sidebar) return sidebar;
         return {
           selectedChannel: null,
+          selection: { kind: "initial", version: sidebar.selection.version },
           data: {
             ...sidebar.data,
             channels: sidebar.data.channels.filter(({ id }) => id !== home),

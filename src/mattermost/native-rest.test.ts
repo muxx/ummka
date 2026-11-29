@@ -1059,6 +1059,7 @@ test("opens a native account by installation and user ID", async () => {
     "removeCustomCategory",
     "removeOwnReaction",
     "reopenKnownConversation",
+    "replaceSidebarSelection",
     "resendPost",
     "resolveConversationIdentifier",
     "retireDeliveredPosts",

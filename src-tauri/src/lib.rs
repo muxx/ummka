@@ -153,6 +153,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::profiles::store_channel_profiles,
             rest_ipc::sidebar::read_team_sidebar,
             rest_ipc::sidebar::select_sidebar_channel,
+            rest_ipc::sidebar::replace_sidebar_selection,
             rest_ipc::sidebar::begin_sidebar_load,
             rest_ipc::sidebar::store_team_sidebar,
             rest_ipc::sidebar::cancel_sidebar_load,

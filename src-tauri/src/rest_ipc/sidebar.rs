@@ -1,6 +1,8 @@
 use super::{exchange::ExchangeError, session};
 use crate::{
-    history::{HistoryError, SidebarData, SidebarLoad, SidebarSnapshot},
+    history::{
+        HistoryError, SidebarData, SidebarLoad, SidebarSelectionDestination, SidebarSnapshot,
+    },
     sessions::AccountSessions,
 };
 use tauri::{Manager, Resource, ResourceId, Runtime, Webview};
@@ -30,6 +32,20 @@ pub(crate) async fn select_sidebar_channel<R: Runtime>(
     session(&webview, rid)?
         .with_history(&webview.state::<AccountSessions>(), move |db| {
             db.select_sidebar_channel(&team_id, &channel_id)
+        })
+        .await
+}
+#[tauri::command]
+pub(crate) async fn replace_sidebar_selection<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    team_id: String,
+    expected_version: String,
+    destination: SidebarSelectionDestination,
+) -> Result<bool, ExchangeError> {
+    session(&webview, rid)?
+        .with_history(&webview.state::<AccountSessions>(), move |db| {
+            db.replace_sidebar_selection(&team_id, &expected_version, &destination)
         })
         .await
 }

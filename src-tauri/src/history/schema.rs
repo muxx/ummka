@@ -56,6 +56,11 @@ const SELECTED_TEAM: &str =
     "CREATE UNIQUE INDEX joined_team_selected ON joined_team(selected) WHERE selected = 1";
 
 const SIDEBAR_TEAM: &str = include_str!("migrations/0005_sidebar_team.sql");
+const SIDEBAR_TEAM_V37: &str = include_str!("migrations/0037_sidebar_team_schema.sql");
+const ADD_SIDEBAR_LIST: &str = "ALTER TABLE sidebar_team ADD COLUMN explicit_list INTEGER NOT NULL DEFAULT 0 CHECK (explicit_list IN (0, 1) AND (explicit_list = 0 OR selected_channel IS NULL))";
+const ADD_SIDEBAR_SELECTION_VERSION: &str = "ALTER TABLE sidebar_team ADD COLUMN selection_version TEXT CHECK (length(selection_version) = 32 AND selection_version NOT GLOB '*[^0-9a-f]*')";
+const SEED_SIDEBAR_SELECTION_VERSIONS: &str =
+    "UPDATE sidebar_team SET selection_version = lower(hex(randomblob(16)))";
 const SIDEBAR_CHANNEL: &str = include_str!("migrations/0005_sidebar_channel.sql");
 const SIDEBAR_CATEGORY: &str = include_str!("migrations/0005_sidebar_category.sql");
 const SIDEBAR_ITEM: &str = include_str!("migrations/0005_sidebar_item.sql");
@@ -124,6 +129,9 @@ macro_rules! directory_objects {
         directory_objects!(@history $posts, CREATE_DELETIONS; $joined_teams, $sidebar_channel, $composer_draft $(, $extra)*)
     };
     (@history $posts:expr, $deletions:expr; $joined_teams:expr, $sidebar_channel:expr, $composer_draft:expr $(, $extra:expr)* $(,)?) => {
+        directory_objects!(@sidebar SIDEBAR_TEAM; $posts, $deletions; $joined_teams, $sidebar_channel, $composer_draft $(, $extra)*)
+    };
+    (@sidebar $sidebar_team:expr; $posts:expr, $deletions:expr; $joined_teams:expr, $sidebar_channel:expr, $composer_draft:expr $(, $extra:expr)* $(,)?) => {
         [
             CREATE_OWNER,
             $posts,
@@ -141,7 +149,7 @@ macro_rules! directory_objects {
             TEAM_DIRECTORY,
             $joined_teams,
             SELECTED_TEAM,
-            SIDEBAR_TEAM,
+            $sidebar_team,
             $sidebar_channel,
             SIDEBAR_CATEGORY,
             SIDEBAR_ITEM,
@@ -162,8 +170,11 @@ macro_rules! directory_objects {
 
 macro_rules! card_objects {
     ($drafts:expr $(, $extra:expr)* $(,)?) => {
+        card_objects!(@sidebar SIDEBAR_TEAM; $drafts $(, $extra)*)
+    };
+    (@sidebar $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
         directory_objects!(
-            @history POSTS_V31, DELETIONS_V31;
+            @sidebar $sidebar_team; POSTS_V31, DELETIONS_V31;
             JOINED_TEAM_V19,
             SIDEBAR_CHANNEL_V19,
             $drafts,
@@ -783,6 +794,24 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration {
         statements: &[ADD_DISCARDED_SERVER_DRAFT],
         objects: &card_objects!(
+            COMPOSER_DRAFT_V36,
+            PENDING_POST_FILE,
+            TEXT_DRAFT_ORDER,
+            ACTIVE_DIRECT_BY_CHANNEL,
+            SERVER_DRAFT,
+            SERVER_DRAFT_TEAM,
+            SERVER_DRAFT_STATE,
+            SERVER_DRAFT_ORDER
+        ),
+    },
+    Migration {
+        statements: &[
+            ADD_SIDEBAR_LIST,
+            ADD_SIDEBAR_SELECTION_VERSION,
+            SEED_SIDEBAR_SELECTION_VERSIONS,
+        ],
+        objects: &card_objects!(
+            @sidebar SIDEBAR_TEAM_V37;
             COMPOSER_DRAFT_V36,
             PENDING_POST_FILE,
             TEXT_DRAFT_ORDER,

@@ -82,7 +82,18 @@ type SavedChannel = Omit<
   groupConstrained?: boolean;
 };
 
+export type SidebarSelectionDestination =
+  | { kind: "channel"; channelId: string }
+  | { kind: "list" };
+
+export type SidebarSelection = (
+  | SidebarSelectionDestination
+  | { kind: "initial" }
+) & { version: string };
+
 export type TeamSidebar = {
   data: { categories: FreshSidebar["categories"]; channels: SavedChannel[] };
   selectedChannel: string | null;
 };
+
+export type StoredTeamSidebar = TeamSidebar & { selection: SidebarSelection };

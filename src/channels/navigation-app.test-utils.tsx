@@ -12,6 +12,7 @@ import { getDeviceLaunchContext } from "../mattermost/device-launch.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import { createSavedPostState } from "../mattermost/saved-post-state.ts";
+import type { SidebarSelection } from "../mattermost/team-sidebar.ts";
 import { projectTeamSidebar } from "../mattermost/team-sidebar.ts";
 import {
   sidebarPreferences,
@@ -128,50 +129,58 @@ export function fixture({
       : [[other, "Other"]]),
     ...(team === targetTeam ? [[design, "Design"]] : []),
   ];
-  const readSidebar = async (team: string) => ({
-    selectedChannel: selected.get(team) ?? null,
-    data: projectTeamSidebar({
-      teamId: team,
-      channels: rows(team).map(([id, name]) => ({
-        channel: {
-          id,
-          name:
-            id === home
-              ? homeName
-              : group && id === design
-                ? "b".repeat(40)
-                : direct && id === design
-                  ? [user, "z".repeat(26)].join("__")
-                  : name,
-          displayName: direct && id === design ? "" : name,
-          header: id === home ? homeHeader : "",
-          type:
-            id === home
-              ? homeKind
-              : group && id === design
-                ? "G"
-                : direct && id === design
-                  ? "D"
-                  : "O",
-          deleteAt: archivedHome && id === home ? 1 : 0,
-        },
-        membership: { userId: user, channelId: id, roles: "writer" },
-      })),
-      categories: [
-        {
-          id: "channels",
-          type: "channels",
-          displayName: "Channels",
-          sorting: "manual",
-          collapsed: false,
-          muted: false,
-          channelIds: rows(team)
-            .map(([id]) => id)
-            .filter((id) => !direct || id !== design),
-        },
-      ],
-    }),
-  });
+  const readSidebar = async (team: string) => {
+    const selectedChannel = selected.get(team) ?? null;
+    const version = (team === winter ? "0" : "1").repeat(32);
+    const selection: SidebarSelection = selectedChannel
+      ? { kind: "channel", channelId: selectedChannel, version }
+      : { kind: "initial", version };
+    return {
+      selectedChannel,
+      selection,
+      data: projectTeamSidebar({
+        teamId: team,
+        channels: rows(team).map(([id, name]) => ({
+          channel: {
+            id,
+            name:
+              id === home
+                ? homeName
+                : group && id === design
+                  ? "b".repeat(40)
+                  : direct && id === design
+                    ? [user, "z".repeat(26)].join("__")
+                    : name,
+            displayName: direct && id === design ? "" : name,
+            header: id === home ? homeHeader : "",
+            type:
+              id === home
+                ? homeKind
+                : group && id === design
+                  ? "G"
+                  : direct && id === design
+                    ? "D"
+                    : "O",
+            deleteAt: archivedHome && id === home ? 1 : 0,
+          },
+          membership: { userId: user, channelId: id, roles: "writer" },
+        })),
+        categories: [
+          {
+            id: "channels",
+            type: "channels",
+            displayName: "Channels",
+            sorting: "manual",
+            collapsed: false,
+            muted: false,
+            channelIds: rows(team)
+              .map(([id]) => id)
+              .filter((id) => !direct || id !== design),
+          },
+        ],
+      }),
+    };
+  };
   const targetInfo = {
     postId: root.id,
     channel: {

@@ -498,3 +498,297 @@ fn upgrades_v18_group_constraints_without_replacing_the_team_channel_or_draft() 
         "keep post"
     );
 }
+
+fn selection(db: &mut AccountHistory, team: &str) -> SidebarSelection {
+    db.read_sidebar(team).unwrap().unwrap().selection
+}
+
+fn version(selection: &SidebarSelection) -> &str {
+    match selection {
+        SidebarSelection::Initial { version }
+        | SidebarSelection::Channel { version, .. }
+        | SidebarSelection::List { version } => version,
+    }
+}
+
+#[test]
+fn upgrades_selected_and_initial_v36_teams_and_preserves_new_state_on_downgrade() {
+    let root = tempdir().unwrap();
+    let mut old = HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..36]).unwrap();
+    let owner = old.restore(&account()).unwrap();
+    let rows = sidebar(2);
+    let chosen = &rows.channels[0].id;
+    old.write(&owner, |tx| {
+        tx.execute("INSERT INTO sidebar_team(team_id,published,selected_channel) VALUES(?1,1,?2),(?3,1,NULL)", params![TEAM, chosen, OTHER])?;
+        rows.replace(tx, TEAM)?;
+        rows.replace(tx, OTHER)?;
+        Ok(())
+    }).unwrap();
+    let mut interrupted = MIGRATIONS[..36]
+        .iter()
+        .map(|m| Migration {
+            statements: m.statements,
+            objects: m.objects,
+        })
+        .collect::<Vec<_>>();
+    const BROKEN: &[&str] = &[
+        MIGRATIONS[36].statements[0],
+        "ALTER TABLE missing ADD COLUMN version TEXT",
+    ];
+    interrupted.push(Migration {
+        statements: BROKEN,
+        objects: MIGRATIONS[36].objects,
+    });
+    assert_eq!(
+        HistoryDatabase::open_with(root.path(), URL, &interrupted).err(),
+        Some(HistoryError::Storage)
+    );
+    assert_eq!(
+        HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..36])
+            .unwrap()
+            .version,
+        36
+    );
+
+    let mut new = open(root.path());
+    let selected = selection(&mut new, TEAM);
+    let initial = selection(&mut new, OTHER);
+    assert!(
+        matches!(&selected, SidebarSelection::Channel { channel_id, .. } if channel_id == chosen)
+    );
+    assert!(matches!(initial, SidebarSelection::Initial { .. }));
+    assert_ne!(version(&initial), version(&selected));
+    assert_eq!(new.read_sidebar(TEAM).unwrap().unwrap().data, rows);
+    assert!(
+        new.replace_sidebar_selection(TEAM, version(&selected), &SidebarSelectionDestination::List)
+            .unwrap()
+    );
+    assert_eq!(
+        old.read(&owner, |_| Ok(())),
+        Err(HistoryError::UnsupportedSchema)
+    );
+    assert_eq!(
+        HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..36]).err(),
+        Some(HistoryError::UnsupportedSchema)
+    );
+    assert!(matches!(
+        selection(&mut open(root.path()), TEAM),
+        SidebarSelection::List { .. }
+    ));
+    assert_eq!(selection(&mut new, OTHER), initial);
+    new.read(assert_no_foreign_key_errors).unwrap();
+}
+
+fn assert_no_foreign_key_errors(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    let mut check = tx.prepare("PRAGMA foreign_key_check")?;
+    assert!(check.query([])?.next()?.is_none());
+    Ok(())
+}
+
+#[test]
+fn sidebar_selection_compares_versions_for_two_windows_and_keeps_other_teams_independent() {
+    use SidebarSelectionDestination::{Channel, List};
+    let root = tempdir().unwrap();
+    let mut first = open(root.path());
+    let mut second = open(root.path());
+    teams(&mut first, &[TEAM, OTHER]);
+    let rows = sidebar(3);
+    let a = rows.channels[0].id.as_str();
+    let b = rows.channels[1].id.as_str();
+    save(&mut first, TEAM, &rows);
+    save(&mut first, OTHER, &rows);
+    let first_initial = selection(&mut first, TEAM);
+    let other_initial = selection(&mut first, OTHER);
+    assert_ne!(version(&first_initial), version(&other_initial));
+    assert!(
+        !second
+            .replace_sidebar_selection(OTHER, version(&first_initial), &List)
+            .unwrap()
+    );
+    assert!(first.select_sidebar_channel(TEAM, a).unwrap());
+    let old_a = selection(&mut first, TEAM);
+    save(&mut second, TEAM, &rows);
+    assert_eq!(selection(&mut first, TEAM), old_a);
+    assert!(second.select_sidebar_channel(TEAM, b).unwrap());
+    assert!(
+        !first
+            .replace_sidebar_selection(TEAM, version(&old_a), &List)
+            .unwrap()
+    );
+    assert!(second.select_sidebar_channel(TEAM, a).unwrap());
+    assert!(
+        !first
+            .replace_sidebar_selection(TEAM, version(&old_a), &List)
+            .unwrap()
+    );
+
+    let newest_a = selection(&mut first, TEAM);
+    assert!(second.select_team(OTHER).unwrap());
+    assert_eq!(selection(&mut second, TEAM), newest_a);
+    assert!(
+        !first
+            .replace_sidebar_selection(OTHER, version(&newest_a), &List)
+            .unwrap()
+    );
+    assert_eq!(selection(&mut first, OTHER), other_initial);
+    assert!(
+        first
+            .replace_sidebar_selection(TEAM, version(&newest_a), &List)
+            .unwrap()
+    );
+    let list = selection(&mut second, TEAM);
+    assert!(matches!(list, SidebarSelection::List { .. }));
+    save(&mut second, TEAM, &rows);
+    assert!(second.select_team(TEAM).unwrap());
+    assert_eq!(selection(&mut open(root.path()), TEAM), list);
+    assert!(second.select_sidebar_channel(TEAM, b).unwrap());
+    assert!(
+        !first
+            .replace_sidebar_selection(TEAM, version(&newest_a), &List)
+            .unwrap()
+    );
+    let current = selection(&mut second, TEAM);
+    assert!(matches!(&current, SidebarSelection::Channel { channel_id, .. } if channel_id == b));
+    assert!(
+        !first
+            .replace_sidebar_selection(
+                TEAM,
+                version(&current),
+                &Channel {
+                    channel_id: USER.into()
+                }
+            )
+            .unwrap()
+    );
+    assert!(
+        first
+            .replace_sidebar_selection(
+                TEAM,
+                version(&current),
+                &Channel {
+                    channel_id: a.into()
+                }
+            )
+            .unwrap()
+    );
+    assert!(
+        matches!(selection(&mut second, TEAM), SidebarSelection::Channel { channel_id, .. } if channel_id == a)
+    );
+}
+
+#[test]
+fn loss_of_selected_membership_invalidates_replacement_in_refresh_and_confirmed_departure() {
+    use SidebarSelectionDestination::List;
+    let root = tempdir().unwrap();
+    let mut first = open(root.path());
+    let mut second = open(root.path());
+    teams(&mut first, &[TEAM]);
+    let rows = sidebar(3);
+    let chosen = rows
+        .channels
+        .iter()
+        .find(|row| row.kind == "O")
+        .unwrap()
+        .id
+        .as_str();
+    save(&mut first, TEAM, &rows);
+    assert!(first.select_sidebar_channel(TEAM, chosen).unwrap());
+    let old = selection(&mut second, TEAM);
+    save(&mut first, TEAM, &sidebar(0));
+    let empty = selection(&mut first, TEAM);
+    assert!(matches!(empty, SidebarSelection::Initial { .. }));
+    assert_ne!(version(&old), version(&empty));
+    assert!(
+        !second
+            .replace_sidebar_selection(TEAM, version(&old), &List)
+            .unwrap()
+    );
+    save(&mut first, TEAM, &rows);
+    assert!(first.select_sidebar_channel(TEAM, chosen).unwrap());
+    let old = selection(&mut second, TEAM);
+    let update = first
+        .begin_channel_membership_update(TEAM, chosen)
+        .unwrap()
+        .unwrap();
+    assert!(
+        first
+            .finish_channel_membership_update(&update, false)
+            .unwrap()
+    );
+    let empty = selection(&mut second, TEAM);
+    assert!(matches!(empty, SidebarSelection::Initial { .. }));
+    assert_ne!(version(&old), version(&empty));
+    assert!(
+        !second
+            .replace_sidebar_selection(TEAM, version(&old), &List)
+            .unwrap()
+    );
+}
+
+#[test]
+fn sidebar_replacement_rejects_archived_targets_and_retired_history_owners() {
+    use SidebarSelectionDestination::{Channel, List};
+    let root = tempdir().unwrap();
+    let mut stale = open(root.path());
+    teams(&mut stale, &[TEAM]);
+    let mut rows = sidebar(2);
+    rows.channels[1].delete_at = 900;
+    let archived = &rows.channels[1].id;
+    save(&mut stale, TEAM, &rows);
+    let initial = selection(&mut stale, TEAM);
+    assert_eq!(
+        stale.replace_sidebar_selection(TEAM, "", &List),
+        Err(HistoryError::InvalidDirectory)
+    );
+    assert!(
+        !stale
+            .replace_sidebar_selection(
+                TEAM,
+                version(&initial),
+                &Channel {
+                    channel_id: archived.clone()
+                }
+            )
+            .unwrap()
+    );
+    assert!(stale.select_sidebar_channel(TEAM, archived).unwrap());
+    let chosen = selection(&mut stale, TEAM);
+    HistoryDatabase::open(root.path(), URL)
+        .unwrap()
+        .new_login(&account())
+        .unwrap();
+    assert_eq!(
+        stale.replace_sidebar_selection(TEAM, version(&chosen), &List),
+        Err(HistoryError::StaleOwner)
+    );
+    assert_eq!(selection(&mut open(root.path()), TEAM), chosen);
+}
+
+#[test]
+fn replacement_by_team_and_member_uses_existing_indexes() {
+    let root = tempdir().unwrap();
+    open(root.path())
+        .read(|tx| {
+            let mut plan = tx.prepare(&format!("EXPLAIN QUERY PLAN {REPLACE_SELECTION}"))?;
+            let operations = plan
+                .query_map(params![TEAM, "0".repeat(32), OTHER], |row| {
+                    row.get::<_, String>(3)
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert!(
+                operations
+                    .iter()
+                    .any(|op| op.contains("SEARCH sidebar_team USING PRIMARY KEY")),
+                "{operations:?}"
+            );
+            assert!(
+                operations
+                    .iter()
+                    .any(|op| op.contains("SEARCH sidebar_channel USING INDEX")
+                        && op.contains("team_id=? AND channel_id=?")),
+                "{operations:?}"
+            );
+            Ok(())
+        })
+        .unwrap();
+}

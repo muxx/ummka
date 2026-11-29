@@ -44,7 +44,10 @@ pub(crate) use server_drafts::{
 mod settings;
 pub use settings::{ServerPolicy, ServerPolicyLoad, SidebarPreferences, WorkspaceSettings};
 mod sidebar;
-pub use sidebar::{SidebarCategory, SidebarChannel, SidebarData, SidebarLoad, SidebarSnapshot};
+pub use sidebar::{
+    SidebarCategory, SidebarChannel, SidebarData, SidebarLoad, SidebarSelectionDestination,
+    SidebarSnapshot,
+};
 mod team_roles;
 pub use team_roles::{TeamRoleLoad, TeamRoleSnapshot};
 mod windows;
