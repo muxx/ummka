@@ -4594,7 +4594,10 @@ export function ChannelsWorkspace({
         </div>
       )}
       {resultRevocation && (
-        <span className="post-action-notice saved-return-notice" role="status">
+        <span
+          className="post-action-notice workspace-feedback saved-return-notice"
+          role="status"
+        >
           {resultRevocation.team
             ? searchCopy[language].revokedOrigin(resultRevocation.team)
             : resultRevocation.row
@@ -4609,8 +4612,27 @@ export function ChannelsWorkspace({
       )}
       <div role="status" aria-atomic="true">
         {favorite.notice && (
-          <div className="post-action-notice favorite-notice">
-            {favorite.notice.success && <span aria-hidden="true">✓</span>}
+          <div
+            key={favorite.notice.sequence}
+            className="post-action-notice workspace-feedback favorite-notice"
+            data-shown={favorite.notice.shown}
+            aria-hidden={!favorite.notice.shown || undefined}
+          >
+            {favorite.notice.success && (
+              <svg
+                className="workspace-feedback-check"
+                width="17"
+                height="17"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                fill="none"
+                stroke="currentColor"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M5 12l5 5l10 -10" />
+              </svg>
+            )}
             <span>{favorite.notice.text}</span>
           </div>
         )}
@@ -4625,13 +4647,13 @@ export function ChannelsWorkspace({
           {savedReminder && savedReminder.source === savedSource && (
             <span
               key={savedReminder.sequence}
-              className="post-action-notice saved-return-notice"
+              className="post-action-notice workspace-feedback saved-return-notice"
             >
               {collectionLabels.savedIn(savedReminder.source.teamName)}
             </span>
           )}
           {revocationActive && (
-            <span className="post-action-notice saved-return-notice">
+            <span className="post-action-notice workspace-feedback saved-return-notice">
               {collectionLabels.revokedSource(savedRevoked.name)}
             </span>
           )}

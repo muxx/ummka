@@ -3975,6 +3975,8 @@ export function webviewServers(
       assert.equal(liveVisibility.favoriteWrites, 2);
       assert.equal(liveVisibility.townFavorite, false);
       expected.push(
+        // The signed favorite controller reads the team's assignments on entry.
+        "live-config/client",
         "live-favorite-write",
         "live-favorite-write",
         "live-categories",

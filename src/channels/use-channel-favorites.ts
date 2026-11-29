@@ -116,15 +116,32 @@ export function useChannelFavorites({
     owner: Owner;
     text: string;
     success: boolean;
+    shown: boolean;
+    sequence: number;
   } | null>(null);
   useEffect(() => {
-    if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(null), 2600);
+    if (!notice?.shown) return;
+    const timer = window.setTimeout(
+      () =>
+        setNotice((current) =>
+          current === notice ? { ...notice, shown: false } : current,
+        ),
+      2600,
+    );
     return () => window.clearTimeout(timer);
   }, [notice]);
-  function notify(message: string, success = false) {
-    setNotice({ owner, text: message, success });
-  }
+  const notify = useCallback(
+    (message: string, success = false) => {
+      setNotice((previous) => ({
+        owner,
+        text: message,
+        success,
+        shown: true,
+        sequence: (previous?.sequence ?? 0) + 1,
+      }));
+    },
+    [owner],
+  );
 
   useLayoutEffect(() => {
     const controller = new AbortController();
@@ -198,14 +215,10 @@ export function useChannelFavorites({
       if (!saved || (saved.kind === "favorites") === op.before) continue;
       owner.operations.delete(channel);
       const t = current.current.text;
-      setNotice({
-        owner,
-        text: op.desired ? t.added : t.removed,
-        success: true,
-      });
+      notify(op.desired ? t.added : t.removed, true);
       repaint();
     }
-  }, [owner, confirmedCatalog]);
+  }, [owner, confirmedCatalog, notify]);
 
   function isManaged(channel: string) {
     return (

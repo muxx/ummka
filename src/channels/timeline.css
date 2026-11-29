@@ -507,6 +507,48 @@
   box-shadow: 0 4px 18px rgb(0 0 0 / 15%);
   pointer-events: none;
 }
+.post-action-notice.workspace-feedback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 32px);
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 13px;
+  background: var(--text);
+  color: var(--canvas);
+  font-size: 0.8rem;
+  box-shadow: var(--feedback-shadow);
+}
+.workspace-feedback[data-shown] {
+  opacity: 0;
+  transform: translate(-50%, 12px);
+  transition:
+    opacity 0.16s ease-out,
+    transform 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.workspace-feedback[data-shown="true"] {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+@starting-style {
+  .workspace-feedback[data-shown="true"] {
+    opacity: 0;
+    transform: translate(-50%, 12px);
+  }
+}
+.workspace-feedback-check {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  color: var(--feedback-check);
+  stroke-width: 2.4;
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-feedback[data-shown] {
+    transition: none;
+  }
+}
 @media (max-width: 740px) {
   .post-actions-dialog {
     inset: auto 0 0;

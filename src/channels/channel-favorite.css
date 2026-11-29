@@ -150,13 +150,3 @@
 .channel-favorite-star[data-filled] svg {
   fill: color-mix(in srgb, currentColor 16%, transparent);
 }
-
-.favorite-notice {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.favorite-notice span[aria-hidden="true"] {
-  color: var(--accent);
-}

@@ -28,7 +28,25 @@ export async function checkChannelFavorite(
     press(await sheet.findByRole("button", { name }));
   };
   await activate("Add to favorites");
-  await ui.findByText("Channel added to favorites", {}, { timeout: 10000 });
+  const added = await ui.findByText(
+    "Channel added to favorites",
+    {},
+    { timeout: 10000 },
+  );
+  const notice = added.closest(".workspace-feedback[data-shown='true']");
+  const mark = notice?.querySelector("svg[aria-hidden='true']");
+  if (!notice || !mark || !notice.closest("[role='status']"))
+    throw Error("Confirmed favorite did not show the shared status toast");
+  const style = getComputedStyle(notice);
+  const icon = mark.getBoundingClientRect();
+  if (
+    style.fontSize !== "12.8px" ||
+    style.paddingInlineStart !== "13px" ||
+    style.borderRadius !== "8px" ||
+    icon.width !== 17 ||
+    icon.height !== 17
+  )
+    throw Error("Confirmed favorite toast lost its compact geometry");
   if (
     document.activeElement !== opener ||
     !draft.isConnected ||
