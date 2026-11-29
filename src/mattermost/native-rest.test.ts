@@ -949,6 +949,7 @@ test("opens a native account by installation and user ID", async () => {
     "presence",
     "readAccountDirectory",
     "readAssociatedMentionGroups",
+    "readAttachmentImage",
     "readChannelBookmarks",
     "readChannelDirectoryPage",
     "readChannelFile",

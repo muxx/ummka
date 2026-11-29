@@ -21,6 +21,7 @@ import {
 } from "../../src/mattermost/route-channels-link.ts";
 import { effectiveWorkspacePreferences } from "../../src/mattermost/workspace-preferences.ts";
 import { checkSavedTeamWindow } from "./account-team-window.tsx";
+import { checkAttachmentImages } from "./attachment-images.ts";
 import { checkRefreshedAfterRestart } from "./channel-refresh.ts";
 import { checkDraftRestore } from "./composer-drafts.ts";
 import { verifyHistoryLoadsAfterRestart } from "./history-loads.ts";
@@ -250,6 +251,7 @@ export async function resumeRegistryCheck(): Promise<boolean> {
       pending.target.postId !== message
     )
       throw Error("expected the original sign-in destination");
+    await checkAttachmentImages(true);
     await checkCachedPdf(
       `https://127.0.0.1:${import.meta.env.VITE_UMMKA_CHECK_CACHE_RESTART_PORT}`,
     );
@@ -271,6 +273,7 @@ export async function resumeRegistryCheck(): Promise<boolean> {
     await checkLink(first, false);
     await checkLink(second, true);
     await rememberInstallation(signInLinkServer);
+    await checkAttachmentImages(false);
     location.replace("/ipc-result.html?registry-confirmed");
   } else {
     throw Error("unexpected persisted installations");

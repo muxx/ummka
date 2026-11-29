@@ -5,11 +5,11 @@ pub(crate) use raster::Region;
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(target_os = "android")]
-pub(crate) use android::Document;
+pub(crate) use android::{Document, image_pixels};
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub(crate) use macos::Document;
+pub(crate) use macos::{Document, image_pixels};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -47,4 +47,9 @@ impl Document {
     pub(crate) fn read(&self, _: i32) -> Result<Page, PdfError> {
         Err(PdfError::Unsupported)
     }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "android")))]
+pub(crate) fn image_pixels(_: std::fs::File, _: i32, _: i32) -> Result<Vec<u8>, PdfError> {
+    Err(PdfError::Unsupported)
 }

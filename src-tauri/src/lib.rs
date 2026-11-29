@@ -110,6 +110,9 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::draft_files::bridge::stage_draft_post_with_files,
             #[cfg(any(target_os = "android", target_os = "macos"))]
             rest_ipc::draft_files::bridge::close_draft_file_workspace,
+            rest_ipc::image_pixels::prepare_attachment_image,
+            rest_ipc::image_pixels::read_attachment_image,
+            rest_ipc::image_pixels::cancel_attachment_image,
             rest_ipc::pdf::open_cached_pdf,
             rest_ipc::pdf::read_cached_pdf_page,
             rest_ipc::pdf::render_cached_pdf_region,

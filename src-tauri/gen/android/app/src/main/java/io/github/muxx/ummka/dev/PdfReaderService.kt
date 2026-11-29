@@ -6,6 +6,7 @@ import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import androidx.annotation.Keep
+import java.io.IOException
 
 @Keep
 internal class PdfFailure(message: String) : RuntimeException(message)
@@ -23,7 +24,7 @@ private object IsolatedPdf {
 class PdfReaderService : Service() {
     // PDFium requires serialized calls even when documents differ.
     private val documents = mutableSetOf<Document>()
-    private var stopped = false
+    @Volatile private var stopped = false
 
     private fun <T> withEngine(action: () -> T): T = synchronized(documents) {
         if (stopped) throw PdfFailure("closed")
@@ -63,6 +64,24 @@ class PdfReaderService : Service() {
     }
 
     private val reader = object : IPdfReader.Stub() {
+        override fun image(file: ParcelFileDescriptor, width: Int, height: Int, output: ParcelFileDescriptor): String? =
+            try {
+                file.use {
+                    ParcelFileDescriptor.AutoCloseOutputStream(output).buffered().use { sink ->
+                        if (stopped) throw PdfFailure("closed")
+                        // The Rust attachment decoder holds its permit until the pipe is drained.
+                        writeImagePixels(file, width, height, sink)
+                        // Android 7 FilterOutputStream.close swallows IOException from flush.
+                        sink.flush()
+                    }
+                }
+                null
+            } catch (failure: PdfFailure) {
+                failure.message ?: "invalid"
+            } catch (_: IOException) {
+                "storage"
+            }
+
         override fun open(file: ParcelFileDescriptor, result: PdfOpenResult): IPdfDocument? = file.use {
             try {
                 withEngine {

@@ -17,6 +17,23 @@ fn site<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<String, &'static str> {
 pub(super) async fn seed<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), &'static str> {
     let site = site(app)?;
     let sessions = app.state::<AccountSessions>();
+    let pixel_port = app.config().plugins.0["ummkaFixture"]["imagePixelPort"]
+        .as_u64()
+        .ok_or("image pixel fixture port")?;
+    for (scope, user) in [
+        ("pixels", USER),
+        ("pixel-peer", "bbbbbbbbbbbbbbbbbbbbbbbbbb"),
+        ("pixel-logout", "llllllllllllllllllllllllll"),
+    ] {
+        sessions
+            .activate(
+                &format!("https://127.0.0.1:{pixel_port}/{scope}"),
+                user,
+                &format!("fixture-{scope}"),
+            )
+            .await
+            .map_err(|_| "pixel account")?;
+    }
     sessions
         .activate(&site, USER, "fixture-cached-images")
         .await

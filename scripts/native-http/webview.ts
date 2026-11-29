@@ -26,6 +26,7 @@ import {
   type SwipeAndroid,
   type TapAndroid,
 } from "./android-webview.ts";
+import { attachmentImages } from "./attachment-images.ts";
 import { cachedFileRestart } from "./cached-file-restart.ts";
 import { respondToChannelMembers } from "./channel-members.ts";
 import { respondToChannelView } from "./channel-view.ts";
@@ -3329,9 +3330,10 @@ export function webviewServers(
     untrustedRequests++;
     res.end();
   });
+  const pixels = attachmentImages(trusted);
   const cacheRestart = cachedFileRestart(trusted);
   return {
-    servers: [data, control, foreign, cacheRestart.server],
+    servers: [data, control, foreign, cacheRestart.server, pixels.server],
     progress: () =>
       `control=${controlProgress}, window data=${windowDataProgress}, data visits=${visits.length} [${visits.slice(-6).join(", ")}], completed Back steps=${stepIndex}`,
     onMacInputReady: ((send, completed?: (stage: string) => void) => {
@@ -3378,6 +3380,7 @@ export function webviewServers(
       sendEnter = () => send("KEYCODE_ENTER");
     },
     verify(platform: "macos" | "android") {
+      pixels.verify();
       cacheRestart.verify(platform);
       viewer.verify(platform);
       assert.deepEqual(

@@ -90,6 +90,11 @@ impl OriginalCache<'_> {
         .map_err(|_| OriginalError::History(HistoryError::Storage))?
     }
 
+    pub(crate) async fn check_current_owner(&self) -> Result<(), OriginalError> {
+        self.local(|history| history.read(|_| Ok(())).map_err(OriginalError::History))
+            .await
+    }
+
     /// Open a finished original without a network request. The consumer releases the file on logout.
     pub async fn open(&self, file_id: &str) -> Result<Option<File>, OriginalError> {
         self.open_representation(file_id, FileRepresentation::Original)
