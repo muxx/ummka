@@ -14,7 +14,10 @@ export type JoinedTeams = { teams: JoinedTeam[]; selectedTeam: string | null };
 export function projectJoinedTeams({
   teams,
   preferences,
-}: Awaited<ReturnType<typeof loadAccountDirectory>>): JoinedTeam[] {
+}: Pick<
+  Awaited<ReturnType<typeof loadAccountDirectory>>,
+  "teams" | "preferences"
+>): JoinedTeam[] {
   const order = preferences.find(
     (preference) =>
       preference.category === "teams_order" && preference.name === "",

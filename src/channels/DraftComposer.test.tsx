@@ -359,30 +359,41 @@ test("switching the signed editor revokes the old image even if the new catalog 
     "matchMedia",
     vi.fn(() => ({ matches: false })),
   );
+  const observations = new Map<Element, (isIntersecting: boolean) => void>();
   vi.stubGlobal(
     "IntersectionObserver",
     class {
       constructor(private readonly changed: IntersectionObserverCallback) {}
       observe(target: HTMLElement) {
-        const rect = target.getBoundingClientRect();
-        this.changed(
-          [
-            {
-              target,
-              isIntersecting: true,
-              time: 0,
-              rootBounds: null,
-              intersectionRatio: 1,
-              boundingClientRect: rect,
-              intersectionRect: rect,
-            },
-          ],
-          this as unknown as IntersectionObserver,
-        );
+        observations.set(target, (isIntersecting) => {
+          const rect = target.getBoundingClientRect();
+          this.changed(
+            [
+              {
+                target,
+                isIntersecting,
+                time: 0,
+                rootBounds: null,
+                intersectionRatio: isIntersecting ? 1 : 0,
+                boundingClientRect: rect,
+                intersectionRect: isIntersecting ? rect : new DOMRect(),
+              },
+            ],
+            this as unknown as IntersectionObserver,
+          );
+        });
       }
       disconnect() {}
     },
   );
+  function intersection(option: HTMLElement) {
+    return waitFor(() => {
+      const face = option.querySelector(".composer-emoji-image");
+      const changed = face && observations.get(face);
+      if (!changed) throw Error("The visible option has no observer yet");
+      return changed;
+    });
+  }
   const createUrl = vi.fn(() => "blob:old-account-face");
   const revokeUrl = vi.fn();
   vi.stubGlobal(
@@ -420,6 +431,11 @@ test("switching the signed editor revokes the old image even if the new catalog 
     fireEvent.click(screen.getByRole("button", { name: "Вставить эмодзи" }));
   open();
   const old = await screen.findByRole("option", { name: "account_only_old" });
+  const oldIntersection = await intersection(old);
+  expect(connection.readCustomEmojiImage).not.toHaveBeenCalled();
+  act(() => oldIntersection(false));
+  expect(connection.readCustomEmojiImage).not.toHaveBeenCalled();
+  await act(async () => oldIntersection(true));
   await waitFor(() =>
     expect(old.querySelector("img")?.src).toBe("blob:old-account-face"),
   );
@@ -433,7 +449,12 @@ test("switching the signed editor revokes the old image even if the new catalog 
   const replacement = await screen.findByRole("option", {
     name: "account_only_new",
   });
-  expect(next.readCustomEmojiImage).toHaveBeenCalledWith(
+  const newIntersection = await intersection(replacement);
+  expect(next.readCustomEmojiImage).not.toHaveBeenCalled();
+  act(() => newIntersection(false));
+  expect(next.readCustomEmojiImage).not.toHaveBeenCalled();
+  await act(async () => newIntersection(true));
+  expect(next.readCustomEmojiImage).toHaveBeenCalledExactlyOnceWith(
     sameEmoji.id,
     expect.any(AbortSignal),
   );

@@ -2674,7 +2674,7 @@ test("shows the cold root and returns to retained replies while the inbox revali
   };
   let pane = await select(/Review this build/);
   expect(await pane.findByText(/Review/)).toBeTruthy();
-  const loading = await pane.findByText("Loading replies…");
+  const loading = await pane.findByText("Loading messages…");
   expect(loading.classList.contains("panel-text--secondary")).toBe(true);
   expect(account.readThreadPage).not.toHaveBeenCalled();
   await act(async () => access.resolve());
@@ -2709,7 +2709,7 @@ test("shows the cold root and returns to retained replies while the inbox revali
   expect(pane.queryByText("Original cached answer")).toBeNull();
   expect(pane.queryByText("Reply awaiting deletion")).toBeNull();
   expect(pane.getByText("Reply outside the partial update")).toBeTruthy();
-  expect(pane.queryByText("Loading replies…")).toBeNull();
+  expect(pane.queryByText("Loading messages…")).toBeNull();
   expect(account.readThreadPage).toHaveBeenCalledTimes(2);
   await act(async () => warm.resolve());
   await waitFor(() => expect(account.readThreadPage).toHaveBeenCalledTimes(3));
@@ -2809,7 +2809,7 @@ test("a replacement RID opens cold and discards the old window's late reply", as
   expect(oldSignal?.aborted).toBe(true);
   await list();
   pane = await open();
-  await pane.findByText("Loading replies…");
+  await pane.findByText("Loading messages…");
   expect(pane.queryByText("Only on the closed RID")).toBeNull();
   await act(async () => delayed.resolve());
   expect(pane.queryByText("Only on the new RID")).toBeNull();
@@ -3808,6 +3808,67 @@ function liveWorkspace(collapsed = true, second = false, viewer?: string) {
     },
   };
 }
+
+test("a first confirmed reply count preserves the visible reply at the top of the thread", async () => {
+  const { account, target } = liveWorkspace();
+  const source = inboxRow(account);
+  const fixture = (
+    await account.readFollowedThreads({ teamId: team.id, unread: false })
+  ).items[0];
+  account.readFollowedThreads.mockResolvedValue({
+    items: [{ ...fixture, replyCount: 0, unreadReplies: 0 }],
+    nextBefore: null,
+  });
+  const answer = { ...reply, rootId: source.id, channelId: source.channelId };
+  const page = {
+    kind: "page" as const,
+    root: {
+      ...source,
+      rootId: "",
+      messageSource: undefined,
+      replyCount: 0,
+      lastReplyAt: answer.createAt,
+    },
+    replies: [answer],
+    next: null,
+  };
+  account.readThreadPage
+    .mockResolvedValueOnce(page)
+    .mockResolvedValueOnce({ ...page, root: { ...page.root, replyCount: 2 } });
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Review this build/ }),
+  );
+  const thread = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  const pane = thread.getByRole("region", { name: "Replies" });
+  const row = (await thread.findByText(answer.message)).closest("article");
+  if (!row) throw Error("Missing reply row");
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 700 },
+  });
+  vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 390, 200),
+  );
+  vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+    () =>
+      new DOMRect(
+        0,
+        90 + (pane.querySelector(".thread-count") ? 26 : 0) - pane.scrollTop,
+        390,
+        40,
+      ),
+  );
+  expect(pane.scrollTop).toBe(0);
+  const before = row.getBoundingClientRect().top;
+  const current = target();
+  await act(async () => current.apply({ kind: "reconcile" }, current.signal));
+  expect(pane.querySelector(".thread-count")?.textContent).toBe("2 replies");
+  expect(row.getBoundingClientRect().top).toBe(before);
+});
+
 const liveReply = {
   kind: "created" as const,
   channelId: general,

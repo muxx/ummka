@@ -50,7 +50,12 @@ type Status =
   | "loading"
   | "ready"
   | ReturnType<typeof workspaceFailure>;
-type Page = { status: Status; rows: Row[] | null; nextBefore: string | null };
+type Page = {
+  status: Status;
+  rows: Row[] | null;
+  nextBefore: string | null;
+  refreshing?: boolean;
+};
 type Counts = { status: Status; value: Totals | null; serverError?: boolean };
 
 const tabs = ["followed", "unread"] as const;
@@ -111,6 +116,10 @@ export function openThreadInbox(
   let retainedReadId: string | null = null;
   let counts: Counts = { status: "idle", value: null };
   const pages = { followed: blank(), unread: blank() };
+  const positions: Partial<
+    Record<ThreadInboxTab, ThreadInboxPlace["position"]>
+  > = {};
+  const refreshNeeded = new Set<ThreadInboxTab>();
   const cursors = { followed: new Set<string>(), unread: new Set<string>() };
   let pageReadOrder = 0;
   const deniedRoots = new Set<string>();
@@ -126,11 +135,10 @@ export function openThreadInbox(
   const historySubscriptions = new Map<string, () => void>();
   const pending = new Map<
     Key,
-    { request: Promise<void>; controller: AbortController; previous: Status }
+    { request: Promise<void>; cancel: () => void }
   >();
   const listeners = new Set<() => void>();
-  const noUnreads = () =>
-    counts.status === "ready" && counts.value?.totalUnreadThreads === 0;
+  const noUnreads = () => counts.value?.totalUnreadThreads === 0;
   const snapshot = () => ({
     tab,
     page:
@@ -154,8 +162,10 @@ export function openThreadInbox(
     for (const filter of tabs) {
       pages[filter] = blank(status);
       cursors[filter].clear();
+      delete positions[filter];
     }
     counts = { status, value: null };
+    refreshNeeded.clear();
     retainedReadId = null;
     roots.clear();
     deniedRoots.clear();
@@ -222,12 +232,17 @@ export function openThreadInbox(
     }
     syncHistorySubscriptions();
   }
-  function revokeRoot(id: string) {
-    if (closed || deniedRoots.has(id)) return;
+  function denyRoot(id: string) {
+    if (closed || deniedRoots.has(id)) return false;
     deniedRoots.add(id);
+    if (selectedId === id) clearRetainedRead();
     if (removedRoots.has(id)) removedRoots.set(id, null);
     discardRootWindow(id);
     roots.set(id, { order: ++pageReadOrder, post: null });
+    return true;
+  }
+  function revokeRoot(id: string) {
+    if (!denyRoot(id)) return;
     updatePageRoots();
     publish();
   }
@@ -351,15 +366,29 @@ export function openThreadInbox(
       if (rows !== page.rows) pages[key] = { ...page, rows };
     }
   }
-  function cancelReads() {
-    for (const [key, task] of pending) {
-      task.controller.abort();
-      if (key === "totals") counts = { ...counts, status: "idle" };
-      else pages[key] = { ...pages[key], status: task.previous };
+  function pruneRoots() {
+    // Either tab may still return a root whose newer observation must win.
+    if (tabs.some((filter) => pending.has(filter))) return;
+    const referenced = new Set<string>();
+    if (selectedId) referenced.add(selectedId);
+    for (const filter of tabs)
+      for (const { id } of pages[filter].rows ?? []) referenced.add(id);
+    for (const { replies } of parked.values()) referenced.add(replies.root.id);
+    for (const id of roots.keys()) {
+      if (referenced.has(id)) continue;
+      roots.delete(id);
+      deniedRoots.delete(id);
     }
+  }
+  function cancelReads() {
+    for (const task of pending.values()) task.cancel();
     pending.clear();
   }
-  function run(key: Key, read: (signal: AbortSignal) => Promise<void>) {
+  function run(
+    key: Key,
+    read: (signal: AbortSignal) => Promise<void>,
+    refreshing = false,
+  ) {
     if (closed) return Promise.resolve();
     const existing = pending.get(key);
     if (existing) return existing.request;
@@ -388,6 +417,7 @@ export function openThreadInbox(
       }
       if (!signal.aborted) {
         pending.delete(key);
+        if (key !== "totals") pruneRoots();
         publish();
         if (
           key === "totals" &&
@@ -400,10 +430,27 @@ export function openThreadInbox(
           void fetchPage("unread");
       }
     });
-    const previous = key === "totals" ? counts.status : pages[key].status;
-    pending.set(key, { request, controller, previous });
+    const previous = key === "totals" ? undefined : pages[key];
+    pending.set(key, {
+      request,
+      cancel() {
+        controller.abort();
+        if (key === "totals") counts = { ...counts, status: "idle" };
+        else if (previous)
+          pages[key] = {
+            ...pages[key],
+            status: previous.status,
+            refreshing: previous.refreshing,
+          };
+      },
+    });
     if (key === "totals") counts = { ...counts, status: "loading" };
-    else pages[key] = { ...pages[key], status: "loading" };
+    else
+      pages[key] = {
+        ...pages[key],
+        status: "loading",
+        refreshing: refreshing || undefined,
+      };
     publish();
     return request;
   }
@@ -426,7 +473,11 @@ export function openThreadInbox(
       }
     });
   }
-  function fetchPage(filter: ThreadInboxTab, before?: string) {
+  function fetchPage(
+    filter: ThreadInboxTab,
+    before?: string,
+    refreshing = false,
+  ) {
     if (closed) return Promise.resolve();
     if (
       filter === "unread" &&
@@ -435,35 +486,65 @@ export function openThreadInbox(
       noUnreads()
     )
       return Promise.resolve();
-    return run(filter, async (signal) => {
-      const order = ++pageReadOrder;
-      const page = await account.readFollowedThreads(
-        { teamId, unread: filter === "unread", before },
-        signal,
-      );
-      if (signal.aborted) return;
-      const { nextBefore } = page;
-      if (nextBefore && cursors[filter].has(nextBefore))
-        throw Error("Repeated Mattermost thread list cursor.");
-      const previous = pages[filter].rows ?? [];
-      const ids = new Set(previous.map((row) => row.id));
-      let rows = before
-        ? previous.concat(page.items.filter((row) => !ids.has(row.id)))
-        : page.items;
-      const retained =
-        !before && filter === "unread"
-          ? previous.find((row) => row.id === retainedReadId)
-          : undefined;
-      if (retained) {
-        if (rows.some((row) => row.id === retained.id)) retainedReadId = null;
-        else rows = [retained, ...rows];
-      }
-      // Root content can change on overlapping pages or while a read row is retained.
-      for (const item of page.items) observeRoot(item.id, item.post, order);
-      if (nextBefore) cursors[filter].add(nextBefore);
-      pages[filter] = { status: "ready", rows, nextBefore };
-      updatePageRoots();
-    });
+    return run(
+      filter,
+      async (signal) => {
+        // Revalidate the entire loaded portion before replacing the visible list.
+        const depth = refreshing
+          ? Math.max(
+              1,
+              cursors[filter].size + Number(!pages[filter].nextBefore),
+            )
+          : 1;
+        const nextCursors = before
+          ? new Set(cursors[filter])
+          : new Set<string>();
+        const observed = new Map<string, { row: Row; order: number }>();
+        let nextBefore = before;
+        for (let index = 0; index < depth; index++) {
+          const order = ++pageReadOrder;
+          const page = await account.readFollowedThreads(
+            { teamId, unread: filter === "unread", before: nextBefore },
+            signal,
+          );
+          if (signal.aborted) return;
+          for (const row of page.items) observed.set(row.id, { row, order });
+          nextBefore = page.nextBefore ?? undefined;
+          if (!nextBefore) break;
+          if (nextCursors.has(nextBefore))
+            throw Error("Repeated Mattermost thread list cursor.");
+          nextCursors.add(nextBefore);
+        }
+        const previous = pages[filter].rows ?? [];
+        const ids = new Set(previous.map((row) => row.id));
+        const items = [...observed.values()].map(({ row }) => row);
+        let rows = before
+          ? previous.concat(items.filter((row) => !ids.has(row.id)))
+          : items;
+        const retained =
+          !before && filter === "unread"
+            ? previous.find((row) => row.id === retainedReadId)
+            : undefined;
+        if (retained) {
+          if (rows.some((row) => row.id === retained.id)) retainedReadId = null;
+          else rows = [retained, ...rows];
+        }
+        // Root content can change on overlapping pages or while a read row is retained.
+        for (const { row, order } of observed.values()) {
+          if (refreshing && row.post && (roots.get(row.id)?.order ?? 0) < order)
+            deniedRoots.delete(row.id);
+          observeRoot(row.id, row.post, order);
+        }
+        cursors[filter] = nextCursors;
+        pages[filter] = {
+          status: "ready",
+          rows,
+          nextBefore: nextBefore ?? null,
+        };
+        updatePageRoots();
+      },
+      refreshing,
+    );
   }
   function show(filter: ThreadInboxTab) {
     if (closed) return Promise.resolve();
@@ -475,11 +556,24 @@ export function openThreadInbox(
     const page = pages[filter];
     const rows =
       pending.get(filter)?.request ??
-      (page.status === "idle" ? fetchPage(filter) : undefined);
+      (refreshNeeded.delete(filter)
+        ? fetchPage(filter, undefined, true)
+        : page.status === "idle"
+          ? fetchPage(filter)
+          : undefined);
     const totals =
       pending.get("totals")?.request ??
       (counts.status === "idle" ? refreshTotals() : undefined);
     return Promise.all([rows, totals]).then(() => {});
+  }
+  function clearRetainedRead() {
+    if (!retainedReadId) return;
+    if (pages.unread.rows)
+      pages.unread = {
+        ...pages.unread,
+        rows: pages.unread.rows.filter((row) => row.id !== retainedReadId),
+      };
+    retainedReadId = null;
   }
   function afterConfirmation(
     change: (row: Row, filter: ThreadInboxTab) => Row | null,
@@ -495,6 +589,7 @@ export function openThreadInbox(
         };
     }
     counts = { ...counts, status: "idle" };
+    pruneRoots();
     publish();
     return showing ? show(tab) : refreshTotals();
   }
@@ -521,6 +616,13 @@ export function openThreadInbox(
   }
   return {
     getSnapshot: () => current,
+    listPosition: (filter: ThreadInboxTab) => positions[filter],
+    rememberListPosition(
+      filter: ThreadInboxTab,
+      position: ThreadInboxPlace["position"],
+    ) {
+      if (!closed && pages[filter].rows) positions[filter] = position;
+    },
     isRootUnavailable: (id: string) =>
       deniedRoots.has(id) ||
       removedRoots.has(id) ||
@@ -558,6 +660,7 @@ export function openThreadInbox(
       if (parked.size > parkedWindowLimit) {
         const oldest = parked.keys().next();
         if (!oldest.done) parked.delete(oldest.value);
+        pruneRoots();
       }
       syncHistorySubscriptions();
     },
@@ -571,25 +674,33 @@ export function openThreadInbox(
       };
     },
     revokeRoot,
-    discardChannelWindows(channelId: string) {
-      for (const [key, window] of parked) {
+    revokeChannel(channelId: string) {
+      let changed = false;
+      for (const [id, { post }] of roots)
+        if (post?.channelId === channelId && denyRoot(id)) changed = true;
+      for (const [id, entry] of removedRoots)
+        if (entry?.row.removedRoot?.channelId === channelId && denyRoot(id))
+          changed = true;
+      for (const [key, window] of parked)
         if (window.replies.root.channelId === channelId) parked.delete(key);
-      }
       syncHistorySubscriptions();
+      if (changed) {
+        updatePageRoots();
+        publish();
+      }
     },
-    hide() {
+    hide(reopenId: string | null = null) {
       if (closed || !showing) return;
       showing = false;
       for (const filter of tabs) {
-        pending.get(filter)?.controller.abort();
+        pending.get(filter)?.cancel();
         pending.delete(filter);
-        pages[filter] = blank();
-        cursors[filter].clear();
+        if (pages[filter].rows) refreshNeeded.add(filter);
+        else pages[filter] = blank();
       }
-      roots.clear();
-      deniedRoots.clear();
-      retainedReadId = null;
-      selectedId = null;
+      clearRetainedRead();
+      selectedId = reopenId;
+      pruneRoots();
       publish();
     },
     subscribe(listener: () => void) {
@@ -602,16 +713,13 @@ export function openThreadInbox(
     select(id: string | null) {
       if (closed || id === selectedId) return;
       selectedId = id;
-      if (retainedReadId && pages.unread.rows) {
-        pages.unread = {
-          ...pages.unread,
-          rows: pages.unread.rows.filter((row) => row.id !== retainedReadId),
-        };
-        retainedReadId = null;
-        publish();
-      }
+      const changed = Boolean(retainedReadId);
+      clearRetainedRead();
+      pruneRoots();
+      if (changed) publish();
     },
     loadMore() {
+      if (!showing) return Promise.resolve();
       const page = pages[tab];
       const active = pending.get(tab);
       if (active) return active.request;
@@ -620,12 +728,17 @@ export function openThreadInbox(
         : Promise.resolve();
     },
     retryPage() {
+      if (!showing) return Promise.resolve();
       const page = pages[tab];
       return page.status === "ready" ||
         page.status === "idle" ||
         page.status === "loading"
         ? Promise.resolve()
-        : fetchPage(tab, page.nextBefore ?? undefined);
+        : fetchPage(
+            tab,
+            page.refreshing ? undefined : (page.nextBefore ?? undefined),
+            page.refreshing,
+          );
     },
     refreshTotals,
     confirmRead,
@@ -653,6 +766,7 @@ export function openThreadInbox(
         cursors[filter].clear();
       }
       counts = { ...counts, status: "idle" };
+      pruneRoots();
       publish();
       return showing ? show(tab) : refreshTotals();
     },
