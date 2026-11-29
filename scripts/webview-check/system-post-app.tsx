@@ -197,22 +197,47 @@ export async function checkSystemPostApp(
         server,
         systemDirect.recipient,
       );
+      let saved: { direct: number; group: number };
       try {
-        await waitFor(
+        saved = await waitFor(
           async () => {
             const { preferences } = await account.readWorkspaceSettings();
+            const direct = preferences?.viewTimes[systemDirect.id];
+            const group = preferences?.viewTimes[systemGroup.id];
             if (
               !preferences?.directShown[systemDirect.recipient] ||
-              !preferences.groupShown[systemGroup.id]
+              !preferences.groupShown[systemGroup.id] ||
+              !direct ||
+              !group
             )
               throw Error(
                 "The signed conversation visibility has not reached the sidebar",
               );
+            return { direct, group };
           },
           { timeout: 10_000 },
         );
       } finally {
         await account.close();
+      }
+      const visibilityControl = await openNativeRestConnection(server);
+      try {
+        const report = (direct: number) =>
+          visibilityControl.fetchApi(
+            `${visibilityControl.basePath}/api/v4/system/ping?${new URLSearchParams(
+              {
+                step: "system-personal-visibility-committed",
+                direct: String(direct),
+                group: String(saved.group),
+              },
+            )}`,
+          );
+        if ((await report(saved.direct + 1)).status !== 409)
+          throw Error("An incorrect opening time satisfied the native fixture");
+        if ((await report(saved.direct)).status !== 204)
+          throw Error("Stored opening times did not match the signed writes");
+      } finally {
+        await visibilityControl.close();
       }
       const page = within(host);
       const getDialog = async (name: string) =>
