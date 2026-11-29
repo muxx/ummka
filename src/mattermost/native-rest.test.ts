@@ -821,6 +821,7 @@ test("opens a native account by installation and user ID", async () => {
     "getSavedPostPresentation",
     "getSavedPostState",
     "getSavedPostUpperBound",
+    "hasCachedOriginal",
     "isPostSending",
     "isSavedPostPending",
     "markChannelsRead",

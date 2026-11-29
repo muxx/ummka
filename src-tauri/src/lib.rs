@@ -63,6 +63,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::sign_out_account,
             rest_ipc::sign_out_on_device,
             rest_ipc::close_rest_connection,
+            rest_ipc::history::has_cached_original,
             rest_ipc::original_acquisition::prepare_original_acquisition,
             rest_ipc::original_acquisition::receive_original_acquisition,
             rest_ipc::original_acquisition::cancel_original_acquisition,

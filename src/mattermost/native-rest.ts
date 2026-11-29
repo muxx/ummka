@@ -436,6 +436,11 @@ export async function openAccountRestConnection(
       );
     },
     observeChannelEvents: accountChannelEvents(rid),
+    hasCachedOriginal(fileId: string) {
+      return readWhileOpen(() =>
+        invoke<boolean>("has_cached_original", { rid, fileId }),
+      );
+    },
     acquireOriginal(fileId: string, options?: OriginalAcquisitionOptions) {
       if (retired) return Promise.reject(retired);
       return acquireAccountOriginal(

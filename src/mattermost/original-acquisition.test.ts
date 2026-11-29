@@ -158,3 +158,23 @@ test("closing the active connection discards a late ready result and progress", 
     "unknown_connection",
   );
 });
+
+test("presence uses only signed local IPC and drops a late positive result", async () => {
+  const account = await signed();
+  ipc.mockClear().mockResolvedValueOnce(false);
+  await expect(account.hasCachedOriginal(file)).resolves.toBe(false);
+  expect(ipc.mock.calls).toEqual([
+    ["has_cached_original", { rid: 7, fileId: file }],
+  ]);
+  const lookup = hold<boolean>();
+  ipc
+    .mockImplementationOnce(() => lookup.promise)
+    .mockResolvedValueOnce(undefined);
+  const result = account.hasCachedOriginal(file);
+  await account.close();
+  lookup.resolve(true);
+  await expect(result).rejects.toBe("cancelled");
+  await expect(account.hasCachedOriginal(file)).rejects.toBe(
+    "unknown_connection",
+  );
+});

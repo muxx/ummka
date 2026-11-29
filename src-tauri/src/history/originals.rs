@@ -163,6 +163,15 @@ impl AccountHistory {
         self.with_originals(|paths, _| Ok(cached(&paths.ready(id))?))
     }
 
+    /// Inspect current ready bytes under the same owner guard as a native reader.
+    pub(crate) fn has_cached_original(&mut self, id: &str) -> Result<bool, HistoryError> {
+        match self.open_original(id) {
+            Ok(file) => Ok(file.is_some()),
+            Err(OriginalError::History(error)) => Err(error),
+            Err(_) => Err(HistoryError::Storage),
+        }
+    }
+
     pub(crate) fn start_original(&mut self, id: &str) -> Result<OriginalStart, OriginalError> {
         self.with_originals(|paths, generation| {
             let ready = paths.ready(id);

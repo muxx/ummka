@@ -13,6 +13,7 @@
     "allow-sign-out-account",
     "allow-sign-out-on-device",
     "allow-close-rest-connection",
+    "allow-has-cached-original",
     "allow-prepare-original-acquisition",
     "allow-receive-original-acquisition",
     "allow-cancel-original-acquisition",

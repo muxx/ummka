@@ -80,8 +80,27 @@ async function exerciseOriginals(
     check(response.ok, "synchronize fixture");
     await response.text();
   };
+  const rejectPresence = async (
+    request: Promise<unknown>,
+    expected: string,
+  ) => {
+    const rejection = await request.catch((error: unknown) => error);
+    check(rejection === expected, `local presence rejection ${expected}`);
+  };
   await control("start");
-  check(!("acquireOriginal" in guest), "anonymous API");
+  check(
+    !("acquireOriginal" in guest) && !("hasCachedOriginal" in guest),
+    "anonymous API",
+  );
+  await rejectPresence(
+    invoke("has_cached_original", { rid: guest.rid, fileId: known }),
+    "session_unavailable",
+  );
+  await rejectPresence(
+    account.hasCachedOriginal("invalid"),
+    "invalid_history_request",
+  );
+  check(!(await account.hasCachedOriginal(known)), "initial miss");
   await denied(
     invoke("prepare_original_acquisition", { rid: guest.rid, fileId: known }),
     "transport",
@@ -106,6 +125,7 @@ async function exerciseOriginals(
       seen[0].writtenBytes < size,
     "measured partial bytes",
   );
+  check(!(await account.hasCachedOriginal(known)), "partial is not present");
   await control("release-known");
   const complete = await fetching;
   check(complete.status === "ready" && complete.size === size, "complete size");
@@ -117,6 +137,8 @@ async function exerciseOriginals(
     ),
     "monotonic progress",
   );
+  check(await account.hasCachedOriginal(known), "ready original is present");
+  check(!(await peer.hasCachedOriginal(known)), "independent account misses");
   const streams: OriginalProgress[] = [];
   const firstUnknown = gate();
   const pendingChunked = account.acquireOriginal("u".repeat(26), {
@@ -136,6 +158,10 @@ async function exerciseOriginals(
   );
   const empty = await account.acquireOriginal("z".repeat(26));
   check(empty.status === "ready" && empty.size === 0n, "empty file");
+  check(
+    await account.hasCachedOriginal("z".repeat(26)),
+    "empty original is present",
+  );
   const attempted = await invoke<number>("prepare_original_acquisition", {
     rid: account.rid,
     fileId: known,
@@ -193,6 +219,12 @@ async function exerciseOriginals(
     const stopped = count;
     await control("closed-" + stage);
     check(count === stopped, "late progress");
+    check(
+      !(await account.hasCachedOriginal(id)),
+      "cancelled original is absent",
+    );
+    if (stage === "o")
+      await rejectPresence(other.hasCachedOriginal(id), "unknown_connection");
     if (stage === "c") {
       const retried = await account.acquireOriginal(id);
       check(
@@ -239,6 +271,7 @@ async function exerciseOriginals(
     const stopped = progress;
     await control("closed-r");
     check(progress === stopped, "retired owner's late progress");
+    await rejectPresence(revoked.hasCachedOriginal(known), "cancelled");
   } finally {
     await revoked.close();
   }
@@ -260,6 +293,11 @@ export async function checkColdOriginalAcquisition(root: string, user: string) {
     user,
   );
   try {
+    check(await account.hasCachedOriginal(known), "offline restart hit");
+    check(
+      !(await account.hasCachedOriginal("m".repeat(26))),
+      "offline restart miss",
+    );
     const receipt = await account.acquireOriginal(known);
     check(
       receipt.status === "ready" && receipt.size === size,

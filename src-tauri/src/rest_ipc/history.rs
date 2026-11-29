@@ -447,6 +447,26 @@ pub(crate) async fn read_saved_post<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn has_cached_original<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    file_id: String,
+) -> Result<bool, ExchangeError> {
+    if !crate::rest::is_mattermost_id(&file_id) {
+        return Err(ExchangeError::InvalidHistoryRequest);
+    }
+    let session = super::session(&webview, rid)?;
+    if session.http.account().is_none() {
+        return Err(ExchangeError::Transport(TransportError::SessionUnavailable));
+    }
+    session
+        .with_history(&webview.state::<AccountSessions>(), move |view| {
+            view.has_cached_original(&file_id)
+        })
+        .await
+}
+
+#[tauri::command]
 pub(crate) async fn read_channel_window<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
