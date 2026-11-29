@@ -144,16 +144,20 @@ function configFlag(value: string | undefined, field: string) {
   throw TypeError(`Invalid Mattermost ${field} flag.`);
 }
 
-function mentionSettings(
-  config: Settings,
-  license: LicenseSettings,
-): MentionSettings | undefined {
-  const limit = config.MaxNotificationsPerChannel;
+export function channelNotificationLimit(limit: string | undefined) {
   if (
     limit !== undefined &&
     (!/^[1-9][0-9]{0,18}$/.test(limit) || BigInt(limit) > 9223372036854775807n)
   )
     throw TypeError("Invalid Mattermost channel notification limit.");
+  return limit;
+}
+
+function mentionSettings(
+  config: Settings,
+  license: LicenseSettings,
+): MentionSettings | undefined {
+  const limit = channelNotificationLimit(config.MaxNotificationsPerChannel);
   const confirmNotifications = configFlag(
     config.EnableConfirmNotificationsToChannel,
     "EnableConfirmNotificationsToChannel",

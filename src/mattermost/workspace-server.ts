@@ -8,11 +8,45 @@ import {
 } from "./installation-profile.ts";
 import { readDirectory } from "./navigation-data.ts";
 import {
+  channelNotificationLimit,
   type WorkspacePolicyPlatform,
   workspaceServerPolicy,
 } from "./workspace-preferences.ts";
 
 export type AccountEventRoute = "sameInstallation" | "unsupported";
+
+export type ChannelTypingPolicy = {
+  enabled: boolean;
+  intervalMs: string;
+  maxMembers: string;
+};
+
+function readTypingPolicy(fields: {
+  EnableUserTypingMessages?: string;
+  TimeBetweenUserTypingUpdatesMilliseconds?: string;
+  MaxNotificationsPerChannel?: string;
+}): ChannelTypingPolicy | null {
+  const enabled = fields.EnableUserTypingMessages;
+  const intervalMs = fields.TimeBetweenUserTypingUpdatesMilliseconds;
+  const maxMembers = channelNotificationLimit(
+    fields.MaxNotificationsPerChannel,
+  );
+  if (enabled !== undefined && enabled !== "true" && enabled !== "false")
+    throw TypeError("Invalid Mattermost typing flag.");
+  if (
+    intervalMs !== undefined &&
+    (!/^[1-9][0-9]{3,18}$/.test(intervalMs) ||
+      BigInt(intervalMs) > 9223372036854775807n)
+  )
+    throw TypeError("Invalid Mattermost typing interval.");
+  if (
+    enabled === undefined ||
+    intervalMs === undefined ||
+    maxMembers === undefined
+  )
+    return null;
+  return { enabled: enabled === "true", intervalMs, maxMembers };
+}
 
 export function loadWorkspaceConfiguration(
   config: Configuration,
@@ -31,6 +65,8 @@ export function loadWorkspaceConfiguration(
           "EnableUserStatuses",
           "HideGuestTags",
           "MaxNotificationsPerChannel",
+          "EnableUserTypingMessages",
+          "TimeBetweenUserTypingUpdatesMilliseconds",
           "UniqueEmojiReactionLimitPerPost",
           "PostEditTimeLimit",
           "EnableConfirmNotificationsToChannel",
@@ -58,6 +94,7 @@ export function loadWorkspaceConfiguration(
                 ? data.MaxFileSize
                 : undefined,
           },
+          typing: readTypingPolicy(policy),
           eventAddress: {
             url:
               typeof data.WebsocketURL === "string" ? data.WebsocketURL : null,
@@ -85,6 +122,7 @@ export function loadWorkspaceConfiguration(
     return {
       server: workspaceServerPolicy(settings.policy, license, platform),
       eventAddress: settings.eventAddress,
+      typing: settings.typing,
     };
   });
 }
