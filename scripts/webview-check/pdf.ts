@@ -21,11 +21,12 @@ async function checkUnicode(
   const doc = await connection.openCachedPdf("u".repeat(26));
   try {
     const first = (await doc.readPage(1)).text;
+    // PDFKit may join these two positioned runs with a space or line break.
     if (
       doc.pages !== 4 ||
       (navigator.userAgent.includes("Android")
         ? first !== "𝄞Я\r\nxЯ𝄞"
-        : first.replace(/[\r\n]/gu, "") !== "𝄞ЯxЯ𝄞")
+        : !/^𝄞Я(?: |\r\n?|\n)?xЯ𝄞$/u.test(first))
     )
       throw Error(`PDF ToUnicode text order ${JSON.stringify(first)}`);
     // The surrogate pair straddles two 1,024-unit blocks in the Android reader.
