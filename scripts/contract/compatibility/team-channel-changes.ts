@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { accountTeamChannelChanges } from "../../../src/mattermost/account-team-channel-changes.ts";
 import {
   ChannelsApi,
   type Configuration,
@@ -14,6 +15,9 @@ export async function checkTeamChannelChanges(
   version: string,
 ) {
   const channels = new ChannelsApi(creator);
+  const changes = accountTeamChannelChanges(channels, (run, signal) =>
+    run(signal ?? new AbortController().signal),
+  );
   const viewer = await new UsersApi(creator).getUser({ userId: "me" });
   const peer = await new UsersApi(colleague).getUser({ userId: "me" });
   for (const who of [viewer, peer]) {
@@ -22,44 +26,30 @@ export async function checkTeamChannelChanges(
     assert.ok(roles.includes("system_user") && !roles.includes("system_admin"));
   }
   assert.notEqual(viewer.id, peer.id);
-  for (const type of ["O", "P"]) {
+  for (const type of ["O", "P"] as const) {
     const name = type === "O" ? "release-public" : "release-private";
     const input = {
-      teamId,
       name,
       displayName: "Release notes",
       type,
       header: "This week",
       purpose: "Release announcements",
     };
-    const create = await channels.createChannelRaw({
-      createChannelRequest: input,
-    });
-    assert.equal(create.raw.status, 201);
-    const room = await create.value();
-    assert.ok(room.id && /^[a-z0-9]{26}$/.test(room.id));
-    const channelId = room.id;
-    assert.deepEqual(
-      [
-        room.teamId,
-        room.name,
-        room.displayName,
-        room.type,
-        room.header,
-        room.purpose,
-      ],
-      [teamId, name, input.displayName, type, input.header, input.purpose],
-    );
+    const create = await changes.createTeamChannel(teamId, input);
+    assert.equal(create.kind, "applied");
+    const { channelId } = create;
+    assert.match(channelId, /^[a-z0-9]{26}$/);
     const own = await channels.getChannelMember({ channelId, userId: "me" });
     assert.deepEqual([own.channelId, own.userId], [channelId, viewer.id]);
     const statusIs = (code: number) => (e: unknown) =>
       e instanceof ResponseError && e.response.status === code;
+    const duplicate = await changes.createTeamChannel(teamId, input);
+    assert.equal(duplicate.kind, "refused");
+    assert.equal(duplicate.refusal.status, 400);
     await assert.rejects(
-      channels.createChannel({ createChannelRequest: input }),
-      statusIs(400),
-    );
-    await assert.rejects(
-      new ChannelsApi(anonymous).createChannel({ createChannelRequest: input }),
+      new ChannelsApi(anonymous).createChannel({
+        createChannelRequest: { teamId, ...input },
+      }),
       statusIs(401),
     );
     if (type === "P")
@@ -80,13 +70,9 @@ export async function checkTeamChannelChanges(
       [changed.id, changed.header, changed.purpose, changed.name],
       [channelId, "Next week", input.purpose, name],
     );
-    const cleared = await channels.patchChannel({
-      channelId,
-      patchChannelRequest: { purpose: "" },
-    });
     assert.deepEqual(
-      [cleared.id, cleared.purpose, cleared.header],
-      [channelId, "", "Next week"],
+      await changes.patchTeamChannel({ teamId, channelId }, { purpose: "" }),
+      { kind: "applied", channelId },
     );
     const saved = (
       await channels.getChannelsForTeamForUser({ teamId, userId: "me" })
