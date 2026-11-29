@@ -364,6 +364,8 @@ export async function launchWebview(
   assert.match(pid, /^\d+$/);
   const launched = Date.now();
   const idleBudget = 65_000;
+  // The hosted full run needed 179 seconds just to finish its last traced step.
+  const runDeadline = launched + 240_000;
   let deadline = launched + idleBudget;
   const seenStages = new Set<string>();
   let browserStage = "no browser stage reported";
@@ -376,15 +378,18 @@ export async function launchWebview(
       "logcat",
       "-d",
       `--pid=${pid}`,
+      "-v",
+      "threadtime",
       "-s",
       "RustStdoutStderr:I",
       "AndroidRuntime:E",
     );
     // Chromium's native fatal log can precede both the Android exception and our result marker.
     assert.doesNotMatch(output, /FATAL EXCEPTION|\[[^\]\r\n]*\bFATAL:/u);
+    const now = Date.now();
     const step = [
       ...output.matchAll(
-        /\bUMMKA_WEBVIEW_STEP (started|completed) ([a-z-]+)\b/gu,
+        /^\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} +\d+ +\d+ I RustStdoutStderr: UMMKA_WEBVIEW_STEP (started|completed) ([a-z-]{1,60})\r?$/gmu,
       ),
     ].at(-1);
     if (step) {
@@ -394,10 +399,10 @@ export async function launchWebview(
       if (
         expected === "browser-checked" &&
         !seenStages.has(current) &&
-        Date.now() < deadline
+        now < deadline
       ) {
         seenStages.add(current);
-        deadline = Math.min(launched + 180_000, Date.now() + idleBudget);
+        deadline = Math.min(runDeadline, now + idleBudget);
       }
       if (browserStage !== current) {
         browserStage = current;
@@ -405,7 +410,7 @@ export async function launchWebview(
       }
     }
     const result = /UMMKA_WEBVIEW_CHECK ([\w-]+)/u.exec(output);
-    if (result) {
+    if (result && (result[1] !== expected || now < deadline)) {
       if (
         result[1] !== expected &&
         handoffBackStart !== undefined &&
@@ -454,7 +459,7 @@ export async function launchWebview(
       return pid;
     }
     assert(
-      Date.now() < deadline,
+      now < deadline,
       `Android WebView check timed out ${progress()}.\n${output}`,
     );
     await delay(500);
