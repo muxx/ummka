@@ -2457,6 +2457,7 @@ export function ChannelsWorkspace({
     connection,
     userId,
     server: policy.server.value,
+    keys: policy.user?.composerKeys,
     online,
     files: composerFiles,
     upload: (id) =>
@@ -2464,6 +2465,7 @@ export function ChannelsWorkspace({
     channelIds: [chosen, panePost?.channelId].filter((id): id is string =>
       Boolean(id),
     ),
+    threadRootId: panePost?.rootId ?? panePost?.id,
     getChannel(id) {
       const room = ownPostRoom(id);
       return (
@@ -2516,7 +2518,9 @@ export function ChannelsWorkspace({
       : timeline.page?.posts;
     const post = visible?.find(
       (candidate) =>
-        candidate.userId === userId && !candidate.type.startsWith("system_"),
+        candidate.userId === userId &&
+        !candidate.type.startsWith("system_") &&
+        ownPublished.availablePost(candidate),
     );
     if (!post) return false;
     const pane = field.closest(
@@ -4070,11 +4074,10 @@ export function ChannelsWorkspace({
                   language={language}
                   connection={connection}
                   hasDraftFiles={(post) =>
-                    Boolean(
-                      composerFiles
-                        ?.draft({ channelId: post.channelId, rootId: post.id })
-                        .snapshot().files.length,
-                    )
+                    composerFiles?.hasDraftFiles({
+                      channelId: post.channelId,
+                      rootId: post.id,
+                    }) ?? false
                   }
                 />
                 <span className="draft-announcement" role="status">

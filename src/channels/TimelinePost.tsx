@@ -453,8 +453,8 @@ export function TimelinePost({
         )}
         {verification &&
           own &&
-          edit === null &&
-          !(own.form?.kind === "delete" && own.form.post.id === post.id) && (
+          own.verificationSurface(verification.opening.post) === surface &&
+          own.form?.post.id !== post.id && (
             <PostVerificationLine
               entry={verification}
               language={locale}

@@ -522,6 +522,7 @@ export async function openAccountRestConnection(
       );
     },
     readThreadPage(query: ThreadPageRequest, signal?: AbortSignal) {
+      const signedReadStartedAt = performance.now();
       return readWhileOpen(async () => {
         signal?.throwIfAborted();
         const { channelId, rootId } = query;
@@ -577,7 +578,13 @@ export async function openAccountRestConnection(
               : undefined,
           };
         };
-        historyChanges.notify(channelId, signal, changes);
+        historyChanges.notify(
+          channelId,
+          signal,
+          changes,
+          undefined,
+          signedReadStartedAt,
+        );
         return {
           ...page,
           root: attachCards(page.root, 0),
@@ -1175,6 +1182,7 @@ export async function openAccountRestConnection(
       signal?: AbortSignal,
     ) {
       if (retired) return Promise.reject<ChannelRefreshResult>(retired);
+      const signedReadStartedAt = performance.now();
       const { channelId } = query;
       return refreshChannelHistory(
         posts,
@@ -1187,6 +1195,7 @@ export async function openAccountRestConnection(
             signal,
             changes,
             query.kind === "latest" ? order : undefined,
+            signedReadStartedAt,
           ),
       );
     },

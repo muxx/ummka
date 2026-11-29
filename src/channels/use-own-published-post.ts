@@ -13,7 +13,10 @@ import {
   ConfirmedPostHistoryError,
   type ConfirmedPostHistoryRetry,
 } from "../mattermost/own-post.ts";
-import type { ServerPolicy } from "../mattermost/workspace-preferences.ts";
+import type {
+  ServerPolicy,
+  SidebarPreferences,
+} from "../mattermost/workspace-preferences.ts";
 import type { channelUploadCapability } from "./channel-upload-policy.ts";
 import type { ComposerFiles } from "./composer-file-workspace.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
@@ -69,12 +72,14 @@ export type PostVerification = {
 };
 export type PostReading =
   | { kind: "post"; post: LocalPost }
-  | {
-      kind: "deleted" | "unavailable" | "removed";
+  | ({
       post: LocalPost;
       route: string;
       surface?: PostSurface;
-    };
+    } & (
+      | { kind: "deleted" | "removed" }
+      | { kind: "unavailable"; deniedAt: number }
+    ));
 
 type Settings = {
   route: string;
@@ -83,8 +88,10 @@ type Settings = {
   upload: (channelId: string) => ReturnType<typeof channelUploadCapability>;
   userId: string;
   server: ServerPolicy | null;
+  keys: SidebarPreferences["composerKeys"];
   online: boolean;
   channelIds: readonly string[];
+  threadRootId?: string;
   getChannel: (id: string) => OwnPostChannel | undefined;
   sessionIssue: (issue: "session" | "unauthorized") => void;
   onDeleteRoot: (post: LocalPost) => void;
@@ -103,9 +110,12 @@ function postMenu(opening: PostOpening) {
   )?.querySelector<HTMLButtonElement>(".timeline-post-actions");
 }
 
-function focusReturn(opening: PostOpening) {
-  if (opening.field?.isConnected) opening.field.focus({ preventScroll: true });
-  else if (opening.origin.isConnected)
+function focusReturn(opening: PostOpening, row = false) {
+  const target = row ? opening.row : opening.field;
+  if (target?.isConnected) {
+    if (row) target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+  } else if (opening.origin.isConnected)
     opening.origin.focus({ preventScroll: true });
   else postMenu(opening)?.focus({ preventScroll: true });
 }
@@ -121,12 +131,14 @@ export function useOwnPublishedPost(settings: Settings) {
   const focusReturnRequest = useRef<{
     opening: PostOpening;
     route: string;
+    row?: boolean;
   } | null>(null);
   useLayoutEffect(() => {
     const request = focusReturnRequest.current;
     if (!request || form) return;
     focusReturnRequest.current = null;
-    if (request.route === settings.route) focusReturn(request.opening);
+    if (request.route === settings.route)
+      focusReturn(request.opening, request.row);
   });
   const [verifications, setVerifications] = useState(
     new Map<string, PostVerification>(),
@@ -185,7 +197,7 @@ export function useOwnPublishedPost(settings: Settings) {
       ? next
       : null;
   }
-  function close(value: PostForm, focus = true) {
+  function close(value: PostForm, focus: boolean | "row" = true) {
     if (!still(value) || (value.busy && value.kind !== "history")) return false;
     operation.current?.controller.abort();
     operation.current = null;
@@ -193,7 +205,12 @@ export function useOwnPublishedPost(settings: Settings) {
     if (focus) {
       if (value.problem === "deleted" || value.problem === "unavailable")
         focusAfterRemoval(value);
-      else focusReturnRequest.current = { opening: value, route: value.route };
+      else
+        focusReturnRequest.current = {
+          opening: value,
+          route: value.route,
+          row: focus === "row",
+        };
     }
     return true;
   }
@@ -202,7 +219,7 @@ export function useOwnPublishedPost(settings: Settings) {
     if (
       previous?.kind === "removed" ||
       previous?.kind === "deleted" ||
-      previous?.kind === "unavailable"
+      (previous?.kind === "unavailable" && value.kind !== "deleted")
     )
       return;
     if (
@@ -228,11 +245,11 @@ export function useOwnPublishedPost(settings: Settings) {
         : [...elements.slice(index + 1), ...elements.slice(0, index).reverse()];
     const route = current.current.route;
     requestAnimationFrame(() => {
-      if (route !== current.current.route && feed?.isConnected) return;
+      if (route !== current.current.route) return;
       const target =
         next.find((node) => node.isConnected) ??
         current.current.composerField(value.surface) ??
-        (route === current.current.route && row?.isConnected ? row : null);
+        (row?.isConnected ? row : null);
       if (!target?.isConnected) return;
       target.tabIndex =
         target instanceof HTMLTextAreaElement ? target.tabIndex : -1;
@@ -255,7 +272,9 @@ export function useOwnPublishedPost(settings: Settings) {
       current.current.notify("wait");
       return false;
     }
-    const rights = controls(opening.post);
+    const post = availablePost(opening.post);
+    if (!post) return false;
+    const rights = controls(post);
     if (
       checks.current.has(opening.post.id) ||
       (kind === "edit" && rights.edit !== "open") ||
@@ -266,6 +285,7 @@ export function useOwnPublishedPost(settings: Settings) {
     if (prior) close(prior, false);
     const value: PostForm = {
       ...opening,
+      post,
       row: postElement(opening.origin),
       kind,
       key: ++step.current,
@@ -277,7 +297,7 @@ export function useOwnPublishedPost(settings: Settings) {
       },
     };
     focusReturnRequest.current = null;
-    draft.current = opening.post.message;
+    draft.current = post.message;
     show(value);
     if (kind === "history") void readVersions(value);
     return true;
@@ -394,9 +414,17 @@ export function useOwnPublishedPost(settings: Settings) {
         );
         const next = relevant();
         if (!next) return;
+        if (
+          next.problem === "otherWindow" ||
+          next.problem === "deleted" ||
+          next.problem === "unavailable"
+        ) {
+          revise(next, { busy: false });
+          return;
+        }
         const { kind: _kind, ...post } = saved;
         present(post.id, { kind: "post", post });
-        close({ ...next, busy: false, field: undefined });
+        close({ ...next, busy: false }, "row");
         current.current.notify("edited");
       } else {
         await connection.deleteOwnPost(live.post, controller.signal);
@@ -413,6 +441,10 @@ export function useOwnPublishedPost(settings: Settings) {
         return;
       }
       if (error instanceof ConfirmedPostHistoryError) {
+        if (next.kind === "edit" && next.problem === "deleted") {
+          revise(next, { busy: false });
+          return;
+        }
         verify(live.post.id, {
           ...mutation,
           result: "local",
@@ -433,6 +465,10 @@ export function useOwnPublishedPost(settings: Settings) {
       }
       const now = relevant();
       if (!now) return;
+      if (now.problem === "deleted" || now.problem === "unavailable") {
+        revise(now, { busy: false });
+        return;
+      }
       if (failure.kind === "unconfirmed") {
         verify(live.post.id, mutation);
         revise(now, { busy: false }, "check");
@@ -496,6 +532,8 @@ export function useOwnPublishedPost(settings: Settings) {
     const finishUnavailable = (deleted: boolean) => {
       verify(id, null);
       if (confirmedDelete) return;
+      const previous = observed.current.get(id);
+      deleted ||= previous?.kind === "deleted" || previous?.kind === "removed";
       if (deleted) {
         present(id, {
           kind: "deleted",
@@ -509,6 +547,7 @@ export function useOwnPublishedPost(settings: Settings) {
           post: opening.post,
           route,
           surface: opening.surface,
+          deniedAt: performance.now(),
         });
       }
       const value = foreground.current;
@@ -587,7 +626,7 @@ export function useOwnPublishedPost(settings: Settings) {
   }
   const onHistory = useEffectEvent<
     Parameters<WorkspaceConnection["subscribeToChannelHistory"]>[1]
-  >((source, changes) => {
+  >((source, changes, _order, signedReadStartedAt) => {
     if (
       !changes?.length ||
       [...writes.current].some(({ signal }) => signal === source)
@@ -597,7 +636,8 @@ export function useOwnPublishedPost(settings: Settings) {
       const live =
         foreground.current?.post.id === change.id ? foreground.current : null;
       const pending = checks.current.get(change.id);
-      const previous = observed.current.get(change.id)?.post;
+      const observedPost = observed.current.get(change.id);
+      const previous = observedPost?.post;
       const opening =
         live ??
         pending?.opening ??
@@ -619,18 +659,30 @@ export function useOwnPublishedPost(settings: Settings) {
         });
         if (live?.kind === "history") close(live);
         else if (live) {
-          // Retire the presentation. A signed DELETE already underway may still clear its draft.
-          operation.current = null;
+          // The editor becomes copy-only. Any signed write still owns its settlement.
           revise(
             live,
-            { busy: false, problem: "deleted" },
-            live.kind === "delete" ? "cancel" : undefined,
+            { problem: "deleted" },
+            live.kind === "delete" && !live.busy ? "cancel" : undefined,
           );
         }
         continue;
       }
       if (change.rootId !== initial.rootId || change.userId !== initial.userId)
         continue;
+      if (observedPost?.kind === "deleted" || observedPost?.kind === "removed")
+        continue;
+      const { kind: _kind, ...post } = change;
+      if (observedPost?.kind === "unavailable") {
+        // A signed read begun after our denial is evidence that this post is readable again.
+        if (
+          signedReadStartedAt !== undefined &&
+          signedReadStartedAt > observedPost.deniedAt &&
+          source?.aborted !== true
+        )
+          observe(post.id, { kind: "post", post });
+        continue;
+      }
       const prior = previous ?? initial;
       if (
         change.updateAt < prior.updateAt ||
@@ -638,10 +690,12 @@ export function useOwnPublishedPost(settings: Settings) {
           samePostContent(postContent(prior), postContent(change)))
       )
         continue;
-      const { kind: _kind, ...post } = change;
       present(post.id, { kind: "post", post });
       if (live && live.kind !== "history") {
-        operation.current = null;
+        if (live.busy) {
+          revise(live, { problem: "otherWindow" });
+          continue;
+        }
         if (pending) {
           reading.current.get(post.id)?.abort();
           reading.current.delete(post.id);
@@ -723,10 +777,19 @@ export function useOwnPublishedPost(settings: Settings) {
   }, [form, settings.server]);
 
   const presented = form?.route === route ? form : null;
+  function availablePost(original: LocalPost) {
+    const reading = observed.current.get(original.id);
+    if (!reading) return original;
+    if (reading.kind !== "post") return undefined;
+    return reading.post.updateAt >= original.updateAt ? reading.post : original;
+  }
   return {
     form: presented,
     verifications,
     readings,
+    availablePost,
+    verificationSurface: (post: LocalPost): PostSurface =>
+      settings.threadRootId === (post.rootId ?? post.id) ? "thread" : "channel",
     route,
     controls: (post: LocalPost) =>
       ownPostActions(
@@ -738,6 +801,7 @@ export function useOwnPublishedPost(settings: Settings) {
       ),
     start,
     online,
+    keys: settings.keys,
     files: settings.files,
     upload: settings.upload,
     readFiles: connection.readPostFiles,

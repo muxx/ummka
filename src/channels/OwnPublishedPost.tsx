@@ -115,8 +115,9 @@ export function OwnPostDeleteUpdates({
         entry.kind === "delete" &&
         entry.result === "local" &&
         post.channelId === channelId &&
+        actions.verificationSurface(post) === (rootId ? "thread" : "channel") &&
         (rootId
-          ? surface === "thread" && rootId === post.rootId
+          ? rootId === (post.rootId ?? post.id)
           : surface === "channel" || !post.rootId)
       );
     })
@@ -318,7 +319,7 @@ function OwnPostEditor({
             message: event.currentTarget.value,
             caret: event.currentTarget.selectionStart,
             mobile: isMobile,
-            preferences: undefined,
+            preferences: actions.keys,
           });
           if (decision.kind === "native") return;
           event.preventDefault();

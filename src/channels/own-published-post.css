@@ -137,6 +137,7 @@
 }
 .own-post-dialog[open] {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
 }
 .own-post-dialog::backdrop {
@@ -144,6 +145,7 @@
 }
 .own-post-dialog .context-panel-header--dialog {
   min-height: 56px;
+  padding-inline: 20px;
 }
 .own-post-dialog__body {
   overflow-y: auto;
@@ -158,6 +160,8 @@
 .own-post-dialog__note {
   margin: 0;
   color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.48;
 }
 .own-post-dialog__footer {
   padding: 12px 20px 16px;
@@ -233,7 +237,7 @@
 }
 @media (max-width: 740px) {
   .own-post-dialog .context-panel-header--dialog {
-    padding: 6px 12px;
+    padding: 6px 18px;
   }
   .timeline-post[data-editing]:has(.timeline-post-actions) {
     padding-inline-end: 15px;

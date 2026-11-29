@@ -357,6 +357,10 @@ export function createComposerFileWorkspace(
   }
 
   return {
+    hasDraftFiles(place: DraftLocation) {
+      const key = JSON.stringify([place.channelId, place.rootId ?? null]);
+      return Boolean(drafts.get(key)?.snapshot().files.length);
+    },
     draft(place: DraftLocation) {
       const key = JSON.stringify([place.channelId, place.rootId ?? null]);
       const existing = drafts.get(key);
