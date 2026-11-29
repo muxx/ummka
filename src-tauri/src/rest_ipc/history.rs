@@ -2,7 +2,8 @@ use super::exchange::{ExchangeError, Session};
 use crate::{
     history::{
         AccountHistory, CachedPostObservation, CachedPostRead, ChannelHistoryPage, ChannelPostLoad,
-        HistoryError, PageWrite, PostChange, PostObservation, StoredPost, WindowSlice,
+        HistoryError, OwnPostLoad, OwnPostTarget, OwnPostWrite, PageWrite, PostChange,
+        PostEventWrite, PostObservation, StoredPost, WindowSlice,
     },
     rest::TransportError,
     sessions::AccountSessions,
@@ -148,12 +149,14 @@ impl Session {
         let load = self
             .with_history(sessions, move |view| view.begin_channel_load(&channel_id))
             .await?;
-        Ok(self.open_resources()?.add(PendingLoad(load)))
+        Ok(self.open_resources()?.add(PendingLoad::Page(load)))
     }
 
     fn take_history_load(&self, load: ResourceId) -> Result<ChannelPostLoad, ExchangeError> {
-        self.take_pending::<PendingLoad>(load, ExchangeError::UnknownHistoryLoad)
-            .map(|entry| entry.0)
+        match self.take_pending::<PendingLoad>(load, ExchangeError::UnknownHistoryLoad)? {
+            PendingLoad::Page(load) => Ok(load),
+            PendingLoad::Own(_) => Err(ExchangeError::UnknownHistoryLoad),
+        }
     }
 
     async fn store_history_page(
@@ -173,7 +176,10 @@ impl Session {
     }
 }
 
-struct PendingLoad(ChannelPostLoad);
+enum PendingLoad {
+    Page(ChannelPostLoad),
+    Own(OwnPostLoad),
+}
 impl Resource for PendingLoad {}
 
 struct PendingCachedPostObservation(CachedPostObservation);
@@ -231,6 +237,42 @@ pub(crate) async fn begin_channel_history_load<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn begin_own_post_history_change<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    target: OwnPostTarget,
+) -> Result<ResourceId, ExchangeError> {
+    let session = super::session(&webview, rid)?;
+    let load = session
+        .with_history(&webview.state::<AccountSessions>(), move |view| {
+            view.begin_own_post_change(target)
+        })
+        .await?;
+    Ok(session.open_resources()?.add(PendingLoad::Own(load)))
+}
+
+#[tauri::command]
+pub(crate) async fn store_own_post_history_change<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    load: ResourceId,
+    change: serde_json::Value,
+) -> Result<OwnPostWrite, ExchangeError> {
+    let session = super::session(&webview, rid)?;
+    let PendingLoad::Own(ticket) =
+        session.take_pending::<PendingLoad>(load, ExchangeError::UnknownHistoryLoad)?
+    else {
+        return Err(ExchangeError::UnknownHistoryLoad);
+    };
+    session
+        .with_history(&webview.state::<AccountSessions>(), move |view| {
+            let change = serde_json::from_value(change).map_err(|_| HistoryError::InvalidPost)?;
+            view.store_own_post_change(ticket, &change)
+        })
+        .await
+}
+
+#[tauri::command]
 pub(crate) async fn store_channel_history_page<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
@@ -248,7 +290,7 @@ pub(crate) async fn store_channel_history_changes<R: Runtime>(
     rid: ResourceId,
     load: ResourceId,
     changes: serde_json::Value,
-) -> Result<PageWrite, ExchangeError> {
+) -> Result<PostEventWrite, ExchangeError> {
     let session = super::session(&webview, rid)?;
     let ticket = session.take_history_load(load)?;
     session
@@ -259,7 +301,7 @@ pub(crate) async fn store_channel_history_changes<R: Runtime>(
             }
             let changes: Vec<PostChange> =
                 serde_json::from_value(changes).map_err(|_| HistoryError::InvalidPost)?;
-            view.apply_channel_page(ticket, &changes)
+            view.apply_channel_events(ticket, changes)
         })
         .await
 }
@@ -271,7 +313,7 @@ pub(crate) fn cancel_channel_history_load<R: Runtime>(
     load: ResourceId,
 ) -> Result<(), ExchangeError> {
     super::session(&webview, rid)?
-        .take_history_load(load)
+        .take_pending::<PendingLoad>(load, ExchangeError::UnknownHistoryLoad)
         .map(drop)
 }
 

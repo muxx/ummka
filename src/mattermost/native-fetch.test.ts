@@ -421,7 +421,11 @@ test("search posts normal JSON on the native account resource and closing the ac
 test.each(["edit", "delete"] as const)(
   "releases the exchange when %s gets HTTP 202",
   async (action) => {
-    setup({ send_rest_request: () => ({ ...head, status: 202 }) });
+    setup({
+      begin_own_post_history_change: () => 7,
+      cancel_channel_history_load: () => undefined,
+      send_rest_request: () => ({ ...head, status: 202 }),
+    });
     const owner = "u".repeat(26);
     const target = {
       id: "p".repeat(26),
@@ -443,5 +447,9 @@ test.each(["edit", "delete"] as const)(
     ]);
     expect(calls("read_rest_body")).toHaveLength(0);
     expect(calls("send_rest_request")).toHaveLength(1);
+    expect(calls("cancel_channel_history_load")).toEqual([
+      ["cancel_channel_history_load", { rid: ids.connection, load: 7 }],
+    ]);
+    expect(calls("store_own_post_history_change")).toHaveLength(0);
   },
 );

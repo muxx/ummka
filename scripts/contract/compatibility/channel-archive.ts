@@ -64,7 +64,21 @@ export async function checkChannelArchive(
     });
     assert.ok(channelId);
     const target = { teamId: team.id, channelId };
-    const read = () => channels.getChannel({ channelId });
+    // The channel-by-ID cache can be repopulated by a read started before archive.
+    const read = async () => {
+      const joined = await channels.getChannelsForTeamForUser({
+        userId: "me",
+        teamId: team.id,
+        includeDeleted: true,
+      });
+      const channel = joined.find((row) => row.id === channelId);
+      assert.ok(channel, `Missing channel ${channelId} in the team membership`);
+      assert.deepEqual(
+        [channel.teamId, channel.name, channel.type],
+        [team.id, name, type],
+      );
+      return channel;
+    };
     const outside = await regular.changeTeamChannelArchive(target, "archive");
     assert.equal(outside.kind, "refused");
     assert.equal(outside.refusal.status, 403);
@@ -82,24 +96,20 @@ export async function checkChannelArchive(
     ).json();
     const archived = await regular.changeTeamChannelArchive(target, "archive");
     assert.deepEqual(archived, { kind: "applied", channelId });
-    const old = await read();
-    assert.deepEqual(
-      [old.id, old.teamId, old.type],
-      [channelId, team.id, type],
+    const archivedAt = (await read()).deleteAt;
+    assert.ok(
+      archivedAt !== undefined &&
+        Number.isSafeInteger(archivedAt) &&
+        archivedAt > 0,
     );
-    assert.ok(old.deleteAt && old.deleteAt > 0);
 
     const denied = await regular.changeTeamChannelArchive(target, "restore");
     assert.equal(denied.kind, "refused");
     assert.equal(denied.refusal.status, 403);
-    assert.equal((await read()).deleteAt, old.deleteAt);
+    assert.equal((await read()).deleteAt, archivedAt);
     const restore = await admin.changeTeamChannelArchive(target, "restore");
     assert.deepEqual(restore, { kind: "applied", channelId });
-    const active = await read();
-    assert.deepEqual(
-      [active.id, active.teamId, active.name, active.type, active.deleteAt],
-      [channelId, team.id, name, type, 0],
-    );
+    assert.equal((await read()).deleteAt, 0);
     const own = await channels.getChannelMember({ channelId, userId: "me" });
     const peer = await colleague.getChannelMember({ channelId, userId: "me" });
     assert.deepEqual(

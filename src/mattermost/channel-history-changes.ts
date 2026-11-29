@@ -8,8 +8,29 @@ export function createChannelHistoryChanges() {
     latestOrder?: readonly string[],
   ) => void;
   const channels = new Map<string, Set<Listener>>();
+  const publications = new Map<string, Promise<void>>();
   let closed = false;
   return {
+    async publishAfterCommit<T>(
+      channelId: string,
+      operation: () => Promise<T>,
+    ) {
+      // Start after the previous commit has delivered its notification, even if it failed.
+      const committed = (publications.get(channelId) ?? Promise.resolve()).then(
+        operation,
+      );
+      const finished = committed.then(
+        () => {},
+        () => {},
+      );
+      publications.set(channelId, finished);
+      try {
+        return await committed;
+      } finally {
+        if (publications.get(channelId) === finished)
+          publications.delete(channelId);
+      }
+    },
     subscribe(channelId: string, listener: Listener) {
       if (closed) return () => {};
       const listeners = channels.get(channelId) ?? new Set<Listener>();
