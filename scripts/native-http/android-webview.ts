@@ -41,6 +41,7 @@ export type TapAndroid = (x: number, y: number) => Promise<void>;
 export type AndroidIme = {
   show: TapAndroid;
   back: (presses?: 1 | 2) => Promise<void>;
+  inspect(): Promise<void>;
 };
 export type AssertAndroidIme = (shown: boolean, phase: string) => Promise<void>;
 export type OnAndroidInputReady = (
@@ -229,6 +230,66 @@ export async function launchWebview(
     },
     tap,
     {
+      async inspect() {
+        // Read while the dialog still owns focus. Keep only layout and IME
+        // configuration from dumpsys, which otherwise includes editor data.
+        const readings: { name: string; args: string[]; lines?: RegExp }[] = [
+          {
+            name: "app layout",
+            args: [
+              "am",
+              "broadcast",
+              "--receiver-foreground",
+              "-n",
+              `${app}/io.github.muxx.ummka.dev.ImeLayoutCheckReceiver`,
+            ],
+          },
+          {
+            name: "window display",
+            args: ["dumpsys", "window", "displays"],
+            lines:
+              /mDisplayInfo=|mDisplayFrame=|mRotation=|mCurrentFocus=|mIme(?:Insets|Input|Control|Layering|Source|Showing)|mInputMethodWindow=|InsetsSource.*(?:type=ime|type=IME)|ImeInsetsSourceProvider|m(?:Source|Ime|LastIme|Override)Frame=/u,
+          },
+          {
+            name: "IME window",
+            args: ["dumpsys", "window", "windows", "InputMethod"],
+            lines:
+              /Window #|mAttrs=|mViewVisibility=|mHasSurface=|mFrame=|Frames:|mSurfacePosition=|mRequestedVisibleTypes=/u,
+          },
+          {
+            name: "input method",
+            args: ["dumpsys", "input_method"],
+            lines:
+              /mCur(?:MethodId|Id|TokenDisplayId|FocusedWindowSoftInputMode)=|mInputShown=|mShowRequested=|mShowImeWithHardKeyboard=|mImeWindowVis=|mImeDisplayId=|mIsFullscreenMode=|mIsInputViewShown=|mWindowVisible=|mShowInputRequested=|mExtractViewHidden=/u,
+          },
+          {
+            name: "input devices",
+            args: ["dumpsys", "input"],
+            lines:
+              /KeyboardType:|keyboard\.type|IsExternal:|IsVirtual:|Configuration:/u,
+          },
+          {
+            name: "show IME with physical keyboard",
+            args: ["settings", "get", "secure", "show_ime_with_hard_keyboard"],
+          },
+        ];
+        const snapshots = await Promise.allSettled(
+          readings.map(({ args }) => adb("shell", ...args)),
+        );
+        for (const [index, result] of snapshots.entries()) {
+          const { name, lines } = readings[index];
+          const output =
+            result.status === "rejected"
+              ? String(result.reason)
+              : lines
+                ? result.value
+                    .split("\n")
+                    .filter((line) => lines.test(line))
+                    .join("\n")
+                : result.value.trim();
+          console.log(`Android edit IME ${name}:\n${output}`);
+        }
+      },
       async show(x, y) {
         await tap(x, y);
         await waitForIme(true, "after tapping the search field");

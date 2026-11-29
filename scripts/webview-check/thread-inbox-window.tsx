@@ -34,6 +34,7 @@ async function controlStep(
     | "channel-edit-ime-back"
     | "channel-edit-form-back"
     | "channel-edit-show-keyboard"
+    | "channel-edit-ime-diagnostics"
     | "channel-edit-tap-action"
     | "channel-edit-verify"
     | "channel-archive-back"
@@ -252,33 +253,45 @@ export async function checkThreadInboxWindow(url: string) {
             const viewport = window.visualViewport;
             if (!viewport) throw Error("Missing Android visual viewport");
             let lastGeometry: string | undefined;
-            await controlStep(url, "channel-edit-show-keyboard", name);
-            await waitFor(
-              () => {
-                const rect = action.getBoundingClientRect();
-                const x = rect.x + rect.width / 2,
-                  y = rect.y + rect.height / 2;
-                const geometry = [
-                  x,
-                  y,
-                  viewport.height,
-                  viewport.offsetTop,
-                ].join(",");
-                const stable = lastGeometry === geometry;
-                lastGeometry = geometry;
-                if (
-                  !stable ||
-                  viewport.height >= keyboardDownHeight ||
-                  y < viewport.offsetTop ||
-                  y >= viewport.offsetTop + viewport.height ||
-                  !action.contains(document.elementFromPoint(x, y))
-                )
-                  throw Error(
-                    `Cannot tap ${action.textContent} at ${x},${y} with keyboard, visual viewport ${viewport.offsetTop}+${viewport.height}, keyboard down ${keyboardDownHeight}`,
-                  );
-              },
-              { timeout: 4000 },
-            );
+            try {
+              await controlStep(url, "channel-edit-show-keyboard", name);
+              await waitFor(
+                () => {
+                  const rect = action.getBoundingClientRect();
+                  const x = rect.x + rect.width / 2,
+                    y = rect.y + rect.height / 2;
+                  const geometry = [
+                    x,
+                    y,
+                    viewport.height,
+                    viewport.offsetTop,
+                  ].join(",");
+                  const stable = lastGeometry === geometry;
+                  lastGeometry = geometry;
+                  if (
+                    !stable ||
+                    viewport.height >= keyboardDownHeight ||
+                    y < viewport.offsetTop ||
+                    y >= viewport.offsetTop + viewport.height ||
+                    !action.contains(document.elementFromPoint(x, y))
+                  )
+                    throw Error(
+                      `Cannot tap ${action.textContent} at ${x},${y} with keyboard, visual viewport ${viewport.offsetTop}+${viewport.height}, keyboard down ${keyboardDownHeight}`,
+                    );
+                },
+                { timeout: 4000 },
+              );
+            } catch (error) {
+              try {
+                await controlStep(url, "channel-edit-ime-diagnostics");
+              } catch (diagnosticError) {
+                console.error(
+                  "Android edit IME diagnostics failed",
+                  diagnosticError,
+                );
+              }
+              throw error;
+            }
             let received = false;
             action.addEventListener(
               "click",

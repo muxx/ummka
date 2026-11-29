@@ -495,6 +495,9 @@ test("the new document receives its control response only after the keyboard eve
         async back() {
           assert.fail("The reload check does not use keyboard Back");
         },
+        async inspect() {
+          assert.fail("The reload check does not inspect the keyboard");
+        },
       },
     );
     let first: Promise<number | undefined> | undefined;

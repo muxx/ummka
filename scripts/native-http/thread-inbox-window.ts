@@ -25,6 +25,7 @@ export function threadInboxWindowFixture(
     x: number,
     y: number,
   ) => Promise<void>,
+  inspectEditIme: () => Promise<void>,
 ) {
   const prefix = "/inbox-window/api/v4/",
     team = "Team0123456789012345678901",
@@ -212,7 +213,9 @@ export function threadInboxWindowFixture(
         );
       } else {
         assert.ok(isAndroid());
-        if (
+        if (query.step === "channel-edit-ime-diagnostics") {
+          await inspectEditIme();
+        } else if (
           query.step === "channel-edit-ime-back" ||
           query.step === "channel-edit-show-keyboard" ||
           query.step === "channel-edit-tap-action"

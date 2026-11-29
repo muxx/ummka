@@ -145,6 +145,10 @@ export function webviewServers(
         await tapAndroid(x, y);
       }
     },
+    async () => {
+      assert(androidIme, "The workspace needs the native keyboard driver");
+      await androidIme.inspect();
+    },
   );
   let emptyBrowserTeams = false;
   let scopedChannelJoined = false;
