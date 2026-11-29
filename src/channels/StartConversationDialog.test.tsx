@@ -15,7 +15,10 @@ import { StartConversationDialog } from "./StartConversationDialog.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import type { WorkspaceRead } from "./workspace-data.ts";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => {
@@ -97,6 +100,157 @@ const tick = (name: string) =>
   screen.getByRole<HTMLInputElement>("checkbox", {
     name: new RegExp(`${name}(?: |$)`),
   });
+
+function groupSetup() {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const props = setup();
+  const origin = {
+    id: "g".repeat(26),
+    read: vi
+      .fn<WorkspaceConnection["readPrivateConversationRoster"]>()
+      .mockResolvedValue({ kind: "G", profiles: peers.slice(0, 2) }),
+  };
+  return { ...props, origin };
+}
+
+test("a phone leaves search unfocused when the group opens and after roster retry", async () => {
+  const p = groupSetup();
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  p.origin.read.mockRejectedValueOnce(new TypeError("Incomplete profiles"));
+  render(<StartConversationDialog {...p} />);
+  const search = screen.getByRole("searchbox");
+  expect(document.activeElement).not.toBe(search);
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  await screen.findByText("Same people · this conversation");
+  expect(document.activeElement).toBe(
+    screen.getByRole("region", { name: "Recipients" }),
+  );
+});
+
+test("waits for a complete roster, retries only the read and keeps selected peers visible during search", async () => {
+  const p = groupSetup();
+  const firstRead = deferred<void>();
+  const second = { ...peers[1], deleteAt: 10 };
+  p.origin.read
+    .mockImplementationOnce(async () => {
+      await firstRead.promise;
+      throw new TypeError("Incomplete profiles");
+    })
+    .mockResolvedValue({ kind: "G", profiles: [peers[0], second] });
+  vi.mocked(p.account.readConversationRecipients).mockResolvedValue({
+    profiles: [own, peers[2]],
+    nextPage: null,
+  });
+  render(<StartConversationDialog {...p} />);
+  const query = screen.getByRole<HTMLInputElement>("searchbox");
+  expect(query.getAttribute("aria-disabled")).toBe("true");
+  expect(screen.queryAllByRole("checkbox")).toEqual([]);
+  expect(p.account.readConversationRecipients).not.toHaveBeenCalled();
+  await act(async () => firstRead.resolve());
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(document.activeElement).toBe(retry);
+  fireEvent.click(submit());
+  expect(p.account.openRecipientConversation).not.toHaveBeenCalled();
+  fireEvent.click(retry);
+  await screen.findByText("Same people · this conversation");
+  expect(p.origin.read.mock.calls).toEqual([
+    [p.origin.id, expect.any(AbortSignal)],
+    [p.origin.id, expect.any(AbortSignal)],
+  ]);
+  expect(document.activeElement).toBe(query);
+  expect(tick("person-1").checked).toBe(true);
+  expect(tick("person-2").checked).toBe(true);
+  expect(screen.queryByRole("checkbox", { name: /you/ })).toBeNull();
+  fireEvent.change(query, { target: { value: "person-3" } });
+  expect(tick("person-1").checked).toBe(true);
+  fireEvent.click(tick("person-2"));
+  expect(screen.queryByRole("checkbox", { name: "person-2" })).toBeNull();
+  expect(tick("person-1").checked).toBe(true);
+  expect(p.account.openRecipientConversation).not.toHaveBeenCalled();
+});
+
+test.each([false, true])(
+  "return with an unchanged group (empty %s) uses no create or directory write",
+  async (empty) => {
+    const p = groupSetup();
+    if (empty) p.origin.read.mockResolvedValue({ kind: "G", profiles: [] });
+    render(<StartConversationDialog {...p} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Return to the conversation" }),
+    );
+    expect(p.dismiss).toHaveBeenCalledOnce();
+    expect(p.choose).not.toHaveBeenCalled();
+    expect(p.refresh).not.toHaveBeenCalled();
+    expect(p.account.openRecipientConversation).not.toHaveBeenCalled();
+  },
+);
+
+test("group access denial keeps any names and search out of the picker", async () => {
+  const p = groupSetup();
+  p.origin.read.mockRejectedValue(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
+  render(<StartConversationDialog {...p} />);
+  await screen.findByText("You don't have access to this conversation");
+  const close = screen.getByRole("button", { name: "Close" });
+  expect(screen.getAllByRole("button")).toEqual([close]);
+  expect(screen.queryByRole("searchbox")).toBeNull();
+  expect(screen.queryAllByRole("checkbox")).toEqual([]);
+  expect(document.activeElement).toBe(close);
+  fireEvent.click(close);
+  expect(p.dismiss).toHaveBeenCalledOnce();
+  expect(p.account.readConversationRecipients).not.toHaveBeenCalled();
+});
+
+test("a group closed during its write ignores a late successful response", async () => {
+  const p = groupSetup();
+  const response =
+    deferred<Awaited<ReturnType<Account["openRecipientConversation"]>>>();
+  vi.mocked(p.account.openRecipientConversation).mockReturnValue(
+    response.promise,
+  );
+  const view = render(<StartConversationDialog {...p} />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "person-3" }));
+  fireEvent.click(submit());
+  const [ids, signal] = vi.mocked(p.account.openRecipientConversation).mock
+    .calls[0];
+  expect(ids).toEqual(peers.slice(0, 3).map(({ id }) => id));
+  view.unmount();
+  expect(signal?.aborted).toBe(true);
+  await act(async () =>
+    response.resolve({
+      kind: "applied",
+      channelId: "z".repeat(26),
+      channelKind: "G",
+    }),
+  );
+  expect(p.choose).not.toHaveBeenCalled();
+  expect(p.refresh).not.toHaveBeenCalled();
+});
+
+test("a refused group creation keeps the chosen roster and explains the refusal", async () => {
+  const p = groupSetup();
+  vi.mocked(p.account.openRecipientConversation).mockResolvedValue({
+    kind: "refused",
+    refusal: {
+      status: 403,
+      code: "fixture.denied",
+      message: "Group restricted.",
+    },
+  });
+  render(<StartConversationDialog {...p} />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "person-3" }));
+  fireEvent.click(submit());
+  await screen.findByText(
+    "Couldn’t create the conversation: Group restricted.",
+  );
+  expect(tick("person-1").checked).toBe(true);
+  expect(tick("person-2").checked).toBe(true);
+  expect(tick("person-3").checked).toBe(true);
+  expect(p.refresh).not.toHaveBeenCalled();
+  expect(p.account.openRecipientConversation).toHaveBeenCalledOnce();
+});
+
 test("keeps selections outside the search or page and enforces seven peers or self alone", async () => {
   const p = setup();
   vi.mocked(p.account.readConversationRecipients).mockImplementation(
