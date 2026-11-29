@@ -154,7 +154,7 @@
   display: grid;
   align-content: start;
   row-gap: 0;
-  padding: 8px 15px 20px;
+  padding: 8px 20px 20px;
 }
 .context-panel-group__row {
   --focus-offset: -2px;
@@ -176,6 +176,9 @@
   min-block-size: 44px;
 }
 @container (width <= 740px) {
+  .context-panel-group {
+    padding-inline: 15px;
+  }
   .context-panel-group__row {
     min-block-size: 44px;
   }
