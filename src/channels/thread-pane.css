@@ -78,158 +78,92 @@
   cursor: progress;
 }
 
-.thread-follow-slot {
-  display: contents;
+.channels-thread-head {
+  position: relative;
 }
-
-.channels-thread-head:has(
-  .thread-follow-toggle,
-  ~ .channels-pane-body .thread-root-deleted
-) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
-  grid-template-rows: auto auto;
-  align-content: center;
-  row-gap: 0;
-}
-.channels-thread-head:has(
-    .thread-follow-toggle,
-    ~ .channels-pane-body .thread-root-deleted
-  )
-  .thread-heading {
-  display: contents;
-}
-.channels-thread-head:has(
-    .thread-follow-toggle,
-    ~ .channels-pane-body .thread-root-deleted
-  )
-  .thread-heading-title {
-  grid-column: 1;
-  grid-row: 1;
-  min-width: 0;
-}
-.channels-thread-head:has(
-    .thread-follow-toggle,
-    ~ .channels-pane-body .thread-root-deleted
-  )
-  .thread-heading-context {
-  grid-column: 1 / -1;
-  grid-row: 2;
-  margin: 0;
-  line-height: 1.3;
-}
-.channels-thread-head:has(.thread-follow-status)
-  .thread-heading
-  .thread-heading-context {
-  /* The channel still describes the heading while the status uses its visual slot. */
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  clip-path: inset(50%);
-}
-.thread-follow-status {
-  color: var(--error);
-}
-.channels-thread-head:has(
-    .thread-follow-toggle,
-    ~ .channels-pane-body .thread-root-deleted
-  )
-  .pane-size-toggle {
-  grid-column: 3;
-  grid-row: 1;
-}
-.channels-thread-head:has(
-    .thread-follow-toggle,
-    ~ .channels-pane-body .thread-root-deleted
-  )
-  .thread-close {
-  grid-column: 4;
-  grid-row: 1;
+.thread-follow-slot,
+.channels-thread-head .thread-follow-toggle {
+  flex: none;
+  inline-size: 32px;
+  block-size: 32px;
 }
 .channels-thread-head .thread-follow-toggle {
   position: relative;
-  grid-column: 2;
-  grid-row: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  inline-size: max-content;
-  min-inline-size: 11.5em;
-  block-size: 30px;
-  margin-inline-end: 4px;
-  padding-inline: 9px 11px;
-  border: 1px solid var(--strong-divider);
-  border-radius: 15px;
-  color: var(--text);
-  font-size: 0.78rem;
-  font-weight: 640;
-  white-space: nowrap;
 }
-.thread-follow-toggle svg {
-  flex: none;
-}
-.thread-follow-toggle:hover {
-  background: var(--row-hover);
-}
-.thread-follow-toggle[aria-pressed="true"] {
-  border-color: transparent;
-  background: var(--selected);
-  color: var(--on-selected);
-}
-.thread-follow-toggle[aria-pressed="true"] svg {
-  stroke-width: 2.4;
-}
-.thread-follow-toggle[aria-pressed="true"]:hover {
-  background: color-mix(in srgb, var(--selected) 84%, var(--on-selected));
+.channels-thread-head .thread-follow-toggle[aria-pressed="true"] {
+  color: var(--accent);
 }
 .thread-follow-toggle[aria-busy="true"] {
-  opacity: 0.8;
   cursor: progress;
+}
+.channels-thread-head
+  .thread-follow-toggle[aria-busy="true"]:not([aria-pressed]) {
+  color: var(--muted);
+}
+.thread-follow-toggle:focus-visible::after {
+  content: attr(data-follow-tooltip);
+}
+@media (hover: hover) {
+  .thread-follow-toggle:hover::after {
+    content: attr(data-follow-tooltip);
+  }
+}
+.thread-follow-toggle::after,
+.thread-follow-status {
+  position: absolute;
+  z-index: 3;
+  border: 1px solid var(--strong-divider);
+  border-radius: 8px;
+  background: var(--canvas);
+  font-size: 0.76rem;
+  line-height: 1.35;
+  padding: 7px 10px;
+  text-align: start;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 12%);
+  pointer-events: none;
+}
+.thread-follow-toggle::after {
+  inset-block-start: calc(100% + 3px);
+  inset-inline-end: 0;
+  color: var(--text);
+  inline-size: max-content;
+  max-inline-size: 190px;
+}
+.thread-follow-status {
+  inset-block-start: calc(100% + 4px);
+  inset-inline-end: 10px;
+  max-inline-size: calc(100% - 20px);
+  margin: 0;
+  color: var(--error);
+}
+.thread-follow-status:is(:empty, [data-dismissed]) {
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.thread-follow-slot:has(.thread-follow-status:not(:empty, [data-dismissed]))
+  .thread-follow-toggle::after {
+  content: none;
 }
 @container (width <= 740px) {
   .thread-view-status button {
     min-height: 44px;
   }
-  .channels-thread-head:has(
-    .thread-follow-toggle,
-    ~ .channels-pane-body .thread-root-deleted
-  ) {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-rows: 38px 14px;
-    padding-block: 0;
-  }
-  .channels-thread-head:has(
-      .thread-follow-toggle,
-      ~ .channels-pane-body .thread-root-deleted
-    )
-    .thread-heading-title {
-    grid-column: 2;
-  }
-  .channels-thread-head:has(
-      .thread-follow-toggle,
-      ~ .channels-pane-body .thread-root-deleted
-    )
-    .thread-heading-context {
-    line-height: 1.25;
-  }
-  .channels-thread-head:has(
-      .thread-follow-toggle,
-      ~ .channels-pane-body .thread-root-deleted
-    )
-    .thread-close {
-    grid-column: 1;
-    align-self: start;
+  .thread-follow-slot {
+    inline-size: 44px;
+    block-size: 44px;
   }
   .channels-thread-head .thread-follow-toggle {
-    grid-column: 3;
-    align-self: start;
-    margin-block-start: 7px;
-    margin-inline-end: 0;
+    inline-size: 34px;
+    block-size: 34px;
+    margin: 5px;
   }
   .thread-follow-toggle::before {
-    position: absolute;
-    inset: -8px -1px;
     content: "";
+    position: absolute;
+    inset: -5px;
   }
 }

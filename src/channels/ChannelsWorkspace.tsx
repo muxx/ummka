@@ -317,7 +317,7 @@ export function ChannelsWorkspace({
   const draftField = useRef<HTMLTextAreaElement>(null);
   const createdComposer = useRef<string | null>(null);
   const replyField = useRef<HTMLTextAreaElement>(null);
-  const [threadControls, setThreadControls] = useState<HTMLSpanElement | null>(
+  const [threadControls, setThreadControls] = useState<HTMLDivElement | null>(
     null,
   );
   const [accountOverlay, setAccountOverlay] = useState<AccountOverlay | null>(
