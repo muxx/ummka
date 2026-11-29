@@ -37,6 +37,7 @@ import { historyRefreshFixture } from "./history-refresh.ts";
 import { integrationCardRaceFixture } from "./integration-card-race.ts";
 import { openChannelEventFixture } from "./open-channel-event-fixture.ts";
 import { originalAcquisitionServer } from "./original-acquisition-server.ts";
+import { ownPresenceFixture } from "./own-presence-indicator.ts";
 import { respondToOwnStatusWrite } from "./own-status-write.ts";
 import { collectionFixture } from "./post-collections.ts";
 import { respondToPostContext } from "./post-context.ts";
@@ -161,6 +162,7 @@ export function webviewServers(
   const workspacePairs = workspaceReads.map((_, index) =>
     signal(`workspace-pair-${index}`),
   );
+  let awaitingAdmissionConfig = false;
   let workspaceConfigReads = 0;
   let workspaceLicenseReads = 0;
   const systemPostReads = new Set<string>();
@@ -381,7 +383,12 @@ export function webviewServers(
   const channelId = "c".repeat(26);
   const groupId = "g".repeat(26);
   let groupOpenedAt: string | undefined;
-  const liveVisibility: { selfOpenedAt?: string } = {};
+  const liveVisibility: {
+    selfOpenedAt?: string;
+    ownPresence?: "away";
+    checkedOwnPresence?: boolean;
+  } = {};
+  let presenceBack = false;
   const collections = collectionFixture(channelId, userId);
   const teamReads = new Map<
     string,
@@ -424,6 +431,21 @@ export function webviewServers(
           name: "release",
           team_id: teamId,
           type: "O",
+        },
+      },
+    ],
+    [
+      "/team/chat/api/v4/teams/name/fixture-team/channels/name/by-request?include_deleted=true",
+      {
+        name: "signed-requestable-channel",
+        body: {
+          id: "q".repeat(26),
+          team_id: teamId,
+          name: "by-request",
+          display_name: "By request",
+          type: "P",
+          delete_at: 0,
+          discoverable: true,
         },
       },
     ],
@@ -771,10 +793,12 @@ export function webviewServers(
   const originalRestartPolicy =
     "/original-restart/api/v4/config/client?format=old";
   let originalNetworkAvailable = true;
+  const ownPresence = ownPresenceFixture(userId);
   const emojiCatalog = customEmojiCatalogFixture();
   const originalAcquisition = originalAcquisitionServer();
   const data = https.createServer(trusted, async (req, res) => {
     if (await emojiCatalog.respond(req, res)) return;
+    if (await ownPresence(req, res)) return;
     if (await originalAcquisition.respond(req, res)) return;
     if (req.url?.startsWith("/original-restart/api/v4/")) {
       assert.equal(req.method, "GET");
@@ -2002,6 +2026,9 @@ export function webviewServers(
       // Viewing a wide channel also reads its count. Route checks apply to every request.
       if (
         workspace !== "background-thread-totals" &&
+        workspace !== "live-own-presence" &&
+        workspace !== "live-own-presence-write" &&
+        workspace !== "live-own-presence-readback" &&
         (workspace !== "info-channel-members" || !visits.includes(workspace))
       )
         visits.push(workspace);
@@ -2359,6 +2386,21 @@ export function webviewServers(
         hold("presence-headers", req, res);
         return;
       }
+      // Saved Channels also observes its own row, independently of the SDK batch check.
+      if (Array.isArray(ids) && ids.length === 1 && ids[0] === userId) {
+        res.writeHead(200, { "Content-Type": "application/json" }).end(
+          JSON.stringify([
+            {
+              user_id: userId,
+              status: "online",
+              manual: false,
+              last_activity_at: 0,
+              dnd_end_time: 0,
+            },
+          ]),
+        );
+        return;
+      }
       visits.push("batch-presence");
       assert.deepEqual(ids, [userId, peer]);
       res.writeHead(200, { "Content-Type": "application/json" }).end(
@@ -2438,6 +2480,8 @@ export function webviewServers(
         assert.equal(await text(req), "");
       }
       visits.push(teamRead.name);
+      if (teamRead.name === "signed-requestable-channel")
+        awaitingAdmissionConfig = true;
       assert.equal(
         req.headers.authorization,
         url.pathname.startsWith("/team/chat/")
@@ -2505,6 +2549,13 @@ export function webviewServers(
       );
       assert.equal(req.headers.cookie, undefined);
       assert.equal(url.search, "?format=old");
+      if (awaitingAdmissionConfig && setting[2] === "config") {
+        awaitingAdmissionConfig = false;
+        visits.push("private-admission-config");
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ FeatureFlagDiscoverableChannels: "true" }));
+        return;
+      }
       visits.push(`workspace-${setting[2]}`);
       const isConfig = setting[2] === "config";
       const index = isConfig ? workspaceConfigReads++ : workspaceLicenseReads++;
@@ -2719,6 +2770,7 @@ export function webviewServers(
           "attachment-search-submit",
           "attachment-search-results",
           "recipient-picker-ime-back",
+          "presence-back",
           "recipient-picker-back",
           "recipient-picker-confirm",
           "recipient-picker-complete",
@@ -2804,6 +2856,10 @@ export function webviewServers(
       await searchStep.close.promise;
       searchStep = null;
       visits.push(step);
+    } else if (step === "presence-back") {
+      assert(pressWorkspaceBack && !presenceBack);
+      if (!(await press(pressWorkspaceBack))) return;
+      presenceBack = true;
     } else if (step === "search-result-back") {
       const marker = "android-" + step;
       assert(
@@ -3137,6 +3193,12 @@ export function webviewServers(
       );
       emojiCatalog.verify();
       originalAcquisition.verify(platform);
+      assert.equal(liveVisibility.ownPresence, "away");
+      assert(
+        liveVisibility.checkedOwnPresence,
+        "Missing signed owner-only presence readback",
+      );
+      assert(presenceBack, "Missing native presence duration Back");
       assert.deepEqual(originalRestartRequests, [
         ...(platform === "android" ? [originalRestartPolicy] : []),
         originalRestartFile,
@@ -3232,6 +3294,11 @@ export function webviewServers(
         "signed-named-team",
         "signed-named-team",
         "my-team-members",
+        "signed-named-team",
+        "my-team-members",
+        "signed-requestable-channel",
+        "directory-channel-members",
+        "private-admission-config",
         "signed-named-channel",
         "directory-channel-members",
         "public-directory-page",

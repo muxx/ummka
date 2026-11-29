@@ -20,6 +20,7 @@ import {
   readFocusedNeighbors,
 } from "../../../src/mattermost/focused-history.ts";
 import { readPostAnchor } from "../../../src/mattermost/message-anchors.ts";
+import { readNamedChannelDestination } from "../../../src/mattermost/named-channel-destination.ts";
 import { readPostDestination } from "../../../src/mattermost/post-destination.ts";
 import {
   readThreadPage,
@@ -1572,6 +1573,20 @@ await checkOwnChannelJoinRequests(
   },
   { config: session, id: user.id },
 );
+const admission = await readNamedChannelDestination(
+  new Configuration({ basePath: base, accessToken: readerToken }),
+  reader.id,
+  team.name,
+  requestable.name,
+);
+if (version === "12.1.0") {
+  assert.equal(admission.kind, "channel");
+  assert.equal(admission.channel.id, requestable.id);
+  assert.equal(admission.channel.membership, "absent");
+  assert.equal(admission.channel.privateAdmission, "request");
+} else {
+  assert.equal(admission.kind, "unavailable");
+}
 const membershipsAfterPreview = await closedReader.getChannelMembersForUser({
   teamId: team.id,
   userId: "me",

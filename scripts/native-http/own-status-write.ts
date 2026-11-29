@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+export function truncateStatusAcknowledgement(response: ServerResponse) {
+  response.writeHead(200, {
+    "Content-Type": "application/json",
+    "Content-Length": 64,
+  });
+  response.write("{", () => response.destroy());
+}
+
 export async function respondToOwnStatusWrite(
   request: IncomingMessage,
   response: ServerResponse,
@@ -22,11 +30,7 @@ export async function respondToOwnStatusWrite(
   const body = JSON.parse(Buffer.concat(chunks).toString());
   if (body?.status === "offline") {
     assert.deepEqual(body, { user_id: userId, status: "offline" });
-    response.writeHead(200, {
-      "Content-Type": "application/json",
-      "Content-Length": 64,
-    });
-    response.write("{", () => response.destroy());
+    truncateStatusAcknowledgement(response);
     return "own-presence-unconfirmed-write";
   }
   if (body?.status === "away") {
