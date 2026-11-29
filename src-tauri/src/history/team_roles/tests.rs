@@ -28,6 +28,7 @@ fn join(db: &mut AccountHistory, ids: &[&str]) {
             preference_rank: None,
             roles: Some("team_user".into()),
             group_constrained: None,
+            last_team_icon_update: None,
         })
         .collect();
     let load = db.begin_team_directory_load().unwrap();

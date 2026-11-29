@@ -3124,39 +3124,70 @@ test("restored contract inputs must match their pins before generation", () => {
   ]);
 });
 
-test("emoji compatibility checks reject changed aliases and duplicate names before replacing the directory", () => {
+test("emoji compatibility checks aliases, categories and variants before replacing either output", () => {
   assert.ok(work);
   const directory = mkdtempSync(join(work, "emoji-test-"));
   const baseline = join(directory, "baseline.json");
   const other = join(directory, "other.json");
   const target = join(directory, "result.json");
+  const picker = join(directory, "picker.json");
   const standard = {
     short_name: "wave",
     short_names: ["wave"],
     unified: "1F44B",
+    category: "people-body",
+    skin_variations: { "1F3FB": { unified: "1F44B-1F3FB" } },
+  };
+  const skinned = {
+    short_name: "wave_light_skin_tone",
+    short_names: ["wave_light_skin_tone"],
+    unified: "1F44B-1F3FB",
+    category: "people-body",
+    skins: ["1F3FB"],
   };
   const run = () =>
     spawnSync(
       process.execPath,
-      ["scripts/contract/standard-emoji.ts", baseline, other, target],
+      ["scripts/contract/standard-emoji.ts", baseline, other, target, picker],
       { encoding: "utf8" },
     );
-  writeFileSync(baseline, JSON.stringify([standard]));
+  writeFileSync(baseline, JSON.stringify([standard, skinned]));
   writeFileSync(
     other,
-    JSON.stringify([{ ...standard, category: "extra upstream metadata" }]),
+    JSON.stringify([{ ...standard, name: "extra upstream metadata" }, skinned]),
   );
-  assert.equal(run().status, 0);
+  const compatible = run();
+  assert.equal(compatible.status, 0, compatible.stderr);
   const original = readFileSync(target, "utf8");
-  assert.deepEqual(JSON.parse(original).rows, [["👋", "wave"]]);
+  const originalPicker = readFileSync(picker, "utf8");
+  assert.deepEqual(JSON.parse(original).rows, [
+    ["👋", "wave"],
+    ["👋🏻", "wave_light_skin_tone"],
+  ]);
+  assert.deepEqual(JSON.parse(originalPicker).categories, {
+    "people-body": [[0, 1]],
+  });
+  assert.deepEqual(JSON.parse(originalPicker).variants, {
+    wave: [1, null, null, null, null],
+  });
   for (const changed of [
-    [{ ...standard, short_names: ["wave", "greeting"] }],
-    [{ ...standard, unified: "ZZZZ" }],
-    [standard, standard],
+    [{ ...standard, short_names: ["wave", "greeting"] }, skinned],
+    [{ ...standard, unified: "ZZZZ" }, skinned],
+    [standard, standard, skinned],
+    [
+      { ...standard, category: "symbols" },
+      { ...skinned, category: "symbols" },
+    ],
+    [{ ...standard, skin_variations: undefined }, skinned],
+    [
+      { ...standard, skin_variations: { "1F3FB": { unified: "1F44B-1F3FF" } } },
+      skinned,
+    ],
   ]) {
     writeFileSync(other, JSON.stringify(changed));
     assert.notEqual(run().status, 0);
     assert.equal(readFileSync(target, "utf8"), original);
+    assert.equal(readFileSync(picker, "utf8"), originalPicker);
   }
 });
 

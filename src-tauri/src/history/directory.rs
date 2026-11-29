@@ -15,6 +15,8 @@ pub struct DirectoryTeam {
     pub roles: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_constrained: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_team_icon_update: Option<i64>,
 }
 
 #[derive(Debug, Eq, PartialEq, Serialize)]
@@ -31,9 +33,10 @@ pub struct TeamDirectoryLoad {
     visibility_epoch: i64,
 }
 
-const ORDERED: &str = "SELECT team_id, name, display_name, preference_rank, selected, roles, group_constrained FROM joined_team ORDER BY position";
+const ORDERED: &str = "SELECT team_id, name, display_name, preference_rank, selected, roles, group_constrained, last_team_icon_update FROM joined_team ORDER BY position";
 const SELECTED: &str = "SELECT team_id FROM joined_team WHERE selected = 1";
 const HAS_TEAM: &str = "SELECT EXISTS(SELECT 1 FROM joined_team WHERE team_id = ?1)";
+const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
 impl AccountHistory {
     pub fn read_team_directory(&mut self) -> Result<Option<TeamDirectory>, HistoryError> {
@@ -60,6 +63,7 @@ impl AccountHistory {
                     preference_rank: row.get(3)?,
                     roles: row.get(5)?,
                     group_constrained: row.get(6)?,
+                    last_team_icon_update: row.get(7)?,
                 };
                 if row.get::<_, bool>(4)? {
                     result.selected_team = Some(team.id.clone());
@@ -104,6 +108,9 @@ impl AccountHistory {
                 !is_mattermost_id(&team.id)
                     || !ids.insert(&team.id)
                     || team.preference_rank.is_some_and(|rank| !ranks.insert(rank))
+                    || team
+                        .last_team_icon_update
+                        .is_some_and(|stamp| !(1..=MAX_SAFE_INTEGER).contains(&stamp))
             })
         {
             return Err(HistoryError::InvalidDirectory);
@@ -131,11 +138,11 @@ impl AccountHistory {
             };
             tx.execute("DELETE FROM joined_team", [])?;
             let mut insert = tx.prepare_cached(
-                "INSERT INTO joined_team(position, team_id, name, display_name, preference_rank, selected, roles, group_constrained)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                "INSERT INTO joined_team(position, team_id, name, display_name, preference_rank, selected, roles, group_constrained, last_team_icon_update)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             )?;
             for (position, team) in (0_i64..).zip(teams) {
-                insert.execute(params![position, team.id, team.name, team.display_name, team.preference_rank, selected == Some(team.id.as_str()), team.roles, team.group_constrained])?;
+                insert.execute(params![position, team.id, team.name, team.display_name, team.preference_rank, selected == Some(team.id.as_str()), team.roles, team.group_constrained, team.last_team_icon_update])?;
             }
             tx.execute(
                 "DELETE FROM sidebar_team WHERE NOT EXISTS

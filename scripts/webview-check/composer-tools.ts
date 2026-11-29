@@ -73,6 +73,7 @@ export async function checkComposerTools({
   const item = await within(dialog).findByRole("option", {
     name: "fixture_wave",
   });
+  flushSync(() => fireEvent.pointerMove(item));
   await waitFor(
     () => {
       const image = item.querySelector("img");
@@ -84,6 +85,24 @@ export async function checkComposerTools({
         throw Error(
           `The signed catalog image has not loaded (node=${Boolean(image)}, complete=${image?.complete}, pixels=${image?.naturalWidth}, blob=${image?.src.startsWith("blob:")})`,
         );
+      const strip = dialog.querySelector(".composer-emoji-preview");
+      const previewImage = strip?.querySelector("img");
+      if (!strip || !previewImage?.complete || !previewImage.naturalWidth)
+        throw Error("Waiting for the signed emoji in the preview");
+      const band = strip.getBoundingClientRect();
+      const style = getComputedStyle(strip);
+      const top =
+        band.top +
+        parseFloat(style.borderTopWidth) +
+        parseFloat(style.paddingTop);
+      const bottom =
+        band.bottom -
+        parseFloat(style.borderBottomWidth) -
+        parseFloat(style.paddingBottom);
+      const picture = previewImage.getBoundingClientRect();
+      const offset = picture.top + picture.height / 2 - (top + bottom) / 2;
+      if (!picture.height || Math.abs(offset) > 1)
+        throw Error(`Custom emoji preview is ${offset}px from its center`);
     },
     { timeout: 8000 },
   );
