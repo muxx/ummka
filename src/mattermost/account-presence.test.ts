@@ -378,3 +378,117 @@ test("cancelling or closing a connection discards a late PUT; invalid choices ne
   );
   expect(visits).toHaveLength(2);
 });
+
+test("an observed 401 retires the owner even when the requesting UI has cancelled", async () => {
+  const { presence, ownerId, visits } = editablePresence();
+  const changed = vi.fn();
+  presence.watch([ownerId], changed);
+  const controller = new AbortController();
+  const pending = presence.setOwn({ status: "away" }, controller.signal);
+  const refusal = expect(pending).rejects.toMatchObject({
+    response: { status: 401 },
+  });
+  await flush();
+  visits[0].finish({}, 401);
+  controller.abort();
+  await refusal;
+  expect(changed).toHaveBeenCalledExactlyOnceWith("unauthorized");
+  await expect(presence.setOwn({ status: "online" })).rejects.toBe(
+    "unknown_connection",
+  );
+});
+
+test("an older read still delivers the server's terminal 401 after a confirmed own write", async () => {
+  const { presence, ownerId, visits } = editablePresence();
+  const changed = vi.fn();
+  presence.watch([ownerId], changed);
+  presence.setActive(true);
+  await flush();
+  const update = presence.setOwn({ status: "away" });
+  await flush();
+  visits[1].finish(row(ownerId, "away"));
+  await update;
+  presence.setActive(false);
+  expect(visits[0].signal.aborted).toBe(true);
+  visits[0].finish({}, 401);
+  await flush();
+  expect(changed).toHaveBeenLastCalledWith("unauthorized");
+  expect(presence.get(ownerId)).toBeUndefined();
+});
+
+test("a subscriber error cannot reject an acknowledged own write or skip other subscribers", async () => {
+  const { presence, ownerId, visits } = editablePresence();
+  const failure = Error("Broken subscriber");
+  const report = vi.spyOn(console, "error").mockImplementation(() => {});
+  const wrong = vi.fn(() => {
+    throw failure;
+  });
+  const right = vi.fn();
+  const stop = presence.watch([ownerId], wrong);
+  presence.watch([ownerId], right);
+  try {
+    const pending = presence.setOwn({ status: "away" });
+    const acknowledged = expect(pending).resolves.toMatchObject({
+      userId: ownerId,
+      status: "away",
+    });
+    await flush();
+    visits[0].finish(row(ownerId, "away"));
+    await acknowledged;
+    expect(right).toHaveBeenCalledTimes(1);
+    expect(presence.get(ownerId)?.status).toBe("away");
+    expect(report).toHaveBeenCalledWith(
+      "Mattermost presence subscriber failed.",
+      failure,
+    );
+  } finally {
+    stop();
+    presence.close();
+    report.mockRestore();
+  }
+});
+
+test.each([undefined, 0])(
+  "a DND deadline of %s keeps its exact wire shape",
+  async (deadline) => {
+    const { presence, ownerId, visits } = editablePresence();
+    const pending = presence.setOwn({ status: "dnd", dndEndTime: deadline });
+    await flush();
+    expect(visits[0].body).toEqual({
+      user_id: ownerId,
+      status: "dnd",
+      ...(deadline === undefined ? {} : { dnd_end_time: 0 }),
+    });
+    visits[0].finish({ ...row(ownerId), dnd_end_time: 0 });
+    expect((await pending).dndEndTime).toBe(0);
+    presence.close();
+  },
+);
+
+test("a later read can see a cancelled write, and an already-started read cannot revive a closed account", async () => {
+  const { presence, ownerId, visits } = editablePresence();
+  const changed = vi.fn();
+  presence.watch([ownerId], changed);
+  presence.setActive(true);
+  await flush();
+  visits[0].finish([row(ownerId, "online")]);
+  await flush();
+  const controller = new AbortController();
+  const pending = presence.setOwn({ status: "away" }, controller.signal);
+  await flush();
+  controller.abort();
+  visits[1].finish(row(ownerId, "away"));
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  expect(presence.get(ownerId)?.status).toBe("online");
+  await vi.advanceTimersByTimeAsync(60_000);
+  visits[2].finish([row(ownerId, "away")]);
+  await flush();
+  expect(presence.get(ownerId)?.status).toBe("away");
+  await vi.advanceTimersByTimeAsync(60_000);
+  presence.close();
+  changed.mockClear();
+  visits[3].finish([row(ownerId, "dnd")]);
+  await flush();
+  expect(presence.get(ownerId)).toBeUndefined();
+  expect(changed).not.toHaveBeenCalled();
+});

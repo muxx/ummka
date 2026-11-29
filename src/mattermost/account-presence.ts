@@ -21,6 +21,14 @@ type Watch = { ids: Set<string>; changed: (issue?: Issue) => void };
 const batchSize = 200;
 const refreshInterval = 60_000;
 
+function notify(watch: Watch, issue?: Issue) {
+  try {
+    watch.changed(issue);
+  } catch (error) {
+    console.error("Mattermost presence subscriber failed.", error);
+  }
+}
+
 function userPresence(row: Status): UserPresence {
   if (
     !isMattermostId(row.userId) ||
@@ -74,7 +82,7 @@ export function accountPresence(config: Configuration, ownerId: string) {
     wanted.clear();
     const previous = [...watches];
     watches.clear();
-    for (const watch of previous) watch.changed(issue);
+    for (const watch of previous) notify(watch, issue);
   }
 
   async function readNext() {
@@ -115,7 +123,11 @@ export function accountPresence(config: Configuration, ownerId: string) {
     } catch (error) {
       // The generated client rejects a non-2xx reply as soon as it reads headers.
       if (error instanceof ResponseError) await releaseErrorBody(error);
-      if (signal.aborted) return;
+      if (
+        signal.aborted &&
+        !(error instanceof ResponseError && error.response.status === 401)
+      )
+        return;
       const problem = directoryProblem(error);
       if (problem === "unauthorized" || problem === "session") {
         close(problem);
@@ -128,7 +140,7 @@ export function accountPresence(config: Configuration, ownerId: string) {
     }
     for (const watch of watches) {
       if (ids.some((id) => relevant(id) && watch.ids.has(id)))
-        watch.changed(issue);
+        notify(watch, issue);
     }
   }
 
@@ -177,40 +189,51 @@ export function accountPresence(config: Configuration, ownerId: string) {
       const cancel = signal
         ? AbortSignal.any([signal, request.signal])
         : request.signal;
+      let row: UserPresence;
       try {
-        const row = userPresence(
-          await api.updateUserStatus(
-            {
+        const response = await api.updateUserStatus(
+          {
+            userId: ownerId,
+            updateUserStatusRequest: {
               userId: ownerId,
-              updateUserStatusRequest: {
-                userId: ownerId,
-                status: choice.status,
-                dndEndTime: choice.dndEndTime,
-              },
+              status: choice.status,
+              dndEndTime: choice.dndEndTime,
             },
-            { signal: cancel },
-          ),
+          },
+          { signal: cancel },
         );
         cancel.throwIfAborted();
+        row = userPresence(response);
         if (row.userId !== ownerId || row.status !== choice.status)
           throw TypeError("Mattermost confirmed a different presence update.");
-        ownRevision++;
-        cache.set(ownerId, row);
-        for (const watch of watches)
-          if (watch.ids.has(ownerId)) watch.changed();
-        return row;
       } catch (error) {
+        if (
+          !closed &&
+          error instanceof ResponseError &&
+          error.response.status === 401
+        ) {
+          close("unauthorized");
+          throw error;
+        }
+        if (cancel.aborted && error instanceof ResponseError)
+          void releaseErrorBody(error);
         cancel.throwIfAborted();
         // Keep ordinary HTTP error bodies available to the caller.
-        if (error instanceof ResponseError) {
-          if (error.response.status === 401) close("unauthorized");
-        } else if (directoryProblem(error) === "session") {
+        if (
+          !(error instanceof ResponseError) &&
+          directoryProblem(error) === "session"
+        )
           close("session");
-        }
         throw error;
       } finally {
         writing = undefined;
       }
+      ownRevision++;
+      cache.set(ownerId, row);
+      for (const watch of [...watches]) {
+        if (watches.has(watch) && watch.ids.has(ownerId)) notify(watch);
+      }
+      return row;
     },
     get(userId: string) {
       return cache.get(userId);
