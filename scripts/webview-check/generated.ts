@@ -423,6 +423,9 @@ export async function checkGeneratedRequests(ports: string[]) {
       (await rejected(
         invoke("store_channel_profiles", {
           rid: accountPrefix.rid,
+          load: await invoke<number>("begin_channel_profile_load", {
+            rid: accountPrefix.rid,
+          }),
           profiles: [{ id: userId, unexpected: "invalid" }],
         }),
       )) === "invalid_directory",
@@ -494,6 +497,9 @@ export async function checkGeneratedRequests(ports: string[]) {
     const remoteId = "z".repeat(26);
     await invoke("store_channel_profiles", {
       rid: accountPrefix.rid,
+      load: await invoke<number>("begin_channel_profile_load", {
+        rid: accountPrefix.rid,
+      }),
       profiles: [
         {
           ...picture,

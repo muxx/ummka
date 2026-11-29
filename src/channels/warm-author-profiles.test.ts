@@ -104,3 +104,45 @@ test("a pending SQLite read can supply a strictly newer version after a positive
   saved.publish([a.id], () => revised, "saved");
   expect(store.select([a.id])().get(a.id)).toBe(revised);
 });
+
+test("uses the device's name observation order across crossed reads at the same server revision", () => {
+  const store = createWarmAuthorProfiles();
+  const earlierView = store.begin([a.id]);
+  const laterView = store.begin([a.id]);
+  const named = {
+    ...a,
+    updateAt: 100,
+    firstName: "Visible",
+    position: "Server",
+    nameObservation: "8",
+  };
+  const hidden = {
+    ...named,
+    firstName: "",
+    position: "Earlier view",
+    nameObservation: "9",
+  };
+  laterView.publish([a.id], () => named, "server");
+  earlierView.publish([a.id], () => hidden, "server");
+  const shown = store.select([a.id]);
+  expect(shown().get(a.id)).toEqual({ ...hidden, position: "Server" });
+
+  const laterRead = store.begin([a.id]);
+  laterRead.publish([a.id], () => named, "server");
+  expect(shown().get(a.id)).toEqual({ ...hidden, position: "Server" });
+  laterRead.publish(
+    [a.id],
+    () => ({
+      ...named,
+      firstName: "Allowed again",
+      position: "SQLite",
+      nameObservation: "10",
+    }),
+    "saved",
+  );
+  expect(shown().get(a.id)).toEqual({
+    ...named,
+    firstName: "Allowed again",
+    nameObservation: "10",
+  });
+});
