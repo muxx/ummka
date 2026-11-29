@@ -56,7 +56,9 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
     const message = "Keep this draft while choosing recipients";
     type(draft, message);
     openChannelNavigation(host, "Channels");
-    const trigger = ui.getByRole("button", { name: "Direct message actions" });
+    const trigger = await ui.findByRole("button", {
+      name: "Direct message actions",
+    });
     async function pick() {
       click(trigger);
       click(ui.getByRole("menuitem", { name: "Write a message" }));
