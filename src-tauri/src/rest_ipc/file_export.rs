@@ -100,7 +100,7 @@ pub(crate) fn prepare_file_export<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     file_id: String,
-) -> Result<ResourceId, ExportError> {
+) -> Result<Option<ResourceId>, ExportError> {
     if !is_mattermost_id(&file_id) {
         return Err(TransportError::OperationDenied.into());
     }
@@ -108,11 +108,14 @@ pub(crate) fn prepare_file_export<R: Runtime>(
     if !account.http.has_account() {
         return Err(TransportError::SessionUnavailable.into());
     }
-    Ok(account.open_resources()?.add(Export {
+    let Ok(mut resources) = account.open_resources() else {
+        return Ok(None);
+    };
+    Ok(Some(resources.add(Export {
         file: file_id,
         cancel: account.lifetime.child_token(),
         started: AtomicBool::new(false),
-    }))
+    })))
 }
 
 #[tauri::command]
@@ -136,10 +139,14 @@ pub(crate) async fn save_attachment<R: Runtime>(
     suggested_name: Option<String>,
 ) -> Result<SaveResult, ExportError> {
     let account = session(&webview, rid)?;
-    let request = account
-        .open_resources()?
-        .get::<Export>(operation)
-        .map_err(|_| ExchangeError::UnknownExchange)?;
+    let request = {
+        let Ok(resources) = account.open_resources() else {
+            return Ok(SaveResult::Cancelled);
+        };
+        resources
+            .get::<Export>(operation)
+            .map_err(|_| ExchangeError::UnknownExchange)?
+    };
     if request.started.swap(true, Ordering::AcqRel) {
         return Err(ExportError::Busy);
     }
@@ -219,7 +226,9 @@ mod tests {
                 .await
                 .unwrap();
             let rid = view.resources_table().add(Session::new(native));
-            let op = prepare_file_export(view.clone(), rid, "f".repeat(26)).unwrap();
+            let op = prepare_file_export(view.clone(), rid, "f".repeat(26))
+                .unwrap()
+                .unwrap();
             let held = session(view, rid)
                 .unwrap()
                 .open_resources()
@@ -266,5 +275,66 @@ mod tests {
             name_for_panel(Some("Прогноз за год.pdf".into())).as_deref(),
             Some("Прогноз за год.pdf")
         );
+    }
+    #[tokio::test]
+    async fn retiring_a_registered_owner_ends_prepared_and_new_exports() {
+        let app = crate::build(mock_builder(), crate::context()).unwrap();
+        let main = WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let view: &Webview<_> = main.as_ref();
+        let accounts = using(Arc::new(TestVault::default()));
+        let base = "https://retired-owner.example.test";
+        let user = "u".repeat(26);
+        let file = "f".repeat(26);
+        accounts
+            .activate(base, &user, "export-fixture")
+            .await
+            .unwrap();
+        let signed = RestConnection::new(base)
+            .unwrap()
+            .for_account(&accounts, &user)
+            .await
+            .unwrap();
+        let rid = view.resources_table().add(Session::new(signed));
+        let operation = prepare_file_export(view.clone(), rid, file.clone())
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            save_attachment(view.clone(), rid, operation.wrapping_add(1), None).await,
+            Err(ExportError::Connection {
+                cause: ExchangeError::UnknownExchange
+            })
+        ));
+
+        // Keep the WebView resource registered. Another caller has forgotten this login.
+        accounts.forget(base, &user).await.unwrap();
+        assert!(session(view, rid).unwrap().lifetime.is_cancelled());
+        assert!(
+            prepare_file_export(view.clone(), rid, file.clone())
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches!(
+            save_attachment(view.clone(), rid, operation, None).await,
+            Ok(SaveResult::Cancelled)
+        ));
+
+        crate::rest_ipc::clear_connections(view);
+        assert!(matches!(
+            prepare_file_export(view.clone(), rid, file.clone()),
+            Err(ExportError::Connection {
+                cause: ExchangeError::UnknownConnection
+            })
+        ));
+        let anonymous = view
+            .resources_table()
+            .add(Session::new(RestConnection::new(base).unwrap()));
+        assert!(matches!(
+            prepare_file_export(view.clone(), anonymous, file),
+            Err(ExportError::Transport {
+                cause: TransportError::SessionUnavailable
+            })
+        ));
     }
 }

@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 pub(crate) fn configure(mut config: Context<Wry>) -> Context<Wry> {
     if let Ok(mode) = env::var("UMMKA_CHECK_FILE_EXPORT") {
-        assert!(matches!(mode.as_str(), "cancel" | "save"));
+        assert!(matches!(mode.as_str(), "cancel" | "owner-retired" | "save"));
         let window = &mut config.config_mut().app.windows[0];
         window.url = WebviewUrl::App(format!("index.html?file-export={mode}").into());
         window.title = "ummka file export check".into();
@@ -20,7 +20,7 @@ pub(crate) fn configure(mut config: Context<Wry>) -> Context<Wry> {
 #[derive(Clone)]
 pub(super) struct SheetCheck {
     expected: PathBuf,
-    cancel: bool,
+    mode: String,
 }
 pub(super) fn prepare(panel: &NSSavePanel) -> Option<SheetCheck> {
     let mode = env::var("UMMKA_CHECK_FILE_EXPORT").ok()?;
@@ -29,16 +29,17 @@ pub(super) fn prepare(panel: &NSSavePanel) -> Option<SheetCheck> {
             .canonicalize()
             .expect("temporary fixture directory");
     let name = panel.nameFieldStringValue().to_string();
-    let cancel = mode == "cancel";
     assert!(matches!(
-        (cancel, name.as_str()),
-        (true, "cancel.bin") | (false, "new.bin" | "replace.bin" | "empty.bin")
+        (mode.as_str(), name.as_str()),
+        ("cancel", "cancel.bin")
+            | ("owner-retired", "retire.bin")
+            | ("save", "new.bin" | "replace.bin" | "empty.bin")
     ));
     panel.setPrompt(Some(&NSString::from_str(&format!("Save ummka {name}"))));
     panel.setDirectoryURL(Some(&NSURL::from_directory_path(&directory).unwrap()));
     Some(SheetCheck {
         expected: directory.join(name),
-        cancel,
+        mode,
     })
 }
 impl SheetCheck {
@@ -76,11 +77,20 @@ impl SheetCheck {
                             let signal = check.expected.with_extension("ready");
                             fs::write(signal, format!("{}\n", std::process::id()))
                                 .expect("panel observation");
-                            if check.cancel {
-                                // Exercise the AppKit cancel response of this attached sheet.
-                                unsafe {
-                                    panel.cancel(None);
+                            match check.mode.as_str() {
+                                "cancel" => {
+                                    // Exercise the AppKit cancel response of this attached sheet.
+                                    unsafe { panel.cancel(None) };
                                 }
+                                "owner-retired" => {
+                                    // Use the same owner teardown as WebView reload and window destruction.
+                                    let view = window
+                                        .app_handle()
+                                        .get_webview_window(window.label())
+                                        .expect("export fixture WebView");
+                                    crate::rest_ipc::clear_connections(view.as_ref());
+                                }
+                                _ => {}
                             }
                         }
                         let _ = send.send(ready);

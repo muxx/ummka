@@ -475,7 +475,6 @@ export async function openAccountRestConnection(
         suggestedName?: string,
         signal?: AbortSignal,
       ) {
-        if (retired) return Promise.reject(retired);
         const active = signal
           ? AbortSignal.any([signal, accountLifetime.signal])
           : accountLifetime.signal;

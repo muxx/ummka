@@ -24,6 +24,17 @@ export async function checkMacFileExport(
   console.log(
     "The signed WebView received the actual AppKit sheet cancellation.",
   );
+  await launch("file-export", {
+    ...options,
+    UMMKA_CHECK_FILE_EXPORT: "owner-retired",
+  });
+  assert.deepEqual((await readdir(target)).sort(), [
+    "cancel.ready",
+    "retire.ready",
+  ]);
+  console.log(
+    "Owner teardown cancelled an attached AppKit sheet without an HTTP request.",
+  );
   if (process.env.UMMKA_CHECK_MACOS_FILE_EXPORT !== "1") return;
   await writeFile(join(target, "replace.bin"), "original fixture");
   console.log(
@@ -43,6 +54,7 @@ export async function checkMacFileExport(
     "new.ready",
     "replace.bin",
     "replace.ready",
+    "retire.ready",
   ]);
   assert.equal((await readFile(join(target, "empty.bin"))).length, 0);
   for (const name of ["new.bin", "replace.bin"]) {

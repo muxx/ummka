@@ -42,6 +42,9 @@ export async function checkDesktopFileExport(mode: string) {
     if (mode === "cancel") {
       if ((await save("x".repeat(26), "cancel.bin")) !== "cancelled")
         throw Error("the system dialog did not cancel");
+    } else if (mode === "owner-retired") {
+      if ((await save("x".repeat(26), "retire.bin")) !== "cancelled")
+        throw Error("the owner teardown did not cancel its sheet");
     } else if (mode === "save") {
       for (const [key, name] of [
         ["q", "new.bin"],
@@ -55,6 +58,6 @@ export async function checkDesktopFileExport(mode: string) {
       throw Error("unexpected file export fixture");
     }
   } finally {
-    await signed.close();
+    if (mode !== "owner-retired") await signed.close();
   }
 }

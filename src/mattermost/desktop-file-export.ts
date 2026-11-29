@@ -11,10 +11,11 @@ export async function saveDesktopAttachment(
   if (signal?.aborted) return "cancelled";
   let cancel: (() => void) | undefined;
   try {
-    const operation = await invoke<number>("prepare_file_export", {
+    const operation = await invoke<number | null>("prepare_file_export", {
       rid,
       fileId,
     });
+    if (operation === null) return "cancelled";
     const address = { rid, operation };
     if (signal?.aborted) {
       await invoke<void>("cancel_file_export", address);

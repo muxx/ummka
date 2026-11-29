@@ -121,3 +121,21 @@ test("completion detaches the abort signal before a later user action", async ()
     false,
   );
 });
+
+test("a retired export owner skips its panel and unrelated errors stay visible", async () => {
+  const { session, save } = await signed();
+  ipc.mockResolvedValueOnce(null);
+  expect(await save(file)).toBe("cancelled");
+  expect(ipc.mock.lastCall?.[0]).toBe("prepare_file_export");
+  for (const failure of [
+    { kind: "connection", cause: "unknown_connection" },
+    { kind: "transport", cause: "session_unavailable" },
+  ]) {
+    ipc.mockRejectedValueOnce(failure);
+    await expect(save(file)).rejects.toEqual(failure);
+  }
+  await session.close();
+  ipc.mockClear();
+  expect(await save(file)).toBe("cancelled");
+  expect(ipc).not.toHaveBeenCalled();
+});
