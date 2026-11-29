@@ -22,6 +22,14 @@ enum BodyKind {
     Json,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ErrorBodyPolicy {
+    #[default]
+    PublicError,
+    PreserveEmptyNotFound,
+}
+
 #[derive(Deserialize)]
 struct Operation<'a> {
     method: &'a str,
@@ -31,6 +39,8 @@ struct Operation<'a> {
     self_only: bool,
     #[serde(default, rename = "noQuery")]
     no_query: bool,
+    #[serde(default, rename = "errorBody")]
+    error_body: ErrorBodyPolicy,
 }
 
 impl Operation<'_> {
@@ -345,17 +355,21 @@ impl RestConnection {
     }
 
     pub async fn send(&self, request: Request) -> Result<Response, TransportError> {
-        self.exchange(request, |response, _| response).await
+        self.exchange(request, |response, _, _| response).await
     }
 
     pub(crate) async fn exchange<T>(
         &self,
         mut request: Request,
-        receive: impl FnOnce(Response, Option<(&Arc<AccountSession>, &SessionToken)>) -> T,
+        receive: impl FnOnce(
+            Response,
+            Option<(&Arc<AccountSession>, &SessionToken)>,
+            ErrorBodyPolicy,
+        ) -> T,
     ) -> Result<T, TransportError> {
-        self.check_request(&request)?;
+        let policy = self.check_request(&request)?;
         let Some(account) = &self.account else {
-            return Ok(receive(self.http.send(request).await?, None));
+            return Ok(receive(self.http.send(request).await?, None, policy));
         };
         account
             .dispatch(|token| async move {
@@ -363,12 +377,13 @@ impl RestConnection {
                 Ok(receive(
                     self.http.send(request).await?,
                     Some((account, &token)),
+                    policy,
                 ))
             })
             .await
     }
 
-    fn check_request(&self, request: &Request) -> Result<(), TransportError> {
+    fn check_request(&self, request: &Request) -> Result<ErrorBodyPolicy, TransportError> {
         let url = request.url();
         if url.scheme() != self.base.scheme()
             || url.host() != self.base.host()
@@ -401,7 +416,7 @@ impl RestConnection {
         {
             return Err(TransportError::OperationDenied);
         }
-        Ok(())
+        Ok(operation.error_body)
     }
 }
 

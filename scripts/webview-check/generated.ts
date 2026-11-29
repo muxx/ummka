@@ -679,6 +679,41 @@ export async function checkGeneratedRequests(ports: string[]) {
           withdrawn.message === "",
         "signed own channel join request lifecycle",
       );
+      for (const [read, status, empty] of [
+        [() => api.getMyChannelJoinRequest(target), 404, true],
+        [() => api.withdrawMyChannelJoinRequest(target), 404, false],
+        [
+          () => api.getMyChannelJoinRequest({ channelId: "b".repeat(26) }),
+          404,
+          false,
+        ],
+        [
+          () => api.getMyChannelJoinRequest({ channelId: "f".repeat(26) }),
+          403,
+          false,
+        ],
+      ] as const) {
+        try {
+          await read();
+        } catch (error) {
+          if (
+            !(error instanceof ResponseError) ||
+            error.response.status !== status
+          )
+            throw error;
+          const body = await error.response.text();
+          if (
+            empty
+              ? body !== ""
+              : body !== JSON.stringify({ status_code: status })
+          )
+            throw Error(
+              "signed HTTP error body disagrees with the operation contract",
+            );
+          continue;
+        }
+        throw Error("expected a signed request error");
+      }
     });
     const rootSession = new Configuration(accountRoot);
     await checkTeamLoadOwnership(accountPrefix.rid, accountRoot.rid);

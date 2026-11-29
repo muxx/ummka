@@ -741,6 +741,7 @@ export function webviewServers(
     if (name === "body" || name.endsWith("-body"))
       res.writeHead(200, { "Content-Length": "100" }).write("A");
   }
+  let pendingJoinRequest = false;
   const eventWindow = openChannelEventFixture();
   const originalRestartRequests: string[] = [];
   const originalRestartFile =
@@ -776,6 +777,25 @@ export function webviewServers(
       return;
     }
     const url = new URL(req.url ?? "/", "https://localhost");
+    for (const [letter, status, body] of [
+      ["b", 404, "private fixture text"],
+      ["f", 403, ""],
+    ] as const) {
+      if (
+        url.pathname ===
+        `/team/chat/api/v4/channels/${letter.repeat(26)}/join_request`
+      ) {
+        assert.equal(req.method, "GET");
+        assert.equal(
+          req.headers.authorization,
+          "Bearer fixture-prefixed-session",
+        );
+        assert.equal(req.headers.cookie, undefined);
+        visits.push(`own-channel-join-error-${status}`);
+        res.writeHead(status).end(body);
+        return;
+      }
+    }
     if (
       url.pathname ===
       `/team/chat/api/v4/channels/${"q".repeat(26)}/join_request`
@@ -796,6 +816,13 @@ export function webviewServers(
         for await (const part of req) bytes += part.length;
         assert.equal(bytes, 0);
       }
+      if (!pendingJoinRequest && method !== "POST") {
+        visits.push(`absent-own-request-${method}`);
+        // An empty 404 may also be delivered without a Content-Length header.
+        res.writeHead(404, { "Transfer-Encoding": "chunked" }).end();
+        return;
+      }
+      pendingJoinRequest = method !== "DELETE";
       visits.push(`own-channel-join-${method}`);
       const withdrawn = method === "DELETE";
       res
@@ -3105,6 +3132,10 @@ export function webviewServers(
         "own-channel-join-POST",
         "own-channel-join-GET",
         "own-channel-join-DELETE",
+        "absent-own-request-GET",
+        "absent-own-request-DELETE",
+        "own-channel-join-error-403",
+        "own-channel-join-error-404",
         "signed-named-channel",
         "signed-named-team",
         "signed-named-team",
