@@ -184,6 +184,7 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
                 "store_own_post_history_change",
                 json!({"rid":0,"load":0,"change":null}),
             ),
+            ("retry_own_post_history_change", json!({"rid":0,"load":0})),
             (
                 "store_channel_history_page",
                 json!({"rid":0,"load":0,"page":null}),

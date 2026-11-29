@@ -233,7 +233,8 @@ export async function checkPostMutations(
       (await savedAtNotification[4]) !== null ||
       (await account.readSavedPost(channelId, siblingId))?.message !==
         "Sibling" ||
-      (await account.readSavedPost(channelId, post.id))?.rootId !== null
+      (await account.readSavedPost(channelId, post.id))?.rootId !== null ||
+      (await account.readDraft(draftLocation)).revision !== draft.draft.revision
     )
       throw Error(
         "The reply deletion changed the root or its neighboring reply",
@@ -256,6 +257,21 @@ export async function checkPostMutations(
     for (const id of [post.id, reply.id, siblingId])
       if ((await restored.readSavedPost(channelId, id)) !== null)
         throw Error("The deleted thread survived reopening native history");
+    const cleared = await restored.readDraft(draftLocation);
+    const late = await restored.saveDraft({
+      ...draftLocation,
+      expectedRevision: draft.draft.revision,
+      message: "Delayed text from another window",
+    });
+    if (
+      cleared.message !== "" ||
+      cleared.revision === draft.draft.revision ||
+      late.kind !== "conflict" ||
+      late.draft.revision !== cleared.revision
+    )
+      throw Error(
+        "The draft survived confirmed deletion or accepted a late write",
+      );
   } finally {
     await restored.close();
   }

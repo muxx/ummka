@@ -4,6 +4,7 @@ import { PostsApi } from "../../vendor/mattermost/index.js";
 import { channelPostChange } from "./channel-post-records.ts";
 import type { LocalPost } from "./local-history.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
+import { ConfirmedPostHistoryError } from "./own-post.ts";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const ipc = vi.mocked(invoke);
@@ -392,6 +393,104 @@ test("a confirmed edit that cannot be saved can be distinguished from loss of th
     account.readSavedPost(channelId, target.id),
   ).resolves.toMatchObject({ message: "cached" });
 });
+
+test("after a confirmed deletion, local storage can be retried without another DELETE or a new target", async () => {
+  const { account, updates } = await fixture();
+  const transport = ipc.getMockImplementation();
+  let stillFailing = true;
+  ipc.mockImplementation(async (command, args) => {
+    if (command === "store_own_post_history_change") return { retry: 32 };
+    if (command === "retry_own_post_history_change") {
+      if (stillFailing) throw "history_storage_unavailable";
+      return transport?.("store_own_post_history_change", {
+        change: { kind: "remove", channelId, id: target.id },
+      });
+    }
+    return transport?.(command, args);
+  });
+  const remove = vi
+    .spyOn(PostsApi.prototype, "deletePostRaw")
+    .mockResolvedValue(confirm({ status: "OK" }));
+  const failed = await account.deleteOwnPost(target).catch((error) => error);
+  expect(failed).toBeInstanceOf(ConfirmedPostHistoryError);
+  const retry = (failed as ConfirmedPostHistoryError).retry;
+  expect(retry).toBeDefined();
+  const cancelled = AbortSignal.abort(
+    new Error("left the confirmation window"),
+  );
+  await expect(retry?.apply(cancelled)).rejects.toBe(cancelled.reason);
+  await expect(retry?.apply()).rejects.toMatchObject({
+    name: "ConfirmedPostHistoryError",
+    cause: "history_storage_unavailable",
+    retry,
+  });
+  expect(updates).toEqual([]);
+  expect(await account.readSavedPost(channelId, target.id)).toMatchObject({
+    message: "cached",
+  });
+  stillFailing = false;
+  await expect(retry?.apply()).resolves.toBe("applied");
+  expect(updates).toHaveLength(1);
+  await expect(updates[0].saved).resolves.toBeNull();
+  expect(remove).toHaveBeenCalledOnce();
+  expect(
+    ipc.mock.calls.filter(
+      ([command]) => command === "retry_own_post_history_change",
+    ),
+  ).toEqual([
+    ["retry_own_post_history_change", { rid: 17, load: 32 }],
+    ["retry_own_post_history_change", { rid: 17, load: 32 }],
+  ]);
+});
+
+test.each(["discarded", "superseded"] as const)(
+  "the local delete permission ends when it is %s",
+  async (state) => {
+    const { account, updates } = await fixture();
+    const transport = ipc.getMockImplementation();
+    let active = true;
+    ipc.mockImplementation(async (command, args) => {
+      if (command === "store_own_post_history_change") return { retry: 32 };
+      if (command === "cancel_channel_history_load") {
+        expect(args).toEqual({ rid: 17, load: 32 });
+        active = false;
+        return undefined;
+      }
+      if (command === "retry_own_post_history_change") {
+        if (!active) throw "unknown_history_load";
+        active = false;
+        return { kind: "unavailable" };
+      }
+      return transport?.(command, args);
+    });
+    const remove = vi
+      .spyOn(PostsApi.prototype, "deletePostRaw")
+      .mockResolvedValue(confirm({ status: "OK" }));
+    const failed = await account.deleteOwnPost(target).catch((error) => error);
+    const retry = (failed as ConfirmedPostHistoryError).retry;
+    expect(retry).toBeDefined();
+    if (state === "discarded") await retry?.dispose();
+    await expect(retry?.apply()).resolves.toBe("unavailable");
+    expect(updates).toEqual([]);
+    expect(remove).toHaveBeenCalledOnce();
+  },
+);
+
+test.each(["forbidden", "not found", "response lost"])(
+  "a %s response never grants a local deletion permission",
+  async (reason) => {
+    const { account } = await fixture();
+    const failed = new Error(reason);
+    const remove = vi
+      .spyOn(PostsApi.prototype, "deletePostRaw")
+      .mockRejectedValue(failed);
+    await expect(account.deleteOwnPost(target)).rejects.toBe(failed);
+    expect(ipc.mock.calls.map(([method]) => method)).not.toContain(
+      "store_own_post_history_change",
+    );
+    expect(remove).toHaveBeenCalledOnce();
+  },
+);
 
 test("a response with a different address never reaches SQLite", async () => {
   const { account, updates } = await fixture();

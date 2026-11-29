@@ -15,13 +15,20 @@ export type OwnPostEdit =
   | string
   | { message: string; fileIds: readonly string[] };
 
+export type ConfirmedPostHistoryRetry = {
+  apply(signal?: AbortSignal): Promise<"applied" | "unavailable">;
+  dispose(): Promise<void>;
+};
+
 export class ConfirmedPostHistoryError extends Error {
   override name = "ConfirmedPostHistoryError";
+  readonly retry?: ConfirmedPostHistoryRetry;
 
-  constructor(cause: unknown) {
+  constructor(cause: unknown, retry?: ConfirmedPostHistoryRetry) {
     super("The confirmed Mattermost change could not be recorded locally.", {
       cause,
     });
+    this.retry = retry;
   }
 }
 

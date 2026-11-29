@@ -74,6 +74,7 @@ fn main() {
         "begin_channel_history_load",
         "begin_own_post_history_change",
         "store_own_post_history_change",
+        "retry_own_post_history_change",
         "store_channel_history_page",
         "store_channel_history_changes",
         "cancel_channel_history_load",
