@@ -369,6 +369,7 @@ function mount(
       .fn<Connection["readCustomEmojiImage"]>()
       .mockResolvedValue({ kind: "missing" }),
     applyChannelPostEvents: vi.fn<Connection["applyChannelPostEvents"]>(),
+    refreshLivePostReactions: vi.fn<Connection["refreshLivePostReactions"]>(),
     readThreadPage,
     setThreadFollowing: vi
       .fn<Connection["setThreadFollowing"]>()
@@ -4043,6 +4044,61 @@ test.each(["inaccessible", "applied"] as const)(
     ).toBeTruthy();
   },
 );
+
+test("reaction notices schedule exact visible rows across both panes and leave the rest for opening", async () => {
+  const live = liveWorkspace(true, true);
+  await live.openThread();
+  const main = document.querySelector<HTMLElement>(
+    ".channels-conversation .timeline-scroll",
+  );
+  const thread = document.querySelector<HTMLElement>(".thread-feed");
+  if (!main || !thread) throw Error("Missing open history");
+  let secondVisible = false;
+  Object.defineProperty(main, "clientHeight", { value: 120 });
+  Object.defineProperty(thread, "clientHeight", { value: 120 });
+  for (const pane of [main, thread]) {
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 390, 120),
+    );
+    for (const row of pane.querySelectorAll<HTMLElement>("[data-post-id]"))
+      vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+        () =>
+          new DOMRect(
+            0,
+            row.dataset.postId === secondRoot.id && !secondVisible ? 200 : 10,
+            390,
+            30,
+          ),
+      );
+  }
+  const rootAddress = { channelId: general, postId: root.id };
+  const replyAddress = { channelId: general, postId: reply.id };
+  const hiddenAddress = { channelId: general, postId: secondRoot.id };
+  const otherChannel = { ...rootAddress, channelId: "z".repeat(26) };
+  const target = live.target();
+  await act(async () =>
+    target.apply(
+      {
+        kind: "reactions",
+        addresses: [rootAddress, replyAddress, hiddenAddress, otherChannel],
+      },
+      target.signal,
+    ),
+  );
+  expect(live.account.refreshLivePostReactions).toHaveBeenCalledWith(
+    [rootAddress, replyAddress],
+    target.signal,
+  );
+  live.account.refreshLivePostReactions.mockClear();
+  secondVisible = true;
+  fireEvent.scroll(main);
+  await waitFor(() =>
+    expect(live.account.refreshLivePostReactions).toHaveBeenCalled(),
+  );
+  const opened = live.account.refreshLivePostReactions.mock.lastCall?.[0];
+  expect(opened).toContainEqual(hiddenAddress);
+  expect(opened).not.toContainEqual(otherChannel);
+});
 
 test("changing the open root inside one channel cancels the previous focused event read", async () => {
   const live = liveWorkspace(true, true);

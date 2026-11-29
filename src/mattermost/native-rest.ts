@@ -122,6 +122,10 @@ import {
   type ConversationRecipientTarget,
   readConversationRecipient,
 } from "./link-recipient.ts";
+import {
+  queueLiveReactionReads,
+  type ReactionSnapshot,
+} from "./live-post-reactions.ts";
 import type {
   ChannelWindowQuery,
   LocalChannelWindow,
@@ -411,6 +415,60 @@ export async function openAccountRestConnection(
       }
     },
   };
+  const postReactions = accountPostReactions(config, userId, readWhileOpen);
+  const refreshLivePostReactions = queueLiveReactionReads(
+    async (address, signal) => {
+      const read = await invoke<
+        | { kind: "unavailable" }
+        | { kind: "confirmed"; snapshot: ReactionSnapshot }
+        | { kind: "needed"; load: number }
+      >("begin_live_reaction_load", { rid, address });
+      if (read.kind === "unavailable") return;
+      if (read.kind === "confirmed") {
+        if (!signal.aborted)
+          historyChanges.notifyReaction(signal, {
+            ...address,
+            ...read.snapshot,
+          });
+        return;
+      }
+      const { load } = read;
+      let rows: Awaited<ReturnType<typeof postReactions.readPostReactions>>;
+      try {
+        signal.throwIfAborted();
+        rows = await postReactions.readPostReactions(address.postId, signal);
+        signal.throwIfAborted();
+      } catch (error) {
+        await historyWriter.cancel(load);
+        throw error;
+      }
+      await historyChanges.publishAfterCommit(address.channelId, async () => {
+        if (signal.aborted) {
+          await historyWriter.cancel(load);
+          return;
+        }
+        const snapshot = await invoke<ReactionSnapshot | null>(
+          "store_live_reactions",
+          { rid, load, rows },
+        );
+        if (snapshot && !signal.aborted)
+          historyChanges.notifyReaction(signal, { ...address, ...snapshot });
+      });
+    },
+    accountLifetime.signal,
+  );
+  function historyWithoutReactionSnapshots(
+    changes: readonly ReturnType<typeof channelPostChange>[],
+  ) {
+    // The general notice carries history addresses. Only a committed SQLite
+    // projection is authoritative for reactions.
+    return changes.map((change) => {
+      if (change.kind === "remove" || change.reactions === undefined)
+        return change;
+      const { reactions: _reactions, ...post } = change;
+      return post;
+    });
+  }
   let latestPolicyRead: symbol | undefined;
   let liveFileUpload: ServerPolicy["fileUpload"];
   function retainedOwnPostCommit(
@@ -638,7 +696,8 @@ export async function openAccountRestConnection(
         signal,
       );
     },
-    ...accountPostReactions(config, userId, readWhileOpen),
+    ...postReactions,
+    refreshLivePostReactions,
     ...search,
     openRecentMentions(includeDeletedChannels: boolean, signal?: AbortSignal) {
       return readWhileOpen(
@@ -716,7 +775,11 @@ export async function openAccountRestConnection(
           return page;
         }
         const stored = await historyWriter.store<
-          | { kind: "thread"; cards: (CardSnapshot | null)[] }
+          | {
+              kind: "thread";
+              cards: (CardSnapshot | null)[];
+              reactions: (ReactionSnapshot | null)[];
+            }
           | { kind: "superseded" }
         >(load, {
           channelId,
@@ -726,18 +789,25 @@ export async function openAccountRestConnection(
           changes,
         });
         if (stored.kind === "superseded") throw new PostObservationSuperseded();
-        if (stored.cards.length !== changes.length)
+        if (
+          stored.cards.length !== changes.length ||
+          stored.reactions.length !== changes.length
+        )
           throw new TypeError("Incomplete cached thread observations.");
-        const attachCards = (
+        const attachObservations = (
           post: typeof page.root,
           index: number,
         ): typeof post & {
           cards?: readonly IntegrationCard[];
           cardRevision?: CardRevision;
+          reactionObservation?: string;
         } => {
           const snapshot = stored.cards[index];
+          const reactions = stored.reactions[index];
           return {
             ...post,
+            reactions: reactions?.reactions,
+            reactionObservation: reactions?.observation,
             cards: snapshot?.cards,
             cardRevision: snapshot
               ? {
@@ -750,15 +820,15 @@ export async function openAccountRestConnection(
         historyChanges.notify(
           channelId,
           signal,
-          changes,
+          historyWithoutReactionSnapshots(changes),
           undefined,
           signedReadStartedAt,
         );
         return {
           ...page,
-          root: attachCards(page.root, 0),
+          root: attachObservations(page.root, 0),
           replies: page.replies.map((post, index) =>
-            attachCards(post, index + 1),
+            attachObservations(post, index + 1),
           ),
         };
       }, signal);
@@ -1556,7 +1626,7 @@ export async function openAccountRestConnection(
           historyChanges.notify(
             channelId,
             signal,
-            changes,
+            historyWithoutReactionSnapshots(changes),
             query.kind === "latest" ? order : undefined,
             signedReadStartedAt,
           ),

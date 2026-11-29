@@ -435,7 +435,7 @@ fn a_0044_owner_keeps_its_versions_and_discards_cancelled_or_retired_tickets() {
     drop(old);
 
     let mut current = open(dir.path());
-    assert_eq!(current.database.version, 45);
+    assert_eq!(current.database.version, MIGRATIONS.len() as i64);
     let original = json!({"formattingBarHidden": hidden([Some(false), Some(true), Some(false)]), "emojiTone": "1F3FF"});
     assert_eq!(saved(&mut current), original);
     assert_eq!(
