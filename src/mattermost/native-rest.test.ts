@@ -202,6 +202,44 @@ test.each([undefined, 42])(
   },
 );
 
+test.each([undefined, 42])(
+  "reads one working copy through the signed owner (workspace %s)",
+  async (workspace) => {
+    ipc.mockResolvedValueOnce(27);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "a".repeat(26),
+    );
+    if (workspace !== undefined) ipc.mockResolvedValueOnce(workspace);
+    const source =
+      workspace === undefined
+        ? account
+        : await account.openDraftFileWorkspace();
+    const teamId = "t".repeat(26);
+    const address = { channelId: localQuery.channelId, rootId: "r".repeat(26) };
+    const list = { kind: "list", server: { kind: "unloaded" }, drafts: [] };
+    const detail = {
+      kind: "address",
+      server: { kind: "unloaded" },
+      draft: null,
+      files: [],
+    };
+    ipc.mockResolvedValueOnce(list).mockResolvedValueOnce(detail);
+    await expect(source.readWorkingDrafts(teamId)).resolves.toEqual(list);
+    await expect(source.readWorkingDraft(teamId, address)).resolves.toEqual(
+      detail,
+    );
+    expect(ipc.mock.calls.slice(-2)).toEqual([
+      ["read_working_drafts", { rid: 27, teamId, workspace }],
+      ["read_working_drafts", { rid: 27, teamId, workspace, address }],
+    ]);
+    await account.close();
+    await expect(source.readWorkingDraft(teamId, address)).rejects.toBe(
+      "unknown_connection",
+    );
+  },
+);
+
 test.each(["edit", "delete"])(
   "closing the account drops a late %s confirmation",
   async (action) => {
@@ -910,6 +948,7 @@ test("opens a native account by installation and user ID", async () => {
     "basePath",
     "changeOwnMembership",
     "changeTeamChannelArchive",
+    "clearWorkingServerDraft",
     "close",
     "closeKnownConversation",
     "confirmPostDelivery",
@@ -1005,6 +1044,8 @@ test("opens a native account by installation and user ID", async () => {
     "readTeamSidebar",
     "readThreadPage",
     "readVisibleProfiles",
+    "readWorkingDraft",
+    "readWorkingDrafts",
     "readWorkspaceSettings",
     "recordPostRefusal",
     "refreshChannelHistory",

@@ -47,6 +47,8 @@ fn main() {
         "publish_server_drafts",
         "cancel_server_draft_load",
         "read_draft_collection",
+        "read_working_drafts",
+        "clear_working_server_draft",
         "open_draft_file_workspace",
         "open_post_edit_files",
         "close_post_edit_files",

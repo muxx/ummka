@@ -861,3 +861,5 @@ fn followup_cancel_before_commit_rolls_back_sqlite_rows_and_scope_changes() {
         }
     );
 }
+
+mod working;

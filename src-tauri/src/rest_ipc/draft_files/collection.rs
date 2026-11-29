@@ -1,7 +1,7 @@
 //! A local, account-scoped view of stored text and the window's file selection.
 use super::{
-    DraftFilesError, SelectedDraftFiles, SelectedFileSummary, Session, WorkspaceState, account,
-    with_workspace,
+    DraftAddress, DraftFilesError, DraftSelection, SelectedDraftFiles, SelectedFileSummary,
+    Session, WorkspaceState, account, with_workspace,
 };
 use crate::{
     history::{TextDraftListEntry, file_draft_channels, has_text, text_drafts},
@@ -67,20 +67,38 @@ pub(super) async fn read_collection(
     if !is_mattermost_id(&team) {
         return Err(DraftFilesError::InvalidDraft);
     }
+    read_draft_snapshot(account, sessions, workspace, move |tx, state| {
+        let texts = text_drafts(tx, &team)?;
+        let files = match state {
+            Some(state) => selected(tx, &team, state, |draft, selection| {
+                selection.summary(draft)
+            })?,
+            None => Vec::new(),
+        };
+        Ok(merge(texts, files))
+    })
+    .await
+}
+
+pub(super) async fn read_draft_snapshot<T: Send + 'static>(
+    account: &Arc<Session>,
+    sessions: &AccountSessions,
+    workspace: Option<ResourceId>,
+    read: impl FnOnce(&Transaction<'_>, Option<&mut WorkspaceState>) -> rusqlite::Result<T>
+    + Send
+    + 'static,
+) -> Result<T, DraftFilesError> {
     let connection = account.clone();
     account
         .with_history(sessions, move |history| {
             let Some(workspace) = workspace else {
-                let texts = history.read(|tx| text_drafts(tx, &team))?;
-                return Ok(Ok(merge(texts, Vec::new())));
+                return Ok(Ok(history.read(|tx| read(tx, None))?));
             };
             match with_workspace(&connection, workspace, |owner| {
                 // Stage takes these locks in the same order. No file changes can
                 // interleave while SQLite takes its read snapshot of texts and rights.
                 let mut state = owner.state.lock().unwrap();
-                let (texts, files) = history
-                    .read(|tx| Ok((text_drafts(tx, &team)?, selected(tx, &team, &mut state)?)))?;
-                Ok(Ok(merge(texts, files)))
+                Ok(Ok(history.read(|tx| read(tx, Some(&mut state)))?))
             }) {
                 Ok(result) => result,
                 Err(error) => Ok(Err(error)),
@@ -90,11 +108,12 @@ pub(super) async fn read_collection(
         .map_err(DraftFilesError::from)?
 }
 
-fn selected(
+pub(super) fn selected<T>(
     tx: &Transaction<'_>,
     team: &str,
     state: &mut WorkspaceState,
-) -> rusqlite::Result<Vec<SelectedDraftFiles>> {
+    mut project: impl FnMut(&DraftAddress, &DraftSelection) -> T,
+) -> rusqlite::Result<Vec<T>> {
     let candidates: HashSet<&str> = state
         .drafts
         .keys()
@@ -118,7 +137,7 @@ fn selected(
             return false;
         }
         if *visible {
-            files.push(selection.summary(draft));
+            files.push(project(draft, selection));
         }
         true
     });

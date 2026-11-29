@@ -1,4 +1,4 @@
-use super::{AccountHistory, HistoryError};
+use super::{AccountHistory, HistoryError, server_drafts::matching_fingerprint};
 use crate::rest::is_mattermost_id;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -82,17 +82,18 @@ const FILE_DRAFT_CHANNELS: &str = concat!(
        LEFT JOIN channel_membership_change AS membership USING (channel_id)"
 );
 const SAVE: &str =
-    "INSERT INTO composer_draft(channel_id, root_id, message, revision, cleared_by_submission, command_pending, edited_at)
+    "INSERT INTO composer_draft(channel_id, root_id, message, revision, cleared_by_submission, command_pending, edited_at, discarded_server)
     VALUES (?1, ?2, ?3, lower(hex(randomblob(16))), ?4, ?5,
-        CASE WHEN ?3 <> '' THEN CAST(unixepoch('subsec') * 1000 AS INTEGER) END)
+        CASE WHEN ?3 <> '' THEN CAST(unixepoch('subsec') * 1000 AS INTEGER) END, ?6)
     ON CONFLICT(channel_id, root_id) DO UPDATE SET message=excluded.message,
         revision=excluded.revision, cleared_by_submission=excluded.cleared_by_submission,
         command_pending=excluded.command_pending,
+        discarded_server=coalesce(excluded.discarded_server, composer_draft.discarded_server),
         edited_at=CASE WHEN composer_draft.message=excluded.message
             THEN composer_draft.edited_at ELSE excluded.edited_at END
     RETURNING message, revision, cleared_by_submission, command_pending";
 
-fn read_row(row: &Row<'_>) -> rusqlite::Result<ComposerDraft> {
+pub(super) fn read_row(row: &Row<'_>) -> rusqlite::Result<ComposerDraft> {
     Ok(ComposerDraft {
         message: row.get(0)?,
         revision: Some(row.get(1)?),
@@ -115,7 +116,10 @@ pub(super) fn draft(
     })
 }
 
-fn empty_revision(tx: &Transaction<'_>, channel: &str) -> rusqlite::Result<Option<String>> {
+pub(super) fn empty_revision(
+    tx: &Transaction<'_>,
+    channel: &str,
+) -> rusqlite::Result<Option<String>> {
     Ok(tx
         .query_row(
             "SELECT empty_revision FROM channel_membership_change WHERE channel_id=?1",
@@ -213,6 +217,7 @@ pub(super) fn write_draft(
     message: &str,
     cleared_by_submission: Option<bool>,
     command_pending: bool,
+    discarded: Option<[u8; 32]>,
 ) -> rusqlite::Result<ComposerDraft> {
     tx.query_row(
         SAVE,
@@ -221,7 +226,8 @@ pub(super) fn write_draft(
             root,
             message,
             cleared_by_submission,
-            command_pending
+            command_pending,
+            discarded.as_ref().map(|bytes| bytes.as_slice())
         ],
         read_row,
     )
@@ -278,8 +284,13 @@ impl AccountHistory {
                 }
                 _ => return Ok(DraftSave::Conflict(current)),
             };
+            let discarded = if matches!(action, DraftCommandAction::Complete) {
+                matching_fingerprint(tx, channel, root, &current.message, [])?
+            } else {
+                None
+            };
             Ok(DraftSave::Saved(write_draft(
-                tx, channel, root, message, cleared, pending,
+                tx, channel, root, message, cleared, pending, discarded,
             )?))
         })
     }
@@ -314,6 +325,11 @@ impl AccountHistory {
             if current.revision.as_deref() != expected_revision {
                 return Ok(DraftSave::Conflict(current));
             }
+            let discarded = if message.is_empty() && !current.message.is_empty() {
+                matching_fingerprint(tx, channel, root, &current.message, [])?
+            } else {
+                None
+            };
             Ok(DraftSave::Saved(write_draft(
                 tx,
                 channel,
@@ -321,6 +337,7 @@ impl AccountHistory {
                 message,
                 message.is_empty().then_some(false),
                 false,
+                discarded,
             )?))
         })
     }

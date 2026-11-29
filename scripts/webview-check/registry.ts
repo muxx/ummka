@@ -34,6 +34,7 @@ import { checkOfflineWindows } from "./local-history.ts";
 import { checkColdOriginalAcquisition } from "./original-acquisition.ts";
 import { checkCachedPdf } from "./pdf.ts";
 import { checkSubmissionRestore } from "./submission.ts";
+import { checkRestoredWorkingDrafts } from "./synced-drafts.ts";
 import { checkSystemLinks } from "./system-links.ts";
 import { checkSystemPostApp, preserveSourceDraft } from "./system-post-app.tsx";
 import { checkRestoredTeamRoles } from "./team-role-storage.ts";
@@ -262,6 +263,8 @@ export async function resumeRegistryCheck(): Promise<boolean> {
       throw Error("a removed installation still owns a pending link");
     location.replace("/ipc-result.html?registry-removed");
   } else if (urls.length === 1 && urls[0] === second) {
+    if (navigator.userAgent.includes("Android"))
+      await checkRestoredWorkingDrafts(`${root}/synced-drafts`, firstId);
     if ((await listAccountIds(`${root}/original-acquisition`)).length !== 0)
       throw Error("the original acquisition fixture account was not removed");
     if (

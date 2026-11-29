@@ -137,6 +137,7 @@ async function checkStoredSnapshot(
   const channelId = "c".repeat(26);
   const rootId = "r".repeat(26);
   const source = { channelId, rootId };
+  const fileOnly = { channelId, rootId: "z".repeat(26) };
   const group = { channelId: "g".repeat(26) };
   check(
     await account.refreshJoinedTeams(),
@@ -172,6 +173,80 @@ async function checkStoredSnapshot(
       "Could not select a local source for the draft",
     );
     const selection = await workspace.read(source);
+    await invoke<void>("prepare_draft_picker_fixture", { choice: "fast" });
+    check(
+      (
+        await workspace.choose(fileOnly, {
+          kind: "allowed",
+          maxFileBytes: "10000000",
+        })
+      )[0]?.kind === "added",
+      "The work source needs a real selected file at its second address",
+    );
+    const localAddress = await workspace.readWorkingDraft(team, source);
+    const publicAddress = { channelId };
+    const oldPublic = (await fresh.readWorkingDraft(team, publicAddress)).draft;
+    check(
+      oldPublic?.origin === "server" && oldPublic.serverVersion,
+      "Expected a specific version of the first public draft",
+    );
+    const countBeforeLocalEdit = (await fresh.readWorkingDrafts(team)).drafts
+      .length;
+    const whitespace = " \t\n\u00a0\uFEFF";
+    const blank = await account.saveDraft({
+      ...group,
+      expectedRevision: (await account.readDraft(group)).revision,
+      message: whitespace,
+    });
+    check(blank.kind === "saved", "Could not save the later local input");
+    const [groupList, groupRead, groupLocal, legacyList] = await Promise.all([
+      fresh.readWorkingDrafts(team),
+      fresh.readWorkingDraft(team, group),
+      fresh.readDraft(group),
+      fresh.readDraftCollection(team),
+    ]);
+    const [groupRow, duplicateGroup] = groupList.drafts.filter(
+      (row) => row.channelId === group.channelId && row.rootId === null,
+    );
+    check(
+      groupList.drafts.length === countBeforeLocalEdit &&
+        duplicateGroup === undefined &&
+        groupRow?.origin === "local" &&
+        groupRow.message === whitespace &&
+        groupRow.serverAlternative?.message === "Shared group A" &&
+        groupRead.draft?.origin === "local" &&
+        groupRead.draft.local.message === whitespace &&
+        groupRead.draft.local.revision === blank.draft.revision &&
+        groupRead.draft.serverDraft?.message === "Shared group A" &&
+        groupLocal.message === whitespace &&
+        groupLocal.revision === blank.draft.revision &&
+        !legacyList.some((row) => row.channelId === group.channelId),
+      "One working row must carry the meaningful alternative and keep the literal local input",
+    );
+    const localList = await workspace.readWorkingDrafts(team);
+    const reply = localList.drafts.find((row) => row.rootId === rootId);
+    check(
+      localAddress.draft?.origin === "local" &&
+        localAddress.draft.local.message === composer.message &&
+        localAddress.files.length === 1 &&
+        localAddress.draft.serverDraft?.message === "Reply A" &&
+        reply?.origin === "local" &&
+        reply.serverAlternative?.fileCount === 1,
+      "Conflict and selected file must agree at the same address in both views",
+    );
+    check(
+      (await fresh.readWorkingDraft(team, fileOnly)).draft?.origin ===
+        "empty" &&
+        (await workspace.readWorkingDraft(team, fileOnly)).draft?.origin ===
+          "local" &&
+        localList.drafts.some(
+          (row) =>
+            row.rootId === fileOnly.rootId &&
+            row.origin === "local" &&
+            row.fileCount === 1,
+        ),
+      "A file-only draft is visible to the selecting workspace",
+    );
     const snapshot = await fresh.readStoredSyncedDrafts(team);
     check(
       snapshot.kind === "available" &&
@@ -228,6 +303,56 @@ async function checkStoredSnapshot(
       "The late other-team response replaced a shared draft or revived an absent one",
     );
     check(
+      !(await fresh.clearWorkingServerDraft(
+        team,
+        publicAddress,
+        oldPublic.local.revision,
+        oldPublic.serverVersion,
+      )),
+      "A stale clear could discard a replacement observed in another connection",
+    );
+    const newPublic = (await fresh.readWorkingDraft(team, publicAddress)).draft;
+    await invoke<void>("prepare_draft_picker_fixture", { choice: "fast" });
+    const [lateFile] = await workspace.choose(publicAddress, {
+      kind: "allowed",
+      maxFileBytes: "10000000",
+    });
+    check(lateFile?.kind === "added", "Expected a file chosen after the read");
+    check(
+      newPublic?.origin === "server" &&
+        newPublic.serverDraft?.message === "New public A" &&
+        newPublic.serverVersion &&
+        (await fresh.clearWorkingServerDraft(
+          team,
+          publicAddress,
+          newPublic.local.revision,
+          newPublic.serverVersion,
+        )),
+      "An explicit clear must apply to the exact current version",
+    );
+    const observedPublic = await account.readStoredSyncedDrafts(
+      team,
+      publicAddress,
+    );
+    check(
+      (await account.readWorkingDraft(team, publicAddress)).draft?.origin ===
+        "empty" &&
+        observedPublic.kind === "available" &&
+        observedPublic.drafts[0]?.message === "New public A",
+      "Confirmed clear changes the working projection and keeps the observation",
+    );
+    const selectionAfterClear = await workspace.readWorkingDraft(
+      team,
+      publicAddress,
+    );
+    check(
+      selectionAfterClear.draft?.origin === "local" &&
+        selectionAfterClear.draft.serverDraft === null &&
+        selectionAfterClear.files.length === 1 &&
+        selectionAfterClear.files[0].id === lateFile.file.id,
+      "Explicitly clearing the observed server version changed the file chosen in another workspace",
+    );
+    check(
       await account.refreshStoredSyncedDrafts(team),
       "Team denial was not persisted",
     );
@@ -248,6 +373,16 @@ async function checkStoredSnapshot(
       disabled.kind === "disabled" && disabled.scope === "installation",
       "A confirmed installation disable must revoke cold access",
     );
+    const workingAfterDenial = await workspace.readWorkingDraft(team, source);
+    check(
+      workingAfterDenial.server.kind === "disabled" &&
+        workingAfterDenial.draft?.origin === "local" &&
+        workingAfterDenial.draft.local.message === "" &&
+        workingAfterDenial.draft.serverDraft === null &&
+        workingAfterDenial.files.length === 1 &&
+        (await workspace.readWorkingDraft(other, source)).draft === null,
+      "A disabled server source retains only current local work in scope",
+    );
     check(
       JSON.stringify(await account.readDraft(source)) ===
         JSON.stringify(cleared.draft),
@@ -258,10 +393,65 @@ async function checkStoredSnapshot(
         JSON.stringify(selection),
       "The server snapshot changed the local selected file",
     );
+    check(
+      await account.refreshStoredSyncedDrafts(team),
+      "Could not restore the accepted source before process restart",
+    );
+    await checkWorkingDraftRestart(account);
     console.log(
       "Signed stored drafts verified two scopes, delayed reads, cold storage, typed refusal and disablement.",
     );
   } finally {
     await Promise.all([workspace?.close(), fresh.close()]);
   }
+}
+
+export async function checkRestoredWorkingDrafts(
+  basePath: string,
+  userId: string,
+) {
+  const account = await openAccountRestConnection(basePath, userId);
+  try {
+    await checkWorkingDraftRestart(account);
+  } finally {
+    await account.close();
+  }
+}
+
+async function checkWorkingDraftRestart(account: Account) {
+  const team = "t".repeat(26);
+  const channelId = "c".repeat(26);
+  const rootId = "r".repeat(26);
+  const list = await account.readWorkingDrafts(team);
+  const root = await account.readWorkingDraft(team, { channelId, rootId });
+  const channel = await account.readWorkingDraft(team, { channelId });
+  const spaces = await account.readWorkingDraft(team, {
+    channelId,
+    rootId: "y".repeat(26),
+  });
+  check(
+    list.server.kind === "available" &&
+      list.drafts.length === 2 &&
+      list.drafts.some(
+        (row) =>
+          row.rootId === rootId &&
+          row.origin === "empty" &&
+          row.serverAlternative?.fileCount === 1,
+      ) &&
+      list.drafts.some(
+        (row) =>
+          row.rootId === "x".repeat(26) &&
+          row.origin === "server" &&
+          row.fileCount === 1,
+      ) &&
+      spaces.draft?.serverDraft?.message === " \t\n\u00a0\uFEFF" &&
+      root.draft?.origin === "empty" &&
+      root.draft.local.message === "" &&
+      root.draft.serverDraft?.message === "Reply A" &&
+      root.draft.serverDraft.fileIds.join() === "i".repeat(26) &&
+      root.files.length === 0 &&
+      channel.draft?.origin === "empty" &&
+      channel.draft.serverDraft === null,
+    "The working source lost its signed snapshot or restored an already cleared version",
+  );
 }
