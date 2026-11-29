@@ -233,3 +233,20 @@ test("a failed download can be retried explicitly without affecting another file
   reader.close();
   sibling.close();
 });
+
+test("an observer detached during retirement stops receiving, while another reader still gets closed", async () => {
+  const activity = createOriginalObservations(async () => false, vi.fn());
+  const leaving = sink();
+  const staying = sink();
+  const otherFile = "b".repeat(26);
+  let detach = () => {};
+  activity.observe(file, (state) => {
+    if (state.status === "closed") detach();
+  });
+  detach = activity.observe(otherFile, leaving).close;
+  activity.observe(otherFile, staying);
+  await turn();
+  activity.close();
+  expect(leaving).toHaveBeenLastCalledWith({ status: "missing" });
+  expect(staying).toHaveBeenLastCalledWith({ status: "closed" });
+});
