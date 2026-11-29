@@ -73,6 +73,7 @@ export function EmojiPaletteDialog({
   search,
   composing,
   close,
+  cancel = close,
   closeLabel,
   header,
   children,
@@ -83,7 +84,8 @@ export function EmojiPaletteDialog({
   search: RefObject<HTMLInputElement | null>;
   composing: boolean;
   close: () => void;
-  closeLabel: string;
+  cancel?: () => void;
+  closeLabel?: string;
   header: ReactNode;
   children: ReactNode;
 }) {
@@ -128,7 +130,7 @@ export function EmojiPaletteDialog({
       aria-label={title}
       onCancel={(event) => {
         event.preventDefault();
-        if (!composing) close();
+        if (!composing) cancel();
       }}
       onKeyDown={(event) => {
         if (
@@ -139,7 +141,7 @@ export function EmojiPaletteDialog({
         ) {
           event.preventDefault();
           event.stopPropagation();
-          close();
+          cancel();
         }
       }}
       onPointerDown={(event) => {
@@ -157,30 +159,49 @@ export function EmojiPaletteDialog({
       <div className="composer-emoji-picker__body" ref={body} tabIndex={-1}>
         <div className="composer-emoji-picker__header">
           {header}
-          <button
-            type="button"
-            className="composer-emoji-picker__close"
-            aria-label={closeLabel}
-            title={closeLabel}
-            onClick={() => close()}
-          >
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 24 24"
-              width="16"
-              height="16"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              strokeLinecap="round"
-            >
-              <path d="m6 6 12 12m0-12-12 12" />
-            </svg>
-          </button>
+          {closeLabel && (
+            <EmojiPaletteDismiss label={closeLabel} close={close} />
+          )}
         </div>
         {children}
       </div>
     </dialog>,
     document.body,
+  );
+}
+
+export function EmojiPaletteDismiss({
+  label,
+  close,
+  unavailable,
+}: {
+  label: string;
+  close: () => void;
+  unavailable?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      className="composer-emoji-picker__close"
+      aria-label={label}
+      title={label}
+      aria-disabled={unavailable || undefined}
+      onClick={() => {
+        if (!unavailable) close();
+      }}
+    >
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 24 24"
+        width="16"
+        height="16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+      >
+        <path d="m6 6 12 12m0-12-12 12" />
+      </svg>
+    </button>
   );
 }

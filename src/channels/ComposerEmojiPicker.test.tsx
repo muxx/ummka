@@ -69,6 +69,21 @@ test("preserves the browse position and selection while a late page arrives duri
     finishPage = resolve;
   });
   const account = {
+    refreshComposerPreferences: vi
+      .fn<ComposerEmojiAccount["refreshComposerPreferences"]>()
+      .mockResolvedValue({
+        formattingBarHidden: { post: null, comment: null, edit: null },
+        emojiTone: "default",
+      }),
+    readSavedComposerPreferences: vi
+      .fn<ComposerEmojiAccount["readSavedComposerPreferences"]>()
+      .mockResolvedValue({
+        formattingBarHidden: { post: null, comment: null, edit: null },
+        emojiTone: "default",
+      }),
+    updateEmojiTonePreference: vi
+      .fn<ComposerEmojiAccount["updateEmojiTonePreference"]>()
+      .mockResolvedValue("confirmed"),
     readRecentEmoji: vi
       .fn<ComposerEmojiAccount["readRecentEmoji"]>()
       .mockResolvedValue([]),
@@ -97,6 +112,7 @@ test("preserves the browse position and selection while a late page arrives duri
       anchor={anchor}
       keyboard
       language="en"
+      online
       close={close}
     />,
   );
@@ -186,6 +202,21 @@ test("reads account history as recorded and applies the preferred tone without r
     },
   );
   const account = {
+    refreshComposerPreferences: vi
+      .fn<ComposerEmojiAccount["refreshComposerPreferences"]>()
+      .mockResolvedValue({
+        formattingBarHidden: { post: null, comment: null, edit: null },
+        emojiTone: "default",
+      }),
+    readSavedComposerPreferences: vi
+      .fn<ComposerEmojiAccount["readSavedComposerPreferences"]>()
+      .mockResolvedValue({
+        formattingBarHidden: { post: null, comment: null, edit: null },
+        emojiTone: "1F3FF",
+      }),
+    updateEmojiTonePreference: vi
+      .fn<ComposerEmojiAccount["updateEmojiTonePreference"]>()
+      .mockResolvedValue("confirmed"),
     readRecentEmoji: vi
       .fn<ComposerEmojiAccount["readRecentEmoji"]>()
       .mockResolvedValue([
@@ -212,7 +243,7 @@ test("reads account history as recorded and applies the preferred tone without r
       anchor={document.createElement("button")}
       keyboard
       language="en"
-      tone="1F3FF"
+      online
       close={close}
     />,
   );
@@ -242,4 +273,169 @@ test("reads account history as recorded and applies the preferred tone without r
       reference,
     ),
   );
+});
+
+test("tone selection preserves the active glyph, query and draft until native confirmation", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: false })),
+  );
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  let confirm!: (answer: "confirmed") => void;
+  const owner = {
+    refreshComposerPreferences: vi
+      .fn<ComposerEmojiAccount["refreshComposerPreferences"]>()
+      .mockResolvedValue({
+        formattingBarHidden: { post: null, comment: null, edit: null },
+        emojiTone: "default",
+      }),
+    readSavedComposerPreferences: vi
+      .fn<ComposerEmojiAccount["readSavedComposerPreferences"]>()
+      .mockResolvedValue({
+        formattingBarHidden: { post: null, comment: null, edit: null },
+        emojiTone: "default",
+      }),
+    updateEmojiTonePreference: vi
+      .fn<ComposerEmojiAccount["updateEmojiTonePreference"]>()
+      .mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            confirm = resolve;
+          }),
+      ),
+    readCustomEmojiPage: vi
+      .fn<ComposerEmojiAccount["readCustomEmojiPage"]>()
+      .mockResolvedValue({ kind: "disabled" }),
+    searchCustomEmoji: vi
+      .fn<ComposerEmojiAccount["searchCustomEmoji"]>()
+      .mockImplementation(async (term) => ({
+        kind: "ready",
+        emoji:
+          term === "fixture_wave"
+            ? [
+                {
+                  id: "f".repeat(26),
+                  name: "fixture_wave",
+                  creatorId: "u".repeat(26),
+                  createAt: 1,
+                  updateAt: 1,
+                  deleteAt: 0,
+                },
+              ]
+            : [],
+      })),
+    readCustomEmojiImage: vi
+      .fn<ComposerEmojiAccount["readCustomEmojiImage"]>()
+      .mockResolvedValue({ kind: "missing" }),
+    readRecentEmoji: vi
+      .fn<ComposerEmojiAccount["readRecentEmoji"]>()
+      .mockResolvedValue([]),
+    rememberRecentEmoji: vi
+      .fn<ComposerEmojiAccount["rememberRecentEmoji"]>()
+      .mockResolvedValue(),
+  };
+  const close = vi.fn();
+  render(
+    <ComposerEmojiPicker
+      account={owner}
+      anchor={document.createElement("button")}
+      keyboard
+      language="en"
+      online
+      close={close}
+    />,
+  );
+  const search = screen.getByRole("combobox");
+  fireEvent.change(search, { target: { value: "thumbsup" } });
+  const base = await screen.findByRole("gridcell", { name: "+1" });
+  const optionId = base.id;
+  const toggle = await screen.findByRole("button", {
+    name: "Skin tone: default",
+  });
+  fireEvent.click(toggle);
+  expect(screen.queryByRole("combobox")).toBeNull();
+  const start = screen.getByRole("radio", { name: "Default" });
+  expect(document.activeElement).toBe(start);
+  fireEvent.keyDown(start, { key: "ArrowRight" });
+  const light = screen.getByRole("radio", { name: "Light" });
+  expect(document.activeElement).toBe(light);
+  expect(owner.updateEmojiTonePreference).not.toHaveBeenCalled();
+  fireEvent.keyDown(light, { key: "Escape" });
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Skin tone: default" }),
+  );
+  expect(screen.getByRole("combobox")).toBe(search);
+  expect((search as HTMLInputElement).value).toBe("thumbsup");
+
+  fireEvent.click(screen.getByRole("button", { name: "Skin tone: default" }));
+  const dark = screen.getByRole("radio", { name: "Dark" });
+  fireEvent.click(dark);
+  expect(dark.getAttribute("aria-busy")).toBe("true");
+  expect(
+    screen.getByRole("radio", { name: "Default" }).getAttribute("aria-checked"),
+  ).toBe("true");
+  expect(base.textContent).toContain("👍");
+  expect(base.id).toBe(optionId);
+  fireEvent.click(dark);
+  expect(owner.updateEmojiTonePreference).toHaveBeenCalledOnce();
+
+  await act(async () => confirm("confirmed"));
+  const tone = screen.getByRole("button", { name: "Skin tone: dark" });
+  expect(document.activeElement).toBe(tone);
+  expect((screen.getByRole("combobox") as HTMLInputElement).value).toBe(
+    "thumbsup",
+  );
+  const changed = screen.getByRole("gridcell", { name: "+1_dark_skin_tone" });
+  expect(changed.textContent).toContain("👍🏿");
+  expect(changed.id).toBe(optionId);
+  expect(screen.getByRole("grid").getAttribute("aria-activedescendant")).toBe(
+    optionId,
+  );
+  fireEvent.change(search, { target: { value: "grinning" } });
+  expect(
+    (await screen.findByRole("gridcell", { name: "grinning" })).textContent,
+  ).toContain("😀");
+  fireEvent.change(search, { target: { value: "fixture_wave" } });
+  const custom = await screen.findByRole("gridcell", { name: "fixture_wave" });
+  expect(custom.id).toMatch(/custom-f{26}$/u);
+  expect(custom.textContent).toContain(":fixture_wave:");
+  expect(owner.rememberRecentEmoji).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+
+  owner.updateEmojiTonePreference.mockRejectedValueOnce(
+    new TypeError("Lost response"),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Skin tone: dark" }));
+  const lightChoice = screen.getByRole("radio", { name: "Light" });
+  fireEvent.click(lightChoice);
+  const check = await screen.findByRole("button", { name: "Check" });
+  expect(document.activeElement).toBe(check);
+  expect(lightChoice.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.keyDown(check, { key: "Escape" });
+  const described = screen.getByRole("button", { name: "Skin tone: dark" });
+  const description = described.getAttribute("aria-describedby");
+  expect(document.getElementById(description ?? "")?.textContent).toMatch(
+    /unclear/,
+  );
+  fireEvent.click(described);
+  const retry = screen.getByRole("button", { name: "Check" });
+  expect(document.activeElement).toBe(retry);
+  owner.refreshComposerPreferences.mockResolvedValueOnce({
+    formattingBarHidden: { post: false, comment: false, edit: false },
+    emojiTone: "1F3FB",
+  });
+  fireEvent.click(retry);
+  const confirmed = await screen.findByRole("button", {
+    name: "Skin tone: light",
+  });
+  expect(document.activeElement).toBe(confirmed);
+  expect(owner.updateEmojiTonePreference).toHaveBeenCalledTimes(2);
+  expect(owner.refreshComposerPreferences).toHaveBeenCalledOnce();
+  expect(owner.rememberRecentEmoji).not.toHaveBeenCalled();
 });

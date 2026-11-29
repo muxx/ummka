@@ -872,6 +872,7 @@ function DraftField({
             keyboard={tools.emoji.keyboard}
             language={language}
             close={tools.closeEmoji}
+            online={online}
           />
         )}
       </div>
