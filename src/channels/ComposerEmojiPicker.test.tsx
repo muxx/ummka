@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import {
   type ComposerEmojiAccount,
   ComposerEmojiPicker,
@@ -408,11 +409,44 @@ test("tone selection preserves the active glyph, query and draft until native co
   expect(owner.rememberRecentEmoji).not.toHaveBeenCalled();
   expect(close).not.toHaveBeenCalled();
 
+  fireEvent.click(screen.getByRole("button", { name: "Skin tone: dark" }));
+  const lightChoice = screen.getByRole("radio", { name: "Light" });
+  for (const [status, text] of [
+    [400, "The server rejected the skin tone change."],
+    [401, "Sign in required."],
+    [403, "Skin tone wasn’t saved: no permission."],
+  ] as const) {
+    owner.updateEmojiTonePreference.mockRejectedValueOnce(
+      new ResponseError(
+        Response.json(
+          {
+            id: "fixture.private.error",
+            message: "Raw diagnostic",
+            status_code: status,
+          },
+          { status },
+        ),
+      ),
+    );
+    fireEvent.click(lightChoice);
+    const footer = lightChoice
+      .closest("dialog")
+      ?.querySelector(".composer-emoji-preview");
+    await waitFor(() => expect(footer?.textContent).toBe(text));
+    expect(lightChoice.getAttribute("aria-disabled")).toBeNull();
+    expect(document.activeElement).toBe(lightChoice);
+    expect(
+      screen.getByRole("radio", { name: "Dark" }).getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(screen.queryByRole("button", { name: "Check" })).toBeNull();
+    expect(screen.queryByText(/Raw diagnostic|fixture\.private/)).toBeNull();
+  }
+  expect(owner.updateEmojiTonePreference).toHaveBeenCalledTimes(4);
+  expect(owner.refreshComposerPreferences).not.toHaveBeenCalled();
+
   owner.updateEmojiTonePreference.mockRejectedValueOnce(
     new TypeError("Lost response"),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Skin tone: dark" }));
-  const lightChoice = screen.getByRole("radio", { name: "Light" });
   fireEvent.click(lightChoice);
   const check = await screen.findByRole("button", { name: "Check" });
   expect(document.activeElement).toBe(check);
@@ -435,7 +469,7 @@ test("tone selection preserves the active glyph, query and draft until native co
     name: "Skin tone: light",
   });
   expect(document.activeElement).toBe(confirmed);
-  expect(owner.updateEmojiTonePreference).toHaveBeenCalledTimes(2);
+  expect(owner.updateEmojiTonePreference).toHaveBeenCalledTimes(5);
   expect(owner.refreshComposerPreferences).toHaveBeenCalledOnce();
   expect(owner.rememberRecentEmoji).not.toHaveBeenCalled();
 });

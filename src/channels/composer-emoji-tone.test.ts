@@ -79,7 +79,7 @@ test("reported refusal, busy, and unconfirmed writes preserve the signed tone un
   const tone = composerEmojiTone(owner);
   await tone.refresh();
   for (const [index, status] of [
-    "refused",
+    "forbidden",
     "busy",
     "unconfirmed",
     "unconfirmed",

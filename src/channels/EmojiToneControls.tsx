@@ -147,7 +147,9 @@ export const emojiToneMessages = {
   en: {
     slow: "Saving skin tone…",
     busy: "The skin tone is changing in another window.",
-    refused: "Skin tone wasn’t saved: no permission.",
+    forbidden: "Skin tone wasn’t saved: no permission.",
+    refused: "The server rejected the skin tone change.",
+    unauthorized: "Sign in required.",
     offline: "Skin tone wasn’t saved: no connection.",
     unknown: "It’s unclear whether the skin tone was saved.",
     checking: "Checking skin tone…",
@@ -160,7 +162,9 @@ export const emojiToneMessages = {
   ru: {
     slow: "Сохраняем тон…",
     busy: "Тон сейчас меняется в другом окне приложения",
-    refused: "Тон не сохранился: нет права",
+    forbidden: "Тон не сохранился: нет права",
+    refused: "Сервер отклонил изменение тона",
+    unauthorized: "Требуется вход",
     offline: "Тон не сохранился: нет связи",
     unknown: "Неизвестно, сохранился ли тон",
     checking: "Проверяем тон…",

@@ -1023,9 +1023,14 @@ export function ComposerEmojiPicker({
             <p
               className="composer-emoji-tone-status"
               data-error={
-                ["refused", "offline", "unknown", "unreachable"].includes(
-                  visibleAttempt ?? "",
-                ) || undefined
+                [
+                  "forbidden",
+                  "refused",
+                  "unauthorized",
+                  "offline",
+                  "unknown",
+                  "unreachable",
+                ].includes(visibleAttempt ?? "") || undefined
               }
             >
               {toneStatus}

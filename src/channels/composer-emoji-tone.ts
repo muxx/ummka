@@ -19,7 +19,9 @@ export type ToneAttempt = {
     | "saving"
     | "slow"
     | "busy"
+    | "forbidden"
     | "refused"
+    | "unauthorized"
     | "offline"
     | "unknown"
     | "checking"
@@ -104,7 +106,10 @@ function createTone(account: ComposerEmojiToneAccount) {
           ? ("cancelled" as const)
           : ("unconfirmed" as const),
       }));
-      return signal?.aborted ? "cancelled" : failure.kind;
+      if (signal?.aborted) return "cancelled";
+      if (failure.kind === "refused" && failure.refusal.status === 403)
+        return "forbidden";
+      return failure.kind;
     }
 
     // A picker may have reopened after SQLite accepted the write and observed
@@ -145,12 +150,7 @@ function createTone(account: ComposerEmojiToneAccount) {
       show(null);
       return result;
     }
-    const kind =
-      result === "unconfirmed"
-        ? "unknown"
-        : result === "unauthorized"
-          ? "refused"
-          : result;
+    const kind = result === "unconfirmed" ? "unknown" : result;
     show({ ...change, kind });
     return kind;
   }
