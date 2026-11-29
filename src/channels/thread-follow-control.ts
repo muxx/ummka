@@ -9,12 +9,12 @@ type Account = Pick<
 >;
 type Reader = Pick<
   ReturnType<typeof openThreadReplyWindow>,
-  "getSnapshot" | "subscribe" | "unavailable"
+  "getSnapshot" | "subscribe" | "unavailable" | "rememberFollowing"
 >;
 type State = {
   value?: boolean;
   wanted?: boolean;
-  phase: "ready" | "saving" | "checking" | "refused" | "unknown";
+  phase: "pending" | "ready" | "saving" | "checking" | "refused" | "unknown";
 };
 
 /** One control belongs to one open, collapsed thread and its authenticated account. */
@@ -26,8 +26,8 @@ export function openThreadFollowControl(
   reader: Reader,
   confirmed: (id: string, following: boolean) => void,
 ) {
-  let state: State = { phase: "ready" };
-  let seed = true;
+  let state: State = { phase: "pending" };
+  let observingPage = true;
   let running = false;
   let readAfter = false;
   const lifetime = new AbortController();
@@ -41,16 +41,14 @@ export function openThreadFollowControl(
     const page = reader.getSnapshot();
     if (page.unavailable) {
       lifetime.abort();
-      publish({ phase: "ready" });
-    } else if (seed && typeof page.isFollowing === "boolean") {
-      // Only seed the control. A reply page cannot undo a confirmed action.
-      seed = false;
-      publish({ value: page.isFollowing, phase: "ready" });
-    } else if (
-      seed &&
-      state.phase === "ready" &&
-      (page.root || page.up.status === "error" || page.down.status === "error")
-    ) {
+      publish({ phase: "pending" });
+      return;
+    }
+    if (!observingPage) return;
+    if (typeof page.isFollowing === "boolean") {
+      if (state.phase !== "ready" || state.value !== page.isFollowing)
+        publish({ value: page.isFollowing, phase: "ready" });
+    } else if (state.phase === "pending" && page.followingChecked) {
       publish({ phase: "unknown" });
     }
   }
@@ -89,8 +87,10 @@ export function openThreadFollowControl(
 
   async function execute(wanted?: boolean): Promise<void> {
     if (signal.aborted || running) return;
-    seed = false;
+    observingPage = false;
     running = true;
+    // A parked window cannot retain the previous value across an uncertain action.
+    reader.rememberFollowing(undefined);
     const attempted = wanted ?? state.wanted;
     publish({
       value: state.value,
@@ -115,6 +115,7 @@ export function openThreadFollowControl(
             // A write refusal can leave the thread readable. Verify the existing root.
             const actual = await request();
             if (signal.aborted || actual === undefined) return;
+            reader.rememberFollowing(actual);
             if (failure?.kind === "refused") {
               if (actual !== state.value) confirmed(rootId, actual);
               publish({ value: actual, phase: "refused", wanted });
@@ -134,9 +135,10 @@ export function openThreadFollowControl(
           issue === "unauthorized"
         )
           reader.unavailable(issue);
-        else if (failure?.kind === "refused")
+        else if (failure?.kind === "refused") {
+          reader.rememberFollowing(state.value);
           publish({ value: state.value, phase: "refused", wanted });
-        else
+        } else
           publish({
             phase: "unknown",
             ...(attempted !== undefined && { wanted: attempted }),
@@ -144,6 +146,7 @@ export function openThreadFollowControl(
         return;
       }
       if (signal.aborted || following === undefined) return;
+      reader.rememberFollowing(following);
       publish({ value: following, phase: "ready" });
       confirmed(rootId, following);
     } finally {
@@ -172,7 +175,7 @@ export function openThreadFollowControl(
         return Promise.resolve();
       return execute(!state.value);
     },
-    check: () => execute(),
+    check: () => (state.phase === "pending" ? Promise.resolve() : execute()),
     acceptedReply() {
       if (running) {
         readAfter = true;
