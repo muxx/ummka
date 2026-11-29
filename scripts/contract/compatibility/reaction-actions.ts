@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
+import { composerEmojiHistory } from "../../../src/channels/composer-emoji-history.ts";
 import {
   postReactionBadges,
   postReactionDecision,
 } from "../../../src/channels/post-reaction-actions.ts";
+import { submitSelectedPostReaction } from "../../../src/channels/submit-selected-post-reaction.ts";
+import { readCustomEmoji } from "../../../src/mattermost/account-custom-emoji.ts";
+import { accountPostReactions } from "../../../src/mattermost/account-post-reactions.ts";
+import type { RecentEmoji } from "../../../src/mattermost/account-recent-emoji.ts";
 import {
   Configuration,
   PostsApi,
@@ -21,9 +26,25 @@ export async function checkReactionActions(
     accessToken: admin.token,
   });
   const adminApi = new ReactionsApi(session);
-  const memberApi = new ReactionsApi(
-    new Configuration({ basePath: base, accessToken: member.token }),
-  );
+  const memberConfig = new Configuration({
+    basePath: base,
+    accessToken: member.token,
+  });
+  const memberApi = new ReactionsApi(memberConfig);
+  let recent: RecentEmoji | undefined;
+  const account = {
+    ...accountPostReactions(memberConfig, member.id, (operation) =>
+      operation(),
+    ),
+    readCustomEmoji: (name: string, signal?: AbortSignal) =>
+      readCustomEmoji(memberConfig, name, signal),
+    async readRecentEmoji() {
+      return recent ? [recent] : [];
+    },
+    async rememberRecentEmoji(choice: RecentEmoji) {
+      recent = choice;
+    },
+  };
   const post = await new PostsApi(session).createPost({
     createPostRequest: { channelId: dmId, message: "Reaction limit fixture" },
   });
@@ -78,9 +99,23 @@ export async function checkReactionActions(
       postReactionDecision(before, "+1", "add", access),
       "limitReached",
     );
-    await memberApi.saveReaction({
-      saveReactionRequest: { postId, userId: member.id, emojiName: "thumbsup" },
-    });
+    const context = { account, channelId: dmId, userId: member.id };
+    const selection = {
+      post: { id: postId, channelId: dmId, rootId: null, type: "" },
+      emoji: { kind: "standard", name: "+1" },
+      action: "add",
+      access,
+    } as const;
+    const confirmed = await submitSelectedPostReaction(context, selection);
+    assert.equal(confirmed.kind, "applied");
+    assert.equal(confirmed.action, "add");
+    assert.equal(confirmed.reaction.emojiName, "thumbsup");
+    assert.equal(confirmed.target.id, postId);
+    const repeated = await submitSelectedPostReaction(context, selection);
+    assert.equal(repeated.kind, "alreadyAdded");
+    const history = composerEmojiHistory(account);
+    await history.refresh();
+    assert.deepEqual(history.getSnapshot(), [selection.emoji]);
     try {
       await memberApi.saveReaction({
         saveReactionRequest: { postId, userId: member.id, emojiName: "+1" },
