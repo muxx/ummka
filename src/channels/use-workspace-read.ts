@@ -25,11 +25,11 @@ export function useDeviceOnline() {
   return useSyncExternalStore(listenNetwork, () => navigator.onLine);
 }
 
-export function useWorkspaceRead<T>(
+export function useWorkspaceRead<T, Confirmation>(
   scope: string | null,
   online: boolean,
   read: () => Promise<T | null>,
-  refresh: (signal: AbortSignal) => Promise<unknown>,
+  refresh: (signal: AbortSignal) => Promise<Confirmation>,
 ) {
   const [attempt, setAttempt] = useState(0);
   const observer = useRef<{
@@ -41,6 +41,7 @@ export function useWorkspaceRead<T>(
     scope: string;
     attempt: number;
     state: WorkspaceRead<T>;
+    confirmation?: Confirmation;
   } | null>(null);
   useEffect(() => {
     if (scope === null) return;
@@ -51,7 +52,8 @@ export function useWorkspaceRead<T>(
       online,
       read,
       refresh,
-      publish: (state) => setResult({ scope, attempt, state }),
+      publish: (state, confirmation) =>
+        setResult({ scope, attempt, state, confirmation }),
     });
     return () => {
       controller.abort();
@@ -60,27 +62,36 @@ export function useWorkspaceRead<T>(
   }, [scope, online, read, refresh, attempt]);
   // Reuse a fresh snapshot stored by another request for this workspace. The
   // ordinary observer may still be reading a snapshot from before that write.
-  const publish = useCallback(
-    (value: T) => {
+  const replace = useCallback(
+    (state: WorkspaceRead<T>) => {
       const active = observer.current;
       if (!active || active.scope !== scope) return;
       active.controller.abort();
       setResult({
         scope,
         attempt: active.attempt,
-        state: { value, status: "ready" },
+        state,
       });
     },
     [scope],
   );
+  const publish = useCallback(
+    (value: T) => replace({ value, status: "ready" }),
+    [replace],
+  );
+  const deny = useCallback(
+    () => replace({ value: null, status: "forbidden" }),
+    [replace],
+  );
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  const scoped = result?.scope === scope ? result : null;
+  const current = scoped?.attempt === attempt ? scoped : null;
   const state: WorkspaceRead<T> =
-    result && scope === result.scope
-      ? result.attempt === attempt
-        ? result.state
-        : { ...result.state, status: "refreshing" }
-      : { value: null, status: "loading" };
-  return { state, retry, publish };
+    current?.state ??
+    (scoped
+      ? { ...scoped.state, status: "refreshing" }
+      : { value: null, status: "loading" });
+  return { state, confirmation: current?.confirmation, retry, publish, deny };
 }
 
 export function useAccountPolicy(
@@ -109,7 +120,7 @@ export function useAccountPolicy(
         : null,
     [connection, directory],
   );
-  const user = useWorkspaceRead<SidebarPreferences>(
+  const user = useWorkspaceRead<SidebarPreferences, void>(
     scope,
     false,
     readUser,

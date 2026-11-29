@@ -1,3 +1,4 @@
+import type { KeyboardEvent, MouseEvent } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { conversationRow } from "../mattermost/sidebar-rows.ts";
 import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
@@ -48,10 +49,14 @@ export function SidebarConversationRow({
   row,
   language,
   choose,
+  picked,
+  pick,
 }: {
   row: ReturnType<typeof conversationRow>;
   language: EntryLanguage;
-  choose: (id: string) => void;
+  choose: (id: string, event: MouseEvent<HTMLButtonElement>) => void;
+  picked?: boolean;
+  pick?: (event: KeyboardEvent<HTMLButtonElement>) => void;
 }) {
   const text = workspaceCopy[language];
   const hasMentions = row.mentions > 0;
@@ -77,7 +82,10 @@ export function SidebarConversationRow({
       aria-current={row.current ? "page" : undefined}
       data-surface={row.current ? "selected-navigation" : undefined}
       data-unread={row.unread || undefined}
-      onClick={() => choose(row.id)}
+      aria-pressed={picked || undefined}
+      data-picked={picked || undefined}
+      onClick={(event) => choose(row.id, event)}
+      onKeyDown={pick}
     >
       {row.archived ? (
         <RowIcon name="archive" title={text.archived} />

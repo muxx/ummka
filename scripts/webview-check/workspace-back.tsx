@@ -23,6 +23,7 @@ import {
   checkRowPermalink,
   openThreadFromMessageMenu,
 } from "./published-post-actions.ts";
+import { checkSidebarCategory } from "./sidebar-category.ts";
 import { withVisibleTestWindow } from "./visible-window.ts";
 
 export function inspectChannelTable(table: ReturnType<typeof within>) {
@@ -548,6 +549,9 @@ export async function checkDesktopBack(port: string, server: string) {
   );
   await fixtureStep("channel-favorite", () =>
     checkChannelFavorite(host, channel, false),
+  );
+  await fixtureStep("sidebar-custom-category", () =>
+    checkSidebarCategory(host, channel, false),
   );
   await fixtureStep("browser-set-own-presence", () =>
     withVisibleTestWindow(() => checkOwnPresenceMenu(host, channel, port)),

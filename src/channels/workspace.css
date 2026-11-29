@@ -8,7 +8,9 @@
 .workspace-categories section {
   margin-block: 8px 12px;
 }
-.workspace-categories h2 {
+.workspace-categories
+  :is(.workspace-category__heading, .direct-message-category)
+  > h2 {
   margin: 0;
   padding: 5px 9px;
   font-size: 0.77rem;

@@ -7,7 +7,6 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -39,10 +38,6 @@ import { effectiveWorkspacePreferences } from "../mattermost/workspace-preferenc
 import { ArchiveTeamChannelDialog } from "./ArchiveTeamChannelDialog.tsx";
 import { archiveTeamChannelCopy } from "./archive-team-channel-copy.ts";
 import { ChannelBookmarksPanel } from "./ChannelBookmarksPanel.tsx";
-import {
-  SidebarFavoriteMenu,
-  SidebarFavoriteTrigger,
-} from "./ChannelFavorite.tsx";
 import { ChannelFilesPanel } from "./ChannelFilesPanel.tsx";
 import {
   ChannelInformationButton,
@@ -117,8 +112,6 @@ import {
   publishedOriginLink,
 } from "./published-reading-history.ts";
 import { ResultTraversalBar } from "./ResultTraversalBar.tsx";
-import { SidebarConversationRow } from "./SidebarConversationRow.tsx";
-import { StartConversationCategoryMenu } from "./StartConversationCategoryMenu.tsx";
 import { StartConversationDialog } from "./StartConversationDialog.tsx";
 import { searchCopy } from "./search-copy.ts";
 import { SearchPostHighlight } from "./search-post-highlight.ts";
@@ -142,6 +135,7 @@ import {
 import { useChannelFavorites } from "./use-channel-favorites.ts";
 import { useChannelTimeline } from "./use-channel-timeline.ts";
 import { useComposerFileWorkspace } from "./use-composer-file-workspace.ts";
+import { useCustomSidebarCategories } from "./use-custom-sidebar-categories.ts";
 import { useInfoRead } from "./use-info-read.ts";
 import {
   OwnPublishedPost,
@@ -149,6 +143,7 @@ import {
 } from "./use-own-published-post.ts";
 import { useReopenConversation } from "./use-reopen-conversation.ts";
 import { useResultChannelIdentities } from "./use-result-channel-identities.ts";
+import { useSidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
 import { useWorkspaceBack } from "./use-workspace-back.ts";
 import { useWorkspaceCollections } from "./use-workspace-collections.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
@@ -156,6 +151,7 @@ import { useTeamRoles, useWorkspaceRead } from "./use-workspace-read.ts";
 import { useWorkspaceSearch } from "./use-workspace-search.tsx";
 import { useWorkspaceThreadInbox } from "./use-workspace-thread-inbox.ts";
 import { useWorkspaceQuickSwitch } from "./WorkspaceQuickSwitch.tsx";
+import { WorkspaceSidebar } from "./WorkspaceSidebar.tsx";
 import { workspaceCopy } from "./workspace-copy.ts";
 import { openingChannel, workspaceProfileQuery } from "./workspace-data.ts";
 import "./workspace.css";
@@ -173,134 +169,6 @@ function roomHeading(name: string, kind?: string) {
   return kind === "O" || kind === "P" ? `# ${name}` : name;
 }
 
-type Sections = ReturnType<typeof visibleSidebar>;
-function Sidebar({
-  sections,
-  choose,
-  startConversation,
-  favorite,
-  compact,
-  language,
-}: {
-  sections: Sections;
-  favorite: ReturnType<typeof useChannelFavorites>;
-  compact: boolean;
-  choose: (id: string) => void;
-  startConversation: (opener: HTMLButtonElement) => void;
-  language: EntryLanguage;
-}) {
-  const text = workspaceCopy[language],
-    prefix = useId();
-  const root = useRef<HTMLElement>(null);
-  const [menu, setMenu] = useState<{
-    room: string;
-    section: string;
-    opener: HTMLButtonElement;
-  } | null>(null);
-  const row =
-    menu &&
-    sections
-      .flatMap((section) => section.rows)
-      .find(({ id }) => id === menu.room);
-  const openAction =
-    !compact && row && favorite.action(row.id, row.kind, row.archived);
-  const anchor = () => {
-    if (!menu) return null;
-    if (menu.opener.isConnected) return menu.opener;
-    return (
-      root.current?.querySelector<HTMLButtonElement>(
-        `[data-sidebar-favorite="${CSS.escape(menu.room)}"]`,
-      ) ?? null
-    );
-  };
-  useLayoutEffect(() => {
-    if (menu && !openAction) setMenu(null);
-  }, [menu, openAction]);
-  return (
-    <section
-      ref={root}
-      className="workspace-categories"
-      aria-label={text.sidebar}
-    >
-      {sections
-        .filter(
-          (section) =>
-            section.rows.length ||
-            section.kind === "direct_messages" ||
-            section.kind === "custom" ||
-            section.kind === "managed",
-        )
-        .map((section, i) => (
-          <section key={section.id} aria-labelledby={`${prefix}-${i}`}>
-            {section.kind === "direct_messages" ? (
-              <div className="direct-message-category">
-                <h2 id={`${prefix}-${i}`}>{section.title}</h2>
-                <StartConversationCategoryMenu
-                  language={language}
-                  start={startConversation}
-                />
-              </div>
-            ) : (
-              <h2 id={`${prefix}-${i}`}>{section.title}</h2>
-            )}
-            <ul>
-              {section.rows.map((row) => {
-                const action =
-                  !compact && favorite.action(row.id, row.kind, row.archived);
-                return (
-                  <li
-                    key={row.id}
-                    className={
-                      action ? "sidebar-conversation-actions" : undefined
-                    }
-                  >
-                    <SidebarConversationRow
-                      row={row}
-                      language={language}
-                      choose={choose}
-                    />
-                    {action && (
-                      <SidebarFavoriteTrigger
-                        channelId={row.id}
-                        title={row.displayName}
-                        kind={row.kind}
-                        language={language}
-                        expanded={
-                          menu?.room === row.id &&
-                          (menu.section === section.id ||
-                            !menu.opener.isConnected)
-                        }
-                        menuId={`${prefix}-favorite`}
-                        show={(opener) => {
-                          setMenu({
-                            room: row.id,
-                            section: section.id,
-                            opener,
-                          });
-                          favorite.openMenu();
-                        }}
-                      />
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        ))}
-      {row && openAction && (
-        <SidebarFavoriteMenu
-          id={`${prefix}-favorite`}
-          title={row.displayName}
-          kind={row.kind}
-          language={language}
-          action={openAction}
-          anchor={anchor}
-          dismiss={() => setMenu(null)}
-        />
-      )}
-    </section>
-  );
-}
 function Notice({
   message,
   retry,
@@ -671,8 +539,13 @@ export function ChannelsWorkspace({
     () => connection.readTeamSidebar(team.id),
     [connection, team.id],
   );
+  const sidebarReadAttempt = useRef(0);
   const refresh = useCallback(
-    (signal: AbortSignal) => connection.refreshTeamSidebar(team.id, signal),
+    async (signal: AbortSignal) => {
+      const attempt = ++sidebarReadAttempt.current;
+      const stored = await connection.refreshTeamSidebar(team.id, signal);
+      return stored ? attempt : undefined;
+    },
     [connection, team.id],
   );
   const directory = useWorkspaceRead(directoryScope, online, read, refresh);
@@ -753,16 +626,36 @@ export function ChannelsWorkspace({
     },
     [publishSidebar],
   );
+  const sidebarCatalog = useSidebarCategoryCatalog({
+    connection,
+    teamId: team.id,
+    online,
+    snapshot,
+    unavailable: !["ready", "loading", "refreshing"].includes(status),
+    publish: publishFavoriteSidebar,
+    deny: directory.deny,
+    sessionIssue,
+  });
   const favorite = useChannelFavorites({
     connection,
     teamId: team.id,
     online,
     snapshot,
-    catalogUnavailable: !["ready", "loading", "refreshing"].includes(status),
+    catalog: sidebarCatalog,
     confirmedCatalog: status === "ready" ? published : null,
     language,
-    publish: publishFavoriteSidebar,
-    sessionIssue,
+  });
+  const customCategories = useCustomSidebarCategories({
+    connection,
+    teamId: team.id,
+    online,
+    denied: directoryDenied,
+    sidebar: published,
+    confirmed: status === "ready" ? published : null,
+    readRevision: directory.confirmation ?? 0,
+    readAttempt: sidebarReadAttempt,
+    catalog: sidebarCatalog,
+    language,
   });
   const reopenFavoriteMenu = () => {
     favorite.openMenu();
@@ -1870,11 +1763,22 @@ export function ChannelsWorkspace({
           !!policyIssue,
         )}
       {settings && (
-        <Sidebar
+        <WorkspaceSidebar
+          key={directoryScope}
+          categories={customCategories}
+          catalog={sidebarCatalog}
           sections={sections}
           language={language}
           choose={choose}
           compact={compact}
+          currentRoomIn={(id) =>
+            channel &&
+            snapshot?.data.categories
+              .find((category) => category.id === id)
+              ?.channelIds.includes(channel.id)
+              ? channelTitle
+              : undefined
+          }
           favorite={{ ...favorite, openMenu: reopenFavoriteMenu }}
           startConversation={(opener) => setRecipientDialog({ opener })}
         />
@@ -2946,6 +2850,7 @@ export function ChannelsWorkspace({
     Boolean(editingChannel) ||
     Boolean(ownedArchive) ||
     notification !== null ||
+    Boolean(customCategories.editor) ||
     workspace.messages.dialogOpen ||
     Boolean(attachments.selected) ||
     Boolean(reader.opening) ||
@@ -4637,6 +4542,27 @@ export function ChannelsWorkspace({
           </div>
         )}
       </div>
+      <span
+        className="workspace-presence-announcement"
+        role="status"
+        aria-atomic="true"
+      >
+        {customCategories.notice && (
+          <span key={customCategories.notice.sequence}>
+            {customCategories.notice.message}
+          </span>
+        )}
+      </span>
+      {customCategories.notice?.shown && (
+        <div
+          key={customCategories.notice.sequence}
+          className="post-action-notice workspace-feedback"
+          data-shown={true}
+          aria-hidden="true"
+        >
+          <span>{customCategories.notice.message}</span>
+        </div>
+      )}
       {archiveNotice && (
         <div className="post-action-notice" role="status">
           {archiveNotice}

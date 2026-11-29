@@ -602,6 +602,56 @@ export async function checkSidebarReads(
     [],
   );
   await actions.removeCustomCategory(teamId, edited.id);
+  for (const method of ["POST", "DELETE"] as const) {
+    for (const applied of [true, false]) {
+      const name = `Recovery ${method} ${applied}`;
+      const existing =
+        method === "DELETE"
+          ? await actions.createCustomCategory(teamId, name, [])
+          : null;
+      const traffic: string[] = [];
+      const transport = new Configuration({
+        basePath: base,
+        accessToken: token,
+        fetchApi: async (url, init) => {
+          const verb = String(init?.method);
+          traffic.push(verb);
+          if (verb !== method) return fetch(url, init);
+          if (applied) {
+            const response = await fetch(url, init);
+            assert.equal(response.status, 200);
+            await response.arrayBuffer();
+          }
+          throw new TypeError("The test discarded the category response.", {
+            cause: "network",
+          });
+        },
+      });
+      const recovering = accountSidebarCategories(
+        transport,
+        userId,
+        (operation, signal) =>
+          operation(signal ?? new AbortController().signal),
+      );
+      await assert.rejects(
+        existing
+          ? recovering.removeCustomCategory(teamId, existing.id)
+          : recovering.createCustomCategory(teamId, name, []),
+      );
+      const saved = await new ChannelsApi(
+        transport,
+      ).getSidebarCategoriesForTeamForUser(scope);
+      const row = saved.categories?.find((item) =>
+        existing ? item.id === existing.id : item.displayName === name,
+      );
+      assert.equal(Boolean(row), existing ? !applied : applied);
+      assert.deepEqual(traffic, [method, "GET"]);
+      if (row) {
+        assert.ok(row.id);
+        await actions.removeCustomCategory(teamId, row.id);
+      }
+    }
+  }
   assert.deepEqual(
     await observer.getSidebarCategoriesForTeamForUser(scope),
     observerBefore,

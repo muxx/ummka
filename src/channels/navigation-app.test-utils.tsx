@@ -234,6 +234,8 @@ export function fixture({
       return true;
     }),
     readTeamSidebar: vi.fn<Account["readTeamSidebar"]>(readSidebar),
+    createCustomCategory: vi.fn<Account["createCustomCategory"]>(),
+    removeCustomCategory: vi.fn<Account["removeCustomCategory"]>(),
     moveSidebarChannels: vi
       .fn<Account["moveSidebarChannels"]>()
       .mockResolvedValue(undefined),

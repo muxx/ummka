@@ -4045,6 +4045,27 @@ export function webviewServers(
       );
       assert.equal(liveVisibility.favoriteWrites, 2);
       assert.equal(liveVisibility.townFavorite, false);
+      assert.equal(liveVisibility.customCategoryWrites, 2);
+      const categoryCreate = visits.indexOf("live-category-create");
+      const categoryDelete = visits.indexOf("live-category-delete");
+      assert.ok(categoryCreate >= 0 && categoryDelete > categoryCreate);
+      assert.equal(
+        visits
+          .slice(categoryCreate, categoryDelete)
+          .filter((visit) => visit === "live-categories").length,
+        2,
+        "the create receipt reads the previous and then the confirmed catalog",
+      );
+      assert.equal(liveVisibility.customCategoryPresent, false);
+      expected.push(
+        "live-category-create",
+        "live-category-delete",
+        ...Array.from({ length: 3 }, () => [
+          "live-categories",
+          "live-channels",
+          "live-members",
+        ]).flat(),
+      );
       expected.push(
         // The signed favorite controller reads the team's assignments on entry.
         "live-config/client",

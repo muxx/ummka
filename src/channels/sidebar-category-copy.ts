@@ -1,0 +1,140 @@
+export const categoryNameLimit = 22;
+
+export const sidebarCategoryCopy = {
+  en: {
+    menu: (name: string) => `Actions for ${name}`,
+    create: "New category",
+    createButton: "Create",
+    remove: "Delete category",
+    removeButton: "Delete",
+    move: "Move to…",
+    name: "Category name",
+    cancel: "Cancel",
+    back: "Back",
+    close: "Close",
+    done: "Done",
+    creating: "Creating…",
+    removing: "Deleting…",
+    checking: "Checking…",
+    check: "Check the list",
+    createdTitle: (name: string) => `Category “${name}” created`,
+    removedTitle: (name: string) => `Category “${name}” deleted`,
+    updateFailed: "Could not update the category list.",
+    count: (length: number) =>
+      `${length} of 22${length > 22 ? ` — ${length - 22} over` : ""}`,
+    tooLong: (over: number) =>
+      `The name exceeds 22 characters. Remove ${over}.`,
+    unique: "Enter a unique name.",
+    refusedCreate: "The server declined the request. Try again.",
+    refusedDelete:
+      "The server declined the request. The category is still there.",
+    offlineCreate:
+      "No connection. Create the category when the connection returns.",
+    offlineDelete:
+      "No connection. Delete the category when the connection returns.",
+    pendingCreate: (name: string) =>
+      `“${name}” is already being created. Wait for the server response.`,
+    pendingDelete: (name: string) =>
+      `“${name}” is already being deleted. Wait for the server response.`,
+    lostCreate: (name: string) =>
+      `The connection dropped before the server responded. “${name}” may have been created. Repeating could create a duplicate. We’ll check the list when the connection returns.`,
+    lostDelete:
+      "The connection dropped before the server responded. The category may have been deleted. Try again when the connection returns.",
+    checkingOffline: "No connection. We’ll check when it returns.",
+    checkFailed: "Could not read the list. Try checking again.",
+    listFound: (name: string) =>
+      `The server’s category list includes “${name}”.`,
+    listMissing: (name: string) =>
+      `The updated category list does not include “${name}”. You can create it again.`,
+    listStill: (name: string) =>
+      `“${name}” is still in the server’s list. Delete it again if needed.`,
+    listRemoved: (name: string) =>
+      `The updated category list does not include “${name}”.`,
+    created: (name: string) => `Category “${name}” created.`,
+    left: (names: string[]) =>
+      ` The server left ${names.map((name) => `“${name}”`).join(", ")} in place.`,
+    removed: (name: string) =>
+      `Category “${name}” deleted. Channels moved to Channels and conversations to Direct messages.`,
+    deleteTitle: (name: string) => `Delete category “${name}”?`,
+    deleteNote:
+      "Channels will move to Channels and conversations to Direct messages. You will stay in the channels and keep your messages.",
+    keepDraft: (name: string) => ` “${name}” will stay open with its draft.`,
+    createFailed: (name: string) =>
+      `Could not create “${name}”. The server declined the request.`,
+    deleteFailed: (name: string) => `Could not delete “${name}”.`,
+    managed: "Channels in managed categories cannot be moved.",
+    readRights: "Checking where channels can be moved…",
+    noRights: "Could not check where channels can be moved.",
+    unavailable: "The category or channels are no longer available.",
+    selected: (count: number) => `Selected: ${count}`,
+    selectionCleared: "Selection cleared.",
+  },
+  ru: {
+    menu: (name: string) => `Действия категории «${name}»`,
+    create: "Новая категория",
+    createButton: "Создать",
+    remove: "Удалить категорию",
+    removeButton: "Удалить",
+    move: "Переместить в…",
+    name: "Название категории",
+    cancel: "Отмена",
+    back: "Назад",
+    close: "Закрыть",
+    done: "Готово",
+    creating: "Создаём…",
+    removing: "Удаляем…",
+    checking: "Проверяем…",
+    check: "Проверить список",
+    createdTitle: (name: string) => `Категория «${name}» создана`,
+    removedTitle: (name: string) => `Категория «${name}» удалена`,
+    updateFailed: "Не удалось обновить список категорий.",
+    count: (length: number) =>
+      `${length} из 22${length > 22 ? ` — на ${length - 22} больше` : ""}`,
+    tooLong: (over: number) =>
+      `Название длиннее 22 знаков: сократите на ${over}.`,
+    unique: "Введите уникальное название.",
+    refusedCreate: "Не создали: сервер отказал. Попробуйте ещё раз.",
+    refusedDelete: "Не удалили: сервер отказал. Категория на месте.",
+    offlineCreate:
+      "Нет связи: категорию не создали. Создайте её, когда связь вернётся.",
+    offlineDelete:
+      "Нет связи: категорию не удалили. Удалите её, когда связь вернётся.",
+    pendingCreate: (name: string) =>
+      `Категорию «${name}» уже создаём: дождитесь ответа сервера.`,
+    pendingDelete: (name: string) =>
+      `Категорию «${name}» уже удаляем: дождитесь ответа сервера.`,
+    lostCreate: (name: string) =>
+      `Связь пропала до ответа сервера: категория «${name}» могла создаться. Повторять не будем, иначе появится вторая. Список категорий проверим, когда связь вернётся.`,
+    lostDelete:
+      "Связь пропала до ответа сервера: удалена ли категория, неизвестно. Повторите удаление, когда связь вернётся.",
+    checkingOffline: "Нет связи: проверим, когда она вернётся.",
+    checkFailed: "Список не прочитали. Попробуйте проверить ещё раз.",
+    listFound: (name: string) =>
+      `Список категорий обновлён с сервера: «${name}» в нём есть.`,
+    listMissing: (name: string) =>
+      `Список категорий обновлён с сервера: «${name}» в нём нет. Можно создать её снова.`,
+    listStill: (name: string) =>
+      `Список категорий обновлён с сервера: «${name}» на месте. Удалите её ещё раз, если нужно.`,
+    listRemoved: (name: string) =>
+      `Список категорий обновлён с сервера: «${name}» в нём нет.`,
+    created: (name: string) => `Категория «${name}» создана.`,
+    left: (names: string[]) =>
+      ` Сервер не перенёс ${names.map((name) => `«${name}»`).join(", ")}: ${names.length > 1 ? "они остались" : "остался"} на прежнем месте.`,
+    removed: (name: string) =>
+      `Категория «${name}» удалена. Каналы — в «Каналах», беседы — в «Личных сообщениях».`,
+    deleteTitle: (name: string) => `Удалить категорию «${name}»?`,
+    deleteNote:
+      "Каналы вернутся в «Каналы», беседы — в «Личные сообщения». Из каналов вы не выйдете, переписка сохранится.",
+    keepDraft: (name: string) =>
+      ` «${name}» останется открытым, черновик — в поле.`,
+    createFailed: (name: string) =>
+      `Категорию «${name}» не создали: сервер отказал.`,
+    deleteFailed: (name: string) => `Категорию «${name}» не удалили.`,
+    managed: "Каналы управляемых категорий нельзя перемещать.",
+    readRights: "Проверяем, куда можно переместить каналы…",
+    noRights: "Не удалось проверить, куда можно переместить каналы.",
+    unavailable: "Категория или каналы больше недоступны.",
+    selected: (count: number) => `Выбрано: ${count}`,
+    selectionCleared: "Выбор снят.",
+  },
+};
