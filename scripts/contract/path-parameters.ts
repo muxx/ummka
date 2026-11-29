@@ -46,6 +46,8 @@ export function checkPathParameters(
       segment === "{channel_id}" ||
       segment === "{bookmark_id}" ||
       segment === "{category_id}" ||
+      segment === "{category}" ||
+      segment === "{preference_name}" ||
       segment === "{post_id}" ||
       segment === "{thread_id}" ||
       segment === "{file_id}" ||

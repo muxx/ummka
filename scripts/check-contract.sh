@@ -335,6 +335,13 @@ savedPreferences satisfies Preference[];
 savedPreferences?.[0]?.value satisfies string | undefined;
 // @ts-expect-error Preference values remain strings.
 savedPreferences?.[0]?.value satisfies boolean | undefined;
+const exactPreference = await preferences.getPreferencesByCategoryByName({
+    userId: "me", category: "direct_channel_show", preferenceName: "peer"
+});
+exactPreference satisfies Preference;
+exactPreference.value satisfies string | undefined;
+// @ts-expect-error The exact preference read requires its name.
+preferences.getPreferencesByCategoryByName({ userId: "me", category: "direct_channel_show" });
 (await channels.getChannel({ channelId: "channel" })).deleteAt satisfies number | undefined;
 // @ts-expect-error A channel ID is required.
 channels.getChannel({});

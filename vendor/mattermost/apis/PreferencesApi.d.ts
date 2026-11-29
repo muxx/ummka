@@ -8,6 +8,11 @@ export interface DeletePreferencesRequest {
 export interface GetPreferencesRequest {
     userId: string;
 }
+export interface GetPreferencesByCategoryByNameRequest {
+    userId: string;
+    category: string;
+    preferenceName: string;
+}
 export interface UpdatePreferencesRequest {
     userId: string;
     preference: Array<Preference>;
@@ -19,6 +24,9 @@ export declare class PreferencesApi extends runtime.BaseAPI {
     getPreferencesRequestOpts(requestParameters: GetPreferencesRequest): Promise<runtime.RequestOpts>;
     getPreferencesRaw(requestParameters: GetPreferencesRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Array<Preference> | null>>;
     getPreferences(requestParameters: GetPreferencesRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<Preference> | null>;
+    getPreferencesByCategoryByNameRequestOpts(requestParameters: GetPreferencesByCategoryByNameRequest): Promise<runtime.RequestOpts>;
+    getPreferencesByCategoryByNameRaw(requestParameters: GetPreferencesByCategoryByNameRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Preference>>;
+    getPreferencesByCategoryByName(requestParameters: GetPreferencesByCategoryByNameRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Preference>;
     updatePreferencesRequestOpts(requestParameters: UpdatePreferencesRequest): Promise<runtime.RequestOpts>;
     updatePreferencesRaw(requestParameters: UpdatePreferencesRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<StatusOK>>;
     updatePreferences(requestParameters: UpdatePreferencesRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<StatusOK>;

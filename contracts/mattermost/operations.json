@@ -269,6 +269,14 @@
     "id": "GetPreferences"
   },
   {
+    "file": "preferences.yaml",
+    "method": "GET",
+    "path": "/api/v4/users/{user_id}/preferences/{category}/name/{preference_name}",
+    "id": "GetPreferencesByCategoryByName",
+    "selfOnly": true,
+    "noQuery": true
+  },
+  {
     "file": "users.yaml",
     "method": "GET",
     "path": "/api/v4/users",

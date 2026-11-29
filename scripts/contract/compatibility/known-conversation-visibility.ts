@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   closeKnownConversation,
+  readKnownConversationVisibility,
   reopenKnownConversation,
 } from "../../../src/mattermost/known-conversation-visibility.ts";
 import { loadTeamDirectory } from "../../../src/mattermost/navigation-data.ts";
@@ -8,10 +9,11 @@ import { projectTeamSidebar } from "../../../src/mattermost/team-sidebar.ts";
 import { sidebarPreferences } from "../../../src/mattermost/workspace-preferences.ts";
 import {
   ChannelsApi,
-  type Configuration,
+  Configuration,
   PostsApi,
   type Preference,
   PreferencesApi,
+  ResponseError,
 } from "../../../vendor/mattermost/index.js";
 
 export async function checkKnownConversationVisibility(
@@ -37,6 +39,48 @@ export async function checkKnownConversationVisibility(
     { userId, category: "channel_open_time", name: groupId, value: "2" },
   ];
   const ownKeys = hidden(user.id, peer.id);
+  const cases = [
+    [directId, "direct_channel_show", peer.id],
+    [groupId, "group_channel_show", groupId],
+  ] as const;
+  const address = (category: string, name: string) =>
+    `${user.config.basePath}/api/v4/users/me/preferences/${category}/name/${name}`;
+  const reads: { url: string; method?: string; body?: BodyInit | null }[] = [];
+  const exactConfig = new Configuration({
+    basePath: user.config.basePath,
+    accessToken: user.config.accessToken,
+    fetchApi: (target, init) => {
+      reads.push({
+        url: String(target),
+        method: init?.method,
+        body: init?.body,
+      });
+      return fetch(target, init);
+    },
+  });
+  await mine.deletePreferences({ ...me, preference: ownKeys.slice(0, 2) });
+  const sidebar = projectTeamSidebar(
+    await loadTeamDirectory(user.config, user.id, teamId),
+  );
+  const readVisibility = (channelId: string) =>
+    readKnownConversationVisibility(exactConfig, user.id, channelId, sidebar);
+  function assertExactGet(category: string, name: string) {
+    assert.deepEqual(reads.splice(0), [
+      { url: address(category, name), method: "GET", body: undefined },
+    ]);
+  }
+  const peerAtStart = await theirs.getPreferences(me);
+  for (const [id, category, name] of cases) {
+    const missing = await readVisibility(id).catch((error: unknown) => error);
+    assert.ok(missing instanceof ResponseError);
+    assert.equal(missing.response.status, 400);
+    assert.equal(
+      (await missing.response.json()).id,
+      "app.preference.get.app_error",
+    );
+    assertExactGet(category, name);
+  }
+  assert.deepEqual(await theirs.getPreferences(me), peerAtStart);
   await mine.updatePreferences({ ...me, preference: ownKeys });
   await theirs.updatePreferences({
     ...me,
@@ -47,9 +91,6 @@ export async function checkKnownConversationVisibility(
   const current = sidebarPreferences(user.id, before);
   assert.equal(current.directShown[peer.id], undefined);
   assert.equal(current.groupShown[groupId], undefined);
-  const sidebar = projectTeamSidebar(
-    await loadTeamDirectory(user.config, user.id, teamId),
-  );
   const started = Date.now();
   for (const id of [directId, groupId]) {
     assert.equal(
@@ -94,6 +135,20 @@ export async function checkKnownConversationVisibility(
     new Set((await read(theirs)).map((p) => JSON.stringify(p))),
     new Set(peerBefore.map((p) => JSON.stringify(p))),
   );
+  for (const [id, category, name] of cases) {
+    assert.equal(await readVisibility(id), "open");
+    assertExactGet(category, name);
+    const denied = await theirs
+      .getPreferencesByCategoryByName({
+        userId: user.id,
+        category,
+        preferenceName: name,
+      })
+      .catch((error: unknown) => error);
+    assert.ok(denied instanceof ResponseError);
+    assert.equal(denied.response.status, 403);
+    assert.equal((await denied.response.json()).status_code, 403);
+  }
   const saved = sidebarPreferences(user.id, after);
   for (const id of [directId, groupId])
     assert.equal(
@@ -112,10 +167,6 @@ export async function checkKnownConversationVisibility(
   const ownerPosts = new PostsApi(user.config);
   const peerChannels = new ChannelsApi(peer.config);
   const peerPosts = new PostsApi(peer.config);
-  const cases = [
-    [directId, "direct_channel_show", peer.id],
-    [groupId, "group_channel_show", groupId],
-  ] as const;
   const prefs = (rows: Preference[]) =>
     new Set(rows.map((row) => JSON.stringify(row)));
 
@@ -152,6 +203,8 @@ export async function checkKnownConversationVisibility(
         await closeKnownConversation(user.config, user.id, channelId, sidebar),
         "confirmed",
       );
+      assert.equal(await readVisibility(channelId), "closed");
+      assertExactGet(category, name);
       const closed = await read(mine);
       assert.deepEqual(
         prefs(closed),
@@ -190,17 +243,20 @@ export async function checkKnownConversationVisibility(
         ),
         "confirmed",
       );
+      assert.equal(await readVisibility(channelId), "open");
+      assertExactGet(category, name);
       current = await read(mine);
       assert.equal(
         current.find((row) => row.category === category && row.name === name)
           ?.value,
         "true",
       );
+      assert.deepEqual(prefs(await read(theirs)), prefs(peerVisible));
     }
   } finally {
     await theirs.updatePreferences({ ...me, preference: peerKeys.slice(0, 2) });
   }
   console.log(
-    `Mattermost ${version} verified that closing both DM and group changed only one owner key, kept timestamps, categories, both memberships and post access, left the other user's visible preferences intact, and reopened normally.`,
+    `Mattermost ${version} verified that closing both DM and group changed only one owner key, kept timestamps, categories, both memberships and post access, left the other user's visible preferences intact, and reopened normally. One exact GET per D/G lookup distinguished HTTP 400 from confirmed false and true, and reading a different user's preference returned 403.`,
   );
 }
