@@ -548,12 +548,7 @@ export function ChannelsWorkspace({
     },
     [connection, team.id],
   );
-  const directory = useWorkspaceRead<TeamSidebar>(
-    directoryScope,
-    online,
-    read,
-    refresh,
-  );
+  const directory = useWorkspaceRead(directoryScope, online, read, refresh);
   const roles = useTeamRoles(
     connection,
     team,
