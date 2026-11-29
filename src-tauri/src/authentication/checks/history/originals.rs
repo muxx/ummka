@@ -1,8 +1,15 @@
 //! Both platform hosts use their real credential store and a disposable signed HTTPS installation.
+mod images;
+
 use super::{CheckResult, NativeAuthentication, Path, USER, sessions};
 use crate::credentials::Removal;
 use crate::rest::{
-    RestConnection, TransportError, file_transfer::FileTransferError, original_cache::OriginalError,
+    RestConnection, TransportError,
+    file_transfer::{
+        FileRepresentation::{Original, Preview, Thumbnail},
+        FileTransferError,
+    },
+    original_cache::OriginalError,
 };
 use crate::sessions::AccountSessions;
 use reqwest::{Method, Request};
@@ -146,6 +153,15 @@ pub(super) async fn check(client: &NativeAuthentication, base: &str, root: &Path
     assert!(ended.is_err());
     assert!(current_cache.open(&hold).await?.is_none());
     assert_digest(&mut current_cache.obtain(&hold, &cancel).await?)?;
+    images::check(client, base, &current_cache).await?;
+    let image = images::IMAGE;
+    let other_user = "Ubc01234567890123456789012";
+    assert!(matches!(
+        RestConnection::with_client(&site, || Ok(client.http.clone()))?
+            .for_account(&restored, other_user)
+            .await,
+        Err(TransportError::SessionUnavailable)
+    ));
     let peer_site = format!("{base}/PeerCache%20Site");
     restored
         .activate(&peer_site, USER, "original-fixture-PeerCache")
@@ -153,24 +169,91 @@ pub(super) async fn check(client: &NativeAuthentication, base: &str, root: &Path
     let peer = connection(client, &restored, &peer_site).await?;
     let peer_cache = peer.original_cache(&restored).await?;
     assert!(peer_cache.open(&file).await?.is_none());
+    for representation in [Original, Thumbnail, Preview] {
+        assert!(
+            peer_cache
+                .open_representation(image, representation)
+                .await?
+                .is_none()
+        );
+    }
+    images::expect_text(
+        peer_cache
+            .obtain_representation(image, Thumbnail, &cancel)
+            .await?,
+        "PeerCache/v/thumbnail",
+    )?;
     assert_digest(&mut peer_cache.obtain(&file, &cancel).await?)?;
-    restored
-        .activate(&site, USER, "original-fixture-Cache")
-        .await?;
+    let late = "z".repeat(26);
+    let (old_result, ()) = tokio::try_join!(
+        async {
+            Check::Ok(
+                current_cache
+                    .obtain_representation(&late, Preview, &cancel)
+                    .await,
+            )
+        },
+        async {
+            images::signal(client, base, "stale-image").await?;
+            restored
+                .activate(&site, USER, "original-fixture-Cache")
+                .await?;
+            images::signal(client, base, "release-image").await
+        },
+    )?;
+    assert!(old_result.is_err());
     assert!(current_cache.open(&file).await.is_err());
     let replacement = connection(client, &restored, &site).await?;
     let replacement_cache = replacement.original_cache(&restored).await?;
+    assert!(
+        replacement_cache
+            .open_representation(&late, Preview)
+            .await?
+            .is_none()
+    );
+    images::expect_text(
+        replacement_cache
+            .obtain_representation(&late, Preview, &cancel)
+            .await?,
+        "Cache/z/preview",
+    )?;
     assert_digest(
         &mut replacement_cache
             .open(&file)
             .await?
             .ok_or("same user lost file")?,
     )?;
+    assert_digest(
+        &mut replacement_cache
+            .open(image)
+            .await?
+            .ok_or("same user lost image original")?,
+    )?;
+    for representation in [Thumbnail, Preview] {
+        assert!(
+            current_cache
+                .open_representation(image, representation)
+                .await
+                .is_err()
+        );
+    }
+    images::expect_text(
+        replacement_cache
+            .open_representation(image, Thumbnail)
+            .await?
+            .ok_or("same user lost thumbnail")?,
+        "Cache/v/thumbnail",
+    )?;
+    let borrowed_preview = replacement_cache
+        .open_representation(image, Preview)
+        .await?
+        .ok_or("same user lost preview")?;
     // Keep the credential when original cleanup fails, so the same explicit sign-out can finish.
     let blocked = root
         .join("original-writers")
         .join(own_scope.file_name().ok_or("cache scope")?);
-    fs::create_dir_all(blocked.parent().ok_or("writer root")?)?;
+    // Acquiring the preview in the new generation left an empty reservation directory.
+    fs::remove_dir(&blocked)?;
     fs::write(&blocked, "a file prevents removing the lock directory")?;
     assert_eq!(
         replacement.sign_out_on_device(&restored).await,
@@ -191,14 +274,46 @@ pub(super) async fn check(client: &NativeAuthentication, base: &str, root: &Path
         replacement.sign_out_on_device(&restored).await?,
         Removal::Removed
     );
+    images::expect_text(borrowed_preview, "Cache/v/preview")?;
+    restored
+        .activate(&site, other_user, "original-fixture-other-user")
+        .await?;
+    let other = RestConnection::with_client(&site, || Ok(client.http.clone()))?
+        .for_account(&restored, other_user)
+        .await?;
+    let other_cache = other.original_cache(&restored).await?;
+    for representation in [Original, Thumbnail, Preview] {
+        assert!(
+            other_cache
+                .open_representation(image, representation)
+                .await?
+                .is_none()
+        );
+    }
+    other.sign_out_on_device(&restored).await?;
     restored
         .activate(&site, USER, "original-fixture-Cache")
         .await?;
     let fresh = connection(client, &restored, &site).await?;
     let fresh_cache = fresh.original_cache(&restored).await?;
     assert!(fresh_cache.open(&file).await?.is_none());
+    for representation in [Original, Thumbnail, Preview] {
+        assert!(
+            fresh_cache
+                .open_representation(image, representation)
+                .await?
+                .is_none()
+        );
+    }
     assert!(replacement_cache.open(&file).await.is_err());
     assert_digest(&mut peer_cache.open(&file).await?.ok_or("peer lost file")?)?;
+    images::expect_text(
+        peer_cache
+            .open_representation(image, Thumbnail)
+            .await?
+            .ok_or("peer lost thumbnail")?,
+        "PeerCache/v/thumbnail",
+    )?;
     fresh.sign_out_on_device(&restored).await?;
     peer.sign_out_on_device(&restored).await?;
     #[cfg(target_os = "android")]
@@ -216,6 +331,14 @@ pub(super) async fn check(client: &NativeAuthentication, base: &str, root: &Path
                 | ("InvalidCache", Err(OriginalError::Policy(_)))
         ));
         assert!(denied_cache.open(&file).await?.is_none());
+        if provider == "NoCache" {
+            images::expect_text(
+                denied_cache
+                    .obtain_representation(&file, Thumbnail, &cancel)
+                    .await?,
+                "NoCache/a/thumbnail",
+            )?;
+        }
         denied.sign_out_on_device(&restored).await?;
     }
     Ok(())

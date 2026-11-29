@@ -1,4 +1,4 @@
-//! Account-owned native originals. Paths and file handles stay outside the WebView.
+//! Account-owned native attachment representations. Paths and files stay outside the WebView.
 use super::file_transfer::{FileRepresentation, FileTransferError};
 use super::mobile_file_policy::MobileFilePolicyError;
 use super::{RestConnection, TransportError, is_mattermost_id};
@@ -23,9 +23,9 @@ pub enum OriginalError {
 impl fmt::Display for OriginalError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Busy => f.write_str("This original is already being downloaded"),
+            Self::Busy => f.write_str("This attachment representation is already being downloaded"),
             Self::DownloadDisabled => f.write_str("Mobile file download is disabled"),
-            Self::Cancelled => f.write_str("Original file access was cancelled"),
+            Self::Cancelled => f.write_str("Attachment file access was cancelled"),
             Self::History(error) => error.fmt(f),
             Self::Transport(error) => error.fmt(f),
             Self::Transfer(error) => error.fmt(f),
@@ -92,8 +92,18 @@ impl OriginalCache<'_> {
 
     /// Open a finished original without a network request. The consumer releases the file on logout.
     pub async fn open(&self, file_id: &str) -> Result<Option<File>, OriginalError> {
-        let id = checked_id(file_id)?;
-        self.local(move |history| history.open_original(&id)).await
+        self.open_representation(file_id, FileRepresentation::Original)
+            .await
+    }
+
+    /// Open the ready bytes for this exact representation without contacting the server.
+    pub async fn open_representation(
+        &self,
+        file_id: &str,
+        representation: FileRepresentation,
+    ) -> Result<Option<File>, OriginalError> {
+        let key = cache_key(file_id, representation)?;
+        self.local(move |history| history.open_original(&key)).await
     }
 
     /// An explicit fetch. Only a cache miss performs a signed transfer and Android policy check.
@@ -102,7 +112,19 @@ impl OriginalCache<'_> {
         file_id: &str,
         cancel: &CancellationToken,
     ) -> Result<File, OriginalError> {
-        self.obtain_observed(file_id, cancel, |_, _| {}).await
+        self.obtain_representation(file_id, FileRepresentation::Original, cancel)
+            .await
+    }
+
+    /// Obtain the chosen representation. A miss requests exactly that signed route.
+    pub async fn obtain_representation(
+        &self,
+        file_id: &str,
+        representation: FileRepresentation,
+        cancel: &CancellationToken,
+    ) -> Result<File, OriginalError> {
+        self.obtain_with_progress(file_id, representation, cancel, |_, _| {})
+            .await
     }
 
     pub(crate) async fn obtain_observed(
@@ -111,11 +133,22 @@ impl OriginalCache<'_> {
         cancel: &CancellationToken,
         progress: impl FnMut(u64, Option<u64>),
     ) -> Result<File, OriginalError> {
-        let id = checked_id(file_id)?;
+        self.obtain_with_progress(file_id, FileRepresentation::Original, cancel, progress)
+            .await
+    }
+
+    async fn obtain_with_progress(
+        &self,
+        file_id: &str,
+        representation: FileRepresentation,
+        cancel: &CancellationToken,
+        progress: impl FnMut(u64, Option<u64>),
+    ) -> Result<File, OriginalError> {
+        let key = cache_key(file_id, representation)?;
         let owner = self.connection.lifetime();
         active(&owner, cancel)?;
         let start = self
-            .local(move |history| history.start_original(&id))
+            .local(move |history| history.start_original(&key))
             .await?;
         active(&owner, cancel)?;
         let (attempt, file) = match start {
@@ -123,7 +156,7 @@ impl OriginalCache<'_> {
             OriginalStart::Write(attempt, file) => (attempt, file),
         };
         #[cfg(target_os = "android")]
-        {
+        if representation == FileRepresentation::Original {
             let allowed = tokio::select! {
                 biased;
                 _ = owner.cancelled() => return Err(OriginalError::Cancelled),
@@ -137,7 +170,7 @@ impl OriginalCache<'_> {
             .connection
             .write_observed_attachment(
                 file_id,
-                FileRepresentation::Original,
+                representation,
                 tokio::fs::File::from_std(file),
                 cancel,
                 progress,
@@ -151,10 +184,41 @@ impl OriginalCache<'_> {
     }
 }
 
-fn checked_id(id: &str) -> Result<String, OriginalError> {
-    if is_mattermost_id(id) {
-        Ok(id.to_owned())
-    } else {
-        Err(OriginalError::Transport(TransportError::OperationDenied))
+fn cache_key(id: &str, representation: FileRepresentation) -> Result<String, OriginalError> {
+    if !is_mattermost_id(id) {
+        return Err(OriginalError::Transport(TransportError::OperationDenied));
+    }
+    // The original keeps its existing path. An ID cannot include the representation separator.
+    Ok(match representation {
+        FileRepresentation::Original => id.to_owned(),
+        FileRepresentation::Thumbnail => format!("thumbnail:{id}"),
+        FileRepresentation::Preview => format!("preview:{id}"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_representation_has_a_distinct_key_and_originals_keep_their_key() {
+        const ID: &str = "Abc01234567890123456789012";
+        let original = cache_key(ID, FileRepresentation::Original).unwrap();
+        let thumbnail = cache_key(ID, FileRepresentation::Thumbnail).unwrap();
+        let preview = cache_key(ID, FileRepresentation::Preview).unwrap();
+        assert_eq!(original, ID);
+        assert_ne!(thumbnail, original);
+        assert_ne!(preview, original);
+        assert_ne!(thumbnail, preview);
+        for representation in [
+            FileRepresentation::Original,
+            FileRepresentation::Thumbnail,
+            FileRepresentation::Preview,
+        ] {
+            assert!(matches!(
+                cache_key("../preview", representation),
+                Err(OriginalError::Transport(TransportError::OperationDenied))
+            ));
+        }
     }
 }
