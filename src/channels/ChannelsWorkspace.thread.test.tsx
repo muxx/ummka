@@ -338,6 +338,21 @@ function mount(
     ),
     refreshChannelHistory: vi.fn(),
     readPostFiles: vi.fn<Connection["readPostFiles"]>().mockResolvedValue([]),
+    refreshComposerPreferences: vi
+      .fn<Connection["refreshComposerPreferences"]>()
+      .mockResolvedValue({
+        formattingBarHidden: { post: null, comment: null, edit: null },
+        emojiTone: "default",
+      }),
+    readSavedComposerPreferences: vi
+      .fn<Connection["readSavedComposerPreferences"]>()
+      .mockResolvedValue({
+        formattingBarHidden: { post: null, comment: null, edit: null },
+        emojiTone: "default",
+      }),
+    updateEmojiTonePreference: vi
+      .fn<Connection["updateEmojiTonePreference"]>()
+      .mockResolvedValue("confirmed"),
     readRecentEmoji: vi
       .fn<Connection["readRecentEmoji"]>()
       .mockResolvedValue([]),
@@ -354,6 +369,7 @@ function mount(
       .fn<Connection["readCustomEmojiImage"]>()
       .mockResolvedValue({ kind: "missing" }),
     applyChannelPostEvents: vi.fn<Connection["applyChannelPostEvents"]>(),
+    refreshLivePostReactions: vi.fn<Connection["refreshLivePostReactions"]>(),
     readThreadPage,
     setThreadFollowing: vi
       .fn<Connection["setThreadFollowing"]>()
@@ -4029,6 +4045,61 @@ test.each(["inaccessible", "applied"] as const)(
   },
 );
 
+test("reaction notices schedule exact visible rows across both panes and leave the rest for opening", async () => {
+  const live = liveWorkspace(true, true);
+  await live.openThread();
+  const main = document.querySelector<HTMLElement>(
+    ".channels-conversation .timeline-scroll",
+  );
+  const thread = document.querySelector<HTMLElement>(".thread-feed");
+  if (!main || !thread) throw Error("Missing open history");
+  let secondVisible = false;
+  Object.defineProperty(main, "clientHeight", { value: 120 });
+  Object.defineProperty(thread, "clientHeight", { value: 120 });
+  for (const pane of [main, thread]) {
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 390, 120),
+    );
+    for (const row of pane.querySelectorAll<HTMLElement>("[data-post-id]"))
+      vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+        () =>
+          new DOMRect(
+            0,
+            row.dataset.postId === secondRoot.id && !secondVisible ? 200 : 10,
+            390,
+            30,
+          ),
+      );
+  }
+  const rootAddress = { channelId: general, postId: root.id };
+  const replyAddress = { channelId: general, postId: reply.id };
+  const hiddenAddress = { channelId: general, postId: secondRoot.id };
+  const otherChannel = { ...rootAddress, channelId: "z".repeat(26) };
+  const target = live.target();
+  await act(async () =>
+    target.apply(
+      {
+        kind: "reactions",
+        addresses: [rootAddress, replyAddress, hiddenAddress, otherChannel],
+      },
+      target.signal,
+    ),
+  );
+  expect(live.account.refreshLivePostReactions).toHaveBeenCalledWith(
+    [rootAddress, replyAddress],
+    target.signal,
+  );
+  live.account.refreshLivePostReactions.mockClear();
+  secondVisible = true;
+  fireEvent.scroll(main);
+  await waitFor(() =>
+    expect(live.account.refreshLivePostReactions).toHaveBeenCalled(),
+  );
+  const opened = live.account.refreshLivePostReactions.mock.lastCall?.[0];
+  expect(opened).toContainEqual(hiddenAddress);
+  expect(opened).not.toContainEqual(otherChannel);
+});
+
 test("changing the open root inside one channel cancels the previous focused event read", async () => {
   const live = liveWorkspace(true, true);
   await live.openThread();
@@ -5363,6 +5434,16 @@ test("channel, reply and published edit share only accepted emoji insertions", a
     id: "m".repeat(26),
     name: "fixture_party",
   } as const;
+  let savedTone = "default" as "default" | "1F3FF";
+  account.readSavedComposerPreferences.mockImplementation(async () => ({
+    formattingBarHidden: { post: null, comment: null, edit: null },
+    emojiTone: savedTone,
+  }));
+  account.updateEmojiTonePreference.mockImplementation(async (tone) => {
+    expect(tone).toBe("1F3FF");
+    savedTone = "1F3FF";
+    return "confirmed";
+  });
   const latest: RecentEmoji[] = [];
   account.readRecentEmoji.mockImplementation(async () => latest.slice());
   account.rememberRecentEmoji.mockImplementation(async (choice) => {
@@ -5413,7 +5494,15 @@ test("channel, reply and published edit share only accepted emoji insertions", a
   ] as unknown as DOMRectList);
   fireEvent.change(ordinary, { target: { value: "Unsent channel draft" } });
   ordinary.setSelectionRange(0, 6);
-  await pick(openPicker(ordinary), "thumbsup_dark_skin_tone", standard.name);
+  const channelPicker = openPicker(ordinary);
+  const tone = await channelPicker.findByRole("button", {
+    name: "Skin tone: default",
+  });
+  fireEvent.click(tone);
+  fireEvent.click(channelPicker.getByRole("radio", { name: "Dark" }));
+  await channelPicker.findByRole("button", { name: "Skin tone: dark" });
+  expect(account.rememberRecentEmoji).not.toHaveBeenCalled();
+  await pick(channelPicker, "thumbsup", standard.name);
   expect(ordinary.value).toBe("👍🏿 channel draft");
   expect(ordinary.selectionStart).toBe(4);
   fireEvent.click(
@@ -5431,6 +5520,7 @@ test("channel, reply and published edit share only accepted emoji insertions", a
   fireEvent.change(replyDraft, { target: { value: "Unsent reply draft" } });
   replyDraft.setSelectionRange(0, 6);
   const replyPicker = openPicker(replyDraft);
+  replyPicker.getByRole("button", { name: "Skin tone: dark" });
   const replyRecents = within(
     replyPicker.getByRole("rowgroup", { name: "Recent" }),
   );
@@ -5465,6 +5555,8 @@ test("channel, reply and published edit share only accepted emoji insertions", a
   ]).toEqual([2, 10, "backward"]);
   fireEvent.click(tools.getByRole("button", { name: "Insert emoji" }));
   const picker = screen.getByRole("dialog", { name: "Insert emoji" });
+  within(picker).getByRole("button", { name: "Skin tone: dark" });
+  expect(account.updateEmojiTonePreference).toHaveBeenCalledOnce();
   const editRecents = within(
     within(picker).getByRole("rowgroup", { name: "Recent" }),
   );
@@ -5478,25 +5570,27 @@ test("channel, reply and published edit share only accepted emoji insertions", a
   expect(picker.isConnected).toBe(true);
   expect(account.editOwnPostMessage).not.toHaveBeenCalled();
   fireEvent.change(search, { target: { value: "clap" } });
-  const option = await within(picker).findByRole("gridcell", { name: "clap" });
+  const option = await within(picker).findByRole("gridcell", {
+    name: "clap_dark_skin_tone",
+  });
   fireEvent.click(option);
-  expect(changed.value).toBe("**👏** reply");
-  expect(changed.selectionStart).toBe(4);
+  expect(changed.value).toBe("**👏🏿** reply");
+  expect(changed.selectionStart).toBe(6);
   await pick(openPicker(changed), "thumbsup_dark_skin_tone", standard.name);
-  expect(changed.value).toBe("**👏👍🏿** reply");
+  expect(changed.value).toBe("**👏🏿👍🏿** reply");
   expect(ordinary.value).toBe("👍🏿 channel draft");
   expect(replyDraft.value).toBe(":fixture_party: reply draft");
   await waitFor(() =>
     expect(latest).toEqual([
       standard,
-      { kind: "standard", name: "clap" },
+      { kind: "standard", name: "clap_dark_skin_tone" },
       custom,
     ]),
   );
   expect(account.rememberRecentEmoji.mock.calls.flat()).toEqual([
     standard,
     custom,
-    { kind: "standard", name: "clap" },
+    { kind: "standard", name: "clap_dark_skin_tone" },
     standard,
   ]);
   expect(account.editOwnPostMessage).not.toHaveBeenCalled();

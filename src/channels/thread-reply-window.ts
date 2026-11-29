@@ -12,6 +12,7 @@ import type {
   CardRevision,
   IntegrationCard,
 } from "../mattermost/integration-cards.ts";
+import type { ReactionPublication } from "../mattermost/live-post-reactions.ts";
 import type {
   LiveHistoryAccess,
   LocalPost,
@@ -86,6 +87,7 @@ const cursorFor = ({ id, createAt }: LocalPost): Cursor => ({ id, createAt });
 type ThreadPost = Post & {
   id: string;
   reactions?: readonly Reaction[];
+  reactionObservation?: string;
   cards?: readonly IntegrationCard[];
   cardRevision?: CardRevision;
 };
@@ -106,6 +108,7 @@ function visibleRow(
     ...row,
     ...(post.reactions !== undefined && { reactions: post.reactions }),
     cardRevision: post.cardRevision,
+    reactionObservation: post.reactionObservation,
   };
 }
 
@@ -194,6 +197,7 @@ export function openThreadReplyWindow(
   let followingRemembered = false;
   const priorityByPost = new Map<string, number>();
   const reactionsByPost = new Map<string, number>();
+  const storedReactions = new Map<string, bigint>();
   const cardsByPost = new Map(retained?.cardRevisions);
   const deleted = new Set<string>();
   let cutoff = 0;
@@ -268,6 +272,7 @@ export function openThreadReplyWindow(
     seen.clear();
     priorityByPost.clear();
     reactionsByPost.clear();
+    storedReactions.clear();
     cardsByPost.clear();
     deleted.clear();
     publish({
@@ -331,7 +336,11 @@ export function openThreadReplyWindow(
   }
   function merge(
     prior: LocalPost | null | undefined,
-    { cardRevision, ...row }: ReturnType<typeof visibleRow>,
+    {
+      cardRevision,
+      reactionObservation,
+      ...row
+    }: ReturnType<typeof visibleRow>,
     equal: "keep" | "refresh",
     stamp: number,
   ) {
@@ -357,6 +366,20 @@ export function openThreadReplyWindow(
       allowEqualPriority,
       allowEqualReactions,
     });
+    const priorReactions = storedReactions.get(row.id);
+    const nextReactions =
+      reactionObservation === undefined
+        ? undefined
+        : BigInt(reactionObservation);
+    const latestReactions =
+      nextReactions !== undefined &&
+      (priorReactions === undefined || nextReactions > priorReactions);
+    if (latestReactions) storedReactions.set(row.id, nextReactions);
+    const reactions = latestReactions
+      ? row.reactions
+      : priorReactions === undefined
+        ? merged.reactions
+        : prior?.reactions;
     const previousRevision = cardsByPost.get(row.id);
     const accepted =
       cardRevision &&
@@ -366,7 +389,9 @@ export function openThreadReplyWindow(
           cardRevision.dispatch > previousRevision.dispatch));
     if (accepted) cardsByPost.set(row.id, cardRevision);
     const cards = accepted ? row.cards : prior?.cards;
-    return merged.cards === cards ? merged : { ...merged, cards };
+    return merged.cards === cards && merged.reactions === reactions
+      ? merged
+      : { ...merged, cards, reactions };
   }
   async function read(direction: Direction, quietly: boolean) {
     try {
@@ -478,7 +503,11 @@ export function openThreadReplyWindow(
         change.channelId === channelId &&
         change.rootId === row.rootId &&
         change.updateAt > row.updateAt
-        ? { ...row, ...change }
+        ? {
+            ...row,
+            ...change,
+            ...(storedReactions.has(row.id) && { reactions: row.reactions }),
+          }
         : row;
     };
     const replies = state.replies
@@ -616,6 +645,33 @@ export function openThreadReplyWindow(
     rootId,
     signal: lifetime.signal,
     refreshEvents,
+    applyReactionSnapshot({
+      channelId: channel,
+      postId,
+      reactions,
+      observation,
+    }: ReactionPublication) {
+      if (lifetime.signal.aborted || channel !== channelId) return;
+      const row =
+        state.root?.id === postId
+          ? state.root
+          : state.replies.find(({ id }) => id === postId);
+      if (!row || !canShow(row)) return;
+      const order = BigInt(observation);
+      if (order <= (storedReactions.get(postId) ?? 0n)) return;
+      storedReactions.set(postId, order);
+      const updated = { ...row, reactions };
+      publish(
+        row === state.root
+          ? { ...state, root: updated }
+          : {
+              ...state,
+              replies: state.replies.map((entry) =>
+                entry === row ? updated : entry,
+              ),
+            },
+      );
+    },
     deleteRoot,
     restrictHistory(access: LiveHistoryAccess, rootCreatedAt?: number) {
       if (lifetime.signal.aborted && !observedUnavailable) return;
@@ -662,8 +718,12 @@ export function openThreadReplyWindow(
         root.rootId !== null
       )
         return;
-      const projected = mergePostObservation(state.root, root, "refresh");
-      if (projected !== state.root) publish({ ...state, root: projected });
+      const previous = state.root;
+      const update = storedReactions.has(root.id)
+        ? { ...root, reactions: previous?.reactions }
+        : root;
+      const projected = mergePostObservation(previous, update, "refresh");
+      if (projected !== previous) publish({ ...state, root: projected });
     },
     retain(place?: {
       id?: string;

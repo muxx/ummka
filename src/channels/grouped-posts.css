@@ -7,15 +7,36 @@
   height: 34px;
   border-radius: 10px;
 }
+.thread-feed {
+  --thread-clock-width: 1.875rem;
+  --thread-clock-glyphs: 4.75ch;
+}
+.thread-feed[data-hour12] {
+  --thread-clock-width: 3.25rem;
+  --thread-clock-glyphs: 8.25ch;
+}
 .thread-feed .timeline-post {
-  grid-template-columns: 29px minmax(0, 1fr);
+  grid-template-columns:
+    minmax(max(29px, var(--thread-clock-width)), max-content)
+    minmax(0, 1fr);
   column-gap: 8px;
   padding-inline: 15px;
 }
+/* Android WebView text zoom scales glyph widths without scaling rem lengths. */
+.thread-feed .timeline-post::before {
+  content: "";
+  grid-area: 1 / 1;
+  inline-size: var(--thread-clock-glyphs);
+  pointer-events: none;
+}
 .thread-feed .timeline-post > .timeline-avatar {
+  grid-area: 1 / 1;
   width: 29px;
   height: 29px;
   border-radius: 8px;
+}
+.thread-feed .timeline-post > .timeline-post-body {
+  grid-area: 1 / 2;
 }
 .timeline-post[data-continuation] {
   padding-block: 1px 3px;
@@ -23,16 +44,22 @@
 .timeline-post[data-continuation]:focus-within:not([data-post-arrival]) {
   background: var(--message-hover);
 }
+:where(.thread-feed .timeline-post)::before,
+.timeline-continuation-time {
+  font-size: 0.61rem;
+  font-variant-numeric: tabular-nums;
+}
 .timeline-continuation-time {
   grid-column: 1;
   grid-row: 1;
   align-self: start;
   padding-block-start: 0.31rem;
   color: var(--muted);
-  font-size: 0.61rem;
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   opacity: 0;
+}
+:where(.thread-feed) .timeline-continuation-time {
+  justify-self: end;
 }
 :root[data-keyboard-navigation]
   .timeline-post:focus-within

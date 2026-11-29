@@ -327,3 +327,240 @@ fn upgrades_populated_history_after_a_rolled_back_reaction_schema_change()
     );
     Ok(())
 }
+
+#[test]
+fn live_invalidation_keeps_high_version_old_pages_out_of_both_known_and_unknown_reactions()
+-> Result<(), HistoryError> {
+    use crate::{history::ReactionRead, realtime::PostReactionAddress};
+    let dir = tempfile::tempdir().unwrap();
+    let identity = account(BASE, ALICE);
+    let mut first = AccountHistory::open(dir.path(), &identity)?;
+    let mut second = AccountHistory::open(dir.path(), &identity)?;
+    let root = PostReactionAddress {
+        channel_id: CHANNEL.into(),
+        post_id: ROOT.into(),
+    };
+    let reply = PostReactionAddress {
+        channel_id: CHANNEL.into(),
+        post_id: REPLY.into(),
+    };
+    let mut absent = root.clone();
+    absent.post_id = OTHER_CHANNEL.into();
+    let before = json!([reaction(ROOT, ALICE, "heart", CHANNEL)]);
+    let latest = json!({"kind":"latest"});
+    let initial = window(
+        latest.clone(),
+        &[REPLY, ROOT],
+        &[
+            post(ROOT, 100, Some(before.clone())),
+            post(REPLY, 100, None),
+        ],
+    );
+    let load = first.begin_channel_load(CHANNEL)?;
+    assert_eq!(
+        first.apply_channel_window(load, &initial)?,
+        PageWrite::Applied
+    );
+
+    let delayed_page = first.begin_channel_load(CHANNEL)?;
+    assert_eq!(
+        second.invalidate_post_reactions(vec![
+            root.clone(),
+            root.clone(),
+            reply.clone(),
+            absent,
+        ])?,
+        vec![root.clone(), reply.clone()]
+    );
+    let stale = window(
+        latest.clone(),
+        &[REPLY, ROOT],
+        &[
+            post(ROOT, 500, Some(json!([]))),
+            post(REPLY, 500, Some(json!([]))),
+        ],
+    );
+    assert_eq!(
+        first.apply_channel_window(delayed_page, &stale)?,
+        PageWrite::Applied
+    );
+    assert_eq!(stored(&mut first, ROOT)?, Some(before));
+    assert_eq!(stored(&mut first, REPLY)?, None);
+
+    let ReactionRead::Needed { load: stopped } = first.begin_live_reaction_load(root.clone())?
+    else {
+        panic!("visible root stayed dirty");
+    };
+    second.invalidate_post_reactions(vec![root.clone()])?;
+    assert!(first.store_live_reactions(stopped, vec![])?.is_none());
+    let ReactionRead::Needed { load: winning } = second.begin_live_reaction_load(root.clone())?
+    else {
+        panic!("new event requires a fresh scoped read");
+    };
+    let ReactionRead::Needed { load: overlapping } =
+        first.begin_live_reaction_load(root.clone())?
+    else {
+        panic!("two windows can share the stored winner");
+    };
+    let earlier_body = first.begin_channel_load(CHANNEL)?;
+    let accepted = second.store_live_reactions(winning, vec![])?.unwrap();
+    let older = json!([reaction(ROOT, ALICE, "heart", CHANNEL)]);
+    let current = first
+        .store_live_reactions(overlapping, serde_json::from_value(older.clone()).unwrap())?
+        .expect("second reader receives the authoritative stored result");
+    assert_eq!(current.reactions, accepted.reactions);
+    let stale = window(latest.clone(), &[ROOT], &[post(ROOT, 800, Some(older))]);
+    first.apply_channel_window(earlier_body, &stale)?;
+    assert_eq!(stored(&mut first, ROOT)?, Some(json!([])));
+    assert!(matches!(
+        first.begin_live_reaction_load(root.clone())?,
+        ReactionRead::Confirmed { .. }
+    ));
+
+    let unchanged = first.read(crate::history::reactions::projection)?;
+    for _ in 0..3 {
+        assert!(matches!(
+            first.begin_live_reaction_load(root.clone())?,
+            ReactionRead::Confirmed { .. }
+        ));
+    }
+    assert_eq!(
+        first.read(crate::history::reactions::projection)?,
+        unchanged
+    );
+
+    let actual_reply = json!([
+        reaction(REPLY, ALICE, "wave", CHANNEL),
+        reaction(REPLY, BOB, "tada", CHANNEL)
+    ]);
+    let ReactionRead::Needed { load } = first.begin_live_reaction_load(reply.clone())? else {
+        panic!("partial reply must be read before it can become complete");
+    };
+    assert!(
+        first
+            .store_live_reactions(load, serde_json::from_value(actual_reply.clone()).unwrap())?
+            .is_some()
+    );
+
+    drop(first);
+    drop(second);
+    let mut cold = AccountHistory::open(dir.path(), &identity)?;
+    assert_eq!(stored(&mut cold, ROOT)?, Some(json!([])));
+    assert_eq!(stored(&mut cold, REPLY)?, Some(actual_reply));
+    let aperture = cold.begin_channel_load(CHANNEL)?;
+    let stale = window(
+        json!({"kind":"thread","rootId":ROOT}),
+        &[],
+        &[post(
+            ROOT,
+            700,
+            Some(json!([reaction(ROOT, ALICE, "heart", CHANNEL)])),
+        )],
+    );
+    let PageWrite::Thread { reactions, .. } = cold.apply_channel_window(aperture, &stale)? else {
+        panic!("thread query returns committed projections");
+    };
+    assert_eq!(
+        serde_json::to_value(&reactions[0]).unwrap()["reactions"],
+        json!([])
+    );
+
+    cold.invalidate_post_reactions(vec![reply.clone()])?;
+    let ReactionRead::Needed { load } = cold.begin_live_reaction_load(reply.clone())? else {
+        panic!("reply unexpectedly clean");
+    };
+    let removal = cold.begin_channel_load(CHANNEL)?;
+    cold.apply_channel_page(
+        removal,
+        &[PostChange::Remove {
+            id: ROOT.into(),
+            channel_id: CHANNEL.into(),
+        }],
+    )?;
+    assert!(cold.store_live_reactions(load, vec![])?.is_none());
+    assert!(matches!(
+        cold.begin_live_reaction_load(reply)?,
+        ReactionRead::Unavailable
+    ));
+    Ok(())
+}
+
+#[test]
+fn watermark_migration_preserves_v45_reactions_and_old_writer_cannot_reopen()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let identity = account(BASE, ALICE);
+    let mut old = HistoryDatabase::open_with(dir.path(), BASE, &MIGRATIONS[..45])?;
+    let owner = old.restore(&identity)?;
+    let row = reaction(ROOT, BOB, "wave", CHANNEL);
+    let event = json!([row.clone()]);
+    let typed: Vec<crate::history::PostReaction> = serde_json::from_value(event.clone()).unwrap();
+    let payload = crate::history::reactions::encode(&typed, ROOT, CHANNEL)?;
+    old.write(&owner, |tx| {
+        let clock = crate::history::posts::reserve_observation(tx)?;
+        tx.execute(
+            "INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned,
+                                      reactions,reaction_update_at,reaction_observation)
+             VALUES (?1,?2,?3,1,100,0,'','cached','',0,?4,100,?5)",
+            params![ROOT, CHANNEL, ALICE, payload, clock],
+        )?;
+        Ok(())
+    })?;
+    let mut interrupted = MIGRATIONS[..45]
+        .iter()
+        .map(|step| Migration {
+            statements: step.statements,
+            objects: step.objects,
+        })
+        .collect::<Vec<_>>();
+    const BROKEN: &[&str] = &[
+        MIGRATIONS[45].statements[0],
+        "INSERT INTO missing_table VALUES (1)",
+    ];
+    interrupted.push(Migration {
+        statements: BROKEN,
+        objects: MIGRATIONS[45].objects,
+    });
+    assert!(matches!(
+        HistoryDatabase::open_with(dir.path(), BASE, &interrupted),
+        Err(HistoryError::Storage)
+    ));
+    assert_eq!(
+        old.read(&owner, |tx| tx.query_row(
+            "SELECT reactions FROM history_post WHERE id=?1",
+            [ROOT],
+            |row| row.get::<_, String>(0)
+        ))?,
+        payload,
+    );
+    let mut current = AccountHistory::open(dir.path(), &identity)?;
+    assert_eq!(stored(&mut current, ROOT)?, Some(event));
+    current.read(|tx| {
+        let watermark: Option<i64> = tx.query_row(
+            "SELECT reaction_event_observation FROM history_post WHERE id=?1",
+            [ROOT],
+            |row| row.get(0),
+        )?;
+        assert_eq!(watermark, None);
+        for predicate in [
+            "reaction_event_observation <= coalesce(reaction_observation,0)",
+            "reaction_event_observation > coalesce(reaction_observation,0)",
+        ] {
+            let sql = format!(
+                "EXPLAIN QUERY PLAN SELECT reactions FROM history_post WHERE id=?1 AND channel_id=?2 AND {predicate}"
+            );
+            let plan: String = tx.query_row(&sql, params![ROOT, CHANNEL], |row| row.get(3))?;
+            assert!(plan.contains("USING PRIMARY KEY") && !plan.contains("SCAN"), "{plan}");
+        }
+        Ok(())
+    })?;
+    assert!(matches!(
+        old.write(&owner, |_| panic!("v45 attempted to write v46")),
+        Err::<(), _>(HistoryError::UnsupportedSchema)
+    ));
+    assert!(matches!(
+        HistoryDatabase::open_with(dir.path(), BASE, &MIGRATIONS[..45]),
+        Err(HistoryError::UnsupportedSchema)
+    ));
+    Ok(())
+}

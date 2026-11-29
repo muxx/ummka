@@ -186,6 +186,74 @@ test("a late older thread request cannot clear a newer complete reaction list at
   expect(readThreadPage).toHaveBeenCalledTimes(2);
 });
 
+test("a committed reaction revision survives a late higher-version page, another channel and a stale root correction", async () => {
+  const late = pendingPage();
+  const initial = page([]);
+  const reaction = {
+    userId: "u".repeat(26),
+    postId: rootId,
+    channelId,
+    emojiName: "wave",
+    createAt: 123,
+    updateAt: 123,
+    deleteAt: 0,
+    remoteId: "",
+  };
+  const readThreadPage = vi
+    .fn<ThreadAccount["readThreadPage"]>()
+    .mockResolvedValueOnce({
+      ...initial,
+      root: { ...initial.root, reactions: [], reactionObservation: "17" },
+    })
+    .mockReturnValueOnce(late.promise);
+  const reader = openThreadReplyWindow({ readThreadPage }, scope);
+  await reader.open();
+  const pending = reader.refreshEvents(
+    true,
+    [],
+    [],
+    new AbortController().signal,
+  );
+  reader.applyReactionSnapshot({
+    channelId,
+    postId: rootId,
+    reactions: [reaction],
+    observation: "19",
+  });
+  reader.applyReactionSnapshot({
+    channelId: "x".repeat(26),
+    postId: rootId,
+    reactions: [],
+    observation: "21",
+  });
+  const staleRoot = {
+    ...initial.root,
+    updateAt: 400,
+    reactions: [],
+    reactionObservation: "18",
+  };
+  late.resolve({ ...initial, root: staleRoot });
+  await pending;
+  expect(reader.getSnapshot().root).toMatchObject({
+    updateAt: 400,
+    reactions: [reaction],
+  });
+  const current = reader.getSnapshot().root;
+  if (!current) throw Error("Missing committed thread root");
+  reader.confirmRoot({ ...current, updateAt: 401, reactions: [] });
+  expect(reader.getSnapshot().root).toMatchObject({
+    updateAt: 401,
+    reactions: [reaction],
+  });
+  reader.applyReactionSnapshot({
+    channelId,
+    postId: rootId,
+    reactions: [],
+    observation: "20",
+  });
+  expect(reader.getSnapshot().root?.reactions).toEqual([]);
+});
+
 test("publishes replies with only one local batch for the unknown visible authors", async () => {
   const disk = { ...local("b", 130), userId: diskAuthor };
   const unknown = { ...local("e", 160), userId: "w".repeat(26) };

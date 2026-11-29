@@ -69,6 +69,10 @@ import {
   correctPostReactionPresence,
   correctRedactedFileCount,
 } from "./history-corrections.ts";
+import {
+  correctImageProxy,
+  imageProxyOperation,
+} from "./image-proxy-correction.ts";
 import { correctMentionGroup } from "./mention-group-correction.ts";
 import { correctNotificationProps } from "./notification-props.ts";
 import { correctNullableList } from "./nullable-list-corrections.ts";
@@ -1548,7 +1552,9 @@ test("retains the catalog operations, security and transitive models", () => {
     Object.keys(object(contract.paths, "paths")).sort(),
     [
       ...new Set(
-        [...catalog, ...nativeFiles, ...nativeUploads].map(({ path }) => path),
+        [...catalog, ...nativeFiles, ...nativeUploads, imageProxyOperation].map(
+          ({ path }) => path,
+        ),
       ),
     ].sort(),
   );
@@ -1815,6 +1821,54 @@ test("imports precisely the missing post info contract and stops on drift", () =
   assert.throws(() => postInfoSchema({}, changed), /Review/);
 });
 
+test("the image proxy adds one required query field to the signed SDK only", () => {
+  const path = "/api/v4/image";
+  const source = object(read("system.yaml")[path], path);
+  const newer = object(read("system-12.1.0.yaml")[path], path);
+  const operation = object(source.get, path);
+  const parameters = [
+    { name: "url", in: "query", required: true, schema: { type: "string" } },
+  ];
+  assert.equal(Object.hasOwn(operation, "parameters"), false);
+  assert.deepEqual(at(contract, ["paths", path, "get"]), {
+    ...operation,
+    parameters,
+  });
+  assert.deepEqual(at(contract, ["security"]), definitions.security);
+  assert.deepEqual(
+    at(contract, [
+      "paths",
+      path,
+      "get",
+      "responses",
+      "200",
+      "content",
+      "image/*",
+      "schema",
+    ]),
+    { type: "string", format: "binary" },
+  );
+  assert.ok(
+    [...catalog, ...nativeFiles, ...nativeUploads, ...nativeAuth].every(
+      (route) => route.path !== path && route.id !== imageProxyOperation.id,
+    ),
+  );
+  for (const change of [
+    { ...source, parameters },
+    { ...source, get: { ...operation, parameters } },
+    { ...source, get: { ...operation, security: [] } },
+  ]) {
+    assert.throws(
+      () => correctImageProxy(change, newer),
+      /Review the GetImageByUrl/,
+    );
+    assert.throws(
+      () => correctImageProxy(source, change),
+      /Review the GetImageByUrl/,
+    );
+  }
+});
+
 test("builds identical JSON from the pinned sources", () => {
   assert.equal(
     `${JSON.stringify(buildSpecification(read), null, 2)}\n`,
@@ -2014,7 +2068,7 @@ test("applies the optional attachment count only while both pinned definitions o
 });
 
 const removals = [
-  ...[...catalog, ...nativeFiles, ...nativeUploads].map(
+  ...[...catalog, ...nativeFiles, ...nativeUploads, imageProxyOperation].map(
     ({ file, path, method }) => ({
       file,
       path: [path, method.toLowerCase()],
@@ -2150,6 +2204,8 @@ function copySources() {
     "posts-12.1.0.yaml",
     "reactions-12.1.0.yaml",
     "emoji-12.1.0.yaml",
+    "system-12.1.0.yaml",
+    imageProxyOperation.file,
     ...catalog.map(({ file }) => file),
   ])) {
     copyFileSync(join(sourceDirectory, name), join(fixture, name));
@@ -2498,6 +2554,45 @@ const {
   TeamMemberFromJSON,
   TeamMemberToJSON,
 } = await import(pathToFileURL(resolve(work, "compiled/index.js")).href);
+test("the generated image proxy preserves a nested URL and a custom base path", async () => {
+  const base = "https://chat.example.test/workspace";
+  const source =
+    "https://images.example.test/Превью.png?ref=fix%2Fmain&label=A+B&x=%26";
+  const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]);
+  const requests: Array<readonly [URL, RequestInit | undefined]> = [];
+  const client = new SystemApi(
+    new Configuration({
+      basePath: base,
+      accessToken: "test-session",
+      fetchApi: async (input: RequestInfo | URL, init?: RequestInit) => {
+        requests.push([new URL(String(input)), init]);
+        return new Response(bytes, {
+          headers: { "Content-Type": "image/png" },
+        });
+      },
+    }),
+  );
+
+  await assert.rejects(() => client.getImageByUrl({}), {
+    name: "RequiredError",
+    field: "url",
+  });
+  assert.equal(requests.length, 0);
+  const body = await client.getImageByUrl({ url: source });
+  assert.equal(body.type, "image/png");
+  assert.deepEqual(new Uint8Array(await body.arrayBuffer()), bytes);
+  assert.equal(requests.length, 1);
+  const [[url, init]] = requests;
+  assert.equal(url.origin, new URL(base).origin);
+  assert.equal(url.pathname, "/workspace/api/v4/image");
+  assert.deepEqual([...url.searchParams], [["url", source]]);
+  assert.equal(init?.method, "GET");
+  assert.equal(
+    new Headers(init?.headers).get("Authorization"),
+    "Bearer test-session",
+  );
+});
+
 test("generated posts preserve true, explicit false and omission independently of reaction rows", () => {
   const id = "p".repeat(26);
   const wirePosts = [

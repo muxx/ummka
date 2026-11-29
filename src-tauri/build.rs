@@ -119,6 +119,8 @@ fn main() {
         "apply_channel_membership_change",
         "release_channel_membership_change",
         "read_saved_post",
+        "begin_live_reaction_load",
+        "store_live_reactions",
         "prepare_attachment_image",
         "read_attachment_image",
         "cancel_attachment_image",

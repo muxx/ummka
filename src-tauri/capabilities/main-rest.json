@@ -97,6 +97,8 @@
     "allow-apply-channel-membership-change",
     "allow-release-channel-membership-change",
     "allow-read-saved-post",
+    "allow-begin-live-reaction-load",
+    "allow-store-live-reactions",
     "allow-prepare-attachment-image",
     "allow-read-attachment-image",
     "allow-cancel-attachment-image",

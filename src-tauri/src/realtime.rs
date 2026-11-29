@@ -15,6 +15,8 @@ mod delivery;
 mod draft_change;
 mod membership;
 mod post_change;
+mod post_reaction;
+pub(crate) use post_reaction::PostReactionAddress;
 mod typing;
 pub use connection::{EventConnectionError, EventReader, EventSettings};
 pub use draft_change::{DraftChangeKind, OwnDraftChange};
