@@ -20,7 +20,10 @@ import {
   readFocusedNeighbors,
 } from "../../../src/mattermost/focused-history.ts";
 import { readPostAnchor } from "../../../src/mattermost/message-anchors.ts";
-import { readNamedChannelDestination } from "../../../src/mattermost/named-channel-destination.ts";
+import {
+  readGroupLinkDestination,
+  readNamedChannelDestination,
+} from "../../../src/mattermost/named-channel-destination.ts";
 import { readPostDestination } from "../../../src/mattermost/post-destination.ts";
 import {
   readThreadPage,
@@ -1378,6 +1381,82 @@ const group = await (
   await create("channels/group", [user.id, reader.id, bot.user_id], token)
 ).json();
 assert.equal(group.type, "G");
+const groupReader = new Configuration({
+  basePath: base,
+  accessToken: readerToken,
+});
+const outsider = new Configuration({
+  basePath: base,
+  accessToken: observerToken,
+});
+for (const groupTeam of [team, emptyTeam]) {
+  for (const knownId of [undefined, group.id]) {
+    const linked = await readGroupLinkDestination(
+      groupReader,
+      reader.id,
+      groupTeam.name,
+      group.name,
+      knownId,
+    );
+    assert.ok(linked.kind === "group");
+    assert.equal(linked.team.id, groupTeam.id);
+    assert.equal(linked.channelId, group.id);
+  }
+}
+assert.deepEqual(
+  await readGroupLinkDestination(outsider, observer.id, team.name, group.name),
+  { kind: "unavailable" },
+);
+// Mattermost reserves real group hashes even in the separate namespace of a team.
+assert.match(group.name, /^[a-f0-9]{40}$/u);
+const duplicateGroupName = await fetch(`${base}/api/v4/channels`, {
+  method: "POST",
+  headers: { ...authorization, "Content-Type": "application/json" },
+  body: JSON.stringify({
+    team_id: team.id,
+    name: group.name,
+    display_name: "Same name as group",
+    type: "O",
+  }),
+});
+assert.equal(duplicateGroupName.status, 400);
+assert.equal(
+  (await duplicateGroupName.json()).id,
+  "model.channel.is_valid.name.app_error",
+);
+assert.deepEqual(
+  await readGroupLinkDestination(
+    groupReader,
+    reader.id,
+    team.name,
+    "missing-".padEnd(40, "m"),
+  ),
+  { kind: "unavailable" },
+);
+const groupLikeName = "ordinary-".padEnd(40, "g");
+await create(
+  "channels",
+  {
+    team_id: team.id,
+    name: groupLikeName,
+    display_name: "Regular team channel",
+    type: "O",
+  },
+  token,
+);
+assert.deepEqual(
+  await readGroupLinkDestination(
+    groupReader,
+    reader.id,
+    team.name,
+    groupLikeName,
+  ),
+  { kind: "unavailable" },
+);
+console.log(
+  `Mattermost ${version} resolved the same existing group in two teams, denied an outsider and kept an ordinary channel distinct.`,
+);
+
 const knownDirect = await (
   await create("channels/direct", [reader.id, observer.id], readerToken)
 ).json();

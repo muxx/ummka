@@ -174,10 +174,9 @@ export function webviewServers(
       assert(pressWorkspaceBack, "The workspace needs the native Back driver");
       await pressWorkspaceBack();
     },
-    async (point) => {
+    async () => {
       const ime = androidIme;
       assert(ime, "The workspace needs the native keyboard driver");
-      if (point) await ime.show(...point);
       await ime.back();
     },
     async (action, x, y) => {
@@ -455,9 +454,9 @@ export function webviewServers(
         name: "signed-single-channel",
         body: {
           id: "j".repeat(26),
+          name: "b".repeat(40),
           type: "G",
           team_id: "",
-          name: "fixture_group",
           display_name: "alex, robin",
           discoverable: false,
           delete_at: 0,
@@ -522,6 +521,13 @@ export function webviewServers(
     [
       `/team/chat/api/v4/sharedchannels/users/me/can_dm/${"q".repeat(26)}`,
       { name: "remote-dm-capability-allowed", body: { can_dm: true } },
+    ],
+    [
+      `/team/chat/api/v4/channels/${"j".repeat(26)}/members/${userId}`,
+      {
+        name: "signed-group-link-membership",
+        body: { user_id: userId, channel_id: "j".repeat(26) },
+      },
     ],
     [
       `/team/chat/api/v4/teams/${teamId}/channels/managed_categories`,
@@ -3277,6 +3283,10 @@ export function webviewServers(
         "signed-requestable-channel",
         "directory-channel-members",
         "private-admission-config",
+        "signed-named-team",
+        "my-team-members",
+        "signed-single-channel",
+        "signed-group-link-membership",
         "signed-named-channel",
         "directory-channel-members",
         "public-directory-page",

@@ -1,6 +1,9 @@
 import { expect, test, vi } from "vitest";
 import { Configuration } from "../../vendor/mattermost/index.js";
-import { readNamedChannelDestination } from "./named-channel-destination.ts";
+import {
+  readGroupLinkDestination,
+  readNamedChannelDestination,
+} from "./named-channel-destination.ts";
 
 const user = "u".repeat(26);
 const team = {
@@ -148,6 +151,129 @@ test.each([403, 404, 206])(
     else await expect(read()).resolves.toEqual({ kind: "unavailable" });
     expect(cancel).toHaveBeenCalledOnce();
     expect(fetchApi).toHaveBeenCalledTimes(3);
+  },
+);
+
+const group = {
+  ...room,
+  id: "g".repeat(26),
+  team_id: "",
+  name: "a".repeat(40),
+  type: "G",
+};
+const groupMember = { user_id: user, channel_id: group.id };
+test.each([undefined, group.id])(
+  "a group link confirms its existing conversation and the reader's membership (%s)",
+  async (knownId) => {
+    const { config, fetchApi } = fixture(
+      ok(team),
+      ok([member]),
+      ok(group),
+      ok(groupMember),
+    );
+    expect(
+      await readGroupLinkDestination(
+        config,
+        user,
+        team.name,
+        group.name,
+        knownId,
+      ),
+    ).toMatchObject({
+      kind: "group",
+      team: { id: team.id },
+      channelId: group.id,
+    });
+    expect(
+      fetchApi.mock.calls.map(([url]) => String(url).split("/api/v4/")[1]),
+    ).toEqual([
+      "teams/name/engineering",
+      "users/me/teams/members",
+      knownId
+        ? `channels/${group.id}`
+        : `teams/name/engineering/channels/name/${group.name}?include_deleted=true`,
+      `channels/${group.id}/members/${user}`,
+    ]);
+  },
+);
+test.each([
+  { type: "O", team_id: team.id },
+  { type: "D", team_id: "" },
+  { name: "b".repeat(40) },
+  { delete_at: 1 },
+  { team_id: team.id },
+  { id: "z".repeat(26) },
+])(
+  "a group link cannot open a colliding, archived or replaced channel (%o)",
+  async (patch) => {
+    const { config, fetchApi } = fixture(
+      ok(team),
+      ok([member]),
+      ok({ ...group, ...patch }),
+    );
+    expect(
+      await readGroupLinkDestination(
+        config,
+        user,
+        team.name,
+        group.name,
+        group.id,
+      ),
+    ).toEqual({ kind: "unavailable" });
+    expect(fetchApi).toHaveBeenCalledTimes(3);
+  },
+);
+test("leaves a hidden group inaccessible and rejects another user's membership", async () => {
+  for (const code of [403, 404]) {
+    const { config } = fixture(ok(team), ok([member]), ok(group), fail(code));
+    expect(
+      await readGroupLinkDestination(config, user, team.name, group.name),
+    ).toEqual({ kind: "unavailable" });
+  }
+  const { config } = fixture(
+    ok(team),
+    ok([member]),
+    ok(group),
+    ok({ ...groupMember, user_id: "x".repeat(26) }),
+  );
+  await expect(
+    readGroupLinkDestination(config, user, team.name, group.name),
+  ).rejects.toThrow(TypeError);
+});
+test("an open-team invitation never probes a group before consent", async () => {
+  const { config, fetchApi } = fixture(ok(team), ok([]));
+  expect(
+    await readGroupLinkDestination(config, user, team.name, group.name),
+  ).toMatchObject({ kind: "join-team" });
+  expect(fetchApi).toHaveBeenCalledTimes(2);
+});
+
+test.each(["channel", "membership"] as const)(
+  "aborting an in-flight group %s read cannot resolve a destination",
+  async (stage) => {
+    const controller = new AbortController();
+    const reason = new DOMException("Route closed", "AbortError");
+    const { config, fetchApi } = fixture();
+    fetchApi
+      .mockResolvedValueOnce(ok(team))
+      .mockResolvedValueOnce(ok([member]));
+    if (stage === "membership") fetchApi.mockResolvedValueOnce(ok(group));
+    fetchApi.mockImplementationOnce(async (_url, options) => {
+      expect(options?.signal).toBe(controller.signal);
+      controller.abort(reason);
+      return ok(stage === "channel" ? group : groupMember);
+    });
+    await expect(
+      readGroupLinkDestination(
+        config,
+        user,
+        team.name,
+        group.name,
+        undefined,
+        controller.signal,
+      ),
+    ).rejects.toBe(reason);
+    expect(fetchApi).toHaveBeenCalledTimes(stage === "channel" ? 3 : 4);
   },
 );
 

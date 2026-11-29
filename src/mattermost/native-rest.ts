@@ -111,7 +111,11 @@ import {
   readPostAnchor,
 } from "./message-anchors.ts";
 import { isMattermostId } from "./model-fields.ts";
-import { readNamedChannelDestination } from "./named-channel-destination.ts";
+import {
+  readGroupLinkDestination,
+  readLinkTeamDestination,
+  readNamedChannelDestination,
+} from "./named-channel-destination.ts";
 import { nativeFetch } from "./native-fetch.ts";
 import { loadAccountDirectory, loadTeamDirectory } from "./navigation-data.ts";
 import { refreshNavigation } from "./navigation-refresh.ts";
@@ -827,6 +831,31 @@ export async function openAccountRestConnection(
       userId,
       withAccountLifetime,
     ),
+    readLinkTeamDestination(teamName: string, signal?: AbortSignal) {
+      return readWhileOpen(
+        () => readLinkTeamDestination(config, userId, teamName, signal),
+        signal,
+      );
+    },
+    readGroupLinkDestination(
+      teamName: string,
+      groupName: string,
+      knownId?: string,
+      signal?: AbortSignal,
+    ) {
+      return readWhileOpen(
+        () =>
+          readGroupLinkDestination(
+            config,
+            userId,
+            teamName,
+            groupName,
+            knownId,
+            signal,
+          ),
+        signal,
+      );
+    },
     readNamedChannelDestination(
       teamName: string,
       channelName: string,

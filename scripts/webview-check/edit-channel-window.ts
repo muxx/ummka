@@ -9,7 +9,7 @@ export async function checkEditChannelWindow(
     field?: HTMLInputElement,
   ) => Promise<void>,
   tapAction?: (name: HTMLInputElement, action: HTMLElement) => Promise<void>,
-  tapTitle?: (
+  tapOpener?: (
     opener: HTMLElement,
     composer?: HTMLTextAreaElement,
   ) => Promise<void>,
@@ -40,7 +40,7 @@ export async function checkEditChannelWindow(
     name: "Message #Release rehearsal…",
   });
   async function openMenu(opener: HTMLElement, composer?: HTMLTextAreaElement) {
-    if (tapTitle) await tapTitle(opener, composer);
+    if (tapOpener) await tapOpener(opener, composer);
     else click(opener);
     return ui.findByRole("menuitem", { name: "Edit channel" });
   }
@@ -52,7 +52,9 @@ export async function checkEditChannelWindow(
       throw Error("Back did not return focus from the channel menu");
   });
   async function edit(opener: HTMLElement) {
-    click(await openMenu(opener));
+    const item = await openMenu(opener);
+    if (tapOpener) await tapOpener(item);
+    else click(item);
     return within(await ui.findByRole("dialog", { name: "Edit channel" }));
   }
   const first = await edit(trigger);

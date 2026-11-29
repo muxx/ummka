@@ -179,12 +179,23 @@ export async function checkTeamReads(
   if (
     inspected.id !== location ||
     inspected.kind !== "G" ||
-    inspected.name !== "fixture_group" ||
+    inspected.name !== "b".repeat(40) ||
     inspected.displayName !== "alex, robin" ||
     inspected.teamId !== "" ||
     inspected.deleteAt !== 0
   )
     throw Error("generated signed channel by ID");
+  const groupLink = await prefixedAccount.readGroupLinkDestination(
+    "fixture-team",
+    "b".repeat(40),
+    location,
+  );
+  if (
+    groupLink.kind !== "group" ||
+    groupLink.team.id !== teamId ||
+    groupLink.channelId !== location
+  )
+    throw Error("signed group link destination");
   const address = await prefixedAccount.resolveConversationIdentifier({
     kind: "conversation",
     serverUrl: prefixedAccount.basePath,
