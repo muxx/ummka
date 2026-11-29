@@ -13,7 +13,7 @@ if [ -n "${UMMKA_PDF_TEST_CANARY:-}" ]; then
     set -- scripts/webview-check/pdf-isolation.m "-DUMMKA_PDF_CANARY=\"$UMMKA_PDF_TEST_CANARY\"" "-DUMMKA_PDF_PORT=${UMMKA_PDF_TEST_PORT:?}"
 fi
 xcrun clang -arch arm64 -arch x86_64 -mmacosx-version-min=10.13 -O2 -fobjc-arc \
-    -Wall -Wextra -Wconversion -Werror -framework Foundation -framework PDFKit \
+    -Wall -Wextra -Wconversion -Werror -framework Foundation -framework PDFKit -framework CoreGraphics \
     "$source_dir/Service.m" "$@" -o "$bundle/Contents/MacOS/Reader"
 codesign --force --sign "${APPLE_SIGNING_IDENTITY:--}" --options runtime \
     --entitlements "$source_dir/entitlements.plist" "$bundle"

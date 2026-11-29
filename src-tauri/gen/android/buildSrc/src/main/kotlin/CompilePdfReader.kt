@@ -18,6 +18,7 @@ import org.gradle.work.DisableCachingByDefault
 @DisableCachingByDefault(because = "One short C file is compiled with the installed host NDK")
 abstract class CompilePdfReader : DefaultTask() {
     @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val source: RegularFileProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val rasterHeader: RegularFileProperty
     @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val headers: DirectoryProperty
     @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val libraries: DirectoryProperty
     @get:Internal abstract val ndk: DirectoryProperty
@@ -40,7 +41,7 @@ abstract class CompilePdfReader : DefaultTask() {
                 "x86_64" -> "x86_64-linux-android"
                 else -> error("Unsupported PDF reader ABI ${abi.name}")
             }
-            val options = listOf(clang.absolutePath, "--target=$arch${minSdk.get()}", "-std=c11", "-D_GNU_SOURCE",
+            val options = listOf(clang.absolutePath, "-I", rasterHeader.get().asFile.parent, "--target=$arch${minSdk.get()}", "-std=c11", "-D_GNU_SOURCE",
                 "-Wall", "-Wextra", "-Wconversion", "-Werror", "-fPIC", "-O2", "-fstack-protector-strong",
                 "-D_FORTIFY_SOURCE=2", "-fvisibility=hidden", "-I", headers.get().asFile.absolutePath, source.get().asFile.absolutePath)
             commands.exec {

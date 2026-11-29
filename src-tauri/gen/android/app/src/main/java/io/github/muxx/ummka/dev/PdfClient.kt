@@ -88,6 +88,18 @@ class PdfBinding(private val context: Context) : ServiceConnection {
         }
     }
 
+    fun render(number: Int, pageWidth: Int, x: Int, y: Int, width: Int, height: Int, fd: Int): String {
+        val active = document ?: return errorJson("closed")
+        return try {
+            val failure = ParcelFileDescriptor.fromFd(fd).use { active.render(number, pageWidth, x, y, width, height, it) }
+            failure?.let { errorJson(fixedReason(it)) } ?: "null"
+        } catch (_: RemoteException) {
+            errorJson("closed")
+        } catch (_: java.io.IOException) {
+            errorJson("storage")
+        }
+    }
+
     fun close() {
         try {
             document?.close()
@@ -103,7 +115,7 @@ class PdfBinding(private val context: Context) : ServiceConnection {
     }
 
     private fun fixedReason(reason: String?): String = when (reason) {
-        "invalid", "password", "size", "textLimit", "page", "closed" -> reason
+        "invalid", "password", "size", "textLimit", "page", "rasterBounds", "closed" -> reason
         else -> "storage"
     }
 

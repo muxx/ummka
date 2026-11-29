@@ -3,7 +3,7 @@ use super::{
     session,
 };
 use crate::{
-    pdf::{Document, Page, PdfError},
+    pdf::{Document, Page, PdfError, Region},
     rest::{TransportError, is_mattermost_id, original_cache::OriginalError},
     sessions::AccountSessions,
 };
@@ -116,14 +116,14 @@ pub(crate) async fn open_cached_pdf<R: Runtime>(
     })
 }
 
-#[tauri::command]
-pub(crate) async fn read_cached_pdf_page<R: Runtime>(
-    webview: Webview<R>,
+async fn at_page<R: Runtime, T: Send + 'static>(
+    webview: &Webview<R>,
     rid: ResourceId,
     document: ResourceId,
     number: i32,
-) -> Result<PageResult, PdfError> {
-    let owner = session(&webview, rid)?;
+    operation: impl FnOnce(&Document) -> Result<T, PdfError> + Send + 'static,
+) -> Result<T, PdfError> {
+    let owner = session(webview, rid)?;
     let doc = owner
         .open_resources()?
         .get::<OpenDocument>(document)
@@ -140,18 +140,41 @@ pub(crate) async fn read_cached_pdf_page<R: Runtime>(
         if lifetime.is_cancelled() {
             return Err(PdfError::Closed);
         }
-        guard.as_ref().ok_or(PdfError::Closed)?.read(number)
+        operation(guard.as_ref().ok_or(PdfError::Closed)?)
     });
-    let page = tokio::select! {
+    let result = tokio::select! {
         biased;
         _ = doc.lifetime.cancelled() => return Err(PdfError::Closed),
         result = work => result.map_err(|_| PdfError::Closed)?,
     };
     doc.check(&owner, &sessions).await?;
-    Ok(PageResult {
-        number,
-        page: page?,
+    result
+}
+
+#[tauri::command]
+pub(crate) async fn read_cached_pdf_page<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    document: ResourceId,
+    number: i32,
+) -> Result<PageResult, PdfError> {
+    let page = at_page(&webview, rid, document, number, move |doc| doc.read(number)).await?;
+    Ok(PageResult { number, page })
+}
+
+#[tauri::command]
+pub(crate) async fn render_cached_pdf_region<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    document: ResourceId,
+    number: i32,
+    region: Region,
+) -> Result<tauri::ipc::Response, PdfError> {
+    at_page(&webview, rid, document, number, move |doc| {
+        doc.render(number, region)
     })
+    .await
+    .map(tauri::ipc::Response::new)
 }
 
 #[tauri::command]

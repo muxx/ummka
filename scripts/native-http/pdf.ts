@@ -64,13 +64,21 @@ function limitPage(length: number) {
 }
 
 export function readablePdfFixture() {
+  // Four asymmetrically placed markers inside a CropBox with a nonzero origin.
+  const crop = "/MediaBox [0 0 500 400] /CropBox [10 20 310 220]";
+  const marks = [
+    "1 0 0 rg 35 55 10 10 re f",
+    "0 1 0 rg 255 75 10 10 re f",
+    "0 0 1 rg 115 175 10 10 re f",
+    "1 0 1 rg 245 185 10 10 re f",
+  ].join("\n");
   return pdf([
     textPage("Polar page one"),
     {
-      ...textPage("Polar page two"),
-      bounds: "/MediaBox [0 0 500 400] /CropBox [10 20 310 220] /Rotate 90",
+      bounds: `${crop} /Rotate 90`,
+      content: `${textPage("Polar page two").content}\n${marks}`,
     },
-    { bounds: "/MediaBox [0 0 90 140]", content: "0 0 0 rg 10 10 30 40 re f" },
+    { bounds: `${crop} /Rotate 270`, content: marks },
     limitPage(65537),
     limitPage(65536),
   ]);

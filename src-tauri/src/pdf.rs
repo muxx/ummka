@@ -1,4 +1,6 @@
 use serde::{Deserialize, Serialize};
+mod raster;
+pub(crate) use raster::Region;
 
 #[cfg(target_os = "android")]
 mod android;
@@ -18,6 +20,7 @@ pub(crate) enum PdfError {
     Size,
     Page,
     TextLimit,
+    RasterBounds,
     Closed,
     Storage,
     Unsupported,
@@ -35,6 +38,10 @@ pub(crate) struct Document;
 #[cfg(not(any(target_os = "macos", target_os = "android")))]
 impl Document {
     pub(crate) fn open(_: std::fs::File) -> Result<(Self, i32), PdfError> {
+        Err(PdfError::Unsupported)
+    }
+    pub(crate) fn render(&self, _: i32, region: Region) -> Result<Vec<u8>, PdfError> {
+        region.byte_length()?;
         Err(PdfError::Unsupported)
     }
     pub(crate) fn read(&self, _: i32) -> Result<Page, PdfError> {

@@ -1,4 +1,4 @@
-use super::{Page, PdfError};
+use super::{Page, PdfError, Region, raster};
 use std::{ffi::c_void, fs::File, os::fd::AsRawFd, ptr::NonNull};
 
 unsafe extern "C" {
@@ -10,6 +10,16 @@ unsafe extern "C" {
         height: *mut f64,
         utf8: *mut *mut u8,
         length: *mut usize,
+    ) -> i32;
+    fn ummka_pdf_render(
+        handle: *mut c_void,
+        number: i32,
+        page_width: i32,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        fd: i32,
     ) -> i32;
     fn ummka_pdf_free_text(text: *mut u8);
     fn ummka_pdf_close(handle: *mut c_void);
@@ -23,6 +33,7 @@ fn status(value: i32) -> Result<(), PdfError> {
         3 => Err(PdfError::Page),
         4 => Err(PdfError::TextLimit),
         5 => Err(PdfError::Closed),
+        7 => Err(PdfError::RasterBounds),
         _ => Err(PdfError::Storage),
     }
 }
@@ -39,6 +50,25 @@ impl Document {
         // The synchronous XPC call sends a read-only duplicate of this live fd.
         status(unsafe { ummka_pdf_open(file.as_raw_fd(), &mut pointer, &mut pages) })?;
         Ok((Self(NonNull::new(pointer).ok_or(PdfError::Closed)?), pages))
+    }
+
+    pub(crate) fn render(&self, number: i32, region: Region) -> Result<Vec<u8>, PdfError> {
+        raster::receive(region.byte_length()?, |output| {
+            // XPC duplicates the pipe writer. Rust owns its local descriptor
+            // throughout the synchronous call and closes it before joining.
+            status(unsafe {
+                ummka_pdf_render(
+                    self.0.as_ptr(),
+                    number,
+                    region.page_width,
+                    region.x,
+                    region.y,
+                    region.width,
+                    region.height,
+                    output.as_raw_fd(),
+                )
+            })
+        })
     }
 
     pub(crate) fn read(&self, number: i32) -> Result<Page, PdfError> {
