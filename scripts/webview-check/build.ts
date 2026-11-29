@@ -24,7 +24,9 @@ export async function buildWebviewFixture(
       "import.meta.env.UMMKA_INBOX_FOCUS":
         platform === "macos" &&
         process.env.UMMKA_CHECK_MACOS_INBOX_FOCUS === "1",
-      "import.meta.env.VITE_UMMKA_CHECK_PORTS": JSON.stringify(ports.join(",")),
+      "import.meta.env.VITE_UMMKA_CHECK_PORTS": JSON.stringify(
+        ports.slice(0, 3).join(","),
+      ),
       "import.meta.env.VITE_UMMKA_CHECK_WORKSPACE_BACK":
         JSON.stringify(workspaceBackOnly),
     },
@@ -53,7 +55,9 @@ export async function buildWebviewFixture(
   );
   return JSON.stringify({
     build: { frontendDist, beforeBuildCommand: null },
-    plugins: { ummkaFixture: { dataPort: ports[0] } },
+    plugins: {
+      ummkaFixture: { dataPort: ports[0], cacheRestartPort: ports[3] },
+    },
     app: {
       windows: [
         {

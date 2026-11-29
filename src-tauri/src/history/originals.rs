@@ -45,9 +45,9 @@ impl OriginalLocations {
         remove_directory(&self.locks)
     }
 
-    fn ready(&self, id: &str) -> PathBuf {
+    fn ready(&self, key: &str) -> PathBuf {
         // Mattermost IDs can differ only in case, including on a case-insensitive filesystem.
-        self.cache.join("ready").join(hex(id.as_bytes()))
+        self.cache.join("ready").join(hex(key.as_bytes()))
     }
 }
 
@@ -159,8 +159,9 @@ impl AccountHistory {
             .write(owner, |_| Ok(operation(paths, &owner.generation)))?
     }
 
-    pub(crate) fn open_original(&mut self, id: &str) -> Result<Option<File>, OriginalError> {
-        self.with_originals(|paths, _| Ok(cached(&paths.ready(id))?))
+    // Originals use the plain File ID. Representations use a disjoint key from the same cache.
+    pub(crate) fn open_original(&mut self, key: &str) -> Result<Option<File>, OriginalError> {
+        self.with_originals(|paths, _| Ok(cached(&paths.ready(key))?))
     }
 
     /// Inspect current ready bytes under the same owner guard as a native reader.
@@ -172,9 +173,9 @@ impl AccountHistory {
         }
     }
 
-    pub(crate) fn start_original(&mut self, id: &str) -> Result<OriginalStart, OriginalError> {
+    pub(crate) fn start_original(&mut self, key: &str) -> Result<OriginalStart, OriginalError> {
         self.with_originals(|paths, generation| {
-            let ready = paths.ready(id);
+            let ready = paths.ready(key);
             if let Some(file) = cached(&ready)? {
                 return Ok(OriginalStart::Cached(file));
             }
@@ -182,7 +183,7 @@ impl AccountHistory {
             directory(&pending)?;
             directory(&paths.cache.join("ready"))?;
             directory(&paths.locks)?;
-            let name = format!("{}-{}", hex(generation), hex(id.as_bytes()));
+            let name = format!("{}-{}", hex(generation), hex(key.as_bytes()));
             let lock = paths.locks.join(&name);
             let guard = private_file().create(true).truncate(false).open(&lock)?;
             reserve_named(&guard, &lock)?;
