@@ -134,6 +134,7 @@ export function webviewServers(
     },
   );
   let emptyBrowserTeams = false;
+  let scopedChannelJoined = false;
   let offlineHistoryRequests = 0;
   let categoryStage: "absent" | "created" | "edited" | "moved" | "ordered" =
     "absent";
@@ -1984,6 +1985,93 @@ export function webviewServers(
       visits.push(stats ? "channel-stats" : "channel-timezones");
       return;
     }
+    const navigationPost = "y".repeat(26);
+    const navigationRoute = `/team/chat/api/v4/posts/${navigationPost}`;
+    if (
+      url.pathname === navigationRoute ||
+      url.pathname === navigationRoute + "/info"
+    ) {
+      const info = url.pathname.endsWith("/info");
+      assert.equal(req.method, "GET");
+      assert.equal(url.search, "");
+      assert.equal(
+        req.headers.authorization,
+        "Bearer fixture-prefixed-session",
+      );
+      assert.equal(req.headers.cookie, undefined);
+      const channel = "l".repeat(26);
+      if (!info)
+        assert(
+          scopedChannelJoined,
+          "A linked post was read before the confirmed membership",
+        );
+      const body = info
+        ? {
+            channel_id: channel,
+            channel_type: "O",
+            channel_display_name: "Known channel",
+            has_joined_channel: scopedChannelJoined,
+            team_id: teamId,
+            team_type: "O",
+            team_display_name: "Known team",
+            has_joined_team: true,
+          }
+        : {
+            id: navigationPost,
+            channel_id: channel,
+            user_id: userId,
+            root_id: "",
+            type: "",
+            create_at: 1100,
+            update_at: 1100,
+            edit_at: 0,
+            delete_at: 0,
+            message: "Joined from a permalink",
+            hashtags: "",
+            is_pinned: false,
+          };
+      res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify(body));
+      visits.push(
+        info
+          ? scopedChannelJoined
+            ? "scope-joined-info"
+            : "scope-absent-info"
+          : "scope-linked-post",
+      );
+      return;
+    }
+    const scoped =
+      /^\/team\/chat\/api\/v4\/channels\/(l{26}|w{26})\/members(?:\/([^/]+))?$/.exec(
+        url.pathname,
+      );
+    if (scoped) {
+      const join = scoped[2] === undefined;
+      assert.equal(url.search, "");
+      assert.equal(req.method, join ? "POST" : "DELETE");
+      assert.equal(
+        req.headers.authorization,
+        "Bearer fixture-prefixed-session",
+      );
+      assert.equal(req.headers.cookie, undefined);
+      if (join) {
+        assert.equal(req.headers["content-type"], "application/json");
+        assert.deepEqual(await json(req), { user_id: userId });
+      } else assert.equal(scoped[2], userId);
+      res
+        .writeHead(join ? 201 : 200, { "Content-Type": "application/json" })
+        .end(
+          JSON.stringify(
+            join
+              ? { user_id: userId, channel_id: scoped[1] }
+              : { status: "OK" },
+          ),
+        );
+      if (scoped[1] === "l".repeat(26)) scopedChannelJoined = join;
+      visits.push(join ? "scoped-channel-join" : "scoped-channel-leave");
+      return;
+    }
     const ownTeam = `/team/chat/api/v4/teams/${teamId}/members`;
     if (url.pathname === ownTeam || url.pathname === `${ownTeam}/${userId}`) {
       const join = url.pathname === ownTeam;
@@ -3097,6 +3185,13 @@ export function webviewServers(
         "group-audience-timezones",
         "group-audience-timezones",
         "member-notifications",
+        "scope-absent-info",
+        "scope-joined-info",
+        "scope-linked-post",
+        "scoped-channel-join",
+        "scoped-channel-join",
+        "scoped-channel-leave",
+        "scoped-channel-leave",
         "own-team-join",
         "own-team-leave",
         "member-add",

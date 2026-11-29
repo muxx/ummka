@@ -92,9 +92,12 @@ type ReadingNotice =
 const noReading = () => undefined;
 const subscribeToNothing = () => () => {};
 type Queue = <T>(work: () => Promise<T>) => Promise<T>;
+type Choice =
+  | { kind: "consent"; step: Consent }
+  | { kind: "localPending"; text: string };
 type Modal =
-  | { kind: "consent"; step: Consent; answer: (yes: boolean) => void }
-  | { kind: "waiting" }
+  | (Choice & { answer: (yes: boolean) => void })
+  | { kind: "waiting"; local: boolean }
   | { kind: "error"; text: string; close: () => void };
 const copy = {
   en: {
@@ -104,6 +107,9 @@ const copy = {
     cancel: "Cancel",
     ok: "OK",
     working: "Joining…",
+    device: "Changes still need to be saved on this device.",
+    save: "Save on this device",
+    saving: "Saving on this device…",
     missing:
       "Message unavailable. It was deleted or you may not have access to its channel.",
     archived: "This message is outside the available history.",
@@ -125,6 +131,9 @@ const copy = {
     cancel: "Отмена",
     ok: "Понятно",
     working: "Вступаем…",
+    device: "Осталось сохранить изменение на этом устройстве.",
+    save: "Сохранить на устройстве",
+    saving: "Сохраняем на устройстве…",
     missing:
       "Сообщение недоступно. Его удалили, или у вас нет доступа к каналу, где оно было.",
     archived: "Сообщение за границей доступной истории.",
@@ -195,9 +204,11 @@ function DestinationDialog({
     if (modal.kind !== "waiting") primary.current?.focus();
   }, [modal.kind]);
   const cancel = () => {
-    if (modal.kind === "consent") modal.answer(false);
+    if ("answer" in modal) modal.answer(false);
     if (modal.kind === "error") modal.close();
   };
+  const waiting =
+    modal.kind === "waiting" && modal.local ? text.saving : text.working;
   const step = modal.kind === "consent" ? modal.step : null;
   return (
     <dialog
@@ -232,7 +243,7 @@ function DestinationDialog({
             ? text.team
             : text.private
           : modal.kind === "waiting"
-            ? text.working
+            ? waiting
             : language === "ru"
               ? "Переход к сообщению"
               : "Open message"}
@@ -250,13 +261,13 @@ function DestinationDialog({
               ]
                 .filter(Boolean)
                 .join(" · ")
-            : modal.kind === "error"
+            : modal.kind === "error" || modal.kind === "localPending"
               ? modal.text
-              : text.working}
+              : waiting}
         </p>
       </section>
       <footer>
-        {modal.kind === "consent" && (
+        {"answer" in modal && (
           <>
             <button type="button" onClick={() => modal.answer(false)}>
               {text.cancel}
@@ -266,7 +277,7 @@ function DestinationDialog({
               type="button"
               onClick={() => modal.answer(true)}
             >
-              {text.join}
+              {modal.kind === "localPending" ? text.save : text.join}
             </button>
           </>
         )}
@@ -539,21 +550,26 @@ export function useMessageNavigation(
         close: restore,
       });
     }
-    try {
-      const confirm = (step: Consent) =>
-        new Promise<boolean>((resolve) => {
-          const onAbort = () => resolve(false);
-          signal.addEventListener("abort", onAbort, { once: true });
-          setModal({
-            kind: "consent",
-            step,
-            answer: (yes) => {
-              signal.removeEventListener("abort", onAbort);
-              if (!signal.aborted && yes) setModal({ kind: "waiting" });
-              resolve(yes);
-            },
-          });
+    function ask(choice: Choice) {
+      return new Promise<boolean>((resolve) => {
+        const onAbort = () => resolve(false);
+        signal.addEventListener("abort", onAbort, { once: true });
+        setModal({
+          ...choice,
+          answer: (yes) => {
+            signal.removeEventListener("abort", onAbort);
+            if (yes && !signal.aborted)
+              setModal({
+                kind: "waiting",
+                local: choice.kind === "localPending",
+              });
+            resolve(yes);
+          },
         });
+      });
+    }
+    let route: ReturnType<typeof openPostNavigation> | undefined;
+    try {
       // A previous manual or dismissed link may still be committing the account's team.
       // Resolve team-relative links against the resulting device selection.
       const sourceDirectory = system
@@ -567,16 +583,32 @@ export function useMessageNavigation(
         error(text.missing);
         return;
       }
-      const result = await openPostNavigation(
+      route = openPostNavigation(
         connection,
         source,
         sourceDirectory.selectedTeam,
-        confirm,
+        (step) => ask({ kind: "consent", step }),
         signal,
         system?.request.rememberMembership,
-      ).open();
+      );
+      let result = await route.open();
       signal.throwIfAborted();
       joined = result.joined;
+      while (result.target.kind === "membershipLocalPending") {
+        signal.throwIfAborted();
+        if (
+          !(await ask({
+            kind: "localPending",
+            text: [membershipDetail(), text.device].join(" "),
+          }))
+        ) {
+          result = { target: { kind: "cancelled" }, joined };
+          break;
+        }
+        signal.throwIfAborted();
+        result = await route.retryLocal();
+      }
+      signal.throwIfAborted();
       const target = result.target;
       if (target.kind !== "ready") {
         if (target.kind === "selectTeam" && system) {
@@ -703,6 +735,7 @@ export function useMessageNavigation(
           issue === "forbidden" ? "unavailable" : "failed",
         );
     } finally {
+      route?.close();
       originSignal.removeEventListener("abort", abort);
       if (current.current?.controller === task) current.current = null;
     }

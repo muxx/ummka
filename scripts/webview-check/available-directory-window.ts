@@ -1,13 +1,89 @@
+import { invoke } from "@tauri-apps/api/core";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
 import { isAndroid } from "../../src/build-platform.ts";
-import { openNativeRestConnection } from "../../src/mattermost/native-rest.ts";
+import {
+  openAccountRestConnection,
+  openNativeRestConnection,
+} from "../../src/mattermost/native-rest.ts";
 import { openChannelNavigation } from "./account-team-window.tsx";
 
 export async function checkAvailableDirectoryWindow(
   host: HTMLElement,
   port: string,
+  server: string,
 ) {
+  const account = await openAccountRestConnection(server, "f".repeat(26));
+  try {
+    await checkDirectoryForAccount(host, port, account);
+  } finally {
+    await account.close();
+  }
+}
+
+async function checkDirectoryForAccount(
+  host: HTMLElement,
+  port: string,
+  account: Awaited<ReturnType<typeof openAccountRestConnection>>,
+) {
+  // This server remembers a public channel the user previously left.
+  // Only applying the new directory join to this team reopens its editor.
+  const teamId = "Team0123456789012345678901",
+    channelId = "z".repeat(26),
+    rid = account.rid;
+  const sidebar = await account.readTeamSidebar(teamId);
+  const template = sidebar?.data.channels[0];
+  if (!sidebar || !template)
+    throw Error("Missing signed directory membership fixture");
+  const load = await invoke<number>("begin_sidebar_load", { rid, teamId });
+  if (
+    !(await invoke<boolean>("store_team_sidebar", {
+      rid,
+      load,
+      data: {
+        ...sidebar.data,
+        channels: [
+          ...sidebar.data.channels,
+          { ...template, id: channelId, kind: "O" },
+        ],
+      },
+    }))
+  )
+    throw Error(
+      "The directory fixture could not publish its earlier membership",
+    );
+  const receipt = await invoke<number | null>(
+    "begin_channel_membership_change",
+    { rid, teamId, channelId, change: "leave" },
+  );
+  if (receipt === null)
+    throw Error(
+      "The directory fixture did not recognize its earlier membership",
+    );
+  try {
+    if (
+      !(await invoke<boolean>("apply_channel_membership_change", {
+        rid,
+        receipt,
+      }))
+    )
+      throw Error("The directory fixture did not depart");
+  } finally {
+    await invoke("release_channel_membership_change", { rid, receipt });
+  }
+  const before = await account.readDraft({ channelId });
+  if (
+    (
+      await account.saveDraft({
+        channelId,
+        expectedRevision: before.revision,
+        message: "must be refused before rejoin",
+      })
+    ).kind !== "conflict"
+  )
+    throw Error(
+      "The departed directory channel accepted changes before joining",
+    );
   const ui = within(host);
   const click = (el: HTMLElement) => flushSync(() => fireEvent.click(el));
   openChannelNavigation(host, "Channels");
@@ -135,6 +211,16 @@ export async function checkAvailableDirectoryWindow(
     {},
     { timeout: 10000 },
   );
+  const current = await account.readDraft({ channelId });
+  const saved = await account.saveDraft({
+    channelId,
+    expectedRevision: current.revision,
+    message: "new draft after confirmed directory rejoin",
+  });
+  if (saved.kind !== "saved")
+    throw Error(
+      "Joining from the directory did not restore local history for its team",
+    );
   if (potential.isConnected || ui.queryByRole("dialog"))
     throw Error("Joined channel is not open");
 }

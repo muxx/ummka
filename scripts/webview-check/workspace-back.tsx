@@ -567,7 +567,7 @@ export async function checkDesktopBack(port: string, server: string) {
   flushSync(() =>
     fireEvent.click(results.getByRole("button", { name: "Close search" })),
   );
-  await checkAvailableDirectoryWindow(host, port);
+  await checkAvailableDirectoryWindow(host, port, server);
   root.unmount();
   host.remove();
 }
