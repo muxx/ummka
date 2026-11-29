@@ -1,5 +1,6 @@
 use super::attachments::{self, PostAttachments};
 use super::cards::{self, CardSnapshot, IntegrationCard};
+use super::reactions::{self, PostReaction};
 use super::thread_summary::{LAST_OBSERVATION, ThreadSummary};
 use super::{
     AccountHistory, ChannelHistoryPage, HistoryError, HistoryOwner, WindowSource, windows,
@@ -42,6 +43,8 @@ pub struct StoredPost {
     pub(super) attachments: Option<Box<PostAttachments>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) cards: Option<Vec<IntegrationCard>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) reactions: Option<Vec<PostReaction>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,7 +206,7 @@ pub(super) const READ: &str =
      "SELECT p.id, p.channel_id, p.user_id, p.root_id, p.create_at, p.update_at, p.edit_at,
               p.type, p.message, p.message_source, p.hashtags, p.is_pinned,
               s.reply_count, s.last_reply_at, s.participant_ids, a.payload, p.from_webhook,
-              p.display_priority, p.ai_source, p.ai_has_username, p.cards
+              p.display_priority, p.ai_source, p.ai_has_username, p.cards, p.reactions
        FROM history_post p LEFT JOIN history_thread_summary s ON s.post_id=p.id AND p.root_id IS NULL
        LEFT JOIN history_post_attachment a ON a.post_id=p.id
        WHERE p.id=?1";
@@ -257,9 +260,12 @@ impl StoredPost {
                 has_username: row.get(19)?,
             }),
         };
+        let id: String = row.get(0)?;
+        let channel_id: String = row.get(1)?;
+        let reactions = reactions::from_row(row, 21, &id, &channel_id)?;
         Ok(Self {
-            id: row.get(0)?,
-            channel_id: row.get(1)?,
+            id,
+            channel_id,
             user_id: row.get(2)?,
             root_id: row.get(3)?,
             create_at: row.get(4)?,
@@ -276,6 +282,7 @@ impl StoredPost {
             thread_summary: ThreadSummary::from_row(row)?.map(Box::new),
             attachments: PostAttachments::from_row(row)?,
             cards: cards::from_row(row, 20)?,
+            reactions,
         })
     }
 }
@@ -759,6 +766,11 @@ fn write_changes(
                     attachments.validate()?;
                 }
                 let cards = p.cards.as_deref().map(cards::encode).transpose()?;
+                let reactions = p
+                    .reactions
+                    .as_deref()
+                    .map(|rows| reactions::encode(rows, id, channel))
+                    .transpose()?;
                 let old_version = stored.as_ref().map(|row| row.update_at);
                 if old_version.is_some_and(|version| version > p.update_at) {
                     continue;
@@ -811,6 +823,16 @@ fn write_changes(
                 }
                 if let Some(payload) = cards {
                     cards::store(
+                        tx,
+                        id,
+                        channel,
+                        p.update_at,
+                        load.observation_order,
+                        &payload,
+                    )?;
+                }
+                if let Some(payload) = reactions {
+                    reactions::store(
                         tx,
                         id,
                         channel,

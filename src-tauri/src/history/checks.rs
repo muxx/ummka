@@ -8,6 +8,8 @@ mod pending_files;
 #[cfg(test)]
 mod post_observations;
 pub(crate) mod posts;
+#[cfg(test)]
+mod reactions;
 pub(crate) mod reclamation;
 mod thread_summaries;
 pub(crate) mod windows;

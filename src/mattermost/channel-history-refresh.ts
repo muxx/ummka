@@ -138,15 +138,7 @@ export async function refreshChannelHistory(
     signal?.removeEventListener("abort", abort);
   }
   // The host consumes a ticket before parsing the page and owns this transaction to completion.
-  // Reaction rows are an observation of this signed response, with no cached representation yet.
-  const result = await writer.store(load, {
-    ...page,
-    changes: page.changes.map((change) => {
-      if (change.kind === "remove") return change;
-      const { reactions: _reactions, ...stored } = change;
-      return stored;
-    }),
-  });
+  const result = await writer.store(load, page);
   if (result.kind !== "superseded") committed?.(page.changes, page.order);
   // An entirely inaccessible recent page can leave a populated window in SQLite.
   return result.kind === "applied" && page.firstInaccessiblePostTime

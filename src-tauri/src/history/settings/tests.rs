@@ -379,7 +379,17 @@ fn guest_tag_policy_upgrades_v31_and_survives_downgrade_refusals() {
         assert_eq!(std::fs::read(&file).unwrap(), before);
         db = open_v32();
         assert_eq!(read_v32(&mut db), (Some(preferences()), Some(confirmed)));
-        assert_eq!(db.read_post(ME).unwrap().unwrap().message, "prior post");
+        // This connection deliberately uses an older post schema.
+        let prior_message: String = db
+            .read(|tx| {
+                tx.query_row(
+                    "SELECT message FROM history_post WHERE id=?1",
+                    [ME],
+                    |row| row.get(0),
+                )
+            })
+            .unwrap();
+        assert_eq!(prior_message, "prior post");
     }
     drop(db);
     let mut db = open(root.path());

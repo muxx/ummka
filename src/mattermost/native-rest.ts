@@ -697,7 +697,9 @@ export async function openAccountRestConnection(
           signal?.throwIfAborted();
           if (page.kind === "page") {
             changes = [page.root, ...page.replies].map((post) =>
-              channelPostChange(channelId, post.id, post),
+              channelPostChange(channelId, post.id, post, {
+                reactionCoverage: "complete",
+              }),
             );
           }
         } catch (error) {

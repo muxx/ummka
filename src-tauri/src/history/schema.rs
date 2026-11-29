@@ -182,8 +182,11 @@ macro_rules! card_objects {
         card_objects!(@teams JOINED_TEAM_V19; $profiles; $sidebar_team; $drafts $(, $extra)*)
     };
     (@teams $joined_teams:expr; $profiles:expr; $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
+        card_objects!(@posts POSTS_V31; $joined_teams; $profiles; $sidebar_team; $drafts $(, $extra)*)
+    };
+    (@posts $posts:expr; $joined_teams:expr; $profiles:expr; $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
         directory_objects!(
-            @profiles $profiles; $sidebar_team; POSTS_V31, DELETIONS_V31;
+            @profiles $profiles; $sidebar_team; $posts, DELETIONS_V31;
             $joined_teams,
             SIDEBAR_CHANNEL_V19,
             $drafts,
@@ -940,8 +943,37 @@ pub(super) const MIGRATIONS: &[Migration] = &[
             COMPOSER_PREFERENCE
         ),
     },
+    Migration {
+        statements: &[
+            ADD_POST_REACTIONS,
+            ADD_REACTION_UPDATE,
+            ADD_REACTION_OBSERVATION,
+        ],
+        objects: &card_objects!(
+            @posts POSTS_V44; JOINED_TEAM_V41; CHANNEL_PROFILE_V39; SIDEBAR_TEAM_V37;
+            COMPOSER_DRAFT_V36,
+            PENDING_POST_FILE,
+            TEXT_DRAFT_ORDER,
+            ACTIVE_DIRECT_BY_CHANNEL,
+            SERVER_DRAFT,
+            SERVER_DRAFT_TEAM,
+            SERVER_DRAFT_STATE,
+            SERVER_DRAFT_ORDER,
+            CONVERSATION_VISIBILITY,
+            VISIBILITY_VERSION_INDEX,
+            TEAM_COMMAND_CATALOG,
+            RECENT_EMOJI,
+            RECENT_EMOJI_IDENTITY,
+            COMPOSER_PREFERENCE
+        ),
+    },
 ];
 
+const POSTS_V44: &str = include_str!("migrations/0044_posts_schema.sql");
+const ADD_POST_REACTIONS: &str = "ALTER TABLE history_post ADD COLUMN reactions TEXT";
+const ADD_REACTION_UPDATE: &str =
+    "ALTER TABLE history_post ADD COLUMN reaction_update_at INTEGER CHECK (reaction_update_at > 0)";
+const ADD_REACTION_OBSERVATION: &str = "ALTER TABLE history_post ADD COLUMN reaction_observation INTEGER CHECK (reaction_observation > 0)";
 const COMPOSER_PREFERENCE: &str = include_str!("migrations/0043_composer_preference.sql");
 const RECENT_EMOJI: &str = include_str!("migrations/0042_recent_emoji.sql");
 const RECENT_EMOJI_IDENTITY: &str = "CREATE UNIQUE INDEX recent_emoji_identity ON recent_emoji(emoji_id IS NOT NULL, coalesce(emoji_id, name))";
