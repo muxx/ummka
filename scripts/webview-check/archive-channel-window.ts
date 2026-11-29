@@ -1,5 +1,6 @@
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
+import { findChannelMenuTrigger } from "./channel-menu-trigger.ts";
 
 export async function checkArchiveChannelWindow(
   host: HTMLElement,
@@ -12,10 +13,7 @@ export async function checkArchiveChannelWindow(
   const room = "Release runway";
   const navigation = within(ui.getByRole("navigation", { name: "Channels" }));
   click(await navigation.findByRole("button", { name: room }));
-  const title = async () =>
-    within(await ui.findByRole("heading", { name: room, level: 1 })).getByRole(
-      "button",
-    );
+  const title = () => findChannelMenuTrigger(ui, room);
   const trigger = await title();
   click(trigger);
   const menu = within(await ui.findByRole("menu"));
