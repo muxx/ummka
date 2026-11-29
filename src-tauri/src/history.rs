@@ -17,6 +17,8 @@ pub use visibility::{ConversationVisibility, VisibilityObservation, VisibilityVe
 mod attachments;
 mod attempts;
 mod cards;
+mod command_catalog;
+pub(crate) use command_catalog::{CommandCatalogLoad, CommandCatalogRow};
 mod file_reservation;
 pub use attempts::{PostRefusal, RefusalScope, RetryPost};
 mod departure;

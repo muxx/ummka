@@ -63,6 +63,7 @@ function fixture(snapshot: JoinedTeams | null) {
     selectJoinedTeam: vi
       .fn<(id: string) => Promise<boolean>>()
       .mockResolvedValue(true),
+    refreshCommandCatalog: vi.fn().mockResolvedValue(true),
     refreshJoinedTeams: vi
       .fn<(signal?: AbortSignal) => Promise<boolean>>()
       .mockResolvedValue(true),
@@ -174,6 +175,35 @@ test("withdraws the old workspace on a server-confirmed 401 and retires only tha
   expect(screen.queryByRole("button", { name: "Открыта Альфа" })).toBeNull();
   expect(connection.signOutOnDevice).toHaveBeenCalledOnce();
   expect(ended).toHaveBeenCalledOnce();
+});
+
+test("refreshes command catalog once for the chosen team and cancels the preceding team", async () => {
+  const teams = [first, second];
+  const connection = fixture({ teams, selectedTeam: first.id });
+  const oldCatalog = deferred<boolean>();
+  connection.refreshCommandCatalog.mockReturnValueOnce(oldCatalog.promise);
+  render(view());
+  await screen.findByRole("button", { name: "Открыта Альфа" });
+  expect(connection.refreshCommandCatalog).toHaveBeenCalledExactlyOnceWith(
+    first.id,
+    expect.any(AbortSignal),
+  );
+  const previous = connection.refreshCommandCatalog.mock
+    .calls[0][1] as AbortSignal;
+  connection.readJoinedTeams.mockResolvedValue({
+    teams,
+    selectedTeam: second.id,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Бета" }));
+  await screen.findByRole("button", { name: "Открыта Бета" });
+  expect(previous.aborted).toBe(true);
+  expect(
+    connection.refreshCommandCatalog.mock.calls.map(([team]) => team),
+  ).toEqual([first.id, second.id]);
+  await act(async () =>
+    oldCatalog.reject(new ResponseError(new Response(null, { status: 401 }))),
+  );
+  expect(connection.signOutOnDevice).not.toHaveBeenCalled();
 });
 
 test("first choice stays on the same team through a refused write and retry", async () => {

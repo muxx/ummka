@@ -94,6 +94,26 @@ export async function checkCommandSuggestions(
   } finally {
     await second.close();
   }
+  if ((await owner.readStoredCommandCatalog(teamId)) !== null)
+    throw Error(
+      "A signed read unexpectedly changed the stored command catalog",
+    );
+  if (!(await owner.refreshCommandCatalog(teamId)))
+    throw Error("Could not publish the catalog for the joined team");
+  const stored = await owner.readStoredCommandCatalog(teamId);
+  if (
+    !stored ||
+    stored.length !== catalog.length ||
+    catalog.some((row, index) => {
+      const fields = [
+        ...new Set([...Object.keys(row), ...Object.keys(stored[index])]),
+      ].sort();
+      return (
+        JSON.stringify(row, fields) !== JSON.stringify(stored[index], fields)
+      );
+    })
+  )
+    throw Error("The signed local catalog lost fields or order");
   if (JSON.stringify(await readDrafts()) !== JSON.stringify(before))
     throw Error("Signed command reads changed the channel or thread draft");
 }

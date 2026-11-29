@@ -637,6 +637,7 @@ function offlineWorkspace() {
         >["readKnownConversationVisibility"]
       >(),
     selectJoinedTeam: vi.fn().mockResolvedValue(true),
+    refreshCommandCatalog: vi.fn().mockResolvedValue(true),
     refreshJoinedTeams: vi.fn(),
     close: vi.fn().mockResolvedValue(undefined),
   };
