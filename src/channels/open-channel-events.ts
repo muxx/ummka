@@ -20,6 +20,7 @@ type Scope = {
   threadOnly?: boolean;
   firstVisibleReply?: string;
   onHistoryAccess?: (access: LiveHistoryAccess) => void;
+  onThreadDeleted?: (rootId: string) => void;
 };
 type Account = Pick<
   WorkspaceConnection,
@@ -39,6 +40,19 @@ async function isUnavailable(error: unknown, signal: AbortSignal) {
   await error.response.body?.cancel().catch(() => {});
   signal.throwIfAborted();
   return true;
+}
+
+export function readEventChannelHistory(
+  account: Pick<Account, "refreshChannelHistory">,
+  query: Parameters<Account["refreshChannelHistory"]>[0],
+  signal: AbortSignal,
+) {
+  return retryPostObservation(async () => {
+    const read = await account.refreshChannelHistory(query, signal);
+    signal.throwIfAborted();
+    if (read.kind === "superseded") throw new PostObservationSuperseded();
+    return read;
+  }, signal);
 }
 
 export async function applyOpenChannelEvents(
@@ -63,6 +77,12 @@ export async function applyOpenChannelEvents(
   for (const row of addresses)
     if (changes.get(row.postId)?.kind !== "deleted")
       changes.set(row.postId, row);
+  signal.throwIfAborted();
+  const rootChange = thread && changes.get(thread.rootId);
+  // The signed address is already proof. Close the reply editor before the
+  // SQLite commit can retire an addressed post in the channel projection.
+  if (thread && rootChange && thread.deleteRoot(rootChange))
+    scope.onThreadDeleted?.(thread.rootId);
   const visible = new Set(scope.visibleIds);
   const roots = new Set<string>();
   for (const row of changes.values()) {
@@ -81,12 +101,7 @@ export async function applyOpenChannelEvents(
   async function refresh(
     query: Parameters<Account["refreshChannelHistory"]>[0],
   ) {
-    const result = await retryPostObservation(async () => {
-      const read = await account.refreshChannelHistory(query, signal);
-      signal.throwIfAborted();
-      if (read.kind === "superseded") throw new PostObservationSuperseded();
-      return read;
-    }, signal);
+    const result = await readEventChannelHistory(account, query, signal);
     if (result.firstInaccessiblePostTime)
       scope.onHistoryAccess?.({
         kind: "cutoff",
@@ -114,16 +129,20 @@ export async function applyOpenChannelEvents(
     scope.onHistoryAccess?.({ kind: "unavailable", postId });
   }
   signal.throwIfAborted();
-  if (
+  // A deleted root can no longer prove access to its channel on an inbox
+  // reconciliation. Use the existing channel-scoped read for that open draft.
+  const reconcileChannel =
+    notice.kind === "reconcile" &&
+    (!scope.threadOnly || thread?.getSnapshot().unavailable === "deleted");
+  const publishedInChannel =
     !scope.threadOnly &&
-    (notice.kind === "reconcile" ||
-      addresses.some(
-        (row) =>
-          row.kind === "created" &&
-          changes.get(row.postId)?.kind !== "deleted" &&
-          (!collapsedThreads || !row.rootId),
-      ))
-  ) {
+    addresses.some(
+      (row) =>
+        row.kind === "created" &&
+        changes.get(row.postId)?.kind !== "deleted" &&
+        (!collapsedThreads || !row.rootId),
+    );
+  if (reconcileChannel || publishedInChannel) {
     if (!(await readLatest())) return "forbidden";
   }
   if (notice.kind === "reconcile") {

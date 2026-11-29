@@ -1,3 +1,4 @@
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { accountSearch } from "../mattermost/account-search.ts";
 
 type Account = ReturnType<typeof accountSearch>;
@@ -18,6 +19,13 @@ type Tab<Row> = {
   isEnd: boolean;
   error: unknown;
 };
+
+export function searchRowsDenied(error: unknown) {
+  return (
+    error instanceof ResponseError &&
+    [401, 403, 404].includes(error.response.status)
+  );
+}
 
 function resultTab<Row extends { id: string }>(
   read: (page: number, signal: AbortSignal) => Promise<Page<Row>>,
@@ -66,6 +74,11 @@ function resultTab<Row extends { id: string }>(
       page++;
     } catch (error) {
       if (controller.signal.aborted) return;
+      if (searchRowsDenied(error)) {
+        positions.clear();
+        page = 0;
+        state = initial;
+      }
       state = { ...state, status: "error", error };
     } finally {
       if (pending === controller) {

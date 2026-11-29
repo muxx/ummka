@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import { draftCopy } from "./draft-copy.ts";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostSummary } from "./published-post-summary.ts";
@@ -120,7 +121,7 @@ export function ThreadInboxPane({
     [locale],
   );
   const rows = useMemo(
-    () => (page.rows ?? []).filter((row) => row.post),
+    () => (page.rows ?? []).filter((row) => row.post || row.removedRoot),
     [page.rows],
   );
   const origin = useRef<ThreadInboxPlace | null>(null);
@@ -376,11 +377,10 @@ export function ThreadInboxPane({
           <ul className="inbox-rows">
             {rows.map((row, index) => {
               const post = row.post;
-              if (!post) return null;
               const time = new Date(row.lastReplyAt);
-              const profile = author(post.userId);
+              const profile = post && author(post.userId);
               const name = profile?.name ?? text.person;
-              const room = channel(post.channelId);
+              const room = post ? channel(post.channelId) : undefined;
               return (
                 <li key={row.id}>
                   <button
@@ -409,80 +409,100 @@ export function ThreadInboxPane({
                       }
                     }}
                   >
-                    <span
-                      className="timeline-avatar inbox-author"
-                      aria-hidden="true"
-                    >
-                      {profile ? (profile.avatar ?? Array.from(name)[0]) : "•"}
-                    </span>
-                    <span className="inbox-row-heading">
-                      {(row.unreadMentions > 0 || row.unreadReplies > 0) && (
-                        <span className="inbox-row-indicator">
-                          {row.unreadMentions > 0 ? (
-                            <span
-                              className="inbox-mention-count"
-                              data-over={row.unreadMentions > 99 || undefined}
-                              role="img"
-                              aria-label={workspace.formatMentions(
-                                row.unreadMentions,
+                    {post ? (
+                      <>
+                        <span
+                          className="timeline-avatar inbox-author"
+                          aria-hidden="true"
+                        >
+                          {profile
+                            ? (profile.avatar ?? Array.from(name)[0])
+                            : "•"}
+                        </span>
+                        <span className="inbox-row-heading">
+                          {(row.unreadMentions > 0 ||
+                            row.unreadReplies > 0) && (
+                            <span className="inbox-row-indicator">
+                              {row.unreadMentions > 0 ? (
+                                <span
+                                  className="inbox-mention-count"
+                                  data-over={
+                                    row.unreadMentions > 99 || undefined
+                                  }
+                                  role="img"
+                                  aria-label={workspace.formatMentions(
+                                    row.unreadMentions,
+                                  )}
+                                >
+                                  {row.unreadMentions > 99
+                                    ? "99+"
+                                    : row.unreadMentions}
+                                </span>
+                              ) : (
+                                <span
+                                  className="inbox-unread-dot"
+                                  aria-hidden="true"
+                                />
                               )}
-                            >
-                              {row.unreadMentions > 99
-                                ? "99+"
-                                : row.unreadMentions}
                             </span>
+                          )}
+                          <strong className="panel-text--author">{name}</strong>
+                          {row.lastReplyAt > 0 &&
+                            Number.isFinite(time.getTime()) && (
+                              <time
+                                className="panel-text--secondary"
+                                dateTime={time.toISOString()}
+                              >
+                                {(time.toDateString() ===
+                                new Date().toDateString()
+                                  ? dates.time
+                                  : dates.day
+                                ).format(time)}
+                              </time>
+                            )}
+                        </span>
+                        <Summary post={post} locale={locale} />
+                        <span className="inbox-replies panel-text--secondary">
+                          <span
+                            className="timeline-participants"
+                            aria-hidden="true"
+                          >
+                            {row.participantIds.slice(0, 3).map((id) => {
+                              const person = author(id);
+                              return (
+                                person && (
+                                  <span className="timeline-avatar" key={id}>
+                                    {person.avatar ??
+                                      Array.from(person.name)[0]}
+                                  </span>
+                                )
+                              );
+                            })}
+                          </span>
+                          {row.unreadReplies > 0 ? (
+                            <strong>
+                              {text.newReplies(row.unreadReplies)}
+                            </strong>
+                          ) : row.replyCount ? (
+                            formatReplyCount(row.replyCount, locale)
                           ) : (
-                            <span
-                              className="inbox-unread-dot"
-                              aria-hidden="true"
-                            />
+                            text.noReplies
+                          )}
+                          {room && (
+                            <span className="inbox-channel panel-text--secondary">
+                              · {room}
+                            </span>
                           )}
                         </span>
-                      )}
-                      <strong className="panel-text--author">{name}</strong>
-                      {row.lastReplyAt > 0 &&
-                        Number.isFinite(time.getTime()) && (
-                          <time
-                            className="panel-text--secondary"
-                            dateTime={time.toISOString()}
-                          >
-                            {(time.toDateString() === new Date().toDateString()
-                              ? dates.time
-                              : dates.day
-                            ).format(time)}
-                          </time>
-                        )}
-                    </span>
-                    <Summary post={post} locale={locale} />
-                    <span className="inbox-replies panel-text--secondary">
+                      </>
+                    ) : (
                       <span
-                        className="timeline-participants"
-                        aria-hidden="true"
+                        className="inbox-excerpt panel-text--body"
+                        data-removed
                       >
-                        {row.participantIds.slice(0, 3).map((id) => {
-                          const person = author(id);
-                          return (
-                            person && (
-                              <span className="timeline-avatar" key={id}>
-                                {person.avatar ?? Array.from(person.name)[0]}
-                              </span>
-                            )
-                          );
-                        })}
+                        {draftCopy[locale].deletedRoot}
                       </span>
-                      {row.unreadReplies > 0 ? (
-                        <strong>{text.newReplies(row.unreadReplies)}</strong>
-                      ) : row.replyCount ? (
-                        formatReplyCount(row.replyCount, locale)
-                      ) : (
-                        text.noReplies
-                      )}
-                      {room && (
-                        <span className="inbox-channel panel-text--secondary">
-                          · {room}
-                        </span>
-                      )}
-                    </span>
+                    )}
                   </button>
                 </li>
               );

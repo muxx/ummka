@@ -37,6 +37,7 @@ export function openChannelEventFixture() {
     collapsed = true,
     seq = 0,
     reads = 0,
+    submitAttempts = 0,
     initialReads = 0;
   let socket: Duplex | undefined;
   const completed: string[] = [];
@@ -49,6 +50,7 @@ export function openChannelEventFixture() {
   let cancelled = false;
   let separateLatest = false;
   let scenario: "crt" | "flat" | "unread" = "crt";
+  let channelDenied = false;
   function emit(kind: string, post: ReturnType<typeof row>) {
     frames.push(
       eventTextFrame(
@@ -163,6 +165,7 @@ export function openChannelEventFixture() {
         rows.clear();
         removedAt.clear();
         reads = 0;
+        submitAttempts = 0;
         initialReads = 0;
         lastMode = undefined;
         seq = 0;
@@ -171,6 +174,7 @@ export function openChannelEventFixture() {
         exactReads = 0;
         cancelled = false;
         separateLatest = false;
+        channelDenied = false;
       } else if (op === "ready") {
         const until = Date.now() + 4000;
         while (!socket || reads === 0 || lastMode !== collapsed) {
@@ -333,7 +337,15 @@ export function openChannelEventFixture() {
             rows.delete(reply.id);
           }
         emit("post_deleted", post);
+      } else if (op === "revoke") {
+        channelDenied = true;
+        emit("posted", row("k".repeat(26), "Now outside the old membership"));
       } else if (op === "complete") {
+        assert.equal(
+          submitAttempts,
+          0,
+          "A deleted reply draft reached POST /posts",
+        );
         completed.push(scenario);
         console.log("Open channel event fixture verified", completed.at(-1));
       } else if (op === "end") {
@@ -353,6 +365,7 @@ export function openChannelEventFixture() {
       const path = url.pathname.slice(base.length);
       assert.equal(req.headers.authorization, "Bearer fixture-second-session");
       assert.equal(req.headers.cookie, undefined);
+      if (path === "posts" && req.method === "POST") submitAttempts++;
       function send(result: unknown) {
         res
           .writeHead(200, { "content-type": "application/json" })
@@ -448,6 +461,15 @@ export function openChannelEventFixture() {
         });
       }
       if (path === `channels/${channel}/posts`) {
+        if (channelDenied) {
+          res.writeHead(403, { "content-type": "application/json" }).end(
+            JSON.stringify({
+              status_code: 403,
+              id: "fixture.channel.forbidden",
+            }),
+          );
+          return true;
+        }
         const q = url.searchParams;
         const requestedMode = q.get("collapsedThreads") === "true";
         let ids = [...rows.values()]

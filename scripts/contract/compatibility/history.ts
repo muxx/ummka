@@ -105,6 +105,7 @@ import { checkReactionLimit } from "./reaction-limit.ts";
 import { checkPostReactions } from "./reactions.ts";
 import { checkRecentMentions } from "./recent-mentions.ts";
 import { checkRecipientDirectory } from "./recipient-directory.ts";
+import { checkResultTraversal } from "./result-traversal.ts";
 import { checkRoleReads } from "./role-reads.ts";
 import { checkSparseSavedPages } from "./saved-page-access.ts";
 import { checkSearchScopePolicy } from "./search-scope.ts";
@@ -1761,6 +1762,35 @@ await checkSavedPageBoundary(
   { id: reader.id, token: readerToken },
   dm.id,
   version,
+);
+
+const traversalRoom = await (
+  await create(
+    "channels",
+    {
+      team_id: team.id,
+      name: "result-walk",
+      display_name: "Result walk",
+      type: "P",
+    },
+    token,
+  )
+).json();
+await checkResultTraversal(
+  session,
+  team.id,
+  traversalRoom.id,
+  {
+    id: otherSaver.id,
+    config: new Configuration({ basePath: base, accessToken: otherSaverToken }),
+  },
+  {
+    id: reader.id,
+    config: new Configuration({ basePath: base, accessToken: readerToken }),
+  },
+);
+console.log(
+  `Mattermost ${version} traversed two signed pinned results and denied the next step and return after membership removal.`,
 );
 
 const readerReadState = accountChannelReadState(

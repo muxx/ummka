@@ -5,7 +5,7 @@ import { openDraftEditor } from "./draft-editor.ts";
 import { type DraftSendContext, useDraftSend } from "./use-draft-send.ts";
 
 afterEach(cleanup);
-async function fixture(message: string) {
+async function fixture(message: string, signal?: AbortSignal) {
   const original = { message, revision: "one" };
   const storage = {
     readDraft: vi.fn().mockResolvedValue(original),
@@ -26,6 +26,7 @@ async function fixture(message: string) {
     readMentionGroupCounts: vi.fn(),
   };
   const ctx: DraftSendContext = {
+    signal,
     post: {
       account,
       channel: { id: "c".repeat(26) },
@@ -102,4 +103,21 @@ test("ordinary text sends immediately and slash commands never enter outgoing me
   expect(
     command.ctx.post.account.readChannelMemberCount,
   ).not.toHaveBeenCalled();
+});
+
+test("a thread's lifetime invalidates a reply confirmation before the editor unmounts", async () => {
+  const owner = new AbortController();
+  const { result, storage, report } = await fixture(
+    "@here lunch",
+    owner.signal,
+  );
+  await act(() => result.current.begin());
+  expect(result.current.confirmation?.kind).toBe("here");
+  await act(async () => {
+    owner.abort();
+    await result.current.confirm();
+    await result.current.begin();
+  });
+  expect(storage.submitDraft).not.toHaveBeenCalled();
+  expect(report).not.toHaveBeenCalled();
 });

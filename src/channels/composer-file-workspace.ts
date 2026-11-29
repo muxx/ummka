@@ -291,12 +291,10 @@ export function createComposerFileWorkspace(
         )
           return undefined;
         const ids = view.files.map((file) => file.id);
-        return async (textRevision) => {
-          const result = await (await resource()).submit(
-            place,
-            textRevision,
-            ids,
-          );
+        return async (textRevision, isCurrent) => {
+          const workspace = await resource();
+          if (!isCurrent()) return { kind: "unchanged" };
+          const result = await workspace.submit(place, textRevision, ids);
           if (result.kind === "sending") {
             revision++;
             publish({ files: [], notice: null });

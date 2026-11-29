@@ -204,18 +204,50 @@ export async function checkOpenChannelEvents(
                 "a".repeat(26)
             )
               throw Error("The flat reply was never saved in SQLite");
+            const message = " Keep this thread draft 🐻\nLast typed line  ";
+            restored.focus({ preventScroll: true });
+            fireEvent.input(restored, { target: { value: message } });
+            restored.setSelectionRange(6, 11, "backward");
             await control("delete-root");
-            await reopened.findByText(
-              "This thread is no longer available.",
-              {},
+            const locked = await reopened.findByRole<HTMLTextAreaElement>(
+              "textbox",
+              { name: "Reply in thread…", description: "Message deleted" },
               options,
             );
+            const send = reopened.getByRole<HTMLButtonElement>("button", {
+              name: "Send message",
+            });
             if (
-              reopened.queryByRole("textbox", { name: "Reply in thread…" }) ||
-              reopened.queryByText("Edited event reply")
+              !locked.readOnly ||
+              locked.disabled ||
+              !send.disabled ||
+              reopened.queryByText("Edited event reply") ||
+              reopened.queryByText(/^First event message/)
             )
-              throw Error("Deleted thread content is still visible");
-            // An exact thread read can report 404 before the event commits.
+              throw Error(
+                "The deleted thread did not keep only its own readonly draft",
+              );
+            if (
+              document.activeElement !== locked ||
+              locked.selectionStart !== 6 ||
+              locked.selectionEnd !== 11
+            )
+              throw Error(
+                "The deleted reply field lost its focus or selection",
+              );
+            locked.select();
+            if (
+              document.activeElement !== locked ||
+              locked.value.slice(locked.selectionStart, locked.selectionEnd) !==
+                message
+            )
+              throw Error(
+                "Could not select the exact unsaved draft in the deleted thread",
+              );
+            fireEvent.keyDown(locked, { key: "Enter" });
+            fireEvent.keyDown(locked, { key: "Enter", metaKey: true });
+            fireEvent.keyDown(locked, { key: "Enter", ctrlKey: true });
+            send.click();
             await waitFor(async () => {
               const [root, reply] = await Promise.all([
                 saved.readSavedPost(channelId, "a".repeat(26)),
@@ -226,11 +258,19 @@ export async function checkOpenChannelEvents(
                   `SQLite kept deleted content (root=${Boolean(root)}, reply=${Boolean(reply)})`,
                 );
             }, options);
-            const close = reopened.getByRole("button", {
-              name: "Close thread",
-            });
-            flushSync(() => fireEvent.click(close));
-            if (mode === "flat")
+            if (mode === "begin") {
+              await control("revoke");
+              await waitFor(() => {
+                if (locked.isConnected || reopened.queryByDisplayValue(message))
+                  throw Error(
+                    "The revoked channel still shows the reply draft",
+                  );
+              }, options);
+            } else {
+              const close = reopened.getByRole("button", {
+                name: "Close thread",
+              });
+              flushSync(() => fireEvent.click(close));
               await new Promise<void>((resolve, reject) => {
                 requestAnimationFrame(() => {
                   const pane = host.querySelector<HTMLElement>(
@@ -247,6 +287,7 @@ export async function checkOpenChannelEvents(
                   else resolve();
                 });
               });
+            }
           } finally {
             await saved.close();
           }
