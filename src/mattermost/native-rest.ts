@@ -28,6 +28,7 @@ import {
 } from "./account-profile-image.ts";
 import { accountSearch } from "./account-search.ts";
 import { accountSidebarCategories } from "./account-sidebar-categories.ts";
+import { accountTeamChannelChanges } from "./account-team-channel-changes.ts";
 import { accountChannelAudience } from "./channel-audience.ts";
 import { readChannelBookmarks } from "./channel-bookmarks.ts";
 import {
@@ -517,6 +518,7 @@ export async function openAccountRestConnection(
       );
     },
     ...accountChannelAudience(config, readWhileOpen),
+    ...accountTeamChannelChanges(channels, withAccountLifetime),
     readChannelBookmarks(channelId: string, signal?: AbortSignal) {
       return readWhileOpen(
         () => readChannelBookmarks(config, channelId, signal),
