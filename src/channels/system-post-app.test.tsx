@@ -534,7 +534,7 @@ test("unknown, malformed and recognized unsupported addresses each wait for dism
   for (const [i, url] of [
     "https://unknown.test/_redirect/pl/" + root.id,
     base + "/unsupported",
-    base + "/winter/channels/home",
+    base + "/winter/threads",
     href(root.id),
   ].entries())
     queue.push({ id: String(i), href: url });
@@ -3946,5 +3946,228 @@ test.each([
       change === "403" ? originPost.id : reply.id,
     );
     expect(available.commit()).toBe(true);
+  },
+);
+
+test("a cold channel link confirms the visible empty history in its own team only after loading", async () => {
+  queue.push({ id: "room", href: `${base}/summer/channels/design` });
+  const { account } = namedPost({ cross: true });
+  let finish!: () => void;
+  account.refreshChannelHistory.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ kind: "applied" });
+      }),
+  );
+  await waitFor(() =>
+    expect(account.refreshChannelHistory).toHaveBeenCalledOnce(),
+  );
+  expect(acks).toEqual([]);
+  expect(account.selectJoinedTeam).toHaveBeenCalledWith(summer);
+  await act(async () => finish());
+  await waitFor(() => expect(queue).toHaveLength(0));
+  expect(
+    document
+      .querySelector(
+        '.channels-panes[data-page="conversation"] .timeline-scroll',
+      )
+      ?.getAttribute("data-channel-id"),
+  ).toBe(design);
+  expect(account.selectSidebarChannel).toHaveBeenCalledExactlyOnceWith(
+    summer,
+    design,
+  );
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+  expect(account.changeOwnMembership).not.toHaveBeenCalled();
+});
+test("a warm link opens the main feed after a thread and waits while the window is in the background", async () => {
+  queue.push({ id: "reply", href: href(reply.id) });
+  namedPost();
+  await waitFor(() => expect(acks[0]?.thread).toBe(true));
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  act(() => enqueue("same-room", `${base}/winter/channels/design`));
+  await waitFor(() =>
+    expect(
+      document.querySelector(".channels-panes")?.getAttribute("data-page"),
+    ).toBe("conversation"),
+  );
+  await act(
+    async () =>
+      new Promise<void>((r) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => r())),
+      ),
+  );
+  expect(queue.map((row) => row.id)).toEqual(["same-room"]);
+  focus.mockReturnValue(true);
+  fireEvent.focus(window);
+  await waitFor(() =>
+    expect(acks.map((row) => row.id)).toEqual(["reply", "same-room"]),
+  );
+});
+test("a manual sidebar selection pauses an unresolved channel link without redirecting when the lookup completes", async () => {
+  const { account } = namedPost();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  let release!: () => void;
+  account.resolveConversationIdentifier.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { kind: "channel-name", name: "design" };
+  });
+  act(() => enqueue("pending", `${base}/winter/channels/design`));
+  await waitFor(() =>
+    expect(account.resolveConversationIdentifier).toHaveBeenCalledOnce(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: /Third channel/ }));
+  await screen.findByText("The channel link is waiting.");
+  await act(async () => release());
+  expect(account.readNamedChannelDestination).not.toHaveBeenCalled();
+  expect(acks).toEqual([]);
+});
+test("a storage rejection preserves the origin and leaves the channel delivery for retry", async () => {
+  const { account } = namedPost();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  account.selectSidebarChannel.mockRejectedValueOnce(
+    new TypeError("storage failed"),
+  );
+  act(() => enqueue("1", `${base}/winter/channels/design`));
+  await screen.findByText(/Couldn’t open the linked channel/);
+  expect(acks).toEqual([]);
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message #Home…" })
+      .value,
+  ).toBe("Original unfinished draft");
+  fireEvent.click(
+    within(
+      screen.getByRole("complementary", { name: "Channel link" }),
+    ).getByRole("button", { name: "Try again" }),
+  );
+  await waitFor(() => expect(acks.map((row) => row.id)).toEqual(["1"]));
+});
+test("confirming a normal channel requires its own visible history pane", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  const { account } = namedPost();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  act(() => enqueue("room", `${base}/winter/channels/design`));
+  await waitFor(() =>
+    expect(account.selectSidebarChannel).toHaveBeenCalledWith(winter, design),
+  );
+  const feed = await screen.findByRole<HTMLElement>("region", {
+    name: "Channel messages",
+  });
+  await waitFor(() => expect(feed.dataset.channelId).toBe(design));
+  let y = 650;
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(
+    function (this: HTMLElement) {
+      return this === feed
+        ? new DOMRect(0, y, 400, 40)
+        : new DOMRect(0, 0, 400, 500);
+    },
+  );
+  focus.mockReturnValue(true);
+  const wake = async () => {
+    fireEvent.focus(window);
+    await act(
+      async () =>
+        new Promise<void>((r) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => r())),
+        ),
+    );
+  };
+  await wake();
+  expect(acks).toEqual([]);
+  y = 10;
+  feed.dataset.channelId = "x".repeat(26);
+  await wake();
+  expect(acks).toEqual([]);
+  feed.dataset.channelId = design;
+  fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+  const appearance = await screen.findByRole("dialog");
+  await wake();
+  expect(acks).toEqual([]);
+  fireEvent(appearance, new Event("cancel", { cancelable: true }));
+  await waitFor(() => expect(queue).toHaveLength(0));
+});
+
+test("a channel link with lost membership waits for dismissal and preserves the original account and draft", async () => {
+  const { account, destination } = namedPost();
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Home…",
+  });
+  account.readNamedChannelDestination.mockResolvedValue({
+    ...destination,
+    channel: { ...destination.channel, membership: "absent" },
+  });
+  act(() => enqueue("room", `${base}/winter/channels/design`));
+  await screen.findByText("This channel is unavailable.", { exact: false });
+  expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+  expect(account.changeOwnMembership).not.toHaveBeenCalled();
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+  expect(acks).toEqual([]);
+  expect(field.value).toBe("Original unfinished draft");
+  expect(selected).toBe(base);
+  expect(vi.mocked(openAccountRestConnection).mock.calls).toEqual([
+    [base, user],
+  ]);
+  closeLink();
+  await waitFor(() => expect(queue).toHaveLength(0));
+  expect(screen.getByRole("textbox", { name: "Message #Home…" })).toBe(field);
+});
+
+test("an already joined archived channel reaches the shared sidebar selection gate", async () => {
+  const { account, destination } = namedPost();
+  const originalSidebar = account.readTeamSidebar.getMockImplementation();
+  if (!originalSidebar) throw Error("Missing original sidebar");
+  account.readTeamSidebar.mockImplementation(async (id) => {
+    const sidebar = await originalSidebar(id);
+    if (!sidebar) return sidebar;
+    return {
+      ...sidebar,
+      data: {
+        ...sidebar.data,
+        channels: sidebar.data.channels.map((row) =>
+          row.id === design ? { ...row, deleteAt: 1 } : row,
+        ),
+      },
+    };
+  });
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  account.readNamedChannelDestination.mockResolvedValue({
+    ...destination,
+    channel: { ...destination.channel, archived: true },
+  });
+  act(() => enqueue("archived", `${base}/winter/channels/design`));
+  await waitFor(() =>
+    expect(account.selectSidebarChannel).toHaveBeenCalledExactlyOnceWith(
+      winter,
+      design,
+    ),
+  );
+  await waitFor(() => expect(queue).toHaveLength(0));
+  expect(account.changeOwnMembership).not.toHaveBeenCalled();
+});
+
+test.each([
+  { kind: "group-name", name: "g".repeat(40) },
+  { kind: "user-id", id: "p".repeat(26) },
+] as const)(
+  "a decoded $kind on a channels URL still reports unsupported",
+  async (target) => {
+    const { account } = boot();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    account.resolveConversationIdentifier.mockResolvedValue(target);
+    const identifier = target.kind === "group-name" ? target.name : target.id;
+    act(() => enqueue("other", `${base}/winter/channels/${identifier}`));
+    await screen.findByText("This type of system link is not supported yet.", {
+      exact: false,
+    });
+    expect(queue.map((entry) => entry.id)).toEqual(["other"]);
+    expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+    expect(account.openRecipientConversation).not.toHaveBeenCalled();
+    closeLink();
+    await waitFor(() => expect(queue).toHaveLength(0));
   },
 );

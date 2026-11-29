@@ -151,7 +151,7 @@ export async function checkMacSystemLinks(
       "--stderr",
       stderr,
       ...extra,
-      posts?.cold ?? coldLink,
+      (windowMode ? posts?.cold : posts?.channel) ?? coldLink,
     ]);
     pid = await acknowledged(1);
     if (windowMode) {
@@ -179,13 +179,14 @@ export async function checkMacSystemLinks(
         "an invalid link restored the minimized window",
       );
     }
-    await exec("/usr/bin/open", [
-      ...background,
-      "-a",
-      bundle,
-      (windowMode ? posts?.warm : posts?.warmNamedReply) ?? warmLink,
-    ]);
-    assert.equal(await acknowledged(2), pid);
+    const following =
+      posts && !windowMode
+        ? [posts.cold, posts.channel, posts.warmNamedReply]
+        : [(windowMode ? posts?.warm : posts?.warmNamedReply) ?? warmLink];
+    for (const [index, href] of following.entries()) {
+      await exec("/usr/bin/open", [...background, "-a", bundle, href]);
+      assert.equal(await acknowledged(index + 2), pid);
+    }
     if (posts) await trace(/^UMMKA_WEBVIEW_CHECK system-posts-shown$/mu);
     if (windowMode) {
       const presented = await trace(/^UMMKA_LINK_WINDOW presented (\d+) .+$/mu);
@@ -193,7 +194,9 @@ export async function checkMacSystemLinks(
       console.log(`${windowMode} ${presented[0]}`);
     }
     console.log(
-      "LaunchServices delivered both HTTPS links to one WKWebView process.",
+      posts && !windowMode
+        ? "LaunchServices opened the empty channel at cold launch and again in the same WKWebView."
+        : "LaunchServices delivered both HTTPS links to one WKWebView process.",
     );
   } finally {
     try {

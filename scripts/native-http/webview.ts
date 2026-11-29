@@ -3249,6 +3249,8 @@ export function webviewServers(
         "channel-bookmarks",
         "live-search-destination",
         "live-search-post-anchor",
+        "system-design-channel",
+        "system-empty-history",
         "system-named-team",
         "system-named-channel",
         "system-reply-destination",

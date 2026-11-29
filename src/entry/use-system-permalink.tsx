@@ -33,7 +33,20 @@ type Target =
       route: "channels";
       postId: string;
     });
-type RejectedTarget = Exclude<ChannelsTarget, Target>;
+
+type ChannelTarget = Extract<ChannelsTarget, { kind: "conversation" }> & {
+  route: "channels";
+  postId: null;
+};
+type RejectedTarget = Exclude<ChannelsTarget, Target | ChannelTarget>;
+
+function isChannelTarget(target?: ChannelsTarget): target is ChannelTarget {
+  return (
+    target?.kind === "conversation" &&
+    target.route === "channels" &&
+    target.postId === null
+  );
+}
 
 function isPostTarget(target: ChannelsTarget | undefined): target is Target {
   return (
@@ -54,17 +67,17 @@ export type EntryLinkResult = RejectedLink & {
   waiting?: number;
   close: () => void;
 };
-type Stop = "paused" | "unavailable" | "archived" | "failed";
+type Stop = "paused" | "unavailable" | "archived" | "failed" | "unsupported";
 export type SystemPostRequest = {
   deliveryId: string;
-  target: Target;
+  target: Target | ChannelTarget;
   published?: true;
   publishedFromTeam?: string;
   signal: AbortSignal;
   matchesUser: (userId: string) => boolean;
   readonly confirmedMembership: readonly MembershipTarget["kind"][];
   rememberMembership: (membership: MembershipTarget) => void;
-  positioned: () => void;
+  positioned: (channelId?: string) => void;
   shown: (postId: string) => void;
   dismiss: () => void;
   stop: (reason: Stop, connection?: "offline") => void;
@@ -78,7 +91,7 @@ export type SignedLinkOpening = {
 };
 type State =
   | {
-      kind: "switching" | "external" | Stop;
+      kind: "switching" | "external" | Exclude<Stop, "unsupported">;
       serverUrl?: string;
       memberships?: readonly MembershipTarget["kind"][];
       offline?: boolean;
@@ -205,6 +218,27 @@ const copy = {
     close: "Не открывать ссылку",
   },
 };
+
+const channelCopy = {
+  en: {
+    target: "This link opens a channel on",
+    wait: "Sign in to open the channel on",
+    paused: "The channel link is waiting.",
+    failed: "Couldn’t open the linked channel.",
+    unavailable: "This channel is unavailable.",
+    archived: "The linked channel’s history is unavailable.",
+    label: "Channel link",
+  },
+  ru: {
+    target: "Ссылка ведёт в канал на",
+    wait: "Войдите, чтобы открыть канал на",
+    paused: "Переход в канал приостановлен.",
+    failed: "Не удалось открыть канал по ссылке.",
+    unavailable: "Канал недоступен.",
+    archived: "История канала по ссылке недоступна.",
+    label: "Ссылка на канал",
+  },
+};
 export function useSystemPermalink(
   language: EntryLanguage,
   reopen: () => void,
@@ -243,7 +277,7 @@ export function useSystemPermalink(
     const target = gate?.route?.target;
     if (
       gate &&
-      target?.kind === "permalink" &&
+      (target?.kind === "permalink" || isChannelTarget(target)) &&
       target.serverUrl !== serverUrl
     ) {
       gate.controller?.abort();
@@ -330,7 +364,11 @@ export function useSystemPermalink(
       let launchingExternal = false;
       try {
         // A completed manual selection determines which account the next link sees.
-        if (gate.source || isPostTarget(gate.route?.target))
+        if (
+          gate.source ||
+          isPostTarget(gate.route?.target) ||
+          isChannelTarget(gate.route?.target)
+        )
           await lastSelection.current.catch(() => {});
         signal.throwIfAborted();
         if (gate.source && !gate.route) {
@@ -358,7 +396,10 @@ export function useSystemPermalink(
             ? gate.route.userId
             : undefined;
         const target = gate.route?.target;
-        if (!isPostTarget(target)) {
+        if (
+          !isPostTarget(target) &&
+          (gate.source || !isChannelTarget(target))
+        ) {
           setState({
             ...describeRejectedLink(target),
             id: gate.deliveryId,
@@ -412,6 +453,7 @@ export function useSystemPermalink(
           gate.stopWatchingSource = () =>
             sameAccount.signal.removeEventListener("abort", cancel);
         }
+        let expected = target.postId;
         const request: SystemPostRequest = {
           deliveryId: gate.deliveryId,
           target,
@@ -434,15 +476,14 @@ export function useSystemPermalink(
             if (!signal.aborted && current.current === gate)
               gate.memberships.add(membership.kind);
           },
-          positioned: () => {
-            if (!signal.aborted) gate.positioned = true;
+          positioned: (channelId) => {
+            if (signal.aborted || current.current !== gate) return;
+            if (isChannelTarget(target) && expected === null && channelId)
+              expected = channelId;
+            gate.positioned = true;
           },
           shown: (id) => {
-            if (
-              signal.aborted ||
-              current.current !== gate ||
-              id !== target.postId
-            )
+            if (signal.aborted || current.current !== gate || id !== expected)
               return;
             sameAccount?.shown();
             finish(gate, "shown");
@@ -457,12 +498,21 @@ export function useSystemPermalink(
               return;
             }
             controller.abort();
-            setState({
-              kind,
-              serverUrl: target.serverUrl,
-              memberships: [...gate.memberships],
-              offline: connection === "offline",
-            });
+            if (kind === "unsupported")
+              setState({
+                kind,
+                serverUrl: target.serverUrl,
+                place: "channels",
+                id: gate.deliveryId,
+                close: () => finish(gate, "dismissed"),
+              });
+            else
+              setState({
+                kind,
+                serverUrl: target.serverUrl,
+                memberships: [...gate.memberships],
+                offline: connection === "offline",
+              });
           },
         };
         setState({ kind: "target", request, installations });
@@ -636,9 +686,13 @@ export function useSystemPermalink(
           dismiss,
         }
       : undefined;
-  const text = copy[language];
   function notice(needsSignIn: boolean, otherServer: boolean) {
     if (!state) return null;
+    const channel =
+      state.kind !== "inbox" && !gate?.source && isChannelTarget(route?.target);
+    const text = channel
+      ? { ...copy[language], ...channelCopy[language] }
+      : copy[language];
     const canRetry =
       state.kind === "failed" ||
       state.kind === "external" ||
@@ -658,7 +712,11 @@ export function useSystemPermalink(
         : state.kind === "unsupported" && source
           ? text.publishedUnsupported
           : text[state.kind];
-    const label = language === "ru" ? "Ссылка на сообщение" : "Message link";
+    const label = channel
+      ? channelCopy[language].label
+      : language === "ru"
+        ? "Ссылка на сообщение"
+        : "Message link";
     const content = (
       <>
         <p role="status">

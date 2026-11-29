@@ -42,16 +42,30 @@ import {
 import type { SystemPostRequest } from "./use-system-permalink";
 
 type SystemOrigin = { request: SystemPostRequest; chooseTeam: () => void };
-type Source = Parameters<typeof openPostNavigation>[1] & {
+type JoinedChannelSource = {
+  kind: "joined-channel";
+  readChannelScope: (signal: AbortSignal) => Promise<
+    | {
+        teamId: string;
+        channelId: string;
+      }
+    | "unsupported"
+    | null
+  >;
+};
+type Source = (
+  | Parameters<typeof openPostNavigation>[1]
+  | JoinedChannelSource
+) & {
   onAccepted?: () => void;
   result?: {
     refuse?: (reason: ResultStepFailure) => void;
     arrow?: -1 | 1;
   };
 };
-type Outcome = Awaited<
-  ReturnType<ReturnType<typeof openPostNavigation>["open"]>
->["target"];
+type PostNavigation = ReturnType<typeof openPostNavigation>;
+type OpenedPost = Awaited<ReturnType<PostNavigation["open"]>>;
+type Outcome = OpenedPost["target"];
 export type SavedCollectionOrigin = {
   teamId: string;
   teamName: string;
@@ -72,7 +86,13 @@ type Selection = {
   fromTeam?: string;
 };
 type Position = {
-  request: Extract<TimelineRequest, { kind: "focus" }>;
+  request:
+    | Extract<TimelineRequest, { kind: "focus" }>
+    | (Extract<TimelineRequest, { kind: "latest" }> & {
+        rid: number;
+        teamId: string;
+        channelId: string;
+      });
   sidebar: TeamSidebar;
   membership: string;
   resultFile?: string;
@@ -413,6 +433,13 @@ export function useMessageNavigation(
         source.result.refuse(reason);
         return;
       }
+      if (source.kind === "joined-channel" && system) {
+        setModal(null);
+        system.request.stop(
+          reason === "unavailable" ? "unavailable" : "failed",
+        );
+        return;
+      }
       setModal({
         kind: "error",
         text: [membershipDetail(), message].filter(Boolean).join(" "),
@@ -444,7 +471,7 @@ export function useMessageNavigation(
         });
       });
     }
-    let route: ReturnType<typeof openPostNavigation> | undefined;
+    let route: PostNavigation | undefined;
     try {
       // A previous manual or dismissed link may still be committing the account's team.
       // Resolve team-relative links against the resulting device selection.
@@ -459,24 +486,53 @@ export function useMessageNavigation(
         error(text.failed, "failed");
         return;
       }
-      route = openPostNavigation(
-        connection,
-        source,
-        sourceDirectory.selectedTeam,
-        (step) =>
-          ask({
-            kind: "consent",
-            step,
-            hasPost: true,
-            previousMembership: membershipDetail(),
-          }),
-        signal,
-        system?.request.rememberMembership,
-      );
-      let result = await route.open();
+      let result:
+        | OpenedPost
+        | {
+            joined: [];
+            target: {
+              kind: "ready";
+              teamId: string;
+              channelId: string;
+              post: null;
+            };
+          };
+      if (source.kind === "joined-channel") {
+        const channel = await source.readChannelScope(signal);
+        signal.throwIfAborted();
+        if (!channel || channel === "unsupported") {
+          system?.request.stop(channel ?? "unavailable");
+          return;
+        }
+        result = {
+          joined: [],
+          target: {
+            kind: "ready",
+            teamId: channel.teamId,
+            channelId: channel.channelId,
+            post: null,
+          },
+        };
+      } else {
+        route = openPostNavigation(
+          connection,
+          source,
+          sourceDirectory.selectedTeam,
+          (step) =>
+            ask({
+              kind: "consent",
+              step,
+              hasPost: true,
+              previousMembership: membershipDetail(),
+            }),
+          signal,
+          system?.request.rememberMembership,
+        );
+        result = await route.open();
+      }
       signal.throwIfAborted();
       joined = result.joined;
-      while (result.target.kind === "membershipLocalPending") {
+      while (route && result.target.kind === "membershipLocalPending") {
         signal.throwIfAborted();
         if (
           !(await ask({
@@ -575,11 +631,12 @@ export function useMessageNavigation(
       }
       const destination: Position = {
         request: {
-          kind: "focus",
+          ...(target.post
+            ? { kind: "focus" as const, post: target.post }
+            : { kind: "latest" as const, channelId: target.channelId }),
           requestId,
           rid: connection.rid,
           teamId: team.id,
-          post: target.post,
         },
         sidebar,
         membership: membershipDetail(),
@@ -591,12 +648,13 @@ export function useMessageNavigation(
           !system &&
           saved.teamId !== team.id && { saved, choosingChannel: true }),
       };
+      const channelId = target.channelId;
       function commit() {
         signal.throwIfAborted();
         if (source.result && current.current?.controller === task)
           current.current = null;
         setModal(null);
-        system?.request.positioned();
+        system?.request.positioned(channelId);
         savedSurfaces.current.delete(destination.request.teamId);
         if (destination.saved)
           savedSurfaces.current.add(destination.saved.teamId);
@@ -610,7 +668,7 @@ export function useMessageNavigation(
           fromTeam:
             saved?.teamId ??
             system?.request.publishedFromTeam ??
-            (source.result
+            (source.result || source.kind === "joined-channel"
               ? (sourceDirectory.selectedTeam ?? undefined)
               : undefined),
         })) &&
@@ -803,9 +861,10 @@ export function useMessageNavigation(
   async function returnToSaved(control: HTMLElement | null) {
     const reading = joinedSavedReading;
     const saved = position?.saved ?? reading?.source;
-    const savedPost = position?.saved
-      ? position.request.post.id
-      : reading?.postId;
+    const savedPost =
+      position?.saved && position.request.kind === "focus"
+        ? position.request.post.id
+        : reading?.postId;
     const fromTeam = directory?.selectedTeam;
     if (
       !saved ||

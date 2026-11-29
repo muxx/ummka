@@ -279,6 +279,37 @@ function confirmVisiblePost(
     request.shown(row.dataset.postId);
 }
 
+function confirmVisibleChannel(
+  request: SystemPostRequest,
+  scene: HTMLElement,
+  channelId: string,
+) {
+  if (
+    request.signal.aborted ||
+    document.visibilityState !== "visible" ||
+    !document.hasFocus() ||
+    document.querySelector("dialog[open]")
+  )
+    return;
+  const feed = scene.querySelector<HTMLElement>(
+    '.channels-panes[data-page="conversation"] .channels-conversation .timeline-scroll',
+  );
+  if (
+    feed?.dataset.channelId !== channelId ||
+    feed.closest("[inert], [hidden]")
+  )
+    return;
+  const box = feed.getBoundingClientRect();
+  const windowBox = scene.getBoundingClientRect();
+  if (
+    Math.min(window.innerWidth, box.right, windowBox.right) >
+      Math.max(0, box.left, windowBox.left) &&
+    Math.min(window.innerHeight, box.bottom, windowBox.bottom) >
+      Math.max(0, box.top, windowBox.top)
+  )
+    request.shown(channelId);
+}
+
 export function ChannelsWorkspace({
   workspace,
   language,
@@ -290,6 +321,10 @@ export function ChannelsWorkspace({
     workspace;
   const publishedLinks = useContext(PublishedLinkNavigation);
   const { publishedReading } = workspace.messages;
+  const channelLink =
+    workspace.systemPost?.target.postId === null
+      ? workspace.systemPost
+      : undefined;
   const readingReturn = workspace.messages.readingReturn;
   const text = workspaceCopy[language];
   const events = useContext(ChannelEventTargetContext);
@@ -586,19 +621,28 @@ export function ChannelsWorkspace({
           : undefined,
     [directoryDenied, status, publishedChannelIds],
   );
-  const focusRequest = position?.request;
+  const positionRequest = position?.request;
+  const focusRequest =
+    positionRequest?.kind === "focus" ? positionRequest : undefined;
+  const channelRequest =
+    positionRequest?.kind === "latest" ? positionRequest : undefined;
   const readingInbox = position?.readingReturn?.origin.inbox;
-  const [handoff, setHandoff] = useState({ focusRequest, published, status });
-  if (focusRequest !== handoff.focusRequest) {
-    setHandoff({ focusRequest, published, status });
-    if (focusRequest) {
+  const [handoff, setHandoff] = useState({
+    positionRequest,
+    published,
+    status,
+  });
+  if (positionRequest !== handoff.positionRequest) {
+    setHandoff({ positionRequest, published, status });
+    if (positionRequest) {
       setDirectoryOpen(false);
       setPage("conversation");
+      if (channelRequest) setThread(null);
     }
   }
   const snapshot =
     position &&
-    (focusRequest !== handoff.focusRequest ||
+    (positionRequest !== handoff.positionRequest ||
       (handoff.published === published && handoff.status === status)) &&
     !["forbidden", "unauthorized", "session"].includes(status)
       ? position.sidebar
@@ -617,7 +661,9 @@ export function ChannelsWorkspace({
     if (position && !readingInbox)
       return (
         snapshot.data.channels.find(
-          (c) => c.id === position.request.post.channelId,
+          (c) =>
+            c.id ===
+            (channelRequest?.channelId ?? focusRequest?.post.channelId),
         ) ?? null
       );
     const sidebar = excludedChannel
@@ -642,6 +688,8 @@ export function ChannelsWorkspace({
     selectedChannelId,
     language,
     position,
+    channelRequest,
+    focusRequest,
     excludedChannel,
     readingInbox,
   ]);
@@ -761,6 +809,7 @@ export function ChannelsWorkspace({
   useLayoutEffect(() => {
     if (
       requestedPosition?.choosingChannel &&
+      requestedPosition.request.kind === "focus" &&
       waitingChannel.current !== requestedPosition.request.requestId
     ) {
       const { request } = requestedPosition;
@@ -853,7 +902,10 @@ export function ChannelsWorkspace({
       },
     },
     {
-      clear: workspace.messages.clear,
+      clear: () => {
+        channelLink?.stop("paused");
+        workspace.messages.clear();
+      },
       open: (source, id, origin, scroll) => {
         void browser.start(
           { ...source, reading: readChannelPlace() },
@@ -1080,6 +1132,7 @@ export function ChannelsWorkspace({
     returning = false,
     quick?: { origin: HTMLElement | null; afterSaved?: () => void },
   ) {
+    channelLink?.stop("paused");
     createdComposer.current = null;
     if (archiveNotice) setArchiveNotice(null);
     const main = inbox.visible ? inboxMain.current : undefined;
@@ -1358,11 +1411,11 @@ export function ChannelsWorkspace({
   );
   const liveCollection = browsingCollection ? browser.position : null;
   const collectionIndex =
-    position && !position.system && collectionOrigin
+    focusRequest && position && !position.system && collectionOrigin
       ? liveCollection
         ? liveCollection.number - 1
         : collections.view?.kind === "mentions" || position.readingReturn
-          ? collectionOrigin.ids.indexOf(position.request.post.id)
+          ? collectionOrigin.ids.indexOf(focusRequest.post.id)
           : -1
       : -1;
   const collectionDestination =
@@ -1425,8 +1478,7 @@ export function ChannelsWorkspace({
     } else setRestoredChannel(null);
   }
   function returnToCollection() {
-    if (!position) return;
-    restoreCollection(position.request.post.id);
+    if (focusRequest) restoreCollection(focusRequest.post.id);
   }
   function restoreCollection(id: string) {
     collections.abort();
@@ -1498,7 +1550,7 @@ export function ChannelsWorkspace({
     void workspace.messages.returnToSaved(control ?? null);
   }
   function endCollection(control: HTMLButtonElement) {
-    const visible = visibleResult(position?.request.post.id);
+    const visible = visibleResult(focusRequest?.post.id);
     const heading = control
       .closest(".channels-conversation, .channels-thread")
       ?.querySelector<HTMLElement>(
@@ -1509,7 +1561,7 @@ export function ChannelsWorkspace({
     (visible ?? heading)?.focus({ preventScroll: true });
   }
   function endTraversal(control: HTMLButtonElement) {
-    const visible = visibleResult(position?.request.post.id);
+    const visible = visibleResult(focusRequest?.post.id);
     browser.stop();
     if (browser.source?.kind === "search") search.leaveResults();
     else {
@@ -1797,7 +1849,8 @@ export function ChannelsWorkspace({
       position &&
       !position.system &&
       !sameInfoPosition &&
-      infoChannel?.fileOrigin?.postId === position.request.post.id,
+      focusRequest &&
+      infoChannel?.fileOrigin?.postId === focusRequest.post.id,
   );
   const infoOpen =
     sameInfoChannel &&
@@ -2061,7 +2114,7 @@ export function ChannelsWorkspace({
   }
   const returnedStepControl = useRef<number>(0);
   function retainResultControl(event: FocusEvent) {
-    const request = position?.request;
+    const request = focusRequest;
     const arrow = position?.resultArrow;
     const post = event.target;
     if (
@@ -2794,15 +2847,40 @@ export function ChannelsWorkspace({
       request.stop("failed");
       return;
     }
-    const scene = host.current;
-    if (
+    if (channelRequest) {
+      if (directoryDenied || (status === "ready" && !chosen)) {
+        request.stop("unavailable");
+        return;
+      }
+      if (
+        (timeline.status === "ready" && !timeline.page) ||
+        status === "storage" ||
+        (!settings && (policyIssue || status === "network"))
+      ) {
+        request.stop("failed");
+        return;
+      }
+      if (
+        timeline.status !== "ready" ||
+        chosen !== channelRequest.channelId ||
+        overlayOpen ||
+        search.dialog ||
+        appearanceOpen
+      )
+        return;
+    } else if (
       !timeline.focus ||
-      !scene ||
       (timeline.focus.focusedReply && confirmedThread !== request)
     )
       return;
-    const inThread = Boolean(timeline.focus.focusedReply);
+    const scene = host.current;
+    if (!scene) return;
+    const inThread = Boolean(timeline.focus?.focusedReply);
     const check = () => {
+      if (channelRequest) {
+        confirmVisibleChannel(request, scene, channelRequest.channelId);
+        return;
+      }
       const focused = document.activeElement;
       if (focused instanceof HTMLElement)
         confirmVisiblePost(request, scene, focused, inThread);
@@ -2852,6 +2930,16 @@ export function ChannelsWorkspace({
     timeline.focus,
     timeline.status,
     confirmedThread,
+    channelRequest,
+    chosen,
+    directoryDenied,
+    status,
+    timeline.page,
+    settings,
+    policyIssue,
+    overlayOpen,
+    search.dialog,
+    appearanceOpen,
   ]);
   const threadRootId = panePost?.rootId ?? panePost?.id ?? null;
   const threadRoom = snapshot?.data.channels.find(
@@ -2880,10 +2968,10 @@ export function ChannelsWorkspace({
             Boolean(timeline.focus.focusedReply),
           );
         let collection: PublishedReadingOrigin["collection"];
-        if (position?.saved) {
+        if (position?.saved && focusRequest) {
           collection = {
             kind: "saved-team",
-            postId: position.request.post.id,
+            postId: focusRequest.post.id,
             source: position.saved,
           };
         } else if (collectionDestination && collectionOrigin) {
@@ -2892,7 +2980,7 @@ export function ChannelsWorkspace({
             kind: "workspace",
             row: {
               ...collectionOrigin,
-              id: position?.request.post.id ?? collectionOrigin.id,
+              id: focusRequest?.post.id ?? collectionOrigin.id,
             },
             source:
               source.kind === "all"
@@ -2941,6 +3029,7 @@ export function ChannelsWorkspace({
     roomTitle,
     threadLabel,
     position,
+    focusRequest,
     timeline.focus,
     confirmedThread,
     collectionDestination,
@@ -4210,6 +4299,7 @@ export function ChannelsWorkspace({
                     : undefined
                 }
                 onOpenThread={(post) => {
+                  channelLink?.stop("paused");
                   publishedReading?.interrupt();
                   setClosedRequest(position?.request.requestId ?? null);
                   collections.close(false);

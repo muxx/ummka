@@ -644,6 +644,8 @@ function AccountWindow({
             known,
             active,
           );
+          if (found.kind === "conversation-address")
+            return "unsupported" as const;
           if (found.kind !== "channel" || found.channel.membership !== "member")
             return null;
           return {
@@ -654,11 +656,20 @@ function AccountWindow({
         };
         await messages.open(
           target.kind === "conversation"
-            ? {
-                kind: "named-channel-post",
-                id: target.postId,
-                readChannelScope: (active) => readChannelScope(target, active),
-              }
+            ? target.postId === null
+              ? {
+                  kind: "joined-channel",
+                  readChannelScope: (active) =>
+                    readChannelScope(target, active),
+                }
+              : {
+                  kind: "named-channel-post",
+                  id: target.postId,
+                  readChannelScope: async (active) => {
+                    const scope = await readChannelScope(target, active);
+                    return scope === "unsupported" ? null : scope;
+                  },
+                }
             : { kind: "post", id: target.postId },
           signal,
           {

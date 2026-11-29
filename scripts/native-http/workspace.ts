@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { json as readJson } from "node:stream/consumers";
 import {
   deniedPost,
+  systemChannel,
   systemReply as townReply,
   systemRoot as townRoot,
 } from "../webview-check/link-examples.ts";
@@ -18,7 +19,7 @@ const town = "c".repeat(26);
 const townFile = "h".repeat(26);
 const replyFile = "g".repeat(26);
 const earlierReplyId = "n".repeat(26);
-const design = "d".repeat(26);
+const design = systemChannel;
 const member = "f".repeat(26);
 const townMessage =
   "Town fixture message\n\n| Name | Score |\n| :- | -: |\n| Aurora | 17 |";
@@ -570,7 +571,9 @@ export async function respondToWorkspace(
   const searchFiles = path === `teams/${team}/files/search`;
   const namedTeam = systemLinks && path === "teams/name/browser";
   const namedChannel =
-    systemLinks && path === `teams/name/browser/channels/name/${townRoom.name}`;
+    systemLinks &&
+    (path === `teams/name/browser/channels/name/${townRoom.name}` ||
+      path === "teams/name/browser/channels/name/design");
   if (visible && path === `users/${member}/status`) {
     assert.equal(req.method, "PUT");
     assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
@@ -644,7 +647,19 @@ export async function respondToWorkspace(
   }
   if (namedChannel) {
     assert.equal(url.search, "?include_deleted=true");
-    return json(townRoom, "system-named-channel");
+    return path.endsWith("/design")
+      ? json(
+          {
+            id: design,
+            team_id: team,
+            type: "P",
+            name: "design",
+            display_name: "Design",
+            delete_at: 0,
+          },
+          "system-design-channel",
+        )
+      : json(townRoom, "system-named-channel");
   }
   if (listRooms || queryRooms) {
     assert.deepEqual(
@@ -768,6 +783,19 @@ export async function respondToWorkspace(
   }
   if (channelId) {
     if (systemLinks) {
+      if (channelId === design) {
+        latest(url);
+        return json(
+          {
+            order: [],
+            posts: {},
+            next_post_id: "",
+            prev_post_id: "",
+            first_inaccessible_post_time: 0,
+          },
+          "system-empty-history",
+        );
+      }
       const side = url.searchParams.has("before") ? "before" : "after";
       assert.equal(channelId, town);
       assert.deepEqual(Object.fromEntries(url.searchParams), {

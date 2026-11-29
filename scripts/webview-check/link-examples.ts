@@ -6,6 +6,7 @@ export const coldLink =
 export const warmLink = signInLinkServer + "/team/channels/town-square";
 
 export const deniedPost = "x".repeat(26);
+export const systemChannel = "d".repeat(26);
 export const systemRoot = "v".repeat(26);
 export const systemReply = "w".repeat(26);
 export type SystemPostWindowMode = "hidden" | "minimized";
@@ -13,6 +14,7 @@ export function postLinks(port: string | number) {
   const server = `https://127.0.0.1:${port}/system-post-check`;
   return {
     server,
+    channel: `${server}/browser/channels/design`,
     cold: `${server}/_redirect/pl/${systemRoot}`,
     warm: `${server}/browser/pl/${systemReply}`,
     warmNamedReply: `${server}/browser/channels/town-square/${systemReply}`,
