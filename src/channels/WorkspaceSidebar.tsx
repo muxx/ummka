@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { usesMacOSOverlay } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { visibleSidebar } from "../mattermost/sidebar-rows.ts";
@@ -26,8 +27,10 @@ import type { useChannelFavorites } from "./use-channel-favorites.ts";
 import type { CloseConversationControl } from "./use-close-conversations.ts";
 import type { CustomSidebarCategories } from "./use-custom-sidebar-categories.ts";
 import type { SidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
+import { useSidebarDrag } from "./use-sidebar-drag.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import "./sidebar-custom-categories.css";
+import "./sidebar-drag.css";
 
 type Sections = ReturnType<typeof visibleSidebar>;
 type Menu = {
@@ -71,6 +74,7 @@ export function WorkspaceSidebar({
   const finishFocus = useRef<{
     category?: string;
     move?: MoveMenu;
+    room?: string;
     opener: HTMLButtonElement;
   }>(null);
   const waitingMoveMenu = useRef<MoveMenu | null>(null);
@@ -125,6 +129,104 @@ export function WorkspaceSidebar({
   const selectedCount =
     targetIds.length > 1 ? text.selected(targetIds.length) : undefined;
 
+  const drag = useSidebarDrag(root, {
+    lift(id, node) {
+      if (!canLift(id)) return null;
+      return {
+        id,
+        node,
+        rooms:
+          !compact && picked.includes(id)
+            ? rows
+                .filter((item) => picked.includes(item.id))
+                .map(({ id }) => id)
+            : [id],
+      };
+    },
+    didLift(source) {
+      if (!picked.includes(source.id)) {
+        setPicked([]);
+        lastPicked.current = null;
+      }
+    },
+    valid(source) {
+      return source.node.isConnected && canLift(source.id);
+    },
+    resolve: categories.dragDestination,
+    drop(source, destination, keyboard) {
+      const accepted = categories.dragDestination(
+        destination.category,
+        destination.rooms,
+      );
+      if (
+        !accepted ||
+        accepted.positioned !== Boolean(destination.edge) ||
+        accepted.compatible.length !== destination.rooms.length
+      ) {
+        announce(text.moveCancelled);
+        return;
+      }
+      categories.moveTo(
+        source.id,
+        destination.category,
+        destination.rooms,
+        (ids) => {
+          if (
+            keyboard &&
+            ids.includes(source.id) &&
+            (document.activeElement === source.node ||
+              document.activeElement === document.body)
+          ) {
+            finishFocus.current = {
+              category: destination.category,
+              opener: source.node,
+              room: source.id,
+            };
+          }
+          setPicked((before) => before.filter((id) => !ids.includes(id)));
+        },
+        { after: destination.after },
+      );
+    },
+    announce(source, candidate, cancelled) {
+      const room = rows.find(({ id }) => id === source.id);
+      if (!room) return;
+      const target = candidate?.destination;
+      const area = shown.find(({ id }) => id === target?.category);
+      if (cancelled) announce(text.moveCancelled);
+      else if (target && area) {
+        const remaining = area.rows.filter(
+          ({ id }) => !target.rooms.includes(id),
+        );
+        const position =
+          target.after === null
+            ? 1
+            : remaining.findIndex(({ id }) => id === target.after) + 2;
+        announce(
+          target.edge
+            ? text.movePosition(
+                area.title,
+                position,
+                remaining.length + target.rooms.length,
+              )
+            : area.title,
+        );
+      } else announce(text.moveLifted(room.title, source.rooms.length));
+    },
+  });
+  const dragRoom = rows.find(({ id }) => id === drag?.source.id);
+  const dragTarget = drag?.candidate?.destination;
+
+  function canLift(id: string) {
+    return (
+      !menu &&
+      !categories.editor &&
+      categories.dragReady &&
+      rows.some((item) => item.id === id && !item.archived) &&
+      catalog.movement([id]) === "allowed"
+    );
+  }
+
   function anchor() {
     if (!menu) return null;
     if (menu.opener.isConnected) return menu.opener;
@@ -160,9 +262,15 @@ export function WorkspaceSidebar({
     const pending = finishFocus.current;
     if (!pending || menu || categories.editor) return;
     finishFocus.current = null;
+    const room =
+      pending.room &&
+      root.current?.querySelector<HTMLButtonElement>(
+        `[data-sidebar-room-id="${CSS.escape(pending.room)}"]`,
+      );
     const heading =
       pending.category && headingTargets.current.get(pending.category);
-    if (heading) heading.focus();
+    if (room) room.focus();
+    else if (heading) heading.focus();
     else if (pending.opener.isConnected)
       pending.opener.focus({ preventScroll: true });
     else if (pending.move) {
@@ -288,8 +396,16 @@ export function WorkspaceSidebar({
     <section
       ref={root}
       className="workspace-categories"
+      data-sidebar-dragging={drag?.kind === "pointer" || undefined}
       aria-label={workspaceCopy[language].sidebar}
     >
+      {categories.dragNeedsCheck && (
+        <div className="workspace-notice">
+          <button type="button" onClick={categories.checkMove}>
+            {text.check}
+          </button>
+        </div>
+      )}
       {shown.map((section) => {
         const headingId = `${prefix}-${section.id}`;
         const categoryActions =
@@ -297,7 +413,20 @@ export function WorkspaceSidebar({
           section.kind === "favorites" ||
           section.kind === "custom";
         return (
-          <section key={section.id} aria-labelledby={headingId}>
+          <section
+            key={section.id}
+            aria-labelledby={headingId}
+            data-sidebar-drop-area={section.id}
+            data-sidebar-drop={
+              drag?.candidate?.area === section.id
+                ? drag.candidate.rejected
+                  ? "rejected"
+                  : dragTarget && !dragTarget.edge
+                    ? "category"
+                    : undefined
+                : undefined
+            }
+          >
             <div
               data-sidebar-category-id={section.id}
               className={
@@ -369,6 +498,11 @@ export function WorkspaceSidebar({
                 return (
                   <li
                     key={item.id}
+                    data-sidebar-drag-source={
+                      drag?.source.rooms.includes(item.id)
+                        ? drag.kind
+                        : undefined
+                    }
                     className={
                       hasActions ? "sidebar-conversation-actions" : undefined
                     }
@@ -377,6 +511,7 @@ export function WorkspaceSidebar({
                       row={item}
                       language={language}
                       picked={!compact && picked.includes(item.id)}
+                      moveHandle
                       choose={(id, event) => {
                         if (!modified(event, id)) {
                           setPicked([]);
@@ -418,6 +553,36 @@ export function WorkspaceSidebar({
           </section>
         );
       })}
+      {drag?.lineTop !== undefined && (
+        <div
+          className="sidebar-drop-line"
+          aria-hidden="true"
+          style={{ top: drag.lineTop }}
+        />
+      )}
+      {drag?.point &&
+        dragRoom &&
+        createPortal(
+          <div
+            className="sidebar-drag-ghost"
+            data-surface="navigation"
+            aria-hidden="true"
+            inert
+            style={{ left: drag.point.x + 14, top: drag.point.y + 10 }}
+          >
+            <SidebarConversationRow
+              row={{ ...dragRoom, current: false }}
+              language={language}
+              choose={() => {}}
+            />
+            {drag.source.rooms.length > 1 && (
+              <span className="sidebar-drag-count">
+                {text.selected(drag.source.rooms.length)}
+              </span>
+            )}
+          </div>,
+          document.body,
+        )}
       <span className="workspace-presence-announcement" role="status">
         {announcement}
       </span>
