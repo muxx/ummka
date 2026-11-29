@@ -421,6 +421,39 @@
     "selfOnly": true
   },
   {
+    "file": "users-12.1.0.yaml",
+    "method": "GET",
+    "path": "/api/v4/users/{user_id}/teams/{team_id}/drafts",
+    "id": "GetDrafts",
+    "selfOnly": true,
+    "noQuery": true
+  },
+  {
+    "file": "users-12.1.0.yaml",
+    "method": "POST",
+    "path": "/api/v4/drafts",
+    "id": "UpsertDraft",
+    "body": "json",
+    "selfOnly": true,
+    "noQuery": true
+  },
+  {
+    "file": "users-12.1.0.yaml",
+    "method": "DELETE",
+    "path": "/api/v4/users/{user_id}/channels/{channel_id}/drafts",
+    "id": "DeleteDraft",
+    "selfOnly": true,
+    "noQuery": true
+  },
+  {
+    "file": "users-12.1.0.yaml",
+    "method": "DELETE",
+    "path": "/api/v4/users/{user_id}/channels/{channel_id}/drafts/{thread_id}",
+    "id": "DeleteDraftForThread",
+    "selfOnly": true,
+    "noQuery": true
+  },
+  {
     "file": "posts.yaml",
     "method": "POST",
     "path": "/api/v4/teams/{team_id}/posts/search",
