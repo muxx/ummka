@@ -148,6 +148,7 @@ import {
 } from "./workspace-preferences.ts";
 import {
   type AccountEventRoute,
+  type ChannelTypingPolicy,
   loadWorkspaceConfiguration,
 } from "./workspace-server.ts";
 
@@ -891,7 +892,10 @@ export async function openAccountRestConnection(
     },
     async refreshWorkspaceServerPolicy(
       signal?: AbortSignal,
-      onEventRoute?: (route: AccountEventRoute) => void,
+      onEventRoute?: (
+        route: AccountEventRoute,
+        typing: ChannelTypingPolicy | null,
+      ) => void,
     ) {
       signal?.throwIfAborted();
       const read = Symbol();
@@ -909,7 +913,7 @@ export async function openAccountRestConnection(
               ),
             async (
               load,
-              { server: { fileUpload, ...server }, eventAddress },
+              { server: { fileUpload, ...server }, eventAddress, typing },
             ) => {
               // Upload uses live settings. Keep the saved JSON readable by older clients.
               const route = await invoke<AccountEventRoute | null>(
@@ -921,7 +925,7 @@ export async function openAccountRestConnection(
                   eventAddress,
                 },
               );
-              return route && { route, fileUpload };
+              return route && { route, fileUpload, typing };
             },
             (load) =>
               invoke<void>("cancel_workspace_policy_load", { rid, load }),
@@ -931,7 +935,7 @@ export async function openAccountRestConnection(
       if (!published) return false;
       if (!retired && latestPolicyRead === read && !signal?.aborted) {
         liveFileUpload = published.fileUpload;
-        onEventRoute?.(published.route);
+        onEventRoute?.(published.route, published.typing);
       }
       return true;
     },

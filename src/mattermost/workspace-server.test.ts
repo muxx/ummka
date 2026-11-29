@@ -509,3 +509,57 @@ test("an invalid event setting leaves the remaining workspace policy available f
   expect(result.server.collapsedThreads).toBe("always_on");
   expect(fetchApi).toHaveBeenCalledTimes(2);
 });
+
+async function typingFrom(config: Record<string, unknown>) {
+  const fetchApi: typeof fetch = async (url) =>
+    Response.json(String(url).includes("/config/") ? config : {});
+  return (
+    await loadWorkspaceConfiguration(new Configuration({ basePath, fetchApi }))
+  ).typing;
+}
+
+const typingConfig = {
+  EnableUserTypingMessages: "false",
+  TimeBetweenUserTypingUpdatesMilliseconds: "1000",
+  MaxNotificationsPerChannel: "9223372036854775807",
+};
+
+test("typing policy is independent of mention confirmation and licensing", async () => {
+  await expect(typingFrom(typingConfig)).resolves.toEqual({
+    enabled: false,
+    intervalMs: "1000",
+    maxMembers: "9223372036854775807",
+  });
+  await expect(
+    typingFrom({
+      ...typingConfig,
+      EnableUserTypingMessages: "true",
+      TimeBetweenUserTypingUpdatesMilliseconds: "9223372036854775807",
+    }),
+  ).resolves.toMatchObject({
+    enabled: true,
+    intervalMs: "9223372036854775807",
+  });
+});
+
+test.each(Object.keys(typingConfig))(
+  "missing typing field %s leaves the policy unknown",
+  async (field) => {
+    const config: Record<string, unknown> = { ...typingConfig };
+    delete config[field];
+    await expect(typingFrom(config)).resolves.toBeNull();
+  },
+);
+test.each([
+  ["EnableUserTypingMessages", "TRUE"],
+  ["EnableUserTypingMessages", false],
+  ["TimeBetweenUserTypingUpdatesMilliseconds", "999"],
+  ["TimeBetweenUserTypingUpdatesMilliseconds", "01000"],
+  ["TimeBetweenUserTypingUpdatesMilliseconds", "9223372036854775808"],
+  ["MaxNotificationsPerChannel", "0"],
+  ["MaxNotificationsPerChannel", "9223372036854775808"],
+])("invalid typing setting %s=%s rejects the refresh", async (field, value) => {
+  await expect(
+    typingFrom({ ...typingConfig, [String(field)]: value }),
+  ).rejects.toThrow(TypeError);
+});

@@ -626,6 +626,20 @@ export async function checkGeneratedRequests(ports: string[]) {
       "generated-user",
     );
     const rootSession = new Configuration(accountRoot);
+    await checkTeamLoadOwnership(accountPrefix.rid, accountRoot.rid);
+    check(
+      (await accountPrefix.readJoinedTeams()) === null,
+      "cold-team-directory",
+    );
+    const cold = await accountPrefix.readWorkspaceSettings();
+    check(
+      cold.preferences === null && cold.server === null,
+      "cold-workspace-settings",
+    );
+    check(await accountPrefix.refreshJoinedTeams(), "team-directory-published");
+    await androidFixtureStep("workspace-settings", () =>
+      checkWorkspaceSettings(accountPrefix, accountRoot, userId, observed),
+    );
     // The account responses below retire this disposable second login.
     await androidFixtureStep("open-channel-events", () =>
       checkOpenChannelEvents(`${prefixed.basePath}/secondary`, observed),
@@ -664,20 +678,6 @@ export async function checkGeneratedRequests(ports: string[]) {
         customEmoji.emoji.name === "fixture+wave" &&
         customEmoji.emoji.id === "e".repeat(26),
       "account custom emoji",
-    );
-    await checkTeamLoadOwnership(accountPrefix.rid, accountRoot.rid);
-    check(
-      (await accountPrefix.readJoinedTeams()) === null,
-      "cold-team-directory",
-    );
-    const cold = await accountPrefix.readWorkspaceSettings();
-    check(
-      cold.preferences === null && cold.server === null,
-      "cold-workspace-settings",
-    );
-    check(await accountPrefix.refreshJoinedTeams(), "team-directory-published");
-    await androidFixtureStep("workspace-settings", () =>
-      checkWorkspaceSettings(accountPrefix, accountRoot),
     );
     await androidFixtureStep("draft-writes", () =>
       checkDraftWrites(accountPrefix, accountRoot, userId),
