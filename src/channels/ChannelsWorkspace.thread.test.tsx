@@ -5259,3 +5259,41 @@ test("closing an escalated delete after external removal keeps the post unavaila
   expect(account.editOwnPostMessage).not.toHaveBeenCalled();
   expect(account.deleteOwnPost).not.toHaveBeenCalled();
 });
+
+test("a matching signed WebSocket edit keeps one submission in progress until its HTTP confirmation", async () => {
+  const account = mount(true, true, { directoryPermissions: ownPostRights });
+  const hold =
+    deferred<Awaited<ReturnType<Connection["editOwnPostMessage"]>>>();
+  account.editOwnPostMessage.mockReturnValue(hold.promise);
+  await invokeOwnAction(root.message, "Edit");
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  const form = field.closest("form");
+  if (!form) throw Error("Missing inline editor");
+  const saved = {
+    ...localRoot(),
+    kind: "save" as const,
+    message: "My change arrives by WebSocket first",
+    editAt: 500,
+    updateAt: 500,
+  };
+  fireEvent.change(field, { target: { value: saved.message } });
+  fireEvent.submit(form);
+  const eventSource = new AbortController().signal;
+  expect(eventSource).not.toBe(account.editOwnPostMessage.mock.lastCall?.[2]);
+  act(() => account.notifyChannelHistoryChanged(general, eventSource, [saved]));
+  expect(field.readOnly).toBe(true);
+  expect(
+    screen.queryByText(/The message was edited in another window/),
+  ).toBeNull();
+  fireEvent.submit(form);
+  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+  await act(async () => hold.resolve(saved));
+  expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull();
+  expect(await screen.findByText(saved.message)).toBeTruthy();
+  expect(
+    screen.queryByText(/The message was edited in another window/),
+  ).toBeNull();
+  expect(account.editOwnPostMessage).toHaveBeenCalledTimes(1);
+});

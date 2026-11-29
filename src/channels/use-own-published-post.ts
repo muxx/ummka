@@ -700,7 +700,18 @@ export function useOwnPublishedPost(settings: Settings) {
       present(post.id, { kind: "post", post });
       if (live && live.kind !== "history") {
         if (live.busy) {
-          revise(live, { problem: "otherWindow" });
+          const mutation =
+            operation.current?.key === live.key
+              ? operation.current.mutation
+              : undefined;
+          if (
+            mutation?.kind === "edit" &&
+            mutation.submitted &&
+            samePostContent(mutation.submitted, postContent(post))
+          ) {
+            if (live.problem === "otherWindow")
+              revise(live, { problem: undefined });
+          } else revise(live, { problem: "otherWindow" });
           continue;
         }
         if (pending) {
