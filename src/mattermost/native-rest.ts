@@ -484,7 +484,29 @@ export async function openAccountRestConnection(
         const active = signal
           ? AbortSignal.any([signal, accountLifetime.signal])
           : accountLifetime.signal;
-        return saveDesktopAttachment(rid, fileId, suggestedName, active);
+        return saveDesktopAttachment(
+          "server",
+          rid,
+          fileId,
+          suggestedName,
+          active,
+        );
+      },
+      saveCachedAttachment(
+        fileId: string,
+        suggestedName?: string,
+        signal?: AbortSignal,
+      ) {
+        const active = signal
+          ? AbortSignal.any([signal, accountLifetime.signal])
+          : accountLifetime.signal;
+        return saveDesktopAttachment(
+          "cache",
+          rid,
+          fileId,
+          suggestedName,
+          active,
+        );
       },
     }),
     ...accountFollowedThreads(config, readWhileOpen),

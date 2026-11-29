@@ -173,6 +173,40 @@ impl AccountHistory {
         }
     }
 
+    /// Commit an external copy only while the original descriptor still names this owner's ready file.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn if_current_original<T>(
+        &mut self,
+        id: &str,
+        held: &File,
+        publish: impl FnOnce() -> T,
+    ) -> Result<Option<T>, HistoryError> {
+        use std::os::unix::fs::MetadataExt;
+        let path = self.originals.ready(id);
+        let previous = held.metadata().map_err(|_| HistoryError::Storage)?;
+        let mut publication = None;
+        let checked = self.database.access(
+            &self.owner,
+            rusqlite::TransactionBehavior::Immediate,
+            |_| {
+                let current = cached(&path).map_err(|_| HistoryError::Storage)?;
+                if let Some(current) = current {
+                    let now = current.metadata().map_err(|_| HistoryError::Storage)?;
+                    // Holding the old descriptor keeps its inode from being reused after eviction.
+                    if (previous.dev(), previous.ino()) == (now.dev(), now.ino()) {
+                        publication = Some(publish());
+                    }
+                }
+                Ok(())
+            },
+        );
+        // This guard performs no SQL writes. The filesystem publication is definitive.
+        match publication {
+            Some(result) => Ok(Some(result)),
+            None => checked.map(|()| None),
+        }
+    }
+
     pub(crate) fn start_original(&mut self, key: &str) -> Result<OriginalStart, OriginalError> {
         self.with_originals(|paths, generation| {
             let ready = paths.ready(key);
