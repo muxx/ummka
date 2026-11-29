@@ -791,11 +791,14 @@ async function openHiddenFromFinder(kind: "D" | "G") {
   });
   await waitFor(() => expect(connection.refreshJoinedTeams).toHaveBeenCalled());
   connection.refreshJoinedTeams.mockClear();
-  const pick = async (term: string, title: string) => {
+  const pressChoice = async (term: string, title: string) => {
     fireEvent.click(screen.getByRole("button", { name: "Find a channel" }));
     const popup = within(await screen.findByRole("dialog"));
     fireEvent.change(popup.getByRole("combobox"), { target: { value: term } });
     fireEvent.click(await popup.findByRole("option", { name: title }));
+  };
+  const pick = async (term: string, title: string) => {
+    await pressChoice(term, title);
     await screen.findByRole("heading", { name: title });
   };
   return {
@@ -808,6 +811,7 @@ async function openHiddenFromFinder(kind: "D" | "G") {
     field,
     connection,
     pick,
+    pressChoice,
     unmount: view.unmount,
   };
 }
@@ -1016,10 +1020,13 @@ test("going offline while SQLite saves an explicit hidden choice does not enqueu
 });
 
 test("local selection failure cannot write personal visibility", async () => {
-  const { rowTitle, connection, pick } = await openHiddenFromFinder("D");
+  const { id, team, rowTitle, connection, pressChoice } =
+    await openHiddenFromFinder("D");
   connection.selectSidebarChannel.mockResolvedValueOnce(false);
-  await pick("winter-owl", rowTitle);
+  await pressChoice("winter-owl", rowTitle);
   await screen.findByText("Couldn’t save the selected channel.");
+  expect(screen.queryByRole("heading", { name: rowTitle })).toBeNull();
+  expect(connection.selectSidebarChannel).toHaveBeenCalledWith(team.id, id);
   expect(connection.reopenKnownConversation).not.toHaveBeenCalled();
 });
 test("keeps a typed quick-switch query when saved profile lookup fails", async () => {
