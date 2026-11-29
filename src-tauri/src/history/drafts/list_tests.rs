@@ -82,6 +82,52 @@ fn listed(history: &mut AccountHistory, team: &str) -> Vec<String> {
 }
 
 #[test]
+fn a_rejoined_channel_lists_only_new_drafts_after_its_sidebar_row_returns() {
+    let root = tempdir().unwrap();
+    let mut history = open(root.path());
+    history
+        .write(|tx| {
+            seed_teams(tx)?;
+            add_room(tx, TEAM, ROOM, "P", 0)
+        })
+        .unwrap();
+    let old = edit(&mut history, ROOM, None, None, "Before leaving");
+    let leave = history
+        .begin_channel_membership_update(TEAM, ROOM)
+        .unwrap()
+        .unwrap();
+    assert!(
+        history
+            .finish_channel_membership_update(&leave, false)
+            .unwrap()
+    );
+    let join = history
+        .begin_channel_membership_update(TEAM, ROOM)
+        .unwrap()
+        .unwrap();
+    assert!(
+        history
+            .finish_channel_membership_update(&join, true)
+            .unwrap()
+    );
+    let empty = history.read_draft(ROOM, None).unwrap();
+    assert!(empty.message.is_empty());
+    assert_ne!(empty.revision, old.revision);
+    edit(
+        &mut history,
+        ROOM,
+        None,
+        empty.revision.as_deref(),
+        "After rejoining",
+    );
+    assert!(listed(&mut history, TEAM).is_empty());
+    history
+        .write(|tx| add_room(tx, TEAM, ROOM, "P", 0))
+        .unwrap();
+    assert_eq!(listed(&mut history, TEAM), ["After rejoining"]);
+}
+
+#[test]
 fn team_text_list_uses_membership_and_keeps_one_row_per_address() {
     let root = tempdir().unwrap();
     let mut history = open(root.path());
