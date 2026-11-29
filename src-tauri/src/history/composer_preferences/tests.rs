@@ -396,15 +396,52 @@ fn a_0044_owner_keeps_its_versions_and_discards_cancelled_or_retired_tickets() {
     let owner = old.restore(&account()).unwrap();
     old.write(&owner, |tx| {
         tx.execute(
-            "INSERT INTO composer_preference(preference, value, write_revision) VALUES (4, 5, 41)",
+            "INSERT INTO composer_preference(preference, value, write_revision)
+             VALUES (1, 0, 18), (2, 1, 19), (3, 0, 20), (4, 5, 41)",
             [],
         )
     })
     .unwrap();
     drop(old);
+
+    let mut interrupted: Vec<_> = MIGRATIONS[..44]
+        .iter()
+        .map(|migration| Migration {
+            statements: migration.statements,
+            objects: migration.objects,
+        })
+        .collect();
+    interrupted.push(Migration {
+        statements: &[
+            include_str!("../migrations/0045_composer_preference_clock.sql"),
+            "CREATE INDEX bad_composer_clock_index ON missing_clock(value)",
+        ],
+        objects: MIGRATIONS[44].objects,
+    });
+    assert_eq!(
+        HistoryDatabase::open_with(dir.path(), INSTALLATION, &interrupted).err(),
+        Some(HistoryError::Storage)
+    );
+    let old = HistoryDatabase::open_with(dir.path(), INSTALLATION, &MIGRATIONS[..44]).unwrap();
+    assert_eq!(old.version, 44);
+    let (physical, clock): (String, i64) = old.connection.query_row(
+        "SELECT (SELECT group_concat(value || ':' || write_revision) FROM (SELECT value, write_revision FROM composer_preference ORDER BY preference)),
+                (SELECT count(*) FROM sqlite_schema WHERE name='composer_preference_clock')",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).unwrap();
+    assert_eq!(physical, "0:18,1:19,0:20,5:41");
+    assert_eq!(clock, 0);
+    drop(old);
+
     let mut current = open(dir.path());
     assert_eq!(current.database.version, 45);
-    assert_eq!(saved(&mut current)["emojiTone"], "1F3FF");
+    let original = json!({"formattingBarHidden": hidden([Some(false), Some(true), Some(false)]), "emojiTone": "1F3FF"});
+    assert_eq!(saved(&mut current), original);
+    assert_eq!(
+        HistoryDatabase::open_with(dir.path(), INSTALLATION, &MIGRATIONS[..44]).err(),
+        Some(HistoryError::UnsupportedSchema)
+    );
     let cancelled = current.begin_composer_preferences_read().unwrap();
     assert_eq!(cancelled.revision, 42);
     drop(cancelled);

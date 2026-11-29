@@ -1272,23 +1272,24 @@ export async function openAccountRestConnection(
       });
     },
     refreshComposerPreferences(signal?: AbortSignal) {
-      const active = accountSignal(signal);
-      return readWhileOpen(() =>
-        refreshNavigation(
-          active,
-          () => invoke<number>("begin_composer_preferences_read", { rid }),
-          async () =>
-            projectComposerPreferences(
-              await readOwnPreferences(config, userId, { signal: active }),
-            ),
-          (load, preferences) =>
-            invoke<SavedComposerPreferences>(
-              "store_composer_preferences_read",
-              { rid, load, preferences },
-            ),
-          (load) =>
-            invoke<void>("cancel_composer_preferences_read", { rid, load }),
-        ),
+      return withAccountLifetime(
+        (active) =>
+          refreshNavigation(
+            active,
+            () => invoke<number>("begin_composer_preferences_read", { rid }),
+            async () =>
+              projectComposerPreferences(
+                await readOwnPreferences(config, userId, { signal: active }),
+              ),
+            (load, preferences) =>
+              invoke<SavedComposerPreferences>(
+                "store_composer_preferences_read",
+                { rid, load, preferences },
+              ),
+            (load) =>
+              invoke<void>("cancel_composer_preferences_read", { rid, load }),
+          ),
+        signal,
       );
     },
     readSavedComposerPreferences() {

@@ -2989,3 +2989,54 @@ test("a cancelled or mismatched signed composer preferences response cannot publ
     read.mockRestore();
   }
 });
+
+test("the signed composer reader rejects an abort during native publication even when SQLite has committed", async () => {
+  const userId = "a".repeat(26);
+  const published = {
+    formattingBarHidden: { post: false, comment: false, edit: false },
+    emojiTone: "1F3FB",
+  };
+  let bridgeAccepted!: (snapshot: typeof published) => void;
+  ipc
+    .mockResolvedValueOnce(18)
+    .mockResolvedValueOnce(26)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          bridgeAccepted = resolve;
+        }),
+    );
+  const owner = await openAccountRestConnection(
+    "https://chat.example.test/mm",
+    userId,
+  );
+  const read = vi
+    .spyOn(PreferencesApi.prototype, "getPreferences")
+    .mockResolvedValue([
+      { userId, category: "emoji", name: "emoji_skintone", value: "1F3FB" },
+    ]);
+  const abort = new AbortController();
+  const reason = Error("Exited while native publication was completing");
+  try {
+    const pending = owner
+      .refreshComposerPreferences(abort.signal)
+      .catch((error: unknown) => error);
+    await vi.waitFor(() =>
+      expect(ipc).toHaveBeenLastCalledWith("store_composer_preferences_read", {
+        rid: 18,
+        load: 26,
+        preferences: published,
+      }),
+    );
+    abort.abort(reason);
+    bridgeAccepted(published);
+    expect(await pending).toBe(reason);
+    expect(ipc).not.toHaveBeenCalledWith(
+      "cancel_composer_preferences_read",
+      expect.anything(),
+    );
+    expect(read).toHaveBeenCalledOnce();
+  } finally {
+    read.mockRestore();
+  }
+});
