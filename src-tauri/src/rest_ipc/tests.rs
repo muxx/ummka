@@ -193,6 +193,18 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
                 json!({"rid":0,"load":0,"changes":null}),
             ),
             ("cancel_channel_history_load", json!({"rid":0,"load":0})),
+            (
+                "begin_channel_membership_change",
+                json!({"rid":0,"teamId":"x","channelId":"x","change":"leave"}),
+            ),
+            (
+                "apply_channel_membership_change",
+                json!({"rid":0,"receipt":0}),
+            ),
+            (
+                "release_channel_membership_change",
+                json!({"rid":0,"receipt":0}),
+            ),
             ("read_joined_teams", json!({"rid":0})),
             ("select_joined_team", json!({"rid":0, "teamId":"x"})),
             ("read_recent_team_searches", json!({"rid":0,"teamId":"x"})),
@@ -415,6 +427,12 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
         (foreign, "unknown_connection"),
         (first, "session_unavailable"),
     ] {
+        assert_eq!(
+            invoke(main, "begin_channel_membership_change", LOCAL,
+                json!({"rid":rid,"teamId":"t".repeat(26),"channelId":"c".repeat(26),"change":"join"}))
+                .unwrap_err(),
+            expected
+        );
         for command in [
             "read_recent_team_searches",
             "remember_team_search",
