@@ -35,6 +35,7 @@ import { respondToHistory } from "./history.ts";
 import { historyRefreshFixture } from "./history-refresh.ts";
 import { integrationCardRaceFixture } from "./integration-card-race.ts";
 import { openChannelEventFixture } from "./open-channel-event-fixture.ts";
+import { originalAcquisitionServer } from "./original-acquisition-server.ts";
 import { collectionFixture } from "./post-collections.ts";
 import { respondToPostContext } from "./post-context.ts";
 import { respondToPostMutation } from "./post-mutations.ts";
@@ -744,7 +745,9 @@ export function webviewServers(
   const originalRestartPolicy =
     "/original-restart/api/v4/config/client?format=old";
   let originalNetworkAvailable = true;
+  const originalAcquisition = originalAcquisitionServer();
   const data = https.createServer(trusted, async (req, res) => {
+    if (await originalAcquisition.respond(req, res)) return;
     if (req.url?.startsWith("/original-restart/api/v4/")) {
       assert.equal(req.method, "GET");
       assert.equal(
@@ -2965,6 +2968,7 @@ export function webviewServers(
       sendEnter = () => send("KEYCODE_ENTER");
     },
     verify(platform: "macos" | "android") {
+      originalAcquisition.verify(platform);
       assert.deepEqual(originalRestartRequests, [
         ...(platform === "android" ? [originalRestartPolicy] : []),
         originalRestartFile,

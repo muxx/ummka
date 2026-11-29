@@ -19,6 +19,7 @@ mod history_check;
 pub(crate) mod membership;
 #[cfg(all(feature = "native-http-check", any(test, target_os = "android")))]
 pub(crate) mod mobile_file_policy_check;
+pub(crate) mod original_acquisition;
 pub(crate) mod profiles;
 mod response;
 pub(crate) mod settings;
@@ -238,8 +239,20 @@ pub(crate) fn seed_check_sessions(
     let secondary = format!("{prefixed}/secondary");
     let collections = format!("{root}/collection-window");
     let confirmed = format!("{prefixed}/confirmed");
+    let originals = format!("{root}/original-acquisition");
+    let originals_peer = format!("{root}/original-acquisition-peer");
     tauri::async_runtime::block_on(async {
         for (base, account, token) in [
+            (
+                originals.as_str(),
+                "Abc01234567890123456789012",
+                "fixture-original-acquisition",
+            ),
+            (
+                originals_peer.as_str(),
+                "Abc01234567890123456789012",
+                "fixture-original-acquisition-peer",
+            ),
             (
                 root.as_str(),
                 "Abc01234567890123456789012",

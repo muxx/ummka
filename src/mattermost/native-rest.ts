@@ -106,6 +106,10 @@ import { readNamedChannelDestination } from "./named-channel-destination.ts";
 import { nativeFetch } from "./native-fetch.ts";
 import { loadAccountDirectory, loadTeamDirectory } from "./navigation-data.ts";
 import { refreshNavigation } from "./navigation-refresh.ts";
+import {
+  acquireAccountOriginal,
+  type OriginalAcquisitionOptions,
+} from "./original-acquisition.ts";
 import { readOwnChannelMembership } from "./own-channel-membership.ts";
 import {
   assertOwnPostTarget,
@@ -359,6 +363,15 @@ export async function openAccountRestConnection(
       );
     },
     observeChannelEvents: accountChannelEvents(rid),
+    acquireOriginal(fileId: string, options?: OriginalAcquisitionOptions) {
+      if (retired) return Promise.reject(retired);
+      return acquireAccountOriginal(
+        rid,
+        fileId,
+        accountLifetime.signal,
+        options,
+      );
+    },
     ...accountFollowedThreads(config, readWhileOpen),
     ...accountPostCollections(config, userId, readWhileOpen, savedPosts),
     ...accountCollectionActions(config, userId, readWhileOpen, savedPosts),
