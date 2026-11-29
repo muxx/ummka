@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { CachedPdfError } from "../../src/mattermost/cached-pdf.ts";
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 import { checkVisiblePdfReader } from "./pdf-reader.tsx";
+import { withVisibleTestWindow } from "./visible-window.ts";
 
 async function rejects(operation: Promise<unknown>, reason: string) {
   try {
@@ -140,7 +141,10 @@ export async function checkCachedPdf(root: string) {
     "b".repeat(26),
   );
   try {
-    await checkVisiblePdfReader(first);
+    const checkScroll = import.meta.env.UMMKA_VISIBLE_PDF_SCROLL === true;
+    const checkReader = () => checkVisiblePdfReader(first, checkScroll);
+    if (checkScroll) await withVisibleTestWindow(checkReader);
+    else await checkReader();
     await rejects(first.openCachedPdf("n".repeat(26)), "missing");
     await rejects(first.openCachedPdf("l".repeat(26)), "password");
     await rejects(first.openCachedPdf("b".repeat(26)), "invalid");

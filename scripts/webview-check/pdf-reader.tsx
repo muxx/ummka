@@ -129,7 +129,10 @@ function markedPageTwo(
     throw Error("Expected the actual red mark of rotated page 2");
 }
 
-export async function checkVisiblePdfReader(signed: Connection) {
+export async function checkVisiblePdfReader(
+  signed: Connection,
+  checkScroll: boolean,
+) {
   const mount = document.body.appendChild(document.createElement("div"));
   const root = createRoot(mount);
   const ui = within(mount);
@@ -204,8 +207,9 @@ export async function checkVisiblePdfReader(signed: Connection) {
       samples.push(performance.now() - start);
       if (canvas.width * canvas.height > 4_194_304)
         throw Error("PDF surface exceeded the viewport limit");
-      // A locked macOS session does not deliver animation frames to this WebView.
-      if (round === 0 && document.visibilityState === "visible") {
+      if (round === 0 && checkScroll) {
+        if (document.visibilityState !== "visible")
+          throw Error("The native PDF scroll check requires a visible WebView");
         await waitFor(() => {
           if (drawing !== 0) throw Error("Wait for the already visible page");
         });
@@ -241,7 +245,9 @@ export async function checkVisiblePdfReader(signed: Connection) {
           "Verified overlapping PDF pixels on four native scroll frames",
         );
       } else if (round === 0) {
-        console.log("PDF scroll frames require a visible WebView");
+        console.log(
+          "Skipped interactive PDF scroll in the local macOS fixture.",
+        );
       }
       if (round === 0) {
         fireEvent.click(inside.getByRole("button", { name: "Zoom in" }));
