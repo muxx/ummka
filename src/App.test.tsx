@@ -201,7 +201,7 @@ test.each([
       "Google",
       "Cancel",
     ]);
-    expect(screen.getAllByText("Unavailable in ummka")).toHaveLength(2);
+    expect(screen.getAllByText("Unavailable in Ummka")).toHaveLength(2);
   },
 );
 

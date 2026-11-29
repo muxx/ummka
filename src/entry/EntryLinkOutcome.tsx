@@ -6,11 +6,11 @@ const russianPlural = new Intl.PluralRules("ru");
 const copy = {
   en: {
     unknownTitle: "This link can’t be opened",
-    unsupportedTitle: "ummka can’t open this type of link yet",
+    unsupportedTitle: "Ummka can’t open this type of link yet",
     unknown:
-      "The address doesn’t match a server on this device. ummka didn’t open or add it.",
+      "The address doesn’t match a server on this device. Ummka didn’t open or add it.",
     unsupported: (place: string, server?: string) =>
-      `It points to ${place} on ${server ? `“${server}”` : "a saved server"}. ummka currently opens only links to messages.`,
+      `It points to ${place} on ${server ? `“${server}”` : "a saved server"}. Ummka currently opens only links to messages.`,
     places: {
       threads: "a thread list",
       channels: "a channel",
@@ -29,11 +29,11 @@ const copy = {
   },
   ru: {
     unknownTitle: "Ссылку не открыть",
-    unsupportedTitle: "Такую ссылку ummka пока не открывает",
+    unsupportedTitle: "Такую ссылку Ummka пока не открывает",
     unknown:
-      "Адрес не распознан среди серверов на этом устройстве. ummka его не открывал и не добавлял.",
+      "Адрес не распознан среди серверов на этом устройстве. Ummka его не открывал и не добавлял.",
     unsupported: (place: string, server?: string) =>
-      `Она ведёт на ${place} на ${server ? `сервере «${server}»` : "сохранённом сервере"}. По ссылке ummka пока открывает только сообщения.`,
+      `Она ведёт на ${place} на ${server ? `сервере «${server}»` : "сохранённом сервере"}. По ссылке Ummka пока открывает только сообщения.`,
     places: {
       threads: "список тредов",
       channels: "канал",

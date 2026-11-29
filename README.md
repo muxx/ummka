@@ -25,4 +25,4 @@ Client-side Mattermost plugins are outside the project scope.
 
 [Build from source](docs/build-from-source.md)
 
-For browser sign-in on a self-hosted installation, allow the ummka callback scheme in Mattermost. [Server setup](docs/server-setup.md)
+For browser sign-in on a self-hosted installation, allow the Ummka callback scheme in Mattermost. [Server setup](docs/server-setup.md)

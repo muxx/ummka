@@ -1,5 +1,7 @@
 # Design system
 
+Write **Ummka** in both English and Russian, including window titles and accessible names. [Brand naming guide](https://github.com/muxx/ummka-docs/blob/main/logo/README.md#название)
+
 People spend hours reading Channels. Make a conversation easy to scan, comfortable to read and quick to resume. Use the official Mattermost client as the reference for where things live and how they behave. Use the Slack UI Kit as a visual reference.
 
 ## Layout and type
