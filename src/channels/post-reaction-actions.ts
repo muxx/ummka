@@ -25,7 +25,7 @@ export function postReactionBadges(
   return badges;
 }
 
-type Access = {
+export type PostReactionAccess = {
   online: boolean;
   archived: boolean;
   add: ChannelPermission;
@@ -36,7 +36,7 @@ export function postReactionDecision(
   badges: ReadonlyMap<string, Readonly<Badge>>,
   emojiName: string,
   request: "add" | "remove" | "toggle",
-  access: Access,
+  access: PostReactionAccess,
 ) {
   const badge = badges.get(emojiName);
   const action =
