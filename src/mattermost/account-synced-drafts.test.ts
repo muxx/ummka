@@ -196,3 +196,34 @@ test("only a signed refusal or an exact acknowledgment settles a draft mutation"
     requests.every((request) => !request.headers.has("Connection-Id")),
   ).toBe(true);
 });
+
+test("only a confirmed signed list refusal or disablement can change storage visibility", async () => {
+  const denied = {
+    id: "api.context.permissions.app_error",
+    status_code: 403,
+  };
+  const disabled = { id: "api.drafts.disabled.app_error", status_code: 501 };
+  const response = (body: object, status: number) =>
+    Response.json(body, { status });
+  const { account } = setup(() => response(denied, 403));
+  await expect(account.readSyncedDrafts(teamId)).rejects.toMatchObject({
+    response: { status: 403 },
+  });
+  await expect(account.readListForStorage(teamId)).resolves.toEqual({
+    kind: "forbidden",
+  });
+  await expect(
+    setup(() => response(disabled, 501)).account.readListForStorage(teamId),
+  ).resolves.toEqual({ kind: "disabled", scope: "installation" });
+  for (const { account } of [
+    setup(() => response({}, 403)),
+    setup(() => response({}, 501)),
+    setup(() => Response.json([]), null, {
+      preferences: response(denied, 403),
+    }),
+    setup(() => Response.json([wire], { status: 206 })),
+    setup(() => Response.json([wire, { ...wire, root_id: "invalid" }])),
+  ]) {
+    await expect(account.readListForStorage(teamId)).rejects.toThrow();
+  }
+});

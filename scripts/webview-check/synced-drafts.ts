@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 
 export async function checkSyncedDrafts(
@@ -102,5 +103,165 @@ export async function checkSyncedDrafts(
     }
   } finally {
     if (!closed) await account.close();
+  }
+}
+
+type Account = Awaited<ReturnType<typeof openAccountRestConnection>>;
+type Observe = (step: string, name: string) => Promise<void>;
+
+export async function checkStoredSyncedDrafts(
+  basePath: string,
+  userId: string,
+  observed: Observe,
+) {
+  const account = await openAccountRestConnection(basePath, userId);
+  try {
+    await checkStoredSnapshot(account, observed, userId);
+  } finally {
+    await account.close();
+  }
+}
+
+function check(value: unknown, message: string): asserts value {
+  if (!value) throw Error(message);
+}
+
+async function checkStoredSnapshot(
+  account: Account,
+  observed: Observe,
+  userId: string,
+) {
+  const team = "t".repeat(26);
+  const other = "b".repeat(26);
+  const unloaded = "e".repeat(26);
+  const channelId = "c".repeat(26);
+  const rootId = "r".repeat(26);
+  const source = { channelId, rootId };
+  const group = { channelId: "g".repeat(26) };
+  check(
+    await account.refreshJoinedTeams(),
+    "No signed team directory for storage",
+  );
+  for (const teamId of [team, other, unloaded])
+    check(
+      await account.refreshTeamSidebar(teamId),
+      "No signed team catalog for storage",
+    );
+  check(
+    (await account.readStoredSyncedDrafts(team)).kind === "unloaded",
+    "Cold storage default must be unloaded",
+  );
+  const composer = await account.readDraft(source);
+  check(
+    await account.refreshStoredSyncedDrafts(team),
+    "No first stored signed snapshot",
+  );
+  const fresh = await openAccountRestConnection(account.basePath, userId);
+  let workspace:
+    | Awaited<ReturnType<Account["openDraftFileWorkspace"]>>
+    | undefined;
+  try {
+    workspace = await account.openDraftFileWorkspace();
+    await invoke<void>("prepare_draft_picker_fixture", { choice: "fast" });
+    const [picked] = await workspace.choose(source, {
+      kind: "allowed",
+      maxFileBytes: "10000000",
+    });
+    check(
+      picked?.kind === "added",
+      "Could not select a local source for the draft",
+    );
+    const selection = await workspace.read(source);
+    const snapshot = await fresh.readStoredSyncedDrafts(team);
+    check(
+      snapshot.kind === "available" &&
+        snapshot.drafts.map((row) => row.message).join() ===
+          "Public A,Reply A,Shared direct A,Shared group A",
+      "The fresh native handle did not get all four kinds of stored records",
+    );
+    const addressed = await fresh.readStoredSyncedDrafts(team, source);
+    check(
+      addressed.kind === "available" && addressed.drafts.length === 1,
+      "Addressed draft read lacked its scoped root",
+    );
+    const [row] = addressed.drafts;
+    check(
+      row.createAt === 100 &&
+        row.updateAt === 204 &&
+        row.type === "custom_draft_fixture" &&
+        JSON.stringify(row.props) === '{"exact":[0,false,null]}' &&
+        row.fileIds[0] === "i".repeat(26) &&
+        row.metadata?.files?.[0]?.name === "fixture.txt" &&
+        row.priority?.priority === "important",
+      "Stored draft lost signed metadata or its times",
+    );
+    check(
+      (await fresh.readStoredSyncedDrafts(unloaded)).kind === "unloaded",
+      "An unobserved team became empty",
+    );
+    const slow = account.refreshStoredSyncedDrafts(team);
+    await observed("received", "synced-draft-storage-race");
+    const cleared = await account.saveDraft({
+      ...source,
+      expectedRevision: composer.revision,
+      message: "",
+    });
+    check(
+      cleared.kind === "saved" && cleared.draft.clearedBySubmission === false,
+      "Could not clear the composer while the signed request was pending",
+    );
+    check(
+      await fresh.refreshStoredSyncedDrafts(other),
+      "Could not publish the later other-team draft observation",
+    );
+    await observed("release-synced-draft-storage", "");
+    check(
+      await slow,
+      "The late snapshot should still apply to regular channels in A",
+    );
+
+    const resultA = await account.readStoredSyncedDrafts(team);
+    check(
+      resultA.kind === "available" &&
+        resultA.drafts.map((draft) => draft.message).join() ===
+          "New public A,Shared group B",
+      "The late other-team response replaced a shared draft or revived an absent one",
+    );
+    check(
+      await account.refreshStoredSyncedDrafts(team),
+      "Team denial was not persisted",
+    );
+    const denied = await account.readStoredSyncedDrafts(team, group);
+    const allowed = await fresh.readStoredSyncedDrafts(other, group);
+    check(
+      denied.kind === "forbidden" &&
+        allowed.kind === "available" &&
+        allowed.drafts[0]?.message === "Shared group B",
+      "Team denial affected the wrong scope",
+    );
+    check(
+      await fresh.refreshStoredSyncedDrafts(other),
+      "Installation disablement was not persisted",
+    );
+    const disabled = await account.readStoredSyncedDrafts(other);
+    check(
+      disabled.kind === "disabled" && disabled.scope === "installation",
+      "A confirmed installation disable must revoke cold access",
+    );
+    check(
+      JSON.stringify(await account.readDraft(source)) ===
+        JSON.stringify(cleared.draft),
+      "The server snapshot changed the local composer draft",
+    );
+    check(
+      JSON.stringify(await workspace.read(source)) ===
+        JSON.stringify(selection),
+      "The server snapshot changed the local selected file",
+    );
+    console.log(
+      "Signed stored drafts verified two scopes, delayed reads, cold storage, typed refusal and disablement.",
+    );
+  } finally {
+    await Promise.all([workspace?.close(), fresh.close()]);
   }
 }

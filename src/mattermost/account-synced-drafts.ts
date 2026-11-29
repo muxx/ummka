@@ -4,6 +4,7 @@ import {
   type Draft,
   DraftsApi,
   type DraftUpsertRequest,
+  ResponseError,
   SystemApi,
 } from "../../vendor/mattermost/index.js";
 import { readStringFields } from "./installation-profile.ts";
@@ -53,6 +54,35 @@ function confirmedDraft(row: Draft, owner: string, target?: DraftLocation) {
     updateAt,
     fileIds: fileIds ?? [],
   };
+}
+
+export type SyncedServerDraft = ReturnType<typeof confirmedDraft>;
+
+async function confirmedListFailure(error: unknown) {
+  if (!(error instanceof ResponseError)) throw error;
+  const response = error.response;
+  if (response.status !== 403 && response.status !== 501) throw error;
+  const body = await response
+    .clone()
+    .json()
+    .catch(() => null);
+  if (body?.status_code === response.status) {
+    if (
+      response.status === 403 &&
+      body.id === "api.context.permissions.app_error"
+    ) {
+      void response.body?.cancel().catch(() => {});
+      return { kind: "forbidden" } as const;
+    }
+    if (
+      response.status === 501 &&
+      body.id === "api.drafts.disabled.app_error"
+    ) {
+      void response.body?.cancel().catch(() => {});
+      return { kind: "disabled", scope: "installation" } as const;
+    }
+  }
+  throw error;
 }
 
 async function value<T>(response: ApiResponse<T>, status: number) {
@@ -134,13 +164,17 @@ export function accountSyncedDrafts(
     }
   }
 
-  return {
-    readSyncedDrafts(teamId: string, signal?: AbortSignal) {
-      return duringAccount(async (active) => {
-        if (!isMattermostId(teamId))
-          throw new TypeError("Invalid Mattermost draft team.");
-        const allowed = await access(active);
-        if (allowed.kind === "disabled") return allowed;
+  function readList<T = never>(
+    teamId: string,
+    signal?: AbortSignal,
+    listFailure?: (error: unknown) => Promise<T>,
+  ) {
+    return duringAccount(async (active) => {
+      if (!isMattermostId(teamId))
+        throw new TypeError("Invalid Mattermost draft team.");
+      const allowed = await access(active);
+      if (allowed.kind === "disabled") return allowed;
+      try {
         const rows = await value(
           await api.getDraftsRaw({ userId: "me", teamId }, { signal: active }),
           200,
@@ -154,8 +188,18 @@ export function accountSyncedDrafts(
           return draft;
         });
         return { kind: "available", teamId, drafts } as const;
-      }, signal);
-    },
+      } catch (error) {
+        if (!listFailure) throw error;
+        return listFailure(error);
+      }
+    }, signal);
+  }
+
+  return {
+    readSyncedDrafts: (teamId: string, signal?: AbortSignal) =>
+      readList(teamId, signal),
+    readListForStorage: (teamId: string, signal?: AbortSignal) =>
+      readList(teamId, signal, confirmedListFailure),
     upsertSyncedDraft(
       target: DraftLocation,
       content: DraftContent,

@@ -37,6 +37,8 @@ pub(crate) use posts::{
 };
 pub use posts::{ChannelPostLoad, PageWrite, PostChange, StoredPost};
 mod schema;
+mod server_drafts;
+pub(crate) use server_drafts::{ServerDraftLoad, ServerDraftPublication, StoredServerDrafts};
 mod settings;
 pub use settings::{ServerPolicy, ServerPolicyLoad, SidebarPreferences, WorkspaceSettings};
 mod sidebar;

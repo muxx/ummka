@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import type { EventEmitter } from "node:events";
+import { type EventEmitter, once } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { json } from "node:stream/consumers";
@@ -8,7 +8,15 @@ import { eventTextFrame, upgradeEventSocket } from "./event-socket.ts";
 export function syncedDraftsFixture(events: EventEmitter, userId: string) {
   const prefix = "/synced-drafts/api/v4";
   const team = "t".repeat(26);
+  const other = "b".repeat(26);
+  const unloaded = "e".repeat(26);
   const channel = "c".repeat(26);
+  const privateChannel = "p".repeat(26);
+  const direct = "f".repeat(26);
+  const group = "g".repeat(26);
+  const file = "i".repeat(26);
+  const storageRelease = once(events, "release-synced-draft-storage");
+  let otherReads = 0;
   const root = "r".repeat(26);
   const socketId = "d".repeat(26);
   let reads = 0;
@@ -35,6 +43,38 @@ export function syncedDraftsFixture(events: EventEmitter, userId: string) {
       delete_at: 0,
     };
   }
+  function fullDraft(
+    channelId: string,
+    rootId: string,
+    message: string,
+    updated: number,
+  ) {
+    return {
+      ...draft(message),
+      channel_id: channelId,
+      root_id: rootId,
+      update_at: updated,
+      type: "custom_draft_fixture",
+      props: { exact: [0, false, null] },
+      file_ids: [file],
+      metadata: { files: [{ id: file, name: "fixture.txt", size: 37 }] },
+      priority: { priority: "important", requested_ack: false },
+    };
+  }
+  function channels(teamId: string) {
+    return teamId === team
+      ? [
+          [channel, "O"],
+          [direct, "D"],
+        ]
+      : teamId === other
+        ? [
+            [privateChannel, "P"],
+            [direct, "D"],
+            [group, "G"],
+          ]
+        : [];
+  }
   return {
     async handle(req: IncomingMessage, res: ServerResponse, url: URL) {
       if (!url.pathname.startsWith(`${prefix}/`)) return false;
@@ -51,16 +91,105 @@ export function syncedDraftsFixture(events: EventEmitter, userId: string) {
       } else if (path === "/users/me/preferences") {
         assert.equal(req.method, "GET");
         respond(res, null);
+      } else if (path === "/users/me/teams") {
+        assert.equal(req.method, "GET");
+        respond(
+          res,
+          [team, other, unloaded].map((id, i) => ({
+            id,
+            name: `stored-draft-team-${i}`,
+            display_name: `Stored draft team ${i}`,
+            delete_at: 0,
+          })),
+        );
+      } else if (path === "/users/me/teams/members") {
+        assert.equal(req.method, "GET");
+        respond(
+          res,
+          [team, other, unloaded].map((team_id) => ({
+            team_id,
+            user_id: userId,
+            delete_at: 0,
+          })),
+        );
+      } else if (path === `/users/me/teams/${other}/drafts`) {
+        assert.equal(req.method, "GET");
+        if (++otherReads === 1) {
+          respond(res, [
+            fullDraft(privateChannel, "", "Private B", 303),
+            fullDraft(group, "", "Shared group B", 304),
+          ]);
+        } else {
+          assert.equal(otherReads, 2);
+          respond(
+            res,
+            { id: "api.drafts.disabled.app_error", status_code: 501 },
+            501,
+          );
+        }
       } else if (path === `/users/me/teams/${team}/drafts`) {
         assert.equal(req.method, "GET");
         const index = ++reads;
         if (index === 1) respond(res, null);
         else if (index === 4) respond(res, [draft("New connection snapshot")]);
-        else {
+        else if (index === 5) {
+          respond(res, [
+            fullDraft(channel, "", "Public A", 205),
+            fullDraft(channel, root, "Reply A", 204),
+            fullDraft(direct, "", "Shared direct A", 203),
+            fullDraft(group, "", "Shared group A", 202),
+          ]);
+        } else if (index === 6) {
+          events.emit("synced-draft-storage-race-received");
+          await storageRelease;
+          respond(res, [
+            fullDraft(channel, "", "New public A", 402),
+            fullDraft(direct, "", "Stale shared direct", 499),
+            fullDraft(group, "", "Stale shared group", 498),
+          ]);
+        } else if (index === 7) {
+          respond(
+            res,
+            { id: "api.context.permissions.app_error", status_code: 403 },
+            403,
+          );
+        } else {
           const name = held[index - 2];
           assert.ok(name);
           res.once("close", () => events.emit(`${name}-closed`));
           events.emit(`${name}-received`);
+        }
+      } else if (
+        path.startsWith("/users/me/teams/") &&
+        path.includes("/channels")
+      ) {
+        assert.equal(req.method, "GET");
+        const [, , , , teamId, , source] = path.split("/");
+        assert.ok([team, other, unloaded].includes(teamId));
+        if (source === undefined) {
+          assert.equal(url.search, "?include_deleted=true");
+          respond(
+            res,
+            channels(teamId).map(([id, type]) => ({
+              id,
+              type,
+              team_id: type === "O" || type === "P" ? teamId : "",
+              name: id,
+              display_name: id,
+              delete_at: 0,
+            })),
+          );
+        } else if (source === "members") {
+          respond(
+            res,
+            channels(teamId).map(([channel_id]) => ({
+              channel_id,
+              user_id: userId,
+            })),
+          );
+        } else {
+          assert.equal(source, "categories");
+          respond(res, { order: [], categories: [] });
         }
       } else if (path === "/drafts") {
         assert.equal(req.method, "POST");
@@ -124,7 +253,7 @@ export function syncedDraftsFixture(events: EventEmitter, userId: string) {
         "GET /config/client",
         "GET /license/client",
       ]);
-      assert.deepEqual(requests.slice(policyEnd), [
+      const initialActions = [
         ...gate,
         "POST /drafts",
         ...gate,
@@ -132,7 +261,29 @@ export function syncedDraftsFixture(events: EventEmitter, userId: string) {
         ...list,
         ...list,
         ...list,
-      ]);
+      ];
+      const afterPolicy = requests.slice(policyEnd);
+      assert.deepEqual(
+        afterPolicy.slice(0, initialActions.length),
+        initialActions,
+      );
+      const storage = afterPolicy.slice(initialActions.length);
+      const aList = `GET /users/me/teams/${team}/drafts`;
+      const bList = `GET /users/me/teams/${other}/drafts`;
+      assert.deepEqual(
+        storage.filter((request) => request.endsWith("/drafts")),
+        [aList, aList, bList, aList, bList],
+      );
+      assert.equal(
+        storage.filter((request) => request === "GET /config/client").length,
+        5,
+      );
+      assert.equal(
+        storage.filter((request) => request === "GET /users/me/preferences")
+          .length,
+        6,
+      );
+      assert.equal(storage.length, 27);
       assert.equal(sockets, 1);
       console.log(
         "Signed WebView drafts verified the active socket ID, cancellation, retirement, and zero draft requests during local edits.",

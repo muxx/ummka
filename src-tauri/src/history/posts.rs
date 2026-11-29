@@ -336,7 +336,7 @@ fn cached_channel(tx: &Transaction<'_>, post_id: &str) -> rusqlite::Result<Optio
         .optional()
 }
 
-fn reserve_observation(tx: &Transaction<'_>) -> rusqlite::Result<i64> {
+pub(super) fn reserve_observation(tx: &Transaction<'_>) -> rusqlite::Result<i64> {
     // Reserve before dispatch; responses may commit in either order.
     tx.prepare_cached(ADVANCE_POST_OBSERVATION)?
         .query_row([], |row| row.get(0))

@@ -165,6 +165,7 @@ import {
 } from "./saved-post-state.ts";
 import { readSearchTimezone } from "./search-timezone.ts";
 import { canonicalServerUrl } from "./server-url.ts";
+import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
 import { projectTeamSidebar, type TeamSidebar } from "./team-sidebar.ts";
 import { readThreadPage, type ThreadPageRequest } from "./thread-page.ts";
 import {
@@ -475,6 +476,12 @@ export async function openAccountRestConnection(
       invoke<SavedProfiles>("read_saved_profiles", { rid, query }),
     );
   }
+  const { readListForStorage, ...syncedDrafts } = accountSyncedDrafts(
+    config,
+    userId,
+    withAccountLifetime,
+    () => invoke<string | null>("read_account_event_connection_id", { rid }),
+  );
   return {
     ...connection,
     presence,
@@ -503,9 +510,8 @@ export async function openAccountRestConnection(
       );
     },
     observeChannelEvents: accountChannelEvents(rid),
-    ...accountSyncedDrafts(config, userId, withAccountLifetime, () =>
-      invoke<string | null>("read_account_event_connection_id", { rid }),
-    ),
+    ...syncedDrafts,
+    ...storedSyncedDrafts(rid, readListForStorage, withAccountLifetime),
     hasCachedOriginal,
     observeOriginal: originals.observe,
     acquireOriginal,

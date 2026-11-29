@@ -66,6 +66,8 @@ macro_rules! visible_draft_channel {
     };
 }
 
+pub(super) use visible_draft_channel;
+
 const LIST_TEXT_DRAFTS: &str = concat!(
     "SELECT draft.channel_id, NULLIF(draft.root_id, ''), draft.message, draft.edited_at
      FROM composer_draft AS draft WHERE draft.message <> '' AND ",

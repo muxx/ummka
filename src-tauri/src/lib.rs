@@ -89,6 +89,10 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::drafts::read_composer_draft,
             rest_ipc::drafts::save_composer_draft,
             rest_ipc::drafts::transition_draft_command,
+            rest_ipc::server_drafts::read_stored_synced_drafts,
+            rest_ipc::server_drafts::begin_server_draft_load,
+            rest_ipc::server_drafts::publish_server_drafts,
+            rest_ipc::server_drafts::cancel_server_draft_load,
             rest_ipc::draft_files::collection::read_draft_collection,
             #[cfg(any(target_os = "android", target_os = "macos"))]
             rest_ipc::draft_files::bridge::open_draft_file_workspace,
