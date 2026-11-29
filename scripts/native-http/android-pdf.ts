@@ -22,6 +22,11 @@ export async function checkAndroidPdfService(
     readFileSync(
       new URL("./fixtures/attachment-images/thumbnail.png", import.meta.url),
     ).toString("base64"),
+    "-e",
+    "wideImage",
+    readFileSync(
+      new URL("./fixtures/attachment-images/wide.png", import.meta.url),
+    ).toString("base64"),
     `${component}HttpCheckInstrumentation`,
   );
   assert.match(result, /^INSTRUMENTATION_RESULT: image=PASS\r?$/mu);

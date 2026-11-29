@@ -23,7 +23,7 @@ private fun checkRegion(doc: PdfBinding, number: Int, x: Int, y: Int, size: Int)
     check(rgba[0] == (-1).toByte() && rgba[1] == 0.toByte() && rgba[2] == 0.toByte() && rgba[3] == (-1).toByte())
 }
 
-internal fun checkPdfService(context: Context, bytes: ByteArray) {
+internal fun checkPdfService(context: Context, bytes: ByteArray, wideImage: ByteArray) {
     val original = File.createTempFile("reader-", ".pdf", context.cacheDir)
     val tracked = object : ContextWrapper(context) {
         var bindings = 0
@@ -48,6 +48,7 @@ internal fun checkPdfService(context: Context, bytes: ByteArray) {
             val second = JSONObject(doc.read(2))
             check(second.getString("text") == "Polar page two")
             check(second.getDouble("width") == 200.0 && second.getDouble("height") == 300.0)
+            checkImageWhileReadingPdf(context, doc, wideImage)
             val (abandoned, output) = ParcelFileDescriptor.createPipe()
             abandoned.close()
             val failed = output.use { doc.render(2, 200, 40, 30, 2, 2, it.fd) }

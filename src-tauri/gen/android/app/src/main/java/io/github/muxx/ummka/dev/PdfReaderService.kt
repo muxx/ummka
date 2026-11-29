@@ -24,7 +24,7 @@ private object IsolatedPdf {
 class PdfReaderService : Service() {
     // PDFium requires serialized calls even when documents differ.
     private val documents = mutableSetOf<Document>()
-    private var stopped = false
+    @Volatile private var stopped = false
 
     private fun <T> withEngine(action: () -> T): T = synchronized(documents) {
         if (stopped) throw PdfFailure("closed")
@@ -68,7 +68,9 @@ class PdfReaderService : Service() {
             try {
                 file.use {
                     ParcelFileDescriptor.AutoCloseOutputStream(output).buffered().use { sink ->
-                        withEngine { writeImagePixels(file, width, height, sink) }
+                        if (stopped) throw PdfFailure("closed")
+                        // The Rust attachment decoder holds its permit until the pipe is drained.
+                        writeImagePixels(file, width, height, sink)
                     }
                 }
                 null
