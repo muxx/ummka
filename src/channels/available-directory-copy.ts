@@ -29,6 +29,13 @@ export const availableDirectoryCopy = {
     read: "Check membership",
     unknown: "Couldn’t confirm whether you joined.",
     refused: "Mattermost declined this request.",
+    device:
+      "You joined the channel. Changes still need to be saved on this device.",
+    finish: "Save on this device",
+    finishing: "Saving on this device…",
+    awaiting:
+      "Mattermost confirmed your membership. Check again to open the channel.",
+    storage: "Couldn’t prepare local history. Try joining again.",
     absent: "You’re not a member of this channel.",
     before: "Messages will be available after you join.",
   },
@@ -62,6 +69,14 @@ export const availableDirectoryCopy = {
     read: "Проверить участие",
     unknown: "Не удалось подтвердить вступление.",
     refused: "Mattermost отклонил запрос.",
+    device:
+      "Вы вступили в канал. Осталось сохранить изменение на этом устройстве.",
+    finish: "Сохранить на устройстве",
+    finishing: "Сохраняем на устройстве…",
+    awaiting:
+      "Mattermost подтвердил вступление. Обновите список, чтобы открыть канал.",
+    storage:
+      "Не удалось подготовить историю на устройстве. Попробуйте вступить ещё раз.",
     absent: "Вы не состоите в этом канале.",
     before: "Сообщения канала откроются после вступления.",
   },

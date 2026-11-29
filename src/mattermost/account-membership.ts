@@ -1,0 +1,133 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { Configuration } from "../../vendor/mattermost/index.js";
+import { isMattermostId } from "./model-fields.ts";
+import {
+  changeOwnMembership,
+  type MembershipChange,
+} from "./own-membership.ts";
+
+export type AccountMembershipTarget =
+  | { kind: "team"; id: string }
+  | { kind: "channel"; id: string; teamId: string };
+
+type DeviceResult = { kind: "applied" } | { kind: "superseded" } | LocalPending;
+
+export type LocalPending = {
+  kind: "localPending";
+  retryLocal: () => Promise<DeviceResult>;
+  release: () => Promise<void>;
+};
+
+/** Native storage keeps a confirmed receipt retryable until its owner releases it. */
+function membershipReceipt(rid: number, receipt: number, signal: AbortSignal) {
+  const args = { rid, receipt };
+  let released: Promise<void> | undefined;
+  let attempt: Promise<DeviceResult> | undefined;
+  function release() {
+    signal.removeEventListener("abort", onAbort);
+    released ??= invoke<void>("release_channel_membership_change", args).catch(
+      (error: unknown) => {
+        // Closing the native account has already emptied its resource table.
+        if (error !== "unknown_connection" && error !== "cancelled")
+          throw error;
+      },
+    );
+    return released;
+  }
+  function onAbort() {
+    void release().catch(() => {});
+  }
+  const pending: LocalPending = { kind: "localPending", retryLocal, release };
+  async function apply(): Promise<DeviceResult> {
+    signal.throwIfAborted();
+    if (released) throw "unknown_membership_change";
+    try {
+      const applied = await invoke<boolean>(
+        "apply_channel_membership_change",
+        args,
+      );
+      signal.throwIfAborted();
+      return applied ? { kind: "applied" } : { kind: "superseded" };
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error !== "history_storage_unavailable" || released) throw error;
+      signal.addEventListener("abort", onAbort, { once: true });
+      return pending;
+    }
+  }
+  function retryLocal(): Promise<DeviceResult> {
+    attempt ??= apply()
+      .then(async (result) => {
+        if (result.kind !== "localPending") await release();
+        return result;
+      })
+      .catch(async (error: unknown) => {
+        await release();
+        throw error;
+      })
+      .finally(() => {
+        attempt = undefined;
+      });
+    return attempt;
+  }
+  return { retryLocal, release };
+}
+
+export function accountMembership(
+  config: Configuration,
+  rid: number,
+  userId: string,
+  whileOpen: <T>(
+    operation: (active: AbortSignal) => Promise<T>,
+    signal?: AbortSignal,
+  ) => Promise<T>,
+) {
+  return (
+    target: AccountMembershipTarget,
+    change: MembershipChange,
+    signal?: AbortSignal,
+  ) =>
+    whileOpen(async (active) => {
+      active.throwIfAborted();
+      if (target.kind === "team")
+        return changeOwnMembership(config, userId, target, change, active);
+      if (
+        target.kind !== "channel" ||
+        !isMattermostId(target.teamId) ||
+        !isMattermostId(target.id) ||
+        (change !== "join" && change !== "leave")
+      )
+        throw new TypeError("Invalid channel membership scope.");
+      const channel = { kind: "channel", id: target.id } as const;
+      const receipt = await invoke<number | null>(
+        "begin_channel_membership_change",
+        {
+          rid,
+          teamId: target.teamId,
+          channelId: channel.id,
+          change,
+        },
+      );
+      const local =
+        receipt === null ? undefined : membershipReceipt(rid, receipt, active);
+      let preserve = false;
+      try {
+        active.throwIfAborted();
+        const result = await changeOwnMembership(
+          config,
+          userId,
+          channel,
+          change,
+          active,
+        );
+        active.throwIfAborted();
+        if (result.kind !== "applied") return result;
+        if (!local) return { kind: "applied", local: "notTracked" } as const;
+        const completion = await local.retryLocal();
+        preserve = completion.kind === "localPending";
+        return completion;
+      } finally {
+        if (!preserve) await local?.release();
+      }
+    }, signal);
+}

@@ -608,10 +608,77 @@ test("private consent can be dismissed before joining and a confirmed join opens
   fireEvent.click(prompt.getByRole("button", { name: "Join and open" }));
   await screen.findByText(root.message);
   expect(account.changeOwnMembership).toHaveBeenCalledExactlyOnceWith(
-    { kind: "channel", id: design },
+    { kind: "channel", id: design, teamId: winter },
     "join",
+    expect.any(AbortSignal),
   );
 });
+test.each(["finish", "dismiss", "unmount", "unmountDuringSave"] as const)(
+  "a server-confirmed result join retains the local receipt until %s",
+  async (action) => {
+    const { account, targetInfo, view } = fixture({ cross: true });
+    const outside = {
+      ...targetInfo,
+      channel: { ...targetInfo.channel, joined: false },
+    };
+    account.readPostDestination.mockResolvedValue(outside);
+    const released = vi.fn(async () => {});
+    let saved!: () => void;
+    const retryLocal = vi.fn(
+      () =>
+        new Promise<{ kind: "applied" }>((resolve) => {
+          saved = () => {
+            account.readPostDestination.mockResolvedValue(targetInfo);
+            resolve({ kind: "applied" });
+          };
+        }),
+    );
+    account.changeOwnMembership.mockImplementationOnce(
+      async (_, __, signal) => {
+        signal?.addEventListener("abort", released);
+        return { kind: "localPending", retryLocal, release: released };
+      },
+    );
+    const panel = await search();
+    const origin = await panel.findByRole("button", {
+      name: "Search root snippet",
+    });
+    fireEvent.click(origin);
+    const modal = within(await screen.findByRole("dialog"));
+    const save = modal.getByRole("button", { name: "Save on this device" });
+    expect(modal.getByRole("status").textContent).toContain(
+      "You joined the channel.",
+    );
+    expect(account.changeOwnMembership).toHaveBeenCalledExactlyOnceWith(
+      { kind: "channel", id: design, teamId: summer },
+      "join",
+      expect.any(AbortSignal),
+    );
+    expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+    const saving = action === "finish" || action === "unmountDuringSave";
+    if (saving) {
+      fireEvent.click(save);
+      fireEvent.click(save);
+      await waitFor(() => expect(retryLocal).toHaveBeenCalledTimes(1));
+      expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+      if (action === "unmountDuringSave") view.unmount();
+      await act(async () => saved());
+      if (action === "finish") {
+        await screen.findByText(root.message);
+        expect(account.selectSidebarChannel).toHaveBeenCalledWith(
+          summer,
+          design,
+        );
+      } else expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+    } else if (action === "dismiss") {
+      fireEvent.click(modal.getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(document.activeElement).toBe(origin));
+    } else view.unmount();
+    await waitFor(() => expect(released).toHaveBeenCalledTimes(1));
+    expect(retryLocal).toHaveBeenCalledTimes(saving ? 1 : 0);
+    expect(account.changeOwnMembership).toHaveBeenCalledTimes(1);
+  },
+);
 test("manual channel selection cancels a delayed result, including a late 401", async () => {
   const { account } = fixture();
   let reject!: (reason: unknown) => void;

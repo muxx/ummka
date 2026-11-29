@@ -1437,6 +1437,7 @@ test("the signed connection supplies its own user and discards a late membership
       userId,
       target,
       "join",
+      expect.any(AbortSignal),
     );
     await account.close();
     finish();
