@@ -30,6 +30,7 @@ import {
 import * as directory from "./navigation-data.ts";
 import * as membership from "./own-membership.ts";
 import * as recipient from "./recipient-conversation.ts";
+import { ComposerPreferenceBusyError } from "./saved-composer-preferences.ts";
 import * as searchClock from "./search-timezone.ts";
 import * as profiles from "./visible-profiles.ts";
 import * as workspace from "./workspace-server.ts";
@@ -1490,6 +1491,10 @@ test.each([true, false])("retired preference (emoji %s)", async (emoji) => {
     switch (command) {
       case "open_rest_connection":
         return 18;
+      case "begin_composer_preference_write":
+        return 19;
+      case "end_composer_preference_write":
+        return undefined;
       case "prepare_rest_request":
         return 27;
       case "send_rest_request":
@@ -1537,6 +1542,10 @@ test.each([true, false])("retired preference (emoji %s)", async (emoji) => {
       connection: 18,
       exchange: 27,
     });
+    expect(ipc).toHaveBeenCalledWith("end_composer_preference_write", {
+      rid: 18,
+      reservation: 19,
+    });
     expect(ipc).not.toHaveBeenCalledWith(
       "store_composer_preference",
       expect.anything(),
@@ -1564,18 +1573,24 @@ test("a signed composer preference reports success only after its local ACK is s
       value: async () => ({ status: "OK" }),
     }));
   try {
-    ipc.mockRejectedValueOnce("history_storage_unavailable");
+    ipc
+      .mockResolvedValueOnce(19)
+      .mockRejectedValueOnce("history_storage_unavailable");
     await expect(account.updateEmojiTonePreference("1F3FB")).rejects.toBe(
       "history_storage_unavailable",
     );
-    expect(ipc).toHaveBeenLastCalledWith("store_composer_preference", {
-      rid: 18,
-      change: { kind: "emojiTone", tone: "1F3FB" },
-    });
+    expect(ipc.mock.calls.slice(1)).toEqual([
+      [
+        "begin_composer_preference_write",
+        { rid: 18, change: { kind: "emojiTone", tone: "1F3FB" } },
+      ],
+      ["store_composer_preference", { rid: 18, reservation: 19 }],
+      ["end_composer_preference_write", { rid: 18, reservation: 19 }],
+    ]);
     expect(write).toHaveBeenCalledOnce();
 
     let stored!: () => void;
-    ipc.mockImplementationOnce(
+    ipc.mockResolvedValueOnce(20).mockImplementationOnce(
       () =>
         new Promise<void>((resolve) => {
           stored = resolve;
@@ -1588,10 +1603,14 @@ test("a signed composer preference reports success only after its local ACK is s
     await vi.waitFor(() =>
       expect(ipc).toHaveBeenLastCalledWith("store_composer_preference", {
         rid: 18,
-        change: { kind: "formattingBar", context: "comment", hidden: true },
+        reservation: 20,
       }),
     );
     expect(finished).not.toHaveBeenCalled();
+    expect(ipc).not.toHaveBeenCalledWith("end_composer_preference_write", {
+      rid: 18,
+      reservation: 20,
+    });
     stored();
     await pending;
     expect(finished).toHaveBeenCalledWith("confirmed");
@@ -1604,6 +1623,82 @@ test("a signed composer preference reports success only after its local ACK is s
     });
     expect(ipc).toHaveBeenLastCalledWith("read_composer_preferences", {
       rid: 18,
+    });
+  } finally {
+    write.mockRestore();
+    await account.close();
+  }
+});
+
+test("a busy composer key makes no HTTP request and allows an explicit retry", async () => {
+  ipc.mockResolvedValueOnce(18);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/mm",
+    "a".repeat(26),
+  );
+  const write = vi
+    .spyOn(PreferencesApi.prototype, "updatePreferencesRaw")
+    .mockResolvedValue({
+      raw: Response.json({ status: "OK" }),
+      value: async () => ({ status: "OK" }),
+    });
+  try {
+    ipc.mockResolvedValueOnce(null);
+    await expect(
+      account.updateEmojiTonePreference("1F3FF"),
+    ).rejects.toBeInstanceOf(ComposerPreferenceBusyError);
+    expect(write).not.toHaveBeenCalled();
+    expect(ipc.mock.calls.slice(1)).toEqual([
+      [
+        "begin_composer_preference_write",
+        { rid: 18, change: { kind: "emojiTone", tone: "1F3FF" } },
+      ],
+    ]);
+
+    ipc.mockResolvedValueOnce(19);
+    await expect(account.updateEmojiTonePreference("1F3FF")).resolves.toBe(
+      "confirmed",
+    );
+    expect(write).toHaveBeenCalledOnce();
+    expect(ipc.mock.calls.slice(3)).toEqual([
+      ["store_composer_preference", { rid: 18, reservation: 19 }],
+      ["end_composer_preference_write", { rid: 18, reservation: 19 }],
+    ]);
+  } finally {
+    write.mockRestore();
+    await account.close();
+  }
+});
+
+test("aborting a pending reservation releases its handle before any write", async () => {
+  ipc.mockResolvedValueOnce(18);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/mm",
+    "a".repeat(26),
+  );
+  const write = vi.spyOn(PreferencesApi.prototype, "updatePreferencesRaw");
+  let acquired!: (id: number) => void;
+  ipc.mockReturnValueOnce(
+    new Promise((resolve) => {
+      acquired = resolve;
+    }),
+  );
+  const abort = new AbortController();
+  const reason = Error("Withdrawn settings choice");
+  try {
+    const pending = account.updateFormattingBarPreference(
+      "edit",
+      true,
+      abort.signal,
+    );
+    const rejected = expect(pending).rejects.toBe(reason);
+    abort.abort(reason);
+    acquired(19);
+    await rejected;
+    expect(write).not.toHaveBeenCalled();
+    expect(ipc).toHaveBeenLastCalledWith("end_composer_preference_write", {
+      rid: 18,
+      reservation: 19,
     });
   } finally {
     write.mockRestore();

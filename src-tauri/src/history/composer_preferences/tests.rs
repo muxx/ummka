@@ -176,6 +176,56 @@ fn storage_refusal_keeps_the_value_and_logout_purges_only_its_owner() {
 }
 
 #[test]
+fn admission_is_exclusive_for_one_account_key_and_allows_signed_catalog_reads() {
+    let dir = tempdir().unwrap();
+    let mut first = open(dir.path());
+    let mut second = open(dir.path());
+    let hide = set_hidden(FormattingContext::Comment, true);
+    let show = set_hidden(FormattingContext::Comment, false);
+    let reserved = first.reserve_composer_preference(hide).unwrap().unwrap();
+    assert!(second.reserve_composer_preference(show).unwrap().is_none());
+    let tone = second
+        .reserve_composer_preference(set_tone(EmojiTone::Dark))
+        .unwrap()
+        .unwrap();
+    let edit = second
+        .reserve_composer_preference(set_hidden(FormattingContext::Edit, false))
+        .unwrap()
+        .unwrap();
+    let other_installation = Account::new("https://other.example.test/mm", USER).unwrap();
+    let mut other = AccountHistory::open(dir.path(), &other_installation).unwrap();
+    assert!(other.reserve_composer_preference(show).unwrap().is_some());
+
+    let catalog = second.begin_team_directory_load().unwrap();
+    assert!(
+        second
+            .store_team_directory(catalog, &[], Some(&observed([false; 3], json!("default"))))
+            .unwrap()
+    );
+    first.store_composer_preference(hide).unwrap();
+    assert!(second.reserve_composer_preference(show).unwrap().is_none());
+    drop(reserved);
+    let retry = second.reserve_composer_preference(show).unwrap().unwrap();
+    second.store_composer_preference(show).unwrap();
+    drop(retry);
+    assert_eq!(
+        saved(&mut open(dir.path()))["formattingBarHidden"]["comment"],
+        false
+    );
+
+    let former = first.reserve_composer_preference(hide).unwrap().unwrap();
+    HistoryDatabase::purge_account(dir.path(), &account()).unwrap();
+    let peer_account = Account::new(INSTALLATION, PEER).unwrap();
+    let mut peer = AccountHistory::open(dir.path(), &peer_account).unwrap();
+    assert!(peer.reserve_composer_preference(show).unwrap().is_some());
+    assert!(matches!(
+        first.reserve_composer_preference(show),
+        Err(HistoryError::StaleOwner)
+    ));
+    drop((former, edit, tone));
+}
+
+#[test]
 fn populated_0042_is_held_on_migration_failure_and_older_client_refuses_0043() {
     let dir = tempdir().unwrap();
     let mut previous =

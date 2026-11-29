@@ -10,3 +10,10 @@ export type SavedComposerPreferences = {
 export type ComposerPreferenceChange =
   | { kind: "formattingBar"; context: FormattingBarContext; hidden: boolean }
   | { kind: "emojiTone"; tone: StandardEmojiTone };
+
+export class ComposerPreferenceBusyError extends Error {
+  constructor() {
+    super("This composer preference is already being changed.");
+    this.name = "ComposerPreferenceBusyError";
+  }
+}

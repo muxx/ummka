@@ -236,8 +236,16 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
             ("read_recent_emoji", json!({"rid":0})),
             ("read_composer_preferences", json!({"rid":0})),
             (
-                "store_composer_preference",
+                "begin_composer_preference_write",
                 json!({"rid":0,"change":{"kind":"emojiTone","tone":"default"}}),
+            ),
+            (
+                "store_composer_preference",
+                json!({"rid":0,"reservation":0}),
+            ),
+            (
+                "end_composer_preference_write",
+                json!({"rid":0,"reservation":0}),
             ),
             (
                 "remember_recent_emoji",
@@ -504,6 +512,7 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
             "read_recent_emoji",
             "remember_recent_emoji",
             "read_composer_preferences",
+            "begin_composer_preference_write",
             "store_composer_preference",
         ] {
             assert_eq!(
@@ -511,7 +520,7 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
                     main,
                     command,
                     LOCAL,
-                    json!({"rid":rid,"choice":{"kind":"standard","name":"wave"},"change":{"kind":"emojiTone","tone":"default"}})
+                    json!({"rid":rid,"reservation":0,"choice":{"kind":"standard","name":"wave"},"change":{"kind":"emojiTone","tone":"default"}})
                 )
                 .unwrap_err(),
                 expected

@@ -1,9 +1,32 @@
 use super::{exchange::ExchangeError, session};
 use crate::{
-    history::{AccountHistory, ComposerPreferenceChange, SavedComposerPreferences},
+    history::{AccountHistory, ComposerPreferenceChange, HistoryError, SavedComposerPreferences},
+    rest::TransportError,
     sessions::AccountSessions,
 };
-use tauri::{Manager, ResourceId, Runtime, Webview};
+use std::fs::File;
+use tauri::{Manager, Resource, ResourceId, Runtime, Webview};
+use tokio_util::sync::CancellationToken;
+
+struct ReservedComposerPreference {
+    _file: File,
+    change: ComposerPreferenceChange,
+    released: CancellationToken,
+}
+
+impl Resource for ReservedComposerPreference {}
+
+impl Drop for ReservedComposerPreference {
+    fn drop(&mut self) {
+        self.released.cancel();
+    }
+}
+
+impl ReservedComposerPreference {
+    fn store(&self, view: &mut AccountHistory) -> Result<(), HistoryError> {
+        view.store_composer_preference(self.change)
+    }
+}
 
 #[tauri::command]
 pub(crate) async fn read_composer_preferences<R: Runtime>(
@@ -19,14 +42,62 @@ pub(crate) async fn read_composer_preferences<R: Runtime>(
 }
 
 #[tauri::command]
-pub(crate) async fn store_composer_preference<R: Runtime>(
+pub(crate) async fn begin_composer_preference_write<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     change: ComposerPreferenceChange,
-) -> Result<(), ExchangeError> {
-    session(&webview, rid)?
+) -> Result<Option<ResourceId>, ExchangeError> {
+    let owner = session(&webview, rid)?;
+    let file = owner
         .with_history(&webview.state::<AccountSessions>(), move |view| {
-            view.store_composer_preference(change)
+            view.reserve_composer_preference(change)
+        })
+        .await?;
+    file.map(|file| {
+        let released = CancellationToken::new();
+        owner.retain_until_retired(
+            ReservedComposerPreference {
+                _file: file,
+                change,
+                released: released.clone(),
+            },
+            released,
+        )
+    })
+    .transpose()
+}
+
+#[tauri::command]
+pub(crate) async fn store_composer_preference<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    reservation: ResourceId,
+) -> Result<(), ExchangeError> {
+    let owner = session(&webview, rid)?;
+    owner
+        .http
+        .account()
+        .ok_or(ExchangeError::Transport(TransportError::SessionUnavailable))?;
+    let reserved = owner
+        .open_resources()?
+        .get::<ReservedComposerPreference>(reservation)
+        .map_err(|_| ExchangeError::Cancelled)?;
+    owner
+        .with_history(&webview.state::<AccountSessions>(), move |view| {
+            reserved.store(view)
         })
         .await
+}
+
+#[tauri::command]
+pub(crate) fn end_composer_preference_write<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    reservation: ResourceId,
+) {
+    if let Ok(owner) = session(&webview, rid)
+        && let Ok(mut resources) = owner.open_resources()
+    {
+        let _ = resources.take::<ReservedComposerPreference>(reservation);
+    }
 }

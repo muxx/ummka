@@ -169,9 +169,10 @@ import { readPrivateConversationRoster } from "./private-conversation-roster.ts"
 import { openRecentMentions } from "./recent-mentions.ts";
 import { openRecipientConversation } from "./recipient-conversation.ts";
 import { createRestTransport } from "./rest-transport.ts";
-import type {
-  ComposerPreferenceChange,
-  SavedComposerPreferences,
+import {
+  ComposerPreferenceBusyError,
+  type ComposerPreferenceChange,
+  type SavedComposerPreferences,
 } from "./saved-composer-preferences.ts";
 import {
   createSavedPostState,
@@ -302,13 +303,16 @@ export async function openAccountRestConnection(
     signal?.throwIfAborted();
     return result;
   }
+  function accountSignal(signal?: AbortSignal) {
+    return signal
+      ? AbortSignal.any([signal, accountLifetime.signal])
+      : accountLifetime.signal;
+  }
   function withAccountLifetime<T>(
     read: (signal: AbortSignal) => Promise<T>,
     signal?: AbortSignal,
   ) {
-    const active = signal
-      ? AbortSignal.any([signal, accountLifetime.signal])
-      : accountLifetime.signal;
+    const active = accountSignal(signal);
     return readWhileOpen(() => read(active), active);
   }
   async function writeComposerPreference(
@@ -316,13 +320,29 @@ export async function openAccountRestConnection(
     write: (signal: AbortSignal) => Promise<"confirmed">,
     signal?: AbortSignal,
   ) {
-    const confirmed = await withAccountLifetime(write, signal);
-    signal?.throwIfAborted();
-    // Once handed to SQLite, the confirmed value belongs to this account and its transaction.
-    await readWhileOpen(() =>
-      invoke<void>("store_composer_preference", { rid, change }),
+    if (retired) throw retired;
+    const active = accountSignal(signal);
+    active.throwIfAborted();
+    const reservation = await invoke<number | null>(
+      "begin_composer_preference_write",
+      { rid, change },
     );
-    return confirmed;
+    try {
+      active.throwIfAborted();
+      if (reservation === null) throw new ComposerPreferenceBusyError();
+      const confirmed = await readWhileOpen(() => write(active), active);
+      // After handoff, the acknowledged change belongs to this account transaction.
+      await readWhileOpen(() =>
+        invoke<void>("store_composer_preference", { rid, reservation }),
+      );
+      return confirmed;
+    } finally {
+      if (reservation !== null)
+        await invoke<void>("end_composer_preference_write", {
+          rid,
+          reservation,
+        });
+    }
   }
   function assertKnownConversationIdentity(teamId: string, channelId: string) {
     if (![userId, teamId, channelId].every(isMattermostId))

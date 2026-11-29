@@ -1,6 +1,12 @@
-use super::{AccountHistory, HistoryError};
+use super::{
+    AccountHistory, HistoryError,
+    file_reservation::{directory, private_file, try_exclusive},
+    hex,
+};
 use rusqlite::{Transaction, params};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs::File;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[repr(i64)]
@@ -83,7 +89,7 @@ pub(crate) struct SavedComposerPreferences {
     emoji_tone: Option<ObservedTone>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum ComposerPreferenceChange {
     FormattingBar {
@@ -93,6 +99,15 @@ pub(crate) enum ComposerPreferenceChange {
     EmojiTone {
         tone: EmojiTone,
     },
+}
+
+impl ComposerPreferenceChange {
+    fn row(self) -> (i64, i64) {
+        match self {
+            Self::FormattingBar { context, hidden } => (context as i64, i64::from(hidden)),
+            Self::EmojiTone { tone } => (EMOJI_TONE, tone as i64),
+        }
+    }
 }
 
 const READ: &str = "SELECT preference, value FROM composer_preference ORDER BY preference";
@@ -146,16 +161,37 @@ impl AccountHistory {
         })
     }
 
+    pub(crate) fn reserve_composer_preference(
+        &mut self,
+        change: ComposerPreferenceChange,
+    ) -> Result<Option<File>, HistoryError> {
+        self.read(|_| Ok(()))?;
+        let root = self.database.directory.join("composer-preference-writers");
+        directory(&root).map_err(|_| HistoryError::Storage)?;
+        let mut identity = Sha256::new();
+        for part in [
+            self.owner.account.installation(),
+            self.owner.account.user_id(),
+        ] {
+            identity.update(part.as_bytes());
+            identity.update([0]);
+        }
+        identity.update(change.row().0.to_le_bytes());
+        // Keep a stable inode for this account and key across processes and logins.
+        let file = private_file()
+            .create(true)
+            .truncate(false)
+            .open(root.join(hex(&identity.finalize())))
+            .map_err(|_| HistoryError::Storage)?;
+        let reserved = try_exclusive(&file).map_err(|_| HistoryError::Storage)?;
+        Ok(reserved.then_some(file))
+    }
+
     pub(crate) fn store_composer_preference(
         &mut self,
         change: ComposerPreferenceChange,
     ) -> Result<(), HistoryError> {
-        let (key, value) = match change {
-            ComposerPreferenceChange::FormattingBar { context, hidden } => {
-                (context as i64, i64::from(hidden))
-            }
-            ComposerPreferenceChange::EmojiTone { tone } => (EMOJI_TONE, tone as i64),
-        };
+        let (key, value) = change.row();
         self.write(|tx| {
             let revision = write_revision(tx)?
                 .checked_add(1)
