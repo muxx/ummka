@@ -34,6 +34,10 @@ import {
   readWorkingDrafts,
 } from "./account-draft-files.ts";
 import { accountFollowedThreads } from "./account-followed-threads.ts";
+import {
+  type FormattingBarContext,
+  updateFormattingBarPreference,
+} from "./account-formatting-bar.ts";
 import { readManagedChannelCategories } from "./account-managed-channel-categories.ts";
 import { accountMembership } from "./account-membership.ts";
 import { accountPostCollections } from "./account-post-collections.ts";
@@ -47,6 +51,7 @@ import { accountSearch } from "./account-search.ts";
 import { accountSidebarCategories } from "./account-sidebar-categories.ts";
 import { accountSyncedDrafts } from "./account-synced-drafts.ts";
 import { accountTeamChannelChanges } from "./account-team-channel-changes.ts";
+import { readTeamImage, type TeamImageIdentity } from "./account-team-image.ts";
 import { openAndroidOriginal } from "./android-original-viewer.ts";
 import {
   type AttachmentImageRequest,
@@ -118,6 +123,7 @@ import type {
   LocalPost,
 } from "./local-history.ts";
 import { accountMentionGroups } from "./mention-group-reads.ts";
+import { readMentionPeople } from "./mention-people.ts";
 import {
   type PostAnchor,
   PostObservationSuperseded,
@@ -169,6 +175,7 @@ import {
   type SidebarDisplaySetting,
   updateSidebarDisplaySetting,
 } from "./sidebar-display-settings.ts";
+import { storedCommandCatalog } from "./stored-command-catalog.ts";
 import { storedConversationVisibility } from "./stored-conversation-visibility.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
 import {
@@ -497,6 +504,10 @@ export async function openAccountRestConnection(
     withAccountLifetime,
     () => invoke<string | null>("read_account_event_connection_id", { rid }),
   );
+  const commandSuggestions = accountCommandSuggestions(
+    commands,
+    withAccountLifetime,
+  );
   return {
     ...connection,
     presence,
@@ -813,7 +824,12 @@ export async function openAccountRestConnection(
     },
     ...accountChannelAudience(config, readWhileOpen),
     ...accountTeamChannelChanges(channels, withAccountLifetime),
-    ...accountCommandSuggestions(commands, withAccountLifetime),
+    ...commandSuggestions,
+    ...storedCommandCatalog(
+      rid,
+      commandSuggestions.readCommandCatalog,
+      withAccountLifetime,
+    ),
     readChannelBookmarks(channelId: string, signal?: AbortSignal) {
       return readWhileOpen(
         () => readChannelBookmarks(config, channelId, signal),
@@ -849,6 +865,24 @@ export async function openAccountRestConnection(
       );
     },
     ...accountMentionGroups(config, readWhileOpen),
+    readMentionPeople(
+      teamId: string,
+      channelId: string,
+      prefix: string,
+      signal?: AbortSignal,
+    ) {
+      return withAccountLifetime((active) => {
+        active.throwIfAborted();
+        assertKnownConversationIdentity(teamId, channelId);
+        return readMentionPeople(
+          new UsersApi(config),
+          teamId,
+          channelId,
+          prefix,
+          active,
+        );
+      }, signal);
+    },
     readSavedProfiles,
     readConversationRecipient(
       target: ConversationRecipientTarget,
@@ -881,6 +915,12 @@ export async function openAccountRestConnection(
             (load) =>
               invoke<void>("cancel_channel_profile_load", { rid, load }),
           ),
+        signal,
+      );
+    },
+    readTeamImage(team: TeamImageIdentity, signal?: AbortSignal) {
+      return withAccountLifetime(
+        (active) => readTeamImage(config, team, active),
         signal,
       );
     },
@@ -1158,6 +1198,23 @@ export async function openAccountRestConnection(
             }
           : saved;
       });
+    },
+    updateFormattingBarPreference(
+      context: FormattingBarContext,
+      hidden: boolean,
+      signal?: AbortSignal,
+    ) {
+      return withAccountLifetime(
+        (active) =>
+          updateFormattingBarPreference(
+            config,
+            userId,
+            context,
+            hidden,
+            active,
+          ),
+        signal,
+      );
     },
     updateSidebarDisplaySetting(
       setting: SidebarDisplaySetting,

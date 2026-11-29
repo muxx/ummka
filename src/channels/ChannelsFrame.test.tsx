@@ -78,6 +78,40 @@ test("keeps one named conversation and wires the team, account and navigation ac
   expect(screen.getByRole("main", { name: "Choose a channel" })).toBeTruthy();
 });
 
+test("exposes the whole team name and updates the decorative initial in the same menu opener", () => {
+  const props = frame();
+  const { rerender } = render(<ChannelsFrame {...props} />);
+  const team = screen.getByRole("button", { name: "Switch team, Aurora" });
+  expect(team.title).toBe("Aurora");
+  expect(team.getAttribute("aria-haspopup")).toBe("dialog");
+  const initial = within(team).getByText("A");
+  expect(initial.getAttribute("aria-hidden")).toBe("true");
+
+  const nextName = "Сверхдлинная рабочая команда северного направления";
+  rerender(<ChannelsFrame {...props} teamName={nextName} />);
+  expect(screen.getByRole("button", { name: `Switch team, ${nextName}` })).toBe(
+    team,
+  );
+  expect(team.title).toBe(nextName);
+  expect(initial.textContent).toBe("С");
+  fireEvent.click(team);
+  expect(props.onTeam).toHaveBeenCalledExactlyOnceWith(team);
+});
+
+test.each(["e\u0301", "🇪🇪", "👩🏽‍💻"])(
+  "keeps the whole first team-name grapheme %s with its original case",
+  (initial) => {
+    const teamName = `${initial} Studio`;
+    render(<ChannelsFrame {...frame()} teamName={teamName} />);
+    const button = screen.getByRole("button", {
+      name: `Switch team, ${teamName}`,
+    });
+    expect(within(button).getByText(initial).getAttribute("aria-hidden")).toBe(
+      "true",
+    );
+  },
+);
+
 test("restores the thread opener, or the heading after removal, and keeps the conversation mounted", () => {
   const props = frame();
   const { rerender } = render(<ChannelsFrame {...props} />);
