@@ -38,6 +38,8 @@ function fixture() {
       vi.fn<WorkspaceConnection["deleteChannelBookmark"]>(),
     readChannelFile: vi.fn<WorkspaceConnection["readChannelFile"]>(),
     readPostFiles: vi.fn<WorkspaceConnection["readPostFiles"]>(),
+    observeOriginal: vi.fn<WorkspaceConnection["observeOriginal"]>(),
+    openCachedPdf: vi.fn<WorkspaceConnection["openCachedPdf"]>(),
   };
   const open = vi.fn(),
     sessionIssue = vi.fn(),

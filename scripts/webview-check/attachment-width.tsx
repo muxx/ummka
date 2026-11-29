@@ -18,6 +18,12 @@ function Fixture() {
         async readPostFiles() {
           throw Error("Already known metadata");
         },
+        observeOriginal() {
+          throw Error("The text attachment does not need a PDF observer");
+        },
+        async openCachedPdf() {
+          throw Error("The text attachment must not open a PDF");
+        },
       },
       online: false,
       sessionIssue() {

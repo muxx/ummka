@@ -11,11 +11,14 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { createOriginalObservations } from "../mattermost/observed-original.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
+import type { ReaderConnection } from "./PdfReader.tsx";
 import {
   AttachmentWindow,
   useAttachmentWindow,
 } from "./PublishedAttachments.tsx";
+import type { PdfDocument } from "./pdf-layout.ts";
 import type { PublishedFile } from "./post-attachment-cards.ts";
 import { useWorkspaceBack } from "./use-workspace-back.ts";
 import "./workspace-dom.test-utils.ts";
@@ -86,6 +89,10 @@ function setup(
   posts: LocalPost[],
   language: EntryLanguage = "en",
   online = true,
+  reader: ReaderConnection = {
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+  },
 ) {
   const readPostFiles =
     vi.fn<
@@ -96,7 +103,7 @@ function setup(
       ) => Promise<PublishedFile[]>
     >();
   const sessionIssue = vi.fn();
-  const connection = { readPostFiles };
+  const connection = { readPostFiles, ...reader };
   const owner = { connection, sessionIssue };
   const result = render(
     <Timeline
@@ -110,10 +117,19 @@ function setup(
   return {
     readPostFiles,
     sessionIssue,
-    change: (rows: LocalPost[], connected = online, scope = "first") =>
+    change: (
+      rows: LocalPost[],
+      connected = online,
+      scope = "first",
+      newReader?: ReaderConnection,
+    ) =>
       result.rerender(
         <Timeline
-          owner={owner}
+          owner={
+            newReader
+              ? { connection: { readPostFiles, ...newReader }, sessionIssue }
+              : owner
+          }
           language={language}
           rows={rows}
           connected={connected}
@@ -322,4 +338,185 @@ test("announces the server-details cue in the language of an unnamed attachment"
       name: "Открыть вложение 1, сведения на сервере",
     }),
   ).toBeTruthy();
+});
+const pdf = () =>
+  message({
+    fileIds: [a],
+    files: [{ id: a, name: "Roadmap.pdf", extension: "PDF" }],
+  });
+const pdfTrigger = () =>
+  screen.getByRole("button", { name: /Open attachment Roadmap/ });
+function readerFixture(present: () => Promise<boolean>) {
+  const doc: PdfDocument = {
+    pages: 4,
+    readPageSize: vi.fn(),
+    readPage: vi.fn(),
+    renderPageRegion: vi.fn(),
+    close: vi.fn().mockResolvedValue(undefined),
+  };
+  const acquire = vi
+    .fn<Parameters<typeof createOriginalObservations>[1]>()
+    .mockResolvedValue({ status: "ready", size: 12n });
+  const observations = createOriginalObservations(present, acquire);
+  const connection = {
+    observeOriginal: observations.observe,
+    openCachedPdf: vi
+      .fn<ReaderConnection["openCachedPdf"]>()
+      .mockResolvedValue(doc),
+    saveCachedAttachment: vi
+      .fn<NonNullable<ReaderConnection["saveCachedAttachment"]>>()
+      .mockResolvedValue("saved"),
+  };
+  return { connection, acquire, doc };
+}
+
+test("a cold offline cached PDF opens from its actual timeline card, offers a local save, and restores focus", async () => {
+  const r = readerFixture(async () => true);
+  setup([pdf()], "en", false, r.connection);
+  const trigger = pdfTrigger();
+  fireEvent.click(trigger);
+  const documentPane = await screen.findByRole("document", {
+    name: /Pages of/,
+  });
+  expect(document.activeElement).toBe(documentPane);
+  expect(screen.getByRole("dialog", { name: "Roadmap.pdf" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Save file…" }));
+  await waitFor(() =>
+    expect(r.connection.saveCachedAttachment).toHaveBeenCalledWith(
+      a,
+      "Roadmap.pdf",
+      expect.any(AbortSignal),
+    ),
+  );
+  fireEvent.keyDown(documentPane, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect(r.acquire).not.toHaveBeenCalled();
+  expect(r.doc.close).toHaveBeenCalledTimes(1);
+});
+test("returning online after an offline miss waits for a click", async () => {
+  const r = readerFixture(async () => false);
+  const ui = setup([pdf()], "en", false, r.connection);
+  fireEvent.click(pdfTrigger());
+  await screen.findByText("Reconnect to get the file.");
+  ui.change([pdf()], true);
+  expect(r.acquire).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", { name: "Get file" }));
+  await screen.findByRole("document", { name: /Pages of/ });
+  expect(r.acquire).toHaveBeenCalledTimes(1);
+});
+test("an online miss starts once, closing detaches, and reopening reuses the in-flight account transfer", async () => {
+  const r = readerFixture(async () => false);
+  let finish!: (value: { status: "ready"; size: bigint }) => void;
+  r.acquire.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        finish = done;
+      }),
+  );
+  setup([pdf()], "en", true, r.connection);
+  fireEvent.click(pdfTrigger());
+  await screen.findByRole("button", { name: /Cancel download of/ });
+  expect(r.acquire).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.click(pdfTrigger());
+  await screen.findByRole("button", { name: /Cancel download of/ });
+  expect(r.acquire).toHaveBeenCalledTimes(1);
+  const close = screen.getByRole("button", { name: "Close" });
+  close.focus();
+  await act(async () => finish({ status: "ready", size: 12n }));
+  await screen.findByRole("document", { name: /Pages of/ });
+  expect(document.activeElement).toBe(close);
+});
+test("a late document open after redaction closes the native handle without painting or exposing the title", async () => {
+  const r = readerFixture(async () => true);
+  let publish!: (doc: PdfDocument) => void;
+  r.connection.openCachedPdf.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        publish = resolve;
+      }),
+  );
+  const ui = setup([pdf()], "en", false, r.connection);
+  fireEvent.click(pdfTrigger());
+  await waitFor(() =>
+    expect(r.connection.openCachedPdf).toHaveBeenCalledTimes(1),
+  );
+  ui.change([message({ redactedFileCount: 1 })]);
+  await act(async () => publish(r.doc));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText("Roadmap.pdf")).toBeNull();
+  expect(r.doc.close).toHaveBeenCalledTimes(1);
+  expect(r.doc.renderPageRegion).not.toHaveBeenCalled();
+});
+
+test("replacing the account closes the open PDF even when the address and file ID match", async () => {
+  const old = readerFixture(async () => true);
+  const next = readerFixture(async () => true);
+  const ui = setup([pdf()], "en", false, old.connection);
+  fireEvent.click(pdfTrigger());
+  await screen.findByRole("document", { name: /Pages of/ });
+  ui.change([pdf()], false, "first", next.connection);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(old.doc.close).toHaveBeenCalledTimes(1);
+  expect(next.connection.openCachedPdf).not.toHaveBeenCalled();
+  fireEvent.click(pdfTrigger());
+  await screen.findByRole("document", { name: /Pages of/ });
+  expect(next.connection.openCachedPdf).toHaveBeenCalledExactlyOnceWith(a);
+});
+
+test("cancelling a transfer keeps the file missing and retries only on explicit action", async () => {
+  const r = readerFixture(async () => false);
+  let signal: AbortSignal | undefined;
+  r.acquire.mockImplementationOnce(
+    (_file, options) =>
+      new Promise((resolve) => {
+        signal = options.signal;
+        options.onProgress?.({ writtenBytes: 25n, totalBytes: 100n });
+        signal?.addEventListener(
+          "abort",
+          () => resolve({ status: "cancelled" }),
+          { once: true },
+        );
+      }),
+  );
+  setup([pdf()], "en", true, r.connection);
+  fireEvent.click(pdfTrigger());
+  const cancel = await screen.findByRole("button", {
+    name: /Cancel download of/,
+  });
+  expect(document.activeElement).toBe(cancel);
+  expect(screen.getByRole("progressbar").getAttribute("value")).toBe("25");
+  fireEvent.click(cancel);
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(signal?.aborted).toBe(true);
+  expect(r.acquire).toHaveBeenCalledTimes(1);
+  expect(r.connection.openCachedPdf).not.toHaveBeenCalled();
+  fireEvent.click(retry);
+  await screen.findByRole("document", { name: /Pages of/ });
+  expect(r.acquire).toHaveBeenCalledTimes(2);
+});
+
+test("an Android viewer policy refusal leaves the cached document open", async () => {
+  const r = readerFixture(async () => true);
+  const openOriginalInViewer = vi
+    .fn()
+    .mockRejectedValue({ kind: "mobile_download_disabled" });
+  setup([pdf()], "en", true, {
+    ...r.connection,
+    saveCachedAttachment: undefined,
+    openOriginalInViewer,
+  });
+  fireEvent.click(pdfTrigger());
+  const doc = await screen.findByRole("document", { name: /Pages of/ });
+  fireEvent.click(screen.getByRole("button", { name: "Open in another app" }));
+  await screen.findByText(
+    "The server does not allow opening this file in another app.",
+  );
+  expect(openOriginalInViewer).toHaveBeenCalledExactlyOnceWith(
+    pdf().id,
+    a,
+    expect.any(AbortSignal),
+  );
+  expect(doc.isConnected).toBe(true);
+  expect(r.doc.close).not.toHaveBeenCalled();
 });

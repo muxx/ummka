@@ -99,6 +99,15 @@ export function pdfFixture() {
     [`/pdf-first/api/v4/files/${"l".repeat(26)}`, locked],
     [`/pdf-first/api/v4/files/${"b".repeat(26)}`, Buffer.from("not a PDF")],
     [`/pdf-first/api/v4/files/${"u".repeat(26)}`, unicode],
+    [
+      `/pdf-first/api/v4/files/${"s".repeat(26)}`,
+      pdf([
+        {
+          bounds: "/MediaBox [0 0 200 300]",
+          content: "0 0 1 rg 0 0 200 300 re f",
+        },
+      ]),
+    ],
     [`/pdf-second/api/v4/files/${"f".repeat(26)}`, other],
   ]);
   const received: string[] = [];
