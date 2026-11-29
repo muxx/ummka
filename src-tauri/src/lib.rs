@@ -63,6 +63,9 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::sign_out_account,
             rest_ipc::sign_out_on_device,
             rest_ipc::close_rest_connection,
+            rest_ipc::original_acquisition::prepare_original_acquisition,
+            rest_ipc::original_acquisition::receive_original_acquisition,
+            rest_ipc::original_acquisition::cancel_original_acquisition,
             #[cfg(all(feature = "webview-check", any(target_os = "android", target_os = "macos")))]
             rest_ipc::trace_webview_check,
             #[cfg(all(feature = "webview-check", any(target_os = "android", target_os = "macos")))]
@@ -74,6 +77,10 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::drafts::transition_draft_command,
             #[cfg(any(target_os = "android", target_os = "macos"))]
             rest_ipc::draft_files::bridge::open_draft_file_workspace,
+            #[cfg(any(target_os = "android", target_os = "macos"))]
+            rest_ipc::draft_files::bridge::open_post_edit_files,
+            #[cfg(any(target_os = "android", target_os = "macos"))]
+            rest_ipc::draft_files::bridge::close_post_edit_files,
             #[cfg(any(target_os = "android", target_os = "macos"))]
             rest_ipc::draft_files::bridge::choose_draft_files,
             #[cfg(any(target_os = "android", target_os = "macos"))]

@@ -12,9 +12,21 @@ export async function checkEventConfiguration(
     basePath: base,
     accessToken: memberToken,
   });
-  const { eventAddress, server } = await loadWorkspaceConfiguration(member);
+  const { eventAddress, server, typing } =
+    await loadWorkspaceConfiguration(member);
   assert.deepEqual(eventAddress, { url: "", securePort: "443" });
-  async function update(url: string, port: number) {
+  assert.deepEqual(typing, {
+    enabled: true,
+    intervalMs: "5000",
+    maxMembers: "1000",
+  });
+  async function update(
+    url: string,
+    port: number,
+    enabled: boolean,
+    intervalMs: number,
+    maxMembers: number,
+  ) {
     const reply = await fetch(base + "/api/v4/config/patch", {
       method: "PUT",
       headers: {
@@ -22,7 +34,13 @@ export async function checkEventConfiguration(
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        ServiceSettings: { WebsocketURL: url, WebsocketSecurePort: port },
+        ServiceSettings: {
+          WebsocketURL: url,
+          WebsocketSecurePort: port,
+          EnableUserTypingMessages: enabled,
+          TimeBetweenUserTypingUpdatesMilliseconds: intervalMs,
+        },
+        TeamSettings: { MaxNotificationsPerChannel: maxMembers },
       }),
     });
     assert.equal(reply.status, 200);
@@ -30,14 +48,31 @@ export async function checkEventConfiguration(
   }
   const explicit = "wss://events.example.test/installation";
   try {
-    await update(explicit, 8443);
+    await update(explicit, 8443, false, 1375, 4);
     const fresh = await loadWorkspaceConfiguration(member);
     assert.deepEqual(fresh.eventAddress, { url: explicit, securePort: "8443" });
-    assert.deepEqual(fresh.server, server);
+    assert.deepEqual(fresh.server, {
+      ...server,
+      ...(server.mentions && {
+        mentions: { ...server.mentions, maxNotificationsPerChannel: "4" },
+      }),
+    });
+    assert.deepEqual(fresh.typing, {
+      enabled: false,
+      intervalMs: "1375",
+      maxMembers: "4",
+    });
+    await update("", 443, true, 1000, 1);
+    const boundary = await loadWorkspaceConfiguration(member);
+    assert.deepEqual(boundary.typing, {
+      enabled: true,
+      intervalMs: "1000",
+      maxMembers: "1",
+    });
   } finally {
-    await update("", 443);
+    await update("", 443, true, 5000, 1000);
   }
   console.log(
-    `Mattermost ${version} verified signed event configuration before and after the address changed.`,
+    `Mattermost ${version} verified signed typing defaults (true / 5000 / 1000), disabled updates (false / 1375 / 4), and the lower bounds (true / 1000 / 1) with the event route.`,
   );
 }

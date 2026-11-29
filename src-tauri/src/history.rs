@@ -19,6 +19,7 @@ mod drafts;
 pub use drafts::{ComposerDraft, DraftCommandAction, DraftSave};
 mod confirmation;
 mod lifecycle;
+pub(crate) mod originals;
 pub use confirmation::{DeliveryPost, DeliverySource};
 mod pending;
 pub use pending::{PendingCursor, PendingPost, PendingPostFile, StagePost};

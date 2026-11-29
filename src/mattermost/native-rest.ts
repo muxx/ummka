@@ -23,6 +23,7 @@ import { accountFollowedThreads } from "./account-followed-threads.ts";
 import { accountMembership } from "./account-membership.ts";
 import { accountPostCollections } from "./account-post-collections.ts";
 import { accountPostReactions } from "./account-post-reactions.ts";
+import { accountPresence } from "./account-presence.ts";
 import {
   type ProfileImageIdentity,
   readProfileImage,
@@ -106,6 +107,10 @@ import { readNamedChannelDestination } from "./named-channel-destination.ts";
 import { nativeFetch } from "./native-fetch.ts";
 import { loadAccountDirectory, loadTeamDirectory } from "./navigation-data.ts";
 import { refreshNavigation } from "./navigation-refresh.ts";
+import {
+  acquireAccountOriginal,
+  type OriginalAcquisitionOptions,
+} from "./original-acquisition.ts";
 import { readOwnChannelMembership } from "./own-channel-membership.ts";
 import {
   assertOwnPostTarget,
@@ -145,6 +150,7 @@ import {
 } from "./workspace-preferences.ts";
 import {
   type AccountEventRoute,
+  type ChannelTypingPolicy,
   loadWorkspaceConfiguration,
 } from "./workspace-server.ts";
 
@@ -212,6 +218,7 @@ export async function openAccountRestConnection(
   const channels = new ChannelsApi(config);
   const files = new FilesApi(config);
   const activity = createPostActivity();
+  const presence = accountPresence(config);
   const historyChanges = createChannelHistoryChanges();
   const savedPosts = createSavedPostState();
   const accountLifetime = new AbortController();
@@ -224,6 +231,7 @@ export async function openAccountRestConnection(
     retired = reason;
     accountLifetime.abort("cancelled");
     activity.close();
+    presence.close();
     historyChanges.close();
     savedPosts.close();
   }
@@ -346,6 +354,7 @@ export async function openAccountRestConnection(
   }
   return {
     ...connection,
+    presence,
     resolveConversationIdentifier(
       target: Extract<ChannelsTarget, { kind: "conversation" }>,
       known?: KnownChannelName,
@@ -358,6 +367,15 @@ export async function openAccountRestConnection(
       );
     },
     observeChannelEvents: accountChannelEvents(rid),
+    acquireOriginal(fileId: string, options?: OriginalAcquisitionOptions) {
+      if (retired) return Promise.reject(retired);
+      return acquireAccountOriginal(
+        rid,
+        fileId,
+        accountLifetime.signal,
+        options,
+      );
+    },
     ...accountFollowedThreads(config, readWhileOpen),
     ...accountPostCollections(config, userId, readWhileOpen, savedPosts),
     ...accountCollectionActions(config, userId, readWhileOpen, savedPosts),
@@ -889,7 +907,10 @@ export async function openAccountRestConnection(
     },
     async refreshWorkspaceServerPolicy(
       signal?: AbortSignal,
-      onEventRoute?: (route: AccountEventRoute) => void,
+      onEventRoute?: (
+        route: AccountEventRoute,
+        typing: ChannelTypingPolicy | null,
+      ) => void,
     ) {
       signal?.throwIfAborted();
       const read = Symbol();
@@ -907,7 +928,7 @@ export async function openAccountRestConnection(
               ),
             async (
               load,
-              { server: { fileUpload, ...server }, eventAddress },
+              { server: { fileUpload, ...server }, eventAddress, typing },
             ) => {
               // Upload uses live settings. Keep the saved JSON readable by older clients.
               const route = await invoke<AccountEventRoute | null>(
@@ -919,7 +940,7 @@ export async function openAccountRestConnection(
                   eventAddress,
                 },
               );
-              return route && { route, fileUpload };
+              return route && { route, fileUpload, typing };
             },
             (load) =>
               invoke<void>("cancel_workspace_policy_load", { rid, load }),
@@ -929,7 +950,7 @@ export async function openAccountRestConnection(
       if (!published) return false;
       if (!retired && latestPolicyRead === read && !signal?.aborted) {
         liveFileUpload = published.fileUpload;
-        onEventRoute?.(published.route);
+        onEventRoute?.(published.route, published.typing);
       }
       return true;
     },

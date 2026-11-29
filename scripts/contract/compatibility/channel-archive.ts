@@ -12,6 +12,7 @@ export async function checkChannelArchive(
   create: (path: string, body: object, token?: string) => Promise<Response>,
   owner: { id: string; token: string },
   member: { id: string; token: string },
+  systemToken: string,
   version: string,
 ) {
   const config = new Configuration({ basePath, accessToken: owner.token });
@@ -107,6 +108,16 @@ export async function checkChannelArchive(
     assert.equal(denied.kind, "refused");
     assert.equal(denied.refusal.status, 403);
     assert.equal((await read()).deleteAt, archivedAt);
+
+    // Restore checks the server's channel-by-ID cache before touching SQL.
+    // Clear it on the test server after verifying the archived membership.
+    const invalidated = await fetch(`${basePath}/api/v4/caches/invalidate`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${systemToken}` },
+    });
+    assert.equal(invalidated.status, 200);
+    assert.deepEqual(await invalidated.json(), { status: "OK" });
+
     const restore = await admin.changeTeamChannelArchive(target, "restore");
     assert.deepEqual(restore, { kind: "applied", channelId });
     assert.equal((await read()).deleteAt, 0);

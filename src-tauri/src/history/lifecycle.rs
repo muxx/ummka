@@ -7,13 +7,31 @@ use std::path::Path;
 pub struct AccountHistory {
     pub(super) database: HistoryDatabase,
     pub(super) owner: HistoryOwner,
+    pub(super) originals: super::originals::OriginalLocations,
 }
 
 impl AccountHistory {
+    #[cfg(any(
+        test,
+        feature = "webview-check",
+        all(target_os = "android", feature = "native-http-check")
+    ))]
     pub(crate) fn open(root: &Path, account: &Account) -> Result<Self, HistoryError> {
+        Self::open_with_cache(root, &root.join("cache"), account)
+    }
+
+    pub(crate) fn open_with_cache(
+        root: &Path,
+        cache: &Path,
+        account: &Account,
+    ) -> Result<Self, HistoryError> {
         let mut database = HistoryDatabase::open(root, account.installation())?;
         let owner = database.restore(account)?;
-        Ok(Self { database, owner })
+        Ok(Self {
+            database,
+            owner,
+            originals: super::originals::OriginalLocations::new(root, cache, account),
+        })
     }
 
     pub fn read<T>(

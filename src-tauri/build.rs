@@ -10,6 +10,9 @@ fn main() {
         "sign_out_account",
         "sign_out_on_device",
         "close_rest_connection",
+        "prepare_original_acquisition",
+        "receive_original_acquisition",
+        "cancel_original_acquisition",
         #[cfg(feature = "webview-check")]
         "trace_webview_check",
         #[cfg(feature = "webview-check")]
@@ -20,6 +23,8 @@ fn main() {
         "save_composer_draft",
         "transition_draft_command",
         "open_draft_file_workspace",
+        "open_post_edit_files",
+        "close_post_edit_files",
         "choose_draft_files",
         "read_draft_files",
         "start_draft_file_upload",

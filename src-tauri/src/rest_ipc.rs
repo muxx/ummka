@@ -19,6 +19,7 @@ mod history_check;
 pub(crate) mod membership;
 #[cfg(all(feature = "native-http-check", any(test, target_os = "android")))]
 pub(crate) mod mobile_file_policy_check;
+pub(crate) mod original_acquisition;
 pub(crate) mod profiles;
 mod response;
 pub(crate) mod settings;
@@ -238,8 +239,20 @@ pub(crate) fn seed_check_sessions(
     let secondary = format!("{prefixed}/secondary");
     let collections = format!("{root}/collection-window");
     let confirmed = format!("{prefixed}/confirmed");
+    let originals = format!("{root}/original-acquisition");
+    let originals_peer = format!("{root}/original-acquisition-peer");
     tauri::async_runtime::block_on(async {
         for (base, account, token) in [
+            (
+                originals.as_str(),
+                "Abc01234567890123456789012",
+                "fixture-original-acquisition",
+            ),
+            (
+                originals_peer.as_str(),
+                "Abc01234567890123456789012",
+                "fixture-original-acquisition-peer",
+            ),
             (
                 root.as_str(),
                 "Abc01234567890123456789012",
@@ -328,6 +341,12 @@ pub(crate) fn trace_webview_check(step: &str, finished: bool) -> Result<(), &'st
     Ok(())
 }
 
+#[cfg(all(
+    feature = "webview-check",
+    any(target_os = "macos", target_os = "android")
+))]
+mod original_restart_check;
+
 #[cfg(feature = "webview-check")]
 pub(crate) fn report_check<R: Runtime>(webview: &Webview<R>, url: &tauri::Url) {
     let local = match (url.scheme(), url.host_str()) {
@@ -348,20 +367,20 @@ pub(crate) fn report_check<R: Runtime>(webview: &Webview<R>, url: &tauri::Url) {
             | "external-handoff"),
         ) = url.query()
         {
+            #[cfg(any(target_os = "macos", target_os = "android"))]
+            if phase == "registry-removed" {
+                original_restart_check::finish_restart(webview);
+                return;
+            }
             println!("UMMKA_WEBVIEW_CHECK {phase}");
             #[cfg(not(target_os = "android"))]
             webview.app_handle().exit(0);
             return;
         }
         let passed = url.query() == Some("pass");
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "android"))]
         if passed {
-            window_check::run(webview);
-            return;
-        }
-        #[cfg(target_os = "android")]
-        if passed {
-            crate::authentication::system_browser::android_check::run(webview);
+            original_restart_check::finish_online(webview);
             return;
         }
         println!(

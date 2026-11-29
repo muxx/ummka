@@ -36,10 +36,16 @@ type Snapshot = {
   files: DraftFile[];
   channelDenial: { revision: string; status: number } | null;
 };
+type EditSnapshot = Snapshot & { retainedFileIds: string[] };
+type PostEditLocation = { channelId: string; postId: string };
 
 function address({ channelId, rootId }: DraftLocation) {
   return { channelId, rootId: rootId ?? null };
 }
+
+type FileAddress =
+  | ReturnType<typeof address>
+  | { channelId: string; edit: { postId: string; owner: string } };
 
 function uploadPolicy(policy: UploadPolicy): UploadPolicy {
   return policy.kind === "allowed"
@@ -57,39 +63,74 @@ export async function openDraftFileWorkspace(
   function request<T>(command: string, args?: Record<string, unknown>) {
     return whileOpen(() => invoke<T>(command, { ...args, rid, workspace }));
   }
-  return {
-    choose(draft: DraftLocation, policy: UploadPolicy) {
+  const files = {
+    choose(draft: FileAddress, policy: UploadPolicy) {
       return request<Selection[]>("choose_draft_files", {
-        draft: address(draft),
+        draft,
         policy: uploadPolicy(policy),
       });
     },
-    read(draft: DraftLocation) {
-      return request<Snapshot>("read_draft_files", { draft: address(draft) });
+    read<Result extends Snapshot = Snapshot>(draft: FileAddress) {
+      return request<Result>("read_draft_files", { draft });
     },
-    startUpload(draft: DraftLocation, file: string, policy: UploadPolicy) {
+    startUpload(draft: FileAddress, file: string, policy: UploadPolicy) {
       return request<DraftFile>("start_draft_file_upload", {
-        draft: address(draft),
+        draft,
         file,
         policy: uploadPolicy(policy),
       });
     },
-    remove(draft: DraftLocation, file: string) {
+    remove(draft: FileAddress, file: string) {
       return request<void>("remove_draft_file", {
-        draft: address(draft),
+        draft,
         file,
       });
     },
     confirmUploadPolicy(
-      draft: DraftLocation,
+      draft: FileAddress,
       observedDenial: string,
       policy: UploadPolicy,
     ) {
       return request<boolean>("confirm_draft_file_upload_policy", {
-        draft: address(draft),
+        draft,
         observedDenial,
         policy: uploadPolicy(policy),
       });
+    },
+  };
+  return {
+    choose: (draft: DraftLocation, policy: UploadPolicy) =>
+      files.choose(address(draft), policy),
+    read: (draft: DraftLocation) => files.read(address(draft)),
+    startUpload: (draft: DraftLocation, file: string, policy: UploadPolicy) =>
+      files.startUpload(address(draft), file, policy),
+    remove: (draft: DraftLocation, file: string) =>
+      files.remove(address(draft), file),
+    confirmUploadPolicy: (
+      draft: DraftLocation,
+      observedDenial: string,
+      policy: UploadPolicy,
+    ) => files.confirmUploadPolicy(address(draft), observedDenial, policy),
+    async openEdit(
+      { channelId, postId }: PostEditLocation,
+      retainedFileIds: readonly string[],
+    ) {
+      const owner = await request<string>("open_post_edit_files", {
+        channelId,
+        postId,
+        retainedFileIds,
+      });
+      const draft = { channelId, edit: { postId, owner } };
+      return {
+        choose: (policy: UploadPolicy) => files.choose(draft, policy),
+        read: () => files.read<EditSnapshot>(draft),
+        startUpload: (file: string, policy: UploadPolicy) =>
+          files.startUpload(draft, file, policy),
+        remove: (file: string) => files.remove(draft, file),
+        confirmUploadPolicy: (observedDenial: string, policy: UploadPolicy) =>
+          files.confirmUploadPolicy(draft, observedDenial, policy),
+        close: () => request<void>("close_post_edit_files", { draft }),
+      };
     },
     stage(
       draft: DraftLocation,

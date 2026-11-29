@@ -61,6 +61,120 @@ fn added(result: AddResult) -> DraftFile {
 }
 
 #[tokio::test]
+async fn edit_close_drops_only_its_own_source_and_rejects_pending_metadata() {
+    let (_app, window, accounts) = fixture();
+    let view = window.as_ref();
+    let user = "a".repeat(26);
+    accounts.activate(SERVER, &user, "first").await.unwrap();
+    let rid = signed(view, &accounts, SERVER, &user).await;
+    let session = account(view, rid).unwrap();
+    let workspace = open_workspace(&session).unwrap();
+    let channel = "c".repeat(26);
+    let post = "p".repeat(26);
+    let retained = "r".repeat(26);
+    let open = || {
+        let owner = open_edit(
+            &session,
+            workspace,
+            channel.clone(),
+            post.clone(),
+            vec![retained.clone()],
+        )
+        .unwrap();
+        DraftAddress::for_edit(
+            channel.clone(),
+            EditAddress {
+                post_id: post.clone(),
+                owner,
+            },
+        )
+        .unwrap()
+    };
+    let first = open();
+    let second = open();
+    let forged = DraftAddress::for_edit(
+        channel.clone(),
+        EditAddress {
+            post_id: "z".repeat(26),
+            ..first.edit.clone().unwrap()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        list_workspace(&session, workspace, &forged),
+        Err(DraftFilesError::UnknownEditOwner)
+    );
+    assert_eq!(
+        close_edit(&session, workspace, &forged),
+        Err(DraftFilesError::UnknownEditOwner)
+    );
+    let another_channel =
+        DraftAddress::for_edit("d".repeat(26), first.edit.clone().unwrap()).unwrap();
+    assert_eq!(
+        list_workspace(&session, workspace, &another_channel),
+        Err(DraftFilesError::UnknownEditOwner)
+    );
+    assert!(matches!(
+        stage::stage_in_workspace(
+            &session,
+            &accounts,
+            workspace,
+            first.clone(),
+            None,
+            vec![Uuid::new_v4()],
+        )
+        .await,
+        Err(DraftFilesError::InvalidDraft)
+    ));
+
+    let temporary = tempfile::tempdir().unwrap();
+    let source = document(&temporary.path().join("chosen.txt"), b"first").await;
+    let weak = Arc::downgrade(&source);
+    add_to_workspace(&session, workspace, &first, SIZE, [ready(Ok(source))])
+        .await
+        .unwrap();
+    let neighbor = document(&temporary.path().join("neighbor.txt"), b"other").await;
+    let other = Arc::downgrade(&neighbor);
+    add_to_workspace(&session, workspace, &second, SIZE, [ready(Ok(neighbor))])
+        .await
+        .unwrap();
+
+    let (started, waiting) = oneshot::channel();
+    let (complete, metadata) = oneshot::channel();
+    let pending = add_to_workspace(
+        &session,
+        workspace,
+        &first,
+        SIZE,
+        [async move {
+            started.send(()).unwrap();
+            metadata.await.unwrap()
+        }],
+    );
+    let prove_close = async {
+        waiting.await.unwrap();
+        close_edit(&session, workspace, &first).unwrap();
+        assert!(weak.upgrade().is_none());
+        assert!(other.upgrade().is_some());
+        let reopened = open();
+        assert!(
+            list_workspace(&session, workspace, &reopened)
+                .unwrap()
+                .is_empty()
+        );
+        complete
+    };
+    let (result, complete) = tokio::join!(pending, prove_close);
+    assert_eq!(result, Err(DraftFilesError::Cancelled));
+    let late = document(&temporary.path().join("late.txt"), b"third").await;
+    assert!(complete.send(Ok(late)).is_err());
+    assert_eq!(
+        list_workspace(&session, workspace, &first),
+        Err(DraftFilesError::UnknownEditOwner)
+    );
+}
+
+#[tokio::test]
 async fn identical_metadata_keeps_chooser_order_and_each_address_owns_its_source() {
     assert!(DraftAddress::new("bad".into(), None).is_err());
     assert!(DraftAddress::new("c".repeat(26), Some("bad".into())).is_err());

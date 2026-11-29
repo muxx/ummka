@@ -799,6 +799,7 @@ test("opens a native account by installation and user ID", async () => {
     userId,
   });
   expect(Object.keys(connection).sort()).toEqual([
+    "acquireOriginal",
     "addOwnReaction",
     "applyChannelPostEvents",
     "basePath",
@@ -836,6 +837,7 @@ test("opens a native account by installation and user ID", async () => {
     "openRecentMentions",
     "openRecipientConversation",
     "patchTeamChannel",
+    "presence",
     "readAccountDirectory",
     "readAssociatedMentionGroups",
     "readChannelBookmarks",
@@ -922,6 +924,13 @@ test("opens a native account by installation and user ID", async () => {
     "updateSidebarCategory",
     "viewChannel",
   ]);
+  const changed = vi.fn();
+  connection.presence.watch([userId], changed);
+  await connection.close();
+  expect(changed).toHaveBeenCalledOnce();
+  expect(() => connection.presence.watch([userId], changed)).toThrow();
+  expect(ipc).toHaveBeenNthCalledWith(2, "close_rest_connection", { rid: 9 });
+  expect(ipc).toHaveBeenCalledTimes(2);
 });
 
 test("local recent search operations discard results after their account closes", async () => {
@@ -2029,6 +2038,8 @@ test("uses the signed account's mobile upload policy on phone and tablet widths 
   const other = await openAccountRestConnection(url, peer);
   const widthBefore = window.innerWidth;
   const platform = process.env.TAURI_ENV_PLATFORM;
+  const routes: workspace.AccountEventRoute[] = [];
+  const onRoute = (route: workspace.AccountEventRoute) => routes.push(route);
   const channel = { kind: "P", roles: "channel_user" };
   const check = roles.savedChannelPermissions(
     {
@@ -2048,7 +2059,9 @@ test("uses the signed account's mobile upload policy on phone and tablet widths 
       window.innerWidth = width;
       mobile = flag;
       limit = bytes;
-      await expect(account.refreshWorkspaceServerPolicy()).resolves.toBe(true);
+      await expect(
+        account.refreshWorkspaceServerPolicy(undefined, onRoute),
+      ).resolves.toBe(true);
       const { server } = await account.readWorkspaceSettings();
       const kind = !bytes
         ? "unknown"
@@ -2061,6 +2074,7 @@ test("uses the signed account's mobile upload policy on phone and tablet widths 
         expect(capability.maxFileBytes).toBe(bytes);
       expect((await other.readWorkspaceSettings()).server).toEqual(stored);
     }
+    expect(routes).toEqual(Array(4).fill("sameInstallation"));
     for (const path of ["config", "license"])
       expect(
         requests.filter(
@@ -2075,7 +2089,7 @@ test("uses the signed account's mobile upload policy on phone and tablet widths 
 });
 
 test.each(["newer", "abort", "close", "storage", "superseded"] as const)(
-  "only delivers an accepted event route to the current account read (%s)",
+  "only delivers an accepted route and typing policy to the current account read (%s)",
   async (outcome) => {
     ipc.mockResolvedValueOnce(41);
     const account = await openAccountRestConnection(
@@ -2094,6 +2108,7 @@ test.each(["newer", "abort", "close", "storage", "superseded"] as const)(
           fileUpload: { kind: "enabled", maxFileBytes: "16" },
         },
         eventAddress: { url: "", securePort: "443" },
+        typing: { enabled: true, intervalMs: "5000", maxMembers: "1000" },
       });
     const consumer = vi.fn();
     const abort = new AbortController();
@@ -2119,6 +2134,7 @@ test.each(["newer", "abort", "close", "storage", "superseded"] as const)(
           eventAddress: { url: "", securePort: "443" },
         }),
       );
+      expect(consumer).not.toHaveBeenCalled();
       if (outcome === "newer") {
         config.mockResolvedValueOnce({
           server: {
@@ -2130,6 +2146,7 @@ test.each(["newer", "abort", "close", "storage", "superseded"] as const)(
             fileUpload: { kind: "disabled" },
           },
           eventAddress: { url: "", securePort: "443" },
+          typing: null,
         });
         ipc.mockResolvedValueOnce(11).mockResolvedValueOnce("unsupported");
         await expect(
@@ -2151,7 +2168,7 @@ test.each(["newer", "abort", "close", "storage", "superseded"] as const)(
         await expect(first).rejects.toBe("invalid_directory");
       else await expect(first).resolves.toBe(outcome === "newer");
       expect(consumer.mock.calls).toEqual(
-        outcome === "newer" ? [["unsupported"]] : [],
+        outcome === "newer" ? [["unsupported", null]] : [],
       );
       if (outcome !== "close") {
         ipc.mockResolvedValueOnce({

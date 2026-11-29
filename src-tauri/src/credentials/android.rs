@@ -2,7 +2,7 @@
 mod keystore;
 
 use super::{CredentialError, CredentialStore, Removal};
-use crate::history::{AccountHistory, HistoryDatabase};
+use crate::history::{AccountHistory, HistoryDatabase, originals::OriginalLocations};
 use crate::rest::is_mattermost_id;
 use crate::sessions::{Account, SessionToken, validate_installation};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 pub struct AndroidCredentialStore {
     path: PathBuf,
+    cache: PathBuf,
 }
 
 impl From<rusqlite::Error> for CredentialError {
@@ -22,12 +23,24 @@ impl AndroidCredentialStore {
     pub fn for_app() -> Result<Self, CredentialError> {
         Ok(Self {
             path: keystore::database_path()?.into(),
+            cache: keystore::cache_path()?.into(),
         })
     }
 
     #[cfg(feature = "native-http-check")]
     pub(crate) fn at_path(path: PathBuf) -> Self {
-        Self { path }
+        Self {
+            cache: path.with_extension("cache"),
+            path,
+        }
+    }
+
+    fn originals(&self, account: &Account) -> Result<OriginalLocations, CredentialError> {
+        Ok(OriginalLocations::new(
+            self.private_root()?,
+            &self.cache,
+            account,
+        ))
     }
 
     fn private_root(&self) -> Result<&Path, CredentialError> {
@@ -97,6 +110,9 @@ impl AndroidCredentialStore {
             return Ok(Removal::Superseded);
         }
         HistoryDatabase::purge_account(self.private_root()?, account)?;
+        self.originals(account)?
+            .purge()
+            .map_err(|_| CredentialError::HistoryStorageUnavailable)?;
         tx.execute(
             "DELETE FROM sessions WHERE installation=?1 AND user_id=?2",
             [account.installation(), account.user_id()],
@@ -155,6 +171,14 @@ impl CredentialStore for AndroidCredentialStore {
         let ids = Self::stored_ids(&tx, account.installation())?;
         super::allow_account(account, &ids)?;
         HistoryDatabase::retire_existing(self.private_root()?, account, !ids.is_empty())?;
+        // The platform writer excludes a new history binding until old reservations are retired.
+        let originals = self.originals(account)?;
+        if ids.is_empty() {
+            originals.purge()
+        } else {
+            originals.retire()
+        }
+        .map_err(|_| CredentialError::HistoryStorageUnavailable)?;
         let empty = tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM sessions)", [], |r| {
             r.get(0)
         })?;
@@ -178,6 +202,7 @@ impl CredentialStore for AndroidCredentialStore {
         super::allow_account(account, &Self::stored_ids(&tx, account.installation())?)?;
         let history = super::bind_history(
             self.private_root()?,
+            &self.cache,
             account,
             expected,
             Self::read_token(&tx, account)?,
