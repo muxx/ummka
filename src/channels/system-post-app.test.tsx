@@ -11,6 +11,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
 import { isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import type { PendingPost } from "../mattermost/account-delivery.ts";
 import {
   cancelBrowserSignIn,
   signInWithBrowser,
@@ -21,6 +22,7 @@ import {
   getCurrentAccountId,
   openAccountRestConnection,
 } from "../mattermost/native-rest.ts";
+import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
 import {
   design,
   fixture,
@@ -1116,6 +1118,64 @@ test("dismissing a signed opening preserves sign-in, discards its late reply and
   await waitFor(() => expect(acks.at(-1)?.row).toBe(reply.id));
   expect(acks.map(({ id }) => id)).toEqual(["first", "next"]);
   expect(signInWithBrowser).toHaveBeenCalledOnce();
+});
+
+test("offline startup keeps the outbox read when the selected channel history arrives first", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const { account } = boot();
+  const history = deferred();
+  const first = deferred();
+  const later = deferred();
+  const pending: PendingPost = {
+    sequence: 1,
+    pendingId: "saved-outgoing",
+    channelId: home,
+    rootId: null,
+    message: "Send not confirmed before shutdown",
+    createdAt: 456,
+    previousLogin: false,
+    confirmedPostId: null,
+    attempt: 1,
+    files: [],
+    refusal: null,
+  };
+  account.readChannelWindow.mockImplementation(async () => {
+    await history.promise;
+    return {
+      posts: [
+        { ...root, channelId: home, message: "Published before shutdown" },
+      ],
+      newer: { kind: "end" },
+      older: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    };
+  });
+  account.readPendingPosts
+    .mockImplementationOnce(async () => {
+      await first.promise;
+      return [pending];
+    })
+    .mockImplementation(async () => {
+      await later.promise;
+      return [pending];
+    });
+  Object.assign(account, {
+    getOutgoingPostState: (post: PendingPost) =>
+      outgoingRowState(post, false, false),
+  });
+  await waitFor(() => expect(account.readPendingPosts).toHaveBeenCalledOnce());
+  await act(async () => history.resolve());
+  expect(screen.getByText("Published before shutdown")).toBeTruthy();
+  expect(
+    screen.getByRole("region", { name: "Channel messages" }).dataset.latest,
+  ).toBe("true");
+
+  await act(async () => first.resolve());
+  expect(
+    screen.getByText(pending.message).closest("article")?.dataset.postId,
+  ).toBe(pending.pendingId);
+  expect(account.readPendingPosts).toHaveBeenCalledOnce();
+  expect(account.refreshChannelHistory).not.toHaveBeenCalled();
 });
 
 test("offline signed opening retries the same pending delivery only after the user acts", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
@@ -85,6 +85,7 @@ export function useConversationOutgoing({
   const retry = useRef<(() => void) | null>(null);
   const [slice, setSlice] = useState(emptySlice);
   const copy = outgoingCopy[locale];
+  const currentHistory = useEffectEvent(() => history);
   useEffect(() => {
     if (!enabled) {
       setSlice(emptySlice);
@@ -110,9 +111,10 @@ export function useConversationOutgoing({
           if (!result) return;
           if (requested) continue;
           setSlice(result);
-          if (history.length && result.records.length) {
+          const published = currentHistory();
+          if (published.length && result.records.length) {
             const { matched } = conversationRows(
-              history,
+              published,
               result.records,
               channelId,
               rootId ?? null,
@@ -165,19 +167,10 @@ export function useConversationOutgoing({
       window.removeEventListener("focus", changed);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [
-    connection,
-    channelId,
-    rootId,
-    userId,
-    history,
-    pages,
-    sessionIssue,
-    enabled,
-  ]);
+  }, [connection, channelId, rootId, userId, pages, sessionIssue, enabled]);
 
   const visible = enabled ? slice : emptySlice;
-  const { messages, afterGap } = useMemo(
+  const { messages, afterGap, matched } = useMemo(
     () =>
       conversationRows(
         history,
@@ -189,6 +182,14 @@ export function useConversationOutgoing({
       ),
     [history, visible.records, channelId, rootId, userId, placement],
   );
+  const reconcilePublished = useEffectEvent(() => {
+    if (matched.length) retry.current?.();
+  });
+  // A committed history page can arrive while this same outbox is being read.
+  // A known match needs retirement; other page changes can use the pending read.
+  useEffect(() => {
+    if (history.length) reconcilePublished();
+  }, [history]);
   return {
     messages,
     afterGap,

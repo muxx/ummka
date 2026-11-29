@@ -834,6 +834,7 @@ test("opens a native account by installation and user ID", async () => {
     "moveSidebarChannels",
     "notifyChannelHistoryChanged",
     "observeChannelEvents",
+    "observeOriginal",
     "openDraftFileWorkspace",
     "openRecentMentions",
     "openRecipientConversation",
@@ -864,6 +865,7 @@ test("opens a native account by installation and user ID", async () => {
     "readJoinedTeams",
     "readMentionGroupCounts",
     "readNamedChannelDestination",
+    "readOwnChannelJoinRequest",
     "readOwnChannelMembership",
     "readPendingPosts",
     "readPinnedChannelPosts",
@@ -918,6 +920,7 @@ test("opens a native account by installation and user ID", async () => {
     "stagePost",
     "submitDraft",
     "submitDraftCommand",
+    "submitOwnChannelJoinRequest",
     "subscribeToChannelHistory",
     "subscribeToPostActivity",
     "subscribeToSavedPostState",
@@ -927,6 +930,7 @@ test("opens a native account by installation and user ID", async () => {
     "updateChannelNotifications",
     "updateSidebarCategory",
     "viewChannel",
+    "withdrawOwnChannelJoinRequest",
   ]);
   const changed = vi.fn();
   connection.presence.watch([userId], changed);
