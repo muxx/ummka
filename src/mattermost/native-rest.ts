@@ -94,6 +94,7 @@ import type {
 } from "./local-history.ts";
 import { accountMentionGroups } from "./mention-group-reads.ts";
 import {
+  type PostAnchor,
   PostObservationSuperseded,
   readChannelFile,
   readFileAnchor,
@@ -497,7 +498,7 @@ export async function openAccountRestConnection(
         signal,
       );
     },
-    readPostAnchor(postId: string, signal?: AbortSignal) {
+    readPostAnchor(postId: string, signal?: AbortSignal): Promise<PostAnchor> {
       return readWhileOpen(async () => {
         signal?.throwIfAborted();
         if (!isMattermostId(postId))

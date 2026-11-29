@@ -211,6 +211,7 @@ test("a deleted post retains its address without exposing the former content", a
     postId,
     channelId,
     post: null,
+    deleted: true,
   });
 });
 

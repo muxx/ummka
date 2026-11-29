@@ -37,6 +37,10 @@ import {
   integrationCardTitle,
 } from "./published-post-summary.ts";
 import { registerPublishedCard } from "./published-reading-history.ts";
+import {
+  searchHighlightName,
+  searchPostRanges,
+} from "./search-post-highlight.ts";
 import "./published-post.css";
 import "./published-integration-card.css";
 
@@ -600,12 +604,14 @@ export const PublishedPostCards = memo(function PublishedPostCards({
 
 export const PublishedPostBody = memo(function PublishedPostBody({
   message,
+  highlight,
   inlineEmoji,
   locale,
   authorName,
   inThread,
 }: {
   message: string;
+  highlight?: RegExp | null;
   inlineEmoji?: boolean;
   locale: Locale;
 } & ReaderOrigin) {
@@ -613,10 +619,31 @@ export const PublishedPostBody = memo(function PublishedPostBody({
     () => publishedPostDocument({ message, inlineEmoji }),
     [message, inlineEmoji],
   );
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (
+      !highlight ||
+      !document.length ||
+      !body.current ||
+      !globalThis.CSS?.highlights ||
+      typeof Highlight === "undefined"
+    )
+      return;
+    const ranges = searchPostRanges(body.current, highlight);
+    if (!ranges.length) return;
+    const active = new Highlight(...ranges);
+    CSS.highlights.set(searchHighlightName, active);
+    return () => {
+      if (CSS.highlights.get(searchHighlightName) === active)
+        CSS.highlights.delete(searchHighlightName);
+    };
+  }, [document, highlight]);
   if (!document.length) return null;
   return (
     <PostReaderOrigin value={{ authorName, inThread }}>
-      <div className="published-post">{blocks(document, locale)}</div>
+      <div className="published-post" ref={body}>
+        {blocks(document, locale)}
+      </div>
     </PostReaderOrigin>
   );
 });

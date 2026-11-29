@@ -52,6 +52,10 @@ export const searchCopy = {
     retry: "Try again",
     more: "Load more",
     unavailable: "These results are no longer available.",
+    returnUnavailable: "You can’t return to the results.",
+    rowUnavailable: "The selected result is gone. Browsing ended.",
+    revokedOrigin: (team: string) =>
+      `You were removed from “${team}”. You can’t return to the results.`,
     failed: "Couldn’t load results.",
     failedIn: (team: string | null) => `Search ${searchWhereEn(team)} failed`,
     interrupted: "Search interrupted.",
@@ -112,6 +116,10 @@ export const searchCopy = {
     retry: "Повторить",
     more: "Показать ещё",
     unavailable: "Эти результаты больше недоступны.",
+    returnUnavailable: "Вернуться к результатам нельзя",
+    rowUnavailable: "Выбранной строки больше нет. Просмотр завершён",
+    revokedOrigin: (team: string) =>
+      `Вас убрали из команды «${team}». Вернуться к результатам нельзя`,
     failed: "Не удалось загрузить результаты.",
     failedIn: (team: string | null) =>
       `Поиск ${searchWhereRu(team)} не выполнен`,

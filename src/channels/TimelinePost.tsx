@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, useContext, useMemo } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
@@ -7,6 +7,7 @@ import { PublishedAttachments } from "./PublishedAttachments.tsx";
 import { PublishedPostActions } from "./PublishedPostActions.tsx";
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import { initials } from "./profile-initials.ts";
+import { SearchPostHighlight } from "./search-post-highlight.ts";
 import { useTimelinePostTouchLayout } from "./timeline-post-touch.ts";
 import "./grouped-posts.css";
 
@@ -186,6 +187,7 @@ export function TimelinePost({
 }) {
   const text = copy[locale];
   const person = author(post.userId);
+  const search = useContext(SearchPostHighlight);
   const name = person?.name || (post.outgoing && ownName) || text.unknown;
   const avatar =
     person?.avatar ??
@@ -338,6 +340,9 @@ export function TimelinePost({
           <PostBodyDisclosure locale={locale}>
             <PublishedPostBody
               message={post.message}
+              highlight={
+                addressed && search?.postId === post.id ? search.pattern : null
+              }
               inlineEmoji
               locale={locale}
               authorName={name}

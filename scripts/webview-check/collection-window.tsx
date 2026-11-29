@@ -312,34 +312,52 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
       if (document.activeElement !== returned)
         throw Error("Lost collection row focus");
     });
-    const boundary = saved.getByText(
+    const unloaded = saved.getByText(
       "Earlier saved messages haven’t loaded yet.",
     );
-    boundary.scrollIntoView({ block: "end" });
+    unloaded.scrollIntoView({ block: "end" });
     if ((await fixtureStatus("boundary")) !== 204)
       throw Error("Saved continuation was not pending");
+    const boundary = await saved.findByText("Loading more messages…");
     const scroller = returned.closest<HTMLElement>(".collection-rows");
     if (!scroller) throw Error("Missing saved list viewport");
-    const bounds = scroller.getBoundingClientRect();
+    const top = scroller.getBoundingClientRect().top + scroller.clientTop;
+    const bottom = top + scroller.clientHeight;
     const buttons = Array.from(
       scroller.querySelectorAll<HTMLButtonElement>("[data-collection-post]"),
     );
-    // Keep the loading edge visible while exercising a clipped row at the top.
-    const isClipped = (el: HTMLElement) => {
-      const row = el.getBoundingClientRect();
-      return row.top < bounds.top && row.bottom > bounds.top;
-    };
-    if (!buttons.some(isClipped)) scroller.scrollTop -= 6;
+    // Use the rendered loading edge and row heights to position the viewport.
+    // Both a clipped leading row and a visible loading message need a pixel.
+    const start = scroller.scrollTop;
+    const edge = boundary.getBoundingClientRect();
+    const min = Math.max(0, Math.ceil(start + edge.top - bottom + 1));
+    const max = Math.min(
+      scroller.scrollHeight - scroller.clientHeight,
+      Math.floor(start + edge.bottom - top - 1),
+    );
+    for (const button of buttons) {
+      const row = button.getBoundingClientRect();
+      const from = Math.max(min, Math.ceil(start + row.top - top + 1));
+      const to = Math.min(max, Math.floor(start + row.bottom - top - 1));
+      if (from > to) continue;
+      scroller.scrollTop = Math.floor((from + to) / 2);
+      break;
+    }
+    const visibleEdge = boundary.getBoundingClientRect();
     if (
-      !buttons.some(isClipped) ||
-      boundary.getBoundingClientRect().top >= bounds.bottom
+      !buttons.some((button) => {
+        const row = button.getBoundingClientRect();
+        return row.top < top && row.bottom > top;
+      }) ||
+      visibleEdge.top >= bottom ||
+      visibleEdge.bottom <= top
     )
       throw Error(
-        "Expected both the saved loading edge and a clipped first row",
+        `Expected both the saved loading edge and a clipped first row (scroll ${start} → ${scroller.scrollTop}, viewport ${top}–${bottom}, edge ${visibleEdge.top}–${visibleEdge.bottom})`,
       );
     const visible = buttons.filter((el) => {
       const r = el.getBoundingClientRect();
-      return r.top >= bounds.top && r.bottom <= bounds.bottom;
+      return r.top >= top && r.bottom <= bottom;
     });
     const remove = visible[0],
       keep = visible[2];

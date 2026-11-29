@@ -6,13 +6,21 @@ import {
   within,
 } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { Configuration, ResponseError } from "../../vendor/mattermost/index.js";
+import {
+  Configuration,
+  PostsApi,
+  ResponseError,
+} from "../../vendor/mattermost/index.js";
 import { accountPostCollections } from "../mattermost/account-post-collections.ts";
 import { accountSearch } from "../mattermost/account-search.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
-import "../empty-link-inbox.test-utils.ts";
-import { listInstallations } from "../mattermost/installation-registry.ts";
+import {
+  listInstallations,
+  readInstallationSelection,
+} from "../mattermost/installation-registry.ts";
+import { readPostAnchor } from "../mattermost/message-anchors.ts";
 import { getCurrentAccountId } from "../mattermost/native-rest.ts";
+import { watchSystemChannelsLinks } from "../mattermost/system-channels-links.ts";
 import {
   bookmark,
   design,
@@ -34,10 +42,19 @@ vi.mock("../mattermost/device-launch.ts", () => ({
 }));
 vi.mock("../mattermost/installation-registry.ts", () => ({
   listInstallations: vi.fn(),
+  readInstallationSelection: vi.fn(),
 }));
 vi.mock("../mattermost/native-rest.ts", () => ({
   getCurrentAccountId: vi.fn(),
   openAccountRestConnection: vi.fn(),
+}));
+vi.mock("../mattermost/system-channels-links.ts", () => ({
+  watchSystemChannelsLinks: vi.fn<typeof watchSystemChannelsLinks>(
+    async (_start, _error, _signal, observers) => {
+      observers?.onEmpty?.();
+      return { retry: vi.fn(), dismiss: vi.fn() };
+    },
+  ),
 }));
 let nativeBack: (() => void) | undefined;
 vi.mock("@tauri-apps/api/app", () => ({
@@ -96,7 +113,7 @@ test("an edit to the exact reply opened from search keeps the current draft and 
   expect(input.isConnected).toBe(true);
   expect(document.activeElement).toBe(input);
   expect(input.value).toBe("From the search result 🐻");
-  fireEvent.click(screen.getByRole("button", { name: "Back to results" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Back to results/ }));
   const restored = within(
     await screen.findByRole("complementary", { name: "Search results" }),
   );
@@ -163,7 +180,7 @@ test.each(["back", "revoked"] as const)(
         expect(screen.queryByDisplayValue(message)).toBeNull(),
       );
     }
-    fireEvent.click(screen.getByRole("button", { name: "Back to results" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Back to results/ }));
     const returned = within(
       await screen.findByRole("complementary", { name: "Search results" }),
     );
@@ -228,7 +245,7 @@ test.each([
           }).value,
         ).toBe("Target draft"),
       );
-    fireEvent.click(screen.getByRole("button", { name: "Back to results" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Back to results/ }));
     const restored = await screen.findByRole("button", targetLabel);
     await waitFor(() => expect(document.activeElement).toBe(restored));
     expect(restored.closest(".search-result-list")?.scrollTop).toBe(37);
@@ -288,7 +305,7 @@ test("a thread opened manually above an addressed channel closes before returnin
   fireEvent.keyDown(thread, { key: "Escape" });
   expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
   expect(screen.queryByRole("button", action)).toBeNull();
-  expect(screen.getByRole("button", { name: "Back to results" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Back to results/ })).toBeTruthy();
   fireEvent.keyDown(addressed, { key: "Escape" });
   const restored = await screen.findByRole("button", action);
   await waitFor(() => expect(document.activeElement).toBe(restored));
@@ -317,7 +334,7 @@ test("the compact destination keeps a visible way back when its channel disappea
   try {
     act(() => window.dispatchEvent(new Event("offline")));
     await waitFor(() => expect(screen.queryByText(reply.message)).toBeNull());
-    const back = screen.getByRole("button", { name: "Back to results" });
+    const back = screen.getByRole("button", { name: /^Back to results/ });
     expect(back.closest(".channels-panes")?.getAttribute("data-page")).toBe(
       "conversation",
     );
@@ -352,13 +369,61 @@ test("restores the second file for one post and keeps bookmarks without a post a
   );
   await screen.findByText(root.message);
   expect(account.readFileAnchor.mock.calls[0]?.[0]).toBe(secondFile);
-  fireEvent.click(screen.getByRole("button", { name: "Back to results" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Back to results/ }));
   const target = await screen.findByRole("button", {
     name: "Show message with file second.pdf",
   });
   await waitFor(() => expect(document.activeElement).toBe(target));
   expect(account.readFileSearchPage).toHaveBeenCalledTimes(2);
   expect(account.rememberTeamSearch).toHaveBeenCalledTimes(1);
+});
+
+test("steps between independently listed files of the same post and restores the second file action", async () => {
+  const { account } = fixture();
+  const results = await search();
+  fireEvent.click(await results.findByRole("button", { name: "Files" }));
+  await results.findByRole("button", {
+    name: "Show message with file first.pdf",
+  });
+  fireEvent.click(results.getByRole("button", { name: "Load more" }));
+  await results.findByRole("button", {
+    name: "Show message with file second.pdf",
+  });
+  fireEvent.click(
+    results.getByRole("button", { name: "Show message with file first.pdf" }),
+  );
+  const bar = within(
+    await screen.findByRole("group", { name: "«window» · Files" }),
+  );
+  expect(bar.getByRole("status").textContent).toBe("1 of 2");
+  account.readFileAnchor.mockResolvedValueOnce({
+    fileId: secondFile,
+    channelId: design,
+    postId: null,
+  });
+  fireEvent.click(bar.getByRole("button", { name: "Next result" }));
+  await waitFor(() =>
+    expect(bar.getByRole("status").textContent).toBe(
+      "File 2 is no longer attached to its message",
+    ),
+  );
+  expect(account.readPostAnchor).toHaveBeenCalledOnce();
+  fireEvent.click(bar.getByRole("button", { name: "Next result" }));
+  await waitFor(() =>
+    expect(bar.getByRole("status").textContent).toBe("2 of 2"),
+  );
+  expect(account.readFileAnchor.mock.calls.map(([id]) => id)).toEqual([
+    firstFile,
+    secondFile,
+    secondFile,
+  ]);
+  fireEvent.click(bar.getByRole("button", { name: /^Back to results/ }));
+  const restored = await screen.findByRole("button", {
+    name: "Show message with file second.pdf",
+  });
+  expect(restored.closest("li")?.getAttribute("aria-current")).toBe("true");
+  expect(document.activeElement).toBe(restored);
+  expect(account.readFileSearchPage).toHaveBeenCalledTimes(2);
 });
 
 test("empty messages and files keep the ordinary query editor available", async () => {
@@ -519,9 +584,9 @@ test("an active 401 during search continuation goes to the account session owner
   ).toBeNull();
 });
 
-test("a result in another team survives replacement of the Channels workspace and closes its old search", async () => {
+test("a result in another team keeps the all-team search and restores its exact row without searching again", async () => {
   const { account } = fixture({ cross: true });
-  const results = await search();
+  const results = await search(true);
   fireEvent.click(
     await results.findByRole("button", { name: "Search root snippet" }),
   );
@@ -531,12 +596,183 @@ test("a result in another team survives replacement of the Channels workspace an
   );
   expect(account.selectJoinedTeam).toHaveBeenCalledExactlyOnceWith(summer);
   expect(screen.getByRole("button", { name: /team, Summer/i })).toBeTruthy();
-  expect(screen.queryByText("Back to results")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /^Back to results/ }));
+  await screen.findByRole("button", { name: /team, Winter/i });
+  const restored = await screen.findByRole("button", {
+    name: "Search root snippet",
+  });
+  expect(document.activeElement).toBe(restored);
+  expect(restored.getAttribute("aria-current")).toBe("true");
+  expect(account.selectJoinedTeam.mock.calls).toEqual([[summer], [winter]]);
+  expect(account.readPostSearchPage).toHaveBeenCalledOnce();
   expect(
     account.refreshChannelHistory.mock.calls
       .flat()
       .some((q) => q.channelId === other),
   ).toBe(false);
+});
+
+test("the active account still owns a search page refused after crossing teams", async () => {
+  const { account } = fixture({ cross: true });
+  const initial = account.readPostSearchPage.getMockImplementation();
+  if (!initial) throw Error("Missing search fixture");
+  let reject!: (error: unknown) => void;
+  account.readPostSearchPage
+    .mockImplementationOnce(async (...args) => ({
+      ...(await initial(...args)),
+      isEnd: false,
+    }))
+    .mockImplementationOnce(
+      () =>
+        new Promise((_resolve, failed) => {
+          reject = failed;
+        }),
+    );
+  const results = await search(true);
+  const first = await results.findByRole("button", {
+    name: "Search root snippet",
+  });
+  fireEvent.click(results.getByRole("button", { name: "Load more" }));
+  await waitFor(() =>
+    expect(account.readPostSearchPage).toHaveBeenCalledTimes(2),
+  );
+  fireEvent.click(first);
+  await screen.findByRole("button", { name: /team, Summer/i });
+  await screen.findByText(root.message);
+  await act(async () =>
+    reject(new ResponseError(new Response(null, { status: 401 }))),
+  );
+  await waitFor(() => expect(account.signOutOnDevice).toHaveBeenCalledOnce());
+  expect(screen.queryByRole("button", { name: /^Back to results/ })).toBeNull();
+  expect(screen.queryByText(root.message)).toBeNull();
+});
+
+test("a crossed search cannot return into a team removed from the confirmed directory", async () => {
+  const { account } = fixture({ cross: true });
+  const results = await search(true);
+  fireEvent.click(
+    await results.findByRole("button", { name: "Search root snippet" }),
+  );
+  await screen.findByRole("button", { name: /team, Summer/i });
+  const post = (await screen.findByText(root.message)).closest("article");
+  const read = account.readJoinedTeams.getMockImplementation();
+  if (!read) throw Error("Missing fixture directory");
+  account.refreshJoinedTeams.mockImplementationOnce(async () => {
+    account.readJoinedTeams.mockImplementation(async () => {
+      const directory = await read();
+      return (
+        directory && {
+          ...directory,
+          teams: directory.teams.filter(({ id }) => id !== winter),
+        }
+      );
+    });
+    return true;
+  });
+  fireEvent.click(screen.getByRole("button", { name: /^Back to results/ }));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: /^Back to results/ }),
+    ).toBeNull(),
+  );
+  expect(post?.isConnected).toBe(true);
+  expect(screen.getByRole("button", { name: /team, Summer/i })).toBeTruthy();
+  expect(account.selectJoinedTeam.mock.calls).toEqual([[summer]]);
+  expect(account.readPostSearchPage).toHaveBeenCalledOnce();
+});
+
+test.each([
+  [403, "Result 2 is unavailable"],
+  [404, "Result 2 is unavailable"],
+  ["deleted", "Result 2 was deleted"],
+  ["local", "Result 2 is unavailable"],
+] as const)(
+  "a %s search step keeps the confirmed message and retries the same ID",
+  async (reason, notice) => {
+    const { account } = fixture();
+    const results = await search();
+    fireEvent.click(
+      await results.findByRole("button", { name: "Search root snippet" }),
+    );
+    const bar = within(await screen.findByRole("group", { name: "«window»" }));
+    expect(bar.getByRole("status").textContent).toBe("1 of 2");
+    const rootRow = (await screen.findByText(root.message)).closest("article");
+    const next = bar.getByRole("button", { name: "Next result" });
+    if (typeof reason === "number")
+      account.readPostAnchor.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: reason })),
+      );
+    else
+      account.readPostAnchor.mockResolvedValueOnce({
+        postId: reply.id,
+        channelId: reply.channelId,
+        post: null,
+        deleted: reason === "deleted" ? true : undefined,
+      });
+    next.focus();
+    fireEvent.click(next);
+    await waitFor(() =>
+      expect(bar.getByRole("status").textContent).toBe(notice),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(rootRow?.isConnected).toBe(true);
+    expect(document.activeElement).toBe(next);
+    fireEvent.click(next);
+    await waitFor(() =>
+      expect(bar.getByRole("status").textContent).toBe("2 of 2"),
+    );
+    await within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    ).findByText(reply.message);
+    expect(account.readPostSearchPage).toHaveBeenCalledOnce();
+    expect(account.readPostAnchor.mock.calls.map(([id]) => id)).toEqual([
+      root.id,
+      reply.id,
+      reply.id,
+    ]);
+  },
+);
+
+test("Back cancels a pending search step before it returns to the confirmed result", async () => {
+  const { account } = fixture();
+  const results = await search();
+  fireEvent.click(
+    await results.findByRole("button", { name: "Search root snippet" }),
+  );
+  const addressed = (await screen.findByText(root.message)).closest("article");
+  const bar = within(await screen.findByRole("group", { name: "«window»" }));
+  const read = account.readPostAnchor.getMockImplementation();
+  if (!read) throw Error("Missing signed post fixture");
+  let release!: () => void;
+  let interrupted: AbortSignal | undefined;
+  account.readPostAnchor.mockImplementationOnce(async (id, signal) => {
+    interrupted = signal;
+    await new Promise<void>((done) => {
+      release = done;
+    });
+    return read(id, signal);
+  });
+  const next = bar.getByRole("button", { name: "Next result" });
+  fireEvent.click(next);
+  await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalledTimes(2));
+  expect(next.getAttribute("aria-busy")).toBe("true");
+  const back = () => {
+    if (nativeBack) nativeBack();
+    else fireEvent.keyDown(window, { key: "Escape" });
+  };
+  act(back);
+  await waitFor(() => expect(next.getAttribute("aria-busy")).toBeNull());
+  expect(interrupted?.aborted).toBe(true);
+  expect(bar.getByRole("status").textContent).toBe("1 of 2");
+  expect(addressed?.isConnected).toBe(true);
+  await act(async () => release());
+  expect(screen.queryByText(reply.message)).toBeNull();
+  act(back);
+  const restored = await screen.findByRole("button", {
+    name: "Search root snippet",
+  });
+  expect(document.activeElement).toBe(restored);
+  expect(account.readPostSearchPage).toHaveBeenCalledOnce();
 });
 test.each(["deleted", "archived", "unattached"] as const)(
   "a %s result leaves its origin available",
@@ -633,6 +869,111 @@ test("manual channel selection cancels a delayed result, including a late 401", 
   expect(screen.queryByText(root.message)).toBeNull();
   expect(screen.getByRole("heading", { name: "Third channel" })).toBeTruthy();
 });
+
+test.each(["channel", "team", "system permalink"] as const)(
+  "%s navigation cancels the signed GET for the next search result",
+  async (target) => {
+    const { account } = fixture();
+    const rows = await search();
+    fireEvent.click(
+      await rows.findByRole("button", { name: "Search root snippet" }),
+    );
+    await screen.findByText(root.message);
+    const bar = within(await screen.findByRole("group", { name: "«window»" }));
+    expect(bar.getByRole("status").textContent).toBe("1 of 2");
+
+    let replyToGet!: (response: Response) => void;
+    const fetchApi = vi.fn(
+      (input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((resolve) => {
+          expect(String(input)).toBe(
+            `https://search.example/api/v4/posts/${reply.id}`,
+          );
+          expect(init?.method).toBe("GET");
+          expect(new Headers(init?.headers).get("Authorization")).toBe(
+            "Bearer test-member",
+          );
+          replyToGet = resolve;
+        }),
+    );
+    const posts = new PostsApi(
+      new Configuration({
+        basePath: "https://search.example",
+        headers: { Authorization: "Bearer test-member" },
+        fetchApi,
+      }),
+    );
+    account.readPostAnchor.mockImplementationOnce((id, signal) =>
+      readPostAnchor(posts, id, signal),
+    );
+    const next = bar.getByRole("button", { name: "Next result" });
+    fireEvent.click(next);
+    await waitFor(() => expect(fetchApi).toHaveBeenCalledOnce());
+    expect(next.getAttribute("aria-busy")).toBe("true");
+    const signal = fetchApi.mock.calls[0]?.[1]?.signal;
+    expect(signal?.aborted).toBe(false);
+
+    if (target === "system permalink") {
+      const watcher = vi.mocked(watchSystemChannelsLinks).mock.lastCall;
+      if (!watcher) throw Error("Missing system permalink watcher");
+      const [receive, , lifetime] = watcher;
+      const serverUrl = "https://example.test";
+      vi.mocked(readInstallationSelection).mockResolvedValueOnce({
+        installations: [serverUrl],
+        selected: serverUrl,
+      });
+      vi.mocked(listInstallations).mockResolvedValueOnce([serverUrl]);
+      vi.mocked(getCurrentAccountId).mockResolvedValueOnce(user);
+      await act(async () => {
+        void receive(
+          {
+            id: "fixture-system-link",
+            href: `${serverUrl}/winter/pl/${reply.id}`,
+            route: {
+              status: "ready",
+              userId: user,
+              target: {
+                kind: "permalink",
+                serverUrl,
+                team: "winter",
+                postId: reply.id,
+              },
+            },
+          },
+          lifetime,
+        );
+      });
+      const exact = await screen.findByText(reply.message);
+      expect(signal?.aborted).toBe(true);
+      await act(async () => replyToGet(new Response(null, { status: 401 })));
+      expect(exact.isConnected).toBe(true);
+      expect(exact.closest("article[data-navigation-target]")).toBeTruthy();
+      expect(account.readPostAnchor.mock.calls.map(([id]) => id)).toEqual([
+        root.id,
+        reply.id,
+        reply.id,
+      ]);
+      expect(screen.queryByRole("group", { name: "«window»" })).toBeNull();
+      expect(account.signOutOnDevice).not.toHaveBeenCalled();
+      return;
+    }
+    if (target === "channel") {
+      fireEvent.click(screen.getByRole("button", { name: "Third channel" }));
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: /team, Winter/i }));
+      fireEvent.click(await screen.findByRole("button", { name: /Summer/i }));
+      await screen.findByRole("button", { name: /team, Summer/i });
+    }
+    const heading = target === "channel" ? "Third channel" : "Other";
+    await screen.findByRole("heading", { name: heading });
+    expect(signal?.aborted).toBe(true);
+    await act(async () => replyToGet(new Response(null, { status: 401 })));
+    expect(screen.getByRole("heading", { name: heading })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "«window»" })).toBeNull();
+    expect(screen.queryByText(reply.message)).toBeNull();
+    expect(account.signOutOnDevice).not.toHaveBeenCalled();
+  },
+);
 
 test("only the selected account’s joined direct conversation can open within its current team", async () => {
   const { account, targetInfo } = fixture({ direct: true });
@@ -880,7 +1221,7 @@ test.each([root, reply])(
     );
     await waitFor(() => expect(document.activeElement).toBe(addressed));
     const backToResults = screen.getByRole("button", {
-      name: "Back to results",
+      name: /^Back to results/,
     });
     let replyToWrite!: (accepted: boolean) => void;
     account.selectJoinedTeam.mockImplementationOnce(
@@ -910,7 +1251,7 @@ test.each([root, reply])(
       expect(account.selectJoinedTeam).toHaveBeenCalledWith(summer),
     );
     expect(addressed?.isConnected).toBe(true);
-    expect(screen.queryByRole("button", { name: "Back to results" })).toBe(
+    expect(screen.queryByRole("button", { name: /^Back to results/ })).toBe(
       backToResults,
     );
     await act(async () => replyToWrite(false));
@@ -920,7 +1261,7 @@ test.each([root, reply])(
     expect(document.activeElement).toBe(summerRow);
     expect(addressed?.isConnected).toBe(true);
     fireEvent.click(picker.getByRole("button", { name: "Close team picker" }));
-    expect(screen.getByRole("button", { name: "Back to results" })).toBe(
+    expect(screen.getByRole("button", { name: /^Back to results/ })).toBe(
       backToResults,
     );
     fireEvent.click(backToResults);
@@ -2608,7 +2949,16 @@ test("steps between a saved channel post and reply, then Back opens the same sel
   const thread = await screen.findByRole("complementary", { name: "Thread" });
   await within(thread).findByText(reply.message);
   expect(group().getByRole("status").textContent).toBe("1 of 2");
-  await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalledTimes(2));
+  fireEvent.click(group().getByRole("button", { name: "Next in list" }));
+  await waitFor(() =>
+    expect(group().getByRole("status").textContent).toBe("2 of 2"),
+  );
+  expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
+  fireEvent.click(group().getByRole("button", { name: "Previous in list" }));
+  await within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  ).findByText(reply.message);
+  await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalledTimes(4));
   if (nativeBack) await act(async () => nativeBack?.());
   else fireEvent.keyDown(window, { key: "Escape" });
   const selected = await screen.findByRole("button", {
@@ -2624,6 +2974,47 @@ test("steps between a saved channel post and reply, then Back opens the same sel
       })
     ).value,
   ).toBe("Original unfinished draft");
+});
+
+test("removing the opening Saved row cancels the pending cross-team address", async () => {
+  const { account } = fixture({ cross: true });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Saved messages" }),
+  );
+  const collection = within(
+    await screen.findByRole("complementary", { name: "Saved messages" }),
+  );
+  const selected = await collection.findByRole("button", {
+    name: /Saved root preview/,
+  });
+  const row = selected.closest("li");
+  if (!row) throw Error("Missing Saved result row");
+  const get =
+    pendingResult<Awaited<ReturnType<typeof account.readPostAnchor>>>();
+  account.readPostAnchor.mockReturnValueOnce(get.promise);
+  fireEvent.click(selected);
+  await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalledOnce());
+  const signal = account.readPostAnchor.mock.calls[0]?.[1];
+  expect(signal?.aborted).toBe(false);
+  fireEvent.click(
+    within(row).getByRole("button", { name: "Remove from saved" }),
+  );
+  await waitFor(() => expect(row.isConnected).toBe(false));
+  expect(signal?.aborted).toBe(true);
+  await act(async () =>
+    get.resolve({
+      postId: root.id,
+      channelId: root.channelId,
+      rootId: root.rootId,
+      post: root,
+    }),
+  );
+  expect(account.selectJoinedTeam).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: /team, Winter/i })).toBeTruthy();
+  expect(
+    collection.getByRole("button", { name: /Saved reply preview/ }),
+  ).toBeTruthy();
+  expect(screen.queryByText(root.message)).toBeNull();
 });
 
 test("a collection return requests the visible channel anchor from local history", async () => {
@@ -3894,7 +4285,7 @@ test.each([
     ]);
     expect(account.readPostSearchPage).not.toHaveBeenCalled();
     expect(
-      screen.queryByRole("button", { name: "Back to results" }),
+      screen.queryByRole("button", { name: /^Back to results/ }),
     ).toBeNull();
     if (!cross && post === root) {
       fireEvent.click(screen.getByRole("button", { name: "Directory" }));
@@ -4089,7 +4480,7 @@ test("a pasted post keeps the active search source until it has a destination", 
   );
   await waitFor(() => expect(document.activeElement).toBe(destination));
   expect(source.isConnected).toBe(false);
-  expect(screen.queryByRole("button", { name: "Back to results" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Back to results/ })).toBeNull();
 });
 
 test("a replaced user cannot open a pasted post with an old workspace connection", async () => {

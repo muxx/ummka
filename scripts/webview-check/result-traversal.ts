@@ -1,5 +1,12 @@
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { PublishedPostBody } from "../../src/channels/PublishedPostBody.tsx";
+import { PublishedLinkNavigation } from "../../src/channels/PublishedPostLink.tsx";
 import { openPostNavigation } from "../../src/channels/post-navigation.ts";
 import { openResultTraversal } from "../../src/channels/result-traversal.ts";
+import { searchHighlightName } from "../../src/channels/search-post-highlight.ts";
+import { searchResultPatterns } from "../../src/channels/search-result-text.ts";
 import { openSearchResults } from "../../src/channels/search-results-session.ts";
 import {
   openAccountRestConnection,
@@ -7,6 +14,7 @@ import {
 } from "../../src/mattermost/native-rest.ts";
 
 export async function checkResultTraversal(url: string) {
+  checkSearchHighlight();
   const account = await openAccountRestConnection(url, "f".repeat(26));
   const teamId = "Team0123456789012345678901",
     channelId = "c".repeat(26);
@@ -151,5 +159,58 @@ export async function checkResultTraversal(url: string) {
     owner.abort();
     source.close();
     await account.close();
+  }
+}
+
+function checkSearchHighlight() {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  function paint(message: string, terms: string) {
+    flushSync(() =>
+      root.render(
+        createElement(
+          PublishedLinkNavigation,
+          { value: { serverUrl: "https://example.test/", open: () => {} } },
+          createElement(PublishedPostBody, {
+            authorName: "Anna",
+            locale: "en",
+            message,
+            highlight: searchResultPatterns(terms).post(undefined),
+          }),
+        ),
+      ),
+    );
+    return Array.from(CSS.highlights?.get(searchHighlightName) ?? []);
+  }
+  try {
+    const ranges = paint(
+      "**win**dow and [win](https://example.test/)dow.",
+      "window",
+    );
+    if (
+      ranges.length !== 2 ||
+      ranges.some((range) => range.toString() !== "window") ||
+      !host.querySelector("strong") ||
+      !host.querySelector("a[href='https://example.test/']")
+    )
+      throw Error(
+        "The WebView could not paint both inline Markdown Search matches",
+      );
+    if (
+      paint("The next **light** result.", "light").map(String).join() !==
+      "light"
+    )
+      throw Error("The WebView retained the former Search ranges");
+    if (paint("The next **light** result.", "").length)
+      throw Error(
+        "The WebView retained Search highlighting after clearing the query",
+      );
+    console.log(
+      "Native Search highlights crossed inline Markdown and cleared on query change.",
+    );
+  } finally {
+    flushSync(() => root.unmount());
+    host.remove();
   }
 }

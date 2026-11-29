@@ -108,7 +108,13 @@ function Window({
       condition: (kind, value) =>
         kind === "author" && value === "anya" ? "Анна" : undefined,
     },
-    { channelId: null, open: vi.fn(), clear: vi.fn() },
+    {
+      open: vi.fn(),
+      clear: vi.fn(),
+      release: vi.fn((session) => session.close()),
+      cancelOpening: vi.fn(),
+      stop: vi.fn(),
+    },
   );
   return (
     <>
