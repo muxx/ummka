@@ -218,6 +218,7 @@ export function webviewServers(
   let pressWorkspaceBack: (() => Promise<void>) | undefined;
   let pressSearchImeBack: AndroidImeBack | undefined;
   let searchImeClosed = false;
+  let directoryImeClosed = false;
   let clipboard: ClipboardPolicyStep | undefined;
   let disconnect: Socket | undefined;
   let profileImageSocket: Socket | undefined;
@@ -2247,6 +2248,7 @@ export function webviewServers(
           "disconnect",
           "external-handoff",
           "search-ime-back",
+          "directory-ime-back",
           "attachment-search-input",
           "attachment-search-submit",
           "attachment-search-results",
@@ -2383,19 +2385,20 @@ export function webviewServers(
       )
         return;
       attachmentSearch = "results";
-    } else if (step === "search-ime-back") {
+    } else if (step === "search-ime-back" || step === "directory-ime-back") {
       const dismiss = pressSearchImeBack;
       const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
-      assert(
-        dismiss &&
-          point &&
-          backSteps[stepIndex] === "dialog" &&
-          !searchImeClosed,
-        "Unexpected Android search keyboard Back",
+      assert(dismiss && point);
+      const directory = step === "directory-ime-back";
+      assert.equal(
+        backSteps[stepIndex],
+        directory ? "directory-dialog" : "dialog",
       );
+      assert.equal(directory ? directoryImeClosed : searchImeClosed, false);
       if (!(await press(() => dismiss(Number(point[1]), Number(point[2])))))
         return;
-      searchImeClosed = true;
+      if (directory) directoryImeClosed = true;
+      else searchImeClosed = true;
     } else if (step?.startsWith("back-")) {
       assert.equal(step, "back-" + backSteps[stepIndex]);
       assert(
@@ -2404,6 +2407,11 @@ export function webviewServers(
       );
       if (step === "back-attachment-search" && assertAndroidIme)
         assert.equal(attachmentSearch, "results");
+      if (step === "back-directory-dialog" && pressSearchImeBack)
+        assert(
+          directoryImeClosed,
+          "Close the Android IME before the Join dialog",
+        );
       if (step === "back-dialog" && pressSearchImeBack)
         assert(
           searchImeClosed,
