@@ -34,6 +34,7 @@ fn person(index: usize, time: Option<i64>) -> ChannelProfile {
         remote_username: String::new(),
         name_observation: None,
         time_zone: None,
+        bot_description: None,
     }
 }
 fn lookup(ids: &[&str], names: &[&str]) -> ProfileQuery {
@@ -526,6 +527,157 @@ fn migrates_populated_format_54_without_inventing_a_timezone() {
     let saved = open(root.path()).read_profiles(&query).unwrap();
     assert_eq!(saved.profiles[ME], accepted);
     assert_eq!(saved.profiles[ME].time_zone.as_deref(), Some("UTC"));
+}
+
+#[test]
+fn bot_description_follows_full_observations_and_survives_reopening() {
+    let root = tempdir().unwrap();
+    let mut a = open(root.path());
+    let mut b = open(root.path());
+    let mut bot = person(1, Some(100));
+    bot.is_bot = true;
+    let text = "Сборка и проверка\n**Запуск** на следующей строке.";
+    bot.bot_description = Some(text.to_owned());
+    let query = lookup(&[&bot.id], &[&bot.username]);
+    store(&mut a, std::slice::from_ref(&bot)).unwrap();
+    let partial = ChannelProfile {
+        update_at: None,
+        bot_description: None,
+        ..bot.clone()
+    };
+    store(&mut b, &[partial]).unwrap();
+    assert_eq!(
+        b.read_profiles(&query).unwrap().profiles[&bot.id]
+            .bot_description
+            .as_deref(),
+        Some(text)
+    );
+
+    let stale = a.begin_profile_load().unwrap();
+    let requested = b.begin_profile_load().unwrap();
+    let cleared = ChannelProfile {
+        bot_description: None,
+        ..bot.clone()
+    };
+    let accepted = b
+        .store_profiles(requested, vec![cleared])
+        .unwrap()
+        .remove(0);
+    let delayed = a
+        .store_profiles(stale, vec![bot.clone()])
+        .unwrap()
+        .remove(0);
+    assert_eq!(delayed, accepted);
+    assert_eq!(accepted.bot_description, None);
+    assert_eq!(a.read_profiles(&query).unwrap().profiles[&bot.id], accepted);
+    let restored = store(&mut a, std::slice::from_ref(&bot)).unwrap().remove(0);
+    drop((a, b));
+    let mut cold = open(root.path());
+    let snapshot = cold.read_profiles(&query).unwrap();
+    assert_eq!(snapshot.usernames[&bot.username], bot.id);
+    assert_eq!(snapshot.profiles[&bot.id], restored);
+    assert_eq!(
+        snapshot.profiles[&bot.id].bot_description.as_deref(),
+        Some(text)
+    );
+    let abandoned = cold.begin_profile_load().unwrap();
+    HistoryDatabase::purge_account(root.path(), &account()).unwrap();
+    let next = Account::new(URL, "nnnnnnnnnnnnnnnnnnnnnnnnnn").unwrap();
+    let mut other = AccountHistory::open(root.path(), &next).unwrap();
+    assert_eq!(
+        other.read_profiles(&query).unwrap(),
+        ProfileLookup::default()
+    );
+    assert_eq!(
+        cold.store_profiles(abandoned, vec![bot]),
+        Err(HistoryError::StaleOwner)
+    );
+    assert_eq!(
+        other.read_profiles(&query).unwrap(),
+        ProfileLookup::default()
+    );
+}
+
+#[test]
+fn migrates_populated_profiles_through_format_56_and_preserves_new_values_from_old_clients() {
+    for version in [54, 55] {
+        let root = tempdir().unwrap();
+        let previous = &MIGRATIONS[..version];
+        let mut old = HistoryDatabase::open_with(root.path(), URL, previous).unwrap();
+        let owner = old.restore(&account()).unwrap();
+        old.write(&owner, |tx| {
+            tx.execute(
+                "INSERT INTO channel_profile(id,username,first_name,last_name,nickname,position,update_at,is_bot,is_guest,remote_username,name_observation)
+                 VALUES(?1,'build','Build','Bot','Runner','Engineer',100,1,0,'',NULL)",
+                [ME],
+            )?;
+            if version == 55 {
+                tx.execute("UPDATE channel_profile SET time_zone='Asia/Tokyo'", [])?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        drop(old);
+        if version == 55 {
+            let mut faulty: Vec<_> = previous
+                .iter()
+                .map(|migration| Migration {
+                    statements: migration.statements,
+                    objects: migration.objects,
+                })
+                .collect();
+            faulty.push(Migration {
+                statements: &[
+                    "ALTER TABLE channel_profile ADD COLUMN bot_description TEXT",
+                    "CREATE INDEX invalid_description ON missing_table(id)",
+                ],
+                objects: MIGRATIONS[55].objects,
+            });
+            assert!(matches!(
+                HistoryDatabase::open_with(root.path(), URL, &faulty),
+                Err(HistoryError::Storage)
+            ));
+            let mut old = HistoryDatabase::open_with(root.path(), URL, previous).unwrap();
+            assert_eq!(
+                old.restore(&account()).unwrap().generation,
+                owner.generation
+            );
+        }
+
+        let query = lookup(&[ME], &["build"]);
+        let mut upgraded = open(root.path());
+        assert_eq!(upgraded.owner.generation, owner.generation);
+        let original = upgraded.read_profiles(&query).unwrap();
+        let previous_profile = &original.profiles[ME];
+        assert_eq!(original.usernames["build"], ME);
+        assert_eq!(previous_profile.first_name, "Build");
+        assert_eq!(previous_profile.position, "Engineer");
+        assert_eq!(
+            previous_profile.time_zone.as_deref(),
+            (version == 55).then_some("Asia/Tokyo")
+        );
+        assert_eq!(previous_profile.bot_description, None);
+        let serialized = serde_json::to_value(previous_profile).unwrap();
+        assert!(serialized.get("botDescription").is_none());
+        assert_eq!(
+            serde_json::from_value::<ChannelProfile>(serialized).unwrap(),
+            *previous_profile
+        );
+        let described = ChannelProfile {
+            bot_description: Some("first\nsecond".to_owned()),
+            ..previous_profile.clone()
+        };
+        let saved = store(&mut upgraded, &[described]).unwrap().remove(0);
+        drop(upgraded);
+        assert!(matches!(
+            HistoryDatabase::open_with(root.path(), URL, previous),
+            Err(HistoryError::UnsupportedSchema)
+        ));
+        assert_eq!(
+            open(root.path()).read_profiles(&query).unwrap().profiles[ME],
+            saved
+        );
+    }
 }
 
 #[test]

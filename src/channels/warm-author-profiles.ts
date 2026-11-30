@@ -83,8 +83,16 @@ function withLatestObservedFields(row: ChannelProfile, other: ChannelProfile) {
     BigInt(row.nameObservation ?? "0") >= BigInt(other.nameObservation)
   )
     return row;
-  const { firstName, lastName, timeZone, nameObservation } = other;
-  return { ...row, firstName, lastName, timeZone, nameObservation };
+  const { firstName, lastName, timeZone, botDescription, nameObservation } =
+    other;
+  return {
+    ...row,
+    firstName,
+    lastName,
+    timeZone,
+    botDescription,
+    nameObservation,
+  };
 }
 
 function canReplaceWithSaved(

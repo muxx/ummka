@@ -23,6 +23,8 @@ pub struct ChannelProfile {
     pub name_observation: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_zone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_description: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -46,22 +48,23 @@ pub(crate) struct ProfileLoad {
 }
 
 const BY_ID: &str = "SELECT id, username, first_name, last_name, nickname, position, update_at,
-    delete_at, last_picture_update, is_bot, is_guest, remote_username, name_observation, time_zone
+    delete_at, last_picture_update, is_bot, is_guest, remote_username, name_observation, time_zone, bot_description
     FROM channel_profile WHERE id = ?1";
 const BY_NAME: &str = "SELECT id FROM channel_profile WHERE username = ?1 LIMIT 2";
 const UPSERT: &str = "INSERT INTO channel_profile(id, username, first_name, last_name, nickname, position,
-    update_at, delete_at, last_picture_update, is_bot, is_guest, remote_username, name_observation, time_zone)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+    update_at, delete_at, last_picture_update, is_bot, is_guest, remote_username, name_observation, time_zone, bot_description)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
     ON CONFLICT(id) DO UPDATE SET username=excluded.username, first_name=excluded.first_name,
     last_name=excluded.last_name, nickname=excluded.nickname, position=excluded.position,
     update_at=excluded.update_at, delete_at=excluded.delete_at, last_picture_update=excluded.last_picture_update,
     is_bot=excluded.is_bot, is_guest=excluded.is_guest, remote_username=excluded.remote_username,
-    name_observation=excluded.name_observation, time_zone=excluded.time_zone
+    name_observation=excluded.name_observation, time_zone=excluded.time_zone,
+    bot_description=excluded.bot_description
     WHERE excluded.update_at IS NOT NULL
       AND (channel_profile.update_at IS NULL OR excluded.update_at > channel_profile.update_at)";
 // Use the established profile observation order for fields that can change within one server revision.
 const UPDATE_OBSERVED_FIELDS: &str =
-    "UPDATE channel_profile SET first_name=?3,last_name=?4,name_observation=?5,time_zone=?6
+    "UPDATE channel_profile SET first_name=?3,last_name=?4,name_observation=?5,time_zone=?6,bot_description=?7
     WHERE id=?1 AND update_at=?2 AND (name_observation IS NULL OR name_observation < ?5)";
 
 impl ChannelProfile {
@@ -99,6 +102,7 @@ impl ChannelProfile {
                 .get::<_, Option<i64>>(12)?
                 .map(|order| order.to_string()),
             time_zone: row.get(13)?,
+            bot_description: row.get(14)?,
         })
     }
 }
@@ -151,6 +155,7 @@ impl AccountHistory {
                     profile.remote_username,
                     order,
                     profile.time_zone,
+                    profile.bot_description,
                 ])?;
                 profile.name_observation = None;
                 if let (Some(revision), Some(order)) = (profile.update_at, order) {
@@ -162,6 +167,7 @@ impl AccountHistory {
                             profile.last_name,
                             order,
                             profile.time_zone,
+                            profile.bot_description,
                         ])? != 0
                     {
                         profile.name_observation = Some(order.to_string());
@@ -171,6 +177,7 @@ impl AccountHistory {
                             profile.first_name = accepted.first_name;
                             profile.last_name = accepted.last_name;
                             profile.time_zone = accepted.time_zone;
+                            profile.bot_description = accepted.bot_description;
                             profile.name_observation = accepted.name_observation;
                         } else {
                             profile = accepted;
