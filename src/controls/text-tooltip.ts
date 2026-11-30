@@ -77,18 +77,24 @@ export function observeTextTooltips(target: Window) {
       left + (viewport?.width ?? document.documentElement.clientWidth);
     const bottom = top + (viewport?.height ?? target.innerHeight);
     tip.style.maxWidth = `${Math.min(280, right - left - 2 * edge)}px`;
+    tip.style.maxHeight = "";
     const rect = next.getBoundingClientRect();
-    const width = tip.offsetWidth;
-    const height = tip.offsetHeight;
     const above = rect.top - top - edge - gap;
     const below = bottom - rect.bottom - edge - gap;
-    if (height > Math.max(above, below)) {
+    const natural = tip.offsetHeight;
+    const up = natural <= above || (natural > below && above > below);
+    const room = up ? above : below;
+    if (room <= 0) {
       hide();
       return;
     }
+    tip.style.maxHeight = `${room}px`;
+    tip.scrollTop = 0;
+    const width = tip.offsetWidth;
+    const height = tip.offsetHeight;
     const x = (rect.left + rect.right - width) / 2;
     tip.style.left = `${Math.max(left + edge, Math.min(x, right - edge - width))}px`;
-    tip.style.top = `${height <= above ? rect.top - gap - height : rect.bottom + gap}px`;
+    tip.style.top = `${up ? rect.top - gap - height : rect.bottom + gap}px`;
   }
 
   function request(next: HTMLElement | null, immediate = false) {
@@ -169,16 +175,32 @@ export function observeTextTooltips(target: Window) {
   document.addEventListener(
     "keydown",
     (event) => {
-      if (event.key !== "Escape" || !shown()) return;
-      suppressed = source;
-      hide();
+      if (!shown()) return;
+      if (event.key === "Escape") {
+        suppressed = source;
+        hide();
+      } else if (
+        document.activeElement === source &&
+        tip.scrollHeight > tip.clientHeight &&
+        (event.key === "PageDown" || event.key === "PageUp")
+      ) {
+        tip.scrollTop +=
+          event.key === "PageDown" ? tip.clientHeight : -tip.clientHeight;
+      } else return;
       event.preventDefault();
       event.stopImmediatePropagation();
     },
     { signal, capture: true },
   );
   for (const event of ["pointerdown", "scroll"])
-    document.addEventListener(event, hide, { signal, capture: true });
+    document.addEventListener(
+      event,
+      (event) => {
+        if (!(event.target instanceof Node && tip.contains(event.target)))
+          hide();
+      },
+      { signal, capture: true },
+    );
   target.addEventListener("resize", hide, { signal });
   target.addEventListener("blur", hide, { signal });
   return () => {

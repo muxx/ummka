@@ -336,20 +336,24 @@ function Badge({
   const consumed = useRef(false);
   const node = useRef<HTMLButtonElement>(null);
   const current = useRef(scope.isCurrent);
-  const names = (post.reactions ?? empty)
-    .filter((row) => row.emojiName === name && row.userId !== scope.userId)
-    .flatMap((row) => scope.participant(row.userId)?.name ?? []);
+  const actors = new Set(
+    (post.reactions ?? empty)
+      .filter((row) => row.emojiName === name && row.userId !== scope.userId)
+      .map((row) => row.userId),
+  );
+  const names = [...actors].flatMap((id) => scope.participant(id)?.name || []);
   if (own) names.unshift(scope.text.you);
-  const otherCount = count - names.length;
+  const totalParticipants = actors.size + Number(own);
+  const otherCount = totalParticipants - names.length;
   const people = [
     ...names,
     ...(otherCount ? [scope.text.others(otherCount)] : []),
   ].join(", ");
   const label = scope.text.reaction(name, count, people);
-  const visibleNames = names.slice(0, 3);
-  const remaining = count - visibleNames.length;
+  const visibleNames = names.slice(0, 32);
+  const remaining = totalParticipants - visibleNames.length;
   const participantHint = !visibleNames.length
-    ? scope.text.participantCount(count)
+    ? scope.text.participantCount(totalParticipants)
     : remaining > 0
       ? `${visibleNames.join(", ")} ${scope.text.andOthers(remaining)}`
       : participantLists[scope.language].format(visibleNames);

@@ -20,6 +20,7 @@ afterEach(() => {
   document.body.replaceChildren();
   document.documentElement.removeAttribute("data-keyboard-navigation");
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -158,5 +159,43 @@ test("updates a visible label and removes it when the source is replaced", async
   expect(tip.textContent).toBe("New");
   trigger.remove();
   await Promise.resolve();
+  expect(tip.hidden).toBe(true);
+});
+
+test("keeps tall content reachable in a short window without moving source focus", () => {
+  vi.stubGlobal("visualViewport", {
+    offsetLeft: 0,
+    offsetTop: 0,
+    width: 360,
+    height: 360,
+  });
+  vi.spyOn(tip, "offsetHeight", "get").mockImplementation(() =>
+    Math.min(500, Number.parseFloat(tip.style.maxHeight) || Infinity),
+  );
+  vi.spyOn(tip, "clientHeight", "get").mockReturnValue(162);
+  vi.spyOn(tip, "scrollHeight", "get").mockReturnValue(500);
+  const trigger = button("A long list of participants");
+  document.documentElement.setAttribute("data-keyboard-navigation", "");
+  trigger.focus();
+  expect(tip.hidden).toBe(false);
+  expect(tip.style.maxHeight).toBe("162px");
+  expect(tip.style.top).toBe("190px");
+  for (const [key, top] of [
+    ["PageDown", 162],
+    ["PageUp", 0],
+  ] as const) {
+    const event = new KeyboardEvent("keydown", {
+      key,
+      bubbles: true,
+      cancelable: true,
+    });
+    trigger.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(tip.scrollTop).toBe(top);
+    expect(document.activeElement).toBe(trigger);
+  }
+  tip.dispatchEvent(new Event("scroll"));
+  expect(tip.hidden).toBe(false);
+  trigger.dispatchEvent(new Event("scroll"));
   expect(tip.hidden).toBe(true);
 });

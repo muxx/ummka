@@ -143,6 +143,7 @@ function mount(
     direct?: "D" | "G";
     directProfile?: ReturnType<typeof channelProfile>;
     additionalProfiles?: ReturnType<typeof channelProfile>[];
+    additionalPosts?: readonly LocalPost[];
     secondAuthor?: string;
     rootAuthor?: string;
     pending?: PendingPost;
@@ -233,6 +234,7 @@ function mount(
       rootId: null,
       messageSource: null,
     });
+  rows.push(...(options.additionalPosts ?? []));
   const { message: replyMessage, attachments: replyFiles } =
     options.contents ?? {};
   const redactedFileCount = replyFiles?.redactedFileCount;
@@ -4378,6 +4380,54 @@ function fixtureReaction(
     remoteId: "",
   };
 }
+
+test.each([
+  { total: 32, known: 32, duplicate: true, more: 0 },
+  { total: 33, known: 33, duplicate: false, more: 1 },
+  { total: 33, known: 31, duplicate: true, more: 2 },
+])(
+  "the reaction hint shows up to 32 names out of $total unique participants",
+  async ({ total, known, duplicate, more }) => {
+    const people = Array.from({ length: total }, (_, index) =>
+      channelProfile({
+        id: `participant${index}`.padEnd(26, "a"),
+        username: `actor-${index + 1}`,
+        firstName: index < 2 ? "Shared name" : `Participant ${index + 1}`,
+      }),
+    );
+    const rows = people.map((person) =>
+      fixtureReaction(root.id, "wave", person.id),
+    );
+    if (duplicate) rows.unshift(rows[0]);
+    mount(true, true, {
+      directoryPermissions: ["add_reaction", "remove_reaction"],
+      reactions: rows,
+      directProfile: people[0],
+      additionalProfiles: people.slice(1, known),
+      additionalPosts: people.map((person, index) => ({
+        ...root,
+        id: `participantpost${index}`.padEnd(26, "a"),
+        userId: person.id,
+        createAt: root.createAt - index - 1,
+        message: `Cached author ${index + 1}`,
+        messageSource: null,
+        rootId: null,
+      })),
+    });
+    const badge = await screen.findByRole("button", {
+      name: /^Reaction wave,/,
+    });
+    const visible = people
+      .slice(0, Math.min(known, 32))
+      .map((person) => person.firstName);
+    const expected = more
+      ? `${visible.join(", ")} and ${more} more`
+      : new Intl.ListFormat("en").format(visible);
+    await waitFor(() =>
+      expect(badge.getAttribute("data-tooltip")).toBe(expected),
+    );
+  },
+);
 
 test("a sole optimistic removal moves focus to an available action and keeps exact names", async () => {
   const eyes = fixtureReaction(root.id, "eyes");
