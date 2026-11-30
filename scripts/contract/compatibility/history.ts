@@ -100,6 +100,7 @@ import { checkMobileFilePolicy } from "./mobile-file-policy.ts";
 import { checkNamedRoutes } from "./named-channel.ts";
 import { checkOwnChannelJoinRequests } from "./own-channel-join-request.ts";
 import { checkOwnProfileFields } from "./own-profile-fields.ts";
+import { checkPostAcknowledgementRefusals } from "./post-acknowledgements.ts";
 import { checkPostAttributionPriority } from "./post-attribution-priority.ts";
 import {
   checkPostCollections,
@@ -2065,6 +2066,12 @@ await checkPublishedPostPriority(
 );
 await checkCommands(session, team.id, channelId, version);
 assert.ok(!reader.roles.split(" ").includes("system_admin"));
+await checkPostAcknowledgementRefusals(
+  base,
+  { userId: reader.id, token: readerToken },
+  { postId: image.id, channelId },
+  version,
+);
 await checkScheduleRefusals(
   base,
   token,

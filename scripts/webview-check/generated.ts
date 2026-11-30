@@ -63,6 +63,7 @@ import { checkOwnDraftEvents } from "./own-draft-events.ts";
 import { checkOwnMembershipEvents } from "./own-membership-events.ts";
 import { checkOwnPresenceIndicator } from "./own-presence-indicator.tsx";
 import { checkOwnStatusWrite } from "./own-status-write.ts";
+import { checkPostAcknowledgements } from "./post-acknowledgements.ts";
 import { checkCollectionRemoval } from "./post-collections.ts";
 import { checkPostContext } from "./post-context.ts";
 import { checkPostMutations } from "./post-mutations.ts";
@@ -1209,6 +1210,9 @@ export async function checkGeneratedRequests(ports: string[]) {
         userId,
         observed,
       ),
+    );
+    await fixtureStep("signed-post-acknowledgements", () =>
+      checkPostAcknowledgements(accountPrefix, userId),
     );
     await fixtureStep("signed-scheduled-posts", () =>
       checkScheduledPosts(accountPrefix, true),

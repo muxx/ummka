@@ -49,6 +49,7 @@ import { originalViewerServer } from "./original-viewer-server.ts";
 import { ownDraftEventsFixture } from "./own-draft-events.ts";
 import { ownPresenceFixture } from "./own-presence-indicator.ts";
 import { respondToOwnStatusWrite } from "./own-status-write.ts";
+import { postAcknowledgementsFixture } from "./post-acknowledgements.ts";
 import { collectionFixture } from "./post-collections.ts";
 import { respondToPostContext } from "./post-context.ts";
 import { respondToPostMutation } from "./post-mutations.ts";
@@ -385,6 +386,11 @@ export function webviewServers(
   const settings = new Map<string, ServerResponse>();
   const entrySettings = new Map<string, ServerResponse>();
   const userId = "Abc01234567890123456789012";
+  const postAcknowledgements = postAcknowledgementsFixture(
+    "/team/chat",
+    userId,
+    "fixture-prefixed-session",
+  );
   const scheduledPosts = scheduledPostsFixture(
     "/team/chat",
     userId,
@@ -964,6 +970,7 @@ export function webviewServers(
     }
     const url = new URL(req.url ?? "/", "https://localhost");
     if (await formattingPreferences(req, res, url)) return;
+    if (await postAcknowledgements.handle(req, res, url)) return;
     if (await scheduledPosts.handle(req, res, url)) return;
     if (await storedSchedule.handle(req, res, url)) return;
     if (await openSchedule.handle(req, res, url)) return;
@@ -4207,6 +4214,7 @@ export function webviewServers(
           "Missing native system-link request " + read,
         );
       windowEvents.verify();
+      postAcknowledgements.verify();
       scheduledPosts.verify();
       storedSchedule.verify();
       openSchedule.verify();

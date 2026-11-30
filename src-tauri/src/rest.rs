@@ -1070,6 +1070,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn post_acknowledgements_require_the_signed_self_route_and_empty_write() {
+        let base = "https://fixture.test/team/chat";
+        let user = "u".repeat(26);
+        let post = "p".repeat(26);
+        let route = format!("/api/v4/users/me/posts/{post}/ack");
+        let sessions = AccountSessions::default();
+        sessions.activate(base, &user, "test-token").await.unwrap();
+        let anonymous = RestConnection::new(base).unwrap();
+        let signed = RestConnection::new(base)
+            .unwrap()
+            .for_account(&sessions, &user)
+            .await
+            .unwrap();
+        let request = |method, address: &str| Request::new(method, Url::parse(address).unwrap());
+        use reqwest::Method as M;
+        for method in [M::POST, M::DELETE] {
+            let address = format!("{base}{route}");
+            let mut valid = request(method.clone(), &address);
+            assert!(signed.check_request(&valid).is_ok());
+            assert_eq!(
+                anonymous.check_request(&valid),
+                Err(TransportError::OperationDenied)
+            );
+            *valid.body_mut() = Some("{}".into());
+            assert_eq!(
+                signed.check_request(&valid),
+                Err(TransportError::OperationDenied)
+            );
+            for invalid in [
+                format!("{base}{}", route.replace("/me/", &format!("/{user}/"))),
+                format!("{base}{}", route.replace(&post, "short")),
+                format!("{address}?unused=true"),
+                format!("{address}/extra"),
+            ] {
+                assert_eq!(
+                    signed.check_request(&request(method.clone(), &invalid)),
+                    Err(TransportError::OperationDenied),
+                );
+            }
+            assert_eq!(
+                signed.check_request(&request(
+                    method,
+                    &format!("https://fixture.test/other{route}")
+                )),
+                Err(TransportError::OutsideInstallation),
+            );
+            assert_eq!(
+                signed.check_request(&request(M::GET, &address)),
+                Err(TransportError::OperationDenied),
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn scheduled_posts_are_only_the_four_signed_installation_routes() {
         let base = "https://fixture.test/team/chat";
         let user = "u".repeat(26);

@@ -1140,6 +1140,7 @@ test("opens a native account by installation and user ID", async () => {
   });
   expect(Object.keys(connection).sort()).toEqual([
     "acquireOriginal",
+    "addOwnPostAcknowledgement",
     "addOwnReaction",
     "applyChannelPostEvents",
     "basePath",
@@ -1282,6 +1283,7 @@ test("opens a native account by installation and user ID", async () => {
     "rememberRecentManualSchedule",
     "rememberTeamSearch",
     "removeCustomCategory",
+    "removeOwnPostAcknowledgement",
     "removeOwnReaction",
     "reopenKnownConversation",
     "replaceSidebarSelection",

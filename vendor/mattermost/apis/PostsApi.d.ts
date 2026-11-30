@@ -4,6 +4,7 @@ import { type CreatePostRequest } from '../models/CreatePostRequest.js';
 import { type FileInfo } from '../models/FileInfo.js';
 import { type PatchPostRequest } from '../models/PatchPostRequest.js';
 import { type Post } from '../models/Post.js';
+import { type PostAcknowledgement } from '../models/PostAcknowledgement.js';
 import { type PostInfo } from '../models/PostInfo.js';
 import { type PostList } from '../models/PostList.js';
 import { type PostListWithSearchMatches } from '../models/PostListWithSearchMatches.js';
@@ -14,6 +15,10 @@ import { type StatusOK } from '../models/StatusOK.js';
 export interface CreatePostOperationRequest {
     createPostRequest: CreatePostRequest;
     setOnline?: boolean;
+}
+export interface DeleteAcknowledgementForPostRequest {
+    userId: string;
+    postId: string;
 }
 export interface DeletePostRequest {
     postId: string;
@@ -70,6 +75,10 @@ export interface PatchPostOperationRequest {
 export interface PinPostRequest {
     postId: string;
 }
+export interface SaveAcknowledgementForPostRequest {
+    userId: string;
+    postId: string;
+}
 export interface SearchPostsOperationRequest {
     teamId: string;
     searchPostsRequest: SearchPostsRequest;
@@ -89,6 +98,9 @@ export declare class PostsApi extends runtime.BaseAPI {
     createPostRequestOpts(requestParameters: CreatePostOperationRequest): Promise<runtime.RequestOpts>;
     createPostRaw(requestParameters: CreatePostOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Post>>;
     createPost(requestParameters: CreatePostOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Post>;
+    deleteAcknowledgementForPostRequestOpts(requestParameters: DeleteAcknowledgementForPostRequest): Promise<runtime.RequestOpts>;
+    deleteAcknowledgementForPostRaw(requestParameters: DeleteAcknowledgementForPostRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<StatusOK>>;
+    deleteAcknowledgementForPost(requestParameters: DeleteAcknowledgementForPostRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<StatusOK>;
     deletePostRequestOpts(requestParameters: DeletePostRequest): Promise<runtime.RequestOpts>;
     deletePostRaw(requestParameters: DeletePostRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<StatusOK>>;
     deletePost(requestParameters: DeletePostRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<StatusOK>;
@@ -119,6 +131,9 @@ export declare class PostsApi extends runtime.BaseAPI {
     pinPostRequestOpts(requestParameters: PinPostRequest): Promise<runtime.RequestOpts>;
     pinPostRaw(requestParameters: PinPostRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<StatusOK>>;
     pinPost(requestParameters: PinPostRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<StatusOK>;
+    saveAcknowledgementForPostRequestOpts(requestParameters: SaveAcknowledgementForPostRequest): Promise<runtime.RequestOpts>;
+    saveAcknowledgementForPostRaw(requestParameters: SaveAcknowledgementForPostRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<PostAcknowledgement>>;
+    saveAcknowledgementForPost(requestParameters: SaveAcknowledgementForPostRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<PostAcknowledgement>;
     searchPostsRequestOpts(requestParameters: SearchPostsOperationRequest): Promise<runtime.RequestOpts>;
     searchPostsRaw(requestParameters: SearchPostsOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<PostListWithSearchMatches>>;
     searchPosts(requestParameters: SearchPostsOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<PostListWithSearchMatches>;
