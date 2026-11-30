@@ -97,10 +97,7 @@
   color: var(--canvas);
 }
 .own-profile-card-body {
-  display: grid;
   justify-items: start;
-  gap: 12px;
-  padding: 12px var(--dialog-inset) 16px;
 }
 .own-profile-card-body > .own-profile-saved:empty {
   display: none;

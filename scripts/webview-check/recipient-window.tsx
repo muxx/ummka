@@ -224,6 +224,35 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
         name: "Profile",
       });
       await within(card).findByText("@north", { exact: true });
+      const inset = window.innerWidth <= 740 ? 16 : 20;
+      const body = card
+        .querySelector(".profile-card-body")
+        ?.getBoundingClientRect();
+      const avatar = card
+        .querySelector(".profile-card-avatar")
+        ?.getBoundingClientRect();
+      const name = within(card)
+        .getByRole("heading", { level: 3 })
+        .getBoundingClientRect();
+      const action = within(card)
+        .getByRole("button", { name: "Send message" })
+        .getBoundingClientRect();
+      if (
+        !body ||
+        !avatar ||
+        [
+          avatar.top - body.top - inset,
+          avatar.left - body.left - inset,
+          body.right - action.right - inset,
+          body.bottom - action.bottom - inset,
+          avatar.top - name.top,
+          avatar.width - 54,
+          avatar.height - 54,
+        ].some((difference) => Math.abs(difference) > 1)
+      )
+        throw Error(
+          "The participant card lost its uniform insets or top-aligned avatar",
+        );
       await press("reaction-profile-back-list");
       await waitFor(() => {
         if (

@@ -960,7 +960,11 @@ function ReactionPeople({
         back();
       }}
     >
-      <header className={profile ? undefined : "post-reaction-people-heading"}>
+      <header
+        className={
+          profile ? "window-dialog__heading" : "post-reaction-people-heading"
+        }
+      >
         {profile && (
           <button
             type="button"

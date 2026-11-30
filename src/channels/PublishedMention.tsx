@@ -1,28 +1,18 @@
-import {
-  createContext,
-  useContext,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
-import { createPortal } from "react-dom";
+import { createContext, useContext } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
+import {
+  type ProfileTriggerScope,
+  useProfileTrigger,
+} from "./ParticipantProfileDialog.tsx";
 import {
   type PublishedMention as Mention,
   mentionDisplayName,
   publishedMentionTarget,
 } from "./published-mentions.ts";
-import { ReactionParticipantProfile } from "./ReactionParticipantProfile.tsx";
 import type { PublishedGroupScope } from "./use-published-mention-groups.ts";
-import type { ReactionProfileDestination } from "./use-published-reactions.ts";
-import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
-export type MentionProfiles = {
-  account: WorkspaceConnection;
-  route: string;
-  userId: string;
-  online: boolean;
+export type MentionProfiles = ProfileTriggerScope & {
   names: ReadonlySet<string>;
   unmatched: (name: string) => boolean;
   groupsRequested: ReadonlySet<string>;
@@ -30,8 +20,6 @@ export type MentionProfiles = {
   groupScope: (channelId: string) => PublishedGroupScope | null;
   person: (name: string) => ChannelProfile | undefined;
   group: (name: string) => { id: string; handle: string } | undefined;
-  destination: ReactionProfileDestination;
-  dialog: (element: HTMLDialogElement | null) => void;
 };
 export const PublishedMentionProfiles = createContext<MentionProfiles | null>(
   null,
@@ -134,15 +122,7 @@ function MentionButton({
   scope: MentionProfiles;
   locale: EntryLanguage;
 }) {
-  const [opening, setOpening] = useState<{
-    account: MentionProfiles["account"];
-    origin: HTMLButtonElement;
-  }>();
-  const origin =
-    opening?.account === scope.account ? opening.origin : undefined;
-  useLayoutEffect(() => {
-    if (opening && !origin) setOpening(undefined);
-  }, [opening, origin]);
+  const { open, card } = useProfileTrigger(profile.id, scope, locale, true);
   const display = mentionDisplayName(profile, scope.destination.format);
   return (
     <>
@@ -155,103 +135,11 @@ function MentionButton({
         aria-haspopup="dialog"
         aria-description={literal !== display ? literal : undefined}
         data-tooltip={literal !== display ? literal : undefined}
-        onClick={(event) => {
-          if (!scope.account.lifetime.aborted)
-            setOpening({ account: scope.account, origin: event.currentTarget });
-        }}
+        onClick={(event) => open?.(event.currentTarget)}
       >
         <bdi>{display}</bdi>
       </button>
-      {origin && (
-        <MentionProfileDialog
-          origin={origin}
-          id={profile.id}
-          scope={scope}
-          locale={locale}
-          onClose={() => setOpening(undefined)}
-        />
-      )}
+      {card}
     </>
-  );
-}
-
-const labels = {
-  en: { profile: "Profile", close: "Close" },
-  ru: { profile: "Профиль", close: "Закрыть" },
-};
-
-function MentionProfileDialog({
-  origin,
-  id,
-  scope,
-  locale,
-  onClose,
-}: {
-  origin: HTMLButtonElement;
-  id: string;
-  scope: MentionProfiles;
-  locale: EntryLanguage;
-  onClose: () => void;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const closeButton = useRef<HTMLButtonElement>(null);
-  const restore = useRef(false);
-  const register = scope.dialog;
-  useLayoutEffect(() => {
-    const element = dialog.current;
-    if (!element) return;
-    element.showModal();
-    register(element);
-    closeButton.current?.focus({ preventScroll: true });
-    return () => {
-      element.close();
-      register(null);
-      if (restore.current && origin.isConnected)
-        origin.focus({ preventScroll: true });
-    };
-  }, [origin, register]);
-
-  function dismiss() {
-    restore.current = true;
-    onClose();
-  }
-  const text = labels[locale];
-  return createPortal(
-    <dialog
-      ref={dialog}
-      className="directory-join-dialog reaction-profile-dialog"
-      aria-label={text.profile}
-      onCancel={(event) => {
-        event.preventDefault();
-        dismiss();
-      }}
-    >
-      <header>
-        <h2>{text.profile}</h2>
-        <button
-          type="button"
-          ref={closeButton}
-          className="directory-join-close"
-          aria-label={text.close}
-          onClick={dismiss}
-        >
-          <span aria-hidden="true">×</span>
-        </button>
-      </header>
-      <ReactionParticipantProfile
-        account={scope.account}
-        userId={scope.userId}
-        language={locale}
-        id={id}
-        online={scope.online}
-        destination={{
-          ...scope.destination,
-          choose: (room) => scope.destination.choose(room, origin),
-        }}
-        dismiss={onClose}
-        revoke={onClose}
-      />
-    </dialog>,
-    document.body,
   );
 }

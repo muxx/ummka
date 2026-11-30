@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -7,10 +8,14 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { createPortal } from "react-dom";
 import type { EntryLanguage } from "../entry/language.ts";
+import { OwnProfileWindow } from "../entry/OwnProfileWindow.tsx";
+import { ownProfileCopy } from "../entry/own-profile-copy.ts";
 import { teammateName } from "../mattermost/channel-profiles.ts";
-import { ProfileCardIdentity } from "./ProfileCard.tsx";
+import { ProfileCard, ProfileCardSettings } from "./ProfileCard.tsx";
 import { startConversationCopy } from "./start-conversation-copy.ts";
+import { currentBadge, type OwnPresence } from "./use-own-presence.ts";
 import type { ReactionProfileDestination } from "./use-published-reactions.ts";
 import { useRecipientConversationOpening } from "./use-recipient-conversation-opening.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -82,6 +87,10 @@ export function ReactionParticipantProfile({
   revoke: () => void;
 }) {
   const text = copy[language];
+  const settings = useContext(ProfileCardSettings);
+  const self = id === userId;
+  const [editing, setEditing] = useState(false);
+  const afterEditing = useRef(false);
   const recipientText = startConversationCopy[language];
   const body = useRef<HTMLDivElement>(null);
   const actionButton = useRef<HTMLButtonElement>(null);
@@ -164,6 +173,21 @@ export function ReactionParticipantProfile({
     person && !unavailable
       ? teammateName(person, destination.format)
       : undefined;
+  const presence = useParticipantPresence(
+    account.presence,
+    name &&
+      online &&
+      settings.workspace?.policy.server.value?.userStatusesEnabled === true
+      ? id
+      : undefined,
+    self,
+    destination.sessionIssue,
+  );
+  useLayoutEffect(() => {
+    if (editing || !afterEditing.current) return;
+    afterEditing.current = false;
+    actionButton.current?.focus({ preventScroll: true });
+  }, [editing]);
   const heading =
     name ??
     (unavailable
@@ -197,15 +221,19 @@ export function ReactionParticipantProfile({
     if (unavailable) stop();
   }, [unavailable, stop]);
   const busy = opening.kind === "creating" || opening.kind === "checking";
-  const actionable = Boolean(name && online && !busy);
+  const actionable = Boolean(
+    name && (self ? settings.workspace : online && !busy),
+  );
   const unconfirmed =
     (opening.kind === "missing" || opening.kind === "checking") &&
     "recipientId" in opening.target;
-  const action = unconfirmed
-    ? text.check
-    : opening.kind === "missing"
-      ? recipientText.reopen
-      : text.message;
+  const action = self
+    ? ownProfileCopy[language].edit
+    : unconfirmed
+      ? text.check
+      : opening.kind === "missing"
+        ? recipientText.reopen
+        : text.message;
   const progress = {
     creating: recipientText.creating,
     checking: unconfirmed ? text.checking : recipientText.adding,
@@ -220,14 +248,26 @@ export function ReactionParticipantProfile({
     pick: opening.kind === "pick" ? opening.problem : undefined,
   }[opening.kind];
   return (
-    <div className="reaction-profile-body" ref={body}>
-      <ProfileCardIdentity
-        name={name}
-        profile={person ?? undefined}
-        title={heading}
-        username={name ? person?.username : undefined}
-        note={note}
-      />
+    <ProfileCard
+      className="reaction-profile-body"
+      body={body}
+      name={name}
+      profile={name ? (person ?? undefined) : undefined}
+      title={heading}
+      username={name ? person?.username : undefined}
+      note={note}
+      language={language}
+      presence={presence}
+      description={
+        name && !self
+          ? person?.isBot
+            ? person.botDescription
+            : person?.position
+          : undefined
+      }
+      readerZone={settings.readerZone}
+      timeZone={name && !self ? person?.timeZone : undefined}
+    >
       {!unavailable && (
         <>
           <button
@@ -237,7 +277,9 @@ export function ReactionParticipantProfile({
             aria-disabled={!actionable || undefined}
             aria-busy={busy || undefined}
             onClick={() => {
-              if (actionable) void recipient.open([id]);
+              if (!actionable) return;
+              if (self) setEditing(true);
+              else void recipient.open([id]);
             }}
           >
             {action}
@@ -257,6 +299,53 @@ export function ReactionParticipantProfile({
           )}
         </>
       )}
-    </div>
+      {!unavailable &&
+        editing &&
+        person &&
+        settings.workspace &&
+        createPortal(
+          <OwnProfileWindow
+            workspace={settings.workspace}
+            cached={person}
+            language={language}
+            editorOnly
+            onSaved={() => void observation?.retry(online)}
+            back={() => {
+              afterEditing.current = true;
+              setEditing(false);
+            }}
+            close={dismiss}
+          />,
+          document.body,
+        )}
+    </ProfileCard>
   );
+}
+
+function useParticipantPresence(
+  store: WorkspaceConnection["presence"],
+  id: string | undefined,
+  self: boolean,
+  sessionIssue: ReactionProfileDestination["sessionIssue"],
+) {
+  const [result, setResult] = useState<{
+    store: typeof store;
+    id: string;
+    value?: OwnPresence;
+  }>();
+  useEffect(() => {
+    if (!id || !store || store.closed) return;
+    return store.watch([id], (issue) => {
+      const value = issue ? undefined : currentBadge(store.get(id));
+      setResult({
+        store,
+        id,
+        value: !self && value === "invisible" ? "offline" : value,
+      });
+      if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
+    });
+  }, [store, id, self, sessionIssue]);
+  return result && result.store === store && result.id === id
+    ? result.value
+    : undefined;
 }

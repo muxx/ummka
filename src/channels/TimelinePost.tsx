@@ -8,10 +8,14 @@ import {
   PostVerificationLine,
 } from "./OwnPublishedPost.tsx";
 import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
+import { useProfileTrigger } from "./ParticipantProfileDialog.tsx";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedAttachments } from "./PublishedAttachments.tsx";
-import type { MentionProfiles } from "./PublishedMention.tsx";
+import {
+  type MentionProfiles,
+  PublishedMentionProfiles,
+} from "./PublishedMention.tsx";
 import { PublishedPostActions } from "./PublishedPostActions.tsx";
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import { PublishedPostReactions } from "./PublishedPostReactions.tsx";
@@ -242,6 +246,19 @@ export function TimelinePost({
   );
   const verification =
     !stored.outgoing && own ? own.verifications.get(stored.id) : undefined;
+  const post: TimelineMessage =
+    !stored.outgoing &&
+    reading?.kind === "post" &&
+    reading.post.updateAt >= stored.updateAt
+      ? { ...reading.post, localId: stored.localId }
+      : stored;
+  const person = author(post.userId);
+  const workspaceProfiles = useContext(PublishedMentionProfiles);
+  const { open: openProfile, card: authorCard } = useProfileTrigger(
+    !continuation && !post.outgoing ? person?.profile?.id : undefined,
+    mentionProfiles === undefined ? workspaceProfiles : mentionProfiles,
+    locale,
+  );
   if (reading?.kind === "removed") return null;
   if (reading?.kind === "deleted" || reading?.kind === "unavailable") {
     return (
@@ -259,14 +276,7 @@ export function TimelinePost({
       </article>
     );
   }
-  const post: TimelineMessage =
-    !stored.outgoing &&
-    reading?.kind === "post" &&
-    reading.post.updateAt >= stored.updateAt
-      ? { ...reading.post, localId: stored.localId }
-      : stored;
   const showHistory = !post.outgoing && own?.controls(post).history;
-  const person = author(post.userId);
   const name = person?.name || (post.outgoing && ownName) || text.unknown;
   const avatar = person?.avatar ?? (
     <ProfileAvatar profile={person?.profile}>
@@ -337,8 +347,20 @@ export function TimelinePost({
               continuation ? "timeline-continuation-author" : undefined
             }
           >
-            {name}
+            {openProfile ? (
+              <button
+                type="button"
+                className="timeline-author-profile"
+                aria-haspopup="dialog"
+                onClick={(event) => openProfile(event.currentTarget)}
+              >
+                {name}
+              </button>
+            ) : (
+              name
+            )}
           </strong>
+          {authorCard}
           {person?.isBot && !continuation && (
             <span className="timeline-bot">{text.bot}</span>
           )}

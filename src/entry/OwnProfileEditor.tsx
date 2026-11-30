@@ -414,6 +414,8 @@ export function OwnProfileEditor({
       aria-labelledby={id}
       onCancel={(event) => {
         event.preventDefault();
+        // The profile card can remain open behind this dialog in a separate portal.
+        event.stopPropagation();
         dismiss();
       }}
     >

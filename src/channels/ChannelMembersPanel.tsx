@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   type NameFormat,
@@ -10,7 +10,9 @@ import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import type { Member, PageReading } from "./channel-list-reading.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
+import { useProfileTrigger } from "./ParticipantProfileDialog.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
+import { PublishedMentionProfiles } from "./PublishedMention.tsx";
 import { initials } from "./profile-initials.ts";
 import { useChannelListControls } from "./use-channel-list-controls.tsx";
 import { useChannelListPages } from "./use-channel-list-pages.ts";
@@ -200,33 +202,14 @@ export function ChannelMembersPanel({
             {controls.top}
             {online && rows.length > 0 && (
               <ul className="channel-member-list">
-                {rows.map((row) => {
-                  const memberName = teammateName(row.profile, nameFormat);
-                  return (
-                    <li
-                      key={row.profile.id}
-                      data-channel-list-row={row.profile.id}
-                      tabIndex={-1}
-                    >
-                      <span aria-hidden="true" className="timeline-avatar">
-                        <ProfileAvatar profile={row.profile}>
-                          {initials(memberName)}
-                        </ProfileAvatar>
-                      </span>
-                      <div>
-                        <strong>{memberName}</strong>
-                        {(row.schemeGuest || row.profile.isGuest) && (
-                          <small className="channel-member-guest">
-                            {t.guest}
-                          </small>
-                        )}
-                        <span className="channel-member-handle">
-                          @{row.profile.username}
-                        </span>
-                      </div>
-                    </li>
-                  );
-                })}
+                {rows.map((row) => (
+                  <MemberRow
+                    key={row.profile.id}
+                    row={row}
+                    language={language}
+                    nameFormat={nameFormat}
+                  />
+                ))}
               </ul>
             )}
             {controls.bottom}
@@ -234,5 +217,50 @@ export function ChannelMembersPanel({
         </ChannelListPosition>
       </div>
     </aside>
+  );
+}
+
+function MemberRow({
+  row,
+  language,
+  nameFormat,
+}: {
+  row: Member;
+  language: EntryLanguage;
+  nameFormat: NameFormat;
+}) {
+  const scope = useContext(PublishedMentionProfiles);
+  const { open, card } = useProfileTrigger(row.profile.id, scope, language);
+  const name = teammateName(row.profile, nameFormat);
+  const content = (
+    <>
+      <span aria-hidden="true" className="timeline-avatar">
+        <ProfileAvatar profile={row.profile}>{initials(name)}</ProfileAvatar>
+      </span>
+      <span>
+        <strong>{name}</strong>
+        {(row.schemeGuest || row.profile.isGuest) && (
+          <small className="channel-member-guest">{copy[language].guest}</small>
+        )}
+        <span className="channel-member-handle">@{row.profile.username}</span>
+      </span>
+    </>
+  );
+  return (
+    <li data-channel-list-row={row.profile.id} tabIndex={-1}>
+      {open ? (
+        <button
+          className="channel-member-row"
+          type="button"
+          aria-haspopup="dialog"
+          onClick={(event) => open(event.currentTarget)}
+        >
+          {content}
+        </button>
+      ) : (
+        <span className="channel-member-row">{content}</span>
+      )}
+      {card}
+    </li>
   );
 }

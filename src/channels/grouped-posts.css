@@ -1,10 +1,12 @@
 .channel-timeline .timeline-post {
-  grid-template-columns: 34px minmax(0, 1fr);
-  padding-inline: clamp(12px, min(2.1vw, 5%), 34px);
+  --timeline-author-avatar: 34px;
+  --timeline-message-gutter: clamp(12px, min(2.1vw, 5%), 34px);
+  grid-template-columns: var(--timeline-author-avatar) minmax(0, 1fr);
+  padding-inline: var(--timeline-message-gutter);
 }
 .channel-timeline .timeline-post > .timeline-avatar {
-  width: 34px;
-  height: 34px;
+  width: var(--timeline-author-avatar);
+  height: var(--timeline-author-avatar);
   border-radius: 10px;
 }
 .thread-feed {
@@ -16,11 +18,16 @@
   --thread-clock-glyphs: 8.25ch;
 }
 .thread-feed .timeline-post {
+  --timeline-author-avatar: 29px;
+  --timeline-message-gutter: 15px;
   grid-template-columns:
-    minmax(max(29px, var(--thread-clock-width)), max-content)
+    minmax(
+      max(var(--timeline-author-avatar), var(--thread-clock-width)),
+      max-content
+    )
     minmax(0, 1fr);
   column-gap: 8px;
-  padding-inline: 15px;
+  padding-inline: var(--timeline-message-gutter);
 }
 /* Android WebView text zoom scales glyph widths without scaling rem lengths. */
 .thread-feed .timeline-post::before {
@@ -31,8 +38,8 @@
 }
 .thread-feed .timeline-post > .timeline-avatar {
   grid-area: 1 / 1;
-  width: 29px;
-  height: 29px;
+  width: var(--timeline-author-avatar);
+  height: var(--timeline-author-avatar);
   border-radius: 8px;
 }
 .thread-feed .timeline-post > .timeline-post-body {

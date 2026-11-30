@@ -1,7 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { ProfileCardIdentity } from "../channels/ProfileCard.tsx";
+import { ProfileCard } from "../channels/ProfileCard.tsx";
 import type { OwnPresence } from "../channels/use-own-presence.ts";
-import { workspaceCopy } from "../channels/workspace-copy.ts";
 import { workspaceFailure } from "../channels/workspace-data.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
@@ -50,6 +49,8 @@ export function OwnProfileWindow({
   language,
   back,
   close,
+  editorOnly = false,
+  onSaved,
 }: {
   workspace: TeamWorkspace;
   cached?: ChannelProfile;
@@ -57,6 +58,8 @@ export function OwnProfileWindow({
   language: EntryLanguage;
   back: () => void;
   close: () => void;
+  editorOnly?: boolean;
+  onSaved?: () => void;
 }) {
   const { connection, online, userId, sessionIssue, policy } = workspace;
   const { server } = policy;
@@ -66,7 +69,7 @@ export function OwnProfileWindow({
   const edit = useRef<HTMLButtonElement>(null);
   const returning = useRef(false);
   const viewedEditor = useRef(false);
-  const [editor, setEditor] = useState(false);
+  const [editor, setEditor] = useState(editorOnly);
   const [attempt, setAttempt] = useState(0);
   const [observation, setObservation] = useState<Observation>();
   const [latest, setLatest] = useState<Known>();
@@ -126,6 +129,10 @@ export function OwnProfileWindow({
   }, [editor]);
 
   function returnToProfile() {
+    if (editorOnly) {
+      back();
+      return;
+    }
     returning.current = true;
     setEditor(false);
   }
@@ -147,6 +154,7 @@ export function OwnProfileWindow({
         saved={(next) => {
           setLatest(next);
           setConfirmed(true);
+          onSaved?.();
           returnToProfile();
         }}
         close={returnToProfile}
@@ -180,19 +188,16 @@ export function OwnProfileWindow({
         backLabel={copy.back}
         closeLabel={copy.close}
       />
-      <div className="directory-join-body own-profile-card-body modal-scroll">
-        <ProfileCardIdentity
-          name={name}
-          profile={cached?.id === userId ? cached : undefined}
-          title={name ?? copy.mine}
-          username={known.username ?? undefined}
-          note={note}
-        />
-        {presence && online && (
-          <p className="own-profile-presence">
-            {workspaceCopy[language].presence[presence]}
-          </p>
-        )}
+      <ProfileCard
+        className="own-profile-card-body modal-scroll"
+        name={name}
+        profile={cached?.id === userId ? cached : undefined}
+        title={name ?? copy.mine}
+        username={known.username ?? undefined}
+        note={note}
+        language={language}
+        presence={online ? presence : undefined}
+      >
         <button
           type="button"
           className="entry-secondary"
@@ -209,7 +214,7 @@ export function OwnProfileWindow({
         <p role="status" className="own-profile-saved">
           {confirmed ? copy.saved : ""}
         </p>
-      </div>
+      </ProfileCard>
     </WindowDialog>
   );
 }
