@@ -148,6 +148,7 @@ import { useChannelTimeline } from "./use-channel-timeline.ts";
 import { useCloseConversations } from "./use-close-conversations.ts";
 import { useComposerFileWorkspace } from "./use-composer-file-workspace.ts";
 import { useCustomSidebarCategories } from "./use-custom-sidebar-categories.ts";
+import type { DraftSendContext } from "./use-draft-send.ts";
 import { useInfoRead } from "./use-info-read.ts";
 import {
   OwnPublishedPost,
@@ -528,7 +529,11 @@ export function ChannelsWorkspace({
   const closeRoute = useRef<object>(null);
   const closeFocus = useRef<HTMLButtonElement>(null);
   const selectedChannelId = selected?.id;
-  const [thread, setThread] = useState<LocalPost | null>(null);
+  const [channelThread, setThread] = useState<{
+    post: LocalPost;
+    unreadFrom?: number;
+  } | null>(null);
+  const thread = channelThread?.post;
   const requestedPosition =
     workspace.messages.position?.request.teamId === team.id &&
     workspace.messages.position.request.rid === connection.rid &&
@@ -3661,7 +3666,7 @@ export function ChannelsWorkspace({
   function composer(
     rootId?: string,
     reader?: ReturnType<typeof openThreadReplyWindow>,
-    acceptedReply?: () => void,
+    acceptedReply?: DraftSendContext["acceptedReply"],
     deletedRoot?: true,
   ) {
     const target = rootId && selection ? inboxRoom : channel;
@@ -4613,7 +4618,9 @@ export function ChannelsWorkspace({
                     lastViewedAt={
                       selectionRow && selectionRow.unreadReplies > 0
                         ? selectionRow.lastViewedAt
-                        : undefined
+                        : panePost === channelThread?.post
+                          ? channelThread.unreadFrom
+                          : undefined
                     }
                     confirmView={
                       selectionRow &&
@@ -4849,7 +4856,18 @@ export function ChannelsWorkspace({
                   setClosedRequest(position?.request.requestId ?? null);
                   collections.close(false);
                   setInfoChannel(null);
-                  setThread(post);
+                  const unread =
+                    !post.rootId &&
+                    inbox.state?.page.rows?.find(
+                      (row) =>
+                        row.id === post.id &&
+                        row.post?.channelId === post.channelId &&
+                        row.unreadReplies > 0,
+                    );
+                  setThread({
+                    post,
+                    unreadFrom: unread ? unread.lastViewedAt : undefined,
+                  });
                 }}
                 openThreadPostId={activeThread?.id}
                 collapsedThreads={settings.collapsedThreads}

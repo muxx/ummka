@@ -10,6 +10,7 @@ import { isAndroid } from "../build-platform.ts";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
 import { outgoingCopy } from "./outgoing-copy.ts";
 import { copyToClipboard, PostActionScope } from "./post-action-scope.ts";
+import type { DraftSendContext } from "./use-draft-send.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
@@ -21,7 +22,7 @@ type Props = {
   dismiss: WorkspaceConnection["dismissPendingPost"];
   resend: WorkspaceConnection["resendPost"];
   refresh: () => void;
-  accepted?: () => void;
+  accepted?: DraftSendContext["acceptedReply"];
   notify: (message: string) => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 };
@@ -78,7 +79,8 @@ export function OutgoingRowActions({
         result.kind === "sending" ? await result.completion : null;
       if (!pane?.isConnected) return;
       refresh();
-      if (outcome?.kind === "accepted") accepted?.();
+      if (outcome?.kind === "accepted" && outcome.post.id)
+        accepted?.(outcome.post.id, post.pendingId);
       if (outcome?.kind === "unauthorized") sessionIssue("unauthorized");
       else if (result.kind === "unavailable") notify(copy.changed);
       else if (result.kind === "offline") notify(copy.offline);

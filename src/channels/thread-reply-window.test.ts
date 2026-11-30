@@ -58,6 +58,7 @@ function local(id: string, time: number): LocalPost {
   };
 }
 const focus = local("m", 100);
+const unreadFromStart = { lastViewedAt: 0, userId: "u".repeat(26) };
 function wire(row: LocalPost) {
   return {
     ...row,
@@ -102,6 +103,60 @@ const savedProfiles = {
   profiles: { [diskAuthor]: savedAuthor },
   usernames: {},
 };
+
+test("a cold ordinary thread opens its newest 60 replies with one request", async () => {
+  const lastPage = pendingPage();
+  const olderPage = pendingPage();
+  const reply = (n: number) => ({
+    ...local("x", n === 441 ? 440 : n),
+    id: `reply${String(n).padStart(21, "0")}`,
+    message: `Reply ${n}`,
+  });
+  const newest = Array.from({ length: 60 }, (_, index) => reply(500 - index));
+  const older = Array.from({ length: 60 }, (_, index) => reply(440 - index));
+  const firstCursor = { id: reply(441).id, createAt: reply(441).createAt };
+  const account = {
+    readThreadPage: vi
+      .fn()
+      .mockReturnValueOnce(lastPage.promise)
+      .mockReturnValueOnce(olderPage.promise),
+  };
+  const view = openThreadReplyWindow(account, scope);
+  const opening = view.open();
+  await Promise.resolve();
+  expect(account.readThreadPage).toHaveBeenCalledExactlyOnceWith(
+    { ...scope, direction: "up", cursor: undefined },
+    expect.any(AbortSignal),
+  );
+  lastPage.resolve(page(newest, firstCursor));
+  await opening;
+  expect(view.getSnapshot().replies.map(({ id }) => id)).toEqual(
+    newest.map(({ id }) => id).reverse(),
+  );
+  expect(view.getSnapshot().down.status).toBe("end");
+  expect(view.getSnapshot().up.status).toBe("ready");
+  await view.more("down");
+  expect(account.readThreadPage).toHaveBeenCalledTimes(1);
+  const loadingOlder = view.more("up");
+  await Promise.resolve();
+  expect(account.readThreadPage.mock.calls[1][0]).toEqual({
+    ...scope,
+    direction: "up",
+    cursor: firstCursor,
+  });
+  olderPage.resolve(
+    page(older, { id: reply(381).id, createAt: reply(381).createAt }),
+  );
+  await loadingOlder;
+  const repeatedTime = view
+    .getSnapshot()
+    .replies.filter(({ createAt }) => createAt === 440);
+  expect(repeatedTime.map(({ id }) => id)).toEqual([
+    reply(440).id,
+    reply(441).id,
+  ]);
+  view.close();
+});
 
 test("a live thread keeps signed reaction rows across a partial root and clears only on another full read", async () => {
   const reply = local("a", 130);
@@ -263,11 +318,11 @@ test("publishes replies with only one local batch for the unknown visible author
   const account = {
     readThreadPage: vi.fn(async () =>
       page([
-        local("a", 125),
-        disk,
-        { ...disk, id: "d".repeat(26) },
-        unknown,
         hidden,
+        unknown,
+        { ...disk, id: "d".repeat(26) },
+        disk,
+        local("a", 125),
       ]),
     ),
     lifetime: new AbortController().signal,
@@ -292,7 +347,7 @@ test("publishes replies with only one local batch for the unknown visible author
     expect(account.readSavedProfiles).toHaveBeenCalledOnce(),
   );
   expect(account.readSavedProfiles).toHaveBeenCalledWith({
-    ids: [diskAuthor, unknown.userId],
+    ids: [unknown.userId, diskAuthor],
     usernames: [],
   });
   expect(frames).toEqual([]);
@@ -419,14 +474,16 @@ test("parks a bounded interval around the visible reply and quietly reads after 
   const account = {
     readThreadPage: vi
       .fn<(query: ThreadPageRequest) => Promise<ReturnType<typeof page>>>()
-      .mockResolvedValueOnce(page(rows.slice(0, 60), cursor(rows[59])))
-      .mockResolvedValueOnce(page(rows.slice(60, 120), cursor(rows[119])))
-      .mockResolvedValueOnce(page(rows.slice(120))),
+      .mockResolvedValueOnce(page(rows.slice(120).reverse(), cursor(rows[120])))
+      .mockResolvedValueOnce(
+        page(rows.slice(60, 120).reverse(), cursor(rows[60])),
+      )
+      .mockResolvedValueOnce(page(rows.slice(0, 60).reverse())),
   };
   const original = openThreadReplyWindow(account, scope);
   await original.open();
-  await original.more("down");
-  await original.more("down");
+  await original.more("up");
+  await original.more("up");
   const kept = original.retain({ id: rows[95].id });
   expect(kept?.replies.map(({ id }) => id)).toEqual(
     rows.slice(35, 155).map(({ id }) => id),
@@ -621,6 +678,7 @@ test("a root-only page can advance without reading past the requested page", asy
   const view = openThreadReplyWindow(
     { readThreadPage },
     { ...scope, collapsedThreads: false },
+    unreadFromStart,
   );
   const open = view.open();
   const pending = view.more("down");
@@ -648,17 +706,17 @@ test("retains a loaded root and its replies during a retryable outage", async ()
     .fn()
     .mockResolvedValueOnce(page([first], cursor(first)))
     .mockRejectedValueOnce(error)
-    .mockResolvedValueOnce(page([local("z", 160)]));
+    .mockResolvedValueOnce(page([local("z", 130)]));
   const view = openThreadReplyWindow({ readThreadPage }, scope);
   await view.open();
   const loaded = view.getSnapshot();
-  await view.more("down");
+  await view.more("up");
   expect(view.getSnapshot()).toEqual({
     ...loaded,
-    down: { status: "error", error, reason: "server" },
+    up: { status: "error", error, reason: "server" },
   });
-  await view.retry("down");
-  expect(messages(view)).toEqual(["a", "z"]);
+  await view.retry("up");
+  expect(messages(view)).toEqual(["z", "a"]);
 });
 
 test("closing a thread aborts outstanding reads and clears the text even if the server answers late", async () => {
@@ -761,7 +819,7 @@ test("rejects foreign focus before starting a request and invalid page content w
   expect(view.getSnapshot()).toMatchObject({
     root: null,
     replies: [],
-    down: { status: "error" },
+    up: { status: "error" },
   });
 });
 
@@ -774,7 +832,11 @@ test("a moved reply appearing again is rendered once at its newer position", asy
     .fn()
     .mockResolvedValueOnce(page([a, b], cursor(b)))
     .mockResolvedValueOnce(page([moved, c]));
-  const view = openThreadReplyWindow({ readThreadPage }, scope);
+  const view = openThreadReplyWindow(
+    { readThreadPage },
+    scope,
+    unreadFromStart,
+  );
   await view.open();
   await view.more("down");
   expect(messages(view)).toEqual(["b", "edited", "z"]);
@@ -834,6 +896,7 @@ test("thread pages reconcile root and repeated reply origin by version", async (
       readThreadPage: (query, signal) => readThreadPage(posts, query, signal),
     },
     scope,
+    unreadFromStart,
   );
   for (const [index, { origins }] of observations.entries()) {
     if (index === 0) await view.open();
@@ -918,7 +981,7 @@ test.each(["up", "down"] as const)(
 
 test("a subscriber can request the next page when the first page finishes", async () => {
   const a = local("a", 130),
-    b = local("b", 145);
+    b = local("b", 125);
   const readThreadPage = vi
     .fn()
     .mockResolvedValueOnce(page([a], cursor(a)))
@@ -926,11 +989,11 @@ test("a subscriber can request the next page when the first page finishes", asyn
   const view = openThreadReplyWindow({ readThreadPage }, scope);
   let next: Promise<void> | undefined;
   view.subscribe(() => {
-    if (view.getSnapshot().down.status === "ready") next = view.more("down");
+    if (view.getSnapshot().up.status === "ready") next = view.more("up");
   });
   await view.open();
   await next;
-  expect(messages(view)).toEqual(["a", "b"]);
+  expect(messages(view)).toEqual(["b", "a"]);
   expect(readThreadPage).toHaveBeenCalledTimes(2);
 });
 
@@ -1153,7 +1216,7 @@ test("reconciling a bounded reply interval removes vanished replies inside the i
   const next = local("y", 100);
   const readThreadPage = vi
     .fn()
-    .mockResolvedValueOnce(page([first, missing, last]))
+    .mockResolvedValueOnce(page([last, missing, first]))
     .mockResolvedValueOnce(page([next], cursor(next)));
   const view = openThreadReplyWindow({ readThreadPage }, scope);
   await view.open();
@@ -1176,7 +1239,11 @@ test("a created reply beyond an unloaded edge waits for the user's forward page"
     .fn()
     .mockResolvedValueOnce(page([first], cursor(first)))
     .mockResolvedValueOnce(page([last]));
-  const view = openThreadReplyWindow({ readThreadPage }, scope);
+  const view = openThreadReplyWindow(
+    { readThreadPage },
+    scope,
+    unreadFromStart,
+  );
   await view.open();
   await view.refreshEvents(
     false,

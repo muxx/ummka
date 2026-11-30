@@ -20,7 +20,7 @@ export function channelDraftActions(
   collapsedThreads: boolean | null,
   openSearch: OpenCommandSearch,
   thread?: ReactionThread & { signal?: AbortSignal },
-  acceptedReply?: () => void,
+  acceptedReply?: DraftSendContext["acceptedReply"],
 ): DraftSendContext {
   return {
     acceptedReply,

@@ -152,6 +152,7 @@ export function openThreadReplyWindow(
   ) {
     throw new TypeError("Invalid Mattermost thread window.");
   }
+  const opensAtEnd = start === undefined && retained === undefined;
   const focus = focused && { ...focused };
   const anchor = focus && { id: focus.id, createAt: focus.createAt };
   const time = unread?.lastViewedAt;
@@ -181,12 +182,14 @@ export function openThreadReplyWindow(
     up: {
       status:
         retained?.up.status ??
-        (focus || (time !== undefined && time > 0) ? "ready" : "end"),
+        (opensAtEnd || focus || (time !== undefined && time > 0)
+          ? "ready"
+          : "end"),
     },
     down: {
       status:
         retained?.down.status ??
-        (time === Number.MAX_SAFE_INTEGER ? "end" : "ready"),
+        (opensAtEnd || time === Number.MAX_SAFE_INTEGER ? "end" : "ready"),
     },
     ...(retained && { isFollowing: retained.isFollowing }),
     ...(retained?.savedAuthorsPrepared && { savedAuthorsPrepared: true }),
@@ -518,9 +521,15 @@ export function openThreadReplyWindow(
     if (!reconcile && !relevant.some((row) => row.kind === "created")) return;
     // Preserve the open reply boundary. A reader before a gap reaches new replies
     // through the existing forward page control.
-    if (requests.down) await requests.down;
+    const initialRead =
+      opensAtEnd && !readReplies ? requests.up : requests.down;
+    if (initialRead) await initialRead;
     attempt.throwIfAborted();
-    if (lifetime.signal.aborted || (!reconcile && state.down.status !== "end"))
+    if (
+      lifetime.signal.aborted ||
+      (opensAtEnd && !readReplies) ||
+      (!reconcile && state.down.status !== "end")
+    )
       return;
     const signal = AbortSignal.any([attempt, lifetime.signal]);
     const prior = state.replies;
@@ -643,6 +652,7 @@ export function openThreadReplyWindow(
   return {
     channelId,
     rootId,
+    opensAtEnd,
     signal: lifetime.signal,
     refreshEvents,
     applyReactionSnapshot({
@@ -802,9 +812,11 @@ export function openThreadReplyWindow(
     open() {
       opened ??= retained
         ? load("down", state.down.status, true)
-        : Promise.all([load("up", "ready"), load("down", "ready")]).then(
-            () => {},
-          );
+        : opensAtEnd
+          ? load("up", "ready")
+          : Promise.all([load("up", "ready"), load("down", "ready")]).then(
+              () => {},
+            );
       return opened;
     },
     more: (direction: Direction) => load(direction, "ready"),
