@@ -113,6 +113,8 @@ fn deserialize_present_bool<'de, D: Deserializer<'de>>(
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ServerPolicy {
+    #[serde(default)]
+    scheduled_posts_enabled: bool,
     #[serde(default = "user_statuses_enabled_by_default")]
     user_statuses_enabled: bool,
     #[serde(

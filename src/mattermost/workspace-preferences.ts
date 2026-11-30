@@ -29,6 +29,7 @@ type Settings = {
   MaxNotificationsPerChannel?: string;
   EnableConfirmNotificationsToChannel?: string;
   EnableCustomGroups?: string;
+  ScheduledPosts?: unknown;
   CollapsedThreads?: string;
   FeatureFlagEnableSharedChannelsDMs?: string;
   ExperimentalGroupUnreadChannels?: string;
@@ -268,6 +269,7 @@ function fileUploadSettings(
 }
 
 export type ServerPolicy = {
+  scheduledPostsEnabled?: boolean;
   userStatusesEnabled: boolean;
   hideGuestTags?: boolean;
   dmRecipientScope?: "any" | "team";
@@ -311,6 +313,8 @@ export function workspaceServerPolicy(
         : undefined;
   return {
     userStatusesEnabled: config.EnableUserStatuses !== "false",
+    scheduledPostsEnabled:
+      config.ScheduledPosts === "true" && license.IsLicensed === "true",
     ...(hideGuestTags !== undefined && { hideGuestTags }),
     ...(config.RestrictDirectMessage !== undefined && {
       dmRecipientScope: config.RestrictDirectMessage === "any" ? "any" : "team",
