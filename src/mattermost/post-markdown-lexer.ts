@@ -49,8 +49,23 @@ class PostTokenizer extends Tokenizer {
     this.htmlBlocks = htmlBlocks;
   }
 
-  override html(source: string) {
+  override html(source: string): Tokens.HTML | undefined {
     if (this.htmlBlocks) return super.html(source);
+    // Keep tag-only lines literal and separate so a following Markdown link
+    // definition is recognized before any inline parsing of its address.
+    let rest = source;
+    while (rest) {
+      const candidate = rest.trimStart();
+      const tag = this.rules.inline.tag.exec(candidate)?.[0];
+      if (!tag) return;
+      rest = candidate.slice(tag.length);
+      const newline = rest.indexOf("\n");
+      const lineEnd = newline < 0 ? rest.length : newline;
+      if (rest.slice(0, lineEnd).trim()) continue;
+      const end = source.length - rest.length + lineEnd;
+      const raw = source.slice(0, newline < 0 ? end : end + 1);
+      return { type: "html", block: true, pre: false, raw, text: raw };
+    }
   }
 
   override table(source: string): Tokens.Table | undefined {

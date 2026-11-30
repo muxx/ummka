@@ -182,3 +182,45 @@ test("preserves text around malformed card entries and treats mention keys liter
     false,
   );
 });
+
+test.each([
+  ["lowercase checked marker", "- [x] Build complete", "x", true, true],
+  ["uppercase checked marker", "- [X] Build complete", "X", true, true],
+  ["case-sensitive mismatch", "- [X] Build complete", "x", true, false],
+  ["case-insensitive marker", "- [X] Build complete", "x", false, true],
+  ["unchecked marker", "- [ ] Build complete", "x", true, false],
+  ["keyword in unchecked task", "- [ ] Build x complete", "x", true, true],
+  ["nested marker", "1. Parent\n   - [x] Build complete", "x", true, true],
+])(
+  "preserves the authored task-list key for %s",
+  (_label, message, key, caseSensitive, expected) => {
+    expect(
+      hasExplicitGroupMessageMention(
+        { message, props: {} },
+        [{ key, caseSensitive }],
+        false,
+      ),
+    ).toBe(expected);
+  },
+);
+
+test.each([
+  ["standalone tag", "<span>", "read", false],
+  ["standalone multiline tag", '<span\n title="example">', "read", false],
+  ["adjacent tags", "<span><em>", "read", false],
+  ["literal HTML attribute", '<span title="@me">', "read", true],
+  ["literal reference label", "<span>", "@me", true],
+  ["code in the reference label", "<span>", "`@me`", false],
+])(
+  "excludes a reference destination after %s",
+  (_label, opening, label, expected) => {
+    const message = `${opening}  \n[review]: https://example.org/@me "Address @me"\n[${label}][review]\n</span>`;
+    expect(
+      hasExplicitGroupMessageMention(
+        { message, props: {} },
+        [{ key: "@me" }],
+        false,
+      ),
+    ).toBe(expected);
+  },
+);

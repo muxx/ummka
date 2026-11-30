@@ -47,8 +47,8 @@ class MentionText extends Renderer {
   override list({ items }: Tokens.List) {
     return `${items.map((item) => this.parser.parse(item.tokens)).join("\n")}\n`;
   }
-  override checkbox() {
-    return "";
+  override checkbox({ raw }: Tokens.Checkbox) {
+    return raw;
   }
   override table({ header, rows }: Tokens.Table) {
     return [header, ...rows]
