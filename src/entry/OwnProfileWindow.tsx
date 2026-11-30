@@ -13,7 +13,11 @@ import type { OwnProfile } from "./own-profile-edit.ts";
 import "./own-profile.css";
 
 type Known = Pick<OwnProfile, "username" | "values">;
-type Observation = { attempt: number; profile: OwnProfile | null };
+type Observation = {
+  attempt: number;
+  server: TeamWorkspace["policy"]["server"];
+  profile: OwnProfile | null;
+};
 const emptyValues = {
   firstName: null,
   lastName: null,
@@ -54,8 +58,8 @@ export function OwnProfileWindow({
   close: () => void;
 }) {
   const { connection, online, userId, sessionIssue, policy } = workspace;
-  const policyPending =
-    policy.server.status === "loading" || policy.server.status === "refreshing";
+  const { server } = policy;
+  const policyReady = server.status === "ready";
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const edit = useRef<HTMLButtonElement>(null);
@@ -66,8 +70,21 @@ export function OwnProfileWindow({
   const [observation, setObservation] = useState<Observation>();
   const [latest, setLatest] = useState<Known>();
   const [confirmed, setConfirmed] = useState(false);
-  const loaded = observation?.attempt === attempt;
-  const profile = loaded ? observation.profile : null;
+  const loaded =
+    observation?.attempt === attempt && observation.server === server;
+  // A previous decision can keep the offline field editable. Online writes
+  // require the profile projected against this workspace policy snapshot.
+  const profile = online
+    ? policyReady && loaded
+      ? observation.profile
+      : null
+    : observation?.profile ?? null;
+  const pending =
+    server.status === "loading" ||
+    server.status === "refreshing" ||
+    server.status === "offline" ||
+    (policyReady && !loaded);
+  const readStatus = pending ? "loading" : profile ? "ready" : "failed";
   const known = latest ?? observation?.profile ?? cachedProfile(cached, userId);
   const copy = ownProfileCopy[language];
 
@@ -75,13 +92,13 @@ export function OwnProfileWindow({
     setAttempt((next) => next + 1);
   }
   useEffect(() => {
-    if (!online || policyPending || loaded) return;
+    if (!online || !policyReady || loaded) return;
     const controller = new AbortController();
     const signal = controller.signal;
     void connection.readOwnProfileEditability(signal).then(
       (result) => {
         if (signal.aborted) return;
-        setObservation({ attempt, profile: result });
+        setObservation({ attempt, server, profile: result });
         setLatest(result);
       },
       (cause: unknown) => {
@@ -89,11 +106,11 @@ export function OwnProfileWindow({
         const issue = workspaceFailure(cause, "network");
         if (issue === "session" || issue === "unauthorized")
           sessionIssue(issue);
-        else setObservation({ attempt, profile: null });
+        else setObservation({ attempt, server, profile: null });
       },
     );
     return () => controller.abort();
-  }, [connection, online, policyPending, loaded, attempt, sessionIssue]);
+  }, [connection, online, policyReady, loaded, attempt, server, sessionIssue]);
 
   useLayoutEffect(() => {
     if (editor) return;
@@ -119,11 +136,11 @@ export function OwnProfileWindow({
         known={known}
         language={language}
         online={online}
-        readStatus={loaded ? (profile ? "ready" : "failed") : "loading"}
-        retry={retry}
+        readStatus={readStatus}
+        retry={policyReady ? retry : policy.retry}
         sessionIssue={sessionIssue}
         publish={(next) => {
-          setObservation({ attempt, profile: next });
+          if (policyReady) setObservation({ attempt, server, profile: next });
           setLatest(next);
         }}
         saved={(next) => {
@@ -142,7 +159,7 @@ export function OwnProfileWindow({
     .trim();
   const name = fullName || known.username || undefined;
   const note =
-    !name && online ? (loaded ? copy.failedLoad : copy.loading) : undefined;
+    !name && online ? (pending ? copy.loading : copy.failedLoad) : undefined;
   return (
     <dialog
       ref={dialog}

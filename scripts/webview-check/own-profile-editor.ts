@@ -36,6 +36,30 @@ async function nativeInput(
   }
 }
 
+function checkMobileHeading(surface: ReturnType<typeof within>) {
+  if (!isAndroid) return;
+  for (const name of ["Back", "Close"]) {
+    const button = surface.getByRole("button", { name });
+    const { width, height, left, right, top, bottom } =
+      button.getBoundingClientRect();
+    const corners = [
+      [left - 5, top - 5],
+      [right + 5, top - 5],
+      [left - 5, bottom + 5],
+      [right + 5, bottom + 5],
+    ] as const;
+    if (
+      width !== 32 ||
+      height !== 32 ||
+      corners.some(
+        ([x, y]) => document.elementFromPoint(x, y)?.closest("button") !== button,
+      )
+    ) {
+      throw Error(`Own profile ${name} has no 44px mobile touch target`);
+    }
+  }
+}
+
 export async function checkOwnProfileEditor(
   host: HTMLElement,
   channelDraft: HTMLTextAreaElement,
@@ -52,12 +76,14 @@ export async function checkOwnProfileEditor(
   click(await ui.findByRole("button", { name: "My profile" }));
   const card = async () =>
     within(await ui.findByRole("dialog", { name: "My profile" }));
+  checkMobileHeading(await card());
   const openEditor = async () => {
     click((await card()).getByRole("button", { name: "Edit profile" }));
     const dialog = await ui.findByRole<HTMLDialogElement>("dialog", {
       name: "Edit profile",
     });
     const form = within(dialog);
+    checkMobileHeading(form);
     const field = (name: string) =>
       form.getByRole<HTMLInputElement>("textbox", { name });
     await waitFor(() => {
