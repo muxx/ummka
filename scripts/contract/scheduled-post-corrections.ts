@@ -28,7 +28,8 @@ function members(source: Fields, name: string) {
 
 // ScheduledPost embeds Draft. The request accepts editable content; PUT must
 // also echo CreateAt and UserId for Draft.BaseIsValid before the server
-// restores the stored immutable fields. Create resets CreateAt and sets UserId.
+// restores the stored immutable fields. On create, PreSave generates an ID
+// only when it is empty. The handler assigns UserId and sanitizes CreateAt.
 // https://github.com/mattermost/mattermost/blob/v10.10.1/server/public/model/scheduled_post.go
 // https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/scheduled_post.go
 export function scheduledPostSchema(
@@ -83,12 +84,20 @@ export function scheduledPostSchema(
     };
 
   const editing = name === "UpdateScheduledPostRequest";
-  const identity = editing ? ["id", "user_id", "create_at"] : [];
+  const identity = editing ? ["user_id", "create_at"] : [];
   return {
     type: "object",
-    required: [...identity, "channel_id", "message", "scheduled_at"],
+    required: [
+      ...(editing ? ["id", ...identity] : []),
+      "channel_id",
+      "message",
+      "scheduled_at",
+    ],
     properties: Object.fromEntries(
-      [...identity, ...contentFields].map((key) => [key, properties[key]]),
+      ["id", ...identity, ...contentFields].map((key) => [
+        key,
+        properties[key],
+      ]),
     ),
   };
 }
