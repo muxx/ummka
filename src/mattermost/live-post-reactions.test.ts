@@ -85,16 +85,36 @@ test("an acknowledged action and adjacent events share one account-owned refresh
     .fn<Parameters<typeof queueLiveReactionReads>[0]>()
     .mockResolvedValue(undefined);
   const queue = queueLiveReactionReads(read, owner.signal);
+  const first = vi.fn();
+  const second = vi.fn();
   queue([root], staleVisit.signal);
-  queue([root], owner.signal, true);
+  queue([root], owner.signal, true, first);
+  queue([root], owner.signal, true, second);
   queue([root, reply], staleVisit.signal);
   staleVisit.abort();
+  expect(first).not.toHaveBeenCalled();
+  expect(second).not.toHaveBeenCalled();
   await vi.runAllTimersAsync();
   expect(read).toHaveBeenCalledExactlyOnceWith(
     root,
     expect.objectContaining({ aborted: false }),
     true,
   );
+  expect(first).toHaveBeenCalledOnce();
+  expect(second).toHaveBeenCalledOnce();
+});
+
+test("retiring an account settles exact reads that did not dispatch", async () => {
+  vi.useFakeTimers();
+  const owner = new AbortController();
+  const read = vi.fn<Parameters<typeof queueLiveReactionReads>[0]>();
+  const queue = queueLiveReactionReads(read, owner.signal);
+  const settled = vi.fn();
+  queue([root], owner.signal, true, settled);
+  owner.abort();
+  await vi.runAllTimersAsync();
+  expect(settled).toHaveBeenCalledOnce();
+  expect(read).not.toHaveBeenCalled();
 });
 
 test.each(["hidden", "offline"])(

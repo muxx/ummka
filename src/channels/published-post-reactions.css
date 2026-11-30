@@ -37,11 +37,15 @@ button.post-reaction,
   background: var(--accent-tint);
 }
 
-.post-reaction[aria-disabled="true"],
+.post-reaction[aria-disabled="true"]:not([aria-busy="true"]),
 .post-reaction-toolbar button[aria-disabled="true"],
 .post-reaction-menu-tools button[aria-disabled="true"] {
   cursor: default;
   opacity: 0.65;
+}
+
+.post-reaction[aria-busy="true"] {
+  cursor: default;
 }
 
 .post-reaction-face {

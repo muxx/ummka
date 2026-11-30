@@ -57,6 +57,7 @@ function account(rid = 1) {
     rid,
     subscribeToChannelHistory: changes.subscribe,
     notify: changes.notify,
+    notifyReaction: changes.notifyReaction,
     readChannelWindow: vi.fn<TimelineAccount["readChannelWindow"]>(),
     refreshChannelHistory: vi
       .fn<TimelineAccount["refreshChannelHistory"]>()
@@ -746,6 +747,76 @@ test("notifies only the scoped open account and coalesces commits during local r
   expect(view.result.current.page).toBe(two);
   expect(native.readChannelWindow).toHaveBeenCalledTimes(4);
   expect(native.refreshChannelHistory).toHaveBeenCalledTimes(1);
+});
+
+test("a late channel page and old targeted notification cannot rewind a newer reaction", async () => {
+  const native = account();
+  const initial = end({ ...root, reactions: [], reactionObservation: "10" });
+  native.readChannelWindow.mockResolvedValue(initial);
+  const view = open(native);
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  view.result.current.viewport.current = viewport([root.id], true);
+  const held = deferred<LocalChannelWindow>();
+  native.readChannelWindow.mockReturnValueOnce(held.promise);
+  act(() => native.notify(channelId));
+  expect(native.readChannelWindow).toHaveBeenCalledTimes(3);
+
+  const reaction = {
+    channelId,
+    postId: root.id,
+    userId: root.userId,
+    emojiName: "eyes",
+    createAt: 1,
+    updateAt: 1,
+    deleteAt: 0,
+    remoteId: null,
+  };
+  const signal = new AbortController().signal;
+  const publish = (
+    observation: string,
+    reactions: (typeof initial.posts)[number]["reactions"],
+  ) =>
+    native.notifyReaction(signal, {
+      channelId,
+      postId: root.id,
+      observation,
+      reactions: reactions ?? [],
+    });
+  act(() => publish("12", [reaction]));
+  expect(view.result.current.page?.posts[0]).toMatchObject({
+    reactions: [reaction],
+    reactionObservation: "12",
+  });
+  await act(async () =>
+    held.resolve(
+      end({
+        ...root,
+        message: "New text",
+        reactions: [],
+        reactionObservation: "11",
+      }),
+    ),
+  );
+  expect(view.result.current.page?.posts[0]).toMatchObject({
+    message: "New text",
+    reactions: [reaction],
+    reactionObservation: "12",
+  });
+  act(() => publish("11", []));
+  expect(view.result.current.page?.posts[0].reactions).toEqual([reaction]);
+
+  native.readChannelWindow.mockResolvedValue(
+    end({ ...root, reactions: [], reactionObservation: "13" }),
+  );
+  await act(async () => native.notify(channelId));
+  expect(view.result.current.page?.posts[0]).toMatchObject({
+    reactions: [],
+    reactionObservation: "13",
+  });
+  act(() => publish("12", [reaction]));
+  expect(view.result.current.page?.posts[0].reactions).toEqual([]);
+  expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
+  expect(native.readChannelWindow).toHaveBeenCalledTimes(4);
 });
 
 test("a confirmed root deletion clears its flat reply before the hidden timeline returns", async () => {

@@ -51,6 +51,21 @@ type Operation =
       failed?: "network" | "forbidden";
     };
 
+type BadgeIntent = {
+  name: string;
+  channelId: string;
+  action: "add" | "remove";
+  running: boolean;
+  run(): Promise<void>;
+};
+
+function permitsBadge(
+  access: PostReactionAccess | undefined,
+  action: BadgeIntent["action"],
+): access is PostReactionAccess {
+  return Boolean(access && !access.archived && access[action] === "allowed");
+}
+
 type Overlay = (Source & { key: object }) &
   (
     | {
@@ -67,6 +82,7 @@ type Owner = {
   account: WorkspaceConnection;
   lifetime: AbortController;
   operations: Map<string, Operation>;
+  badges: Map<string, Map<string, BadgeIntent>>;
   names: Map<string, Promise<string | undefined>>;
 };
 
@@ -183,9 +199,13 @@ export function usePublishedReactions({
   const presentation = useMemo(() => ({ route, account }), [route, account]);
   const current = useRef<typeof presentation | null>(null);
   const owner = useRef<Owner | null>(null);
+  const accessFor = useRef(getAccess);
   const [operations, setOperations] = useState<ReadonlyMap<string, Operation>>(
     () => new Map(),
   );
+  const [badges, setBadges] = useState<
+    ReadonlyMap<string, ReadonlyMap<string, BadgeIntent>>
+  >(() => new Map());
   const [overlay, setOverlay] = useState<
     (Overlay & { presentation: typeof presentation }) | null
   >(null);
@@ -195,6 +215,26 @@ export function usePublishedReactions({
   }>();
   const text = publishedReactionText[language];
 
+  const removeIntent = useCallback(
+    (active: Owner, postId: string, name: string) => {
+      const intents = active.badges.get(postId);
+      if (
+        owner.current !== active ||
+        active.lifetime.signal.aborted ||
+        !intents?.has(name)
+      )
+        return;
+      const next = new Map(intents);
+      next.delete(name);
+      if (next.size) active.badges.set(postId, next);
+      else active.badges.delete(postId);
+      setBadges(new Map(active.badges));
+    },
+    [],
+  );
+  useLayoutEffect(() => {
+    accessFor.current = getAccess;
+  }, [getAccess]);
   useLayoutEffect(() => {
     current.current = presentation;
     return () => {
@@ -202,16 +242,39 @@ export function usePublishedReactions({
     };
   }, [presentation]);
   useLayoutEffect(() => {
+    const active = owner.current;
+    if (active?.account !== account) return;
+    for (const [postId, intents] of active.badges)
+      for (const intent of intents.values())
+        if (
+          !intent.running &&
+          !permitsBadge(getAccess(intent.channelId), intent.action)
+        )
+          removeIntent(active, postId, intent.name);
+  }, [account, getAccess, removeIntent]);
+  useLayoutEffect(() => {
     const active = {
       account,
       lifetime: new AbortController(),
       operations: new Map<string, Operation>(),
+      badges: new Map<string, Map<string, BadgeIntent>>(),
       names: new Map<string, Promise<string | undefined>>(),
     };
     owner.current = active;
     setOperations(active.operations);
+    setBadges(active.badges);
+    const retire = () => {
+      active.lifetime.abort();
+      active.operations.clear();
+      active.badges.clear();
+      setOperations(new Map());
+      setBadges(new Map());
+    };
+    if (account.lifetime.aborted) retire();
+    else account.lifetime.addEventListener("abort", retire, { once: true });
     void composerEmojiHistory(account).refresh();
     return () => {
+      account.lifetime.removeEventListener("abort", retire);
       owner.current = null;
       active.lifetime.abort();
     };
@@ -228,6 +291,56 @@ export function usePublishedReactions({
     if (operation) active.operations.set(postId, operation);
     else active.operations.delete(postId);
     setOperations(new Map(active.operations));
+  }
+  function dispatchBadge(active: Owner, postId: string) {
+    if (!owns(active) || active.operations.has(postId)) return;
+    for (const intent of active.badges.get(postId)?.values() ?? []) {
+      if (intent.running) return;
+      if (!permitsBadge(accessFor.current(intent.channelId), intent.action)) {
+        removeIntent(active, postId, intent.name);
+        continue;
+      }
+      intent.running = true;
+      void intent.run().finally(() => {
+        removeIntent(active, postId, intent.name);
+        dispatchBadge(active, postId);
+      });
+      return;
+    }
+  }
+  function submitBadge(
+    source: Source,
+    name: string,
+    action: BadgeIntent["action"],
+  ) {
+    const active = owner.current;
+    const { post, anchor } = source;
+    if (
+      !active ||
+      active.account !== account ||
+      !owns(active) ||
+      !isCurrent(anchor) ||
+      active.operations.get(post.id)?.kind === "unconfirmed"
+    )
+      return;
+    const access = accessFor.current(post.channelId);
+    if (!permitsBadge(access, action)) return;
+    if (!access.online) {
+      say(text.offline);
+      return;
+    }
+    const intents = new Map(active.badges.get(post.id));
+    if (intents.has(name)) return;
+    intents.set(name, {
+      name,
+      channelId: post.channelId,
+      action,
+      running: false,
+      run: () => submit(source, name, undefined, action, true),
+    });
+    active.badges.set(post.id, intents);
+    setBadges(new Map(active.badges));
+    dispatchBadge(active, post.id);
   }
   function say(message: string) {
     if (isCurrent()) setNotice({ text: message, presentation });
@@ -266,17 +379,19 @@ export function usePublishedReactions({
     emoji: RecentEmoji | string,
     palette?: object,
     action: "add" | "remove" | "toggle" = "toggle",
+    badge = false,
   ) {
     const active = owner.current;
     const { post, anchor } = source;
     if (
       !active ||
       active.account !== account ||
-      !isCurrent(anchor) ||
+      !owns(active) ||
+      (!badge && !isCurrent(anchor)) ||
       active.operations.has(post.id)
     )
       return;
-    const access = getAccess(post.channelId);
+    const access = accessFor.current(post.channelId);
     if (!access) return;
     if (!access.online) {
       say(text.offline);
@@ -293,6 +408,12 @@ export function usePublishedReactions({
       }, 1000);
     let unconfirmed: Operation | undefined;
     try {
+      let onReconciled: (() => void) | undefined;
+      const projection = badge
+        ? new Promise<void>((resolve) => {
+            onReconciled = resolve;
+          })
+        : undefined;
       const result = await submitSelectedPostReaction(
         { account, channelId: post.channelId, userId },
         {
@@ -302,6 +423,7 @@ export function usePublishedReactions({
           access,
         },
         active.lifetime.signal,
+        onReconciled,
       );
       if (!owns(active)) return;
       if (result.kind === "unconfirmed") {
@@ -315,6 +437,7 @@ export function usePublishedReactions({
       }
       if (result.kind === "applied") {
         if (palette) dismiss(palette);
+        await projection;
         return;
       }
       if (result.kind === "unauthorized") {
@@ -352,6 +475,7 @@ export function usePublishedReactions({
       if (timer !== undefined) window.clearTimeout(timer);
       if (active.operations.get(post.id) === pending)
         setOperation(active, post.id, unconfirmed);
+      if (!badge) dispatchBadge(active, post.id);
     }
   }
 
@@ -377,6 +501,7 @@ export function usePublishedReactions({
       const focused = isCurrent(anchor) && document.activeElement === anchor;
       const row = anchor.closest("article");
       setOperation(active, post.id);
+      dispatchBadge(active, post.id);
       if (focused && row) {
         requestAnimationFrame(() => {
           if (
@@ -437,6 +562,8 @@ export function usePublishedReactions({
     getAccess,
     profileDestination: { ...profileDestination, sessionIssue },
     operation: (postId: string) => operations.get(postId),
+    badges: (postId: string) =>
+      owner.current?.account === account ? badges.get(postId) : undefined,
     statusSurface(post: Post) {
       const operation = operations.get(post.id);
       return threadRootId === (post.rootId || post.id) &&
@@ -462,6 +589,7 @@ export function usePublishedReactions({
     open,
     dismiss,
     submit,
+    submitBadge,
     check,
     customEmojiId,
   };

@@ -304,23 +304,28 @@ function Badge({
   name,
   count,
   own,
+  action,
   interactive,
   blocked,
+  pending,
 }: Source & {
   scope: Reactions;
   name: string;
   count: number;
   own: boolean;
+  action: "add" | "remove";
   interactive: boolean;
   blocked: boolean;
+  pending: boolean;
 }) {
   const touch = useRef<{ x: number; y: number; timer: number }>(undefined);
   const consumed = useRef(false);
   const node = useRef<HTMLButtonElement>(null);
   const current = useRef(scope.isCurrent);
   const names = (post.reactions ?? empty)
-    .filter((row) => row.emojiName === name)
+    .filter((row) => row.emojiName === name && row.userId !== scope.userId)
     .flatMap((row) => scope.participant(row.userId)?.name ?? []);
+  if (own) names.unshift(scope.text.you);
   const otherCount = count - names.length;
   const people = [
     ...names,
@@ -418,14 +423,13 @@ function Badge({
       title={`${people} — :${name}:`}
       aria-pressed={own}
       aria-disabled={blocked || undefined}
-      aria-busy={scope.operation(post.id)?.kind === "pending" || undefined}
+      aria-busy={pending || undefined}
       onClick={(event) => {
         if (!blocked && !consumed.current)
-          void scope.submit(
+          scope.submitBadge(
             { post, surface, anchor: event.currentTarget },
             name,
-            undefined,
-            own ? "remove" : "add",
+            action,
           );
         consumed.current = false;
       }}
@@ -464,6 +468,22 @@ function ReactionDetails({
     scope.userId,
     post.reactions ?? empty,
   );
+  const intents = scope.badges(post.id);
+  const visibleBadges = [
+    ...new Set([...badges.keys(), ...(intents?.keys() ?? [])]),
+  ].flatMap((name) => {
+    const confirmed = badges.get(name);
+    const candidate = intents?.get(name);
+    const intent =
+      candidate && !access.archived && access[candidate.action] === "allowed"
+        ? candidate
+        : undefined;
+    const wasOwn = confirmed?.own ?? false;
+    const own = intent ? intent.action === "add" : wasOwn;
+    const count = (confirmed?.count ?? 0) - Number(wasOwn) + Number(own);
+    const action = intent?.action ?? (wasOwn ? "remove" : "add");
+    return count ? [{ name, count, own, action, pending: !!intent }] : [];
+  });
   const operation = scope.operation(post.id);
   const showStatus =
     operation?.kind === "unconfirmed" && surface === scope.statusSurface(post);
@@ -473,21 +493,21 @@ function ReactionDetails({
       : null;
   return (
     <>
-      {!!badges.size && (
+      {!!visibleBadges.length && (
         <div className="post-reactions">
-          {[...badges].map(([name, { count, own }]) => (
+          {visibleBadges.map(({ name, count, own, action, pending }) => (
             <Badge
               key={name}
               name={name}
               count={count}
               own={own}
+              action={action}
+              pending={pending}
               scope={scope}
               post={post}
               surface={surface}
-              interactive={
-                !access.archived && access[own ? "remove" : "add"] === "allowed"
-              }
-              blocked={Boolean(operation)}
+              interactive={!access.archived && access[action] === "allowed"}
+              blocked={pending || operation?.kind === "unconfirmed"}
             />
           ))}
           {!access.archived && access.add === "allowed" && (

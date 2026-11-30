@@ -58,6 +58,7 @@ export async function submitSelectedPostReaction(
   { account, channelId, userId }: Context,
   selection: Selection,
   signal?: AbortSignal,
+  onReconciled?: () => void,
 ) {
   const { id, rootId, type } = selection.post;
   const target = { id, channelId, rootId };
@@ -97,6 +98,12 @@ export async function submitSelectedPostReaction(
     return rows;
   }
 
+  function refresh() {
+    if (onReconciled)
+      account.refreshAcknowledgedPostReactions(address, onReconciled);
+    else account.refreshAcknowledgedPostReactions(address);
+  }
+
   try {
     const badges = postReactionBadges(id, userId, await readReactions(signal));
     let recent = choice;
@@ -132,7 +139,7 @@ export async function submitSelectedPostReaction(
       if (decision === "remove") {
         await account.removeOwnReaction(id, emojiName, signal);
         signal?.throwIfAborted();
-        account.refreshAcknowledgedPostReactions(address);
+        refresh();
         return {
           kind: "applied",
           action: "remove",
@@ -151,7 +158,7 @@ export async function submitSelectedPostReaction(
         throw new TypeError(
           "Mattermost confirmed a different selected reaction.",
         );
-      account.refreshAcknowledgedPostReactions(address);
+      refresh();
       if (recent) composerEmojiHistory(account).remember(recent);
       return { kind: "applied", action: "add", target, reaction } as const;
     } catch (error) {
