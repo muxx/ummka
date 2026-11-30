@@ -1,5 +1,5 @@
 import { fireEvent, waitFor } from "@testing-library/dom";
-import { type ComponentProps, useRef, useState } from "react";
+import { type ComponentProps, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
@@ -18,6 +18,7 @@ import {
 const { channelId, postId } = cardFrameRetiringTarget;
 const author = () => ({ name: "Release fixture" });
 const rootId = "j".repeat(26);
+const confirmFollowing = () => {};
 
 function Fixture({
   account,
@@ -34,43 +35,49 @@ function Fixture({
     useRef<ComponentProps<typeof ThreadPane>["eventReader"]["current"]>(null);
   const close = thread ? () => openThread(false) : null;
   useWorkspaceBack(viewer !== null, close);
-  const threadRoot = {
-    ...post,
-    id: rootId,
-    cards: [],
-    message: "Thread report",
-  };
-  const replies = {
-    ...account,
-    async readThreadPage() {
-      return {
-        kind: "page" as const,
-        root: {
-          ...raw,
-          id: rootId,
-          rootId: "",
-          createAt: threadRoot.createAt,
-          replyCount: 1,
-          message: threadRoot.message,
-        },
-        replies: [
-          {
+  const threadRoot = useMemo(
+    () => ({
+      ...post,
+      id: rootId,
+      cards: [],
+      message: "Thread report",
+    }),
+    [post],
+  );
+  const replies = useMemo(
+    () => ({
+      ...account,
+      async readThreadPage() {
+        return {
+          kind: "page" as const,
+          root: {
             ...raw,
-            id: post.id,
-            createAt: post.createAt,
-            cards: post.cards,
-            rootId,
-            cardRevision: { updateAt: post.updateAt, dispatch: 1 },
+            id: rootId,
+            rootId: "",
+            createAt: threadRoot.createAt,
+            replyCount: 1,
+            message: threadRoot.message,
           },
-        ],
-        next: null,
-      };
-    },
-  };
+          replies: [
+            {
+              ...raw,
+              id: post.id,
+              createAt: post.createAt,
+              cards: post.cards,
+              rootId,
+              cardRevision: { updateAt: post.updateAt, dispatch: 1 },
+            },
+          ],
+          next: null,
+        };
+      },
+    }),
+    [account, post, raw, threadRoot],
+  );
   return (
     <CardImageConnection value={{ connection: account, modal: setViewer }}>
       {thread ? (
-        <div style={{ height: "100%", display: "flex" }}>
+        <div style={{ height: "100%" }}>
           <ThreadPane
             connection={replies}
             userId={cardFramePeer}
@@ -78,7 +85,7 @@ function Fixture({
             collapsedThreads={false}
             teamId={"t".repeat(26)}
             controlsHost={null}
-            confirmFollowing={() => {}}
+            confirmFollowing={confirmFollowing}
             locale="en"
             online
             author={author}
@@ -202,6 +209,11 @@ export async function checkPublishedCardImages(port: string) {
       `${active} .timeline-thread-count`,
     );
     flushSync(() => fireEvent.click(opener));
+    const feed = await visible<HTMLElement>(".thread-feed");
+    if (!feed.clientWidth || !feed.clientHeight)
+      throw Error(
+        `The test thread has no viewport (${feed.clientWidth}×${feed.clientHeight})`,
+      );
     const trigger = await visible<HTMLButtonElement>(
       `.thread-feed ${firstImage} button`,
     );
