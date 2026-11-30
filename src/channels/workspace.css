@@ -267,32 +267,12 @@
 .workspace-presence-menu .workspace-presence-fields {
   padding: 8px 20px 14px;
 }
-.workspace-presence-menu label {
-  display: grid;
-  gap: 6px;
-  font-size: 0.84rem;
-  font-weight: 600;
-}
 .workspace-presence-menu p {
   margin: 8px 15px;
   font-size: 0.85rem;
 }
 .workspace-presence-menu .workspace-presence-fields p {
   margin-inline: 0;
-}
-.workspace-presence-menu select {
-  height: max(44px, 2.75em);
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  padding: 9px 10px;
-  border: 1px solid var(--field-border);
-  border-radius: 6px;
-  background: var(--canvas);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 0.9rem;
-  font-weight: 400;
 }
 .workspace-presence-menu footer {
   display: flex;

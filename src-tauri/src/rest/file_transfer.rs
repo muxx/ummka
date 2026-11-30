@@ -35,7 +35,7 @@ static ROUTES: LazyLock<[Route<'static>; 3]> = LazyLock::new(|| {
 });
 
 impl FileRepresentation {
-    fn request(self, base: &Url, id: &str) -> Result<Request, TransportError> {
+    pub(super) fn request(self, base: &Url, id: &str) -> Result<Request, TransportError> {
         if !is_mattermost_id(id) {
             return Err(TransportError::OperationDenied);
         }
@@ -58,6 +58,18 @@ impl FileRepresentation {
             route.method.parse().expect("verified file method"),
             url,
         ))
+    }
+
+    pub(super) fn at<'a>(base: &Url, url: &'a Url) -> Option<(Self, &'a str)> {
+        if base.origin() != url.origin() || url.query().is_some() {
+            return None;
+        }
+        let path = url.path().strip_prefix(base.path().trim_end_matches('/'))?;
+        ROUTES.iter().find_map(|route| {
+            let (before, after) = route.path.split_once("{file_id}")?;
+            let id = path.strip_prefix(before)?.strip_suffix(after)?;
+            is_mattermost_id(id).then_some((route.id, id))
+        })
     }
 }
 

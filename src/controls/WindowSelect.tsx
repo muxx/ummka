@@ -78,6 +78,7 @@ export function WindowSelect<Value extends string>({
   options,
   disabled = false,
   disabledReason,
+  describedBy,
   onChange,
 }: {
   label: string;
@@ -85,6 +86,7 @@ export function WindowSelect<Value extends string>({
   options: readonly Option<Value>[];
   disabled?: boolean;
   disabledReason?: string;
+  describedBy?: string;
   onChange: (value: Value) => void;
 }) {
   const id = useId();
@@ -103,10 +105,22 @@ export function WindowSelect<Value extends string>({
   const open = showing && !blocked;
   const listId = `${id}-options`;
   const selectedLabel = options[selected]?.label;
+  const choices = JSON.stringify(
+    options.map(({ value, label, disabledReason }) => [
+      value,
+      label,
+      disabledReason,
+    ]),
+  );
+  const description = [describedBy, disabledReason && `${id}-reason`]
+    .filter(Boolean)
+    .join(" ");
 
+  const previousChoices = useRef(choices);
   useLayoutEffect(() => {
-    if (blocked) setShowing(false);
-  }, [blocked]);
+    if (blocked || choices !== previousChoices.current) setShowing(false);
+    previousChoices.current = choices;
+  }, [blocked, choices]);
   useLayoutEffect(() => {
     const modal = panel.current;
     const control = trigger.current;
@@ -220,7 +234,7 @@ export function WindowSelect<Value extends string>({
         aria-expanded={open}
         aria-controls={listId}
         aria-disabled={blocked || undefined}
-        aria-describedby={disabledReason ? `${id}-reason` : undefined}
+        aria-describedby={description || undefined}
         onClick={show}
         onKeyDown={(event) => {
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;

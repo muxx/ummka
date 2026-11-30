@@ -13,7 +13,11 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { ResultSource } from "../entry/use-result-browser.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
 import { searchTimezoneOffsetSeconds } from "../mattermost/search-timezone.ts";
-import type { SearchAccount, SearchInput } from "./SearchDialog.tsx";
+import type {
+  SearchAccount,
+  SearchDraft,
+  SearchInput,
+} from "./SearchDialog.tsx";
 import type { SearchPanelFocus, SearchSession } from "./SearchResultsPanel.tsx";
 import {
   changeSearchScope,
@@ -37,6 +41,11 @@ const SearchResultsPanel = lazy(async () => ({
 
 const noSubscription = () => () => {};
 const noResults = () => null;
+const isAvailableScope = (
+  teams: readonly JoinedTeam[],
+  teamId: string | null,
+) =>
+  teamId === null ? teams.length > 1 : teams.some(({ id }) => id === teamId);
 
 type SearchEdit = { removed: readonly string[]; focus?: SearchPanelFocus };
 type SearchOwner = "dialog" | "results";
@@ -57,7 +66,10 @@ type SearchRun =
   | ({ owner: "results" } & SearchEdit);
 
 export function useWorkspaceSearch(
-  workspace: Pick<TeamWorkspace, "team" | "online" | "sessionIssue"> & {
+  workspace: Pick<
+    TeamWorkspace,
+    "team" | "teamChoice" | "online" | "sessionIssue"
+  > & {
     connection: SearchAccount;
     policy: {
       server: {
@@ -97,14 +109,15 @@ export function useWorkspaceSearch(
     ? [settings.allTeams, settings.files, settings.archivedChannels].join("/")
     : "";
   const text = searchCopy[language];
-  const [form, setForm] = useState<SearchInput | null>(null);
+  const [form, setForm] = useState<SearchDraft | null>(null);
   const open = form !== null;
   const [pending, setPending] = useState<SearchOwner | null>(null);
   const [issues, setIssues] = useState<Partial<Record<SearchOwner, string>>>(
     {},
   );
   const [directory, setDirectory] = useState<{
-    teams: readonly JoinedTeam[];
+    account: SearchAccount;
+    teams: readonly JoinedTeam[] | null;
     failed: boolean;
   } | null>(null);
   const [entry, setEntry] = useState<
@@ -112,22 +125,40 @@ export function useWorkspaceSearch(
         query: SearchInput;
         result: SearchSession | null;
         policyKey: string;
+        draft?: SearchDraft;
       } & SearchEdit)
     | null
   >(null);
   const allTeams = settings?.allTeams === true;
   const loadTeams = allTeams && (open || entry !== null);
+  const membership = JSON.stringify(
+    workspace.teamChoice.teams.map(({ id, name, displayName }) => [
+      id,
+      name,
+      displayName,
+    ]),
+  );
   const teamRead = useRef<{
     connection: SearchAccount;
     team: JoinedTeam;
+    membership: string;
     token: AbortController;
   } | null>(null);
+  const observedDirectory =
+    directory?.account === connection ? directory : null;
+  const knownTeams = observedDirectory?.teams ?? null;
   const teams =
-    directory?.teams ??
+    knownTeams ??
     (form?.scope && form.scope.id !== team.id ? [team, form.scope] : [team]);
-  const canChooseResultScope =
+  const lostScope = Boolean(
     allTeams &&
-    (teams.length > 1 || (entry && entry.query.scope?.id !== team.id));
+      knownTeams &&
+      entry &&
+      !isAvailableScope(knownTeams, entry.query.scope?.id ?? null),
+  );
+  const canChooseResultScope = allTeams && knownTeams && knownTeams.length > 1;
+  const retainDraft = lostScope && knownTeams?.length === 1;
+  const retainedDraft = useRef<SearchDraft | null>(null);
   useEffect(() => () => teamRead.current?.token.abort(), []);
   useEffect(() => {
     const previous = teamRead.current;
@@ -141,26 +172,57 @@ export function useWorkspaceSearch(
       !open &&
       previous?.connection === connection &&
       previous.team === team &&
+      previous.membership === membership &&
       !previous.token.signal.aborted
     )
       return;
     previous?.token.abort();
     const read = new AbortController();
-    teamRead.current = { connection, team, token: read };
+    teamRead.current = { connection, team, membership, token: read };
     connection.readJoinedTeams().then(
       (saved) => {
         if (!read.signal.aborted && saved)
-          setDirectory({ teams: saved.teams, failed: false });
+          setDirectory({
+            account: connection,
+            teams: saved.teams,
+            failed: false,
+          });
       },
       () => {
-        if (!read.signal.aborted) setDirectory({ teams: [team], failed: true });
+        if (!read.signal.aborted)
+          setDirectory((current) => ({
+            account: connection,
+            teams: current?.account === connection ? current.teams : null,
+            failed: true,
+          }));
       },
     );
-  }, [loadTeams, open, connection, team]);
-  const request = useRef<{ token: AbortController; owner: SearchOwner } | null>(
-    null,
-  );
+  }, [loadTeams, open, connection, team, membership]);
+  const request = useRef<{
+    token: AbortController;
+    owner: SearchOwner;
+    teamId: string | null;
+  } | null>(null);
   const result = useRef<SearchSession | null>(null);
+  useLayoutEffect(() => {
+    if (!allTeams || !knownTeams) return;
+    const active = request.current;
+    if (active && !isAvailableScope(knownTeams, active.teamId)) {
+      active.token.abort();
+      request.current = null;
+      setPending(null);
+    }
+    if (lostScope && entry?.result) {
+      const lost = entry.result;
+      lost.close();
+      if (result.current === lost) result.current = null;
+      setEntry((current) =>
+        current && current.result === lost
+          ? { ...current, result: null }
+          : current,
+      );
+    }
+  }, [allTeams, knownTeams, lostScope, entry?.result]);
   const [restore, setRestore] = useState<RestoredSearchRow | null>(null);
   const clearPosition = navigation.clear;
   const stop = navigation.stop;
@@ -200,6 +262,9 @@ export function useWorkspaceSearch(
     [],
   );
   function closeDialog() {
+    const draft = retainedDraft.current;
+    if (retainDraft && draft)
+      setEntry((current) => (current ? { ...current, draft } : current));
     if (request.current?.owner === "dialog") {
       request.current.token.abort();
       request.current = null;
@@ -249,13 +314,19 @@ export function useWorkspaceSearch(
     navigation.beforeOpen?.();
     abandonDestination();
     setIssues((current) => ({ ...current, dialog: undefined }));
-    setForm(currentQuery());
+    setForm(entry?.draft ?? currentQuery());
   }
   async function run(query: SearchInput, options: SearchRun) {
     const { owner, removed = [] } = options;
     const panel = owner === "results";
     const origin = options.owner === "dialog" ? options.origin : undefined;
-    if ((!panel && request.current?.owner === "dialog") || origin?.aborted)
+    if (
+      (!panel && request.current?.owner === "dialog") ||
+      origin?.aborted ||
+      (allTeams &&
+        knownTeams &&
+        !isAvailableScope(knownTeams, query.scope?.id ?? null))
+    )
       return false;
     abandonDestination();
     const focus = options.owner === "results" ? options.focus : undefined;
@@ -284,7 +355,7 @@ export function useWorkspaceSearch(
       if (request.current?.token === token) setForm(null);
     };
     origin?.addEventListener("abort", leaveOrigin, { once: true });
-    request.current = { token, owner };
+    request.current = { token, owner, teamId: query.scope?.id ?? null };
     setPending(owner);
     let source: "storage" | "network" = "storage";
     try {
@@ -340,7 +411,8 @@ export function useWorkspaceSearch(
       }
     }
   }
-  const session = entry?.policyKey === policyKey ? entry.result : null;
+  const session =
+    !lostScope && entry?.policyKey === policyKey ? entry.result : null;
   const state = useSyncExternalStore(
     session?.subscribe ?? noSubscription,
     session?.getSnapshot ?? noResults,
@@ -431,11 +503,13 @@ export function useWorkspaceSearch(
           initial={form}
           allTeams={allTeams}
           teams={teams}
-          directoryError={allTeams && directory?.failed === true}
+          directoryError={allTeams && observedDirectory?.failed === true}
+          directoryKnown={knownTeams !== null}
           files={settings?.files === true}
           language={language}
           issue={issues.dialog ?? null}
           close={closeDialog}
+          retainedDraft={retainDraft ? retainedDraft : undefined}
           pending={pending === "dialog"}
           submit={(query, removed) =>
             void run(query, { owner: "dialog", removed })
@@ -447,7 +521,7 @@ export function useWorkspaceSearch(
       <Suspense fallback={null}>
         <SearchResultsPanel
           key={JSON.stringify(entry.query)}
-          session={entry.result}
+          session={session}
           kind={entry.query.kind}
           pending={pending === "results"}
           issue={issues.results ?? null}
@@ -461,6 +535,7 @@ export function useWorkspaceSearch(
           removed={entry.removed}
           focus={entry.focus}
           scope={entry.query.scope}
+          scopeUnavailable={lostScope}
           team={team}
           teams={canChooseResultScope ? teams : undefined}
           changeScope={(scope) => {

@@ -1,10 +1,11 @@
 #!/bin/sh
-# Verify the actual bundle, including Android packaging/stripping and license bytes.
+# Verify the isolated Android reader libraries and their shipped license bytes.
 set -eu
 apk=$1
 shift
 test "$#" -gt 0
 supply=vendor/pdfium-android
+webp=vendor/card-webp-android
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 unzip -Z1 "$apk" > "$stage/entries"
@@ -27,16 +28,29 @@ awk '/^assets\/licenses\/pdfium\// && !/\/$/' "$stage/entries" | sort > "$stage/
 diff -u "$stage/expected-notices" "$stage/actual-notices"
 
 verify_member() {
-    expected=$(awk -F= -v key="$2" '$1 == key {print $2}' "$supply/release.properties")
+    expected=$(awk -F= -v key="$3" '$1 == key {print $2}' "$2")
     test -n "$expected"
     unzip -p "$apk" "$1" > "$stage/member"
     printf '%s  %s\n' "$expected" "$stage/member" | shasum -a 256 --check --status
 }
 while IFS= read -r notice; do
-    verify_member "assets/licenses/pdfium/$notice" "$notice"
+    verify_member "assets/licenses/pdfium/$notice" "$supply/release.properties" "$notice"
 done < "$stage/notices"
 unzip -p "$apk" assets/licenses/pdfium/NOTICE.txt > "$stage/member"
 cmp "$supply/NOTICE.txt" "$stage/member"
+
+sed 's|libpdfium\.so$|libummka_card_webp.so|' "$stage/expected-libs" > "$stage/expected-webp"
+awk -F/ 'NF == 3 && $1 == "lib" && $3 == "libummka_card_webp.so"' "$stage/entries" | sort > "$stage/actual-webp"
+diff -u "$stage/expected-webp" "$stage/actual-webp"
+licenses=assets/licenses/card-webp
+printf '%s\n' "$licenses/NOTICE.txt" "$licenses/libwebp-COPYING" "$licenses/libwebp-PATENTS" "$licenses/skcms-LICENSE" | sort > "$stage/expected-licenses"
+awk '/^assets\/licenses\/card-webp\// && !/\/$/' "$stage/entries" | sort > "$stage/actual-licenses"
+diff -u "$stage/expected-licenses" "$stage/actual-licenses"
+verify_member "$licenses/libwebp-COPYING" "$webp/libwebp.sha256" COPYING
+verify_member "$licenses/libwebp-PATENTS" "$webp/libwebp.sha256" PATENTS
+verify_member "$licenses/skcms-LICENSE" "$webp/skcms.sha256" LICENSE
+unzip -p "$apk" "$licenses/NOTICE.txt" > "$stage/member"
+cmp "$webp/NOTICE.txt" "$stage/member"
 readelf_root="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt"
 for readelf in "$readelf_root"/*/bin/llvm-readelf; do
     test -x "$readelf"
@@ -54,7 +68,7 @@ check_segments() {
 }
 for abi do
     member="lib/$abi/libpdfium.so"
-    verify_member "$member" "$abi.library"
+    verify_member "$member" "$supply/release.properties" "$abi.library"
     unzip -v "$apk" "$member" | awk -v name="$member" '$NF == name && $2 == "Stored" { stored++ } END { exit stored != 1 }'
     "$readelf" -dW "$stage/member" > "$stage/dynamic"
     awk '/\(NEEDED\)/ { gsub(/[][]/, "", $NF); print $NF }' "$stage/dynamic" | sort > "$stage/needed"
@@ -72,6 +86,20 @@ for abi do
     for method in close open read render; do
         printf 'Java_io_github_muxx_ummka_dev_IsolatedPdf_%s\n' "$method"
     done > "$stage/expected-methods"
+    diff -u "$stage/expected-methods" "$stage/methods"
+    check_segments "$abi"
+
+    member="lib/$abi/libummka_card_webp.so"
+    unzip -v "$apk" "$member" | awk -v name="$member" '$NF == name && $2 == "Stored" { stored++ } END { exit stored != 1 }'
+    unzip -p "$apk" "$member" > "$stage/member"
+    "$readelf" -dW "$stage/member" |
+        awk '/\(NEEDED\)/ { gsub(/[][]/, "", $NF); if ($NF != "liblog.so") print $NF }' | sort > "$stage/needed"
+    # liblog is used for the isolated heap and socket checks in the test APK.
+    printf '%s\n' libc.so libdl.so libm.so > "$stage/system"
+    diff -u "$stage/system" "$stage/needed"
+    "$readelf" --dyn-syms --wide "$stage/member" |
+        awk '$5 == "GLOBAL" && $6 == "DEFAULT" && $7 != "UND" && $4 == "FUNC" { print $8 }' > "$stage/methods"
+    printf '%s\n' Java_io_github_muxx_ummka_dev_CardWebp_render > "$stage/expected-methods"
     diff -u "$stage/expected-methods" "$stage/methods"
     check_segments "$abi"
 done

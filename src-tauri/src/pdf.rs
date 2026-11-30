@@ -1,15 +1,19 @@
 use serde::{Deserialize, Serialize};
 mod raster;
 pub(crate) use raster::Region;
+mod decoder;
+pub(crate) use decoder::decode_image;
 
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(target_os = "android")]
-pub(crate) use android::{Document, image_pixels};
+pub(crate) use android::{Document, card_image_pixels, image_pixels};
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub(crate) use macos::{Document, image_pixels};
+pub(crate) use macos::{Document, card_image_pixels, image_pixels};
+#[cfg(any(target_os = "macos", target_os = "android"))]
+pub(crate) use raster::CardFrame;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

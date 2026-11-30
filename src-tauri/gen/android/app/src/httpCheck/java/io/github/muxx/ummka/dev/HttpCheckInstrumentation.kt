@@ -18,6 +18,7 @@ class HttpCheckAdmin : DeviceAdminReceiver()
 
 class HttpCheckInstrumentation : Instrumentation() {
     private external fun runChecks(ports: String, registryPath: String, accountPort: Int)
+    private external fun runCardRaster(base: String, password: String, pem: String, api: Int): String
     private external fun checkVault(phase: String)
     private lateinit var arguments: Bundle
 
@@ -45,6 +46,15 @@ class HttpCheckInstrumentation : Instrumentation() {
                 return
             }
             val app = targetContext
+            arguments.getString("cardRasterBase")?.let { base ->
+                val password = requireNotNull(arguments.getString("cardRasterPassword"))
+                val pem = String(Base64.decode(requireNotNull(arguments.getString("cardRasterCa")), Base64.DEFAULT))
+                val evidence = runCardRaster(base, password, pem, android.os.Build.VERSION.SDK_INT)
+                check(evidence.endsWith("PASS")) { evidence }
+                result.putString("cardRaster", evidence)
+                finish(Activity.RESULT_OK, result)
+                return
+            }
             if (arguments.getString("checkpoint") == "pdfium-offline") {
                 check(app.getSystemService(ConnectivityManager::class.java).activeNetwork == null) {
                     "The PDFium test requires a disconnected device"

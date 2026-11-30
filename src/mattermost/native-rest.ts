@@ -5,6 +5,7 @@ import {
   CommandsApi,
   Configuration,
   FilesApi,
+  type PatchUserRequest,
   PostsApi,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
@@ -169,6 +170,7 @@ import {
   type OwnPostTarget,
   prepareOwnPostEdit,
 } from "./own-post.ts";
+import { patchOwnProfileFields } from "./own-profile-fields.ts";
 import { createPostActivity } from "./post-activity.ts";
 import { readPostFiles } from "./post-attachments.ts";
 import { accountCollectionActions } from "./post-collection-actions.ts";
@@ -1190,6 +1192,12 @@ export async function openAccountRestConnection(
     },
     readPostDestination(postId: string, signal?: AbortSignal) {
       return readWhileOpen(() => readPostDestination(posts, postId, signal));
+    },
+    patchOwnProfileFields(changes: PatchUserRequest, signal?: AbortSignal) {
+      return withAccountLifetime(
+        (active) => patchOwnProfileFields(config, userId, changes, active),
+        signal,
+      );
     },
     async readAccountDirectory(signal?: AbortSignal) {
       signal?.throwIfAborted();

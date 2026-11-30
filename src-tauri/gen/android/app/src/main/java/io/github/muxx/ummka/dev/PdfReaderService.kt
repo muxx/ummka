@@ -64,15 +64,22 @@ class PdfReaderService : Service() {
     }
 
     private val reader = object : IPdfReader.Stub() {
-        override fun image(file: ParcelFileDescriptor, width: Int, height: Int, output: ParcelFileDescriptor): String? =
+        override fun image(file: ParcelFileDescriptor, width: Int, height: Int, output: ParcelFileDescriptor, card: Boolean): String? =
             try {
                 file.use {
-                    ParcelFileDescriptor.AutoCloseOutputStream(output).buffered().use { sink ->
+                    output.use {
                         if (stopped) throw PdfFailure("closed")
-                        // The Rust attachment decoder holds its permit until the pipe is drained.
-                        writeImagePixels(file, width, height, sink)
-                        // Android 7 FilterOutputStream.close swallows IOException from flush.
-                        sink.flush()
+                        validateImageRequest(file, width, height, card)
+                        // The shared Rust decoder holds its permit until the pipe is drained.
+                        if (card && isCardWebp(file)) {
+                            CardWebp.write(file, width, height, output)
+                        } else {
+                            ParcelFileDescriptor.AutoCloseOutputStream(output).buffered().use { sink ->
+                                writeImagePixels(file, width, height, sink, card)
+                                // Android 7 FilterOutputStream.close swallows IOException from flush.
+                                sink.flush()
+                            }
+                        }
                     }
                 }
                 null

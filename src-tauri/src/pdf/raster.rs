@@ -86,10 +86,53 @@ pub(super) fn receive_image(
 }
 
 #[cfg(any(target_os = "macos", target_os = "android"))]
-fn transfer(
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct CardFrame {
+    pub(crate) source_width: u32,
+    pub(crate) source_height: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) rgba: Vec<u8>,
+}
+
+#[cfg(any(target_os = "macos", target_os = "android"))]
+pub(super) fn receive_card_image(
+    max_width: i32,
+    max_height: i32,
     render: impl FnOnce(std::os::fd::BorrowedFd<'_>) -> Result<(), PdfError>,
-    read: impl FnOnce(&mut io::PipeReader) -> Result<Vec<u8>, PdfError> + Send,
-) -> Result<Vec<u8>, PdfError> {
+) -> Result<CardFrame, PdfError> {
+    transfer(render, move |reader| {
+        let mut header = [0; 16];
+        reader
+            .read_exact(&mut header)
+            .map_err(|_| PdfError::Storage)?;
+        let [source_width, source_height, width, height] = std::array::from_fn(|index| {
+            let start = index * 4;
+            i32::from_le_bytes(header[start..start + 4].try_into().unwrap())
+        });
+        let pixels = i64::from(width) * i64::from(height);
+        if !(1..=max_width.min(source_width)).contains(&width)
+            || !(1..=max_height.min(source_height)).contains(&height)
+            || pixels > 1_048_576
+            || i64::from(source_width) * i64::from(source_height) > 33_177_600
+        {
+            return Err(PdfError::RasterBounds);
+        }
+        Ok(CardFrame {
+            source_width: source_width as u32,
+            source_height: source_height as u32,
+            width: width as u32,
+            height: height as u32,
+            rgba: read_exact_body(reader, vec![0; 4 * pixels as usize], 0)?,
+        })
+    })
+}
+
+#[cfg(any(target_os = "macos", target_os = "android"))]
+fn transfer<T: Send>(
+    render: impl FnOnce(std::os::fd::BorrowedFd<'_>) -> Result<(), PdfError>,
+    read: impl FnOnce(&mut io::PipeReader) -> Result<T, PdfError> + Send,
+) -> Result<T, PdfError> {
     let (mut reader, writer) = io::pipe().map_err(|_| PdfError::Storage)?;
     thread::scope(|scope| {
         let receive = thread::Builder::new()
@@ -192,5 +235,27 @@ mod tests {
         }
         assert_eq!(read(2, 1, &[3; 7]), Err(PdfError::Storage));
         assert_eq!(read(2, 1, &[3; 9]), Err(PdfError::Invalid));
+    }
+
+    #[test]
+    fn card_frame_validates_oriented_source_and_fitted_pixels() {
+        let read = |sizes: [i32; 4], body: &[u8]| {
+            receive_card_image(4096, 1024, |fd| {
+                let mut output = File::from(fd.try_clone_to_owned().unwrap());
+                for dimension in sizes {
+                    output.write_all(&dimension.to_le_bytes()).unwrap();
+                }
+                output.write_all(body).map_err(|_| PdfError::Storage)
+            })
+        };
+        let frame = read([24, 48, 1, 2], &[3; 8]).unwrap();
+        assert_eq!((frame.source_width, frame.source_height), (24, 48));
+        assert_eq!((frame.width, frame.height), (1, 2));
+        assert_eq!(frame.rgba, [3; 8]);
+        for invalid in [[24, 48, 2, 49], [8192, 8192, 1, 1], [4096, 512, 4096, 512]] {
+            assert_eq!(read(invalid, &[]), Err(PdfError::RasterBounds));
+        }
+        assert_eq!(read([24, 48, 1, 2], &[3; 7]), Err(PdfError::Storage));
+        assert_eq!(read([24, 48, 1, 2], &[3; 9]), Err(PdfError::Invalid));
     }
 }
