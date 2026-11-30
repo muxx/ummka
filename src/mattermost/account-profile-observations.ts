@@ -90,6 +90,7 @@ export function createWarmAuthorProfiles() {
     saved: Map<string, boolean>;
     server: ReturnType<typeof eligibleProfiles>;
     partial: ReturnType<typeof eligibleProfiles>;
+    visible: ReturnType<typeof eligibleProfiles>;
   }>();
   const profileObservers = new Set<{
     changed: (id: string, profile: ChannelProfile | null) => void;
@@ -155,6 +156,10 @@ export function createWarmAuthorProfiles() {
         return selected;
       };
     },
+    confirmed(id: string) {
+      const entry = rows.get(id);
+      return entry && entry.source !== "saved" ? entry.profile : null;
+    },
     verified(id: string, receipt: object) {
       return rows.get(id)?.verifiedBy.has(receipt) === true;
     },
@@ -163,6 +168,7 @@ export function createWarmAuthorProfiles() {
         saved: new Map(ids?.map((id) => [id, false])),
         server: eligibleProfiles(ids),
         partial: eligibleProfiles(ids),
+        visible: eligibleProfiles(ids),
       };
       if (!closed) reads.add(pending);
       return {
@@ -208,12 +214,25 @@ export function createWarmAuthorProfiles() {
                 prior?.verifiedBy.add(receipt);
               continue;
             }
+            // An earlier complete request can contain a newer server revision.
+            // A confirmed denial ends that permission even if a later read restores it.
+            const newerSignedRevision =
+              lane === "server" &&
+              prior &&
+              candidate &&
+              pending.visible.has(id) &&
+              strictlyNewer(candidate, prior.profile);
             if (
-              !pending[lane].has(id) ||
+              (!pending[lane].has(id) && !newerSignedRevision) ||
               (source === "saved" &&
                 !canReplaceWithSaved(prior, candidate, pending.saved.get(id)))
             ) {
-              if (prior && candidate && prior.source !== "exact") {
+              if (
+                prior &&
+                candidate &&
+                prior.source !== "exact" &&
+                pending.visible.has(id)
+              ) {
                 // Same-version observed fields follow the device's dispatch
                 // order even when this particular view has a newer full row.
                 const profile = withLatestObservedFields(
@@ -232,7 +251,7 @@ export function createWarmAuthorProfiles() {
               const verifiedBy = prior?.verifiedBy ?? new WeakSet<object>();
               next =
                 prior &&
-                source !== "exact" &&
+                (source !== "exact" || prior.source !== "saved") &&
                 strictlyNewer(prior.profile, candidate)
                   ? prior
                   : {
@@ -254,13 +273,15 @@ export function createWarmAuthorProfiles() {
             replaced ||= (next?.profile ?? next) !== (prior?.profile ?? prior);
             applied.set(id, { found: candidate !== undefined, lane });
           }
-          // Positive observations leave older SQLite reads eligible to supply
-          // a strictly newer version. Absence suppresses both sources.
+          // Positive observations leave earlier reads eligible to supply a
+          // strictly newer version. A confirmed absence ends that eligibility.
           for (const earlier of reads) {
             if (earlier === pending) break;
             for (const [id, { found, lane }] of applied) {
-              if (!found) earlier.saved.delete(id);
-              else if (earlier.saved.has(id)) earlier.saved.set(id, true);
+              if (!found) {
+                earlier.saved.delete(id);
+                earlier.visible.delete(id);
+              } else if (earlier.saved.has(id)) earlier.saved.set(id, true);
               // A versionless observation orders other partial projections,
               // but cannot consume an earlier full profile or refusal.
               if (lane === "server" || !found) earlier.server.delete(id);
