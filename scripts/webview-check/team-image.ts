@@ -1,5 +1,11 @@
+import { waitFor } from "@testing-library/dom";
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { TeamSidebarIcon } from "../../src/channels/TeamSidebarIcon.tsx";
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { withVisibleTestWindow } from "./visible-window.ts";
 
 type Account = Awaited<ReturnType<typeof openAccountRestConnection>>;
 
@@ -12,11 +18,43 @@ export async function checkTeamImage(
   const current = { id, lastTeamIconUpdate: 23 };
   if ((await account.readTeamImage({ id })) !== null)
     throw Error("Missing version generated an image");
-  const icon = await account.readTeamImage(current);
-  if (icon?.type !== "image/png") throw Error("Signed PNG missing");
-  const header = new DataView(await icon.slice(0, 24).arrayBuffer());
-  if (header.getUint32(0) !== 0x89504e47 || header.getUint32(16) !== 48)
-    throw Error("Signed PNG differs from fixture");
+  await withVisibleTestWindow(async () => {
+    const host = document.createElement("div");
+    host.style.cssText = "position:fixed;top:64px;left:16px;z-index:10000";
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      flushSync(() =>
+        root.render(
+          createElement(TeamSidebarIcon, {
+            name: "Team",
+            source: { ...current, account, online: true },
+          }),
+        ),
+      );
+      if (host.textContent !== "T")
+        throw Error("Team picture lost its initial");
+      await waitFor(
+        () => {
+          const image = host.querySelector("img");
+          if (
+            image?.naturalWidth !== 48 ||
+            !image.complete ||
+            image.alt !== "" ||
+            !image.src.startsWith("blob:")
+          )
+            throw Error("Displayed signed team PNG differs from fixture");
+          const bounds = image.getBoundingClientRect();
+          if (bounds.width !== 24 || bounds.height !== 24)
+            throw Error("The signed team image changed the icon size");
+        },
+        { container: host, timeout: 5000 },
+      );
+    } finally {
+      root.unmount();
+      host.remove();
+    }
+  });
 
   const peer = await openAccountRestConnection(
     `${account.basePath}/command-suggestions-peer`,

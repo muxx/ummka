@@ -58,6 +58,11 @@ import {
   canonicalRecentEmoji,
   type RecentEmoji,
 } from "./account-recent-emoji.ts";
+import {
+  isRecentSchedulePreference,
+  type RecentSchedulePreference,
+  updateRecentSchedulePreference,
+} from "./account-recent-schedule.ts";
 import { accountScheduledPosts } from "./account-scheduled-posts.ts";
 import { accountSearch } from "./account-search.ts";
 import { accountSidebarCategories } from "./account-sidebar-categories.ts";
@@ -305,6 +310,10 @@ export async function openAccountRestConnection(
   const historyChanges = createChannelHistoryChanges();
   const savedPosts = createSavedPostState();
   const workspacePreferenceListeners = new Set<() => void>();
+  const draftListeners = new Set<() => void>();
+  function notifyDraftChanges() {
+    for (const listener of draftListeners) listener();
+  }
   const accountLifetime = new AbortController();
   let retired:
     | "unknown_connection"
@@ -319,6 +328,7 @@ export async function openAccountRestConnection(
     historyChanges.close();
     savedPosts.close();
     workspacePreferenceListeners.clear();
+    draftListeners.clear();
     originals.close();
   }
   async function readWhileOpen<T>(
@@ -393,6 +403,7 @@ export async function openAccountRestConnection(
     posts,
     userId,
     activity,
+    notifyDraftChanges,
   );
   const hasCachedOriginal = (fileId: string) =>
     readWhileOpen(() =>
@@ -507,6 +518,7 @@ export async function openAccountRestConnection(
   }
   let latestPolicyRead: symbol | undefined;
   let liveFileUpload: ServerPolicy["fileUpload"];
+  let liveSyncedDrafts: ServerPolicy["syncedDraftsAllowed"];
   let liveOwnProfilePolicy: OwnProfilePolicy | undefined;
   function retainedOwnPostCommit(
     load: number,
@@ -1393,6 +1405,7 @@ export async function openAccountRestConnection(
                   composerPreferences: {
                     formattingBarHidden: directory.formattingBarHidden,
                     emojiTone: directory.emojiTone,
+                    recentSchedule: directory.recentSchedule,
                   },
                 },
               };
@@ -1420,6 +1433,12 @@ export async function openAccountRestConnection(
       }
     },
     ...delivery,
+    subscribeToDraftChanges(listener: () => void) {
+      if (!retired) draftListeners.add(listener);
+      return () => {
+        draftListeners.delete(listener);
+      };
+    },
     readDraftCollection(teamId: string) {
       return readWhileOpen(() => readDraftCollection(rid, teamId));
     },
@@ -1446,9 +1465,23 @@ export async function openAccountRestConnection(
       );
     },
     async openDraftFileWorkspace() {
-      const workspace = await openDraftFileWorkspace(rid, readWhileOpen);
+      const workspace = await openDraftFileWorkspace(
+        rid,
+        readWhileOpen,
+        notifyDraftChanges,
+      );
       return {
         ...workspace,
+        async choose(...args: Parameters<typeof workspace.choose>) {
+          const selected = await workspace.choose(...args);
+          if (selected.some((file) => file.kind === "added"))
+            notifyDraftChanges();
+          return selected;
+        },
+        async remove(...args: Parameters<typeof workspace.remove>) {
+          await workspace.remove(...args);
+          notifyDraftChanges();
+        },
         submit(
           draft: DraftLocation,
           revision: string | null,
@@ -1486,12 +1519,16 @@ export async function openAccountRestConnection(
     readWorkspaceSettings() {
       return readWhileOpen(async (): Promise<SavedWorkspaceSettings> => {
         const saved = await readWorkspaceSettings();
-        return saved.server && liveFileUpload
-          ? {
-              ...saved,
+        return {
+          ...saved,
+          ...(saved.server &&
+            liveFileUpload && {
               server: { ...saved.server, fileUpload: liveFileUpload },
-            }
-          : saved;
+            }),
+          ...(liveSyncedDrafts !== undefined && {
+            syncedDraftsAllowed: liveSyncedDrafts,
+          }),
+        };
       });
     },
     subscribeToWorkspacePreferences(listener: () => void) {
@@ -1549,6 +1586,21 @@ export async function openAccountRestConnection(
       return writeComposerPreference(
         { kind: "emojiTone", tone },
         (active) => updateEmojiTonePreference(config, userId, tone, active),
+        signal,
+      );
+    },
+    // The scheduling caller opts in after a confirmed, manual selection.
+    async rememberRecentManualSchedule(
+      choice: RecentSchedulePreference,
+      signal?: AbortSignal,
+    ) {
+      signal?.throwIfAborted();
+      if (!isRecentSchedulePreference(choice))
+        throw new TypeError("Invalid Mattermost recent schedule preference.");
+      return writeComposerPreference(
+        { kind: "recentSchedule", choice },
+        (active) =>
+          updateRecentSchedulePreference(config, userId, choice, active),
         signal,
       );
     },
@@ -1610,6 +1662,7 @@ export async function openAccountRestConnection(
               load,
               {
                 server: { fileUpload, ...server },
+                syncedDraftsAllowed,
                 eventAddress,
                 typing,
                 ownProfilePolicy,
@@ -1625,7 +1678,15 @@ export async function openAccountRestConnection(
                   eventAddress,
                 },
               );
-              return route && { route, fileUpload, typing, ownProfilePolicy };
+              return (
+                route && {
+                  route,
+                  fileUpload,
+                  syncedDraftsAllowed,
+                  typing,
+                  ownProfilePolicy,
+                }
+              );
             },
             (load) =>
               invoke<void>("cancel_workspace_policy_load", { rid, load }),
@@ -1635,6 +1696,7 @@ export async function openAccountRestConnection(
       if (!published) return false;
       if (!retired && latestPolicyRead === read && !signal?.aborted) {
         liveFileUpload = published.fileUpload;
+        liveSyncedDrafts = published.syncedDraftsAllowed;
         liveOwnProfilePolicy = published.ownProfilePolicy;
         onEventRoute?.(published.route, published.typing);
       }

@@ -10,6 +10,12 @@ export type StoredSyncedDrafts =
   | { kind: "disabled"; scope: "installation" | "user" }
   | { kind: "available"; drafts: SyncedServerDraft[] };
 
+type ConfirmedDraftState = Exclude<StoredSyncedDrafts["kind"], "unloaded">;
+type DraftRefresh = {
+  installation?: boolean;
+  published: (kind: ConfirmedDraftState) => void;
+};
+
 export function storedSyncedDrafts(
   rid: number,
   readList: ReturnType<typeof accountSyncedDrafts>["readListForStorage"],
@@ -28,7 +34,11 @@ export function storedSyncedDrafts(
         }),
       );
     },
-    refreshStoredSyncedDrafts(teamId: string, signal?: AbortSignal) {
+    refreshStoredSyncedDrafts(
+      teamId: string,
+      signal?: AbortSignal,
+      observation?: DraftRefresh,
+    ) {
       return whileOpen(async (active) => {
         active.throwIfAborted();
         const load = await invoke<number | null>("begin_server_draft_load", {
@@ -51,17 +61,24 @@ export function storedSyncedDrafts(
         active.addEventListener("abort", abort, { once: true });
         try {
           active.throwIfAborted();
-          const result = await readList(teamId, active);
+          const result = await readList(
+            teamId,
+            active,
+            observation?.installation,
+          );
           active.throwIfAborted();
           const publication =
             result.kind === "available"
               ? { kind: result.kind, drafts: result.drafts }
               : result;
-          return await invoke<boolean>("publish_server_drafts", {
+          const applied = await invoke<boolean>("publish_server_drafts", {
             rid,
             load,
             publication,
           });
+          active.throwIfAborted();
+          if (applied) observation?.published(publication.kind);
+          return applied;
         } finally {
           active.removeEventListener("abort", abort);
           try {

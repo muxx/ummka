@@ -46,6 +46,8 @@ function fixture() {
     readWorkingDrafts: vi.fn<Native["readWorkingDrafts"]>(),
     adoptWorkingServerDraft: vi.fn<Native["adoptWorkingServerDraft"]>(),
     clearWorkingDraft: vi.fn<Native["clearWorkingDraft"]>(),
+    removeRetainedWorkingDraftFile:
+      vi.fn<Native["removeRetainedWorkingDraftFile"]>(),
     choose: vi
       .fn<Native["choose"]>()
       .mockResolvedValue([{ kind: "added", file: selected }]),
@@ -61,7 +63,11 @@ function fixture() {
     openEdit: vi.fn<Native["openEdit"]>(),
   };
   const background = vi.fn();
-  const space = createComposerFileWorkspace(async () => native, background);
+  const space = createComposerFileWorkspace(
+    async () => native,
+    background,
+    "t".repeat(26),
+  );
   return { space, native, background };
 }
 

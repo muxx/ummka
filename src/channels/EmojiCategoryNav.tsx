@@ -4,7 +4,6 @@ import type { EmojiGridGroup } from "./emoji-grid-layout.ts";
 // Tabler Icons. See public/licenses/tabler-icons.txt.
 const icons: Record<string, readonly string[]> = {
   recent: ["M12 8l0 4l2 2", "M3.05 11a9 9 0 1 1 .5 4m-.5 5v-5h5"],
-  "on-post": ["M8 10h8", "M8 14h4", "M5 19l1-4H4V5h16v11H9z"],
   custom: [
     "M8 9l5 5v7h-5v-4m0 4h-5v-7l5 -5m1 1v-6a1 1 0 0 1 1 -1h10a1 1 0 0 1 1 1v17h-8",
     "M13 7l0 .01",

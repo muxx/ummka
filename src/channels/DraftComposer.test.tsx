@@ -33,7 +33,7 @@ function storage(rid = 1) {
   const rows = new Map<string, ComposerDraft>();
   const key = (place: DraftLocation) =>
     [place.channelId, place.rootId ?? ""].join("/");
-  const empty = { message: "", revision: null };
+  const empty: ComposerDraft = { message: "", revision: null };
   let revision = 0;
   const connection = {
     rid,
@@ -50,7 +50,11 @@ function storage(rid = 1) {
         const latest = rows.get(key(change)) ?? empty;
         if (change.expectedRevision !== latest.revision)
           return { kind: "conflict", draft: latest };
-        const draft = { message: change.message, revision: String(++revision) };
+        const draft = {
+          message: change.message,
+          revision: String(++revision),
+          ...(latest.adopted && { adopted: latest.adopted }),
+        };
         rows.set(key(change), draft);
         return { kind: "saved", draft };
       },
@@ -232,13 +236,18 @@ test("preview shows only ready files without transferring or submitting any atta
     readWorkingDrafts: vi.fn(),
     adoptWorkingServerDraft: vi.fn(),
     clearWorkingDraft: vi.fn(),
+    removeRetainedWorkingDraftFile: vi.fn(),
     close: vi.fn(),
     stage: vi.fn(),
     submit: vi.fn(),
     confirmUploadPolicy: vi.fn(),
     openEdit: vi.fn(),
   };
-  const workspace = createComposerFileWorkspace(async () => native, vi.fn());
+  const workspace = createComposerFileWorkspace(
+    async () => native,
+    vi.fn(),
+    "t".repeat(26),
+  );
   const attachments = workspace.draft({ channelId: "A" });
   await attachments.poll();
   const { connection, rows } = storage();
@@ -508,6 +517,71 @@ test("a stale or unavailable draft does not record a choice, and a history refus
   const recent = within(screen.getByRole("rowgroup", { name: "Недавние" }));
   expect(await recent.findByRole("gridcell", { name: "clap" })).toBeTruthy();
   expect(recent.queryByRole("gridcell", { name: "wave" })).toBeNull();
+});
+
+test("picker artwork fits the loaded image area without resizing its preview", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: false })),
+  );
+  const observed = new Set<() => void>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private readonly update: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        observed.add(() =>
+          this.update(
+            [{ target, isIntersecting: true } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          ),
+        );
+      }
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = () => "blob:wide-picker-art";
+      static revokeObjectURL = () => {};
+    },
+  );
+  const { connection } = storage();
+  const wide = { kind: "custom" as const, name: "wide", id: "e".repeat(26) };
+  connection.readRecentEmoji.mockResolvedValue([wide]);
+  connection.readCustomEmojiImage.mockResolvedValue({
+    kind: "found",
+    image: new Blob(["fixture artwork"]),
+  });
+  render(<DraftComposer {...inputs(connection)} />);
+  await field();
+  fireEvent.click(screen.getByRole("button", { name: "Вставить эмодзи" }));
+  const tile = await screen.findByRole("gridcell", { name: wide.name });
+  const preview = screen
+    .getByText(`:${wide.name}:`)
+    .closest(".composer-emoji-preview");
+  if (!preview) throw Error("Missing separate emoji preview");
+  await waitFor(() => expect(observed.size).toBeGreaterThanOrEqual(2));
+  await act(async () => {
+    for (const publish of observed) publish();
+  });
+  const image = tile.querySelector("img");
+  const previewImage = preview.querySelector("img");
+  if (!image || !previewImage)
+    throw Error("Both image projections should be available");
+  for (const node of [image, previewImage]) {
+    Object.defineProperties(node, {
+      naturalWidth: { value: 96 },
+      naturalHeight: { value: 48 },
+    });
+    fireEvent.load(node);
+  }
+  expect(image.style.getPropertyValue("--emoji-fit-width")).toBe(
+    String(Math.sqrt(2)),
+  );
+  expect(image.style.getPropertyValue("--emoji-source-limit")).toBe("192px");
+  expect(previewImage.style.getPropertyValue("--emoji-fit-width")).toBe("");
 });
 
 test("switching the signed editor revokes the old image even if the new catalog reuses its ID", async () => {
@@ -1787,3 +1861,182 @@ test.each(["saved", "storageUnavailable"] as const)(
     expect(screen.queryByText(/server answered/i)).toBeNull();
   },
 );
+
+test.each(["channel button", "reply Enter"] as const)(
+  "a restored attachment with empty text can be sent through the %s",
+  async (entry) => {
+    const { connection, rows } = storage();
+    const rootId = entry === "reply Enter" ? "r".repeat(26) : undefined;
+    const location = { channelId: "A", rootId };
+    rows.set(["A", rootId ?? ""].join("/"), {
+      message: "",
+      revision: "kept",
+      adopted: { files: [{ id: "f".repeat(26), name: null, size: null }] },
+    });
+    connection.submitDraft.mockResolvedValue({
+      kind: "sending",
+      draft: { message: "", revision: "queued" },
+      completion: Promise.resolve({ kind: "unconfirmed" }),
+    });
+    const props = inputs(connection);
+    render(<DraftComposer {...props} rootId={rootId} online />);
+    const input = await field();
+    const attachment = screen.getByText("Сведения не загружены");
+    expect(attachment.closest("li")?.textContent).toContain("Файл");
+    const send = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Отправить сообщение",
+    });
+    expect(send.disabled).toBe(false);
+    if (rootId) fireEvent.keyDown(input, { key: "Enter" });
+    else fireEvent.click(send);
+    await waitFor(() =>
+      expect(connection.submitDraft).toHaveBeenCalledExactlyOnceWith({
+        ...location,
+        revision: "kept",
+      }),
+    );
+    expect(props.sendContext.route).toHaveBeenCalledWith(
+      "",
+      expect.any(AbortSignal),
+      true,
+    );
+    await waitFor(() => expect(send.disabled).toBe(true));
+  },
+);
+
+test("removing a retained tile waits for its own text save and keeps later typing and selected neighbors", async () => {
+  const { connection, rows } = storage();
+  const known = { id: "f".repeat(26), name: "отчёт.pdf", size: 12 };
+  const unknown = { id: "e".repeat(26), name: null, size: null };
+  const initial = {
+    message: "",
+    revision: "initial",
+    adopted: { files: [known, unknown] },
+  };
+  rows.set("A/", initial);
+  rows.set("A/reply", { message: "Reply stays", revision: "reply" });
+  const selected = [known.id, "g".repeat(26)].map((id, index) => ({
+    id: `selection-${index}`,
+    document: { name: known.name, size: "12", mimeType: null },
+    upload: { kind: "ready" as const, id, name: known.name, size: "12" },
+  }));
+  let finishSave!: () => void;
+  connection.saveDraft.mockImplementationOnce(
+    ({ message }) =>
+      new Promise((resolve) => {
+        finishSave = () => {
+          const draft = { ...initial, message, revision: "typed" };
+          rows.set("A/", draft);
+          resolve({ kind: "saved", draft });
+        };
+      }),
+  );
+  let finishRemove!: () => void;
+  const native = {
+    choose: vi.fn(),
+    startUpload: vi.fn(),
+    read: vi.fn().mockResolvedValue({ files: selected, channelDenial: null }),
+    remove: vi.fn(),
+    readDraftCollection: vi.fn(),
+    readWorkingDraft: vi.fn(),
+    readWorkingDrafts: vi.fn(),
+    adoptWorkingServerDraft: vi.fn(),
+    clearWorkingDraft: vi.fn(),
+    removeRetainedWorkingDraftFile: vi.fn(
+      () =>
+        new Promise((resolve) => {
+          finishRemove = () => {
+            const draft = {
+              message: "Before the removal",
+              revision: "removed",
+              adopted: { files: [unknown] },
+            };
+            rows.set("A/", draft);
+            resolve({ kind: "updated", draft, files: [selected[1]] });
+          };
+        }),
+    ),
+    close: vi.fn(),
+    stage: vi.fn(),
+    submit: vi.fn(),
+    confirmUploadPolicy: vi.fn(),
+    openEdit: vi.fn(),
+  } as unknown as Awaited<
+    ReturnType<Parameters<typeof createComposerFileWorkspace>[0]>
+  >;
+  const team = "t".repeat(26);
+  const workspace = createComposerFileWorkspace(
+    async () => native,
+    vi.fn(),
+    team,
+  );
+  const attachments = workspace.draft({ channelId: "A" });
+  await attachments.poll();
+  const view = render(
+    <DraftComposer {...inputs(connection)} attachments={attachments} online />,
+  );
+  try {
+    const input = await field();
+    await waitFor(() => expect(attachments.snapshot().busy).toBe(false));
+    const tiles = screen.getByRole("list", { name: "Файлы сообщения" });
+    expect(within(tiles).getAllByRole("listitem")).toHaveLength(3);
+    expect(
+      within(tiles).getAllByRole("button", { name: known.name }),
+    ).toHaveLength(2);
+
+    input.focus();
+    fireEvent.change(input, { target: { value: "Before the removal" } });
+    const remove = within(tiles).getAllByRole("button", {
+      name: "Убрать файл отчёт.pdf",
+    })[0];
+    act(() => remove.focus());
+    expect(connection.saveDraft).toHaveBeenCalledOnce();
+    fireEvent.click(remove);
+    expect(native.removeRetainedWorkingDraftFile).not.toHaveBeenCalled();
+    await act(async () => finishSave());
+    await waitFor(() =>
+      expect(
+        native.removeRetainedWorkingDraftFile,
+      ).toHaveBeenCalledExactlyOnceWith(
+        team,
+        { channelId: "A" },
+        "typed",
+        selected.map(({ id }) => id),
+        known.id,
+      ),
+    );
+
+    input.focus();
+    fireEvent.change(input, { target: { value: "Typed while removing" } });
+    const send = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Отправить сообщение",
+    });
+    expect(send.disabled).toBe(true);
+    fireEvent.click(send);
+    expect(connection.submitDraft).not.toHaveBeenCalled();
+    await act(async () => finishRemove());
+    expect(input.value).toBe("Typed while removing");
+    expect(document.activeElement).toBe(input);
+    expect(within(tiles).getAllByRole("listitem")).toHaveLength(2);
+    expect(
+      within(tiles).getAllByRole("button", { name: known.name }),
+    ).toHaveLength(1);
+    expect(native.remove).not.toHaveBeenCalled();
+    expect(native.startUpload).not.toHaveBeenCalled();
+    await act(async () => fireEvent.blur(input));
+    expect(rows.get("A/")).toMatchObject({
+      message: "Typed while removing",
+      adopted: { files: [unknown] },
+    });
+    expect(rows.get("A/reply")?.message).toBe("Reply stays");
+    expect(connection.saveDraft).toHaveBeenLastCalledWith({
+      channelId: "A",
+      rootId: undefined,
+      message: "Typed while removing",
+      expectedRevision: "removed",
+    });
+  } finally {
+    view.unmount();
+    workspace.close();
+  }
+});

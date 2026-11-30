@@ -272,6 +272,7 @@ function fileUploadSettings(
 export type ServerPolicy = {
   scheduledPostsEnabled?: boolean;
   recurringScheduledPostsEnabled?: boolean;
+  syncedDraftsAllowed?: boolean;
   userStatusesEnabled: boolean;
   hideGuestTags?: boolean;
   dmRecipientScope?: "any" | "team";
@@ -361,6 +362,7 @@ export function postEditWindow(
 }
 
 export type SavedWorkspaceSettings = {
+  syncedDraftsAllowed?: boolean;
   conversationVisibility?: ConversationVisibility;
   preferences: SidebarPreferences | null;
   server: ServerPolicy | null;

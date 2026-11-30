@@ -182,10 +182,15 @@ button.post-reaction:focus-visible {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .timeline-post:not(:hover, :focus-within)
-    :is(.post-reaction-toolbar, .post-reaction-add) {
-    opacity: 0;
-    pointer-events: none;
+  .timeline-post .post-reaction-add {
+    opacity: var(--timeline-tools-opacity, 0);
+    pointer-events: var(--timeline-tools-pointer, none);
+  }
+}
+
+@media (min-width: 741px) and (hover: hover) and (pointer: fine) {
+  .post-actions-dialog .post-reaction-menu-tools {
+    display: none;
   }
 }
 
