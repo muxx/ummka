@@ -23,6 +23,7 @@ function post(number: number): ChannelEventNotice {
     changes: [
       {
         kind: "created",
+        audience: { mentioned: false, following: false },
         channelId,
         postId: String(number).padStart(26, "0"),
         rootId: null,

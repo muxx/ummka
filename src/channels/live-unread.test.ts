@@ -11,7 +11,14 @@ const post = (id: string, createAt = 20, userId = "peer") => ({
 const event = (
   postId: string,
   kind: ChannelPostChange["kind"] = "created",
-): ChannelPostChange => ({ kind, postId, channelId: "room", rootId: null });
+): ChannelPostChange => ({
+  ...(kind === "created"
+    ? { kind, audience: { mentioned: false, following: false } }
+    : { kind }),
+  postId,
+  channelId: "room",
+  rootId: null,
+});
 
 test("only new, committed foreign posts join the boundary of the visible visit", () => {
   const unread = createLiveUnread();
