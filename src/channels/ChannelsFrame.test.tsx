@@ -112,6 +112,108 @@ test.each(["e\u0301", "🇪🇪", "👩🏽‍💻"])(
   },
 );
 
+test("loads only the visible current team image and retires older versions and accounts", async () => {
+  let intersect: IntersectionObserverCallback | undefined;
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe() {
+        intersect = this.callback;
+      }
+      disconnect() {
+        if (intersect === this.callback) intersect = undefined;
+      }
+    },
+  );
+  vi.stubGlobal(
+    "Image",
+    class {
+      decode = async () => {};
+    },
+  );
+  const newUrl = vi.fn(() => "blob:confirmed-team");
+  const clearUrl = vi.fn();
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = newUrl;
+      static revokeObjectURL = clearUrl;
+    },
+  );
+  const png = new Blob(["team"], { type: "image/png" });
+  const lifetime = new AbortController();
+  let delayed!: (value: Blob) => void;
+  const old = new Promise<Blob>((resolve) => {
+    delayed = resolve;
+  });
+  const read = vi
+    .fn<(identity: { id: string }, signal?: AbortSignal) => Promise<Blob>>()
+    .mockReturnValueOnce(old)
+    .mockResolvedValue(png);
+  const source = {
+    account: { lifetime: lifetime.signal, readTeamImage: read },
+    id: "a".repeat(26),
+    lastTeamIconUpdate: 1,
+    online: true,
+  };
+  const props = frame();
+  const { rerender } = render(<ChannelsFrame {...props} teamIcon={source} />);
+  const team = screen.getByRole("button", { name: "Switch team, Aurora" });
+  const icon = within(team).getByText("A", { exact: true });
+  const visibility = (isIntersecting: boolean) =>
+    act(async () => {
+      intersect?.(
+        [{ isIntersecting } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+    });
+  await visibility(false);
+  expect(read).not.toHaveBeenCalled();
+  await visibility(true);
+  const signal = read.mock.calls[0]?.[1];
+  expect(signal?.aborted).toBe(false);
+
+  const version = { ...source, lastTeamIconUpdate: 2 };
+  rerender(<ChannelsFrame {...props} teamIcon={version} />);
+  expect(signal?.aborted).toBe(true);
+  await act(async () => delayed(png));
+  expect(newUrl).not.toHaveBeenCalled();
+  await visibility(true);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(icon.querySelector("img")?.getAttribute("src")).toBe(
+    "blob:confirmed-team",
+  );
+  expect(icon.querySelector("img")?.alt).toBe("");
+
+  rerender(
+    <ChannelsFrame
+      {...props}
+      channel={{ id: "second", title: "Second" }}
+      teamIcon={{ ...version }}
+    />,
+  );
+  await visibility(true);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(clearUrl).not.toHaveBeenCalled();
+
+  rerender(
+    <ChannelsFrame
+      {...props}
+      teamName="Arctic"
+      teamIcon={{ ...version, id: "b".repeat(26) }}
+    />,
+  );
+  expect(icon.querySelector("img")).toBeNull();
+  expect(icon.textContent).toBe("A");
+  expect(clearUrl).toHaveBeenCalledWith("blob:confirmed-team");
+  await visibility(true);
+  expect(icon.querySelector("img")).toBeTruthy();
+  await act(async () => lifetime.abort());
+  expect(icon.querySelector("img")).toBeNull();
+  expect(clearUrl).toHaveBeenCalledTimes(2);
+});
+
 test("restores the thread opener, or the heading after removal, and keeps the conversation mounted", () => {
   const props = frame();
   const { rerender } = render(<ChannelsFrame {...props} />);
