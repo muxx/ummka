@@ -4717,9 +4717,13 @@ test("a refused external opener can retry without altering the private access re
   expect(account.submitOwnChannelJoinRequest).not.toHaveBeenCalled();
   expect(acks).toEqual([]);
 });
-test.each([true, false])(
-  "a private access message link hands off only its own gate with draft=%s",
-  async (withDraft) => {
+test.each([
+  { withDraft: true, failSelection: false },
+  { withDraft: false, failSelection: false },
+  { withDraft: true, failSelection: true },
+])(
+  "a private access link hands off its own gate with draft=$withDraft and failure=$failSelection",
+  async ({ withDraft, failSelection }) => {
     const { account, targetInfo } = namedPost();
     const read = deferred();
     await screen.findByRole("textbox", { name: "Message #Home…" });
@@ -4740,6 +4744,20 @@ test.each([true, false])(
       name: "Message (optional)",
     });
     const link = form.getByRole("link", { name: "Read the post" });
+    if (failSelection) {
+      const native = vi.mocked(invoke).getMockImplementation();
+      if (!native) throw new Error("Missing native fixture");
+      let refused = false;
+      vi.mocked(invoke).mockImplementation((command, args, options) => {
+        if (command === "read_installation_selection" && !refused) {
+          refused = true;
+          return Promise.reject(
+            Error("Could not read the selected installation"),
+          );
+        }
+        return native(command, args, options);
+      });
+    }
     if (withDraft) {
       const value = "Need to review the mock";
       fireEvent.change(comment, { target: { value } });
@@ -4772,9 +4790,16 @@ test.each([true, false])(
     await waitFor(() =>
       expect(acks.map(({ id }) => id)).toEqual(["access-nested"]),
     );
-    expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
-      root.id,
-    ]);
+    if (failSelection) {
+      await screen.findByText(/^Couldn’t open the linked message\./u);
+      expect(account.readPostDestination).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    }
+    await waitFor(() =>
+      expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+        root.id,
+      ]),
+    );
     expect(screen.queryByRole("dialog", { name: "Design" })).toBeNull();
     expect(account.submitOwnChannelJoinRequest).not.toHaveBeenCalled();
     expect(account.withdrawOwnChannelJoinRequest).not.toHaveBeenCalled();

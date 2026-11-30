@@ -377,6 +377,7 @@ export function PrivateChannelAccess({
               source={prompt.step.purpose}
               locale={language}
               channel={prompt.step.displayName}
+              inDialog
             />
           </PublishedLinkNavigation.Provider>
         )}

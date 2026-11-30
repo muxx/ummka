@@ -298,19 +298,22 @@ function TablePreview({ table, locale, clipText }: TableProps) {
 }
 
 type ListBlock = Extract<Block, { kind: "list" }>;
+type BlockOptions = { clipText?: boolean; inlineBlocks?: boolean };
+
 function ListItem({
   item,
   loose,
   locale,
-  clipText,
+  options,
 }: {
   item: ListBlock["items"][number];
   loose: boolean;
   locale: Locale;
-  clipText?: boolean;
+  options: BlockOptions;
 }) {
+  const flow = { ...options, tight: !loose };
   if (item.checked === null)
-    return <li>{blocks(item.blocks, locale, { tight: !loose, clipText })}</li>;
+    return <li>{blocks(item.blocks, locale, flow)}</li>;
   const first = item.blocks[0];
   const hasLabel = first?.kind === "paragraph" && first.children.length > 0;
   const Paragraph = loose ? "p" : Fragment;
@@ -324,13 +327,10 @@ function ListItem({
             disabled
             aria-label={hasLabel ? undefined : labels[locale].task}
           />
-          {hasLabel && inlines(first.children, locale, clipText)}
+          {hasLabel && inlines(first.children, locale, options.clipText)}
         </label>
       </Paragraph>
-      {blocks(hasLabel ? item.blocks.slice(1) : item.blocks, locale, {
-        tight: !loose,
-        clipText,
-      })}
+      {blocks(hasLabel ? item.blocks.slice(1) : item.blocks, locale, flow)}
     </li>
   );
 }
@@ -339,8 +339,9 @@ const headings = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
 function blockNode(
   block: Block,
   locale: Locale,
-  clipText?: boolean,
+  options: BlockOptions,
 ): React.ReactNode {
+  const { clipText, inlineBlocks } = options;
   switch (block.kind) {
     case "paragraph":
       return <p>{inlines(block.children, locale, clipText)}</p>;
@@ -349,17 +350,15 @@ function blockNode(
       return <Heading>{inlines(block.children, locale, clipText)}</Heading>;
     }
     case "quote":
-      return (
-        <blockquote>{blocks(block.blocks, locale, { clipText })}</blockquote>
-      );
+      return <blockquote>{blocks(block.blocks, locale, options)}</blockquote>;
     case "table":
-      return isAndroid ? (
+      return isAndroid && !inlineBlocks ? (
         <TablePreview table={block} locale={locale} clipText={clipText} />
       ) : (
         <InlineTable table={block} locale={locale} clipText={clipText} />
       );
     case "codeBlock":
-      return isAndroid ? (
+      return isAndroid && !inlineBlocks ? (
         <MobileCode block={block} locale={locale} />
       ) : (
         <DesktopCode block={block} locale={locale} clipText={clipText} />
@@ -378,7 +377,7 @@ function blockNode(
           item={item}
           loose={block.loose}
           locale={locale}
-          clipText={clipText}
+          options={options}
         />
       ));
       const className = block.loose ? "post-loose-list" : undefined;
@@ -395,14 +394,14 @@ function blockNode(
 function blocks(
   nodes: Block[],
   locale: Locale,
-  { tight, clipText }: { tight?: boolean; clipText?: boolean } = {},
+  { tight, ...options }: BlockOptions & { tight?: boolean } = {},
 ) {
   return nodes.map((node, index) => (
     // biome-ignore lint/suspicious/noArrayIndexKey: The ordered document already owns each block's position.
     <Fragment key={index}>
       {tight && node.kind === "paragraph"
-        ? inlines(node.children, locale, clipText)
-        : blockNode(node, locale, clipText)}
+        ? inlines(node.children, locale, options.clipText)
+        : blockNode(node, locale, options)}
     </Fragment>
   ));
 }
@@ -601,10 +600,12 @@ export const PublishedPostBody = memo(function PublishedPostBody({
   locale,
   authorName,
   inThread,
+  inlineBlocks,
 }: {
   message: string;
   highlight?: RegExp | null;
   locale: Locale;
+  inlineBlocks?: boolean;
 } & ReaderOrigin) {
   const document = useMemo(() => publishedPostDocument({ message }), [message]);
   const body = useRef<HTMLDivElement>(null);
@@ -647,7 +648,7 @@ export const PublishedPostBody = memo(function PublishedPostBody({
   return (
     <PostReaderOrigin value={{ authorName, inThread }}>
       <div className="published-post" ref={body}>
-        {blocks(document, locale)}
+        {blocks(document, locale, { inlineBlocks })}
       </div>
     </PostReaderOrigin>
   );

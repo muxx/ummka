@@ -607,7 +607,7 @@ export function useSystemPermalink(
         if (!signal.aborted) {
           if (
             gate.source &&
-            (!gate.source.origin.isConnected ||
+            ((!gate.handoff && !gate.source.origin.isConnected) ||
               gate.source.reading?.signal.aborted)
           ) {
             finish(gate, "superseded");

@@ -53,10 +53,13 @@ export function ChannelFieldText({
   source,
   locale,
   channel,
+  inDialog,
 }: {
   source: string;
   locale: EntryLanguage;
   channel: string;
+  // A modal keeps its scrollable blocks inside its own reading surface.
+  inDialog?: boolean;
 }) {
   return (
     <div className="channel-field-text">
@@ -64,6 +67,7 @@ export function ChannelFieldText({
         message={source}
         locale={locale}
         authorName={channel}
+        inlineBlocks={inDialog}
       />
     </div>
   );
