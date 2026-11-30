@@ -906,6 +906,7 @@ test("passes the canonical installation and closes the exact native handle", asy
     expect(write in connection).toBe(false);
   expect("readPostEditHistory" in connection).toBe(false);
   expect("readConversationRecipient" in connection).toBe(false);
+  expect("refreshVisiblePerson" in connection).toBe(false);
   expect("editOwnPostMessage" in connection).toBe(false);
   expect("deleteOwnPost" in connection).toBe(false);
   expect("setThreadFollowing" in connection).toBe(false);
@@ -1083,6 +1084,7 @@ test("opens a native account by installation and user ID", async () => {
     "refreshStoredSyncedDrafts",
     "refreshTeamRoles",
     "refreshTeamSidebar",
+    "refreshVisiblePerson",
     "refreshWorkspaceServerPolicy",
     "rememberRecentEmoji",
     "rememberTeamSearch",

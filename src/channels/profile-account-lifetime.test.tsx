@@ -59,6 +59,11 @@ test.each(["close", "sign-out cleanup"] as const)(
       }
       if (command === "read_saved_profiles")
         return { profiles: { [peer]: cached }, usernames: {} };
+      if (command === "begin_channel_profile_load") return 10;
+      if (command === "store_channel_profiles") {
+        expect(args).toMatchObject({ rid: 9, load: 10 });
+        return (args as { profiles: unknown }).profiles;
+      }
       if (command === "sign_out_account") {
         expect(args).toEqual({ rid: 9 });
         output = "server acknowledged logout, cleanup failed";

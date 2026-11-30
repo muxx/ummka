@@ -45,12 +45,11 @@ function fixture(known: ChannelProfile[] = []) {
       profiles: Object.fromEntries(known.map((row) => [row.id, row])),
       usernames: {},
     });
-  const readConversationRecipient =
-    vi.fn<Account["readConversationRecipient"]>();
+  const refreshVisiblePerson = vi.fn<Account["refreshVisiblePerson"]>();
   const account = {
     lifetime: login.signal,
     readSavedProfiles,
-    readConversationRecipient,
+    refreshVisiblePerson,
   };
   return {
     account,
@@ -73,12 +72,12 @@ test("uses the current account's known profile immediately and refreshes exactly
   publishBatch(account, [first, second]);
   const changed = { ...second, username: "alex-renamed" };
   const exact = deferred<ChannelProfile>();
-  account.readConversationRecipient.mockReturnValue(exact.promise);
+  account.refreshVisiblePerson.mockReturnValue(exact.promise);
   const view = open(second);
   expect(view.getSnapshot()).toEqual({ status: "refreshing", value: second });
   expect(account.readSavedProfiles).not.toHaveBeenCalled();
-  expect(account.readConversationRecipient).toHaveBeenCalledExactlyOnceWith(
-    { kind: "user-id", id: second.id },
+  expect(account.refreshVisiblePerson).toHaveBeenCalledExactlyOnceWith(
+    second.id,
     expect.any(AbortSignal),
   );
   exact.resolve(changed);
@@ -96,7 +95,7 @@ test("exact read applies full-name privacy at the same user version", async () =
     updateAt: 10,
   });
   const { account, open } = fixture([cached]);
-  account.readConversationRecipient.mockResolvedValue(redacted);
+  account.refreshVisiblePerson.mockResolvedValue(redacted);
   const old = authorsFor(account).begin([first.id]);
   const view = open(first);
   await waitFor(() => expect(view.getSnapshot().status).toBe("ready"));
@@ -120,7 +119,7 @@ test("ignores a previous person and previous account after a new selection and r
   const old = fixture([first, second]);
   const current = fixture([otherAccountPerson]);
   const outcomes = [deferred<ChannelProfile>(), deferred<ChannelProfile>()];
-  old.account.readConversationRecipient
+  old.account.refreshVisiblePerson
     .mockReturnValueOnce(outcomes[0].promise)
     .mockReturnValueOnce(outcomes[1].promise);
   const firstView = old.open(first);
@@ -130,9 +129,7 @@ test("ignores a previous person and previous account after a new selection and r
   await waitFor(() => expect(secondView.getSnapshot().value).toBe(second));
 
   old.login.abort("account changed");
-  current.account.readConversationRecipient.mockResolvedValue(
-    otherAccountPerson,
-  );
+  current.account.refreshVisiblePerson.mockResolvedValue(otherAccountPerson);
   const currentView = current.open(otherAccountPerson);
   await waitFor(() =>
     expect(currentView.getSnapshot()).toEqual({
@@ -147,7 +144,7 @@ test("ignores a previous person and previous account after a new selection and r
   expect(secondView.getSnapshot()).toEqual({ status: "closed", value: null });
   expect(currentView.getSnapshot().value).toBe(otherAccountPerson);
   expect(
-    old.account.readConversationRecipient.mock.calls.every(
+    old.account.refreshVisiblePerson.mock.calls.every(
       ([, signal]) => signal?.aborted,
     ),
   ).toBe(true);
@@ -166,28 +163,28 @@ test("offline returns known contents and a cold failure admits only an explicit 
   await waitFor(() =>
     expect(offline.getSnapshot()).toEqual({ status: "offline", value: first }),
   );
-  expect(warm.account.readConversationRecipient).not.toHaveBeenCalled();
+  expect(warm.account.refreshVisiblePerson).not.toHaveBeenCalled();
   offline.close();
 
   const cold = fixture();
-  cold.account.readConversationRecipient
+  cold.account.refreshVisiblePerson
     .mockRejectedValueOnce(new TypeError("disconnected"))
     .mockResolvedValueOnce(second);
   const view = cold.open(second);
   await waitFor(() =>
     expect(view.getSnapshot()).toEqual({ status: "network", value: null }),
   );
-  expect(cold.account.readConversationRecipient).toHaveBeenCalledTimes(1);
+  expect(cold.account.refreshVisiblePerson).toHaveBeenCalledTimes(1);
   await view.retry(true);
   expect(view.getSnapshot()).toEqual({ status: "ready", value: second });
-  expect(cold.account.readConversationRecipient).toHaveBeenCalledTimes(2);
+  expect(cold.account.refreshVisiblePerson).toHaveBeenCalledTimes(2);
   view.close();
 });
 
 test("transient errors preserve known details and the retry runs one exact request", async () => {
   const { account, open } = fixture([first]);
   const delayed = deferred<ChannelProfile>();
-  account.readConversationRecipient
+  account.refreshVisiblePerson
     .mockRejectedValueOnce(
       new ResponseError(new Response(null, { status: 503 })),
     )
@@ -198,10 +195,25 @@ test("transient errors preserve known details and the retry runs one exact reque
   );
   const retry = view.retry(true);
   await view.retry(true);
-  expect(account.readConversationRecipient).toHaveBeenCalledTimes(2);
+  expect(account.refreshVisiblePerson).toHaveBeenCalledTimes(2);
   delayed.resolve(first);
   await retry;
   expect(view.getSnapshot()).toEqual({ status: "ready", value: first });
+  view.close();
+});
+
+test("remembering the exact profile can fail independently of reading it from the server", async () => {
+  const { account, open } = fixture([first]);
+  const accepted = { ...first, firstName: "", lastName: "" };
+  account.refreshVisiblePerson
+    .mockRejectedValueOnce("history_storage_unavailable")
+    .mockResolvedValueOnce(accepted);
+  const view = open(first);
+  await waitFor(() =>
+    expect(view.getSnapshot()).toEqual({ status: "storage", value: first }),
+  );
+  await view.retry(true);
+  expect(view.getSnapshot()).toEqual({ status: "ready", value: accepted });
   view.close();
 });
 
@@ -211,7 +223,7 @@ test("authoritative absence clears warm details and prevents a held SQLite read 
   account.readSavedProfiles.mockReturnValueOnce(held.promise);
   const older = open(first, false);
   publishBatch(account, [first, second]);
-  account.readConversationRecipient.mockResolvedValue(null);
+  account.refreshVisiblePerson.mockResolvedValue(null);
   const confirming = open(first);
   expect(confirming.getSnapshot().value).toBe(first);
   await waitFor(() =>
@@ -237,7 +249,7 @@ test("a later same-ID refusal wins even if an earlier signed success arrives las
   publishBatch(account, [first]);
   const slow = deferred<ChannelProfile>();
   const denied = deferred<null>();
-  account.readConversationRecipient
+  account.refreshVisiblePerson
     .mockReturnValueOnce(slow.promise)
     .mockReturnValueOnce(denied.promise);
   const earlier = open(first);
@@ -269,10 +281,10 @@ test.each([403, 404])(
         fetchApi,
       }),
     );
-    account.readConversationRecipient.mockImplementation((target, signal) =>
+    account.refreshVisiblePerson.mockImplementation((id, signal) =>
       readConversationRecipient(
         users,
-        target,
+        { kind: "user-id", id },
         account.readSavedProfiles,
         signal,
       ),
@@ -292,7 +304,7 @@ test.each([403, 404])(
 test("revoked post access immediately closes a visible profile even when its GET can succeed", async () => {
   const { account, source, open } = fixture([first]);
   const exact = deferred<ChannelProfile>();
-  account.readConversationRecipient.mockReturnValue(exact.promise);
+  account.refreshVisiblePerson.mockReturnValue(exact.promise);
   const view = open(first);
   const values: unknown[] = [];
   view.subscribe(() => values.push(view.getSnapshot()));
@@ -304,7 +316,7 @@ test("revoked post access immediately closes a visible profile even when its GET
   await exact.promise;
   expect(values.length).toBe(liveNotifications);
   await view.retry(true);
-  expect(account.readConversationRecipient).toHaveBeenCalledTimes(1);
+  expect(account.refreshVisiblePerson).toHaveBeenCalledTimes(1);
 });
 
 test("an already retired account and a malformed ID perform no reads", () => {
@@ -314,5 +326,5 @@ test("an already retired account and a malformed ID perform no reads", () => {
   expect(view.getSnapshot()).toEqual({ status: "closed", value: null });
   expect(() => open({ ...first, id: "not-an-id" })).toThrow(TypeError);
   expect(account.readSavedProfiles).not.toHaveBeenCalled();
-  expect(account.readConversationRecipient).not.toHaveBeenCalled();
+  expect(account.refreshVisiblePerson).not.toHaveBeenCalled();
 });

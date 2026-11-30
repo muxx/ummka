@@ -161,11 +161,11 @@ async function checkVisiblePersonObservation(
         profiles: ids.includes(personId) ? { [personId]: cached } : {},
       };
     },
-    readConversationRecipient(target, signal) {
+    refreshVisiblePerson(id, signal) {
       exactReads++;
       return readConversationRecipient(
         users,
-        target,
+        { kind: "user-id", id },
         this.readSavedProfiles,
         signal,
       );
