@@ -1,0 +1,149 @@
+use super::*;
+use futures_util::{Sink, Stream, StreamExt};
+use std::{
+    pin::Pin,
+    sync::atomic::{AtomicBool, Ordering},
+    task::{Context, Poll},
+    time::Duration,
+};
+
+struct GatedSocket {
+    started: Option<oneshot::Sender<()>>,
+    release: oneshot::Receiver<()>,
+    sent: Arc<AtomicBool>,
+    dropped: Arc<AtomicBool>,
+}
+
+impl Drop for GatedSocket {
+    fn drop(&mut self) {
+        self.dropped.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Stream for GatedSocket {
+    type Item = ();
+
+    fn poll_next(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        Poll::Pending
+    }
+}
+
+impl Sink<Message> for GatedSocket {
+    type Error = EventConnectionError;
+
+    fn poll_ready(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn start_send(mut self: Pin<&mut Self>, item: Message) -> Result<(), Self::Error> {
+        let Message::Text(json) = item else {
+            panic!("expected a typing action")
+        };
+        let sent: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(sent["action"], "user_typing");
+        assert_eq!(sent["data"]["channel_id"], "c".repeat(26));
+        self.started.take().unwrap().send(()).unwrap();
+        Ok(())
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        if Pin::new(&mut self.release).poll(cx).is_pending() {
+            return Poll::Pending;
+        }
+        self.sent.store(true, Ordering::SeqCst);
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_close(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        panic!("the retired socket must not flush its buffered frame on close");
+    }
+}
+
+#[tokio::test]
+async fn revoking_a_blocked_typing_write_retires_both_socket_halves_without_flushing() {
+    let (release, gate) = oneshot::channel();
+    let (started, parked) = oneshot::channel();
+    let sent = Arc::new(AtomicBool::new(false));
+    let dropped = Arc::new(AtomicBool::new(false));
+    let (writer, mut reader) = GatedSocket {
+        started: Some(started),
+        release: gate,
+        sent: sent.clone(),
+        dropped: dropped.clone(),
+    }
+    .split();
+    let typing = TypingSlot::default();
+    let permit = CancellationToken::new();
+    let consume = consume_with_typing(
+        async move {
+            reader.next().await;
+            Ok(())
+        },
+        typing.write(EventWriter::new(writer), false),
+    );
+    let revoke = async {
+        let completed = typing.offer("c".repeat(26), None, permit.clone()).unwrap();
+        parked.await.unwrap();
+        permit.cancel();
+        release.send(()).unwrap();
+        assert!(
+            completed.await.is_err(),
+            "the cancelled frame was acknowledged"
+        );
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::join!(biased; consume, revoke)
+    })
+    .await
+    .unwrap();
+    assert_eq!(result, Ok(()));
+    assert!(!sent.load(Ordering::SeqCst));
+    assert!(dropped.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn an_already_revoked_request_never_enters_the_sink_or_retires_the_socket() {
+    let (release, gate) = oneshot::channel();
+    let (started, parked) = oneshot::channel();
+    let sent = Arc::new(AtomicBool::new(false));
+    let dropped = Arc::new(AtomicBool::new(false));
+    let (writer, mut reader) = GatedSocket {
+        started: Some(started),
+        release: gate,
+        sent: sent.clone(),
+        dropped: dropped.clone(),
+    }
+    .split();
+    let typing = TypingSlot::default();
+    let consume = consume_with_typing(
+        async move {
+            reader.next().await;
+            Ok(())
+        },
+        typing.write(EventWriter::new(writer), false),
+    );
+    let exercise = async {
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+        let ignored = typing.offer("c".repeat(26), None, cancelled).unwrap();
+        assert!(ignored.await.is_err());
+        let completed = typing
+            .offer("c".repeat(26), None, CancellationToken::new())
+            .unwrap();
+        parked.await.unwrap();
+        release.send(()).unwrap();
+        completed.await.unwrap();
+        assert!(!dropped.load(Ordering::SeqCst));
+    };
+    tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::select! {
+            biased;
+            result = consume => panic!("a usable socket ended: {result:?}"),
+            () = exercise => {},
+        }
+    })
+    .await
+    .unwrap();
+    assert!(sent.load(Ordering::SeqCst));
+    assert!(dropped.load(Ordering::SeqCst));
+}

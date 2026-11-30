@@ -3,6 +3,8 @@ use super::{
     Continuity, EventConnectionError, EventCursor, EventSettings, IncomingFrame, ServerEvent,
 };
 use crate::rest::RestConnection;
+use futures_util::Sink;
+use reqwest_websocket::Message;
 use std::future::{Future, poll_fn};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
@@ -40,9 +42,9 @@ impl TypingSlot {
         Some(completed)
     }
 
-    async fn write(
+    async fn write<S: Sink<Message> + Unpin>(
         &self,
-        mut writer: EventWriter,
+        mut writer: EventWriter<S>,
         probe_resume: bool,
     ) -> Result<(), EventConnectionError> {
         if probe_resume {
@@ -57,9 +59,11 @@ impl TypingSlot {
             if request.generation.is_cancelled() {
                 continue;
             }
-            writer
-                .send_typing(&request.channel_id, request.root_id.as_deref())
-                .await?;
+            tokio::select! {
+                biased;
+                () = request.generation.cancelled() => return Ok(()),
+                sent = writer.send_typing(&request.channel_id, request.root_id.as_deref()) => sent?,
+            };
             let _ = request.sent.send(());
         }
     }
@@ -286,12 +290,27 @@ pub(super) async fn consume_groups<C: EventConsumer>(
                 let (read, ()) = tokio::try_join!(async { Ok(read.await) }, acknowledge)?;
                 read
             };
-            tokio::pin!(events);
-            tokio::select! {
-                biased;
-                result = &mut events => result,
-                _ = typing.write(writer, probe_resume) => events.await,
-            }
+            consume_with_typing(events, typing.write(writer, probe_resume)).await
         })
         .await
 }
+
+async fn consume_with_typing(
+    events: impl Future<Output = Result<(), EventConnectionError>>,
+    write: impl Future<Output = Result<(), EventConnectionError>>,
+) -> Result<(), EventConnectionError> {
+    tokio::pin!(events);
+    tokio::select! {
+        biased;
+        result = &mut events => result,
+        result = write => match result {
+            // A cancelled send may have buffered the frame in the shared socket.
+            // Drop both halves and resume from the last applied event.
+            Ok(()) => Ok(()),
+            Err(_) => events.await,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -3,7 +3,7 @@
 use super::{EventCursor, IncomingFrame, StreamError, read_frame};
 use crate::{installation_url::has_credentials, native_http::NativeHttp, sessions::SessionToken};
 use futures_util::{
-    SinkExt, StreamExt,
+    Sink, SinkExt, StreamExt,
     stream::{SplitSink, SplitStream},
 };
 use reqwest::{Method, Request, StatusCode, Url};
@@ -103,8 +103,8 @@ pub struct EventReader {
     writer: Option<EventWriter>,
 }
 
-pub(super) struct EventWriter {
-    socket: SplitSink<WebSocket, Message>,
+pub(super) struct EventWriter<S = SplitSink<WebSocket, Message>> {
+    socket: S,
     last_request: i64,
 }
 
@@ -133,10 +133,7 @@ impl EventReader {
         let (writer, reader) = socket.split();
         Ok(Self {
             socket: Some(reader),
-            writer: Some(EventWriter {
-                socket: writer,
-                last_request: FIRST_ACTION_SEQUENCE - 1,
-            }),
+            writer: Some(EventWriter::new(writer)),
         })
     }
 
@@ -187,7 +184,14 @@ impl EventReader {
     }
 }
 
-impl EventWriter {
+impl<S: Sink<Message> + Unpin> EventWriter<S> {
+    pub(super) fn new(socket: S) -> Self {
+        Self {
+            socket,
+            last_request: FIRST_ACTION_SEQUENCE - 1,
+        }
+    }
+
     pub(super) async fn send_ping(&mut self) -> Result<i64, EventConnectionError> {
         self.send_action(|seq| serde_json::json!({"seq": seq, "action": "ping"}))
             .await

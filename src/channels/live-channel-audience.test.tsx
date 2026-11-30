@@ -242,3 +242,47 @@ test("resuming the writer on the same socket keeps a confirmed departure unavail
   expect(audience.confirmed(channel)).toBeUndefined();
   expect(read).toHaveBeenCalledTimes(before);
 });
+
+test("a replacement socket confirms the count before a stalled old request settles", async () => {
+  const { account, read, ready } = signedAccount();
+  const sessionIssue = vi.fn();
+  const audience = liveChannelAudience(account);
+  const { result } = renderHook(() => {
+    useAccountPostObserver(account, sessionIssue);
+    return useLiveChannelAudience(account, channel, true, sessionIssue);
+  });
+  const [, , socket, members] = await ready;
+  await act(async () => socket?.("first"));
+  expect(audience.confirmed(channel)).toBe(2);
+  const before = read.mock.calls.length;
+  const held = deferred<number>();
+  const replacement = deferred<number>();
+  read
+    .mockReturnValueOnce(held.promise)
+    .mockReturnValueOnce(replacement.promise);
+  await act(async () => members?.({ kind: "membership", channelId: channel }));
+  expect(read).toHaveBeenCalledTimes(before + 1);
+  const oldSignal = read.mock.lastCall?.[1];
+  expect(oldSignal?.aborted).toBe(false);
+  await act(async () => {
+    socket?.(null);
+    expect(audience.confirmed(channel)).toBeUndefined();
+    socket?.("replacement");
+  });
+  try {
+    expect(read).toHaveBeenCalledTimes(before + 2);
+    expect(oldSignal?.aborted).toBe(true);
+    expect(result.current.value).toEqual({ status: "ready", value: 2 });
+    await act(async () => replacement.resolve(3));
+    expect(audience.confirmed(channel)).toBe(3);
+    await act(async () => held.resolve(99));
+    expect(audience.confirmed(channel)).toBe(3);
+    expect(result.current.value).toEqual({ status: "ready", value: 3 });
+    expect(read).toHaveBeenCalledTimes(before + 2);
+  } finally {
+    await act(async () => {
+      held.resolve(99);
+      replacement.resolve(3);
+    });
+  }
+});
