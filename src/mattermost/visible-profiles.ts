@@ -12,11 +12,11 @@ export type VisibleProfileQuery = {
 };
 
 export class ForbiddenProfileBatch extends ResponseError {
-  constructor(
-    error: ResponseError,
-    readonly ids: readonly string[],
-  ) {
+  readonly ids: readonly string[];
+
+  constructor(error: ResponseError, ids: readonly string[]) {
     super(error.response, error.message);
+    this.ids = ids;
   }
 }
 
