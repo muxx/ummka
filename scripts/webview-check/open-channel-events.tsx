@@ -1,8 +1,14 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
+import { useLayoutEffect } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App.tsx";
+import { ChannelsWorkspace } from "../../src/channels/ChannelsWorkspace.tsx";
+import {
+  AccountTeamWindow,
+  type TeamWorkspace,
+} from "../../src/entry/AccountTeamWindow.tsx";
 import {
   connectInstallation,
   forgetInstallation,
@@ -10,8 +16,24 @@ import {
   selectInstallation,
 } from "../../src/mattermost/installation-registry.ts";
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
+import { createThreadReadCoordination } from "../../src/mattermost/thread-read-coordination.ts";
 import { openThreadFromMessageMenu } from "./published-post-actions.ts";
 import { withVisibleTestWindow } from "./visible-window.ts";
+
+function EmojiEventWorkspace({
+  workspace,
+  reportConnection,
+}: {
+  workspace: TeamWorkspace;
+  reportConnection: (connection?: TeamWorkspace["connection"]) => void;
+}) {
+  const { connection } = workspace;
+  useLayoutEffect(() => {
+    reportConnection(connection);
+    return () => reportConnection();
+  }, [connection, reportConnection]);
+  return <ChannelsWorkspace workspace={workspace} language="en" />;
+}
 
 function inspectThreadPane(pane: Element | null) {
   if (!pane) return null;
@@ -131,7 +153,40 @@ export async function checkOpenChannelEvents(
           }
         }
         try {
-          flushSync(() => root.render(<App language="en" />));
+          let emojiConnection: TeamWorkspace["connection"] | undefined;
+          const reportConnection = (
+            connection?: TeamWorkspace["connection"],
+          ) => {
+            emojiConnection = connection;
+          };
+          flushSync(() =>
+            root.render(
+              mode === "emoji" ? (
+                <AccountTeamWindow
+                  serverUrl={base}
+                  userId={"b".repeat(26)}
+                  language="en"
+                  threadReads={createThreadReadCoordination()}
+                  onSessionEnded={() => {
+                    throw Error("Emoji fixture account unexpectedly ended");
+                  }}
+                >
+                  {(workspace) => (
+                    <EmojiEventWorkspace
+                      key={JSON.stringify([
+                        workspace.connection.rid,
+                        workspace.team.id,
+                      ])}
+                      workspace={workspace}
+                      reportConnection={reportConnection}
+                    />
+                  )}
+                </AccountTeamWindow>
+              ) : (
+                <App language="en" />
+              ),
+            ),
+          );
           const draft = await room.findByRole<HTMLTextAreaElement>(
             "textbox",
             { name: "Message #Live room…" },
@@ -139,6 +194,7 @@ export async function checkOpenChannelEvents(
           );
           await control("ready");
           if (mode === "emoji") {
+            await control("emoji-content");
             const source = await waitFor(() => {
               const row = item("a");
               if (
@@ -182,6 +238,7 @@ export async function checkOpenChannelEvents(
                 }
               }, options);
             await assertImages(source, [":aurora_night:", ":aurora_night:"]);
+            await control("emoji-root-rendered");
             for (let visit = 0; visit < 2; visit++) {
               openThread(source);
               const pane = await room.findByRole(
@@ -202,6 +259,18 @@ export async function checkOpenChannelEvents(
                 return reply;
               }, options);
               await assertImages(row, [":aurora_night:", ":aurora2:"]);
+              if (visit === 0) {
+                await control("emoji-first-thread-rendered");
+                if (!emojiConnection) throw Error("Missing signed emoji owner");
+                // Join the lookup started by the visible row before releasing
+                // its signed 404. A request arrival cannot prove it is cached.
+                const [id] = await Promise.all([
+                  emojiConnection.readPublishedCustomEmojiId("missing-aurora"),
+                  control("emoji-release-missing"),
+                ]);
+                if (id !== undefined)
+                  throw Error("The signed missing emoji resolved to an ID");
+              }
               fireEvent.click(
                 within(pane).getByRole("button", { name: "Close thread" }),
               );
