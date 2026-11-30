@@ -105,14 +105,19 @@ try {
   await vite.listen();
   const port = await waitFor(async () => {
     if (spawnError) throw spawnError;
-    if (chrome.exitCode !== null)
-      throw Error(`Chromium exited (${chrome.exitCode})\n${diagnostics}`);
+    const exit = chrome.exitCode ?? chrome.signalCode;
+    if (exit !== null) {
+      await closed;
+      throw Error(`Chromium exited (${exit})`);
+    }
     const ready = await readFile(
       join(profile, "DevToolsActivePort"),
       "utf8",
     ).catch(() => null);
     return ready?.split("\n")[0];
-  }, "Chromium debugging endpoint");
+  }, "Chromium debugging endpoint").catch((cause) => {
+    throw new Error(`${String(cause)}\n${diagnostics.trim()}`, { cause });
+  });
   const target = await waitFor(async () => {
     const response = await fetch(`http://127.0.0.1:${port}/json/list`);
     const pages = (await response.json()) as {
