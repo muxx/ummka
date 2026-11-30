@@ -47,12 +47,8 @@ test("offline cancels application and an earlier generation cannot acknowledge t
   });
   const owner = new AbortController();
   const attempts: AbortSignal[] = [];
-  const audiences: ChannelEventNotice[] = [];
-  const apply = async (notice: ChannelEventNotice, signal: AbortSignal) => {
-    if (notice.kind === "channelAudienceChanged") {
-      audiences.push(notice);
-      return;
-    }
+  const audienceChanged = vi.fn();
+  const apply = async (_notice: ChannelEventNotice, signal: AbortSignal) => {
     attempts.push(signal);
     if (attempts.length === 1) {
       started.resolve();
@@ -61,7 +57,7 @@ test("offline cancels application and an earlier generation cannot acknowledge t
   };
   const { observeChannelEvents: observe, sendTyping } = accountChannelEvents(7);
   const socketChanged = vi.fn();
-  const done = observe(apply, owner.signal, socketChanged);
+  const done = observe(apply, owner.signal, socketChanged, audienceChanged);
   const send = await received.promise;
   const packet = {
     kind: "notice",
@@ -83,9 +79,7 @@ test("offline cancels application and an earlier generation cannot acknowledge t
     change: { channelId: channel },
   };
   send(audience);
-  expect(audiences).toEqual([
-    { kind: "channelAudienceChanged", channelId: channel },
-  ]);
+  expect(audienceChanged.mock.calls).toEqual([[{ channelId: channel }]]);
   expect(invoke).not.toHaveBeenCalledWith(
     "acknowledge_channel_notice",
     expect.anything(),
@@ -103,15 +97,14 @@ test("offline cancels application and an earlier generation cannot acknowledge t
   send(packet);
   send(audience);
   send({ ...audience, generation: 2 });
-  expect(audiences).toHaveLength(1);
+  expect(audienceChanged).toHaveBeenCalledTimes(1);
   send({
     ...audience,
     generation: 2,
     socket: "second-physical-socket",
     change: { channelId: channel, own: "left" },
   });
-  expect(audiences.at(-1)).toEqual({
-    kind: "channelAudienceChanged",
+  expect(audienceChanged).toHaveBeenLastCalledWith({
     channelId: channel,
     own: "left",
   });
@@ -207,4 +200,88 @@ test("remount waits for a cancelled native preparation to release its subscripti
     "run_channel_observer",
     "close_channel_observer",
   ]);
+});
+
+test("ordered subscribers receive the same receipts with or without early audience observation", async () => {
+  const receivers = new Map<number, (packet: unknown) => void>();
+  const streams = new Map<number, ReturnType<typeof deferred<void>>>();
+  const acknowledged = new Map<number, ReturnType<typeof deferred<void>>>();
+  for (const rid of [7, 8]) {
+    streams.set(rid, deferred());
+    acknowledged.set(rid, deferred());
+  }
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const { rid, events } = args as {
+      rid: number;
+      events?: { onmessage: (packet: unknown) => void };
+    };
+    if (command === "prepare_channel_observer") return `${rid}`;
+    if (command === "run_channel_observer" && events) {
+      receivers.set(rid, events.onmessage);
+      return streams.get(rid)?.promise;
+    }
+    if (command === "acknowledge_channel_notice")
+      acknowledged.get(rid)?.resolve();
+    if (command === "close_channel_observer") streams.get(rid)?.resolve();
+  });
+  const owner = new AbortController();
+  const onAudience = vi.fn();
+  const held = deferred<void>();
+  const ordinary: ChannelEventNotice[] = [];
+  const withAudience: ChannelEventNotice[] = [];
+  const normal = accountChannelEvents(7).observeChannelEvents(
+    async (notice) => {
+      ordinary.push(notice);
+      await held.promise;
+    },
+    owner.signal,
+  );
+  const optedIn = accountChannelEvents(8).observeChannelEvents(
+    async (notice) => {
+      withAudience.push(notice);
+      await held.promise;
+    },
+    owner.signal,
+    undefined,
+    onAudience,
+  );
+  try {
+    await vi.waitFor(() => expect(receivers.size).toBe(2));
+    const channelId = "a".repeat(26);
+    const posts = { kind: "posts", changes: [] };
+    for (const [rid, receive] of receivers) {
+      receive({ kind: "socket", generation: 0, socket: `${rid}` });
+      receive({
+        kind: "notice",
+        generation: 0,
+        receipt: "post",
+        notice: posts,
+      });
+    }
+    await vi.waitFor(() => {
+      expect(ordinary).toEqual([posts]);
+      expect(withAudience).toEqual([posts]);
+    });
+    for (const [rid, receive] of receivers)
+      receive({
+        kind: "audience",
+        generation: 0,
+        socket: `${rid}`,
+        change: { channelId, own: "left" },
+      });
+    expect(onAudience.mock.calls).toEqual([[{ channelId, own: "left" }]]);
+    expect(invoke).not.toHaveBeenCalledWith(
+      "acknowledge_channel_notice",
+      expect.anything(),
+    );
+    held.resolve();
+    await Promise.all([...acknowledged.values()].map(({ promise }) => promise));
+    expect(ordinary).toEqual([posts]);
+    expect(withAudience).toEqual([posts]);
+    expect(onAudience).toHaveBeenCalledTimes(1);
+  } finally {
+    held.resolve();
+    owner.abort();
+    await Promise.all([normal, optedIn]);
+  }
 });

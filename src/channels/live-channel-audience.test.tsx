@@ -65,7 +65,7 @@ test("one signed audience is shared, held values cannot outlive membership or th
     },
     { initialProps: { open: true } },
   );
-  const [apply, , socket] = await ready;
+  const [apply, , socket, members] = await ready;
   expect(read.mock.calls.map(([id]) => id)).toEqual([channel]);
   expect(audience.confirmed(channel)).toBeUndefined();
   await act(async () => socket?.("original"));
@@ -76,14 +76,8 @@ test("one signed audience is shared, held values cannot outlive membership or th
   const count = read.mock.calls.length;
   read.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(3);
   await act(async () => {
-    await apply(
-      { kind: "channelAudienceChanged", channelId: channel },
-      new AbortController().signal,
-    );
-    await apply(
-      { kind: "channelAudienceChanged", channelId: channel },
-      new AbortController().signal,
-    );
+    members?.({ channelId: channel });
+    members?.({ channelId: channel });
     expect(audience.confirmed(channel)).toBeUndefined();
     expect(audience.confirmed(other)).toBe(2);
   });
@@ -125,20 +119,17 @@ test("self-departure and a retired account suppress late counts while a real den
     },
     { initialProps: { account: first.account } },
   );
-  const [apply, , socket] = await first.ready;
+  const [, , socket, members] = await first.ready;
   const firstSignal = first.read.mock.calls[0][1];
   await act(async () => {
     socket?.("session1");
-    await apply(
-      { kind: "channelAudienceChanged", own: "left", channelId: channel },
-      new AbortController().signal,
-    );
+    members?.({ own: "left", channelId: channel });
   });
   expect(firstSignal?.aborted).toBe(true);
   expect(result.current.value.status).toBe("denied");
   expect(first.read).toHaveBeenCalledTimes(1);
   rerender({ account: second.account });
-  const [otherApply, , otherSocket] = await second.ready;
+  const [, , otherSocket, otherMembers] = await second.ready;
   await act(async () => {
     first.lifetime.abort();
     held.resolve(99);
@@ -150,12 +141,7 @@ test("self-departure and a retired account suppress late counts while a real den
   second.read.mockRejectedValueOnce(
     new ResponseError(new Response(null, { status: 403 })),
   );
-  await act(async () =>
-    otherApply(
-      { kind: "channelAudienceChanged", channelId: channel },
-      new AbortController().signal,
-    ),
-  );
+  await act(async () => otherMembers?.({ channelId: channel }));
   expect(audience.confirmed(channel)).toBeUndefined();
   expect(result.current.value).toEqual({ status: "denied" });
   expect(denied).toHaveBeenCalledTimes(2);
@@ -170,19 +156,14 @@ test("a replacement signed socket rechecks the count after a denied read", async
     useAccountPostObserver(account, sessionIssue);
     return useLiveChannelAudience(account, channel, true, sessionIssue);
   });
-  const [apply, , socket] = await ready;
+  const [, , socket, members] = await ready;
   await act(async () => socket?.("first"));
   expect(audience.confirmed(channel)).toBe(2);
   const baseline = read.mock.calls.length;
   read.mockRejectedValueOnce(
     new ResponseError(new Response(null, { status: 403 })),
   );
-  await act(async () =>
-    apply(
-      { kind: "channelAudienceChanged", channelId: channel },
-      new AbortController().signal,
-    ),
-  );
+  await act(async () => members?.({ channelId: channel }));
   expect(result.current.value.status).toBe("denied");
   expect(audience.confirmed(channel)).toBeUndefined();
   const fresh = deferred<number>();

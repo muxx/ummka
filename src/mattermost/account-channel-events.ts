@@ -25,7 +25,6 @@ type ChannelAudienceChange = {
 export type ChannelEventNotice =
   | ChannelHistoryNotice
   | ChannelReactionNotice
-  | ({ kind: "channelAudienceChanged" } & ChannelAudienceChange)
   | { kind: "profilePicture"; userId: string; lastPictureUpdate: number }
   | {
       kind: "ownChannelMembership";
@@ -77,6 +76,7 @@ async function observe(
   apply: Apply,
   signal: AbortSignal,
   onSocket?: (socket: string | null) => void,
+  onAudience?: (change: ChannelAudienceChange) => void,
 ) {
   if (signal.aborted) return;
   let active = available();
@@ -141,12 +141,11 @@ async function observe(
     if (packet.kind === "audience") {
       if (packet.socket !== socket) return;
       // A membership invalidation cannot wait for an earlier history receipt.
-      void apply(
-        { kind: "channelAudienceChanged", ...packet.change },
-        signal,
-      ).catch((error) => {
-        if (!closed && !signal.aborted) fail(error);
-      });
+      try {
+        onAudience?.(packet.change);
+      } catch (error) {
+        fail(error);
+      }
       return;
     }
     const attempt = new AbortController();
@@ -199,6 +198,7 @@ export function accountChannelEvents(rid: number) {
     apply: Apply,
     signal: AbortSignal,
     onSocket?: (socket: string | null) => void,
+    onAudience?: (change: ChannelAudienceChange) => void,
   ): Promise<void> {
     if (signal.aborted) return Promise.resolve();
     const previous = current;
@@ -211,10 +211,16 @@ export function accountChannelEvents(rid: number) {
         // Its failure was delivered to the previous subscriber.
         await previous.done.catch(() => undefined);
       }
-      await observe(rid, apply, signal, (socket) => {
-        activeSocket = socket;
-        onSocket?.(socket);
-      });
+      await observe(
+        rid,
+        apply,
+        signal,
+        (socket) => {
+          activeSocket = socket;
+          onSocket?.(socket);
+        },
+        onAudience,
+      );
     })().finally(() => {
       if (current?.done === done) current = undefined;
     });

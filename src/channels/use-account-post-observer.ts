@@ -70,10 +70,6 @@ export function useAccountPostObserver(
         scheduledPosts.invalidate(current);
       if (notice.kind === "ownDraftChange" || notice.kind === "reconcile")
         workingDrafts.invalidate(current, notice.kind === "reconcile");
-      if (notice.kind === "channelAudienceChanged") {
-        audience.membership(notice.channelId, notice.own);
-        return;
-      }
       if (notice.kind === "ownChannelMembership") {
         workingDrafts.membership(
           current,
@@ -123,7 +119,12 @@ export function useAccountPostObserver(
       resume.current = null;
       // The native stream publishes a new socket before replay or reconciliation.
       void current
-        .observeChannelEvents(apply, owner.signal, audience.socketChanged)
+        .observeChannelEvents(
+          apply,
+          owner.signal,
+          audience.socketChanged,
+          ({ channelId, own }) => audience.membership(channelId, own),
+        )
         .catch((error) => {
           if (owner.signal.aborted) return;
           const issue = workspaceFailure(error, "network");
