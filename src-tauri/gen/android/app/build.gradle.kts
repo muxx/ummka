@@ -53,9 +53,10 @@ android {
                enable = true
             }
             proguardFiles(
+                file("proguard-tauri.pro"),
                 *fileTree(".") {
                   include("**/*.pro")
-                  exclude("build/**")
+                  exclude("build/**", "proguard-tauri.pro")
                 }.files.toTypedArray()
             )
         }
