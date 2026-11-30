@@ -44,6 +44,58 @@ function runBrowserTimeline(
   );
 }
 
+test("waits for the Browser result in the viewer's running process", async () => {
+  const commands: string[][] = [];
+  let browserCleared = false;
+  const adb = async (...args: string[]) => {
+    commands.push(args);
+    if (args[1] === "am") {
+      // Re-entering the singleTask MainActivity clears the two Browser activities.
+      browserCleared = true;
+      return "Status: ok";
+    }
+    if (args[1] === "pidof") return "5735";
+    assert.equal(args[0], "logcat");
+    assert.ok(args.includes("--pid=5735"));
+    return `UMMKA_WEBVIEW_CHECK ${browserCleared ? "FAIL" : "browser-checked"}`;
+  };
+  assert.equal(
+    await launchWebview(
+      adb,
+      "fixture",
+      "fixture/Main",
+      "browser-checked",
+      undefined,
+      undefined,
+      "5735",
+    ),
+    "5735",
+  );
+  assert.deepEqual(
+    commands.map((args) => (args[0] === "shell" ? args[1] : args[0])),
+    ["pidof", "logcat"],
+  );
+});
+
+test("rejects a replacement process after the viewer handoff", async () => {
+  const adb = async (...args: string[]) => {
+    assert.deepEqual(args, ["shell", "pidof", "-s", "fixture"]);
+    return "6120";
+  };
+  await assert.rejects(
+    launchWebview(
+      adb,
+      "fixture",
+      "fixture/Main",
+      "browser-checked",
+      undefined,
+      undefined,
+      "5735",
+    ),
+    /viewer source process changed/u,
+  );
+});
+
 function fixture(logs: string[]) {
   let reads = 0;
   async function adb(...args: string[]) {

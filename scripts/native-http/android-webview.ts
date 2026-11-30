@@ -65,6 +65,7 @@ export async function launchWebview(
   expected: string,
   onAndroidInputReady?: OnAndroidInputReady,
   webviewProgress?: () => string,
+  runningPid?: string,
 ) {
   let handoffBackStart: number | undefined;
   async function waitForIme(shown: boolean, phase: string) {
@@ -367,12 +368,16 @@ export async function launchWebview(
     },
     waitForIme,
   );
-  assert.match(
-    await adb("shell", "am", "start", "-W", "-n", activity),
-    /Status: ok/,
-  );
+  if (runningPid === undefined) {
+    assert.match(
+      await adb("shell", "am", "start", "-W", "-n", activity),
+      /Status: ok/,
+    );
+  }
   const pid = (await adb("shell", "pidof", "-s", app)).trim();
   assert.match(pid, /^\d+$/);
+  if (runningPid !== undefined)
+    assert.equal(pid, runningPid, "the Android viewer source process changed");
   const launched = Date.now();
   const idleBudget = 65_000;
   // The hosted full run needed 179 seconds just to finish its last traced step.
@@ -609,7 +614,9 @@ export async function checkWebviewProcesses(
     onAndroidInputReady,
     webviewProgress,
   );
-  await checkAndroidViewerGrant(adb, app, activity, first);
+  const afterViewer = await checkAndroidViewerGrant(adb, app, activity, first);
+  // The last viewer tap launches Browser in the same task. Starting MainActivity
+  // again would clear its sign-in and browser Activities.
   const seeded = await launchWebview(
     adb,
     app,
@@ -617,6 +624,7 @@ export async function checkWebviewProcesses(
     "browser-checked",
     onAndroidInputReady,
     webviewProgress,
+    afterViewer,
   );
   assert.notEqual(first, seeded);
   await checkDocumentPicker(adb, component, seeded);

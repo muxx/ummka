@@ -90,6 +90,13 @@ pub(crate) async fn run_groups<C: EventConsumer, F: Future<Output = ()>>(
             };
             match result {
                 Ok(()) => {}
+                // The listener can close after the select polled the activity
+                // watch and before delivery checks its consumer.
+                Err(EventConnectionError::ConsumerUnavailable)
+                    if activity.0.has_changed().is_err() =>
+                {
+                    break;
+                }
                 Err(EventConnectionError::Network | EventConnectionError::Http(502..=504))
                     if !status.consumer_failed => {}
                 Err(error) => return Err(error),
