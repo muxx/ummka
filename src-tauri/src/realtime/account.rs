@@ -7,7 +7,9 @@ use futures_util::FutureExt;
 pub(crate) trait EventConsumer {
     type Item;
     const LIMIT: usize;
+    const PROBE_RESUME: bool = false;
     fn connection_id(&self, _id: Option<&str>) {}
+    fn socket(&self, _connected: bool) {}
     fn project(
         &self,
         event: ServerEvent,
@@ -41,12 +43,16 @@ impl<A: AsyncFnMut(ServerEvent, Continuity) -> Result<(), EventConnectionError>>
 struct ActiveConsumer<'a, C: EventConsumer> {
     consumer: &'a mut C,
     has_identity: bool,
+    has_socket: bool,
 }
 
 impl<C: EventConsumer> Drop for ActiveConsumer<'_, C> {
     fn drop(&mut self) {
         if self.has_identity {
             self.consumer.connection_id(None);
+        }
+        if self.has_socket {
+            self.consumer.socket(false);
         }
     }
 }
@@ -100,15 +106,30 @@ pub(super) async fn consume_groups<C: EventConsumer>(
     account
         .with_event_reader(settings, start.as_ref(), |mut reader| async move {
             attempt.opened = true;
+            // The quiet end of the retained queue has no new hello. An HTTP 101
+            // is also accepted before the installation has validated the login.
+            let probe = if C::PROBE_RESUME && start.is_some() {
+                Some(reader.send_ping().await?)
+            } else {
+                None
+            };
             let mut active = ActiveConsumer {
                 consumer,
                 has_identity: false,
+                has_socket: false,
             };
             while let Some(mut frame) = reader.next_frame(applied.as_ref()).await? {
                 let mut projected = Vec::new();
                 let mut through = None;
                 let mut read_error = None;
                 for index in 1..=C::LIMIT {
+                    if !active.has_socket
+                        && (matches!(frame, IncomingFrame::Event { .. })
+                            || probe.is_some_and(|seq| frame.confirms_ping(seq)))
+                    {
+                        active.has_socket = true;
+                        active.consumer.socket(true);
+                    }
                     if let IncomingFrame::Event {
                         event,
                         continuity,

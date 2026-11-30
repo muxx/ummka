@@ -154,7 +154,7 @@ import { useCloseConversations } from "./use-close-conversations.ts";
 import { useComposerFileWorkspace } from "./use-composer-file-workspace.ts";
 import { useCustomSidebarCategories } from "./use-custom-sidebar-categories.ts";
 import type { DraftSendContext } from "./use-draft-send.ts";
-import { useInfoRead } from "./use-info-read.ts";
+import { useLiveChannelAudience } from "./use-live-channel-audience.ts";
 import {
   OwnPublishedPost,
   useOwnPublishedPost,
@@ -2392,12 +2392,12 @@ export function ChannelsWorkspace({
     widthClass === "wide" &&
     infoAvailable &&
     (channel.kind === "O" || channel.kind === "P" || channel.kind === "G");
-  const memberCount = useInfoRead(
+  const memberCount = useLiveChannelAudience(
+    connection,
     headerMembers || (infoOpen && infoChannel.stage === "overview")
       ? (channel?.id ?? null)
       : null,
     online,
-    (signal, id) => connection.readChannelMemberCount(id, signal),
     sessionIssue,
     () => {
       if (infoOpen) closeInfo();

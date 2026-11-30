@@ -54,7 +54,8 @@ test("offline cancels application and an earlier generation cannot acknowledge t
     }
   };
   const observe = accountChannelEvents(7);
-  const done = observe(apply, owner.signal);
+  const socketChanged = vi.fn();
+  const done = observe(apply, owner.signal, socketChanged);
   const send = await received.promise;
   const packet = {
     kind: "notice",
@@ -62,6 +63,7 @@ test("offline cancels application and an earlier generation cannot acknowledge t
     generation: 0,
     notice: { kind: "reconcile" },
   };
+  send({ kind: "socket", generation: 0, socket: "first-physical-socket" });
   send(packet);
   await started.promise;
   online.mockReturnValue(false);
@@ -69,6 +71,8 @@ test("offline cancels application and an earlier generation cannot acknowledge t
   expect(attempts[0].aborted).toBe(true);
   online.mockReturnValue(true);
   window.dispatchEvent(new Event("online"));
+  send({ kind: "socket", generation: 0, socket: "late-old-socket" });
+  send({ kind: "socket", generation: 2, socket: "second-physical-socket" });
   send(packet);
   send({ ...packet, receipt: "new", generation: 2 });
   send({ kind: "cancel", receipt: "old" });
@@ -88,6 +92,12 @@ test("offline cancels application and an earlier generation cannot acknowledge t
   ]);
   owner.abort();
   await done;
+  expect(socketChanged.mock.calls).toEqual([
+    ["first-physical-socket"],
+    [null],
+    ["second-physical-socket"],
+    [null],
+  ]);
   expect(invoke).toHaveBeenCalledWith("close_channel_observer", {
     rid: 7,
     observer: "observer",

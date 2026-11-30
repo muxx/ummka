@@ -1,0 +1,146 @@
+import type { SectionValue } from "./use-info-read.ts";
+import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import { workspaceFailure } from "./workspace-data.ts";
+
+type Account = Pick<WorkspaceConnection, "readChannelMemberCount" | "lifetime">;
+type AudienceValue =
+  | SectionValue<number>
+  | { status: "session" }
+  | { status: "unauthorized" };
+type Reading = {
+  value: AudienceValue;
+  // A visible value can survive background refresh; a typing decision cannot.
+  confirmed: number | undefined;
+  revision: number;
+  request: AbortController | undefined;
+  listeners: Set<() => void>;
+};
+const loading: SectionValue<number> = { status: "loading" };
+const offline: SectionValue<number> = { status: "offline" };
+
+function createChannelAudience(account: Account) {
+  const readings = new Map<string, Reading>();
+  let socket: string | null = null;
+  function publish(reading: Reading, value: AudienceValue) {
+    reading.value = value;
+    for (const notify of reading.listeners) notify();
+  }
+  function refresh(channelId: string, reading: Reading) {
+    if (reading.request || reading.value.status === "denied") return;
+    const request = new AbortController();
+    reading.request = request;
+    const revision = reading.revision;
+    const signal = AbortSignal.any([request.signal, account.lifetime]);
+    function finish() {
+      if (signal.aborted) return false;
+      reading.request = undefined;
+      if (reading.revision === revision) return true;
+      refresh(channelId, reading);
+      return false;
+    }
+    void account.readChannelMemberCount(channelId, signal).then(
+      (count) => {
+        if (!finish()) return;
+        reading.confirmed = socket === null ? undefined : count;
+        publish(reading, { status: "ready", value: count });
+      },
+      (error) => {
+        const failure = workspaceFailure(error, "network");
+        if (!finish()) return;
+        if (failure === "session" || failure === "unauthorized") {
+          publish(reading, { status: failure });
+          return;
+        }
+        publish(reading, {
+          status: failure === "forbidden" ? "denied" : "failed",
+        });
+      },
+    );
+  }
+  function invalidate(channelId: string) {
+    const reading = readings.get(channelId);
+    if (!reading) return;
+    reading.confirmed = undefined;
+    reading.revision++;
+    refresh(channelId, reading);
+  }
+
+  return {
+    view(channelId: string | null, online: boolean) {
+      return {
+        snapshot: () =>
+          online ? (readings.get(channelId ?? "")?.value ?? loading) : offline,
+        subscribe(notify: () => void) {
+          if (!channelId || !online) return () => {};
+          let reading = readings.get(channelId);
+          if (!reading) {
+            reading = {
+              value: loading,
+              confirmed: undefined,
+              revision: 0,
+              request: undefined,
+              listeners: new Set(),
+            };
+            readings.set(channelId, reading);
+            refresh(channelId, reading);
+          }
+          const entry = reading;
+          entry.listeners.add(notify);
+          return () => {
+            entry.listeners.delete(notify);
+            if (entry.listeners.size > 0) return;
+            entry.request?.abort();
+            readings.delete(channelId);
+          };
+        },
+        retry() {
+          if (!channelId || !online) return;
+          const reading = readings.get(channelId);
+          if (!reading || reading.value.status === "denied") return;
+          if (reading.value.status === "failed") publish(reading, loading);
+          invalidate(channelId);
+        },
+      };
+    },
+    confirmed(channelId: string) {
+      if (!account.lifetime.aborted) return readings.get(channelId)?.confirmed;
+    },
+    membership(channelId: string, own?: "joined" | "left") {
+      const reading = readings.get(channelId);
+      if (!reading) return;
+      if (own === "left") {
+        if (reading.value.status === "denied") return;
+        reading.request?.abort();
+        reading.request = undefined;
+        reading.confirmed = undefined;
+        publish(reading, { status: "denied" });
+        return;
+      }
+      if (own === "joined" && reading.value.status === "denied")
+        publish(reading, loading);
+      invalidate(channelId);
+    },
+    socketChanged(next: string | null) {
+      if (socket === next) return;
+      socket = next;
+      for (const [id, reading] of readings) {
+        reading.confirmed = undefined;
+        if (next !== null) invalidate(id);
+      }
+    },
+  };
+}
+
+const accounts = new WeakMap<
+  Account,
+  ReturnType<typeof createChannelAudience>
+>();
+
+export function liveChannelAudience(account: Account) {
+  let audience = accounts.get(account);
+  if (!audience) {
+    audience = createChannelAudience(account);
+    accounts.set(account, audience);
+  }
+  return audience;
+}

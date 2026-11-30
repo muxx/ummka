@@ -8,7 +8,7 @@ use crate::sessions::{Account, AccountSessions};
 use serde::Serialize;
 
 mod membership;
-use membership::OwnChannelMembership;
+use membership::{OwnChannelMembership, project_membership};
 use tauri::{Manager, ResourceId, Runtime, Webview, ipc::Channel};
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -16,9 +16,17 @@ use uuid::Uuid;
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Notice {
-    Posts { changes: Vec<ChannelPostChange> },
-    Reactions { addresses: Vec<PostReactionAddress> },
+    Posts {
+        changes: Vec<ChannelPostChange>,
+    },
+    Reactions {
+        addresses: Vec<PostReactionAddress>,
+    },
     OwnChannelMembership(OwnChannelMembership),
+    ChannelAudienceChanged {
+        #[serde(rename = "channelId")]
+        channel_id: String,
+    },
     OwnDraftChange(OwnDraftChange),
     OwnScheduledPostChange(OwnScheduledPostChange),
     ProfilePicture(ProfilePictureChange),
@@ -36,6 +44,10 @@ pub(crate) enum EventPacket {
     Cancel {
         receipt: String,
     },
+    Socket {
+        generation: u32,
+        socket: Option<String>,
+    },
 }
 
 struct Listener {
@@ -46,6 +58,7 @@ struct Listener {
     receiver: Option<EventAvailability>,
     pending: Option<Receipt>,
     connection_id: Option<String>,
+    socket: Option<String>,
 }
 
 struct Receipt {
@@ -59,6 +72,7 @@ impl Listener {
         self.switch.set_active(active);
         if !active {
             self.connection_id = None;
+            self.socket = None;
             if let Some(receipt) = &mut self.pending {
                 receipt.valid = false;
             }
@@ -111,6 +125,7 @@ pub(crate) fn prepare_channel_observer<R: Runtime>(
         receiver: Some(receiver),
         pending: None,
         connection_id: None,
+        socket: None,
     });
     Ok(id)
 }
@@ -273,6 +288,7 @@ enum Address {
     Post(ChannelPostChange),
     Reaction(PostReactionAddress),
     Membership(OwnChannelMembership),
+    ChannelAudience(String),
     Draft(OwnDraftChange),
     ScheduledPost(OwnScheduledPostChange),
     ProfilePicture(ProfilePictureChange),
@@ -290,6 +306,7 @@ struct WindowSink {
 impl crate::realtime::EventConsumer for WindowSink {
     type Item = Address;
     const LIMIT: usize = 32;
+    const PROBE_RESUME: bool = true;
     fn connection_id(&self, id: Option<&str>) {
         let mut window = self.owner.events.lock().unwrap();
         let allowed = window.allowed;
@@ -299,6 +316,22 @@ impl crate::realtime::EventConsumer for WindowSink {
                 .map(str::to_owned);
         }
     }
+    fn socket(&self, connected: bool) {
+        let packet = {
+            let mut window = self.owner.events.lock().unwrap();
+            let allowed = window.allowed;
+            let Some(listener) = window.current(&self.observer) else {
+                return;
+            };
+            listener.socket =
+                (connected && allowed && listener.foreground).then(|| Uuid::new_v4().to_string());
+            EventPacket::Socket {
+                generation: listener.generation,
+                socket: listener.socket.clone(),
+            }
+        };
+        let _ = self.events.send(packet);
+    }
     fn project(
         &self,
         event: crate::realtime::ServerEvent,
@@ -307,8 +340,8 @@ impl crate::realtime::EventConsumer for WindowSink {
         if continuity == Continuity::ReplacedConnection {
             return Ok(Some(Address::Reconcile));
         }
-        if let Some(change) = OwnChannelMembership::project(&event, &self.account)? {
-            return Ok(Some(Address::Membership(change)));
+        if let Some(address) = project_membership(&event, &self.account)? {
+            return Ok(Some(address));
         }
         if let Some(change) = event.own_draft_change(self.account.user_id())? {
             return Ok(Some(Address::Draft(change)));
@@ -366,6 +399,9 @@ impl crate::realtime::EventConsumer for WindowSink {
                     Notice::Reactions { addresses }
                 }
                 Address::Membership(change) => Notice::OwnChannelMembership(change),
+                Address::ChannelAudience(channel_id) => {
+                    Notice::ChannelAudienceChanged { channel_id }
+                }
                 Address::Draft(change) => Notice::OwnDraftChange(change),
                 Address::ScheduledPost(change) => Notice::OwnScheduledPostChange(change),
                 Address::ProfilePicture(change) => Notice::ProfilePicture(change),

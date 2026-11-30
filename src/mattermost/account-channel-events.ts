@@ -20,6 +20,7 @@ export type ChannelReactionNotice = {
 export type ChannelEventNotice =
   | ChannelHistoryNotice
   | ChannelReactionNotice
+  | { kind: "channelAudienceChanged"; channelId: string }
   | { kind: "profilePicture"; userId: string; lastPictureUpdate: number }
   | {
       kind: "ownChannelMembership";
@@ -49,7 +50,8 @@ type Packet =
       generation: number;
       notice: ChannelEventNotice;
     }
-  | { kind: "cancel"; receipt: string };
+  | { kind: "cancel"; receipt: string }
+  | { kind: "socket"; generation: number; socket: string | null };
 type Apply = (
   notice: ChannelEventNotice,
   attemptSignal: AbortSignal,
@@ -59,7 +61,12 @@ function available() {
   return navigator.onLine !== false && document.visibilityState !== "hidden";
 }
 
-async function observe(rid: number, apply: Apply, signal: AbortSignal) {
+async function observe(
+  rid: number,
+  apply: Apply,
+  signal: AbortSignal,
+  onSocket?: (socket: string | null) => void,
+) {
   if (signal.aborted) return;
   let active = available();
   const observer = await invoke<string>("prepare_channel_observer", {
@@ -68,10 +75,17 @@ async function observe(rid: number, apply: Apply, signal: AbortSignal) {
   });
   const owner = { rid, observer };
   let generation = 0;
+  let socket: string | null = null;
+  function publishSocket(next: string | null) {
+    if (socket === next) return;
+    socket = next;
+    onSocket?.(next);
+  }
   let current: { receipt: string; attempt: AbortController } | undefined;
   let closed: Promise<void> | undefined;
   function close() {
     current?.attempt.abort();
+    publishSocket(null);
     closed ??= invoke<void>("close_channel_observer", owner).catch(
       (error: unknown) => {
         // Retiring the login or destroying its window releases all native resources.
@@ -94,6 +108,7 @@ async function observe(rid: number, apply: Apply, signal: AbortSignal) {
     if (active === next || closed) return;
     active = next;
     current?.attempt.abort();
+    publishSocket(null);
     const args = { ...owner, active, generation: ++generation };
     transitions = transitions
       .then(() => invoke<void>("set_channel_observer_active", args))
@@ -108,6 +123,10 @@ async function observe(rid: number, apply: Apply, signal: AbortSignal) {
     }
     if (closed || !active || signal.aborted || generation !== packet.generation)
       return;
+    if (packet.kind === "socket") {
+      publishSocket(packet.socket);
+      return;
+    }
     const attempt = new AbortController();
     current = { receipt: packet.receipt, attempt };
     // Resumption can arrive while the cancelled handler is releasing an HTTP request.
@@ -156,6 +175,7 @@ export function accountChannelEvents(rid: number) {
   return function observeChannelEvents(
     apply: Apply,
     signal: AbortSignal,
+    onSocket?: (socket: string | null) => void,
   ): Promise<void> {
     if (signal.aborted) return Promise.resolve();
     const previous = current;
@@ -168,7 +188,7 @@ export function accountChannelEvents(rid: number) {
         // Its failure was delivered to the previous subscriber.
         await previous.done.catch(() => undefined);
       }
-      await observe(rid, apply, signal);
+      await observe(rid, apply, signal, onSocket);
     })().finally(() => {
       if (current?.done === done) current = undefined;
     });

@@ -1,0 +1,163 @@
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import { liveChannelAudience } from "./live-channel-audience.ts";
+import { useAccountPostObserver } from "./use-account-post-observer.ts";
+import { useLiveChannelAudience } from "./use-live-channel-audience.ts";
+import type { WorkspaceConnection } from "./use-workspace-read.ts";
+
+afterEach(cleanup);
+
+const channel = "c".repeat(26);
+const other = "d".repeat(26);
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((accept) => {
+    resolve = accept;
+  });
+  return { promise, resolve };
+}
+
+function signedAccount() {
+  const lifetime = new AbortController();
+  const ready =
+    deferred<Parameters<WorkspaceConnection["observeChannelEvents"]>>();
+  const account = {
+    lifetime: lifetime.signal,
+    observeChannelEvents: vi.fn<WorkspaceConnection["observeChannelEvents"]>(
+      (...args) => {
+        ready.resolve(args);
+        return new Promise<void>((resolve) =>
+          args[1].addEventListener("abort", () => resolve(), { once: true }),
+        );
+      },
+    ),
+    readChannelMemberCount: vi
+      .fn<WorkspaceConnection["readChannelMemberCount"]>()
+      .mockResolvedValue(2),
+  };
+  return {
+    account: account as unknown as WorkspaceConnection,
+    read: account.readChannelMemberCount,
+    ready: ready.promise,
+    lifetime,
+  };
+}
+
+test("one signed audience is shared, held values cannot outlive membership or the socket, and unrelated channels do not reload", async () => {
+  const { account, read, ready } = signedAccount();
+  const pending = deferred<number>();
+  const sessionIssue = vi.fn();
+  const audience = liveChannelAudience(account);
+  const { result, rerender } = renderHook(
+    ({ open }) => {
+      useAccountPostObserver(account, sessionIssue);
+      return {
+        main: useLiveChannelAudience(account, channel, true, sessionIssue),
+        details: useLiveChannelAudience(
+          account,
+          open ? channel : other,
+          true,
+          sessionIssue,
+        ),
+      };
+    },
+    { initialProps: { open: true } },
+  );
+  const [apply, , socket] = await ready;
+  expect(read.mock.calls.map(([id]) => id)).toEqual([channel]);
+  expect(audience.confirmed(channel)).toBeUndefined();
+  await act(async () => socket?.("original"));
+  expect(audience.confirmed(channel)).toBe(2);
+  expect(result.current.details.value).toBe(result.current.main.value);
+  rerender({ open: false });
+  await waitFor(() => expect(audience.confirmed(other)).toBe(2));
+  const count = read.mock.calls.length;
+  read.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(3);
+  await act(async () => {
+    await apply(
+      { kind: "channelAudienceChanged", channelId: channel },
+      new AbortController().signal,
+    );
+    await apply(
+      { kind: "channelAudienceChanged", channelId: channel },
+      new AbortController().signal,
+    );
+    expect(audience.confirmed(channel)).toBeUndefined();
+    expect(audience.confirmed(other)).toBe(2);
+  });
+  expect(read.mock.calls.slice(count).map(([id]) => id)).toEqual([channel]);
+  expect(result.current.main.value).toEqual({ status: "ready", value: 2 });
+  await act(async () => pending.resolve(99));
+  expect(result.current.main.value).toEqual({ status: "ready", value: 3 });
+  expect(audience.confirmed(channel)).toBe(3);
+  expect(read.mock.calls.slice(count).map(([id]) => id)).toEqual([
+    channel,
+    channel,
+  ]);
+  await act(async () => {
+    socket?.(null);
+    expect(audience.confirmed(channel)).toBeUndefined();
+    expect(audience.confirmed(other)).toBeUndefined();
+    socket?.("resumed");
+    socket?.("resumed");
+    await apply({ kind: "reconcile" }, new AbortController().signal);
+  });
+  expect(read.mock.calls.slice(count + 2).map(([id]) => id)).toEqual([
+    channel,
+    other,
+  ]);
+  expect(audience.confirmed(channel)).toBe(2);
+});
+
+test("self-departure and a retired account suppress late counts while a real denial clears the header", async () => {
+  const first = signedAccount(),
+    second = signedAccount();
+  const held = deferred<number>();
+  first.read.mockReturnValueOnce(held.promise);
+  const session = vi.fn(),
+    denied = vi.fn();
+  const { result, rerender } = renderHook(
+    ({ account }) => {
+      useAccountPostObserver(account, session);
+      return useLiveChannelAudience(account, channel, true, session, denied);
+    },
+    { initialProps: { account: first.account } },
+  );
+  const [apply, , socket] = await first.ready;
+  const firstSignal = first.read.mock.calls[0][1];
+  await act(async () => {
+    socket?.("session1");
+    await apply(
+      { kind: "ownChannelMembership", change: "left", channelId: channel },
+      new AbortController().signal,
+    );
+  });
+  expect(firstSignal?.aborted).toBe(true);
+  expect(result.current.value.status).toBe("denied");
+  expect(first.read).toHaveBeenCalledTimes(1);
+  rerender({ account: second.account });
+  const [otherApply, , otherSocket] = await second.ready;
+  await act(async () => {
+    first.lifetime.abort();
+    held.resolve(99);
+    otherSocket?.("session2");
+  });
+  const audience = liveChannelAudience(second.account);
+  expect(audience.confirmed(channel)).toBe(2);
+  expect(result.current.value).toEqual({ status: "ready", value: 2 });
+  second.read.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
+  await act(async () =>
+    otherApply(
+      { kind: "channelAudienceChanged", channelId: channel },
+      new AbortController().signal,
+    ),
+  );
+  expect(audience.confirmed(channel)).toBeUndefined();
+  expect(result.current.value).toEqual({ status: "denied" });
+  expect(denied).toHaveBeenCalledTimes(2);
+  expect(session).not.toHaveBeenCalled();
+});
