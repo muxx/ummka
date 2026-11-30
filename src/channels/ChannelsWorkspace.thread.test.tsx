@@ -803,7 +803,7 @@ test("opens a root by its reply count and returns focus to the same message with
     {
       channelId: general,
       rootId: root.id,
-      direction: "down",
+      direction: "up",
       collapsedThreads: true,
       cursor: undefined,
     },
@@ -991,7 +991,7 @@ test("an offline thread preserves the saved root and leaves missing replies open
   const pane = await screen.findByRole("complementary", { name: "Thread" });
   expect(await within(pane).findByText(root.message)).toBeTruthy();
   expect(
-    within(pane).getByText("Later replies haven’t been loaded."),
+    within(pane).getByText("Earlier replies haven’t been loaded."),
   ).toBeTruthy();
   expect(within(pane).queryByText("No replies yet.")).toBeNull();
   expect(connection.readThreadPage).not.toHaveBeenCalled();
@@ -1256,10 +1256,97 @@ test.each([
   },
 );
 
+test.each(["receipt", "outbox"] as const)(
+  "brings an accepted reply into view when the %s arrives first",
+  async (first) => {
+    const connection = mount(true);
+    const own = {
+      ...reply,
+      id: "k".repeat(26),
+      userId,
+      createAt: reply.createAt + 1,
+      message: "Own answer after reading older replies",
+    };
+    const pending: PendingPost = {
+      pendingId: "local-accepted-thread-reply",
+      channelId: general,
+      rootId: root.id,
+      sequence: 1,
+      createdAt: own.createAt,
+      previousLogin: false,
+      attempt: 1,
+      refusal: null,
+      confirmedPostId: own.id,
+      files: [],
+      message: own.message,
+    };
+    const completion = deferred<{
+      kind: "accepted";
+      post: typeof own;
+      matched: boolean;
+    }>();
+    connection.submitDraft.mockResolvedValue({
+      kind: "sending",
+      post: pending,
+      draft: { message: "", revision: "sent", clearedBySubmission: true },
+      completion: completion.promise,
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const thread = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await thread.findByText(reply.message);
+    const feed = thread.getByRole("region", { name: "Replies" });
+    const editor = await thread.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply in thread…",
+    });
+    Object.defineProperties(feed, {
+      clientHeight: { value: 300 },
+      scrollHeight: {
+        get: () => (within(feed).queryByText(own.message) ? 740 : 700),
+      },
+      scrollTop: {
+        value: 80,
+        writable: true,
+      },
+    });
+    fireEvent.wheel(feed, { deltaY: -100 });
+    editor.focus();
+    fireEvent.change(editor, { target: { value: own.message } });
+    fireEvent.click(thread.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(connection.submitDraft).toHaveBeenCalledOnce());
+    const acknowledge = () =>
+      act(async () => {
+        completion.resolve({ kind: "accepted", post: own, matched: true });
+      });
+    async function showOutgoing() {
+      connection.readPendingPosts.mockImplementation(async ({ rootId }) =>
+        rootId === root.id ? [pending] : [],
+      );
+      fireEvent.focus(window);
+      await within(feed).findByText(own.message);
+    }
+    if (first === "receipt") {
+      await acknowledge();
+      expect(within(feed).queryByText(own.message)).toBeNull();
+      expect(feed.scrollTop).toBe(80);
+      await showOutgoing();
+    } else {
+      await showOutgoing();
+      expect(feed.scrollTop).toBe(80);
+      await acknowledge();
+    }
+    expect(feed.scrollTop).toBe(feed.scrollHeight);
+    expect(document.activeElement).toBe(editor);
+  },
+);
+
 test.each([0, 86400000])(
   "a confirmed own reply across a gap of %i ms keeps its day, row and focus",
   async (dayOffset) => {
-    const connection = mount(true);
+    const connection = mount(false);
     const author = channelProfile({
       id: userId,
       username: "ada",
@@ -1295,14 +1382,23 @@ test.each([0, 86400000])(
     connection.readPendingPosts.mockImplementation(async ({ rootId }) =>
       rootId === root.id ? [pending] : [],
     );
-    connection.readThreadPage
-      .mockResolvedValueOnce({
-        ...page,
-        next: { id: reply.id, createAt: reply.createAt },
-      })
-      .mockResolvedValueOnce({ ...page, replies: [canonical] });
+    let laterReads = 0;
+    connection.readThreadPage.mockImplementation(async ({ direction }) => {
+      if (direction === "up") return page;
+      if (laterReads++ === 0)
+        return {
+          ...page,
+          replies: [],
+          next: { id: reply.id, createAt: reply.createAt },
+        };
+      return { ...page, replies: [canonical] };
+    });
+    const flatReply = (await screen.findByText(reply.message)).closest(
+      "article",
+    );
+    if (!flatReply) throw Error("Missing addressed reply in the channel");
     fireEvent.click(
-      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+      within(flatReply).getByRole("button", { name: "Open thread" }),
     );
     const pane = await screen.findByRole("complementary", { name: "Thread" });
     const first = await within(pane).findByText(reply.message);
@@ -2784,7 +2880,7 @@ test("shows the cold root and returns to retained replies while the inbox revali
       query.rootId === first.id
         ? query.cursor
           ? [freshA]
-          : [unobservedA, deletedA, originalA]
+          : [originalA, deletedA, unobservedA]
         : [
             {
               ...originalA,

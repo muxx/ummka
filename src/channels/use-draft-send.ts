@@ -23,7 +23,7 @@ type PreparedDraft = NonNullable<
 type Route = Awaited<ReturnType<typeof resolveComposerSubmission>>;
 type OtherRoute = Exclude<Route, { kind: "post" }>;
 export type DraftSendContext = {
-  acceptedReply?: () => void;
+  acceptedReply?: (postId: string, pendingId?: string) => void;
   signal?: AbortSignal;
   post: VisiblePostContext;
   resolveAttempt: (
@@ -111,8 +111,8 @@ export function useDraftSend(
       const stillVisible = () => input?.isConnected && field.current === input;
       void result.completion.then(
         (outcome) => {
-          if (outcome.kind === "accepted" && stillVisible())
-            context?.acceptedReply?.();
+          if (outcome.kind === "accepted" && outcome.post.id && stillVisible())
+            context?.acceptedReply?.(outcome.post.id, result.post?.pendingId);
           if (outcome.kind === "unauthorized" && stillVisible())
             sessionIssue("unauthorized");
         },
