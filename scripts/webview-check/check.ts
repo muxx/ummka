@@ -1,3 +1,4 @@
+import "../../src/appearance/window.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { configure } from "@testing-library/dom";
 import { openExternalPostLink } from "../../src/mattermost/external-post-link.ts";
