@@ -173,6 +173,10 @@ button.post-reaction,
   font-size: 0.8rem;
 }
 
+.post-reaction-status[data-confirmed] {
+  color: var(--muted);
+}
+
 .post-reaction-status button {
   min-block-size: 30px;
   padding: 0;

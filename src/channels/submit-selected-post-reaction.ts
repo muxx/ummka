@@ -37,6 +37,25 @@ type Selection = {
   access: PostReactionAccess;
 };
 
+export function checkSelectedReaction(
+  context: Pick<Context, "account" | "userId">,
+  target: { channelId: string; id: string },
+  emojiName: string,
+  signal?: AbortSignal,
+) {
+  return context.account
+    .verifySelectedPostReactions(
+      { channelId: target.channelId, postId: target.id },
+      signal,
+    )
+    .then((reactions) => ({
+      reactions,
+      own: reactions.some(
+        (row) => row.userId === context.userId && row.emojiName === emojiName,
+      ),
+    }));
+}
+
 const pendingByAccount = new WeakMap<Account, Set<string>>();
 
 async function findRecentChoice(
@@ -58,7 +77,7 @@ export async function submitSelectedPostReaction(
   { account, channelId, userId }: Context,
   selection: Selection,
   signal?: AbortSignal,
-  onReconciled?: () => void,
+  onReconciled?: (published: boolean) => void,
 ) {
   const { id, rootId, type } = selection.post;
   const target = { id, channelId, rootId };
@@ -172,15 +191,13 @@ export async function submitSelectedPostReaction(
         target,
         action: decision,
         emojiName,
-        async check(checkSignal?: AbortSignal) {
-          const reactions = await account.verifySelectedPostReactions(
-            address,
+        check(checkSignal?: AbortSignal) {
+          return checkSelectedReaction(
+            { account, userId },
+            target,
+            emojiName,
             checkSignal,
           );
-          const own = reactions.some(
-            (row) => row.userId === userId && row.emojiName === emojiName,
-          );
-          return { reactions, own };
         },
       } as const;
     }

@@ -469,24 +469,76 @@ function ReactionDetails({
     post.reactions ?? empty,
   );
   const intents = scope.badges(post.id);
+  const operation = scope.operation(post.id);
+  const acknowledged = [...(intents?.values() ?? [])].find(
+    (intent) => intent.recovery && !intent.revoked,
+  );
+  const observedOwn =
+    acknowledged && badges.get(acknowledged.name)?.own === true;
+  const acceptAcknowledgement = useEffectEvent(() => {
+    if (acknowledged) scope.observeAcknowledgement(post.id, acknowledged);
+  });
+  useLayoutEffect(() => {
+    if (!acknowledged) return;
+    if (post.reactions && observedOwn === (acknowledged.action === "add")) {
+      acceptAcknowledgement();
+      return;
+    }
+    return scope.account.subscribeToChannelHistory(
+      post.channelId,
+      (_source, _posts, _order, _start, reaction) => {
+        if (reaction?.postId === post.id) acceptAcknowledgement();
+      },
+    );
+  }, [
+    acknowledged,
+    observedOwn,
+    post.reactions,
+    post.channelId,
+    post.id,
+    scope.account,
+  ]);
   const visibleBadges = [
     ...new Set([...badges.keys(), ...(intents?.keys() ?? [])]),
   ].flatMap((name) => {
     const confirmed = badges.get(name);
     const candidate = intents?.get(name);
     const intent =
-      candidate && !access.archived && access[candidate.action] === "allowed"
+      candidate &&
+      !candidate.revoked &&
+      !access.archived &&
+      access[candidate.action] === "allowed"
         ? candidate
         : undefined;
     const wasOwn = confirmed?.own ?? false;
     const own = intent ? intent.action === "add" : wasOwn;
     const count = (confirmed?.count ?? 0) - Number(wasOwn) + Number(own);
-    const action = intent?.action ?? (wasOwn ? "remove" : "add");
-    return count ? [{ name, count, own, action, pending: !!intent }] : [];
+    const action =
+      intent && intent.phase !== "acknowledged"
+        ? intent.action
+        : own
+          ? "remove"
+          : "add";
+    return count
+      ? [
+          {
+            name,
+            count,
+            own,
+            action,
+            pending: !!intent && intent.phase !== "acknowledged",
+          },
+        ]
+      : [];
   });
-  const operation = scope.operation(post.id);
+  const status =
+    operation?.kind === "unconfirmed"
+      ? surface === scope.statusSurface(post)
+        ? operation
+        : undefined
+      : acknowledged?.recovery;
   const showStatus =
-    operation?.kind === "unconfirmed" && surface === scope.statusSurface(post);
+    status && !access.archived && access[status.receipt.action] === "allowed";
   const overlay =
     scope.overlay?.post.id === post.id && scope.overlay.surface === surface
       ? scope.overlay
@@ -507,7 +559,9 @@ function ReactionDetails({
               post={post}
               surface={surface}
               interactive={!access.archived && access[action] === "allowed"}
-              blocked={pending || operation?.kind === "unconfirmed"}
+              blocked={
+                pending || Boolean(operation && operation.kind !== "pending")
+              }
             />
           ))}
           {!access.archived && access.add === "allowed" && (
@@ -535,24 +589,32 @@ function ReactionDetails({
         </div>
       )}
       {showStatus && (
-        <div className="post-reaction-status">
+        <div
+          className="post-reaction-status"
+          data-confirmed={status.kind === "acknowledged" || undefined}
+        >
           <span>
-            {operation.reading
+            {status.reading
               ? scope.text.checking
-              : operation.failed
-                ? operation.failed === "forbidden"
+              : status.failed
+                ? status.failed === "forbidden"
                   ? scope.text.checkRefused
-                  : scope.text.checkFailed
-                : scope.text.uncertain(
-                    operation.receipt.action,
-                    operation.receipt.emojiName,
-                  )}
+                  : status.kind === "acknowledged"
+                    ? scope.text.savedCheckFailed
+                    : scope.text.checkFailed
+                : status.kind === "acknowledged"
+                  ? scope.text.savedWithoutList
+                  : scope.text.uncertain(
+                      status.receipt.action,
+                      status.receipt.emojiName,
+                    )}
           </span>
           <button
             type="button"
-            aria-disabled={operation.reading || !access.online || undefined}
+            aria-busy={status.reading || undefined}
+            aria-disabled={status.reading || !access.online || undefined}
             onClick={(event) => {
-              if (!operation.reading)
+              if (!status.reading)
                 void scope.check({
                   post,
                   surface,

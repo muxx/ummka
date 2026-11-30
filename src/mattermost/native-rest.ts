@@ -768,7 +768,7 @@ export async function openAccountRestConnection(
     },
     refreshAcknowledgedPostReactions(
       address: PostReactionAddress,
-      settled?: () => void,
+      settled?: (published: boolean) => void,
     ) {
       queueReactionReads([address], accountLifetime.signal, true, settled);
     },

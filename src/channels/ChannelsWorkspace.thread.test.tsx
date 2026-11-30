@@ -411,7 +411,7 @@ function mount(
     removeOwnReaction: vi.fn<Connection["removeOwnReaction"]>(),
     refreshAcknowledgedPostReactions: vi
       .fn<Connection["refreshAcknowledgedPostReactions"]>()
-      .mockImplementation((_, settled) => settled?.()),
+      .mockImplementation((_, settled) => settled?.(true)),
     verifySelectedPostReactions:
       vi.fn<Connection["verifySelectedPostReactions"]>(),
     readThreadPage,
@@ -4168,7 +4168,7 @@ test("a sole optimistic removal moves focus to an available action and keeps exa
   const reconciled = deferred<void>();
   account.removeOwnReaction.mockReturnValue(receipt.promise);
   account.refreshAcknowledgedPostReactions.mockImplementation((_, done) => {
-    void reconciled.promise.then(done);
+    void reconciled.promise.then(() => done?.(true));
   });
   const row = (await screen.findByText(root.message)).closest("article");
   if (!row) throw Error("Missing channel message");
@@ -7202,7 +7202,7 @@ test.each([
     account.addOwnReaction.mockReturnValue(add.promise);
     account.removeOwnReaction.mockReturnValue(remove.promise);
     account.refreshAcknowledgedPostReactions.mockImplementation((_, done) => {
-      void reconciled.promise.then(done);
+      void reconciled.promise.then(() => done?.(true));
     });
     const row = (await screen.findByText(root.message)).closest("article");
     if (!row) throw Error("Missing channel row");
@@ -7254,7 +7254,7 @@ test.each([
         { channelId: general, postId: root.id },
         expect.any(Function),
       );
-      state(2 + Number(!own), !own, true);
+      state(2 + Number(!own), !own, false);
       await act(async () => {
         account.publishReaction(root.id, settled);
         reconciled.resolve();
@@ -7322,7 +7322,7 @@ test("a websocket-driven committed projection may win before REST, but a lost PO
   expect(account.refreshAcknowledgedPostReactions).not.toHaveBeenCalled();
 });
 
-test("an existing second badge queues an exact write until the first acknowledgement is projected", async () => {
+test("an existing second badge queues a fresh preflight until the first REST acknowledgement", async () => {
   const mine = fixtureReaction(root.id, "eyes");
   const peer = fixtureReaction(root.id, "eyes", foreign);
   const other = fixtureReaction(root.id, "+1", foreign);
@@ -7333,18 +7333,19 @@ test("an existing second badge queues an exact write until the first acknowledge
   });
   const write = deferred<void>();
   const reconciled = deferred<void>();
+  const added = deferred<Reaction>();
   account.readPostReactions
     .mockResolvedValueOnce([peer, mine, other])
     .mockResolvedValueOnce([peer, other]);
   account.removeOwnReaction.mockReturnValue(write.promise);
-  account.addOwnReaction.mockResolvedValue(addMe);
+  account.addOwnReaction.mockReturnValue(added.promise);
   account.refreshAcknowledgedPostReactions
     .mockImplementationOnce((_, done) => {
-      void reconciled.promise.then(done);
+      void reconciled.promise.then(() => done?.(true));
     })
     .mockImplementationOnce((_, done) => {
       account.publishReaction(root.id, [peer, other, addMe]);
-      done?.();
+      done?.(true);
     });
   const row = (await screen.findByText(root.message)).closest("article");
   if (!row) throw Error("Missing channel row");
@@ -7363,11 +7364,13 @@ test("an existing second badge queues an exact write until the first acknowledge
   expect(account.addOwnReaction).not.toHaveBeenCalled();
 
   await act(async () => write.resolve());
-  expect(account.addOwnReaction).not.toHaveBeenCalled();
+  await waitFor(() => expect(account.addOwnReaction).toHaveBeenCalledOnce());
+  expect(eyes.getAttribute("aria-busy")).toBeNull();
   await act(async () => {
     account.publishReaction(root.id, [peer, other]);
     reconciled.resolve();
   });
+  await act(async () => added.resolve(addMe));
   await waitFor(() => expect(thumbs.getAttribute("aria-busy")).toBeNull());
   expect(account.readPostReactions).toHaveBeenCalledTimes(2);
   expect(account.addOwnReaction).toHaveBeenCalledExactlyOnceWith(
@@ -7401,7 +7404,7 @@ test("a lost first badge write pauses a queued name until an explicit read succe
   account.addOwnReaction.mockResolvedValue(addMe);
   account.refreshAcknowledgedPostReactions.mockImplementation((_, done) => {
     account.publishReaction(root.id, [peer, other, addMe]);
-    done?.();
+    done?.(true);
   });
   account.verifySelectedPostReactions
     .mockRejectedValueOnce(new TypeError("lost check"))
@@ -7443,4 +7446,181 @@ test("a lost first badge write pauses a queued name until an explicit read succe
       name: "+1",
     }),
   );
+});
+
+test("a confirmed badge write survives a failed exact read until a later durable publication", async () => {
+  const peer = fixtureReaction(root.id, "eyes", foreign);
+  const own = fixtureReaction(root.id, "eyes");
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [peer],
+  });
+  account.readPostReactions.mockResolvedValue([peer]);
+  account.addOwnReaction.mockResolvedValue(own);
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing message");
+  const shown = within(row);
+  fireEvent.click(shown.getByRole("button", { name: /^Reaction eyes, 1:/ }));
+  await waitFor(() =>
+    expect(account.refreshAcknowledgedPostReactions).toHaveBeenCalledOnce(),
+  );
+  const saved = await shown.findByRole("button", {
+    name: /^Reaction eyes, 2:/,
+  });
+  expect(saved.getAttribute("aria-busy")).toBeNull();
+  expect(saved.getAttribute("aria-pressed")).toBe("true");
+  expect(saved.getAttribute("aria-disabled")).toBeNull();
+  await shown.findByText("Reaction saved, but the list didn’t refresh.");
+  expect(account.verifySelectedPostReactions).not.toHaveBeenCalled();
+  expect(account.addOwnReaction).toHaveBeenCalledOnce();
+  expect(account.rememberRecentEmoji).toHaveBeenCalledOnce();
+
+  // Another client can remove the own row after this ACK. A newly committed
+  // authoritative projection takes over instead of composing a stale intent.
+  await act(async () => account.publishReaction(root.id, [peer]));
+  await waitFor(() => expect(saved.getAttribute("aria-pressed")).toBe("false"));
+  expect(saved.getAttribute("aria-label")).toMatch(/^Reaction eyes, 1:/);
+  expect(account.addOwnReaction).toHaveBeenCalledOnce();
+  expect(account.verifySelectedPostReactions).not.toHaveBeenCalled();
+});
+
+test("a lost badge receipt and its queued neighbor disappear after a signed permission change", async () => {
+  const peer = fixtureReaction(root.id, "eyes", foreign);
+  const other = fixtureReaction(root.id, "+1", foreign);
+  const mine = fixtureReaction(root.id, "eyes");
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [peer, mine, other],
+  });
+  const write = deferred<void>();
+  account.removeOwnReaction.mockReturnValue(write.promise);
+  account.readPostReactions.mockResolvedValue([peer, mine, other]);
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing message");
+  const shown = within(row);
+  fireEvent.click(shown.getByRole("button", { name: /^Reaction eyes, 2:/ }));
+  fireEvent.click(shown.getByRole("button", { name: /^Reaction \+1, 1:/ }));
+  await waitFor(() => expect(account.removeOwnReaction).toHaveBeenCalledOnce());
+  await act(async () => write.reject(new TypeError("lost response")));
+  await shown.findByRole("button", { name: "Check" });
+
+  account.readSavedTeamRoles.mockResolvedValue({
+    systemRoles: "writer",
+    definitions: [{ name: "writer", permissions: ["create_post"] }],
+  });
+  account.setOnline(false);
+  await shown.findByRole("img", { name: /^Reaction eyes, 2:/ });
+  expect(shown.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(shown.getByRole("img", { name: /^Reaction \+1, 1:/ })).toBeTruthy();
+
+  account.readSavedTeamRoles.mockResolvedValue({
+    systemRoles: "writer",
+    definitions: [
+      {
+        name: "writer",
+        permissions: ["create_post", "add_reaction", "remove_reaction"],
+      },
+    ],
+  });
+  account.setOnline(true);
+  await shown.findByRole("button", { name: /^Reaction eyes, 2:/ });
+  expect(shown.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(account.readPostReactions).toHaveBeenCalledOnce();
+  expect(account.addOwnReaction).not.toHaveBeenCalled();
+  expect(account.verifySelectedPostReactions).not.toHaveBeenCalled();
+});
+
+test("checking a confirmed receipt reads only and keeps the selected chip active", async () => {
+  const peer = fixtureReaction(root.id, "eyes", foreign);
+  const own = fixtureReaction(root.id, "eyes");
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [peer],
+  });
+  const first = deferred<Reaction[]>();
+  account.readPostReactions.mockResolvedValue([peer]);
+  account.addOwnReaction.mockResolvedValue(own);
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  account.verifySelectedPostReactions
+    .mockReturnValueOnce(first.promise)
+    .mockImplementationOnce(async () => {
+      account.publishReaction(root.id, [peer, own]);
+      return [peer, own];
+    });
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing message");
+  const shown = within(row);
+  fireEvent.click(shown.getByRole("button", { name: /^Reaction eyes, 1:/ }));
+  await shown.findByText("Reaction saved, but the list didn’t refresh.");
+  const check = shown.getByRole("button", { name: "Check" });
+  const chip = shown.getByRole("button", { name: /^Reaction eyes, 2:/ });
+  check.focus();
+  fireEvent.click(check);
+  fireEvent.click(check);
+  expect(account.verifySelectedPostReactions).toHaveBeenCalledOnce();
+  expect(check.getAttribute("aria-busy")).toBe("true");
+  expect(chip.getAttribute("aria-disabled")).toBeNull();
+  await act(async () => first.reject(new TypeError("lost check")));
+  await shown.findByText("Couldn’t check: no connection.");
+  expect(document.activeElement).toBe(check);
+  expect(chip.getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(check);
+  await waitFor(() => expect(document.activeElement).toBe(chip));
+  expect(shown.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(account.verifySelectedPostReactions).toHaveBeenCalledTimes(2);
+  expect(account.addOwnReaction).toHaveBeenCalledOnce();
+  expect(account.removeOwnReaction).not.toHaveBeenCalled();
+  expect(account.rememberRecentEmoji).toHaveBeenCalledOnce();
+});
+
+test("an explicit same-name click supersedes a confirmed read failure without a stale callback", async () => {
+  const peer = fixtureReaction(root.id, "eyes", foreign);
+  const own = fixtureReaction(root.id, "eyes");
+  const addProjection = deferred<boolean>();
+  const remove = deferred<void>();
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [peer],
+  });
+  account.readPostReactions
+    .mockResolvedValueOnce([peer])
+    .mockResolvedValueOnce([peer, own]);
+  account.addOwnReaction.mockResolvedValue(own);
+  account.removeOwnReaction.mockReturnValue(remove.promise);
+  account.refreshAcknowledgedPostReactions
+    .mockImplementationOnce((_, done) => {
+      void addProjection.promise.then(done);
+    })
+    .mockImplementationOnce((_, done) => {
+      account.publishReaction(root.id, [peer]);
+      done?.(true);
+    });
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing message");
+  const shown = within(row);
+  const chip = shown.getByRole("button", { name: /^Reaction eyes, 1:/ });
+  fireEvent.click(chip);
+  await waitFor(() => expect(chip.getAttribute("aria-busy")).toBeNull());
+  expect(chip.getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(chip);
+  await waitFor(() =>
+    expect(account.removeOwnReaction).toHaveBeenCalledExactlyOnceWith(
+      root.id,
+      "eyes",
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(chip.getAttribute("aria-pressed")).toBe("false");
+  await act(async () => addProjection.resolve(false));
+  expect(shown.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(chip.getAttribute("aria-pressed")).toBe("false");
+  await act(async () => remove.resolve());
+  expect(account.addOwnReaction).toHaveBeenCalledTimes(1);
+  expect(account.removeOwnReaction).toHaveBeenCalledTimes(1);
+  expect(account.rememberRecentEmoji).toHaveBeenCalledTimes(1);
 });

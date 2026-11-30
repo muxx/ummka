@@ -12,7 +12,7 @@ type Job = {
     address: PostReactionAddress;
     scope: AbortSignal;
     exact: boolean;
-    settled: (() => void)[];
+    settled: ((published: boolean) => void)[];
   };
 };
 
@@ -43,17 +43,18 @@ export function queueLiveReactionReads(
         )
           return;
         const signal = AbortSignal.any([lifetime, next.scope]);
-        await read(next.address, signal, next.exact);
+        return Boolean(await read(next.address, signal, next.exact));
       })()
         .catch(() => {
           // A failed confirmation leaves the durable marker for the next
           // event or ordinary signed history read.
         })
-        .finally(() => {
-          for (const resolve of next?.settled ?? []) resolve();
+        .then((published) => {
+          for (const resolve of next?.settled ?? [])
+            resolve(published === true);
           if (job.next && !lifetime.aborted) start(key, job);
           else {
-            for (const resolve of job.next?.settled ?? []) resolve();
+            for (const resolve of job.next?.settled ?? []) resolve(false);
             jobs.delete(key);
           }
         });
@@ -64,10 +65,10 @@ export function queueLiveReactionReads(
     addresses: readonly PostReactionAddress[],
     scope: AbortSignal,
     exact = false,
-    settled?: () => void,
+    settled?: (published: boolean) => void,
   ) => {
     if (scope.aborted || lifetime.aborted) {
-      settled?.();
+      settled?.(false);
       return;
     }
     for (const address of addresses) {

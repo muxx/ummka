@@ -13,7 +13,10 @@ import type { LocalPost } from "../mattermost/local-history.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { composerEmojiHistory } from "./composer-emoji-history.ts";
 import type { PostReactionAccess } from "./post-reaction-actions.ts";
-import { submitSelectedPostReaction } from "./submit-selected-post-reaction.ts";
+import {
+  checkSelectedReaction,
+  submitSelectedPostReaction,
+} from "./submit-selected-post-reaction.ts";
 import type { PostSurface } from "./use-own-published-post.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { type WorkspaceRead, workspaceFailure } from "./workspace-data.ts";
@@ -41,21 +44,24 @@ export type ReactionProfileDestination = {
   sessionIssue: (issue: "session" | "unauthorized") => void;
 };
 
+type CheckOperation = {
+  kind: "unconfirmed" | "acknowledged";
+  surface: PostSurface;
+  receipt: Pick<Unconfirmed, "action" | "emojiName" | "target" | "check">;
+  reading?: boolean;
+  failed?: "network" | "forbidden";
+};
 type Operation =
   | { kind: "pending" }
-  | {
-      kind: "unconfirmed";
-      surface: PostSurface;
-      receipt: Unconfirmed;
-      reading?: boolean;
-      failed?: "network" | "forbidden";
-    };
+  | (CheckOperation & { kind: "unconfirmed" });
 
 type BadgeIntent = {
   name: string;
   channelId: string;
   action: "add" | "remove";
-  running: boolean;
+  phase: "queued" | "sending" | "acknowledged";
+  revoked?: boolean;
+  recovery?: CheckOperation;
   run(): Promise<void>;
 };
 
@@ -64,6 +70,13 @@ function permitsBadge(
   action: BadgeIntent["action"],
 ): access is PostReactionAccess {
   return Boolean(access && !access.archived && access[action] === "allowed");
+}
+
+function deniesBadge(
+  access: PostReactionAccess | undefined,
+  action: BadgeIntent["action"],
+) {
+  return access?.archived || access?.[action] === "denied";
 }
 
 type Overlay = (Source & { key: object }) &
@@ -115,8 +128,10 @@ const publishedReactionText = {
     pending: "Adding reaction…",
     uncertain: (action: "add" | "remove", name: string) =>
       `Couldn’t confirm whether :${name}: was ${action === "add" ? "added" : "removed"}`,
+    savedWithoutList: "Reaction saved, but the list didn’t refresh.",
     checking: "Checking reactions…",
     checkFailed: "Couldn’t check. The reaction is still unconfirmed.",
+    savedCheckFailed: "Couldn’t check: no connection.",
     checkRefused: "The server refused to check the reaction.",
     found: "Reaction confirmed.",
     missing: "The requested reaction change isn’t present.",
@@ -154,8 +169,10 @@ const publishedReactionText = {
     pending: "Ставим реакцию…",
     uncertain: (action: "add" | "remove", name: string) =>
       `Неизвестно, ${action === "add" ? "поставлена" : "снята"} ли :${name}:`,
+    savedWithoutList: "Реакция сохранена, список не обновился",
     checking: "Проверяем реакции…",
     checkFailed: "Не проверили: нет связи",
+    savedCheckFailed: "Не проверили: нет связи",
     checkRefused: "Не проверили: сервер отказал",
     found: "Состояние реакции подтверждено",
     missing: "Запрошенное изменение реакции не найдено",
@@ -244,13 +261,31 @@ export function usePublishedReactions({
   useLayoutEffect(() => {
     const active = owner.current;
     if (active?.account !== account) return;
-    for (const [postId, intents] of active.badges)
-      for (const intent of intents.values())
-        if (
-          !intent.running &&
-          !permitsBadge(getAccess(intent.channelId), intent.action)
-        )
+    let revoked = false;
+    for (const [postId, intents] of active.badges) {
+      for (const intent of intents.values()) {
+        const access = getAccess(intent.channelId);
+        if (intent.phase === "queued" && !permitsBadge(access, intent.action)) {
           removeIntent(active, postId, intent.name);
+        } else if (deniesBadge(access, intent.action) && !intent.revoked) {
+          if (intent.phase === "sending") {
+            intent.revoked = true;
+            revoked = true;
+          } else removeIntent(active, postId, intent.name);
+        }
+      }
+    }
+    if (revoked) setBadges(new Map(active.badges));
+    let closed = false;
+    for (const [postId, operation] of active.operations) {
+      if (operation.kind === "pending") continue;
+      const { target, action } = operation.receipt;
+      if (deniesBadge(getAccess(target.channelId), action)) {
+        active.operations.delete(postId);
+        closed = true;
+      }
+    }
+    if (closed) setOperations(new Map(active.operations));
   }, [account, getAccess, removeIntent]);
   useLayoutEffect(() => {
     const active = {
@@ -295,14 +330,15 @@ export function usePublishedReactions({
   function dispatchBadge(active: Owner, postId: string) {
     if (!owns(active) || active.operations.has(postId)) return;
     for (const intent of active.badges.get(postId)?.values() ?? []) {
-      if (intent.running) return;
+      if (intent.phase !== "queued") continue;
       if (!permitsBadge(accessFor.current(intent.channelId), intent.action)) {
         removeIntent(active, postId, intent.name);
         continue;
       }
-      intent.running = true;
+      intent.phase = "sending";
       void intent.run().finally(() => {
-        removeIntent(active, postId, intent.name);
+        if (intent.phase !== "acknowledged")
+          removeIntent(active, postId, intent.name);
         dispatchBadge(active, postId);
       });
       return;
@@ -320,7 +356,8 @@ export function usePublishedReactions({
       active.account !== account ||
       !owns(active) ||
       !isCurrent(anchor) ||
-      active.operations.get(post.id)?.kind === "unconfirmed"
+      (active.operations.has(post.id) &&
+        active.operations.get(post.id)?.kind !== "pending")
     )
       return;
     const access = accessFor.current(post.channelId);
@@ -330,14 +367,16 @@ export function usePublishedReactions({
       return;
     }
     const intents = new Map(active.badges.get(post.id));
-    if (intents.has(name)) return;
-    intents.set(name, {
+    const previous = intents.get(name);
+    if (previous && previous.phase !== "acknowledged") return;
+    const intent: BadgeIntent = {
       name,
       channelId: post.channelId,
       action,
-      running: false,
-      run: () => submit(source, name, undefined, action, true),
-    });
+      phase: "queued",
+      run: () => submit(source, name, undefined, action, intent),
+    };
+    intents.set(name, intent);
     active.badges.set(post.id, intents);
     setBadges(new Map(active.badges));
     dispatchBadge(active, post.id);
@@ -379,7 +418,7 @@ export function usePublishedReactions({
     emoji: RecentEmoji | string,
     palette?: object,
     action: "add" | "remove" | "toggle" = "toggle",
-    badge = false,
+    badge?: BadgeIntent,
   ) {
     const active = owner.current;
     const { post, anchor } = source;
@@ -406,11 +445,11 @@ export function usePublishedReactions({
         if (owns(active) && isCurrent(anchor))
           updatePalette(palette, { waiting: true });
       }, 1000);
-    let unconfirmed: Operation | undefined;
+    let recovery: Extract<Operation, { kind: "unconfirmed" }> | undefined;
     try {
-      let onReconciled: (() => void) | undefined;
+      let onReconciled: ((published: boolean) => void) | undefined;
       const projection = badge
-        ? new Promise<void>((resolve) => {
+        ? new Promise<boolean>((resolve) => {
             onReconciled = resolve;
           })
         : undefined;
@@ -425,19 +464,48 @@ export function usePublishedReactions({
         active.lifetime.signal,
         onReconciled,
       );
-      if (!owns(active)) return;
+      if (!owns(active) || badge?.revoked) return;
       if (result.kind === "unconfirmed") {
-        unconfirmed = {
-          kind: "unconfirmed",
-          surface: source.surface,
-          receipt: result,
-        };
+        if (!deniesBadge(accessFor.current(post.channelId), result.action))
+          recovery = {
+            kind: "unconfirmed",
+            surface: source.surface,
+            receipt: result,
+          };
         if (palette) dismiss(palette);
         return;
       }
       if (result.kind === "applied") {
         if (palette) dismiss(palette);
-        await projection;
+        if (badge && projection) {
+          badge.phase = "acknowledged";
+          setBadges(new Map(active.badges));
+          void projection.then((published) => {
+            if (!ownsBadge(active, post.id, badge)) return;
+            if (published) {
+              removeIntent(active, post.id, badge.name);
+              return;
+            }
+            badge.recovery = {
+              kind: "acknowledged",
+              surface: source.surface,
+              receipt: {
+                action: result.action,
+                emojiName: badge.name,
+                target: result.target,
+                check: (signal) =>
+                  checkSelectedReaction(
+                    { account, userId },
+                    result.target,
+                    badge.name,
+                    signal,
+                  ),
+              },
+            };
+            setBadges(new Map(active.badges));
+            say(text.savedWithoutList);
+          });
+        }
         return;
       }
       if (result.kind === "unauthorized") {
@@ -465,7 +533,7 @@ export function usePublishedReactions({
       if (palette) updatePalette(palette, { issue, waiting: false });
       else say(issue);
     } catch (error) {
-      if (!owns(active)) return;
+      if (!owns(active) || badge?.revoked) return;
       const reason = readFailure(error);
       if (reason === "session" || reason === "unauthorized") return;
       const issue = reason === "forbidden" ? text.permission : text.failed;
@@ -474,33 +542,60 @@ export function usePublishedReactions({
     } finally {
       if (timer !== undefined) window.clearTimeout(timer);
       if (active.operations.get(post.id) === pending)
-        setOperation(active, post.id, unconfirmed);
+        setOperation(active, post.id, recovery);
       if (!badge) dispatchBadge(active, post.id);
     }
+  }
+
+  function ownsBadge(active: Owner, postId: string, badge: BadgeIntent) {
+    return owns(active) && active.badges.get(postId)?.get(badge.name) === badge;
   }
 
   async function check(source: Source) {
     const { post, anchor } = source;
     const active = owner.current;
-    const previous = active?.operations.get(post.id);
+    if (!active || active.account !== account || !isCurrent(anchor)) return;
     const access = getAccess(post.channelId);
+    const operation = active.operations.get(post.id);
+    const badge = [...(active.badges.get(post.id)?.values() ?? [])].find(
+      (intent) => intent.recovery,
+    );
+    const previous =
+      operation?.kind === "unconfirmed" ? operation : badge?.recovery;
     if (
       !access?.online ||
-      !active ||
-      active.account !== account ||
-      !isCurrent(anchor) ||
-      previous?.kind !== "unconfirmed" ||
+      !previous ||
+      !permitsBadge(access, previous.receipt.action) ||
       previous.reading
     )
       return;
+
     const checking = { ...previous, reading: true, failed: undefined };
-    setOperation(active, post.id, checking);
+    const acknowledged = previous.kind === "acknowledged" ? badge : undefined;
+    if (acknowledged) {
+      acknowledged.recovery = checking;
+      setBadges(new Map(active.badges));
+    } else setOperation(active, post.id, { ...checking, kind: "unconfirmed" });
+    const currentCheck = active.operations.get(post.id);
+    const stillChecking = () =>
+      owns(active) &&
+      (acknowledged
+        ? ownsBadge(active, post.id, acknowledged) &&
+          acknowledged.recovery === checking
+        : active.operations.get(post.id) === currentCheck);
+    const acknowledgedAtStart = [
+      ...(active.badges.get(post.id)?.values() ?? []),
+    ].filter((intent) => intent.phase === "acknowledged");
     try {
       const value = await previous.receipt.check(active.lifetime.signal);
-      if (!owns(active)) return;
+      if (!stillChecking()) return;
       const focused = isCurrent(anchor) && document.activeElement === anchor;
       const row = anchor.closest("article");
-      setOperation(active, post.id);
+      // This exact list covers the acknowledgements known when the read started.
+      for (const intent of acknowledgedAtStart)
+        if (ownsBadge(active, post.id, intent))
+          removeIntent(active, post.id, intent.name);
+      if (!acknowledged) setOperation(active, post.id);
       dispatchBadge(active, post.id);
       if (focused && row) {
         requestAnimationFrame(() => {
@@ -517,20 +612,36 @@ export function usePublishedReactions({
         });
       }
       say(
-        value.own === (previous.receipt.action === "add")
+        acknowledged || value.own === (previous.receipt.action === "add")
           ? text.found
           : text.missing,
       );
     } catch (error) {
-      if (!owns(active)) return;
+      if (!stillChecking()) return;
       const issue = readFailure(error);
-      if (active.operations.get(post.id) === checking)
-        setOperation(active, post.id, {
-          ...previous,
-          failed: issue === "forbidden" ? "forbidden" : "network",
-          reading: false,
-        });
+      const failed = {
+        ...previous,
+        failed:
+          issue === "forbidden" ? ("forbidden" as const) : ("network" as const),
+        reading: false,
+      };
+      if (acknowledged) {
+        acknowledged.recovery = failed;
+        setBadges(new Map(active.badges));
+      } else setOperation(active, post.id, { ...failed, kind: "unconfirmed" });
     }
+  }
+
+  function observeAcknowledgement(postId: string, intent: BadgeIntent) {
+    const active = owner.current;
+    if (
+      !active ||
+      active.account !== account ||
+      !ownsBadge(active, postId, intent) ||
+      intent.recovery?.reading
+    )
+      return;
+    removeIntent(active, postId, intent.name);
   }
 
   const customEmojiId = useCallback(
@@ -568,7 +679,9 @@ export function usePublishedReactions({
       const operation = operations.get(post.id);
       return threadRootId === (post.rootId || post.id) &&
         (preferThread ||
-          (operation?.kind === "unconfirmed" && operation.surface === "thread"))
+          (operation &&
+            operation.kind !== "pending" &&
+            operation.surface === "thread"))
         ? "thread"
         : "channel";
     },
@@ -591,6 +704,7 @@ export function usePublishedReactions({
     submit,
     submitBadge,
     check,
+    observeAcknowledgement,
     customEmojiId,
   };
 }

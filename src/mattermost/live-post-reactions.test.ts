@@ -83,7 +83,7 @@ test("an acknowledged action and adjacent events share one account-owned refresh
   const staleVisit = new AbortController();
   const read = vi
     .fn<Parameters<typeof queueLiveReactionReads>[0]>()
-    .mockResolvedValue(undefined);
+    .mockResolvedValue({ reactions: [], observation: "30" });
   const queue = queueLiveReactionReads(read, owner.signal);
   const first = vi.fn();
   const second = vi.fn();
@@ -100,8 +100,8 @@ test("an acknowledged action and adjacent events share one account-owned refresh
     expect.objectContaining({ aborted: false }),
     true,
   );
-  expect(first).toHaveBeenCalledOnce();
-  expect(second).toHaveBeenCalledOnce();
+  expect(first).toHaveBeenCalledExactlyOnceWith(true);
+  expect(second).toHaveBeenCalledExactlyOnceWith(true);
 });
 
 test("retiring an account settles exact reads that did not dispatch", async () => {
@@ -113,7 +113,7 @@ test("retiring an account settles exact reads that did not dispatch", async () =
   queue([root], owner.signal, true, settled);
   owner.abort();
   await vi.runAllTimersAsync();
-  expect(settled).toHaveBeenCalledOnce();
+  expect(settled).toHaveBeenCalledExactlyOnceWith(false);
   expect(read).not.toHaveBeenCalled();
 });
 
@@ -139,3 +139,22 @@ test.each(["hidden", "offline"])(
     expect(read).toHaveBeenCalledTimes(1);
   },
 );
+
+test("exact read rejection or an overtaking read does not confirm publication", async () => {
+  vi.useFakeTimers();
+  const signal = new AbortController().signal;
+  const read = vi
+    .fn<Parameters<typeof queueLiveReactionReads>[0]>()
+    .mockRejectedValueOnce(new TypeError("lost GET"))
+    .mockResolvedValueOnce(null);
+  const queue = queueLiveReactionReads(read, signal);
+  const first = vi.fn();
+  const next = vi.fn();
+  queue([root], signal, true, first);
+  await vi.runAllTimersAsync();
+  expect(first).toHaveBeenCalledExactlyOnceWith(false);
+  queue([root], signal, true, next);
+  await vi.runAllTimersAsync();
+  expect(next).toHaveBeenCalledExactlyOnceWith(false);
+  expect(read).toHaveBeenCalledTimes(2);
+});
