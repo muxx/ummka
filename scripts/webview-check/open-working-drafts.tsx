@@ -13,6 +13,9 @@ import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 import { createThreadReadCoordination } from "../../src/mattermost/thread-read-coordination.ts";
 
 const team = "t".repeat(26);
+const otherTeam = "e".repeat(26);
+const direct = "d".repeat(26);
+const group = "g".repeat(26);
 const channel = "c".repeat(26);
 const fileChannel = "f".repeat(26);
 const rootId = "r".repeat(26);
@@ -555,6 +558,84 @@ export async function checkOpenWorkingDrafts(
           "The file reply did not settle",
         );
       }, options);
+      await control("personal-start");
+      check(
+        await seeded.refreshTeamSidebar(otherTeam),
+        "Could not store the second signed catalog",
+      );
+      const activeSidebar = await seeded.readTeamSidebar(team);
+      check(
+        activeSidebar &&
+          activeSidebar.data.channels.every(
+            ({ id }) => id !== direct && id !== group,
+          ),
+        "The active catalog must not already contain these D/G rooms",
+      );
+      const personal = [
+        [direct, "D", "A personal draft from the second catalog"],
+        [group, "G", "A group draft from the second catalog"],
+      ] as const;
+      for (const [channelId, kind, message] of personal) {
+        const slot = { channelId };
+        const local = await seeded.readDraft(slot);
+        check(
+          (
+            await seeded.saveDraft({
+              ...slot,
+              expectedRevision: local.revision,
+              message,
+            })
+          ).kind === "saved",
+          "Could not store the cross-team working text",
+        );
+        const addressed = await seeded.readWorkingDraft(team, slot);
+        check(
+          addressed.personalChannel?.id === channelId &&
+            addressed.personalChannel.kind === kind &&
+            addressed.personalChannel.roles === "channel_user",
+          "The exact draft reader did not carry confirmed D/G membership",
+        );
+      }
+      click(ui.getByRole("button", { name: "Close thread" }));
+      draftList = within(
+        await ui.findByRole("region", { name: "Drafts" }, options),
+      );
+      for (const [, , message] of personal) {
+        click(
+          await draftList.findByRole(
+            "button",
+            { name: new RegExp(message) },
+            options,
+          ),
+        );
+        const editor = await ui.findByDisplayValue(message, {}, options);
+        check(
+          editor instanceof HTMLTextAreaElement,
+          "Cross-team draft did not open its normal composer",
+        );
+        click(
+          await ui.findByRole("button", { name: "Back to drafts" }, options),
+        );
+        draftList = within(
+          await ui.findByRole("region", { name: "Drafts" }, options),
+        );
+        const origin = await draftList.findByRole(
+          "button",
+          { name: new RegExp(message) },
+          options,
+        );
+        check(
+          document.activeElement === origin,
+          "Returning from the D/G draft lost the original focus",
+        );
+      }
+      const persisted = await seeded.readTeamSidebar(team);
+      check(
+        persisted?.selection?.version === activeSidebar.selection?.version &&
+          persisted?.selectedChannel === activeSidebar.selectedChannel,
+        "Opening a personal draft must not change the startup selection",
+      );
+      await control("personal-complete");
     } finally {
       await seeded.close();
     }

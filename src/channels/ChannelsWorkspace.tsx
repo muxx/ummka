@@ -355,12 +355,17 @@ export function ChannelsWorkspace({
   const draftsText = workingDraftPaneCopy[language];
   const [draftSection, setDraftSection] = useState<
     | { kind: "list"; place?: CollectionReadingPlace }
-    | { kind: "editor"; address: DraftLocation; place: CollectionReadingPlace }
+    | {
+        kind: "editor";
+        address: DraftLocation;
+        personalChannel?: TeamSidebar["data"]["channels"][number];
+        place: CollectionReadingPlace;
+      }
     | null
   >(null);
   const draftVisible = draftSection?.kind === "list";
-  const draftAddress =
-    draftSection?.kind === "editor" ? draftSection.address : null;
+  const openedDraft = draftSection?.kind === "editor" ? draftSection : null;
+  const draftAddress = openedDraft?.address ?? null;
   const draftPlace = useRef<CollectionReadingPlace | undefined>(undefined);
   const draftViewport = useRef<HTMLDivElement>(null);
   const cancelDraftChoice = useRef<(() => boolean) | null>(null);
@@ -804,7 +809,9 @@ export function ChannelsWorkspace({
       return (
         snapshot.data.channels.find(
           ({ id }) => id === draftAddress.channelId,
-        ) ?? null
+        ) ??
+        openedDraft?.personalChannel ??
+        null
       );
     if (
       !selectedChannelId &&
@@ -833,6 +840,7 @@ export function ChannelsWorkspace({
     snapshot,
     selectedChannelId,
     draftAddress,
+    openedDraft,
     language,
     position,
     channelRequest,
@@ -852,11 +860,11 @@ export function ChannelsWorkspace({
   const closeText = closeConversationCopy[language];
   const recent = useRef(new Set<string>());
   useEffect(() => {
-    if (chosen) {
+    if (chosen && !draftAddress) {
       recent.current.delete(chosen);
       recent.current.add(chosen);
     }
-  }, [chosen]);
+  }, [chosen, draftAddress]);
   const settings = useMemo(
     () =>
       policy.user && policy.server.value
@@ -1125,9 +1133,22 @@ export function ChannelsWorkspace({
     const visibleRooms = new Set(resultChannelIds);
     for (const row of visibleDraftRows ?? []) visibleRooms.add(row.channelId);
     if (draftAddress) visibleRooms.add(draftAddress.channelId);
+    const personal = openedDraft?.personalChannel;
+    const profileSidebar =
+      personal &&
+      current &&
+      !current.data.channels.some(({ id }) => id === personal.id)
+        ? {
+            ...current,
+            data: {
+              ...current.data,
+              channels: [...current.data.channels, personal],
+            },
+          }
+        : current;
     const query = workspaceProfileQuery(
       userId,
-      current,
+      profileSidebar,
       settings,
       timeline.page,
       visibleRooms,
@@ -1170,6 +1191,7 @@ export function ChannelsWorkspace({
     extraRooms,
     visibleDraftRows,
     draftAddress,
+    openedDraft,
   ]);
   const saved = useWorkspaceProfiles(
     connection,
@@ -1551,9 +1573,15 @@ export function ChannelsWorkspace({
     const { signal, address } = prepared;
     if (prepared.teamId !== team.id || signal.aborted) return false;
     const owner = active.current;
-    const room = snapshot?.data.channels.find(
-      ({ id }) => id === address.channelId,
-    );
+    const personalChannel =
+      prepared.personalChannel?.id === address.channelId &&
+      (prepared.personalChannel.kind === "D" ||
+        prepared.personalChannel.kind === "G")
+        ? prepared.personalChannel
+        : undefined;
+    const room =
+      snapshot?.data.channels.find(({ id }) => id === address.channelId) ??
+      personalChannel;
     if (!owner || !room || room.deleteAt) return false;
     let root: LocalPost | null = null;
     if (address.rootId) {
@@ -1577,7 +1605,7 @@ export function ChannelsWorkspace({
     }
     if (signal.aborted || active.current !== owner) return false;
     draftPlace.current = place;
-    setDraftSection({ kind: "editor", address, place });
+    setDraftSection({ kind: "editor", address, personalChannel, place });
     if (root) setThread({ post: root });
     else focusConversation((turn) => turn + 1);
     return true;

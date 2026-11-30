@@ -6,9 +6,13 @@ import { eventTextFrame, upgradeEventSocket } from "./event-socket.ts";
 
 const prefix = "/draft-observation/api/v4/";
 const team = "t".repeat(26);
+const otherTeam = "e".repeat(26);
+const direct = "d".repeat(26);
+const group = "g".repeat(26);
 const channel = "c".repeat(26);
 const fileChannel = "f".repeat(26);
 const root = "r".repeat(26);
+const peer = "b".repeat(26);
 const category = "z".repeat(26);
 const marker = "m".repeat(26);
 const created = "a".repeat(26);
@@ -30,6 +34,7 @@ export function openWorkingDraftsFixture(
   let heldDraft: (() => void) | undefined;
   let heldPost: (() => void) | undefined;
   let retained = false;
+  let personalDrafts = false;
   let retainedPosts = 0;
   let retainedUploads = 0;
   let retainedReads = 0;
@@ -94,7 +99,12 @@ export function openWorkingDraftsFixture(
     if (check()) return;
     await new Promise<void>((resolve, reject) => {
       const timeout = setTimeout(
-        () => finish(new Error("Expected draft fixture step")),
+        () =>
+          finish(
+            new Error(
+              `Expected draft fixture step (upgrades=${upgrades}, draft GETs=${reads}, retained GETs=${retainedReads}, posts=${retainedPosts})`,
+            ),
+          ),
         6000,
       );
       function change() {
@@ -125,6 +135,7 @@ export function openWorkingDraftsFixture(
       }
       if (path === `users/me/teams/${team}/drafts`) {
         assert.equal(req.method, "GET");
+        if (personalDrafts) return respond([]);
         if (retained) {
           retainedReads++;
           assert(
@@ -186,17 +197,29 @@ export function openWorkingDraftsFixture(
       if (path === "users/me/teams")
         return respond([
           { id: team, name: "north", display_name: "North", delete_at: 0 },
+          { id: otherTeam, name: "south", display_name: "South", delete_at: 0 },
         ]);
       if (path === "users/me/teams/members")
         return respond([
           { team_id: team, user_id: owner, roles: "team_user", delete_at: 0 },
+          {
+            team_id: otherTeam,
+            user_id: owner,
+            roles: "team_user",
+            delete_at: 0,
+          },
         ]);
       if (path === "users/me" || path === `users/${owner}`)
         return respond({ id: owner, username: "reader", roles: "system_user" });
       if (path === "users/ids") {
         const ids = await json(req);
         assert(Array.isArray(ids));
-        return respond(ids.map((id) => ({ id, username: "reader" })));
+        return respond(
+          ids.map((id) => ({
+            id,
+            username: id === peer ? "aurora" : "reader",
+          })),
+        );
       }
       if (path === "roles/names") {
         const roles = await json(req);
@@ -205,6 +228,46 @@ export function openWorkingDraftsFixture(
           roles.map((name) => ({
             name,
             permissions: ["create_post", "upload_file"],
+          })),
+        );
+      }
+      const otherRoute = `users/me/teams/${otherTeam}`;
+      if (path === `${otherRoute}/channels`)
+        return respond([
+          {
+            id: direct,
+            team_id: "",
+            type: "D",
+            name: [owner, peer].sort().join("__"),
+            display_name: "",
+            delete_at: 0,
+          },
+          {
+            id: group,
+            team_id: "",
+            type: "G",
+            name: "group",
+            display_name: "reader, aurora",
+            delete_at: 0,
+          },
+        ]);
+      if (path === `${otherRoute}/channels/members`)
+        return respond(
+          [direct, group].map((channel_id) => ({
+            channel_id,
+            user_id: owner,
+            roles: "channel_user",
+          })),
+        );
+      if (path === `${otherRoute}/channels/categories`)
+        return respond({ order: [], categories: [] });
+      if (path === "users/usernames") {
+        const names = await json(req);
+        assert(Array.isArray(names));
+        return respond(
+          names.map((username) => ({
+            id: username === "aurora" ? peer : owner,
+            username,
           })),
         );
       }
@@ -258,9 +321,15 @@ export function openWorkingDraftsFixture(
       if (
         path === `channels/${channel}/posts` ||
         path === `channels/${fileChannel}/posts` ||
+        path === `channels/${direct}/posts` ||
+        path === `channels/${group}/posts` ||
         path === `posts/${root}/thread`
       ) {
-        const rows = path.endsWith(`/${fileChannel}/posts`) ? [] : posts;
+        const rows =
+          path === `channels/${channel}/posts` ||
+          path === `posts/${root}/thread`
+            ? posts
+            : [];
         return respond({
           posts: Object.fromEntries(rows.map((row) => [row.id, row])),
           order: rows.map(({ id }) => id).reverse(),
@@ -502,6 +571,17 @@ export function openWorkingDraftsFixture(
           assert.equal(retainedUploads, 1);
           console.log(
             "Retained draft composers sent exact channel/reply JSON with the earlier retained ID; only one newly selected file uploaded.",
+          );
+          break;
+        case "personal-start":
+          assert.equal(retainedReads, 3);
+          personalDrafts = true;
+          break;
+        case "personal-complete":
+          assert.equal(retainedPosts, 2);
+          assert.equal(retainedUploads, 1);
+          console.log(
+            "Opened D/G drafts from a second signed team catalog with no navigation or preference write.",
           );
           break;
         default:
