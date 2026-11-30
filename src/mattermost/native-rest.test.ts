@@ -267,6 +267,68 @@ test("a working draft publishes once after each confirmed local change", async (
   }
 });
 
+test("removing a retained file notifies only after the signed workspace returns an updated draft", async () => {
+  ipc.mockResolvedValueOnce(27).mockResolvedValueOnce(42);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "a".repeat(26),
+  );
+  const workspace = await account.openDraftFileWorkspace();
+  const observed = vi.fn();
+  const stop = account.subscribeToDraftChanges(observed);
+  const teamId = "t".repeat(26);
+  const draft = { channelId: localQuery.channelId, rootId: "r".repeat(26) };
+  const selected = ["dce8465a-00fa-48e5-a34b-ee4e0b02f674"];
+  const fileId = "f".repeat(26);
+  const remove = () =>
+    workspace.removeRetainedWorkingDraftFile(
+      teamId,
+      draft,
+      "local",
+      selected,
+      fileId,
+    );
+  try {
+    ipc.mockResolvedValueOnce({ kind: "conflict" });
+    await expect(remove()).resolves.toEqual({ kind: "conflict" });
+    ipc.mockRejectedValueOnce("history_unavailable");
+    await expect(remove()).rejects.toBe("history_unavailable");
+    expect(observed).not.toHaveBeenCalled();
+
+    const result = {
+      kind: "updated",
+      draft: { message: "", revision: "new" },
+      files: [],
+    };
+    let confirm!: () => void;
+    ipc.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          confirm = () => resolve(result);
+        }),
+    );
+    const pending = remove();
+    expect(observed).not.toHaveBeenCalled();
+    expect(ipc).toHaveBeenLastCalledWith("change_working_draft", {
+      rid: 27,
+      workspace: 42,
+      request: {
+        teamId,
+        address: draft,
+        expectedLocalRevision: "local",
+        selected,
+        change: { kind: "removeRetainedFile", fileId },
+      },
+    });
+    confirm();
+    await expect(pending).resolves.toEqual(result);
+    expect(observed).toHaveBeenCalledOnce();
+  } finally {
+    stop();
+    await account.close();
+  }
+});
+
 test.each(["adopt", "discard"] as const)(
   "a late working draft %s cannot publish after the account changes",
   async (operation) => {

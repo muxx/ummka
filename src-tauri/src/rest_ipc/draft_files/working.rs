@@ -3,7 +3,7 @@ use super::{
     WorkspaceState, account,
     bridge::FileSnapshot,
     collection::{read_draft_snapshot, selected},
-    with_workspace,
+    edit_time, with_workspace,
 };
 use crate::{
     history::{
@@ -44,6 +44,15 @@ pub(crate) struct DraftWriteRequest {
 enum DraftChange {
     AdoptServer { server_version: String },
     DiscardLocal,
+    RemoveRetainedFile { file_id: String },
+}
+
+#[derive(Serialize)]
+pub(crate) struct DraftWriteResult {
+    #[serde(flatten)]
+    pub(super) change: WorkingDraftWrite,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    files: Option<Vec<FileSnapshot>>,
 }
 
 #[tauri::command]
@@ -52,7 +61,7 @@ pub(crate) async fn change_working_draft<R: Runtime>(
     rid: ResourceId,
     workspace: ResourceId,
     request: DraftWriteRequest,
-) -> Result<WorkingDraftWrite, DraftFilesError> {
+) -> Result<DraftWriteResult, DraftFilesError> {
     let account = account(&webview, rid)?;
     write_in_workspace(
         &account,
@@ -68,7 +77,7 @@ async fn write_in_workspace(
     sessions: &AccountSessions,
     workspace: ResourceId,
     request: DraftWriteRequest,
-) -> Result<WorkingDraftWrite, DraftFilesError> {
+) -> Result<DraftWriteResult, DraftFilesError> {
     let address = DraftAddress::new(
         request.address.channel_id.clone(),
         request.address.root_id.clone(),
@@ -93,7 +102,7 @@ pub(super) fn write_owned_draft(
     owner: &Workspace,
     address: &DraftAddress,
     request: DraftWriteRequest,
-) -> Result<WorkingDraftWrite, DraftFilesError> {
+) -> Result<DraftWriteResult, DraftFilesError> {
     // Close can win after the lookup and leave an empty set that matches the request.
     let mut state = owner.state.lock().unwrap();
     if owner.lifetime.is_cancelled() {
@@ -105,7 +114,10 @@ pub(super) fn write_owned_draft(
         .flat_map(|selection| selection.entries.iter().map(|entry| entry.id))
         .eq(request.selected)
     {
-        return Ok(WorkingDraftWrite::Conflict);
+        return Ok(DraftWriteResult {
+            change: WorkingDraftWrite::Conflict,
+            files: None,
+        });
     }
     let files = selection.map(file_summary).unwrap_or_default();
     let change = match &request.change {
@@ -113,6 +125,9 @@ pub(super) fn write_owned_draft(
             WorkingDraftChange::AdoptServer(server_version)
         }
         DraftChange::DiscardLocal => WorkingDraftChange::DiscardLocal,
+        DraftChange::RemoveRetainedFile { file_id } => {
+            WorkingDraftChange::RemoveRetainedFile(file_id)
+        }
     };
     let result = history
         .change_working_draft(
@@ -142,7 +157,36 @@ pub(super) fn write_owned_draft(
     {
         selection.cancel();
     }
-    Ok(result)
+    let files =
+        if let (WorkingDraftWrite::Updated { .. }, DraftChange::RemoveRetainedFile { file_id }) =
+            (&result, &request.change)
+        {
+            // Keep the selection intact unless the SQLite revision committed.
+            if let Some(selection) = state.drafts.get_mut(address) {
+                let before = selection.entries.len();
+                selection.entries.retain(|entry| {
+                !matches!(&entry.state, EntryState::Ready(upload) if upload.id == *file_id)
+            });
+                if selection.entries.is_empty() {
+                    state.drafts.remove(address);
+                } else if selection.entries.len() != before {
+                    selection.edited_at = edit_time();
+                }
+            }
+            Some(
+                state
+                    .files(address)
+                    .into_iter()
+                    .map(FileSnapshot::from)
+                    .collect(),
+            )
+        } else {
+            None
+        };
+    Ok(DraftWriteResult {
+        change: result,
+        files,
+    })
 }
 
 #[derive(Serialize)]
