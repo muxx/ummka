@@ -1,0 +1,256 @@
+use super::*;
+use reqwest::header::{HeaderMap, HeaderValue};
+
+const INSTALLATION: &str = "https://chat.example.test/workspace/";
+const FILE: &str = "abcdef0123456789abcdef0123";
+const SOURCE: &str = "https://images.example.test/cover.png?pick=%2Fblue&literal=a+b";
+
+#[test]
+fn only_exact_mount_and_registered_file_representations_are_signed() {
+    let base = Url::parse(INSTALLATION).unwrap();
+    for suffix in ["", "/preview", "/thumbnail"] {
+        let route = format!("/workspace/api/v4/files/{FILE}{suffix}");
+        let target = selected_target(&base, &route).unwrap();
+        assert!(matches!(target, Target::File(request)
+            if request.method() == Method::GET && request.url().path() == route));
+    }
+
+    for rejected in [
+        format!("/api/v4/files/{FILE}"),
+        format!("/workspace/files/{FILE}"),
+        format!("/workspace-more/api/v4/files/{FILE}"),
+        format!("/workspace/api/v4/files/{FILE}/extra"),
+        format!("/workspace/api/v4/files/{FILE}/preview?token=secret"),
+        format!("/workspace/api/v4/files/{FILE}/thumbnail#fragment"),
+        "file:///private/secret.png".into(),
+        "https://user:secret@images.example.test/cover.png".into(),
+    ] {
+        assert!(matches!(
+            selected_target(&base, &rejected),
+            Err(CardImageDeliveryError::InvalidSource)
+        ));
+    }
+    let target = selected_target(
+        &base,
+        "https://chat.example.test:444/workspace/api/v4/files/abcdef0123456789abcdef0123",
+    )
+    .unwrap();
+    assert!(matches!(target, Target::External(_)));
+}
+
+#[test]
+fn exact_existing_wrap_is_opened_once_and_retains_the_original_query() {
+    let base = Url::parse(INSTALLATION).unwrap();
+    let mut wrapper = proxy_route(&base);
+    wrapper.query_pairs_mut().append_pair("url", SOURCE);
+    let target = selected_target(&base, wrapper.as_str()).unwrap();
+    assert!(matches!(target, Target::External(url) if url.as_str() == SOURCE));
+    let mut twice = proxy_route(&base);
+    twice.query_pairs_mut().append_pair("url", wrapper.as_str());
+    let mut duplicate = wrapper.clone();
+    duplicate.query_pairs_mut().append_pair("url", SOURCE);
+    for invalid in [twice, duplicate] {
+        assert!(matches!(
+            selected_target(&base, invalid.as_str()),
+            Err(CardImageDeliveryError::InvalidSource)
+        ));
+    }
+}
+
+#[test]
+fn signed_proxy_location_accepts_only_exact_file_or_https_camo_for_that_source() {
+    let base = Url::parse(INSTALLATION).unwrap();
+    let proxy = proxy_route(&base);
+    let source = Url::parse(SOURCE).unwrap();
+    let encoded: String = source
+        .as_str()
+        .bytes()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<Vec<_>>()
+        .join("");
+    let digest = "f".repeat(40);
+    let path = format!("/proxy/{digest}/{encoded}");
+    let camo = format!("https://camo.example.test{path}");
+    let route = |locations: &[String]| {
+        let mut headers = HeaderMap::new();
+        for location in locations {
+            headers.append(LOCATION, HeaderValue::from_str(location).unwrap());
+        }
+        proxy_location(&base, &proxy, &source, &headers)
+    };
+    assert!(
+        matches!(route(std::slice::from_ref(&camo)), Ok(Target::External(url)) if url.as_str() == camo)
+    );
+    for mount in ["/edge/camo", "/workspace/camo"] {
+        let same_origin = format!("https://chat.example.test{mount}{path}");
+        assert!(
+            matches!(route(std::slice::from_ref(&same_origin)), Ok(Target::External(url)) if url.as_str() == same_origin)
+        );
+    }
+    assert!(matches!(
+        route(&[format!("/workspace/api/v4/files/{FILE}/preview")]),
+        Ok(Target::File(_))
+    ));
+    for invalid in [
+        vec![],
+        vec![camo.clone(), camo.clone()],
+        vec![format!("{camo}?extra=1")],
+        vec![format!("{camo}#fragment")],
+        vec![format!("http://camo.example.test{path}")],
+        vec![format!("https://user:secret@camo.example.test{path}")],
+        vec![format!(
+            "https://camo.example.test/proxy/{digest}/{encoded}00"
+        )],
+        vec![format!(
+            "https://camo.example.test/proxy/{digest}/{}",
+            encoded.replacen("61", "62", 1)
+        )],
+        vec!["https://camo.example.test/no-binding".into()],
+        vec![format!("/api/v4/files/{FILE}")],
+        vec!["/workspace/api/v4/image".into()],
+    ] {
+        assert!(matches!(
+            route(&invalid),
+            Err(CardImageDeliveryError::Redirect)
+        ));
+    }
+}
+
+#[test]
+fn only_a_confirmed_explicit_flag_selects_the_transport() {
+    assert_eq!(
+        image_proxy_enabled(br#"{"HasImageProxy":"true"}"#),
+        Ok(true)
+    );
+    assert_eq!(
+        image_proxy_enabled(br#"{"HasImageProxy":"false","other":true}"#),
+        Ok(false)
+    );
+    for bad in [
+        r#"["false"]"#,
+        "{}",
+        r#"{"HasImageProxy":false}"#,
+        r#"{"HasImageProxy":"yes"}"#,
+        r#"{"HasImageProxy":"false","HasImageProxy":"true"}"#,
+        r#"{"HasImageProxy":"true"} []"#,
+    ] {
+        assert_eq!(
+            image_proxy_enabled(bad.as_bytes()),
+            Err(CardImageDeliveryError::InvalidConfiguration)
+        );
+    }
+}
+
+async fn serve<F: std::future::Future<Output = ()> + Send>(
+    write: impl FnOnce(tokio::net::TcpStream) -> F + Send + 'static,
+) -> (Response, tokio::task::JoinHandle<()>) {
+    use tokio::{io::AsyncReadExt, net::TcpListener};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap())
+        .parse()
+        .unwrap();
+    let worker = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut headers = Vec::new();
+        while !headers.ends_with(b"\r\n\r\n") {
+            headers.push(stream.read_u8().await.unwrap());
+        }
+        write(stream).await;
+    });
+    // Calling the body reader separately leaves network trust to the normal signed
+    // compatibility fixture and avoids cleartext exceptions in the production route.
+    let response = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .execute(Request::new(Method::GET, url))
+        .await
+        .unwrap();
+    (response, worker)
+}
+
+#[tokio::test]
+async fn streams_stop_at_the_announced_or_observed_limit_without_reading_the_tail() {
+    use tokio::io::AsyncWriteExt;
+
+    for chunked in [false, true] {
+        let (response, worker) = serve(async move |mut stream| {
+            if chunked {
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+                    .await
+                    .unwrap();
+                let mut left = MAX_IMAGE_BYTES + 1;
+                let bytes = vec![1; 64 * 1024];
+                while left > 0 {
+                    let n = left.min(bytes.len());
+                    stream
+                        .write_all(format!("{n:x}\r\n").as_bytes())
+                        .await
+                        .unwrap();
+                    stream.write_all(&bytes[..n]).await.unwrap();
+                    stream.write_all(b"\r\n").await.unwrap();
+                    left -= n;
+                }
+            } else {
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                    MAX_IMAGE_BYTES + 1
+                );
+                stream.write_all(header.as_bytes()).await.unwrap();
+            }
+            // A completing reader would wait forever for bytes or the terminating chunk.
+            std::future::pending::<()>().await;
+        })
+        .await;
+        let result = tokio::time::timeout(std::time::Duration::from_secs(5), image_bytes(response))
+            .await
+            .unwrap();
+        assert_eq!(result, Err(CardImageDeliveryError::TooLarge));
+        worker.abort();
+    }
+}
+
+#[tokio::test]
+async fn content_controls_image_acceptance_even_when_the_mime_disagrees() {
+    use tokio::io::AsyncWriteExt;
+
+    let png = b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x04\x00\x00\x00\xb5\x1c\x0c\
+        \x02\x00\x00\x00\x0b\x49\x44\x41\x54\x78\x9c\x63\x68\xf8\x0f\x00\x02\x02\x01\x80\x6e\x56\x8b\x13\x00\x00\x00\x00\x49\x45\x4e\x44\
+        \xae\x42\x60\x82";
+    for (body, mime, accepted) in [
+        (&png[..], "image/jpeg", true),
+        (&png[..png.len() - 1], "application/octet-stream", true),
+        (
+            b"\xff\xd8\xff\xd9trailing bytes",
+            "application/octet-stream",
+            true,
+        ),
+        (b"<html>login</html>", "image/png", false),
+        (b"\xef\xbb\xbf  \n<!doctype html><html>", "image/png", false),
+        (b"\xff\xfe<\0h\0t\0m\0l\0>\0", "image/png", false),
+        (b"", "image/png", false),
+        (b"\t \n", "image/png", false),
+    ] {
+        let outgoing = body.to_vec();
+        let (response, worker) = serve(async move |mut stream| {
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n\r\n",
+                outgoing.len()
+            );
+            stream.write_all(header.as_bytes()).await.unwrap();
+            stream.write_all(&outgoing).await.unwrap();
+        })
+        .await;
+        assert_eq!(
+            image_bytes(response).await,
+            if accepted {
+                Ok(body.to_vec())
+            } else {
+                Err(CardImageDeliveryError::InvalidImage)
+            },
+        );
+        worker.await.unwrap();
+    }
+}

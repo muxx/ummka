@@ -50,20 +50,44 @@ impl std::error::Error for TransportError {}
 
 /// Read only a complete document within the caller's budget, including chunked bodies.
 pub(crate) async fn limited_body(response: &mut Response, limit: usize) -> Option<Vec<u8>> {
+    bounded_body(response, limit).await.ok()
+}
+
+pub(crate) enum BoundedBodyError {
+    TooLarge,
+    Network,
+}
+
+pub(crate) async fn bounded_body(
+    response: &mut Response,
+    limit: usize,
+) -> Result<Vec<u8>, BoundedBodyError> {
     if response
         .content_length()
         .is_some_and(|len| len > limit as u64)
     {
-        return None;
+        return Err(BoundedBodyError::TooLarge);
     }
     let mut document = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| BoundedBodyError::Network)?
+    {
         if chunk.len() > limit - document.len() {
-            return None;
+            return Err(BoundedBodyError::TooLarge);
+        }
+        let required = document.len() + chunk.len();
+        if required > document.capacity() {
+            // Geometric growth must also stay within the caller's byte budget.
+            let next = required
+                .max(document.capacity().saturating_mul(2))
+                .min(limit);
+            document.reserve_exact(next - document.len());
         }
         document.extend_from_slice(&chunk);
     }
-    Some(document)
+    Ok(document)
 }
 
 /// A connection pool shared by requests for one Mattermost installation.

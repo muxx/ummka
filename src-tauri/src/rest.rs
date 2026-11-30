@@ -1,3 +1,4 @@
+pub mod card_image_delivery;
 pub mod card_image_sources;
 pub mod mobile_file_policy;
 
