@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { waitFor, within } from "@testing-library/dom";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App.tsx";
-import { isAndroid } from "../../src/build-platform.ts";
+import { isAndroid, isMobile } from "../../src/build-platform.ts";
 import {
   forgetInstallation,
   selectInstallation,
@@ -245,9 +245,12 @@ export async function checkSystemPostApp(
       const classic = await getDialog("Join the private channel?");
       const action = classic.getByRole("button", { name: "Join and open" });
       await classic.findByText(/private channel “By invitation”/);
+      const firstFocus = isMobile
+        ? classic.getByRole("region", { name: "Join the private channel?" })
+        : action;
       await waitFor(() => {
-        if (document.activeElement !== action)
-          throw Error("Consent primary action did not receive focus");
+        if (document.activeElement !== firstFocus)
+          throw Error("Consent did not put focus on its initial control");
       });
       if (
         action.dispatchEvent(
