@@ -22,8 +22,13 @@ function deferred<T>() {
 function fixture(weight = 1) {
   const owner = new AbortController();
   const readProfileImage = vi.fn(
-    async ({ lastPictureUpdate }: ProfileAvatarIdentity) =>
-      new Blob([String(lastPictureUpdate)]),
+    async (
+      { lastPictureUpdate }: ProfileAvatarIdentity,
+      signal?: AbortSignal,
+    ) => {
+      signal?.throwIfAborted();
+      return new Blob([String(lastPictureUpdate)]);
+    },
   );
   const release = vi.fn();
   const prepare = vi.fn(
@@ -252,4 +257,55 @@ test("mounted offscreen rows do not evict the only warm portrait", async () => {
   for (const stop of offscreen) stop();
   store.close();
   expect(release).toHaveBeenCalledOnce();
+});
+
+test("picture events update only existing portraits, preserve denials and abort superseded bytes", async () => {
+  const { store, readProfileImage } = fixture();
+  const older = deferred<Blob>();
+  store.setOnline(true);
+  store.watch(person(0), () => {});
+  store.watch(person(0), () => {});
+  let reveal!: (visible: boolean) => void;
+  store.watch(
+    person(0, 2),
+    () => {},
+    (setVisible) => {
+      reveal = setVisible;
+      return () => {};
+    },
+  );
+
+  store.pictureChanged(person(10, 3));
+  store.pictureChanged(person(10, 2));
+  expect(readProfileImage).not.toHaveBeenCalled();
+  readProfileImage.mockReturnValueOnce(older.promise);
+  store.pictureChanged(person(11));
+  const oldSignal = readProfileImage.mock.calls[0][1];
+  store.pictureChanged(person(11));
+  expect(readProfileImage).toHaveBeenCalledOnce();
+  store.pictureChanged(person(12));
+  expect(oldSignal?.aborted).toBe(true);
+  await shown(store, 12);
+  older.resolve(new Blob(["11"]));
+  await Promise.resolve();
+  expect(store.snapshot(person(0))).toBe("blob:12");
+
+  store.pictureChanged(person(-13));
+  expect(store.snapshot(person(0))).toBeUndefined();
+  expect(readProfileImage).toHaveBeenCalledTimes(2);
+  store.revoke(id());
+  store.pictureChanged(person(14));
+  store.project(person(14));
+  expect(readProfileImage).toHaveBeenCalledTimes(2);
+  store.observe(person(14));
+  await shown(store, 14);
+
+  reveal(true);
+  await shown(store, 10, 2);
+  expect(readProfileImage.mock.calls.map(([key]) => key)).toEqual([
+    person(11),
+    person(12),
+    person(14),
+    person(10, 2),
+  ]);
 });
