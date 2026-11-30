@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { get } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { promisify } from "node:util";
-import { waitForAndroidBoot } from "./android.ts";
+import { createAdb, waitForAndroidBoot } from "./android.ts";
 import { checkNativeInstrumentation } from "./android-instrumentation.ts";
 import {
   type AndroidIme,
@@ -14,11 +14,18 @@ import {
   type PreviewSwipeAndroid,
   type RotateAndroid,
   type SendAndroidKey,
+  type TimedAdb,
 } from "./android-webview.ts";
 import { startFixture } from "./fixture.ts";
 
 function trace(stage: string) {
   return `11-29 05:25:09.739   125  2685 I RustStdoutStderr: UMMKA_WEBVIEW_STEP ${stage}`;
+}
+
+function testAdb(adb: (...args: string[]) => Promise<string>): TimedAdb {
+  return Object.assign(adb, {
+    within: (_timeout: number, ...args: string[]) => adb(...args),
+  });
 }
 
 function runBrowserTimeline(
@@ -29,7 +36,7 @@ function runBrowserTimeline(
   let now = 0;
   t.mock.method(Date, "now", () => now);
   return launchWebview(
-    async (...args) => {
+    testAdb(async (...args) => {
       if (args[1] === "am") return "Status: ok";
       if (args[1] === "pidof") return "125";
       assert.equal(args[0], "logcat");
@@ -38,7 +45,7 @@ function runBrowserTimeline(
         timeline.shift() ?? assert.fail("checker read past the final poll");
       now = elapsed;
       return log;
-    },
+    }),
     "fixture",
     "fixture/Main",
     expected,
@@ -62,7 +69,7 @@ test("waits for the Browser result in the viewer's running process", async () =>
   };
   assert.equal(
     await launchWebview(
-      adb,
+      testAdb(adb),
       "fixture",
       "fixture/Main",
       "browser-checked",
@@ -85,7 +92,7 @@ test("rejects a replacement process after the viewer handoff", async () => {
   };
   await assert.rejects(
     launchWebview(
-      adb,
+      testAdb(adb),
       "fixture",
       "fixture/Main",
       "browser-checked",
@@ -113,7 +120,8 @@ function fixture(logs: string[]) {
     return result;
   }
   return {
-    launch: () => launchWebview(adb, "fixture", "fixture/Main", "PASS"),
+    launch: () =>
+      launchWebview(testAdb(adb), "fixture", "fixture/Main", "PASS"),
     reads: () => reads,
   };
 }
@@ -159,7 +167,7 @@ test("a stalled launch reports the active browser step and fixture request", asy
   }
   await assert.rejects(
     launchWebview(
-      adb,
+      testAdb(adb),
       "fixture",
       "fixture/Main",
       "browser-checked",
@@ -252,6 +260,115 @@ test("signed account and Browser-to-viewer checks each get a bounded phase in th
     ),
     "125",
   );
+});
+
+for (const { limit, timeline, lastStage } of [
+  {
+    limit: 65_000,
+    timeline: [[64_000, ""]],
+    lastStage: "no browser stage reported",
+  },
+  {
+    limit: 180_000,
+    timeline: [
+      [0, signedCheckpoint],
+      [60_000, browserStart],
+      [120_000, trace("completed browser-workspace-back")],
+      [160_000, trace("started seed-offline-registry")],
+      [179_000, ""],
+    ],
+    lastStage: "started seed-offline-registry",
+  },
+] as const) {
+  test(`the ${limit} ms deadline terminates a real pending logcat poll`, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "ummka-adb-deadline-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const executable = join(directory, "adb");
+    const pidFile = join(directory, "pid");
+    await writeFile(
+      executable,
+      `#!${process.execPath}
+const assert = require("node:assert/strict");
+const { writeFileSync } = require("node:fs");
+assert.deepEqual(process.argv.slice(2, 7), ["-s", "emulator-test", "logcat", "-d", "--pid=125"]);
+process.on("SIGTERM", () => {});
+writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+// Bound this synthetic child even when the cancellation under test regresses.
+setTimeout(() => process.exit(44), 5_000);
+`,
+      { mode: 0o700 },
+    );
+    const realAdb = createAdb(executable, "emulator-test");
+    let now = 0;
+    t.mock.method(Date, "now", () => now);
+    const reads = [...timeline];
+    let stalledPolls = 0;
+    const adb: TimedAdb = Object.assign(
+      async (...args: string[]) => {
+        if (args[1] === "am") return "Status: ok";
+        assert.deepEqual(args, ["shell", "pidof", "-s", "fixture"]);
+        return "125";
+      },
+      {
+        async within(timeout: number, ...args: string[]) {
+          assert.deepEqual(args.slice(0, 3), ["logcat", "-d", "--pid=125"]);
+          const sample = reads.shift();
+          if (sample) {
+            now = sample[0];
+            return sample[1];
+          }
+          assert.equal(++stalledPolls, 1);
+          assert.equal(timeout, 1_000);
+          try {
+            return await realAdb.within(timeout, ...args);
+          } finally {
+            now = limit;
+          }
+        },
+      },
+    );
+    await assert.rejects(
+      launchWebview(adb, "fixture", "fixture/Main", "viewer-started"),
+      (error: unknown) => {
+        assert(error instanceof Error);
+        assert(
+          error.message.includes(`timed out after ${limit} ms; ${lastStage}`),
+        );
+        assert.equal((error.cause as { signal?: string })?.signal, "SIGKILL");
+        return true;
+      },
+    );
+    assert.equal(stalledPolls, 1);
+    const childPid = Number(await readFile(pidFile, "utf8"));
+    assert(childPid > 0);
+    assert.throws(() => process.kill(childPid, 0), { code: "ESRCH" });
+  });
+}
+
+test("an in-budget ADB subprocess can complete or report its own error", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ummka-adb-receipt-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const executable = join(directory, "adb");
+  await writeFile(
+    executable,
+    `#!${process.execPath}
+const [,, , device, group, action] = process.argv;
+if (action === "am") console.log("Status: ok");
+else if (action === "pidof") console.log("125");
+else if (group === "logcat" && device === "emulator-test") console.log("UMMKA_WEBVIEW_CHECK PASS");
+else process.exit(23);
+`,
+    { mode: 0o700 },
+  );
+  const launch = (device: string) =>
+    launchWebview(
+      createAdb(executable, device),
+      "fixture",
+      "fixture/Main",
+      "PASS",
+    );
+  assert.equal(await launch("emulator-test"), "125");
+  await assert.rejects(launch("adb-command-error"), { code: 23 });
 });
 
 test("a started signed checkpoint cannot rescue a stalled first phase", async (t) => {
@@ -405,7 +522,7 @@ test("Android injects the exact hardware key requested by the running document",
     return logReads === 3 ? "UMMKA_WEBVIEW_CHECK browser-checked" : "";
   }
   await launchWebview(
-    adb,
+    testAdb(adb),
     "app",
     "app/.MainActivity",
     "browser-checked",
@@ -495,7 +612,7 @@ for (const scenario of [
       return "UMMKA_WEBVIEW_CHECK browser-checked";
     };
     await launchWebview(
-      adb,
+      testAdb(adb),
       "app",
       "app/.MainActivity",
       "browser-checked",
@@ -539,7 +656,7 @@ test("channel edit can wait for the docked keyboard without tapping the focused 
     return "UMMKA_WEBVIEW_CHECK browser-checked";
   };
   await launchWebview(
-    adb,
+    testAdb(adb),
     "app",
     "app/.MainActivity",
     "browser-checked",
@@ -583,7 +700,7 @@ test("one keyboard Back waits for the IME to own the visible editor", async () =
     return "UMMKA_WEBVIEW_CHECK browser-checked";
   };
   await launchWebview(
-    adb,
+    testAdb(adb),
     "app",
     "app/.MainActivity",
     "browser-checked",
@@ -638,7 +755,7 @@ async function checkBackHandoff(
     return "UMMKA_WEBVIEW_CHECK browser-checked";
   };
   await launchWebview(
-    adb,
+    testAdb(adb),
     "app",
     "app/.MainActivity",
     "browser-checked",
@@ -718,7 +835,7 @@ test("rotation waits for WindowManager to finish the requested transition", asyn
     return states[reads++];
   }
   await launchWebview(
-    adb,
+    testAdb(adb),
     "app",
     "app/.MainActivity",
     "browser-checked",
@@ -744,7 +861,7 @@ test("a preview swipe sends actual motion points between DOWN and UP", async () 
     return "UMMKA_WEBVIEW_CHECK browser-checked";
   }
   await launchWebview(
-    adb,
+    testAdb(adb),
     "app",
     "app/.MainActivity",
     "browser-checked",

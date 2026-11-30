@@ -9,6 +9,9 @@ import { checkDocumentPicker } from "./android-document-picker.ts";
 import { checkAndroidViewerGrant } from "./android-original-viewer.ts";
 
 type Adb = (...args: string[]) => Promise<string>;
+export type TimedAdb = Adb & {
+  within(timeout: number, ...args: string[]): Promise<string>;
+};
 export type SendAndroidKey = (
   key: "KEYCODE_TAB" | "KEYCODE_BACK" | "KEYCODE_DPAD_RIGHT" | "KEYCODE_ENTER",
   backOwner?: "Activity",
@@ -59,7 +62,7 @@ export type OnAndroidInputReady = (
 ) => void;
 
 export async function launchWebview(
-  adb: Adb,
+  adb: TimedAdb,
   app: string,
   activity: string,
   expected: string,
@@ -395,17 +398,38 @@ export async function launchWebview(
     [`after ${Date.now() - launched} ms`, browserStage, webviewProgress?.()]
       .filter(Boolean)
       .join("; ");
+  let output = "";
+  const timedOut = (cause?: unknown) =>
+    Error(`Android WebView check timed out ${progress()}.\n${output}`, {
+      cause,
+    });
   while (true) {
-    const output = await adb(
-      "logcat",
-      "-d",
-      `--pid=${pid}`,
-      "-v",
-      "threadtime",
-      "-s",
-      "RustStdoutStderr:I",
-      "AndroidRuntime:E",
-    );
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw timedOut();
+    try {
+      output = await adb.within(
+        remaining,
+        "logcat",
+        "-d",
+        `--pid=${pid}`,
+        "-v",
+        "threadtime",
+        "-s",
+        "RustStdoutStderr:I",
+        "AndroidRuntime:E",
+      );
+    } catch (error) {
+      if (
+        Date.now() >= deadline &&
+        error instanceof Error &&
+        "killed" in error &&
+        error.killed === true &&
+        "signal" in error &&
+        error.signal === "SIGKILL"
+      )
+        throw timedOut(error);
+      throw error;
+    }
     // Chromium's native fatal log can precede both the Android exception and our result marker.
     assert.doesNotMatch(output, /FATAL EXCEPTION|\[[^\]\r\n]*\bFATAL:/u);
     const now = Date.now();
@@ -441,14 +465,17 @@ export async function launchWebview(
       console.log(`Android WebView process ${pid}: ${progress()}.`);
     }
     if (result && (result[1] !== expected || now < deadline)) {
+      const diagnosticBudget = deadline - now;
       if (
         result[1] !== expected &&
+        diagnosticBudget > 0 &&
         handoffBackStart !== undefined &&
         webviewProgress?.().includes("directory-handoff-back")
       ) {
         const marker = `directory-handoff-back-${handoffBackStart}`;
         const [ime, input] = await Promise.allSettled([
-          adb(
+          adb.within(
+            diagnosticBudget,
             "logcat",
             "-d",
             "-v",
@@ -458,7 +485,7 @@ export async function launchWebview(
             "ImeTracker:I",
             "InputMethodService:E",
           ),
-          adb("shell", "dumpsys", "input"),
+          adb.within(diagnosticBudget, "shell", "dumpsys", "input"),
         ]);
         if (ime.status === "fulfilled") {
           const lines = ime.value.split("\n");
@@ -492,11 +519,8 @@ export async function launchWebview(
       console.log(`Android WebView process ${pid} verified ${expected}.`);
       return pid;
     }
-    assert(
-      now < deadline,
-      `Android WebView check timed out ${progress()}.\n${output}`,
-    );
-    await delay(500);
+    if (now >= deadline) throw timedOut();
+    await delay(Math.min(500, deadline - now));
   }
 }
 
@@ -577,7 +601,7 @@ async function openSystemLink(
 }
 
 export async function checkWebviewProcesses(
-  adb: Adb,
+  adb: TimedAdb,
   app: string,
   component: string,
   onAndroidInputReady: OnAndroidInputReady,
