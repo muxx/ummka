@@ -39,7 +39,7 @@ pub(crate) fn run(mut context: Context<Wry>, mode: &str) {
         let url = attempt.browser_url();
         if macos::check_anchor(&window, &url).is_err() {
             finish(
-                app,
+                |status| app.exit(status),
                 format_args!("FAIL"),
                 Some(format_args!(
                     "AuthenticationServices did not return the application's own window."
@@ -48,7 +48,11 @@ pub(crate) fn run(mut context: Context<Wry>, mode: &str) {
         } else if show {
             tauri::async_runtime::spawn(check_started(window, url));
         } else {
-            finish(app, format_args!("browser-anchor"), None);
+            finish(
+                |status| app.exit(status),
+                format_args!("browser-anchor"),
+                None,
+            );
         }
     });
 }
@@ -70,10 +74,14 @@ async fn check_started(window: WebviewWindow, url: reqwest::Url) {
     }
     .await;
     if check.is_ok() {
-        finish(window.app_handle(), format_args!("browser-started"), None);
+        finish(
+            |status| window.app_handle().exit(status),
+            format_args!("browser-started"),
+            None,
+        );
     } else {
         finish(
-            window.app_handle(),
+            |status| window.app_handle().exit(status),
             format_args!("FAIL"),
             Some(format_args!(
                 "The system browser session failed its start and cancellation check."

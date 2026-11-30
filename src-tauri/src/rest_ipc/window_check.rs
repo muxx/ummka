@@ -23,9 +23,9 @@ pub(super) fn run<R: Runtime>(main: &Webview<R>) {
     tauri::async_runtime::spawn(async move {
         let result = check(&app).await.and(stage("exit-app"));
         match result {
-            Ok(()) => finish(&app, format_args!("PASS"), None),
+            Ok(()) => finish(|status| app.exit(status), format_args!("PASS"), None),
             Err(error) => finish(
-                &app,
+                |status| app.exit(status),
                 format_args!("FAIL"),
                 Some(format_args!("Window destruction check stopped at {error}")),
             ),

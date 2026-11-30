@@ -466,7 +466,11 @@ pub(crate) fn report_check<R: Runtime>(webview: &Webview<R>, url: &tauri::Url) {
         if url.query() == Some("file-export")
             && std::env::var_os("UMMKA_CHECK_FILE_EXPORT").is_some()
         {
-            finish(webview.app_handle(), format_args!("file-export"), None);
+            finish(
+                |status| webview.app_handle().exit(status),
+                format_args!("file-export"),
+                None,
+            );
             return;
         }
         if let Some(
@@ -488,7 +492,11 @@ pub(crate) fn report_check<R: Runtime>(webview: &Webview<R>, url: &tauri::Url) {
                 original_restart_check::finish_restart(webview);
                 return;
             }
-            finish(webview.app_handle(), format_args!("{phase}"), None);
+            finish(
+                |status| webview.app_handle().exit(status),
+                format_args!("{phase}"),
+                None,
+            );
             return;
         }
         #[cfg(target_os = "android")]
@@ -508,11 +516,15 @@ pub(crate) fn report_check<R: Runtime>(webview: &Webview<R>, url: &tauri::Url) {
             return;
         }
         if passed {
-            finish(webview.app_handle(), format_args!("PASS"), None);
+            finish(
+                |status| webview.app_handle().exit(status),
+                format_args!("PASS"),
+                None,
+            );
         } else {
             let failure = url.query().unwrap_or("missing result");
             finish(
-                webview.app_handle(),
+                |status| webview.app_handle().exit(status),
                 format_args!("FAIL"),
                 Some(format_args!("WebView check stopped at {failure}")),
             );

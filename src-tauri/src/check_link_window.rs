@@ -62,7 +62,7 @@ pub(crate) fn observe_rejected_control<R: Runtime>(app: &AppHandle<R>) {
         .await;
         if let Err(error) = report {
             finish(
-                &app,
+                |status| app.exit(status),
                 format_args!("FAIL"),
                 Some(format_args!(
                     "Could not report rejected link state: {error}"

@@ -1,4 +1,4 @@
-use super::{diagnostic, exit_status, receipt, stdout_line, write_line};
+use super::{exit_status, finish, stdout_line, write_line};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     process::{self, Command, ExitStatus, Stdio},
@@ -14,17 +14,16 @@ fn terminal_receipt_child() {
     };
     stdout_line(format_args!("{READY}")).unwrap();
     io::stdin().read_exact(&mut [0]).unwrap();
-    let failed = mode == "fail";
-    let written = receipt(if failed {
-        format_args!("FAIL")
+    let (phase, failure) = if mode == "fail" {
+        (
+            format_args!("FAIL"),
+            Some(format_args!("test fixture delivery failed")),
+        )
     } else {
-        format_args!("workspace-back")
-    });
-    if failed || written.is_err() {
-        diagnostic(format_args!("test fixture delivery failed"));
-    }
+        (format_args!("workspace-back"), None)
+    };
     // Exit before the Rust test runner writes its own report to the same pipe.
-    process::exit(exit_status(written, failed));
+    finish(|status| process::exit(status), phase, failure);
 }
 
 fn run_receipt(failed: bool, close_stdout: bool, close_stderr: bool) -> (ExitStatus, String) {

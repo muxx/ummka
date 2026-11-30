@@ -100,7 +100,7 @@ pub(super) fn finish_online<R: Runtime>(view: &Webview<R>) {
         .await;
         if let Err(error) = seed_result {
             finish(
-                app,
+                |status| app.exit(status),
                 format_args!("FAIL"),
                 Some(format_args!("Could not seed original/PDF: {error}")),
             );
@@ -108,7 +108,7 @@ pub(super) fn finish_online<R: Runtime>(view: &Webview<R>) {
         }
         if let Err(error) = image_variants::seed(app).await {
             finish(
-                app,
+                |status| app.exit(status),
                 format_args!("FAIL"),
                 Some(format_args!(
                     "Could not seed image representations: {error}"
@@ -132,7 +132,7 @@ pub(super) fn finish_online<R: Runtime>(view: &Webview<R>) {
                     .is_err()
                 {
                     finish(
-                        app,
+                        |status| app.exit(status),
                         format_args!("FAIL"),
                         Some(format_args!("Could not seed viewer {suffix}")),
                     );
@@ -288,9 +288,13 @@ pub(super) fn finish_restart<R: Runtime>(webview: &Webview<R>) {
         .await
         .and(images);
         match result {
-            Ok(()) => finish(&app, format_args!("registry-removed"), None),
+            Ok(()) => finish(
+                |status| app.exit(status),
+                format_args!("registry-removed"),
+                None,
+            ),
             Err(error) => finish(
-                &app,
+                |status| app.exit(status),
                 format_args!("FAIL"),
                 Some(format_args!("Original restart failed: {error}")),
             ),
@@ -315,7 +319,7 @@ pub(super) fn prepare_viewer<R: Runtime>(view: &Webview<R>, new_login: bool) {
         };
         if result.is_err() {
             finish(
-                app,
+                |status| app.exit(status),
                 format_args!("FAIL"),
                 Some(format_args!("Could not prepare viewer original")),
             );
