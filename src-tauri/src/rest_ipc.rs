@@ -197,9 +197,26 @@ pub(crate) async fn send_rest_request<R: Runtime>(
     headers: Vec<(String, String)>,
     body: Option<String>,
 ) -> Result<ResponseHead, ExchangeError> {
-    session(&webview, connection)?
-        .send(exchange, &method, &url, headers, body)
-        .await
+    #[cfg(all(feature = "webview-check", target_os = "android"))]
+    let directory_check = url.starts_with("https://127.0.0.1:")
+        && url.contains("/browser-action-check/api/v4/teams/")
+        && url.ends_with("/channels/autocomplete?name=release");
+    #[cfg(all(feature = "webview-check", target_os = "android"))]
+    if directory_check {
+        println!("Android Directory search entered native send");
+    }
+    let response = match session(&webview, connection) {
+        Ok(session) => session.send(exchange, &method, &url, headers, body).await,
+        Err(error) => Err(error),
+    };
+    #[cfg(all(feature = "webview-check", target_os = "android"))]
+    if directory_check {
+        println!(
+            "Android Directory search native response: {:?}",
+            response.as_ref().map(|_| ())
+        );
+    }
+    response
 }
 
 #[tauri::command]

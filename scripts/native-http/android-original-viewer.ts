@@ -12,16 +12,19 @@ const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
   ) => { window: { document: Document; close(): void } };
 };
 
+const viewerHierarchy = `set -e
+file=$(mktemp /data/local/tmp/ummka-viewer.XXXXXXXX)
+trap 'rm -f "$file"' EXIT
+uiautomator dump "$file" >&2
+cat "$file"`;
+
 export async function readViewerHierarchy(adb: Adb) {
-  // Read this invocation's bytes directly, even if the remote process dies
-  // after emitting the XML. ADB's raw exec stream has no shell exit status.
-  const output = await adb("exec-out", "uiautomator", "dump", "/dev/tty");
-  const xml = output
-    .trim()
-    .replace(/\s*UI hierchary dumped to: \/dev\/tty$/u, "");
+  // Read the closed file over shell v2. UIAutomator's diagnostics use stderr,
+  // and adb reports a failed writer or reader as a failed command.
+  const xml = (await adb("shell", "-T", viewerHierarchy)).trim();
   assert(
     xml.startsWith("<?xml ") && xml.endsWith("</hierarchy>"),
-    `Android UIAutomator did not emit a complete hierarchy: ${JSON.stringify(output.slice(0, 160))}`,
+    `Android UIAutomator did not emit a complete hierarchy (${Buffer.byteLength(xml)} bytes, tail: ${JSON.stringify(xml.slice(-160))})`,
   );
   const { window } = new JSDOM(xml, { contentType: "text/xml" });
   try {
