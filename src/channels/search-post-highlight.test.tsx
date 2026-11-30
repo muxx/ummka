@@ -31,3 +31,27 @@ test("highlights the loaded result across inline Markdown while leaving links an
   expect(ranges[1].startContainer.parentElement?.tagName).toBe("A");
   expect(body.innerHTML).toBe(before);
 });
+
+test("highlights a resolved name when the search matches its authored login", () => {
+  const { getByRole } = render(
+    <section aria-label="Published test result">
+      <p>
+        Check{" "}
+        <button type="button" data-mention-literal="@vera">
+          <bdi>@Вера Ледовая</bdi>
+        </button>
+        , please.
+      </p>
+      <button type="button">@vera</button>
+    </section>,
+  );
+  const body = getByRole("region", { name: "Published test result" });
+  expect(
+    searchPostRanges(body, /vera/gu).map((range) => range.toString()),
+  ).toEqual(["@Вера Ледовая"]);
+  expect(
+    searchPostRanges(body, /check @vera, please/giu).map((range) =>
+      range.toString(),
+    ),
+  ).toEqual(["Check @Вера Ледовая, please"]);
+});

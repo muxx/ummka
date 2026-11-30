@@ -31,7 +31,12 @@ import {
 } from "./LiveUnread.tsx";
 import type { LiveUnread } from "./live-unread.ts";
 import { OwnPostDeleteUpdates } from "./OwnPublishedPost.tsx";
+import { PublishedMentionProfiles } from "./PublishedMention.tsx";
 import { showPostArrival } from "./post-arrival.ts";
+import {
+  unclaimedGroupMentions,
+  visibleMentionNames,
+} from "./published-mentions.ts";
 import { ThreadFollowButton } from "./ThreadFollowButton.tsx";
 import { TimelineDays } from "./TimelineDays.tsx";
 import {
@@ -56,6 +61,7 @@ import {
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
 import type { DraftSendContext } from "./use-draft-send.ts";
 import { OwnPublishedPost, retainPostRows } from "./use-own-published-post.ts";
+import { usePublishedMentionGroups } from "./use-published-mention-groups.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
@@ -589,6 +595,15 @@ function ThreadContent({
           rootId: reader.rootId,
         })
       : outgoing.messages;
+  const mentionScope = useContext(PublishedMentionProfiles);
+  const readMentions = mentionScope !== null && !inaccessible && !deletedRoot;
+  const mentions = useMemo(
+    () =>
+      readMentions
+        ? visibleMentionNames(root ? [root, ...state.replies] : state.replies)
+        : { usernames: [], handles: [] },
+    [readMentions, root, state.replies],
+  );
   const query = {
     ids: [
       ...new Set(
@@ -599,6 +614,9 @@ function ThreadContent({
       ),
     ],
     usernames: [],
+    mentions: mentions.usernames.filter(
+      (name) => !mentionScope?.names.has(name),
+    ),
   };
   const profiles = useWorkspaceProfiles(
     connection,
@@ -618,6 +636,31 @@ function ThreadContent({
       })
     );
   }
+  const sharedGroups = mentionScope?.groupChannel === post.channelId;
+  const groupRequests = unclaimedGroupMentions(
+    mentions.handles.filter(
+      (handle) => !sharedGroups || !mentionScope?.groupsRequested.has(handle),
+    ),
+    (name) =>
+      mentionScope?.names.has(name)
+        ? mentionScope.unmatched(name)
+        : profiles.unmatchedMentions?.has(name) === true,
+  );
+  const groups = usePublishedMentionGroups(
+    connection,
+    readMentions ? (mentionScope?.groupScope(post.channelId) ?? null) : null,
+    groupRequests,
+  );
+  const mentionProfiles = mentionScope && {
+    ...mentionScope,
+    person(name: string) {
+      return mentionScope.names.has(name)
+        ? mentionScope.person(name)
+        : profiles.profiles[profiles.usernames[name]];
+    },
+    group: (name: string) =>
+      groups.get(name) ?? (sharedGroups ? mentionScope.group(name) : undefined),
+  };
   const time = useTimelinePostFormat(locale);
   const { titleDate } = time;
   const hour12 = time.clock.resolvedOptions().hour12 === true;
@@ -672,6 +715,7 @@ function ThreadContent({
           focusable
           inThread
           threadInbox={Boolean(inboxWindow)}
+          mentionProfiles={mentionProfiles}
           locale={locale}
           time={time.clock}
           menuDate={time}
@@ -747,6 +791,7 @@ function ThreadContent({
             <TimelinePost
               post={root}
               inThread
+              mentionProfiles={mentionProfiles}
               threadInbox={Boolean(inboxWindow)}
               locale={locale}
               time={time.clock}

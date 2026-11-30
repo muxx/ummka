@@ -11,6 +11,7 @@ import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedAttachments } from "./PublishedAttachments.tsx";
+import type { MentionProfiles } from "./PublishedMention.tsx";
 import { PublishedPostActions } from "./PublishedPostActions.tsx";
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import { PublishedPostReactions } from "./PublishedPostReactions.tsx";
@@ -184,6 +185,7 @@ export function TimelinePost({
   addressed,
   continuation = false,
   inThread,
+  mentionProfiles,
   threadInbox,
   collapsedThreads,
   onOpenThread,
@@ -204,6 +206,7 @@ export function TimelinePost({
   addressed?: boolean;
   continuation?: boolean;
   inThread?: boolean;
+  mentionProfiles?: MentionProfiles | null;
   threadInbox?: boolean;
   collapsedThreads?: boolean;
   onOpenThread?: (post: LocalPost) => void;
@@ -458,6 +461,8 @@ export function TimelinePost({
             <PostBodyDisclosure locale={locale}>
               <PublishedPostBody
                 message={post.message}
+                source={post}
+                mentionProfiles={mentionProfiles}
                 highlight={
                   addressed && search?.postId === post.id
                     ? search.pattern

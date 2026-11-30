@@ -156,9 +156,11 @@ function mount(
     draftRead?: Promise<void>;
     savedReading?: boolean;
     contents?: Pick<LocalPost, "message" | "attachments">;
+    threadRootText?: string;
     viewer?: string;
     coordination?: ReturnType<typeof createThreadReadCoordination>;
     directoryPermissions?: string[];
+    mentionGroups?: string[];
     reactionLimit?: string;
     reactions?: Reaction[];
     quickReactions?: boolean | null;
@@ -245,6 +247,7 @@ function mount(
             ...page,
             root: {
               ...root,
+              message: options.threadRootText ?? root.message,
               type: options.type ?? root.type,
               reactions: options.reactions?.filter(
                 (row) => row.postId === root.id,
@@ -308,13 +311,14 @@ function mount(
     readRecentTeamSearches: vi.fn(async () => []),
     rememberTeamSearch: vi.fn(async () => true),
     readSearchTimezone: vi.fn(async () => "UTC"),
-    readPostSearchPage: vi.fn(async () => ({
+    readPostSearchPage: vi.fn<Connection["readPostSearchPage"]>(async () => ({
       items: [
         {
           id: reply.id,
           channelId: general,
           userId,
           message: "Found in search",
+          cards: [],
         },
       ],
       isEnd: true,
@@ -382,6 +386,19 @@ function mount(
       .fn<Connection["refreshSavedProfiles"]>()
       .mockResolvedValue(storedProfiles),
     refreshVisiblePerson: vi.fn<Connection["refreshVisiblePerson"]>(),
+    searchMentionGroups: vi.fn<Connection["searchMentionGroups"]>(async (q) =>
+      (options.mentionGroups ?? [])
+        .filter((name) => name.includes(q))
+        .map((name) => ({
+          id: "k".repeat(26),
+          name,
+          source: "custom",
+          deleteAt: 0,
+          allowReference: true,
+          remoteId: null,
+        })),
+    ),
+    readMentionGroupCounts: vi.fn<Connection["readMentionGroupCounts"]>(),
     openRecipientConversation: vi.fn<Connection["openRecipientConversation"]>(),
     readChannelWindow: vi.fn<Connection["readChannelWindow"]>(
       async ({ channelId }) => ({
@@ -551,6 +568,11 @@ function mount(
         value: workspaceServerPolicy(
           {
             ...(options.workingDrafts && { AllowSyncedDrafts: "true" }),
+            ...(options.mentionGroups && {
+              EnableCustomGroups: "true",
+              EnableConfirmNotificationsToChannel: "true",
+              MaxNotificationsPerChannel: "5",
+            }),
             EnableUserStatuses: String(
               options.presenceEnabled ?? Boolean(options.presence),
             ),
@@ -561,7 +583,12 @@ function mount(
               ? "full_name"
               : undefined,
           },
-          { IsLicensed: options.editWindowSeconds ? "true" : "false" },
+          {
+            IsLicensed:
+              options.editWindowSeconds || options.mentionGroups
+                ? "true"
+                : "false",
+          },
         ),
       },
       user: reactionPreferences(options.quickReactions),
@@ -1767,6 +1794,149 @@ test("the selected platform owns Back only while its thread is open", async () =
     expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull(),
   );
   expect(document.activeElement).toBe(opener);
+});
+
+test("published mentions batch signed identities before looking up a group and open the same profile in channel and thread", async () => {
+  const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
+  const message =
+    "**@vera**, @ops.team. @vera! @ops.team @here. `@code` [@label](https://example.test) name@example.test";
+  const pendingProfiles = deferred<ReturnType<typeof channelProfile>[]>();
+  const account = mount(true, true, {
+    contents: { message },
+    threadRootText: message,
+    additionalProfiles: [vera],
+    directoryPermissions: ["use_group_mentions"],
+    mentionGroups: ["ops.team"],
+  });
+  account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+    usernames.length ? pendingProfiles.promise : [],
+  );
+  account.refreshVisiblePerson.mockResolvedValue(vera);
+  const opener = await screen.findByRole("button", {
+    name: /Open thread, 1 reply/,
+  });
+  const row = opener.closest("article");
+  if (!row) throw Error("Missing published row");
+  await waitFor(() => {
+    expect(
+      account.refreshSavedProfiles.mock.calls
+        .map(([query]) => query.usernames)
+        .filter((names) => names.length),
+    ).toEqual([["ops.team", "ops.team.", "vera"]]);
+  });
+  expect(within(row).queryByRole("button", { name: "@vera" })).toBeNull();
+  expect(account.searchMentionGroups).not.toHaveBeenCalled();
+
+  await act(async () => pendingProfiles.resolve([vera]));
+  const [mention] = await within(row).findAllByRole("button", {
+    name: "@vera",
+  });
+  await waitFor(() =>
+    expect(row.querySelectorAll('[data-kind="group"]')).toHaveLength(2),
+  );
+  expect(row.querySelector('[data-kind="special"]')?.textContent).toBe("@here");
+  expect(account.searchMentionGroups.mock.calls.map(([name]) => name)).toEqual([
+    "ops.team",
+  ]);
+  expect(account.readMentionGroupCounts).not.toHaveBeenCalled();
+  expect(row.querySelector("a button, button button")).toBeNull();
+
+  fireEvent.click(mention);
+  const card = await screen.findByRole("dialog", { name: "Profile" });
+  await within(card).findByRole("heading", { level: 3, name: "vera" });
+  expect(account.refreshVisiblePerson).toHaveBeenCalledExactlyOnceWith(
+    vera.id,
+    expect.any(AbortSignal),
+  );
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(document.activeElement).toBe(mention);
+
+  fireEvent.click(opener);
+  const thread = await screen.findByRole("complementary", { name: "Thread" });
+  await waitFor(() =>
+    expect(
+      within(thread).getAllByRole("button", { name: "@vera" }),
+    ).toHaveLength(4),
+  );
+  const threadMentions = within(thread).getAllByRole("button", {
+    name: "@vera",
+  });
+  expect(
+    account.refreshSavedProfiles.mock.calls
+      .map(([query]) => query.usernames)
+      .filter((names) => names.length),
+  ).toHaveLength(1);
+  expect(account.searchMentionGroups).toHaveBeenCalledTimes(1);
+  fireEvent.click(threadMentions.at(-1) as HTMLButtonElement);
+  expect(await screen.findByRole("dialog", { name: "Profile" })).toBeTruthy();
+  expect(account.refreshVisiblePerson.mock.calls.map(([id]) => id)).toEqual([
+    vera.id,
+    vera.id,
+  ]);
+  await act(() => account.retire());
+  expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+});
+
+test.each(["denied", "refused"] as const)(
+  "retains plain group text when the published group lookup is %s",
+  async (status) => {
+    const account = mount(true, true, {
+      contents: { message: "Ask @ops." },
+      mentionGroups: ["ops"],
+      directoryPermissions: status === "refused" ? ["use_group_mentions"] : [],
+    });
+    account.searchMentionGroups.mockRejectedValue(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+    const row = await screen.findByText("Ask @ops.");
+    await waitFor(() =>
+      expect(
+        account.refreshSavedProfiles.mock.calls.some(([query]) =>
+          query.usernames.includes("ops"),
+        ),
+      ).toBe(true),
+    );
+    if (status === "refused")
+      await waitFor(() =>
+        expect(account.searchMentionGroups).toHaveBeenCalledOnce(),
+      );
+    else expect(account.searchMentionGroups).not.toHaveBeenCalled();
+    expect(row.querySelector("button, [data-kind=group]")).toBeNull();
+    expect(account.readMentionGroupCounts).not.toHaveBeenCalled();
+  },
+);
+
+test("the search result keeps one action with the confirmed display name, and highlights the authored login", async () => {
+  const vera = channelProfile({
+    id: "v".repeat(26),
+    username: "vera",
+    firstName: "Vera Visible",
+  });
+  const message = "**@vera**, @unknown: winter release";
+  const account = mount(true, true, {
+    contents: { message },
+    directProfile: vera,
+  });
+  account.readPostSearchPage.mockResolvedValue({
+    items: [{ id: root.id, channelId: general, userId, message, cards: [] }],
+    isEnd: true,
+    firstInaccessiblePostTime: 0,
+    matches: { [root.id]: ["vera"] },
+  });
+  expect(
+    await screen.findByRole("button", { name: "@Vera Visible" }),
+  ).toBeTruthy();
+  const { panel } = await enterSearch();
+  const result = await within(panel).findByRole("button", {
+    name: /@Vera Visible, @unknown: winter release/,
+  });
+  expect(result.querySelector("button, a, [tabindex]")).toBeNull();
+  expect(result.querySelector("mark")?.textContent).toBe("@Vera Visible");
+  expect(
+    account.refreshSavedProfiles.mock.calls
+      .map(([query]) => query.usernames)
+      .filter((names) => names.length),
+  ).toEqual([["unknown", "vera"]]);
 });
 
 test("a cold direct message keeps its initial empty until the profile is available", async () => {

@@ -8,6 +8,7 @@ type Destination = ReturnType<typeof publishedLinkTarget>;
 export type PublishedInline =
   | { kind: "text" | "code"; text: string }
   | { kind: "emoji"; name: string; text: string }
+  | { kind: "mention"; handle: string; text: string }
   | { kind: "imageDescription"; text: string; target: Destination }
   | { kind: "linkLabel"; children: PublishedInline[]; target: Destination }
   | { kind: "lineBreak" }
@@ -36,8 +37,10 @@ export type PublishedBlock =
       items: { checked: boolean | null; blocks: PublishedBlock[] }[];
     };
 
-// WebApp 12 applies ASCII word boundaries to each Markdown text token.
-const publishedEmojiPattern = /(?<!\w):([\w+-]+):(?!\w)/gu;
+// Recognize the 12.1 remote handle syntax as a whole. Its local prefix is
+// never enough to resolve a person. Only authored Markdown text is examined.
+const authoredPattern =
+  /(?<!\w):([\w+-]+):(?!\w)|@([A-Za-z0-9._-]+(?::[A-Za-z0-9._-]+)?)(?![\p{L}\p{N}]|:[A-Za-z0-9._-])/gu;
 
 const emphasisKinds = {
   strong: "strong",
@@ -61,7 +64,25 @@ function plainText(nodes: PublishedInline[]): string {
     .join("");
 }
 
-function appendAuthoredText(nodes: PublishedInline[], source: string) {
+function adjacentToWord(source: string, index: number, start: number) {
+  while (index > start && source[index - 1] === "_") index--;
+  const adjacent = source.slice(Math.max(start, index - 2), index);
+  const prefix = adjacent.endsWith(";")
+    ? decodeHTMLStrict(source.slice(start, index))
+    : adjacent;
+  return /[\p{L}\p{N}\p{M}@]_*$/u.test(prefix);
+}
+
+function continuesAfterEntity(source: string, end: number) {
+  if (source[end] !== "&") return false;
+  return /^[.:_-]*[\p{L}\p{N}\p{M}]/u.test(decodeHTMLStrict(source.slice(end)));
+}
+
+function appendAuthoredText(
+  nodes: PublishedInline[],
+  source: string,
+  insideLink: boolean,
+) {
   const append = (text: string) => {
     for (const [index, line] of decodeHTMLStrict(text).split("\n").entries()) {
       if (index > 0) nodes.push({ kind: "lineBreak" });
@@ -69,11 +90,22 @@ function appendAuthoredText(nodes: PublishedInline[], source: string) {
     }
   };
   let start = 0;
-  for (const { 0: text, 1: name, index } of source.matchAll(
-    publishedEmojiPattern,
+  for (const { 0: text, 1: emoji, 2: handle, index } of source.matchAll(
+    authoredPattern,
   )) {
+    if (
+      handle &&
+      (insideLink ||
+        adjacentToWord(source, index, start) ||
+        continuesAfterEntity(source, index + text.length))
+    )
+      continue;
     append(source.slice(start, index));
-    nodes.push({ kind: "emoji", name, text });
+    nodes.push(
+      emoji
+        ? { kind: "emoji", name: emoji, text }
+        : { kind: "mention", handle: handle.toLowerCase(), text },
+    );
     start = index + text.length;
   }
   append(source.slice(start));
@@ -82,11 +114,17 @@ function appendAuthoredText(nodes: PublishedInline[], source: string) {
 // Marked also types optional extension nodes. Our shared lexer uses only its built-in grammar.
 function inline(tokens: Token[], insideLink = false): PublishedInline[] {
   const nodes: PublishedInline[] = [];
+  let rawLink = false;
   for (const token of tokens as MarkedToken[]) {
+    const linked = insideLink || rawLink;
     switch (token.type) {
       case "text":
         if (token.escaped) appendText(nodes, token.raw);
-        else appendAuthoredText(nodes, token.raw);
+        else appendAuthoredText(nodes, token.raw, linked);
+        break;
+      case "html":
+        if ("inLink" in token) rawLink = token.inLink;
+        appendText(nodes, token.raw);
         break;
       case "escape":
         appendText(nodes, token.text);
@@ -102,14 +140,14 @@ function inline(tokens: Token[], insideLink = false): PublishedInline[] {
       case "del": {
         nodes.push({
           kind: emphasisKinds[token.type],
-          children: inline(token.tokens, insideLink),
+          children: inline(token.tokens, linked),
         });
         break;
       }
       case "link":
         nodes.push({
           kind: "linkLabel",
-          target: insideLink ? null : publishedLinkTarget(token.href),
+          target: linked ? null : publishedLinkTarget(token.href),
           children: token.autolink
             ? [{ kind: "text", text: token.text }]
             : inline(token.tokens, true),
@@ -118,7 +156,7 @@ function inline(tokens: Token[], insideLink = false): PublishedInline[] {
       case "image":
         nodes.push({
           kind: "imageDescription",
-          target: insideLink ? null : publishedLinkTarget(token.href),
+          target: linked ? null : publishedLinkTarget(token.href),
           text: plainText(inline(token.tokens, true)),
         });
         break;
@@ -197,11 +235,21 @@ function blocks(tokens: Token[]): PublishedBlock[] {
   return nodes;
 }
 
+type DisplayedPost = { message: string };
+export function hasPublishedMessage(post: object): post is DisplayedPost {
+  return "message" in post && typeof post.message === "string";
+}
+const documents = new WeakMap<
+  DisplayedPost,
+  { message: string; document: PublishedBlock[] }
+>();
+
 /** Takes the displayed text of a published post, including an intentionally empty body. */
-export function publishedPostDocument({
-  message,
-}: {
-  message: string;
-}): PublishedBlock[] {
-  return blocks(lexPostMarkdown(message));
+export function publishedPostDocument(post: DisplayedPost): PublishedBlock[] {
+  const { message } = post;
+  const cached = documents.get(post);
+  if (cached?.message === message) return cached.document;
+  const document = blocks(lexPostMarkdown(message));
+  documents.set(post, { message, document });
+  return document;
 }

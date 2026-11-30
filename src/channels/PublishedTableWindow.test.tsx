@@ -8,7 +8,12 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { ChannelFieldText } from "./ChannelFieldText.tsx";
+import {
+  type MentionProfiles,
+  PublishedMentionProfiles,
+} from "./PublishedMention.tsx";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import {
@@ -47,21 +52,26 @@ function Workspace({
   scope = "channel",
   locale = "en",
   inThread,
+  mentions,
 }: {
   message: string;
   scope?: string;
   locale?: "en" | "ru";
   inThread?: boolean;
+  mentions?: MentionProfiles;
 }) {
   const tables = usePublishedReaderWindow(scope, "# Release");
   return (
     <PublishedReaderWindow value={tables.value}>
-      <PublishedPostBody
-        message={message}
-        locale={locale}
-        authorName="Ada"
-        inThread={inThread}
-      />
+      <PublishedMentionProfiles value={mentions ?? null}>
+        <PublishedPostBody
+          message={message}
+          source={mentions ? { message } : undefined}
+          locale={locale}
+          authorName="Ada"
+          inThread={inThread}
+        />
+      </PublishedMentionProfiles>
       <PublishedTableScreen reader={tables} />
     </PublishedReaderWindow>
   );
@@ -205,6 +215,69 @@ test("changes of workspace scope dismiss the open table", () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+test("a published table previews mention names passively and uses the live post scope after opening", async () => {
+  const vera = channelProfile({
+    id: "a".repeat(26),
+    username: "vera",
+    firstName: "Vera",
+    lastName: "North",
+  });
+  const mentions: MentionProfiles = {
+    account: {
+      lifetime: new AbortController().signal,
+    } as MentionProfiles["account"],
+    route: "thread",
+    userId: "b".repeat(26),
+    online: true,
+    names: new Set(["vera"]),
+    unmatched: () => false,
+    groupsRequested: new Set(),
+    groupChannel: undefined,
+    groupScope: () => null,
+    person: (name) => (name === "vera" ? vera : undefined),
+    group: () => undefined,
+    destination: {
+      format: "full_name",
+      directory: { value: null, status: "loading" },
+      refresh: vi.fn(),
+      choose: vi.fn(),
+      sessionIssue: vi.fn(),
+    },
+    dialog: vi.fn(),
+  };
+  const text = "| Owner |\n| --- |\n| **@vera** |";
+  const { rerender } = render(<Workspace message={text} mentions={mentions} />);
+  const opener = screen.getByRole("button", { name: /^Open table:/u });
+  const mini = within(screen.getByRole("table"));
+  expect(mini.getByText("@Vera North")).toBeTruthy();
+  expect(mini.queryByRole("button")).toBeNull();
+
+  fireEvent.click(opener);
+  const dialog = within(screen.getByRole("dialog", { name: "Table" }));
+  expect(
+    dialog.getByRole("button", { name: "@Vera North" }).closest("strong"),
+  ).toBeTruthy();
+  rerender(
+    <Workspace
+      message={text}
+      mentions={{ ...mentions, person: () => undefined }}
+    />,
+  );
+  expect(dialog.queryByRole("button", { name: "@Vera North" })).toBeNull();
+  expect(dialog.getByRole("cell", { name: "@vera" })).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Back" }));
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+  expect(screen.queryByRole("dialog", { name: "Table" })).toBeNull();
+
+  fireEvent.click(opener);
+  expect(screen.getByRole("dialog", { name: "Table" })).toBeTruthy();
+  // The reader closes if the containing message disappears in the same route.
+  rerender(
+    <Workspace message="Message without a table." mentions={mentions} />,
+  );
+  expect(screen.queryByRole("dialog", { name: "Table" })).toBeNull();
+});
+
 test("announces the authored dimensions and displays Russian thread context", () => {
   render(<Workspace message={large} locale="ru" inThread />);
   fireEvent.click(
@@ -248,8 +321,12 @@ test("observes policy while open and only cancels a selection that intersects th
     selection.addRange(range);
   };
   const cell = dialog.getByRole("cell", { name: "short" });
+  const copy = () =>
+    cell.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
+  expect(copy()).toBe(false);
   act(() => changed(true));
   expect(region.hasAttribute("data-selection-allowed")).toBe(true);
+  expect(copy()).toBe(true);
   range.selectNodeContents(cell);
   select();
   expect(selection.toString()).toBe("short");
