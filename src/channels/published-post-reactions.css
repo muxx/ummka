@@ -23,10 +23,11 @@
 .post-reaction {
   --reaction-base: transparent;
   --reaction-ink: var(--reaction-ink-rest);
-  background: color-mix(
-    in srgb,
-    var(--text) var(--reaction-ink),
-    var(--reaction-base)
+  --reaction-overlay: rgba(var(--reaction-ink-rgb), var(--reaction-ink));
+  background-color: var(--reaction-base);
+  background-image: linear-gradient(
+    var(--reaction-overlay),
+    var(--reaction-overlay)
   );
 }
 
@@ -43,7 +44,7 @@ button.post-reaction,
 
 .post-reaction:is([aria-pressed="true"], [data-own]) {
   --reaction-base: var(--accent-tint);
-  --reaction-ink: 0%;
+  --reaction-ink: 0;
   border-color: var(--accent);
   color: var(--accent);
 }

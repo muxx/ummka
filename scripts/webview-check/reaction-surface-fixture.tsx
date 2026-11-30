@@ -1,0 +1,167 @@
+import { type ComponentProps, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { applyPalette, resolvePalette } from "../../src/appearance/palette.ts";
+import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
+import { ThreadPane } from "../../src/channels/ThreadPane.tsx";
+import {
+  PublishedReactions,
+  usePublishedReactions,
+} from "../../src/channels/use-published-reactions.ts";
+import type { WorkspaceConnection } from "../../src/channels/use-workspace-read.ts";
+import type { LocalPost } from "../../src/mattermost/local-history.ts";
+import "../../src/appearance/base.css";
+
+const userId = "a".repeat(26);
+const authorId = "b".repeat(26);
+const channelId = "c".repeat(26);
+const postId = "d".repeat(26);
+const createAt = Date.UTC(2026, 10, 30, 12);
+const title = "Release readiness and test assignments";
+const post = {
+  id: postId,
+  channelId,
+  userId: authorId,
+  createAt,
+  updateAt: createAt,
+  editAt: 0,
+  isPinned: false,
+  type: "",
+  hashtags: "",
+  message: title,
+  messageSource: null,
+  rootId: null,
+  reactions: [
+    {
+      channelId,
+      postId,
+      userId: authorId,
+      emojiName: "tada",
+      createAt,
+      updateAt: createAt,
+      deleteAt: 0,
+      remoteId: null,
+    },
+    {
+      channelId,
+      postId,
+      userId,
+      emojiName: "eyes",
+      createAt,
+      updateAt: createAt,
+      deleteAt: 0,
+      remoteId: null,
+    },
+  ],
+} satisfies LocalPost;
+const noChange = () => {};
+// Only account data is synthetic. Opening the reply uses the production
+// ChannelTimeline control and ThreadPane loading and rendering path.
+const fixtureAccount: Partial<WorkspaceConnection> = {
+  rid: 42,
+  lifetime: new AbortController().signal,
+  subscribeToChannelHistory: () => noChange,
+  subscribeToPostActivity: () => noChange,
+  readPendingPosts: async () => [],
+  retireDeliveredPosts: async () => 0,
+  readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
+  refreshSavedProfiles: async () => [],
+  readThreadPage: async () => ({
+    kind: "page" as const,
+    root: {
+      ...post,
+      rootId: "",
+      deleteAt: 0,
+      originalId: "",
+      messageSource: undefined,
+      props: {},
+    },
+    replies: [],
+    next: null,
+  }),
+  readRecentEmoji: async () => [],
+};
+const account = fixtureAccount as WorkspaceConnection;
+const author = () => ({ name: "Fixture author" });
+const end = { kind: "end" as const };
+const page = {
+  posts: [post],
+  older: end,
+  newer: end,
+  firstInaccessiblePostTime: 0,
+};
+
+function Fixture() {
+  const [root, openThread] = useState<LocalPost>();
+  const eventReader =
+    useRef<ComponentProps<typeof ThreadPane>["eventReader"]["current"]>(null);
+  const reactions = usePublishedReactions({
+    account,
+    userId,
+    language: "en",
+    route: channelId,
+    threadRootId: root?.id,
+    preferThread: Boolean(root),
+    getAccess: () => ({
+      online: true,
+      archived: false,
+      add: "allowed",
+      remove: "allowed",
+      uniqueLimit: 50,
+    }),
+    participant: () => undefined,
+    profileDestination: {
+      format: "username",
+      directory: { status: "loading", value: null },
+      refresh: noChange,
+      choose: noChange,
+    },
+    sessionIssue: noChange,
+  });
+  return (
+    <PublishedReactions value={reactions}>
+      <main
+        style={{
+          display: "grid",
+          gridTemplateColumns: "minmax(0, 3fr) minmax(0, 2fr)",
+          height: "100vh",
+        }}
+      >
+        <ChannelTimeline
+          channelId={channelId}
+          page={page}
+          locale="en"
+          offline={false}
+          author={author}
+          onOpenThread={openThread}
+        />
+        {root && (
+          <ThreadPane
+            connection={account}
+            userId={userId}
+            post={root}
+            collapsedThreads={false}
+            teamId=""
+            controlsHost={null}
+            confirmFollowing={noChange}
+            locale="en"
+            online
+            author={author}
+            nameFormat="username"
+            sessionIssue={noChange}
+            eventReader={eventReader}
+            renderComposer={() => null}
+          />
+        )}
+      </main>
+    </PublishedReactions>
+  );
+}
+
+const mode =
+  new URLSearchParams(location.search).get("theme") === "dark"
+    ? "dark"
+    : "light";
+applyPalette(document.documentElement, mode, resolvePalette(mode));
+const mount = document.getElementById("root");
+if (!mount) throw Error("Missing browser fixture mount");
+createRoot(mount).render(<Fixture />);
