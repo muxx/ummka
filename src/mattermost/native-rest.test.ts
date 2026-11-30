@@ -1002,6 +1002,9 @@ test("opens a native account by installation and user ID", async () => {
     "observeOriginal",
     "openCachedPdf",
     "openDraftFileWorkspace",
+    ...(process.env.TAURI_ENV_PLATFORM === "android"
+      ? ["openOriginalInViewer"]
+      : []),
     "openRecentMentions",
     "openRecipientConversation",
     "patchTeamChannel",
@@ -1097,6 +1100,9 @@ test("opens a native account by installation and user ID", async () => {
     "retireDeliveredPosts",
     "retryPendingPost",
     "rid",
+    ...(process.env.TAURI_ENV_PLATFORM === "darwin"
+      ? ["saveAttachment", "saveCachedAttachment"]
+      : []),
     "saveDraft",
     "searchChannelDirectory",
     "searchCustomEmoji",
