@@ -99,6 +99,7 @@ import { checkMentionText } from "./mention-text.ts";
 import { checkMobileFilePolicy } from "./mobile-file-policy.ts";
 import { checkNamedRoutes } from "./named-channel.ts";
 import { checkOwnChannelJoinRequests } from "./own-channel-join-request.ts";
+import { checkOwnProfileFields } from "./own-profile-fields.ts";
 import { checkPostAttributionPriority } from "./post-attribution-priority.ts";
 import {
   checkPostCollections,
@@ -1973,6 +1974,11 @@ await checkExactProfileReads(
   token,
   readerToken,
   { id: user.id, username, email: user.email },
+  version,
+);
+await checkOwnProfileFields(
+  new Configuration({ basePath: base, accessToken: readerToken }),
+  reader.id,
   version,
 );
 await checkProfileReads(

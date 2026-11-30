@@ -1,4 +1,5 @@
 import * as runtime from '../runtime.js';
+import { PatchUserRequestToJSON, } from '../models/PatchUserRequest.js';
 import { SearchUsersRequestToJSON, } from '../models/SearchUsersRequest.js';
 import { UserFromJSON, } from '../models/User.js';
 import { UserAutocompleteFromJSON, } from '../models/UserAutocomplete.js';
@@ -323,6 +324,42 @@ export class UsersApi extends runtime.BaseAPI {
         const response = await this.getUsersByUsernamesRaw(requestParameters, initOverrides);
         return await response.value();
     }
+    async patchUserRequestOpts(requestParameters) {
+        if (requestParameters['userId'] == null) {
+            throw new runtime.RequiredError('userId', 'Required parameter "userId" was null or undefined when calling patchUser().');
+        }
+        if (requestParameters['patchUserRequest'] == null) {
+            throw new runtime.RequiredError('patchUserRequest', 'Required parameter "patchUserRequest" was null or undefined when calling patchUser().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        headerParameters['Content-Type'] = 'application/json';
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/users/{user_id}/patch`;
+        urlPath = urlPath.replace('{user_id}', encodeURIComponent(String(requestParameters['userId'])));
+        return {
+            path: urlPath,
+            method: 'PUT',
+            headers: headerParameters,
+            query: queryParameters,
+            body: PatchUserRequestToJSON(requestParameters['patchUserRequest']),
+        };
+    }
+    async patchUserRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.patchUserRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => UserFromJSON(jsonValue));
+    }
+    async patchUser(requestParameters, initOverrides) {
+        const response = await this.patchUserRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
     async searchUsersRequestOpts(requestParameters) {
         if (requestParameters['searchUsersRequest'] == null) {
             throw new runtime.RequiredError('searchUsersRequest', 'Required parameter "searchUsersRequest" was null or undefined when calling searchUsers().');
@@ -356,3 +393,6 @@ export class UsersApi extends runtime.BaseAPI {
         return await response.value();
     }
 }
+export const PatchUserOperationUserIdEnum = {
+    Me: 'me',
+};

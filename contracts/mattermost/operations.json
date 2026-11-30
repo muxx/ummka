@@ -24,6 +24,15 @@
     "id": "GetUser"
   },
   {
+    "file": "users.yaml",
+    "method": "PUT",
+    "path": "/api/v4/users/{user_id}/patch",
+    "id": "PatchUser",
+    "body": "ownProfilePatch",
+    "selfOnly": true,
+    "noQuery": true
+  },
+  {
     "file": "sharedchannels-12.1.0.yaml",
     "method": "GET",
     "path": "/api/v4/sharedchannels/users/{user_id}/can_dm/{other_user_id}",

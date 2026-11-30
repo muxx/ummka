@@ -112,3 +112,72 @@ export function correctDmCapability(
   schema.required = ["can_dm"];
   return result;
 }
+
+const ownProfileFields = ["first_name", "last_name", "nickname", "position"];
+
+// Both pinned handlers return HTTP 409 for attributes managed by a login provider.
+// v12 also returns 409 for fields locked by policy.
+// https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/user.go#L1328-L1405
+// https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/api4/user.go#L1574-L1634
+export function correctOwnProfilePatch(
+  source: Fields,
+  newer: Fields,
+  path: string,
+): Fields {
+  const other = object(object(newer[path], path).put, "newer PatchUser");
+  const responses = object(source.responses, "PatchUser responses");
+  const requestBody = object(source.requestBody, "PatchUser request body");
+  const json = object(
+    object(requestBody.content, "PatchUser content")["application/json"],
+    "PatchUser JSON",
+  );
+  const schema = object(json.schema, "PatchUser schema");
+  const fields = object(schema.properties, "PatchUser fields");
+  const parameters = source.parameters;
+  if (
+    source.operationId !== "PatchUser" ||
+    !isDeepStrictEqual(source, other) ||
+    Object.hasOwn(responses, "409") ||
+    schema.type !== "object" ||
+    !ownProfileFields.every(
+      (name) => object(fields[name], name).type === "string",
+    ) ||
+    !Array.isArray(parameters) ||
+    parameters.length !== 1 ||
+    object(parameters[0], "PatchUser parameter").name !== "user_id"
+  )
+    throw Error("Review PatchUser against both pinned sources");
+  const owner = object(parameters[0], "PatchUser owner");
+  return {
+    ...source,
+    parameters: [{ ...owner, schema: { type: "string", enum: ["me"] } }],
+    requestBody: {
+      ...requestBody,
+      content: {
+        "application/json": {
+          ...json,
+          schema: {
+            ...schema,
+            minProperties: 1,
+            additionalProperties: false,
+            properties: Object.fromEntries(
+              ownProfileFields.map((name) => [name, fields[name]]),
+            ),
+          },
+        },
+      },
+    },
+    responses: {
+      ...responses,
+      "409": {
+        description:
+          "A login provider or profile policy manages a changed field",
+        content: {
+          "application/json": {
+            schema: { $ref: "#/components/schemas/AppError" },
+          },
+        },
+      },
+    },
+  };
+}

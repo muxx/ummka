@@ -1,4 +1,5 @@
 import * as runtime from '../runtime.js';
+import { type PatchUserRequest } from '../models/PatchUserRequest.js';
 import { type SearchUsersRequest } from '../models/SearchUsersRequest.js';
 import { type User } from '../models/User.js';
 import { type UserAutocomplete } from '../models/UserAutocomplete.js';
@@ -46,6 +47,10 @@ export interface GetUsersByIdsRequest {
 export interface GetUsersByUsernamesRequest {
     requestBody: Array<string>;
 }
+export interface PatchUserOperationRequest {
+    userId: PatchUserOperationUserIdEnum;
+    patchUserRequest: PatchUserRequest;
+}
 export interface SearchUsersOperationRequest {
     searchUsersRequest: SearchUsersRequest;
 }
@@ -74,7 +79,14 @@ export declare class UsersApi extends runtime.BaseAPI {
     getUsersByUsernamesRequestOpts(requestParameters: GetUsersByUsernamesRequest): Promise<runtime.RequestOpts>;
     getUsersByUsernamesRaw(requestParameters: GetUsersByUsernamesRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Array<User>>>;
     getUsersByUsernames(requestParameters: GetUsersByUsernamesRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<User>>;
+    patchUserRequestOpts(requestParameters: PatchUserOperationRequest): Promise<runtime.RequestOpts>;
+    patchUserRaw(requestParameters: PatchUserOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<User>>;
+    patchUser(requestParameters: PatchUserOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<User>;
     searchUsersRequestOpts(requestParameters: SearchUsersOperationRequest): Promise<runtime.RequestOpts>;
     searchUsersRaw(requestParameters: SearchUsersOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Array<User>>>;
     searchUsers(requestParameters: SearchUsersOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<User>>;
 }
+export declare const PatchUserOperationUserIdEnum: {
+    readonly Me: 'me';
+};
+export type PatchUserOperationUserIdEnum = typeof PatchUserOperationUserIdEnum[keyof typeof PatchUserOperationUserIdEnum];
