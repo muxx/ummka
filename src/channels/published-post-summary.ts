@@ -1,6 +1,9 @@
 import type { CardExcerptSource } from "../mattermost/integration-cards.ts";
 import { publishedPostDocument } from "./published-post-document.ts";
-import { publishedPostExcerpt } from "./published-post-excerpt.ts";
+import {
+  compactPostText,
+  publishedPostExcerpt,
+} from "./published-post-excerpt.ts";
 
 type Document = ReturnType<typeof publishedPostDocument>;
 type Inline = Extract<
@@ -46,7 +49,7 @@ export function integrationCardBody(card: CardExcerptSource) {
   return body;
 }
 
-export function publishedPostSummary({
+export function publishedPostPreview({
   message,
   cards,
 }: {
@@ -56,14 +59,23 @@ export function publishedPostSummary({
   if (message?.trim()) {
     const blocks = publishedPostDocument({ message });
     // A visible structure can take precedence without having a text excerpt.
-    if (blocks.length) return publishedPostExcerpt(blocks);
+    if (blocks.length) return compactPostText(blocks);
   }
-  const excerpt = cards
-    ?.map(
-      (card) => integrationCardTitle(card) || integrationCardBody(card).excerpt,
-    )
-    .filter(Boolean)
-    .join(" ")
-    .replace(/\s+/gu, " ");
-  return excerpt || undefined;
+  const blocks: Document = [];
+  for (const card of cards ?? []) {
+    const title = integrationCardTitle(card);
+    if (title) blocks.push({ kind: "literal", text: title });
+    else {
+      const body = integrationCardBody(card);
+      if (body.excerpt) blocks.push(...body.blocks);
+    }
+  }
+  const preview = compactPostText(blocks);
+  return preview.text ? preview : undefined;
+}
+
+export function publishedPostSummary(
+  post: Parameters<typeof publishedPostPreview>[0],
+) {
+  return publishedPostPreview(post)?.text;
 }

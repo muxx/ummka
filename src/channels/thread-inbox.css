@@ -95,6 +95,7 @@
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+  max-block-size: 2lh;
 }
 .inbox-row-heading time {
   margin-inline-start: auto;

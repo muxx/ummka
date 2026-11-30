@@ -1,9 +1,12 @@
 import { expect, test } from "vitest";
 import {
   markedText,
-  searchPostFragment,
+  searchPostFragment as projectPostFragment,
   searchResultPatterns,
 } from "./search-result-text.ts";
+
+const searchPostFragment = (...args: Parameters<typeof projectPostFragment>) =>
+  projectPostFragment(...args).parts;
 
 function highlights(parts: ReturnType<typeof markedText>) {
   return parts.filter((part) => part.match).map((part) => part.text);
@@ -121,4 +124,15 @@ test("shows observed file names or their positions after invisible text and card
       "en",
     ),
   ).toEqual([]);
+});
+
+test("keeps emoji intact when the searched text or snippet boundary meets its name", () => {
+  const literal = ":aurora_night:";
+  const message = `${"А".repeat(175)} ${literal} Независимое слово`;
+  const row = { message, cards: [] };
+  const clipped = searchPostFragment(row, null, "ru");
+  expect(clipped.map(({ text }) => text).join("")).toBe(`${"А".repeat(175)} …`);
+  const matched = searchPostFragment(row, /a|night/giu, "ru");
+  expect(highlights(matched)).toEqual([literal]);
+  expect(matched.map(({ text }) => text).join("")).toContain(literal);
 });

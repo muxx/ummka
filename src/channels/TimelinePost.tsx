@@ -450,7 +450,6 @@ export function TimelinePost({
                     ? search.pattern
                     : null
                 }
-                inlineEmoji
                 locale={locale}
                 authorName={name}
                 inThread={inThread}

@@ -2,7 +2,9 @@ import { Fragment, useId, useMemo } from "react";
 import type { FileInfo } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ReceivedResultPost } from "../mattermost/received-result-post.ts";
+import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import { initials } from "./profile-initials.ts";
+import type { CompactPostText } from "./published-post-excerpt.ts";
 import { searchCopy } from "./search-copy.ts";
 import { markedText, searchPostFragment } from "./search-result-text.ts";
 
@@ -16,14 +18,31 @@ function resultDate(timestamp: number | undefined) {
   return timestamp && Number.isFinite(date.getTime()) ? date : null;
 }
 
-function Highlight({ parts }: { parts: ReturnType<typeof markedText> }) {
-  return parts.map((part) =>
-    part.match ? (
-      <mark key={part.start}>{part.text}</mark>
+function Highlight({
+  parts,
+  content,
+}: {
+  parts: ReturnType<typeof markedText>;
+  content?: CompactPostText;
+}) {
+  return parts.map(({ start, text, match, ellipsis }) => {
+    const child =
+      content && !ellipsis ? (
+        <PublishedCompactText
+          key={start}
+          content={content}
+          start={start}
+          end={start + text.length}
+        />
+      ) : (
+        text
+      );
+    return match ? (
+      <mark key={start}>{child}</mark>
     ) : (
-      <Fragment key={part.start}>{part.text}</Fragment>
-    ),
-  );
+      <Fragment key={start}>{child}</Fragment>
+    );
+  });
 }
 
 const glyphs = {
@@ -79,7 +98,7 @@ export function SearchPostResult({
 }) {
   const id = useId();
   const text = searchCopy[language];
-  const parts = useMemo(
+  const { content, parts } = useMemo(
     () => searchPostFragment(row, pattern(matches), language),
     [row, pattern, matches, language],
   );
@@ -121,7 +140,11 @@ export function SearchPostResult({
             )}
           </span>
           <span className="search-result-excerpt" dir="auto">
-            {parts.length ? <Highlight parts={parts} /> : visible}
+            {parts.length ? (
+              <Highlight parts={parts} content={content} />
+            ) : (
+              visible
+            )}
           </span>
         </span>
         {date && (

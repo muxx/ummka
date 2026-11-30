@@ -4,6 +4,7 @@ import type { LocalPost } from "../mattermost/local-history.ts";
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { PublishedReaderWindow } from "./PublishedReaderWindow.tsx";
+import { SearchPostResult } from "./SearchResultRow.tsx";
 import { TimelinePost } from "./TimelinePost.tsx";
 
 beforeEach(() => {
@@ -100,7 +101,7 @@ test("renders named Unicode emoji in a published channel post and thread replies
   expect(row.messageSource).toBe(message);
 });
 
-test("leaves the Markdown in channel details and integration cards literal", () => {
+test("uses the same inline emoji in channel details and integration card text", async () => {
   const { container } = render(
     <>
       <PublishedPostBody message="About :tada:" locale="en" authorName="Vera" />
@@ -111,11 +112,13 @@ test("leaves the Markdown in channel details and integration cards literal", () 
       />
     </>,
   );
-  expect(
-    [...container.querySelectorAll(".published-post p")].map(
-      (p) => p.textContent,
-    ),
-  ).toEqual(["About :tada:", "Result :tada:"]);
+  await waitFor(() => {
+    expect(
+      [...container.querySelectorAll(".published-post p")].map(
+        (p) => p.textContent,
+      ),
+    ).toEqual(["About 🎉", "Result 🎉"]);
+  });
 });
 
 test("matches authored names and boundaries before decoding entities once", async () => {
@@ -160,4 +163,38 @@ test("matches authored names and boundaries before decoding entities once", asyn
       cases.map(([, expected]) => expected),
     );
   }
+});
+
+test("keeps a matched emoji, rich styling and passive link labels inside a result button", async () => {
+  const { container } = render(
+    <SearchPostResult
+      row={{
+        id: "post",
+        message: "**Status** [Guide :wave:](https://example.test/) · `:wave:`",
+        cards: [],
+      }}
+      pattern={() => /wave/giu}
+      language="en"
+      online
+      restored={false}
+      open={vi.fn()}
+    />,
+  );
+  const button = container.querySelector("button");
+  if (!button) throw Error("Missing search result button");
+  expect(button?.getAttribute("aria-label")).toBe(
+    "Status Guide :wave: · :wave:",
+  );
+  expect(button?.querySelector("a")).toBeNull();
+  expect(
+    button?.querySelector(".search-result-excerpt strong")?.textContent,
+  ).toBe("Status");
+  await waitFor(() => {
+    expect(
+      [...button.querySelectorAll("mark")].map((node) => node.textContent),
+    ).toEqual(["👋", "wave"]);
+  });
+  expect(button?.querySelector("code mark, mark code")?.textContent).toBe(
+    "wave",
+  );
 });

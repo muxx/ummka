@@ -15,7 +15,6 @@ test("reports one rejected catalog import while subsequent posts remain readable
   const report = vi.spyOn(console, "error").mockImplementation(() => {});
   const first = render(
     <PublishedPostBody
-      inlineEmoji
       message={"Published :tada: &amp;#58;"}
       locale="en"
       authorName="Vera"
@@ -36,7 +35,6 @@ test("reports one rejected catalog import while subsequent posts remain readable
 
   render(
     <PublishedPostBody
-      inlineEmoji
       message="Reply :wave:"
       locale="en"
       authorName="Anna"

@@ -372,11 +372,14 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     await waitFor(() => {
       if (remove.isConnected) throw Error("Personal removal not confirmed");
     });
-    await saved.findByText(
-      "Oldest saved window result",
-      {},
+    const oldest = await saved.findByRole(
+      "button",
+      { name: /Oldest saved window result/ },
       { timeout: 10000 },
     );
+    within(oldest).getByText("saved", { selector: "strong" });
+    if (within(oldest).queryByRole("link"))
+      throw Error("The saved row contains an active Markdown link");
     if (Math.abs(keep.getBoundingClientRect().top - oldY) > 1)
       throw Error("Appending a page moved the reading position");
     if (boundary.isConnected)

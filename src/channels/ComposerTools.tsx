@@ -316,7 +316,6 @@ export function ComposerPreview({
         locale={language}
         authorName=""
         inThread={inThread}
-        inlineEmoji
       />
       {!!files.length && (
         <ul aria-label={text.files}>

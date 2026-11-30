@@ -19,7 +19,8 @@ export function searchPostRanges(body: HTMLElement, pattern: RegExp) {
   let group: (typeof groups)[number] | undefined;
   while (walker.nextNode()) {
     if (walker.currentNode instanceof Element) {
-      if (walker.currentNode.matches("br, hr")) group = undefined;
+      if (walker.currentNode.matches("br, hr, .published-inline-emoji"))
+        group = undefined;
       continue;
     }
     const node = walker.currentNode as Text;

@@ -1,4 +1,3 @@
-import { decodeHTMLStrict } from "entities/decode";
 import {
   createContext,
   Fragment,
@@ -20,10 +19,7 @@ import {
   useVisibleCardImages,
 } from "./PublishedCardImages.tsx";
 import { CodeCopy, CodePreview } from "./PublishedCodeReader.tsx";
-import {
-  PublishedCustomEmoji,
-  PublishedEmojiAccount,
-} from "./PublishedCustomEmoji.tsx";
+import { PublishedInlineEmoji } from "./PublishedInlineEmoji.tsx";
 import {
   PublishedLinkNavigation,
   PublishedPostLink,
@@ -35,10 +31,7 @@ import {
   tableOpenLabel,
 } from "./PublishedReaderWindow.tsx";
 import { publishedLinkTarget } from "./published-link-target.ts";
-import {
-  publishedEmojiPattern,
-  publishedPostDocument,
-} from "./published-post-document.ts";
+import { publishedPostDocument } from "./published-post-document.ts";
 import {
   integrationCardBody,
   integrationCardTitle,
@@ -48,7 +41,6 @@ import {
   searchHighlightName,
   searchPostRanges,
 } from "./search-post-highlight.ts";
-import { useStandardEmojiLookup } from "./standard-emoji-lookup.ts";
 import "./published-post.css";
 import "./published-integration-card.css";
 
@@ -124,57 +116,6 @@ function bodyText(text: string, clipText?: boolean) {
   return clipText ? <CardBodyText>{text}</CardBodyText> : text;
 }
 
-function InlineEmojiText({ source }: { source: string }) {
-  const findEmoji = useStandardEmojiLookup();
-  const account = useContext(PublishedEmojiAccount);
-  if (!findEmoji) return decodeEmojiText(source);
-
-  const parts: React.ReactNode[] = [];
-  let start = 0;
-  let text = "";
-  for (const match of source.matchAll(publishedEmojiPattern)) {
-    const [literal, name] = match;
-    const standard = findEmoji(name.toLowerCase());
-    text += source.slice(start, match.index);
-    start = match.index + literal.length;
-    if (standard || !account) {
-      text += standard?.glyph ?? literal;
-      continue;
-    }
-    if (text) parts.push(decodeEmojiText(text, match.index));
-    text = "";
-    parts.push(
-      <PublishedCustomEmoji
-        key={match.index}
-        account={account}
-        name={name}
-        literal={literal}
-      />,
-    );
-  }
-  text += source.slice(start);
-  if (!parts.length) return decodeEmojiText(text);
-  if (text) parts.push(decodeEmojiText(text, source.length));
-  return parts;
-}
-
-function decodeEmojiText(text: string, key?: number) {
-  const decoded = decodeHTMLStrict(text);
-  if (!decoded.includes("\n")) return decoded;
-  const lines = decoded.split("\n").map((line, index) => (
-    // biome-ignore lint/suspicious/noArrayIndexKey: Soft lines keep their authored order within this token.
-    <Fragment key={index}>
-      {index > 0 && <br />}
-      {line}
-    </Fragment>
-  ));
-  return key === undefined ? (
-    lines
-  ) : (
-    <Fragment key={`text-${key}`}>{lines}</Fragment>
-  );
-}
-
 function inlineNode(
   node: Inline,
   locale: Locale,
@@ -183,8 +124,8 @@ function inlineNode(
   switch (node.kind) {
     case "text":
       return bodyText(node.text, clipText);
-    case "emojiText":
-      return <InlineEmojiText source={node.text} />;
+    case "emoji":
+      return <PublishedInlineEmoji name={node.name} literal={node.text} />;
     case "code":
       return <code>{bodyText(node.text, clipText)}</code>;
     case "lineBreak":
@@ -657,20 +598,15 @@ export const PublishedPostCards = memo(function PublishedPostCards({
 export const PublishedPostBody = memo(function PublishedPostBody({
   message,
   highlight,
-  inlineEmoji,
   locale,
   authorName,
   inThread,
 }: {
   message: string;
   highlight?: RegExp | null;
-  inlineEmoji?: boolean;
   locale: Locale;
 } & ReaderOrigin) {
-  const document = useMemo(
-    () => publishedPostDocument({ message, inlineEmoji }),
-    [message, inlineEmoji],
-  );
+  const document = useMemo(() => publishedPostDocument({ message }), [message]);
   const body = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (
@@ -681,13 +617,30 @@ export const PublishedPostBody = memo(function PublishedPostBody({
       typeof Highlight === "undefined"
     )
       return;
-    const ranges = searchPostRanges(body.current, highlight);
-    if (!ranges.length) return;
-    const active = new Highlight(...ranges);
-    CSS.highlights.set(searchHighlightName, active);
-    return () => {
+    const root = body.current;
+    const pattern = highlight;
+    const active = new Highlight();
+    function clear() {
       if (CSS.highlights.get(searchHighlightName) === active)
         CSS.highlights.delete(searchHighlightName);
+    }
+    function update() {
+      active.clear();
+      for (const range of searchPostRanges(root, pattern)) active.add(range);
+      if (active.size) CSS.highlights.set(searchHighlightName, active);
+      else clear();
+    }
+    update();
+    // Resolving an emoji can replace a text node while the search result stays open.
+    const observer = new MutationObserver(update);
+    observer.observe(root, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+    return () => {
+      observer.disconnect();
+      clear();
     };
   }, [document, highlight]);
   if (!document.length) return null;
