@@ -33,6 +33,8 @@ export async function checkRoleReads(
   assert.ok(!system.permissions.includes("create_post"));
   assert.ok(channel.id && channel.displayName && channel.schemeManaged);
   assert.ok(system.id && system.id !== channel.id);
+  assert.equal(channel.deleteAt, 0);
+  assert.equal(system.deleteAt, 0);
 
   const snapshot = await fetchTeamRoleSnapshot(config, userId, [
     "channel_user",
@@ -63,6 +65,6 @@ export async function checkRoleReads(
       error instanceof ResponseError && error.response.status === 401,
   );
   console.log(
-    `Mattermost ${version} verified role definitions as an ordinary user, missing roles, the 100-name limit and anonymous access.`,
+    `Mattermost ${version} verified active role deletion timestamps as an ordinary user, missing roles, the 100-name limit and anonymous access.`,
   );
 }

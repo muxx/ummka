@@ -23,7 +23,9 @@ function invalid() {
   return new TypeError("Invalid Mattermost installation profile");
 }
 
-export async function readClientObject(request: Promise<ApiResponse<void>>) {
+export async function readClientObject(
+  request: ApiResponse<void> | Promise<ApiResponse<void>>,
+) {
   const { raw } = await request;
   let data: unknown;
   try {

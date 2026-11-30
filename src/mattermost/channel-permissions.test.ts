@@ -118,6 +118,22 @@ test("an unmatched role batch grants no permission", async () => {
   expect(allows(open.channel.id, "create_post")).toBe(false);
 });
 
+test("a deleted role has no effective grants in the shared channel role projection", async () => {
+  const { config } = fixture(() =>
+    Response.json([
+      {
+        name: "writer",
+        permissions: ["create_post"],
+        delete_at: 1710000000000,
+      },
+      { name: "reader", permissions: ["read_channel"], delete_at: 0 },
+    ]),
+  );
+  const allows = await loadChannelPermissions(config, source);
+  expect(allows(open.channel.id, "create_post")).toBe(false);
+  expect(allows(open.channel.id, "read_channel")).toBe(true);
+});
+
 test("checks ownership and response identities before returning permissions", async () => {
   const { config, calls } = fixture();
   const foreignId = "f".repeat(26);

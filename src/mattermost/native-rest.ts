@@ -171,6 +171,10 @@ import {
   type OwnPostTarget,
   prepareOwnPostEdit,
 } from "./own-post.ts";
+import {
+  type OwnProfilePolicy,
+  prepareOwnProfileEditability,
+} from "./own-profile-editability.ts";
 import { patchOwnProfileFields } from "./own-profile-fields.ts";
 import { createPostActivity } from "./post-activity.ts";
 import { readPostFiles } from "./post-attachments.ts";
@@ -488,6 +492,7 @@ export async function openAccountRestConnection(
   }
   let latestPolicyRead: symbol | undefined;
   let liveFileUpload: ServerPolicy["fileUpload"];
+  let liveOwnProfilePolicy: OwnProfilePolicy | undefined;
   function retainedOwnPostCommit(
     load: number,
     change: Extract<ReturnType<typeof channelPostChange>, { kind: "remove" }>,
@@ -1233,6 +1238,22 @@ export async function openAccountRestConnection(
         signal,
       );
     },
+    async readOwnProfileEditability(signal?: AbortSignal) {
+      const active = accountSignal(signal);
+      const project = await readWhileOpen(
+        () =>
+          prepareOwnProfileEditability(
+            config,
+            userId,
+            () => liveOwnProfilePolicy,
+            active,
+          ),
+        active,
+      );
+      active.throwIfAborted();
+      // The policy may change while the completed read is being delivered.
+      return project(liveOwnProfilePolicy);
+    },
     async readAccountDirectory(signal?: AbortSignal) {
       signal?.throwIfAborted();
       const ticket = savedPosts.beginRead();
@@ -1527,6 +1548,7 @@ export async function openAccountRestConnection(
       signal?.throwIfAborted();
       const read = Symbol();
       latestPolicyRead = read;
+      liveOwnProfilePolicy = undefined;
       const published = await readWhileOpen(
         () =>
           refreshNavigation(
@@ -1540,7 +1562,12 @@ export async function openAccountRestConnection(
               ),
             async (
               load,
-              { server: { fileUpload, ...server }, eventAddress, typing },
+              {
+                server: { fileUpload, ...server },
+                eventAddress,
+                typing,
+                ownProfilePolicy,
+              },
             ) => {
               // Upload uses live settings. Keep the saved JSON readable by older clients.
               const route = await invoke<AccountEventRoute | null>(
@@ -1552,7 +1579,7 @@ export async function openAccountRestConnection(
                   eventAddress,
                 },
               );
-              return route && { route, fileUpload, typing };
+              return route && { route, fileUpload, typing, ownProfilePolicy };
             },
             (load) =>
               invoke<void>("cancel_workspace_policy_load", { rid, load }),
@@ -1562,6 +1589,7 @@ export async function openAccountRestConnection(
       if (!published) return false;
       if (!retired && latestPolicyRead === read && !signal?.aborted) {
         liveFileUpload = published.fileUpload;
+        liveOwnProfilePolicy = published.ownProfilePolicy;
         onEventRoute?.(published.route, published.typing);
       }
       return true;

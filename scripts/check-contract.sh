@@ -296,6 +296,7 @@ const assigned = await roles.getRolesByNames({ requestBody: ["channel_user", "te
 assigned satisfies Role[] | null;
 assigned?.[0]?.permissions satisfies string[] | undefined;
 assigned?.[0]?.schemeManaged satisfies boolean | undefined;
+assigned?.[0]?.deleteAt satisfies number | undefined;
 // @ts-expect-error An all-missing batch can return null.
 assigned satisfies Role[];
 // @ts-expect-error The endpoint requires an array of role names.

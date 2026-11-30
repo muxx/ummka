@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { prepareOwnProfileEditability } from "../../../src/mattermost/own-profile-editability.ts";
 import { patchOwnProfileFields } from "../../../src/mattermost/own-profile-fields.ts";
+import { loadWorkspaceConfiguration } from "../../../src/mattermost/workspace-server.ts";
 import {
   type Configuration,
   ResponseError,
@@ -21,6 +23,36 @@ const fields = ({
   position: position ?? "",
 });
 
+async function checkOwnership(
+  config: Configuration,
+  original: User,
+  version: string,
+  externalNames: boolean,
+) {
+  assert.ok(original.id);
+  const policy = (await loadWorkspaceConfiguration(config)).ownProfilePolicy;
+  assert.equal(policy?.mailLock, "none");
+  const project = await prepareOwnProfileEditability(
+    config,
+    original.id,
+    () => policy,
+  );
+  const name = externalNames ? "provider" : "editable";
+  assert.deepEqual(project(policy), {
+    id: original.id,
+    values: fields(original),
+    editability: {
+      firstName: name,
+      lastName: name,
+      nickname: "editable",
+      position: "editable",
+    },
+  });
+  console.log(
+    `Mattermost ${version} verified the signed four-field profile rules for ${externalNames ? "GitLab" : "a password account"}.`,
+  );
+}
+
 export async function checkOwnProfileFields(
   config: Configuration,
   id: string,
@@ -30,6 +62,7 @@ export async function checkOwnProfileFields(
   const read = () => user.getUser({ userId: "me" });
   const original = await read();
   assert.equal(original.id, id);
+  await checkOwnership(config, original, version, false);
   const before = fields(original);
   let expected = before;
   try {
@@ -64,6 +97,7 @@ export async function checkProviderOwnProfileFields(
   version: string,
 ) {
   assert.ok(original.id);
+  await checkOwnership(config, original, version, true);
   const { id } = original;
   const actor = new UsersApi(config);
   const before = fields(original);

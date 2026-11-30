@@ -7,6 +7,7 @@ import {
   selectStringFields,
 } from "./installation-profile.ts";
 import { readDirectory } from "./navigation-data.ts";
+import { ownProfilePolicy } from "./own-profile-editability.ts";
 import {
   channelNotificationLimit,
   type WorkspacePolicyPlatform,
@@ -58,9 +59,8 @@ export function loadWorkspaceConfiguration(
     const format = { format: "old" };
     const [settings, license] = await Promise.all([
       request(async (options) => {
-        const data = await readClientObject(
-          api.getClientConfigRaw(format, options),
-        );
+        const response = await api.getClientConfigRaw(format, options);
+        const data = await readClientObject(response);
         const policy = selectStringFields(data, [
           "EnableUserStatuses",
           "HideGuestTags",
@@ -82,6 +82,7 @@ export function loadWorkspaceConfiguration(
           "LockTeammateNameDisplay",
         ] as const);
         return {
+          ownProfileConfig: response.raw.status === 200 ? data : undefined,
           policy: {
             ...policy,
             EnableFileAttachments:
@@ -106,9 +107,8 @@ export function loadWorkspaceConfiguration(
         };
       }),
       request(async (options) => {
-        const data = await readClientObject(
-          api.getClientLicenseRaw(format, options),
-        );
+        const response = await api.getClientLicenseRaw(format, options);
+        const data = await readClientObject(response);
         return {
           ...selectStringFields(data, [
             "IsLicensed",
@@ -116,6 +116,10 @@ export function loadWorkspaceConfiguration(
             "LockTeammateNameDisplay",
           ] as const),
           Compliance: data.Compliance,
+          ...(response.raw.status === 200 && {
+            LDAP: data.LDAP,
+            SAML: data.SAML,
+          }),
         };
       }),
     ]);
@@ -123,6 +127,9 @@ export function loadWorkspaceConfiguration(
       server: workspaceServerPolicy(settings.policy, license, platform),
       eventAddress: settings.eventAddress,
       typing: settings.typing,
+      ...(settings.ownProfileConfig && {
+        ownProfilePolicy: ownProfilePolicy(settings.ownProfileConfig, license),
+      }),
     };
   });
 }
