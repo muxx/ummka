@@ -54,6 +54,7 @@ import { collectionFixture } from "./post-collections.ts";
 import { respondToPostContext } from "./post-context.ts";
 import { respondToPostMutation } from "./post-mutations.ts";
 import { recipientWindowFixture } from "./recipient-window.ts";
+import { scheduleAttemptFixture } from "./schedule-attempt.ts";
 import { scheduledPostsFixture } from "./scheduled-posts.ts";
 import { storedScheduleFixture } from "./stored-schedule.ts";
 import { submissionFixture } from "./submit-post.ts";
@@ -143,6 +144,10 @@ export function webviewServers(
     "typing-retired",
     "schedule-old-team",
     "schedule-cancelled",
+    "schedule-attempt-first",
+    "schedule-attempt-empty",
+    "schedule-attempt-late",
+    "schedule-attempt-next",
     "synced-draft-user-abort",
     "synced-draft-owner-close",
     "synced-draft-storage-race",
@@ -398,6 +403,7 @@ export function webviewServers(
     true,
   );
   const storedSchedule = storedScheduleFixture(events, userId);
+  const scheduleAttempt = scheduleAttemptFixture(events, userId);
   const openSchedule = openScheduleFixture(userId);
   const openWorkingDrafts = openWorkingDraftsFixture(userId, async () => {
     assert(
@@ -971,6 +977,7 @@ export function webviewServers(
     const url = new URL(req.url ?? "/", "https://localhost");
     if (await formattingPreferences(req, res, url)) return;
     if (await postAcknowledgements.handle(req, res, url)) return;
+    if (await scheduleAttempt.handle(req, res, url)) return;
     if (await scheduledPosts.handle(req, res, url)) return;
     if (await storedSchedule.handle(req, res, url)) return;
     if (await openSchedule.handle(req, res, url)) return;
@@ -3523,6 +3530,7 @@ export function webviewServers(
           "before",
           "release-remote-recipient",
           "release-schedule-team-a",
+          "schedule-attempt",
           "release-synced-draft-storage",
           "release-duplicate-visibility",
           "release-history",
@@ -3995,6 +4003,8 @@ export function webviewServers(
       events.emit("release-remote-recipient");
     } else if (step === "release-schedule-team-a") {
       events.emit("release-schedule-team-a");
+    } else if (step === "schedule-attempt") {
+      scheduleAttempt.control(name);
     } else if (step === "release-synced-draft-storage") {
       events.emit("release-synced-draft-storage");
     } else if (step === "release-conversation-visibility-stale") {
@@ -4216,6 +4226,7 @@ export function webviewServers(
       windowEvents.verify();
       postAcknowledgements.verify();
       scheduledPosts.verify();
+      scheduleAttempt.verify();
       storedSchedule.verify();
       openSchedule.verify();
       syncedDrafts.verify();

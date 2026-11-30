@@ -64,6 +64,7 @@ import {
   type RecentSchedulePreference,
   updateRecentSchedulePreference,
 } from "./account-recent-schedule.ts";
+import { accountScheduleAttempts } from "./account-schedule-attempts.ts";
 import { accountScheduledPosts } from "./account-scheduled-posts.ts";
 import { accountSearch } from "./account-search.ts";
 import { accountSidebarCategories } from "./account-sidebar-categories.ts";
@@ -680,6 +681,13 @@ export async function openAccountRestConnection(
     async (signal) =>
       (await readWhileOpen(readWorkspaceSettings, signal)).server,
   );
+  const scheduleAttempts = accountScheduleAttempts(
+    rid,
+    userId,
+    scheduledPosts,
+    withAccountLifetime,
+    notifyDraftChanges,
+  );
   const commandSuggestions = accountCommandSuggestions(
     commands,
     withAccountLifetime,
@@ -715,6 +723,7 @@ export async function openAccountRestConnection(
     observeChannelEvents: accountChannelEvents(rid),
     ...syncedDrafts,
     ...scheduledPosts,
+    readScheduleAttempt: scheduleAttempts.readScheduleAttempt,
     ...storedScheduledPosts(
       rid,
       scheduledPosts.readScheduledPosts,
@@ -1475,6 +1484,7 @@ export async function openAccountRestConnection(
         rid,
         readWhileOpen,
         notifyDraftChanges,
+        scheduleAttempts.attach,
       );
       return {
         ...workspace,
