@@ -15,10 +15,19 @@
   padding: 1px 7px;
   border: 1px solid transparent;
   border-radius: 12px;
-  background: var(--surface);
   color: var(--text);
   user-select: none;
   -webkit-touch-callout: none;
+}
+
+.post-reaction {
+  --reaction-base: transparent;
+  --reaction-ink: var(--reaction-ink-rest);
+  background: color-mix(
+    in srgb,
+    var(--text) var(--reaction-ink),
+    var(--reaction-base)
+  );
 }
 
 .post-reactions > .post-reaction,
@@ -33,30 +42,20 @@ button.post-reaction,
 }
 
 .post-reaction:is([aria-pressed="true"], [data-own]) {
+  --reaction-base: var(--accent-tint);
+  --reaction-ink: 0%;
   border-color: var(--accent);
-  background: var(--accent-tint);
   color: var(--accent);
 }
 
 @media (hover: hover) {
-  button.post-reaction:not(
-    [aria-pressed="true"],
-    [aria-disabled="true"]
-  ):hover {
-    background: var(--row-hover);
-  }
-
-  button.post-reaction[aria-pressed="true"]:not([aria-disabled="true"]):hover {
-    background: color-mix(in srgb, var(--accent) 13%, var(--accent-tint));
+  button.post-reaction:not([aria-disabled="true"]):hover {
+    --reaction-ink: var(--reaction-ink-hover);
   }
 }
 
 button.post-reaction:not([aria-disabled="true"]):active {
-  background: color-mix(in srgb, var(--text) 10%, var(--surface));
-}
-
-button.post-reaction[aria-pressed="true"]:not([aria-disabled="true"]):active {
-  background: color-mix(in srgb, var(--accent) 22%, var(--accent-tint));
+  --reaction-ink: var(--reaction-ink-pressed);
 }
 
 button.post-reaction:focus-visible {
