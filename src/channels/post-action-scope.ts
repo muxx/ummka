@@ -19,6 +19,8 @@ import { canonicalServerUrl } from "../mattermost/server-url.ts";
 import type { ReportWorkspaceFeedback } from "./WorkspaceFeedback.tsx";
 import { workspaceFailure } from "./workspace-data.ts";
 
+type PostMenuPointer = { x: number; y: number };
+
 type SavingConnection = Pick<
   Awaited<ReturnType<typeof openAccountRestConnection>>,
   | "getSavedPostState"
@@ -113,6 +115,7 @@ export function usePostActionScope(
   const [allowed, setAllowed] = useState(!isAndroid);
   const [menu, setMenu] = useState<{
     anchor: HTMLButtonElement;
+    pointer?: PostMenuPointer;
     presentation: typeof presentation;
   } | null>(null);
   const active = useRef<typeof presentation | null>(null);
@@ -185,7 +188,9 @@ export function usePostActionScope(
     account,
     online,
     anchor: menu?.anchor,
-    open: (anchor: HTMLButtonElement) => setMenu({ anchor, presentation }),
+    pointer: menu?.pointer,
+    open: (anchor: HTMLButtonElement, pointer?: PostMenuPointer) =>
+      setMenu({ anchor, pointer, presentation }),
     close,
     ownsRoute,
     isCurrent,

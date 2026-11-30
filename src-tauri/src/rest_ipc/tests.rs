@@ -132,7 +132,7 @@ fn cached_post_observation_is_consumed_even_when_ipc_payload_is_invalid() {
     let completed = begin();
     assert_eq!(
         finish(completed, valid),
-        Ok(json!({"kind": "cached", "changed": true, "cards": null}))
+        Ok(json!({"kind": "cached", "changed": true, "cards": null, "acknowledgements": null}))
     );
     assert_eq!(
         finish(completed, Value::Null),

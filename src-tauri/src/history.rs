@@ -43,6 +43,7 @@ pub use confirmation::{DeliveryPost, DeliverySource};
 mod pending;
 pub(crate) use pending::has_text;
 pub use pending::{PendingCursor, PendingPost, PendingPostFile, StagePost};
+mod post_acknowledgements;
 mod posts;
 mod profiles;
 mod reactions;
@@ -52,6 +53,7 @@ pub(crate) use profiles::ProfileLoad;
 pub use profiles::{ChannelProfile, ProfileLookup, ProfileQuery};
 mod reclamation;
 pub use lifecycle::AccountHistory;
+pub use post_acknowledgements::PostAcknowledgements;
 pub(crate) use posts::{
     CachedPostObservation, CachedPostRead, CardImageVisibility, OwnPostLoad, OwnPostTarget,
     OwnPostWrite, PostEventWrite, PostObservation,

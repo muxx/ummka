@@ -8,44 +8,20 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
-  createProfileAvatarStore,
+  avatarsFor,
+  type ProfileAvatarConnection,
   type ProfileAvatarIdentity,
 } from "./profile-avatar-store.ts";
-import type { WorkspaceConnection } from "./use-workspace-read.ts";
-import { authorsFor } from "./warm-author-profiles.ts";
 import "./profile-avatar.css";
 
-type AvatarConnection = Pick<
-  WorkspaceConnection,
-  "lifetime" | "readProfileImage" | "readSavedProfiles"
->;
-type Store = ReturnType<typeof createProfileAvatarStore>;
-const avatarStores = new WeakMap<AvatarConnection, Store>();
-const AvatarStore = createContext<Store | null>(null);
-
-function avatarsFor(account: AvatarConnection) {
-  let store = avatarStores.get(account);
-  if (!store) {
-    const avatars = createProfileAvatarStore(account);
-    store = avatars;
-    avatarStores.set(account, store);
-    authorsFor(account).observeConfirmedProfiles({
-      changed(id, profile) {
-        if (profile) avatars.observe(profile);
-        else avatars.revoke(id);
-      },
-      close: avatars.close,
-    });
-  }
-  return store;
-}
+const AvatarStore = createContext<ReturnType<typeof avatarsFor> | null>(null);
 
 export function ProfileAvatars({
   account,
   online,
   children,
 }: {
-  account: AvatarConnection;
+  account: ProfileAvatarConnection;
   online: boolean;
   children: ReactNode;
 }) {

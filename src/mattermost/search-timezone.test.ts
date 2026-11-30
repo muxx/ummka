@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { Configuration } from "../../vendor/mattermost/index.js";
 import {
+  profileSearchTimezone,
   readSearchTimezone,
   searchTimezoneOffsetSeconds,
 } from "./search-timezone.ts";
@@ -87,4 +88,23 @@ test("rejects an unknown nonempty timezone", () => {
   expect(() => searchTimezoneOffsetSeconds("Europe/Unknown")).toThrow(
     RangeError,
   );
+});
+
+test("keeps the owner's existing timezone errors independent of peer validation", async () => {
+  const invalid = new Configuration({
+    basePath,
+    fetchApi: async () =>
+      Response.json({
+        id,
+        timezone: {
+          useAutomaticTimezone: "true",
+          automaticTimezone: 13,
+          manualTimezone: "UTC",
+        },
+      }),
+  });
+  await expect(readSearchTimezone(invalid, id)).rejects.toThrow(TypeError);
+  expect(
+    profileSearchTimezone({ timezone: { manualTimezone: "Mars/Olympus" } }),
+  ).toBe("Mars/Olympus");
 });

@@ -8,7 +8,10 @@ import {
 } from "react";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import type { SavedProfiles } from "../mattermost/native-rest.ts";
-import type { VisibleProfileQuery } from "../mattermost/visible-profiles.ts";
+import {
+  ForbiddenProfileBatch,
+  type VisibleProfileQuery,
+} from "../mattermost/visible-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -119,7 +122,7 @@ export function useWorkspaceProfiles(
     const { ids, usernames } = keys;
     const names = new Set(usernames);
     const read = authors.begin(ids);
-    let attempted = ids;
+    let stage: "storage" | "network" = "storage";
     let attemptedNames: readonly string[] = [];
 
     function observation() {
@@ -157,7 +160,7 @@ export function useWorkspaceProfiles(
         usernames: usernames.filter((name) => !seen.names.has(name)),
       };
       if (!missing.ids.length && !missing.usernames.length) return;
-      attempted = missing.ids;
+      stage = "network";
       attemptedNames = missing.usernames;
       const refreshed = await connection.refreshSavedProfiles(missing, signal);
       if (signal.aborted) return;
@@ -185,7 +188,7 @@ export function useWorkspaceProfiles(
           aliases: prior?.cycle.connection === connection ? prior.aliases : [],
         }));
       }
-      attempted = ids;
+      stage = "storage";
       const rows = await connection.readSavedProfiles(keys);
       if (signal.aborted) return;
       // The SQLite echo may contain older fields. It can still supply a
@@ -202,11 +205,21 @@ export function useWorkspaceProfiles(
     void load()
       .catch((error) => {
         if (signal.aborted) return;
-        const issue = workspaceFailure(error, "network");
+        const issue = workspaceFailure(error, stage);
         if (issue === "forbidden") {
-          read.publish(attempted, () => undefined, "server");
-          for (const name of attemptedNames)
-            seen.observed.set(name, refusedAlias);
+          const refused =
+            stage === "storage"
+              ? ids
+              : error instanceof ForbiddenProfileBatch
+                ? error.ids
+                : [];
+          if (stage === "network" && !refused.length && !attemptedNames.length)
+            return;
+          read.publish(refused, () => undefined, "server");
+          if (stage === "network" && !refused.length) {
+            for (const name of attemptedNames)
+              seen.observed.set(name, refusedAlias);
+          }
         } else if (issue === "unauthorized" || issue === "session") {
           authors.close();
           sessionIssue(issue);

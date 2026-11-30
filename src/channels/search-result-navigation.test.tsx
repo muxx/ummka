@@ -22,6 +22,7 @@ import { readPostAnchor } from "../mattermost/message-anchors.ts";
 import { getCurrentAccountId } from "../mattermost/native-rest.ts";
 import { createOriginalObservations } from "../mattermost/observed-original.ts";
 import { watchSystemChannelsLinks } from "../mattermost/system-channels-links.ts";
+import { ForbiddenProfileBatch } from "../mattermost/visible-profiles.ts";
 import {
   bookmark,
   design,
@@ -3184,7 +3185,12 @@ test.each(["visible", "omitted", "forbidden"] as const)(
     );
     await act(async () => {
       if (result === "forbidden")
-        refuse(new ResponseError(new Response(null, { status: 403 })));
+        refuse(
+          new ForbiddenProfileBatch(
+            new ResponseError(new Response(null, { status: 403 })),
+            [peer],
+          ),
+        );
       else finish(result === "visible" ? [profile] : []);
     });
     expect(

@@ -11,6 +11,10 @@ import type {
   ChannelHistoryNotice,
   ChannelReactionNotice,
 } from "../mattermost/account-channel-events.ts";
+import {
+  publishAvatarRevision,
+  reconcileVisibleAvatars,
+} from "./profile-avatar-store.ts";
 import { createScheduledPostList } from "./scheduled-post-list.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { createWorkingDraftList } from "./working-draft-list.ts";
@@ -48,6 +52,14 @@ export function useAccountPostObserver(
     async function apply(notice: ChannelEventNotice, delivery: AbortSignal) {
       owner.signal.throwIfAborted();
       delivery.throwIfAborted();
+      if (notice.kind === "profilePicture") {
+        current.lifetime.throwIfAborted();
+        publishAvatarRevision(current, {
+          id: notice.userId,
+          lastPictureUpdate: notice.lastPictureUpdate,
+        });
+        return;
+      }
       // Scheduling reads never gate the receipts for the shared subscription.
       if (
         notice.kind === "ownScheduledPostChange" ||
@@ -68,6 +80,21 @@ export function useAccountPostObserver(
         notice.kind !== "reactions"
       )
         return;
+      const history = applyHistory(notice, delivery);
+      if (notice.kind !== "reconcile") return history;
+      await Promise.all([
+        history,
+        reconcileVisibleAvatars(
+          current,
+          AbortSignal.any([owner.signal, delivery]),
+          sessionIssue,
+        ),
+      ]);
+    }
+    async function applyHistory(
+      notice: ChannelHistoryNotice | ChannelReactionNotice,
+      delivery: AbortSignal,
+    ) {
       while (active.current) {
         delivery.throwIfAborted();
         const target = active.current;

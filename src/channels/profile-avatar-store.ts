@@ -5,6 +5,8 @@ import {
   isMattermostTime,
 } from "../mattermost/model-fields.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import { authorsFor } from "./warm-author-profiles.ts";
+import { workspaceFailure } from "./workspace-data.ts";
 
 export type ProfileAvatarIdentity = Pick<
   ChannelProfile,
@@ -14,6 +16,9 @@ export type ProfileAvatarAccount = Pick<
   WorkspaceConnection,
   "lifetime" | "readProfileImage"
 >;
+
+export type ProfileAvatarConnection = ProfileAvatarAccount &
+  Pick<WorkspaceConnection, "readSavedProfiles">;
 
 type PreparedAvatar = {
   url: string;
@@ -187,6 +192,7 @@ export function createProfileAvatarStore(
   }
 
   function accept(entry: Entry, version: number, confirmed: boolean) {
+    if (entry.denied && !confirmed) return;
     if (entry.version !== version && !newer(version, entry.version)) return;
     if (version === entry.version && !(confirmed && entry.denied)) return;
     drop(entry);
@@ -284,6 +290,16 @@ export function createProfileAvatarStore(
       const entry = entries.get(identity.id);
       if (entry && !closed) accept(entry, pictureVersion(identity), true);
     },
+    pictureChanged(identity: ProfileAvatarIdentity) {
+      const entry = entries.get(identity.id);
+      if (entry?.listeners.size && online && !closed)
+        accept(entry, pictureVersion(identity), false);
+    },
+    visibleIds() {
+      return [...entries.values()].flatMap((entry) =>
+        entry.visible ? [entry.id] : [],
+      );
+    },
     revoke(id: string) {
       const entry = entries.get(id);
       if (!entry || entry.denied) return;
@@ -301,4 +317,66 @@ export function createProfileAvatarStore(
       }
     },
   };
+}
+
+const avatarStores = new WeakMap<
+  ProfileAvatarConnection,
+  ReturnType<typeof createProfileAvatarStore>
+>();
+
+export function avatarsFor(account: ProfileAvatarConnection) {
+  let avatars = avatarStores.get(account);
+  if (!avatars) {
+    const store = createProfileAvatarStore(account);
+    avatars = store;
+    avatarStores.set(account, store);
+    authorsFor(account).observeConfirmedProfiles({
+      changed(id, profile) {
+        if (profile) store.observe(profile);
+        else store.revoke(id);
+      },
+      close: store.close,
+    });
+  }
+  return avatars;
+}
+
+export function publishAvatarRevision(
+  account: ProfileAvatarConnection,
+  identity: ProfileAvatarIdentity,
+) {
+  avatarStores.get(account)?.pictureChanged(identity);
+}
+
+export async function reconcileVisibleAvatars(
+  account: WorkspaceConnection,
+  signal: AbortSignal,
+  sessionIssue: (issue: "session" | "unauthorized") => void,
+) {
+  const ids = avatarStores.get(account)?.visibleIds();
+  if (!ids?.length) return;
+  const authors = authorsFor(account);
+  if (authors.isClosed()) return;
+  const active = AbortSignal.any([account.lifetime, signal]);
+  active.throwIfAborted();
+  const read = authors.begin(ids);
+  try {
+    const refreshed = await account.refreshSavedProfiles(
+      { ids, usernames: [] },
+      active,
+    );
+    active.throwIfAborted();
+    const profiles = new Map(refreshed.map((profile) => [profile.id, profile]));
+    read.publish(ids, (id) => profiles.get(id), "server");
+  } catch (error) {
+    active.throwIfAborted();
+    const issue = workspaceFailure(error, "network");
+    if (issue === "forbidden") read.publish(ids, () => undefined, "server");
+    else if (issue === "session" || issue === "unauthorized") {
+      authors.close();
+      sessionIssue(issue);
+    }
+  } finally {
+    read.stop();
+  }
 }

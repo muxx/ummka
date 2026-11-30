@@ -35,6 +35,7 @@ export function expectedNavigationPost(
     fromWebhook: false,
     displayPriority: "standard",
     aiAttribution: { kind: "none" },
+    acknowledgements: { kind: "notRequested" },
   };
 }
 

@@ -55,6 +55,7 @@ import {
   type ProfileImageIdentity,
   readProfileImage,
 } from "./account-profile-image.ts";
+import { accountProfilesFor } from "./account-profile-observations.ts";
 import {
   canonicalRecentEmoji,
   type RecentEmoji,
@@ -108,7 +109,10 @@ import {
   applyPostEventHistory,
   type PostEventWrite,
 } from "./channel-post-event-history.ts";
-import { channelPostChange } from "./channel-post-records.ts";
+import {
+  channelPostChange,
+  type PostAcknowledgements,
+} from "./channel-post-records.ts";
 import type { ChannelProfile } from "./channel-profiles.ts";
 import type { ChannelsTarget } from "./channels-link.ts";
 import {
@@ -156,7 +160,7 @@ import {
   readFileAnchor,
   readPostAnchor,
 } from "./message-anchors.ts";
-import { isMattermostId } from "./model-fields.ts";
+import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import {
   readGroupLinkDestination,
   readLinkTeamDestination,
@@ -506,15 +510,22 @@ export async function openAccountRestConnection(
     readAndPublishPostReactions,
     accountLifetime.signal,
   );
-  function historyWithoutReactionSnapshots(
+  function historyChangesForNotice(
     changes: readonly ReturnType<typeof channelPostChange>[],
   ) {
-    // The general notice carries history addresses. Only a committed SQLite
-    // projection is authoritative for reactions.
+    // Readers get the committed SQLite observations even if REST responses crossed.
     return changes.map((change) => {
-      if (change.kind === "remove" || change.reactions === undefined)
+      if (
+        change.kind === "remove" ||
+        (change.reactions === undefined &&
+          change.acknowledgements === undefined)
+      )
         return change;
-      const { reactions: _reactions, ...post } = change;
+      const {
+        reactions: _reactions,
+        acknowledgements: _acknowledgements,
+        ...post
+      } = change;
       return post;
     });
   }
@@ -657,7 +668,8 @@ export async function openAccountRestConnection(
     );
   }
   const profileLoad = {
-    begin: () => invoke<number>("begin_channel_profile_load", { rid }),
+    begin: (scope: { exactId: string } | { ids: readonly string[] }) =>
+      invoke<number>("begin_channel_profile_load", { rid, ...scope }),
     store: (load: number, profiles: ChannelProfile[]) =>
       invoke<ChannelProfile[]>("store_channel_profiles", {
         rid,
@@ -667,6 +679,72 @@ export async function openAccountRestConnection(
     cancel: (load: number) =>
       invoke<void>("cancel_channel_profile_load", { rid, load }),
   };
+  async function refreshAccountProfiles(
+    scope: Parameters<typeof profileLoad.begin>[0],
+    signal: AbortSignal,
+    fetchProfiles: () => Promise<ChannelProfile[]>,
+  ) {
+    const ids = "exactId" in scope ? [scope.exactId] : [...new Set(scope.ids)];
+    const publication = accountProfilesFor(accountLifetime.signal).begin(
+      ids.length ? ids : null,
+    );
+    try {
+      return await refreshNavigation(
+        signal,
+        () => profileLoad.begin(scope),
+        fetchProfiles,
+        async (load, profiles) => {
+          const stored = await profileLoad.store(load, profiles);
+          if (
+            "exactId" in scope &&
+            (stored.length > 1 || stored.some(({ id }) => id !== scope.exactId))
+          )
+            throw "invalid_directory";
+          const accepted = new Map(
+            stored.map((profile) => [profile.id, profile]),
+          );
+          // A view can close while SQLite commits. The account still owns the
+          // result until it retires and closes the common observation store.
+          publication.publish(
+            ids.length ? ids : accepted.keys(),
+            (id) => accepted.get(id),
+            "exactId" in scope ? "exact" : "server",
+          );
+          return stored;
+        },
+        profileLoad.cancel,
+      );
+    } finally {
+      publication.stop();
+    }
+  }
+
+  function readAccountRecipient(
+    target: ConversationRecipientTarget,
+    signal?: AbortSignal,
+  ) {
+    return withAccountLifetime(
+      (active) =>
+        readConversationRecipient(
+          new UsersApi(config),
+          target,
+          readSavedProfiles,
+          active,
+          async (id, read): Promise<ChannelProfile | null> => {
+            const [stored] = await refreshAccountProfiles(
+              { exactId: id },
+              active,
+              async () => {
+                const profile = await read();
+                return profile ? [profile] : [];
+              },
+            );
+            return stored ?? null;
+          },
+        ),
+      signal,
+    );
+  }
   const { readListForStorage, ...syncedDrafts } = accountSyncedDrafts(
     config,
     userId,
@@ -782,6 +860,32 @@ export async function openAccountRestConnection(
       );
     },
     ...accountPostAcknowledgements(posts, userId, withAccountLifetime),
+    setOwnPostReminder(
+      { postId, targetTime }: { postId: string; targetTime: number },
+      signal?: AbortSignal,
+    ) {
+      return withAccountLifetime(async (active) => {
+        active.throwIfAborted();
+        if (!isMattermostId(postId))
+          throw TypeError("Invalid Mattermost post ID.");
+        if (!isMattermostTime(targetTime, 1))
+          throw TypeError("Invalid Mattermost reminder time.");
+        try {
+          const reply = await posts.setPostReminderRaw(
+            { userId, postId, setPostReminderRequest: { targetTime } },
+            { signal: active },
+          );
+          if (reply.raw.status !== 200) {
+            void reply.raw.body?.cancel().catch(() => {});
+            throw TypeError("Mattermost did not confirm the reminder.");
+          }
+          if ((await reply.value())?.status !== "OK")
+            throw TypeError("Mattermost did not confirm the reminder.");
+        } finally {
+          active.throwIfAborted();
+        }
+      }, signal);
+    },
     ...postReactions,
     refreshLivePostReactions(
       addresses: readonly PostReactionAddress[],
@@ -878,6 +982,7 @@ export async function openAccountRestConnection(
             changes = [page.root, ...page.replies].map((post) =>
               channelPostChange(channelId, post.id, post, {
                 reactionCoverage: "complete",
+                acknowledgementCoverage: "complete",
               }),
             );
           }
@@ -894,6 +999,7 @@ export async function openAccountRestConnection(
               kind: "thread";
               cards: (CardSnapshot | null)[];
               reactions: (ReactionSnapshot | null)[];
+              acknowledgements: (PostAcknowledgements | null)[];
             }
           | { kind: "superseded" }
         >(load, {
@@ -906,7 +1012,8 @@ export async function openAccountRestConnection(
         if (stored.kind === "superseded") throw new PostObservationSuperseded();
         if (
           stored.cards.length !== changes.length ||
-          stored.reactions.length !== changes.length
+          stored.reactions.length !== changes.length ||
+          stored.acknowledgements.length !== changes.length
         )
           throw new TypeError("Incomplete cached thread observations.");
         if (!signal?.aborted)
@@ -918,6 +1025,7 @@ export async function openAccountRestConnection(
           cards?: readonly IntegrationCard[];
           cardRevision?: CardRevision;
           reactionObservation?: string;
+          acknowledgements?: PostAcknowledgements;
         } => {
           const snapshot = stored.cards[index];
           const reactions = stored.reactions[index];
@@ -925,6 +1033,7 @@ export async function openAccountRestConnection(
             ...post,
             reactions: reactions?.reactions,
             reactionObservation: reactions?.observation,
+            acknowledgements: stored.acknowledgements[index] ?? undefined,
             cards: snapshot?.cards,
             cardRevision: snapshot
               ? {
@@ -937,7 +1046,7 @@ export async function openAccountRestConnection(
         historyChanges.notify(
           channelId,
           signal,
-          historyWithoutReactionSnapshots(changes),
+          historyChangesForNotice(changes),
           undefined,
           signedReadStartedAt,
         );
@@ -1008,7 +1117,12 @@ export async function openAccountRestConnection(
           | { kind: "uncached" }
           | { kind: "unavailable" }
           | { kind: "superseded" }
-          | { kind: "cached"; changed: boolean; cards: CardSnapshot | null }
+          | {
+              kind: "cached";
+              changed: boolean;
+              cards: CardSnapshot | null;
+              acknowledgements: PostAcknowledgements | null;
+            }
         >("finish_cached_post_observation", {
           rid,
           load,
@@ -1018,6 +1132,7 @@ export async function openAccountRestConnection(
             displayPriority: post.displayPriority,
             aiAttribution: post.aiAttribution,
             cards: post.cards,
+            acknowledgements: post.acknowledgements,
           },
         });
         if (
@@ -1037,7 +1152,11 @@ export async function openAccountRestConnection(
             if (accepted.changed) historyChanges.notify(channelId, signal);
             return {
               ...anchor,
-              post: { ...post, cards: accepted.cards?.cards },
+              post: {
+                ...post,
+                cards: accepted.cards?.cards,
+                acknowledgements: accepted.acknowledgements ?? undefined,
+              },
             };
         }
       }, signal);
@@ -1131,57 +1250,15 @@ export async function openAccountRestConnection(
       }, signal);
     },
     readSavedProfiles,
-    readConversationRecipient(
-      target: ConversationRecipientTarget,
-      signal?: AbortSignal,
-    ) {
-      return withAccountLifetime(
-        (active) =>
-          readConversationRecipient(
-            new UsersApi(config),
-            target,
-            readSavedProfiles,
-            active,
-          ),
-        signal,
-      );
-    },
+    readConversationRecipient: readAccountRecipient,
     refreshVisiblePerson(id: string, signal?: AbortSignal) {
-      return withAccountLifetime((active) => {
-        if (!isMattermostId(id))
-          throw TypeError("Invalid Mattermost profile ID.");
-        return refreshNavigation(
-          active,
-          profileLoad.begin,
-          () =>
-            readConversationRecipient(
-              new UsersApi(config),
-              { kind: "user-id", id },
-              readSavedProfiles,
-              active,
-            ),
-          async (load, profile) => {
-            if (!profile) {
-              await profileLoad.cancel(load);
-              return null;
-            }
-            const [stored] = await profileLoad.store(load, [profile]);
-            if (stored?.id !== id) throw "invalid_directory";
-            return stored;
-          },
-          profileLoad.cancel,
-        );
-      }, signal);
+      return readAccountRecipient({ kind: "user-id", id }, signal);
     },
     refreshSavedProfiles(query: VisibleProfileQuery, signal?: AbortSignal) {
       return withAccountLifetime(
         (active) =>
-          refreshNavigation(
-            active,
-            profileLoad.begin,
-            () => loadVisibleProfiles(config, query, active),
-            profileLoad.store,
-            profileLoad.cancel,
+          loadVisibleProfiles(config, query, active, (ids, fetchProfiles) =>
+            refreshAccountProfiles({ ids }, active, fetchProfiles),
           ),
         signal,
       );
@@ -1872,7 +1949,7 @@ export async function openAccountRestConnection(
           historyChanges.notify(
             channelId,
             signal,
-            historyWithoutReactionSnapshots(changes),
+            historyChangesForNotice(changes),
             query.kind === "latest" ? order : undefined,
             signedReadStartedAt,
           ),

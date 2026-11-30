@@ -941,20 +941,22 @@ test.each(["failure", "abort", "close"] as const)(
     const reason = new Error("read stopped");
     ipc.mockResolvedValueOnce(10);
     let done!: () => void;
-    const load = vi.spyOn(profiles, "loadVisibleProfiles").mockImplementation(
-      () =>
-        new Promise((resolve, reject) => {
-          done = () =>
-            outcome === "failure"
-              ? reject(reason)
-              : resolve([
-                  channelProfile({ id: "a".repeat(26), username: "ann" }),
-                ]);
-        }),
-    );
+    const id = "a".repeat(26);
+    const load = vi
+      .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+      .mockImplementation(async () => ({
+        raw: new Response(),
+        value: () =>
+          new Promise((resolve, reject) => {
+            done = () =>
+              outcome === "failure"
+                ? reject(reason)
+                : resolve([{ id, username: "ann" }]);
+          }),
+      }));
     try {
       const refresh = account.refreshSavedProfiles(
-        { ids: ["a".repeat(26)], usernames: [] },
+        { ids: [id], usernames: [] },
         controller.signal,
       );
       await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
@@ -980,18 +982,83 @@ test.each(["failure", "abort", "close"] as const)(
   },
 );
 
+test("a late peer timezone from a retired account cannot reach another account's profile store", async () => {
+  const firstUser = "a".repeat(26);
+  const secondUser = "b".repeat(26);
+  const peer = "p".repeat(26);
+  const base = "https://chat.example.test";
+  const calendarProfile = (manualTimezone: string) => ({
+    id: peer,
+    username: "peer",
+    updateAt: 1,
+    timezone: { useAutomaticTimezone: "false", manualTimezone },
+  });
+  let publish!: (users: User[]) => void;
+  const held = new Promise<User[]>((resolve) => {
+    publish = resolve;
+  });
+  const read = vi
+    .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+    .mockResolvedValueOnce({ raw: new Response(), value: () => held })
+    .mockResolvedValueOnce({
+      raw: new Response(),
+      value: async () => [calendarProfile("UTC")],
+    });
+  ipc.mockResolvedValueOnce(41).mockResolvedValueOnce(51);
+  const first = await openAccountRestConnection(base, firstUser);
+  const query = { ids: [peer], usernames: [] };
+  const old = first.refreshSavedProfiles(query);
+  try {
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+    ipc.mockResolvedValueOnce(undefined);
+    await first.close();
+    expect(read.mock.calls[0][1]).toMatchObject({ signal: { aborted: true } });
+    const saved = {
+      ...channelProfile(calendarProfile("UTC")),
+      nameObservation: "52",
+    };
+    ipc
+      .mockResolvedValueOnce(42)
+      .mockResolvedValueOnce(52)
+      .mockResolvedValueOnce([saved]);
+    const next = await openAccountRestConnection(base, secondUser);
+    await expect(next.refreshSavedProfiles(query)).resolves.toEqual([saved]);
+    expect(saved.timeZone).toBe("UTC");
+    publish([calendarProfile("Asia/Tokyo")]);
+    await expect(old).rejects.toBe("cancelled");
+    expect(
+      ipc.mock.calls.filter(
+        ([command]) => command === "store_channel_profiles",
+      ),
+    ).toEqual([
+      [
+        "store_channel_profiles",
+        {
+          rid: 42,
+          load: 52,
+          profiles: [channelProfile(calendarProfile("UTC"))],
+        },
+      ],
+    ]);
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    read.mockRestore();
+  }
+});
+
 test("reports a native write failure and cancellation after a committed profile write", async () => {
   ipc.mockResolvedValueOnce(9);
   const account = await openAccountRestConnection(
     "https://chat.example.test",
     "u".repeat(26),
   );
-  const record = channelProfile({ id: "a".repeat(26), username: "ann" });
+  const person = { id: "a".repeat(26), username: "ann" };
+  const record = channelProfile(person);
   const confirmed = { ...record, nameObservation: "12" };
   const query = { ids: [record.id], usernames: [] };
   const load = vi
-    .spyOn(profiles, "loadVisibleProfiles")
-    .mockResolvedValue([record]);
+    .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+    .mockResolvedValue({ raw: new Response(), value: async () => [person] });
   try {
     ipc.mockResolvedValueOnce(10).mockResolvedValueOnce([confirmed]);
     await expect(account.refreshSavedProfiles(query)).resolves.toEqual([
@@ -1302,6 +1369,7 @@ test("opens a native account by installation and user ID", async () => {
     "searchMentionGroups",
     "selectJoinedTeam",
     "selectSidebarChannel",
+    "setOwnPostReminder",
     "setPostPinned",
     "setPostSaved",
     "setThreadFollowing",
@@ -3540,5 +3608,44 @@ test("the signed composer reader rejects an abort during native publication even
     expect(read).toHaveBeenCalledOnce();
   } finally {
     read.mockRestore();
+  }
+});
+
+test("publishes a complete profile batch against the requested ID scope, independently of username hints", async () => {
+  const id = "a".repeat(26);
+  const query = { ids: [id], usernames: ["requested-name"] };
+  ipc
+    .mockResolvedValueOnce(9)
+    .mockResolvedValueOnce(33)
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce(34)
+    .mockResolvedValueOnce([]);
+  const read = vi
+    .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+    .mockResolvedValue({
+      raw: new Response(),
+      value: async () => [],
+    });
+  const readNames = vi
+    .spyOn(UsersApi.prototype, "getUsersByUsernamesRaw")
+    .mockResolvedValue({
+      raw: new Response(),
+      value: async () => [],
+    });
+  try {
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "u".repeat(26),
+    );
+    await expect(account.refreshSavedProfiles(query)).resolves.toEqual([]);
+    expect(ipc.mock.calls.slice(1)).toEqual([
+      ["begin_channel_profile_load", { rid: 9, ids: [id] }],
+      ["store_channel_profiles", { rid: 9, load: 33, profiles: [] }],
+      ["begin_channel_profile_load", { rid: 9, ids: [] }],
+      ["store_channel_profiles", { rid: 9, load: 34, profiles: [] }],
+    ]);
+  } finally {
+    read.mockRestore();
+    readNames.mockRestore();
   }
 });

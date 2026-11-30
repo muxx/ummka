@@ -1,10 +1,8 @@
 use super::HistoryError;
-use rusqlite::{OptionalExtension, Row, Statement, Transaction, params, types::Type};
+use rusqlite::{Row, Transaction, params, types::Type};
 use serde::{Deserialize, Serialize};
 
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
-pub(super) const READ: &str = "SELECT cards, card_update_at, card_observation FROM history_post WHERE id=?1 AND channel_id=?2";
-
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CardSnapshot {
@@ -119,16 +117,6 @@ pub(super) fn from_row(
         )));
     }
     Ok(Some(cards))
-}
-
-pub(super) fn read(
-    statement: &mut Statement<'_>,
-    post_id: &str,
-    channel_id: &str,
-) -> rusqlite::Result<Option<Option<CardSnapshot>>> {
-    statement
-        .query_row(params![post_id, channel_id], snapshot)
-        .optional()
 }
 
 pub(super) fn snapshot(row: &Row<'_>) -> rusqlite::Result<Option<CardSnapshot>> {

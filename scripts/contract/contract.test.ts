@@ -864,6 +864,25 @@ test("requires explicit unread support and detects changed upstream schemas on b
   }
 });
 
+test("SetPostReminder retains the same required request and HTTP responses on both pins", () => {
+  const path = "/api/v4/users/{user_id}/posts/{post_id}/reminder";
+  const source = at(read("posts.yaml"), [path, "post"]);
+  assert.deepEqual(at(read("posts-12.1.0.yaml"), [path, "post"]), source);
+  const operation = at(contract, ["paths", path, "post"]);
+  assert.equal(at(operation, ["operationId"]), "SetPostReminder");
+  assert.deepEqual(at(operation, ["parameters"]), at(source, ["parameters"]));
+  assert.equal(at(operation, ["requestBody", "required"]), true);
+  const body = at(operation, [
+    "requestBody",
+    "content",
+    "application/json",
+    "schema",
+  ]);
+  assert.deepEqual(at(body, ["required"]), ["target_time"]);
+  assert.equal(at(body, ["properties", "target_time", "type"]), "integer");
+  assert.deepEqual(at(operation, ["responses"]), at(source, ["responses"]));
+});
+
 test("flagged and pinned collections return a single PostList and changing either upstream flagged schema requires review", () => {
   const path = "/api/v4/users/{user_id}/posts/flagged";
   const output = ["responses", "200", "content", "application/json", "schema"];

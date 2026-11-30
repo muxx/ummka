@@ -580,6 +580,13 @@
   {
     "file": "posts.yaml",
     "method": "POST",
+    "path": "/api/v4/users/{user_id}/posts/{post_id}/reminder",
+    "id": "SetPostReminder",
+    "body": "json"
+  },
+  {
+    "file": "posts.yaml",
+    "method": "POST",
     "path": "/api/v4/posts",
     "id": "CreatePost",
     "body": "json"

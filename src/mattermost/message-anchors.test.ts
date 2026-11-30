@@ -183,6 +183,7 @@ test("one account read returns the published post with its address; files identi
         fromWebhook: false,
         displayPriority: "standard",
         aiAttribution: { kind: "none" },
+        acknowledgements: { kind: "notRequested" },
         cards: [],
       },
     });

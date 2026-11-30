@@ -209,6 +209,17 @@
     padding-inline-end: 40px;
   }
 }
+@media (min-width: 741px) and (hover: hover) and (pointer: fine) {
+  @container (width > 320px) {
+    .inbox-entry {
+      padding-inline-end: 16px;
+      column-gap: 10px;
+    }
+    .inbox-author {
+      margin-block-start: 1px;
+    }
+  }
+}
 
 .inbox-count-status:not([hidden]) {
   display: flex;

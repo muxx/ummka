@@ -81,12 +81,13 @@ test.each([false, true])(
     const older = store.begin([a.id, b.id]);
     const newer = store.begin([b.id]);
     newer.publish([b.id], () => b, "saved");
-    if (confirmed) newer.publish([b.id], () => b, "server");
+    const full = { ...b, updateAt: 10 };
+    if (confirmed) newer.publish([b.id], () => full, "server");
     newer.stop();
     older.publish([a.id, b.id], () => undefined, "server");
     const shown = store.select([a.id, b.id])();
     expect(shown.get(a.id)).toBeNull();
-    expect(shown.get(b.id)).toBe(confirmed ? b : null);
+    expect(shown.get(b.id)).toBe(confirmed ? full : null);
   },
 );
 
@@ -105,7 +106,7 @@ test("a pending SQLite read can supply a strictly newer version after a positive
   expect(store.select([a.id])().get(a.id)).toBe(revised);
 });
 
-test("uses the device's name observation order across crossed reads at the same server revision", () => {
+test("uses the device's profile observation order across crossed reads at the same server revision", () => {
   const store = createWarmAuthorProfiles();
   const earlierView = store.begin([a.id]);
   const laterView = store.begin([a.id]);
@@ -115,12 +116,17 @@ test("uses the device's name observation order across crossed reads at the same 
     firstName: "Visible",
     position: "Server",
     nameObservation: "8",
+    timeZone: "Asia/Tokyo",
+    isBot: true,
+    botDescription: "Сборка\n**Запуск**",
   };
   const hidden = {
     ...named,
     firstName: "",
     position: "Earlier view",
     nameObservation: "9",
+    timeZone: undefined,
+    botDescription: undefined,
   };
   laterView.publish([a.id], () => named, "server");
   earlierView.publish([a.id], () => hidden, "server");
@@ -137,6 +143,7 @@ test("uses the device's name observation order across crossed reads at the same 
       firstName: "Allowed again",
       position: "SQLite",
       nameObservation: "10",
+      timeZone: "UTC",
     }),
     "saved",
   );
@@ -144,5 +151,6 @@ test("uses the device's name observation order across crossed reads at the same 
     ...named,
     firstName: "Allowed again",
     nameObservation: "10",
+    timeZone: "UTC",
   });
 });
