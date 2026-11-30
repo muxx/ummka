@@ -54,6 +54,7 @@ import {
   type TimelineScrollCorrection,
 } from "./timeline-viewport.ts";
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
+import type { DraftSendContext } from "./use-draft-send.ts";
 import { OwnPublishedPost, retainPostRows } from "./use-own-published-post.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -143,7 +144,7 @@ type Props = {
   renderComposer: (
     rootId: string,
     reader: Reader,
-    acceptedReply?: () => void,
+    acceptedReply?: DraftSendContext["acceptedReply"],
     deletedRoot?: true,
   ) => ReactNode;
   lastViewedAt?: number;
@@ -563,6 +564,10 @@ function ThreadContent({
       : !observed && unseenReply?.reader === reader
         ? unseenReply.id
         : undefined;
+  function acceptedReply(postId: string, pendingId?: string) {
+    following?.acceptedReply();
+    feedRef.current?.showAcceptedReply(postId, pendingId);
+  }
   const outgoing = useConversationOutgoing({
     connection,
     userId,
@@ -572,7 +577,7 @@ function ThreadContent({
     placement: state.down.status === "end" ? "timeline" : "afterGap",
     locale,
     enabled: canReply,
-    accepted: following?.acceptedReply,
+    accepted: acceptedReply,
     sessionIssue,
   });
   const liveRows =
@@ -650,7 +655,7 @@ function ThreadContent({
       ? renderComposer(
           reader.rootId,
           reader,
-          following?.acceptedReply,
+          acceptedReply,
           deletedRoot || undefined,
         )
       : null;
@@ -713,6 +718,7 @@ function ThreadContent({
         focusedId={post.rootId && !returningToLink ? post.id : undefined}
         arrivalRequest={arrivalRequest}
         firstUnread={firstUnread}
+        placeOpeningAtEnd={reader.opensAtEnd && reader.hasReadPage()}
         liveUnread={liveUnread}
         retainedPlace={inboxWindow?.retained?.place}
         replyCount={replyCount}
@@ -967,6 +973,7 @@ type FeedProps = {
   focusedId?: string;
   arrivalRequest?: number;
   firstUnread?: string;
+  placeOpeningAtEnd: boolean;
   liveUnread?: LiveUnread;
   retainedPlace?: ThreadReadingPlace;
   replyCount?: number;
@@ -988,9 +995,11 @@ class ThreadFeed extends Component<FeedProps> {
   private positionOpeningReply = true;
   private placedUnread = false;
   private userMoved = false;
+  private acceptedReply?: { postId: string; pendingId?: string };
   private markUserScroll = () => {
     this.positionOpeningReply = false;
     this.userMoved = true;
+    this.acceptedReply = undefined;
   };
 
   componentDidMount() {
@@ -1024,8 +1033,37 @@ class ThreadFeed extends Component<FeedProps> {
       this.restorePlace(pane, this.props.retainedPlace);
     } else {
       this.centerOpeningReply(true);
+      this.placeOpeningEnd();
       this.placeUnread();
     }
+  }
+
+  showAcceptedReply(postId: string, pendingId?: string) {
+    this.acceptedReply = { postId, pendingId };
+    this.placeAcceptedReply();
+  }
+
+  private placeAcceptedReply() {
+    const pane = this.pane.current;
+    const reply = this.acceptedReply;
+    if (!pane || !reply) return;
+    const post = `[data-post-id="${CSS.escape(reply.postId)}"]`;
+    const pending = reply.pendingId
+      ? `,[data-post-id="${CSS.escape(reply.pendingId)}"]`
+      : "";
+    if (!pane.querySelector(post + pending)) return;
+    this.acceptedReply = undefined;
+    this.positionOpeningReply = false;
+    this.lastCorrection = undefined;
+    pane.scrollTop = pane.scrollHeight;
+  }
+
+  private placeOpeningEnd() {
+    const pane = this.pane.current;
+    if (!pane || !this.positionOpeningReply || !this.props.placeOpeningAtEnd)
+      return;
+    this.positionOpeningReply = false;
+    pane.scrollTop = pane.scrollHeight;
   }
 
   private placeUnread() {
@@ -1075,7 +1113,10 @@ class ThreadFeed extends Component<FeedProps> {
     }
   }
   getSnapshotBeforeUpdate(previous: FeedProps): Place | null {
-    return this.capturePlace(previous.replyCount !== this.props.replyCount);
+    return this.capturePlace(
+      previous.replyCount !== this.props.replyCount ||
+        previous.state.up.status === "loading",
+    );
   }
 
   private capturePlace(preserveFirstReply = false): Place | null {
@@ -1176,7 +1217,9 @@ class ThreadFeed extends Component<FeedProps> {
       this.positionOpeningReply = true;
       this.centerOpeningReply(true);
     }
+    this.placeOpeningEnd();
     this.placeUnread();
+    this.placeAcceptedReply();
     if (
       this.positionOpeningReply &&
       (previous.state.up.status === "loading" ||

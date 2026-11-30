@@ -78,8 +78,12 @@ test("a page that was in flight before the write cannot replace the acknowledged
   );
   expect(control.getSnapshot().value).toBeUndefined();
   await reader.open();
-  const next = reader.more("down");
+  const next = reader.more("up");
   await Promise.resolve();
+  expect(readThreadPage).toHaveBeenLastCalledWith(
+    { ...scope, direction: "up", cursor },
+    expect.any(AbortSignal),
+  );
   await control.toggle();
   finish(page(false));
   await next;

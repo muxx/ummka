@@ -8,6 +8,7 @@ import {
 } from "./conversation-rows.ts";
 import { OutgoingRowActions } from "./OutgoingRowActions.tsx";
 import { outgoingCopy, outgoingDescription } from "./outgoing-copy.ts";
+import type { DraftSendContext } from "./use-draft-send.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { channelPageSize, workspaceFailure } from "./workspace-data.ts";
 
@@ -30,7 +31,7 @@ type Props = {
   placement: OutgoingPlacement;
   locale: EntryLanguage;
   enabled?: boolean;
-  accepted?: () => void;
+  accepted?: DraftSendContext["acceptedReply"];
   sessionIssue: (issue: "session" | "unauthorized") => void;
 };
 type Slice = {

@@ -1165,15 +1165,15 @@ export async function respondToWorkspace(
           : "live-search-thread-" + query.direction,
       );
     }
+    const focusedHistory = systemLinks && !ordinaryReadingThread;
     assert.deepEqual(query, {
-      direction: "down",
+      direction: focusedHistory ? "down" : "up",
       perPage: "60",
       collapsedThreads: "true",
-      ...(systemLinks &&
-        !ordinaryReadingThread && {
-          skipFetchThreads: "false",
-          collapsedThreadsExtended: "false",
-        }),
+      ...(focusedHistory && {
+        skipFetchThreads: "false",
+        collapsedThreadsExtended: "false",
+      }),
     });
     return json(
       {
@@ -1181,7 +1181,7 @@ export async function respondToWorkspace(
         order:
           systemLinks || visible?.ownEarlierReply === "deleted"
             ? [townRoot, townReply]
-            : [townRoot, earlierReplyId, townReply],
+            : [townRoot, townReply, earlierReplyId],
         posts: {
           ...page.posts,
           ...(systemLinks || visible?.ownEarlierReply === "deleted"
