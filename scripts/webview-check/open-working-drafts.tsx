@@ -565,10 +565,9 @@ export async function checkOpenWorkingDrafts(
       );
       const activeSidebar = await seeded.readTeamSidebar(team);
       check(
-        activeSidebar &&
-          activeSidebar.data.channels.every(
-            ({ id }) => id !== direct && id !== group,
-          ),
+        activeSidebar?.data.channels.every(
+          ({ id }) => id !== direct && id !== group,
+        ),
         "The active catalog must not already contain these D/G rooms",
       );
       const personal = [
