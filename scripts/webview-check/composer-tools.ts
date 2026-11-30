@@ -69,9 +69,10 @@ export async function checkComposerTools({
       const cell = within(catalog).getByRole("gridcell", {
         name: "fixture_wave",
       });
-      if (cell.querySelector("img")?.src !== confirmedImage)
+      const image = cell.querySelector("img");
+      if (image?.src !== confirmedImage || !image.getBoundingClientRect().width)
         throw Error(
-          "Reopening the picker replaced its confirmed image while refreshing",
+          "Reopening the picker lost its painted image while refreshing",
         );
     }
     await waitFor(

@@ -127,6 +127,19 @@ function EmojiFace({
   return <ServerEmojiFace account={account} id={entry.id} tile={tile} />;
 }
 
+function sizeEmojiTile(image: HTMLImageElement | null) {
+  if (!image?.naturalWidth || !image.naturalHeight) return;
+  const ratio = image.naturalWidth / image.naturalHeight;
+  image.style.setProperty(
+    "--emoji-fit-width",
+    String(Math.min(ratio, Math.sqrt(ratio))),
+  );
+  image.style.setProperty(
+    "--emoji-source-limit",
+    `${2 * image.naturalWidth}px`,
+  );
+}
+
 export function ServerEmojiFace({
   account,
   id,
@@ -182,21 +195,10 @@ export function ServerEmojiFace({
           alt=""
           key={url}
           src={url}
+          ref={tile ? sizeEmojiTile : undefined}
           onLoad={
             tile
-              ? ({ currentTarget: image }) => {
-                  const { naturalWidth, naturalHeight } = image;
-                  if (!naturalWidth || !naturalHeight) return;
-                  const ratio = naturalWidth / naturalHeight;
-                  image.style.setProperty(
-                    "--emoji-fit-width",
-                    String(Math.min(ratio, Math.sqrt(ratio))),
-                  );
-                  image.style.setProperty(
-                    "--emoji-source-limit",
-                    `${2 * naturalWidth}px`,
-                  );
-                }
+              ? ({ currentTarget }) => sizeEmojiTile(currentTarget)
               : undefined
           }
         />
