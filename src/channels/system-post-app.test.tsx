@@ -260,6 +260,65 @@ test("cold root waits until the focused row enters the actual viewport; the next
     reply.id,
   ]);
 });
+test.each([false, true])(
+  "cold link switches accounts and closes the unused signed connection (resolved before switch: %s)",
+  async (beforeSwitch) => {
+    const releaseInbox = deferred();
+    const releaseOld = deferred();
+    const native = vi.mocked(invoke);
+    const originalInvoke = native.getMockImplementation();
+    if (!originalInvoke) throw Error("Missing system-link fixture");
+    native.mockImplementationOnce(async (cmd, args) => {
+      expect(cmd).toBe("pending_channels_link");
+      await releaseInbox.promise;
+      return originalInvoke(cmd, args);
+    });
+    queue.push({ id: "cold-switch", href: href(root.id, nested) });
+    const { account } = boot();
+    const open = vi.mocked(openAccountRestConnection);
+    type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
+    const unused = {
+      readJoinedTeams: vi.fn(),
+      refreshJoinedTeams: vi.fn(),
+      readChannelWindow: vi.fn(),
+      close: vi.fn().mockResolvedValue(undefined),
+    };
+    open.mockImplementation(async (url) => {
+      if (url === base) {
+        await releaseOld.promise;
+        return unused as unknown as Connection;
+      }
+      expect(url).toBe(nested);
+      return account as unknown as Connection;
+    });
+    await act(async () => {});
+    expect(open).toHaveBeenCalledExactlyOnceWith(base, user);
+    if (beforeSwitch) await act(async () => releaseOld.resolve());
+    expect(account.readJoinedTeams).not.toHaveBeenCalled();
+    expect(unused.readJoinedTeams).not.toHaveBeenCalled();
+    expect(unused.close).not.toHaveBeenCalled();
+    await act(async () => releaseInbox.resolve());
+    await waitFor(() =>
+      expect(acks).toEqual([
+        { id: "cold-switch", row: root.id, thread: false },
+      ]),
+    );
+    expect(open.mock.calls).toEqual([
+      [base, user],
+      [nested, otherUser],
+    ]);
+    if (!beforeSwitch) {
+      expect(unused.close).not.toHaveBeenCalled();
+      await act(async () => releaseOld.resolve());
+    }
+    expect(unused.close).toHaveBeenCalledOnce();
+    expect(unused.readJoinedTeams).not.toHaveBeenCalled();
+    expect(unused.refreshJoinedTeams).not.toHaveBeenCalled();
+    expect(unused.readChannelWindow).not.toHaveBeenCalled();
+    expect(account.close).not.toHaveBeenCalled();
+  },
+);
+
 test("archive requires the open team's joined channel and is revoked by a denied confirmation read", async () => {
   const { account } = namedPost({ cross: true });
   const readSidebar = account.readTeamSidebar.getMockImplementation();
