@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, expect, test, vi } from "vitest";
 import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
 import { openAccountRestConnection } from "./native-rest.ts";
+import { readSchedulingCalendar } from "./scheduling-calendar.ts";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const ipc = vi.mocked(invoke);
@@ -89,6 +90,94 @@ test.each(["", "/team/chat"])(
     }
   },
 );
+
+test("sends a root and a reply reminder with seconds from the signed account's calendar", async () => {
+  const prefix = "/team/chat";
+  const replyId = "r".repeat(26);
+  const responses = [
+    JSON.stringify({
+      id: userId,
+      timezone: {
+        useAutomaticTimezone: "true",
+        automaticTimezone: "America/New_York",
+        manualTimezone: "Asia/Tokyo",
+      },
+    }),
+    ok,
+    ok,
+  ];
+  let exchange = 20;
+  let bytes = new ArrayBuffer(0);
+  ipc.mockImplementation(async (command) => {
+    switch (command) {
+      case "open_rest_connection":
+        return 17;
+      case "prepare_rest_request":
+        return ++exchange;
+      case "send_rest_request": {
+        const response = responses.shift();
+        if (!response) throw Error("Unexpected reminder request");
+        bytes = bodyBytes(response);
+        return replyHead(200);
+      }
+      case "read_rest_body": {
+        const chunk = bytes;
+        bytes = new ArrayBuffer(0);
+        return chunk;
+      }
+      case "cancel_rest_request":
+      case "close_rest_connection":
+        return;
+      default:
+        throw Error(`Unexpected IPC command ${command}`);
+    }
+  });
+  const account = await openAccountRestConnection(origin + prefix, userId);
+  try {
+    const calendar = await readSchedulingCalendar(account);
+    expect(calendar.timeZone).toBe("America/New_York");
+    const now = Date.parse("2026-11-01T05:40:00.500Z");
+    const rootTime = calendar.reminderAfter(30, now);
+    const next = calendar.initialReminderTime(now);
+    if (rootTime === null || !next) throw Error("Expected a future reminder");
+    const replyTime = calendar.resolveReminder(
+      next.value,
+      now,
+      next.targetTime,
+    );
+    if (replyTime.kind !== "ready")
+      throw Error("Expected the second occurrence");
+    expect(written()).toHaveLength(1);
+    await account.setOwnPostReminder({ postId, targetTime: rootTime });
+    await account.setOwnPostReminder({
+      postId: replyId,
+      targetTime: replyTime.instant.targetTime,
+    });
+
+    const api = `${origin}${prefix}/api/v4/users`;
+    expect(written()).toMatchObject([
+      { connection: 17, method: "GET", url: `${api}/me` },
+      {
+        connection: 17,
+        method: "POST",
+        url: `${api}/${userId}/posts/${postId}/reminder`,
+        body: JSON.stringify({
+          target_time: Date.parse("2026-11-01T06:10:01Z") / 1000,
+        }),
+      },
+      {
+        connection: 17,
+        method: "POST",
+        url: `${api}/${userId}/posts/${replyId}/reminder`,
+        body: JSON.stringify({
+          target_time: Date.parse("2026-11-01T06:00:00Z") / 1000,
+        }),
+      },
+    ]);
+  } finally {
+    await account.close();
+  }
+});
 
 test("validates the target before dispatch and keeps the caller's abort reason", async () => {
   reply(200, ok);
