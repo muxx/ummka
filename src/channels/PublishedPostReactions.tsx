@@ -165,7 +165,7 @@ function ReactionToolbar({
   const recent = useSyncExternalStore(history.subscribe, history.getSnapshot);
   const standard = useStandardEmojiLookup();
   const showQuick =
-    useContext(DisplayPreferences)?.oneClickReactionsEnabled !== false;
+    useContext(DisplayPreferences)?.oneClickReactionsEnabled === true;
   const access = scope.getAccess(post.channelId);
   const blocked = scope.operation(post.id);
   const badges = postReactionBadges(

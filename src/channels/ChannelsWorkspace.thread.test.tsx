@@ -4192,7 +4192,7 @@ test("published counters keep exact names and the prior own state during removal
   );
 });
 
-test("confirmed one-click preference updates the legacy default in an already open workspace", async () => {
+test("one-click actions wait for a known preference in the channel and open thread", async () => {
   const recorded = fixtureReaction(root.id, "thumbsup");
   const account = mount(true, true, {
     quickReactions: null,
@@ -4203,25 +4203,45 @@ test("confirmed one-click preference updates the legacy default in an already op
   const row = (await screen.findByText(root.message)).closest("article");
   if (!row) throw Error("Missing ordinary channel message");
   const shown = within(row);
-  const quick = await shown.findByRole("button", {
-    name: "Remove reaction :+1:",
-  });
-  expect(quick.getAttribute("aria-pressed")).toBe("true");
+
+  fireEvent.click(shown.getByRole("button", { name: /Open thread/ }));
+  const thread = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  const threadRow = (await thread.findByText(root.message)).closest("article");
+  if (!threadRow) throw Error("Missing thread root");
+  const posts = [row, threadRow];
+  await waitFor(() => expect(account.readRecentEmoji).toHaveBeenCalled());
+
+  async function checkControls(enabled: boolean) {
+    for (const post of posts) {
+      const controls = within(post);
+      await controls.findByRole("button", { name: /^Reaction thumbsup, 1/ });
+      expect(post.querySelector(".post-reaction-palette")).toBeTruthy();
+      if (enabled) {
+        const quick = await controls.findByRole("button", {
+          name: "Remove reaction :+1:",
+        });
+        expect(quick.getAttribute("aria-pressed")).toBe("true");
+      } else {
+        expect(post.querySelector(".post-reaction-quick")).toBeNull();
+      }
+    }
+  }
+
+  await checkControls(false);
   account.confirmQuickReactions(false);
-  expect(
-    shown.queryByRole("button", { name: "Remove reaction :+1:" }),
-  ).toBeNull();
-  expect(
-    shown.getByRole("button", { name: /^Reaction thumbsup,/ }),
-  ).toBeTruthy();
-  expect(
-    shown.getAllByRole("button", { name: "Add reaction" }).length,
-  ).toBeGreaterThan(0);
+  await checkControls(false);
+  account.confirmQuickReactions(true);
+  await checkControls(true);
+  account.confirmQuickReactions(false);
+  await checkControls(false);
   account.confirmQuickReactions();
-  expect(
-    await shown.findByRole("button", { name: "Remove reaction :+1:" }),
-  ).toBeTruthy();
+  await checkControls(true);
+
   expect(account.readPostReactions).not.toHaveBeenCalled();
+  expect(account.addOwnReaction).not.toHaveBeenCalled();
+  expect(account.removeOwnReaction).not.toHaveBeenCalled();
 });
 
 test.each([
