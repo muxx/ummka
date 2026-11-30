@@ -1,6 +1,8 @@
 //! Decode a Mattermost message against the last event applied by this account.
 
 mod account;
+#[cfg(test)]
+pub(crate) use account::tests::check_blocked_typing;
 pub(crate) use account::{EventConsumer, TypingSlot};
 mod activity;
 pub(crate) use activity::run_groups;

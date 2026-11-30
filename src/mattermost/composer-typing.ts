@@ -3,7 +3,11 @@ import type { ChannelTypingPolicy } from "./workspace-server.ts";
 
 export function composerTyping(
   readPolicy: () => ChannelTypingPolicy | null,
-  send: (channelId: string, rootId?: string) => Promise<boolean>,
+  send: (
+    channelId: string,
+    rootId?: string,
+    teamId?: string | null,
+  ) => Promise<boolean>,
   now = () => performance.now(),
 ) {
   let last: number | undefined;
@@ -11,6 +15,7 @@ export function composerTyping(
   return async (
     { channelId, rootId }: DraftLocation,
     audience: number | undefined,
+    teamId?: string | null,
   ) => {
     const policy = readPolicy();
     if (
@@ -28,7 +33,7 @@ export function composerTyping(
       return;
     pending = true;
     try {
-      if (await send(channelId, rootId)) last = Math.trunc(now());
+      if (await send(channelId, rootId, teamId)) last = Math.trunc(now());
     } catch {
       // An ephemeral signal does not affect edits or draft persistence.
     } finally {

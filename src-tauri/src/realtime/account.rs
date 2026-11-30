@@ -313,4 +313,4 @@ async fn consume_with_typing(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -128,6 +128,9 @@ export function useAccountPostObserver(
               case "membership":
                 audience.membership(change.channelId, change.own);
                 break;
+              case "teamDeparture":
+                audience.teamDeparture(change.teamId);
+                break;
               case "activeMembersChanged":
                 audience.activeMembersChanged();
                 break;

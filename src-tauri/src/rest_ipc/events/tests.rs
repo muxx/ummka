@@ -1,0 +1,197 @@
+use super::*;
+use crate::{
+    realtime::{EventConsumer, ServerEvent, check_blocked_typing},
+    rest::RestConnection,
+    sessions::fixture,
+};
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+
+async fn fixture() -> (WindowSink, TypingSlot, Arc<Mutex<Vec<Value>>>) {
+    let user = "u".repeat(26);
+    let url = "https://example.test";
+    let sessions = fixture::using(Arc::new(fixture::TestVault::default()));
+    sessions
+        .activate(url, &user, "fixture-token")
+        .await
+        .unwrap();
+    let http = RestConnection::new(url)
+        .unwrap()
+        .for_account(&sessions, &user)
+        .await
+        .unwrap();
+    let account = http.account().unwrap().clone();
+    let owner = Arc::new(Session::new(http));
+    let (switch, receiver) = EventActivity::new(true);
+    let observer = String::from("fixture-observer");
+    *owner.events.lock().unwrap() = WindowEvents {
+        allowed: true,
+        listener: Some(Listener {
+            id: observer.clone(),
+            foreground: true,
+            generation: 1,
+            switch,
+            receiver: Some(receiver),
+            pending: None,
+            connection_id: None,
+            output: None,
+        }),
+    };
+    let packets = Arc::new(Mutex::new(Vec::new()));
+    let records = packets.clone();
+    let events = Channel::new(move |response| {
+        records
+            .lock()
+            .unwrap()
+            .push(response.deserialize().unwrap());
+        Ok(())
+    });
+    let sink = WindowSink {
+        account,
+        sessions,
+        owner,
+        observer,
+        events,
+        active_members: Mutex::default(),
+    };
+    let typing = TypingSlot::default();
+    sink.socket(Some(&typing));
+    (sink, typing, packets)
+}
+
+fn frame(event: &str, data: Value, broadcast: Value) -> ServerEvent {
+    ServerEvent {
+        name: event.into(),
+        data: data.as_object().unwrap().clone(),
+        broadcast: broadcast.as_object().unwrap().clone(),
+    }
+}
+
+#[tokio::test]
+async fn projection_revokes_only_the_pending_write_for_its_audience() {
+    for (event, affected) in [
+        ("user_added", true),
+        ("user_added", false),
+        ("leave_team", true),
+        ("leave_team", false),
+    ] {
+        let (sink, typing, packets) = fixture().await;
+        let team = "t".repeat(26);
+        let change = match event {
+            "user_added" => frame(
+                event,
+                json!({"user_id":"p".repeat(26), "team_id":team}),
+                json!({"channel_id":if affected { "c" } else { "d" }.repeat(26)}),
+            ),
+            _ => {
+                let departing = if affected {
+                    team.clone()
+                } else {
+                    "x".repeat(26)
+                };
+                frame(
+                    event,
+                    json!({"user_id":"p".repeat(26), "team_id":departing}),
+                    json!({"team_id":departing}),
+                )
+            }
+        };
+        let socket = packets.lock().unwrap()[0]["socket"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        check_blocked_typing(
+            &typing,
+            || {
+                sink.owner
+                    .events
+                    .lock()
+                    .unwrap()
+                    .typing_output(&socket)
+                    .unwrap()
+                    .offer(0, "c".repeat(26), Some(team), None)
+                    .unwrap()
+            },
+            || {
+                assert!(
+                    sink.project(change, Continuity::FirstConnection)
+                        .unwrap()
+                        .is_none()
+                );
+                let packets = packets.lock().unwrap();
+                assert_eq!(packets[1]["kind"], "audience");
+                assert_eq!(packets[1]["socket"], socket);
+                assert_eq!(packets[1]["revision"], 1);
+            },
+            !affected,
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn typing_requires_the_projected_revision_on_the_current_socket() {
+    let (sink, typing, packets) = fixture().await;
+    let old_socket = packets.lock().unwrap()[0]["socket"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let change = frame(
+        "user_added",
+        json!({"user_id":"p".repeat(26),"team_id":"t".repeat(26)}),
+        json!({"channel_id":"c".repeat(26)}),
+    );
+    sink.project(change, Continuity::FirstConnection).unwrap();
+    check_blocked_typing(
+        &typing,
+        || {
+            let mut state = sink.owner.events.lock().unwrap();
+            let output = state.typing_output(&old_socket).unwrap();
+            assert!(output.offer(0, "c".repeat(26), None, None).is_none());
+            output.offer(1, "c".repeat(26), None, None).unwrap()
+        },
+        || {},
+        true,
+    )
+    .await;
+    let replacement = TypingSlot::default();
+    sink.socket(Some(&replacement));
+    let new_socket = packets.lock().unwrap().last().unwrap()["socket"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(old_socket, new_socket);
+    check_blocked_typing(
+        &replacement,
+        || {
+            let mut state = sink.owner.events.lock().unwrap();
+            assert!(state.typing_output(&old_socket).is_none());
+            let output = state.typing_output(&new_socket).unwrap();
+            assert!(output.offer(1, "c".repeat(26), None, None).is_none());
+            output.offer(0, "c".repeat(26), None, None).unwrap()
+        },
+        || {},
+        true,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn ordinary_team_departure_invalidates_audience_without_reconnecting() {
+    let (sink, _, packets) = fixture().await;
+    let team = "t".repeat(26);
+    let leave = frame(
+        "leave_team",
+        json!({"user_id":"p".repeat(26), "team_id":team}),
+        json!({"team_id":team}),
+    );
+    assert!(
+        sink.project(leave, Continuity::FirstConnection)
+            .unwrap()
+            .is_none()
+    );
+    let packets = packets.lock().unwrap();
+    assert_eq!(packets.len(), 2, "no audience packet after leave_team");
+    assert_eq!(packets[0]["socket"], packets[1]["socket"]);
+    assert_eq!(packets[1]["change"]["teamId"], team);
+}

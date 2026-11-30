@@ -61,44 +61,15 @@ impl Sink<Message> for GatedSocket {
 
 #[tokio::test]
 async fn revoking_a_blocked_typing_write_retires_both_socket_halves_without_flushing() {
-    let (release, gate) = oneshot::channel();
-    let (started, parked) = oneshot::channel();
-    let sent = Arc::new(AtomicBool::new(false));
-    let dropped = Arc::new(AtomicBool::new(false));
-    let (writer, mut reader) = GatedSocket {
-        started: Some(started),
-        release: gate,
-        sent: sent.clone(),
-        dropped: dropped.clone(),
-    }
-    .split();
     let typing = TypingSlot::default();
     let permit = CancellationToken::new();
-    let consume = consume_with_typing(
-        async move {
-            reader.next().await;
-            Ok(())
-        },
-        typing.write(EventWriter::new(writer), false),
-    );
-    let revoke = async {
-        let completed = typing.offer("c".repeat(26), None, permit.clone()).unwrap();
-        parked.await.unwrap();
-        permit.cancel();
-        release.send(()).unwrap();
-        assert!(
-            completed.await.is_err(),
-            "the cancelled frame was acknowledged"
-        );
-    };
-    let (result, ()) = tokio::time::timeout(Duration::from_secs(2), async {
-        tokio::join!(biased; consume, revoke)
-    })
-    .await
-    .unwrap();
-    assert_eq!(result, Ok(()));
-    assert!(!sent.load(Ordering::SeqCst));
-    assert!(dropped.load(Ordering::SeqCst));
+    check_blocked_typing(
+        &typing,
+        || typing.offer("c".repeat(26), None, permit.clone()).unwrap(),
+        || permit.cancel(),
+        false,
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -146,4 +117,56 @@ async fn an_already_revoked_request_never_enters_the_sink_or_retires_the_socket(
     .unwrap();
     assert!(sent.load(Ordering::SeqCst));
     assert!(dropped.load(Ordering::SeqCst));
+}
+
+pub(crate) async fn check_blocked_typing(
+    typing: &TypingSlot,
+    offer: impl FnOnce() -> oneshot::Receiver<()>,
+    project: impl FnOnce(),
+    expected: bool,
+) {
+    let (release, gate) = oneshot::channel();
+    let (started, parked) = oneshot::channel();
+    let sent = Arc::new(AtomicBool::new(false));
+    let dropped = Arc::new(AtomicBool::new(false));
+    let (writer, mut reader) = GatedSocket {
+        started: Some(started),
+        release: gate,
+        sent: sent.clone(),
+        dropped: dropped.clone(),
+    }
+    .split();
+    let finish = CancellationToken::new();
+    let completed = finish.clone();
+    let consume = consume_with_typing(
+        async move {
+            tokio::select! {
+                _ = reader.next() => (),
+                () = completed.cancelled() => (),
+            }
+            Ok(())
+        },
+        typing.write(EventWriter::new(writer), false),
+    );
+    let exercise = async {
+        let pending = offer();
+        parked.await.unwrap();
+        project();
+        release.send(()).unwrap();
+        let acknowledged = pending.await.is_ok();
+        finish.cancel();
+        acknowledged
+    };
+    let (result, acknowledged) = tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::join!(biased; consume, exercise)
+    })
+    .await
+    .unwrap();
+    assert_eq!(result, Ok(()));
+    assert!(dropped.load(Ordering::SeqCst));
+    assert!(
+        acknowledged == expected && sent.load(Ordering::SeqCst) == expected,
+        "projected membership still acknowledged={acknowledged} sent={}",
+        sent.load(Ordering::SeqCst),
+    );
 }

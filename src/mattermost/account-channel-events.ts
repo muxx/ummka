@@ -19,6 +19,7 @@ export type ChannelReactionNotice = {
 
 type ChannelAudienceChange =
   | { kind: "membership"; channelId: string; own?: "joined" | "left" }
+  | { kind: "teamDeparture"; teamId: string }
   | { kind: "readingPaused" }
   | { kind: "activeMembersChanged" };
 
@@ -60,6 +61,7 @@ type Packet =
       kind: "audience";
       generation: number;
       socket: string;
+      revision: number;
       change: ChannelAudienceChange;
     };
 type Apply = (
@@ -76,7 +78,7 @@ async function observe(
   apply: Apply,
   signal: AbortSignal,
   onSocket?: (socket: string | null) => void,
-  onAudience?: (change: ChannelAudienceChange) => void,
+  onAudience?: (change: ChannelAudienceChange, revision: number) => void,
 ) {
   if (signal.aborted) return;
   let active = available();
@@ -87,9 +89,11 @@ async function observe(
   const owner = { rid, observer };
   let generation = 0;
   let socket: string | null = null;
+  let audienceRevision = 0;
   function publishSocket(next: string | null) {
     if (socket === next) return;
     socket = next;
+    audienceRevision = 0;
     onSocket?.(next);
   }
   let current: { receipt: string; attempt: AbortController } | undefined;
@@ -139,10 +143,16 @@ async function observe(
       return;
     }
     if (packet.kind === "audience") {
-      if (packet.socket !== socket) return;
+      if (packet.socket !== socket || packet.revision <= audienceRevision)
+        return;
+      if (packet.revision !== audienceRevision + 1) {
+        fail(new Error("Missing channel audience revision"));
+        return;
+      }
       // Audience invalidation cannot wait for an earlier history receipt.
       try {
-        onAudience?.(packet.change);
+        audienceRevision = packet.revision;
+        onAudience?.(packet.change, packet.revision);
       } catch (error) {
         fail(error);
       }
@@ -193,6 +203,7 @@ async function observe(
 /** One subscription per signed window. A remount waits for its cancelled predecessor to close. */
 export function accountChannelEvents(rid: number) {
   let activeSocket: string | null = null;
+  let appliedAudienceRevision = 0;
   let current: { signal: AbortSignal; done: Promise<void> } | undefined;
   function observeChannelEvents(
     apply: Apply,
@@ -217,9 +228,13 @@ export function accountChannelEvents(rid: number) {
         signal,
         (socket) => {
           activeSocket = socket;
+          appliedAudienceRevision = 0;
           onSocket?.(socket);
         },
-        onAudience,
+        (change, revision) => {
+          onAudience?.(change);
+          appliedAudienceRevision = revision;
+        },
       );
     })().finally(() => {
       if (current?.done === done) current = undefined;
@@ -227,12 +242,18 @@ export function accountChannelEvents(rid: number) {
     current = { signal, done };
     return done;
   }
-  function sendTyping(channelId: string, rootId?: string) {
+  function sendTyping(
+    channelId: string,
+    rootId?: string,
+    teamId?: string | null,
+  ) {
     if (!activeSocket || !available()) return Promise.resolve(false);
     return invoke<boolean>("send_channel_typing", {
       rid,
       socket: activeSocket,
+      revision: appliedAudienceRevision,
       channelId,
+      teamId: teamId ?? null,
       rootId: rootId ?? null,
     });
   }

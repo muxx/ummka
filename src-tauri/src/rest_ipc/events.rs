@@ -44,6 +44,7 @@ pub(crate) enum EventPacket {
     Audience {
         generation: u32,
         socket: String,
+        revision: u32,
         change: ChannelAudienceChange,
     },
 }
@@ -63,6 +64,57 @@ struct EventOutput {
     socket: String,
     typing: TypingSlot,
     generation: CancellationToken,
+    revision: u32,
+    pending: Option<PendingTyping>,
+}
+
+struct PendingTyping {
+    channel_id: String,
+    team_id: Option<String>,
+    permit: CancellationToken,
+}
+
+impl EventOutput {
+    fn offer(
+        &mut self,
+        revision: u32,
+        channel_id: String,
+        team_id: Option<String>,
+        root_id: Option<String>,
+    ) -> Option<oneshot::Receiver<()>> {
+        if self.revision != revision || self.generation.is_cancelled() {
+            return None;
+        }
+        let permit = self.generation.child_token();
+        let accepted = self
+            .typing
+            .offer(channel_id.clone(), root_id, permit.clone())?;
+        // The writer only offers another slot once the previous send has ended.
+        self.pending = Some(PendingTyping {
+            channel_id,
+            team_id,
+            permit,
+        });
+        Some(accepted)
+    }
+
+    fn invalidate(&mut self, change: &ChannelAudienceChange) -> Result<u32, EventConnectionError> {
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(EventConnectionError::Protocol(
+                crate::realtime::StreamError::InvalidFrame,
+            ))?;
+        if matches!(change, ChannelAudienceChange::ReadingPaused) {
+            self.generation.cancel();
+        }
+        if let Some(pending) = &self.pending
+            && change.affects(&pending.channel_id, pending.team_id.as_deref())
+        {
+            pending.permit.cancel();
+        }
+        Ok(self.revision)
+    }
 }
 
 impl Drop for EventOutput {
@@ -102,6 +154,14 @@ impl WindowEvents {
         if let Some(listener) = &mut self.listener {
             listener.set_running(self.allowed && listener.foreground);
         }
+    }
+
+    fn typing_output(&mut self, socket: &str) -> Option<&mut EventOutput> {
+        self.listener
+            .as_mut()?
+            .output
+            .as_mut()
+            .filter(|output| output.socket == socket)
     }
 
     fn current(&mut self, id: &str) -> Option<&mut Listener> {
@@ -165,10 +225,15 @@ pub(crate) async fn send_channel_typing<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     socket: String,
+    revision: u32,
     channel_id: String,
+    team_id: Option<String>,
     root_id: Option<String>,
 ) -> Result<bool, ExchangeError> {
     if !crate::rest::is_mattermost_id(&channel_id)
+        || team_id
+            .as_deref()
+            .is_some_and(|id| !crate::rest::is_mattermost_id(id))
         || root_id
             .as_deref()
             .is_some_and(|id| !crate::rest::is_mattermost_id(id))
@@ -178,20 +243,12 @@ pub(crate) async fn send_channel_typing<R: Runtime>(
     let owner = session(&webview, rid)?;
     let accepted = {
         let _open = owner.open_resources()?;
-        let state = owner.events.lock().unwrap();
-        let Some(output) = state
-            .listener
-            .as_ref()
-            .and_then(|listener| listener.output.as_ref())
-        else {
-            return Ok(false);
-        };
-        if output.socket != socket || output.generation.is_cancelled() {
-            return Ok(false);
-        }
-        output
-            .typing
-            .offer(channel_id, root_id, output.generation.clone())
+        owner
+            .events
+            .lock()
+            .unwrap()
+            .typing_output(&socket)
+            .and_then(|output| output.offer(revision, channel_id, team_id, root_id))
     };
     Ok(match accepted {
         Some(sent) => sent.await.is_ok(),
@@ -356,18 +413,18 @@ impl WindowSink {
     fn audience_changed(&self, change: ChannelAudienceChange) -> Result<(), EventConnectionError> {
         let packet = {
             let mut window = self.owner.events.lock().unwrap();
-            window.current(&self.observer).and_then(|listener| {
-                listener.output.as_ref().map(|output| {
-                    if matches!(&change, ChannelAudienceChange::ReadingPaused) {
-                        output.generation.cancel();
-                    }
-                    EventPacket::Audience {
-                        generation: listener.generation,
-                        socket: output.socket.clone(),
-                        change,
-                    }
+            if let Some(listener) = window.current(&self.observer)
+                && let Some(output) = listener.output.as_mut()
+            {
+                Some(EventPacket::Audience {
+                    generation: listener.generation,
+                    socket: output.socket.clone(),
+                    revision: output.invalidate(&change)?,
+                    change,
                 })
-            })
+            } else {
+                None
+            }
         };
         if let Some(packet) = packet {
             self.events
@@ -407,6 +464,8 @@ impl crate::realtime::EventConsumer for WindowSink {
                     socket: Uuid::new_v4().to_string(),
                     typing: typing.clone(),
                     generation: CancellationToken::new(),
+                    revision: 0,
+                    pending: None,
                 });
             EventPacket::Socket {
                 generation: listener.generation,
@@ -432,6 +491,15 @@ impl crate::realtime::EventConsumer for WindowSink {
         {
             self.audience_changed(ChannelAudienceChange::from(&membership))?;
             return Ok(own_membership(membership).map(Address::Membership));
+        }
+        if let Some(team_id) = event
+            .departed_team(&self.account)
+            .map_err(EventConnectionError::Protocol)?
+        {
+            self.audience_changed(ChannelAudienceChange::TeamDeparture {
+                team_id: team_id.to_owned(),
+            })?;
+            return Ok(None);
         }
         if let Some(change) = event.own_draft_change(self.account.user_id())? {
             return Ok(Some(Address::Draft(change)));
@@ -555,3 +623,6 @@ pub(crate) async fn run_channel_observer<R: Runtime>(
         }),
     }
 }
+
+#[cfg(test)]
+mod tests;

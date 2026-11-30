@@ -2398,6 +2398,7 @@ export function ChannelsWorkspace({
       ? (channel?.id ?? null)
       : null,
     online,
+    channel?.kind === "O" || channel?.kind === "P" ? team.id : null,
     sessionIssue,
     () => {
       if (infoOpen) closeInfo();

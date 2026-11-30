@@ -30,6 +30,27 @@ fn optional_id<'a>(
 }
 
 impl ServerEvent {
+    pub(crate) fn departed_team(&self, account: &Account) -> Result<Option<&str>, StreamError> {
+        if self.name != "leave_team" {
+            return Ok(None);
+        }
+        let recipient = optional_id(&self.broadcast, "user_id")?;
+        if recipient.is_some_and(|id| id != account.user_id()) {
+            return Ok(None);
+        }
+        let team = optional_id(&self.data, "team_id")?.ok_or(StreamError::InvalidFrame)?;
+        let subject = optional_id(&self.data, "user_id")?.ok_or(StreamError::InvalidFrame)?;
+        let correctly_routed = match (recipient, optional_id(&self.broadcast, "team_id")?) {
+            (Some(user), None) => user == subject,
+            (None, Some(address)) => address == team,
+            _ => false,
+        };
+        if !correctly_routed || optional_id(&self.broadcast, "channel_id")?.is_some() {
+            return Err(StreamError::InvalidFrame);
+        }
+        Ok(Some(team))
+    }
+
     /// Interpret only membership changes visible to this account. Reading never acknowledges them.
     pub fn channel_membership(
         &self,

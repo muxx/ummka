@@ -4,6 +4,7 @@ import { composerTyping } from "./composer-typing.ts";
 const channelId = "a".repeat(26);
 const second = "b".repeat(26);
 const rootId = "r".repeat(26);
+const teamId = "t".repeat(26);
 
 test("channel and thread share a strict interval, including policy disable/re-enable", async () => {
   const send = vi.fn(async (_channel: string, _root?: string) => true);
@@ -28,12 +29,12 @@ test("channel and thread share a strict interval, including policy disable/re-en
   enabled = false;
   time++;
   await signal({ channelId: second, rootId }, 2);
-  expect(send.mock.calls).toEqual([[channelId, undefined]]);
+  expect(send.mock.calls).toEqual([[channelId, undefined, undefined]]);
   enabled = true;
-  await signal({ channelId: second, rootId }, 2);
+  await signal({ channelId: second, rootId }, 2, teamId);
   expect(send.mock.calls).toEqual([
-    [channelId, undefined],
-    [second, rootId],
+    [channelId, undefined, undefined],
+    [second, rootId, teamId],
   ]);
   await composerTyping(currentPolicy, send, () => time)({ channelId }, 2);
   expect(send).toHaveBeenCalledTimes(3);
@@ -63,8 +64,8 @@ test("a busy or disconnected writer drops the input and the next fresh edit can 
   await signal({ channelId: second, rootId }, 2);
   await signal({ channelId: second, rootId }, 2);
   expect(send.mock.calls).toEqual([
-    [channelId, undefined],
-    [second, rootId],
-    [second, rootId],
+    [channelId, undefined, undefined],
+    [second, rootId, undefined],
+    [second, rootId, undefined],
   ]);
 });

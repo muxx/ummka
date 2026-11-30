@@ -8,6 +8,7 @@ type AudienceValue =
   | { status: "session" }
   | { status: "unauthorized" };
 type Reading = {
+  teamId: string | null;
   value: AudienceValue;
   // A visible value can survive background refresh; a typing decision cannot.
   confirmed: number | undefined;
@@ -68,7 +69,7 @@ function createChannelAudience(account: Account) {
   }
 
   return {
-    view(channelId: string | null, online: boolean) {
+    view(channelId: string | null, online: boolean, teamId: string | null) {
       return {
         snapshot: () =>
           online ? (readings.get(channelId ?? "")?.value ?? loading) : offline,
@@ -77,6 +78,7 @@ function createChannelAudience(account: Account) {
           let reading = readings.get(channelId);
           if (!reading) {
             reading = {
+              teamId,
               value: loading,
               confirmed: undefined,
               revision: 0,
@@ -121,6 +123,11 @@ function createChannelAudience(account: Account) {
       if (own === "joined" && reading.value.status === "denied")
         publish(reading, loading);
       invalidate(channelId);
+    },
+    teamDeparture(teamId: string) {
+      for (const [id, reading] of readings) {
+        if (reading.teamId === teamId) invalidate(id);
+      }
     },
     activeMembersChanged() {
       for (const id of readings.keys()) invalidate(id);

@@ -2714,7 +2714,7 @@ test("only changed nonblank input signals typing at the address of the visible e
   expect(send).not.toHaveBeenCalled();
   fireEvent.change(channelField, { target: { value: "Channel draft" } });
   fireEvent.change(channelField, { target: { value: "Channel draft" } });
-  expect(send.mock.calls).toEqual([[{ channelId: general }, 2]]);
+  expect(send.mock.calls).toEqual([[{ channelId: general }, 2, team.id]]);
   fireEvent.click(
     await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
   );
@@ -2728,6 +2728,7 @@ test("only changed nonblank input signals typing at the address of the visible e
   expect(send).toHaveBeenLastCalledWith(
     { channelId: general, rootId: root.id },
     2,
+    team.id,
   );
   handleEscape();
   fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
@@ -2747,6 +2748,7 @@ test("only changed nonblank input signals typing at the address of the visible e
   expect(send).toHaveBeenLastCalledWith(
     { channelId: design, rootId: outsider.id },
     2,
+    team.id,
   );
   expect(
     account.readChannelMemberCount.mock.calls.filter(([id]) => id === design),

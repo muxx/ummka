@@ -213,10 +213,12 @@ function DraftField({
     conversation,
     keys,
   } = editing;
+  const typingTeam = sendContext?.post.team?.id ?? null;
   useLiveChannelAudience(
     typing,
     online && typing?.composerTyping?.enabled() ? channelId : null,
     online,
+    typingTeam,
     sessionIssue,
   );
   const inactiveField = useRef<HTMLTextAreaElement>(null);
@@ -778,6 +780,7 @@ function DraftField({
               void typing.composerTyping.signal(
                 editor.location,
                 liveChannelAudience(typing).confirmed(channelId),
+                typingTeam,
               );
           }}
           onSelect={(event) => suggestions.select(event.currentTarget)}

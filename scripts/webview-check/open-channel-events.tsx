@@ -703,8 +703,8 @@ async function checkComposerTyping(
     await control("typing-backlog-release");
     await audienceIs(3, "after the event reader catches up");
     edit(reply, "Typing at the refreshed limit");
-    await control("typing-leave");
-    await audienceIs(2, "after the burst member left");
+    await control("typing-team-leave");
+    await audienceIs(2, "after the burst member left the team");
     await control("typing-user-active");
     await audienceIs(3, "after reactivation on the same socket");
     edit(reply, "Typing at the reactivated member limit");

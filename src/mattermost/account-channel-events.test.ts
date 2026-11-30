@@ -76,6 +76,7 @@ test("offline cancels application and an earlier generation cannot acknowledge t
     kind: "audience",
     generation: 0,
     socket: "first-physical-socket",
+    revision: 1,
     change: { kind: "membership", channelId: channel },
   };
   send(audience);
@@ -111,6 +112,10 @@ test("offline cancels application and an earlier generation cannot acknowledge t
     channelId: channel,
     own: "left",
   });
+  send({ ...audience, generation: 2, socket: "second-physical-socket" });
+  expect(audienceChanged).toHaveBeenCalledTimes(2);
+  const direct = "d".repeat(26);
+  expect(await sendTyping(direct, root, null)).toBe(true);
   send({ ...packet, receipt: "new", generation: 2 });
   send({ kind: "cancel", receipt: "old" });
   released.resolve();
@@ -146,7 +151,9 @@ test("offline cancels application and an earlier generation cannot acknowledge t
       {
         rid: 7,
         socket: "first-physical-socket",
+        revision: 0,
         channelId: channel,
+        teamId: null,
         rootId: null,
       },
     ],
@@ -155,7 +162,20 @@ test("offline cancels application and an earlier generation cannot acknowledge t
       {
         rid: 7,
         socket: "second-physical-socket",
+        revision: 0,
         channelId: channel,
+        teamId: null,
+        rootId: root,
+      },
+    ],
+    [
+      "send_channel_typing",
+      {
+        rid: 7,
+        socket: "second-physical-socket",
+        revision: 1,
+        channelId: direct,
+        teamId: null,
         rootId: root,
       },
     ],
@@ -271,8 +291,14 @@ test("ordered subscribers receive the same receipts with or without early audien
       { kind: "activeMembersChanged" },
     ];
     for (const [rid, receive] of receivers)
-      for (const change of changes)
-        receive({ kind: "audience", generation: 0, socket: `${rid}`, change });
+      for (const [index, change] of changes.entries())
+        receive({
+          kind: "audience",
+          generation: 0,
+          socket: `${rid}`,
+          revision: index + 1,
+          change,
+        });
     expect(onAudience.mock.calls).toEqual(changes.map((change) => [change]));
     expect(invoke).not.toHaveBeenCalledWith(
       "acknowledge_channel_notice",

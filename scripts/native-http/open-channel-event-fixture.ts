@@ -369,21 +369,35 @@ export function openChannelEventFixture() {
           "No typing for the thread reply",
         );
         assert.deepEqual(typingActions, ["", typingRoot]);
-      } else if (op === "typing-join" || op === "typing-leave") {
+      } else if (
+        op === "typing-join" ||
+        op === "typing-leave" ||
+        op === "typing-team-leave"
+      ) {
         assert.equal(scenario, "typing");
         assert(socket);
         const baseline = typingReads;
         const joined = op === "typing-join";
+        const teamDeparture = op === "typing-team-leave";
         if (joined)
           assert(respond, "The prior history receipt must still be held");
         typingMembers = joined ? 3 : 2;
         holdTypingStats = joined;
         const changed = eventTextFrame(
           JSON.stringify({
-            event: joined ? "user_added" : "user_removed",
+            event: teamDeparture
+              ? "leave_team"
+              : joined
+                ? "user_added"
+                : "user_removed",
             seq: ++seq,
-            data: { user_id: "v".repeat(26), ...(joined && { team_id: team }) },
-            broadcast: { channel_id: channel },
+            data: {
+              user_id: "v".repeat(26),
+              ...((joined || teamDeparture) && { team_id: team }),
+            },
+            broadcast: teamDeparture
+              ? { team_id: team }
+              : { channel_id: channel },
           }),
         );
         frames.push(changed);

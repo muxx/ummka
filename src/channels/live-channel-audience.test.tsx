@@ -10,6 +10,7 @@ afterEach(cleanup);
 
 const channel = "c".repeat(26);
 const other = "d".repeat(26);
+const team = "t".repeat(26);
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -54,11 +55,18 @@ test("one signed audience is shared, held values cannot outlive membership or th
     ({ open }) => {
       useAccountPostObserver(account, sessionIssue);
       return {
-        main: useLiveChannelAudience(account, channel, true, sessionIssue),
+        main: useLiveChannelAudience(
+          account,
+          channel,
+          true,
+          team,
+          sessionIssue,
+        ),
         details: useLiveChannelAudience(
           account,
           open ? channel : other,
           true,
+          team,
           sessionIssue,
         ),
       };
@@ -115,7 +123,14 @@ test("self-departure and a retired account suppress late counts while a real den
   const { result, rerender } = renderHook(
     ({ account }) => {
       useAccountPostObserver(account, session);
-      return useLiveChannelAudience(account, channel, true, session, denied);
+      return useLiveChannelAudience(
+        account,
+        channel,
+        true,
+        team,
+        session,
+        denied,
+      );
     },
     { initialProps: { account: first.account } },
   );
@@ -156,7 +171,7 @@ test("a replacement signed socket rechecks the count after a denied read", async
   const audience = liveChannelAudience(account);
   const { result } = renderHook(() => {
     useAccountPostObserver(account, sessionIssue);
-    return useLiveChannelAudience(account, channel, true, sessionIssue);
+    return useLiveChannelAudience(account, channel, true, team, sessionIssue);
   });
   const [, , socket, members] = await ready;
   await act(async () => socket?.("first"));
@@ -189,7 +204,7 @@ test("a saturated event reader drops counts until a fresh permit and checks only
   const audience = liveChannelAudience(account);
   const { result } = renderHook(() => {
     useAccountPostObserver(account, sessionIssue);
-    return useLiveChannelAudience(account, channel, true, sessionIssue);
+    return useLiveChannelAudience(account, channel, true, team, sessionIssue);
   });
   const [, , socket, members] = await ready;
   await act(async () => socket?.("before-backlog"));
@@ -228,7 +243,7 @@ test("resuming the writer on the same socket keeps a confirmed departure unavail
   const audience = liveChannelAudience(account);
   const { result } = renderHook(() => {
     useAccountPostObserver(account, sessionIssue);
-    return useLiveChannelAudience(account, channel, true, sessionIssue);
+    return useLiveChannelAudience(account, channel, true, team, sessionIssue);
   });
   const [, , socket, members] = await ready;
   await act(async () => socket?.("before-backlog"));
@@ -249,7 +264,7 @@ test("a replacement socket confirms the count before a stalled old request settl
   const audience = liveChannelAudience(account);
   const { result } = renderHook(() => {
     useAccountPostObserver(account, sessionIssue);
-    return useLiveChannelAudience(account, channel, true, sessionIssue);
+    return useLiveChannelAudience(account, channel, true, team, sessionIssue);
   });
   const [, , socket, members] = await ready;
   await act(async () => socket?.("first"));
@@ -284,5 +299,72 @@ test("a replacement socket confirms the count before a stalled old request settl
       held.resolve(99);
       replacement.resolve(3);
     });
+  }
+});
+
+test("one signed team departure updates only its open public and private audiences on the same socket", async () => {
+  const { account, read, ready } = signedAccount();
+  const privateChannel = "p".repeat(26);
+  const direct = "x".repeat(26);
+  const group = "g".repeat(26);
+  const secondTeam = "y".repeat(26);
+  const audience = liveChannelAudience(account);
+  const sessionIssue = vi.fn();
+  read.mockResolvedValue(3);
+  const view = renderHook(() => {
+    useAccountPostObserver(account, sessionIssue);
+    return {
+      main: useLiveChannelAudience(account, channel, true, team, sessionIssue),
+      reply: useLiveChannelAudience(
+        account,
+        privateChannel,
+        true,
+        team,
+        sessionIssue,
+      ),
+      other: useLiveChannelAudience(
+        account,
+        other,
+        true,
+        secondTeam,
+        sessionIssue,
+      ),
+      direct: useLiveChannelAudience(account, direct, true, null, sessionIssue),
+      group: useLiveChannelAudience(account, group, true, null, sessionIssue),
+    };
+  });
+  const [, , socket, members] = await ready;
+  await act(async () => socket?.("same-socket"));
+  for (const id of [channel, privateChannel, other, direct, group])
+    expect(audience.confirmed(id)).toBe(3);
+  const count = read.mock.calls.length;
+  const held = deferred<number>();
+  read.mockReturnValueOnce(held.promise).mockResolvedValueOnce(2);
+  try {
+    await act(async () => {
+      members?.({ kind: "teamDeparture", teamId: team });
+      expect(audience.confirmed(channel)).toBeUndefined();
+      expect(audience.confirmed(privateChannel)).toBeUndefined();
+    });
+    expect(read.mock.calls.slice(count).map(([id]) => id)).toEqual([
+      channel,
+      privateChannel,
+    ]);
+    expect(view.result.current.main.value).toEqual({
+      status: "ready",
+      value: 3,
+    });
+    expect(view.result.current.reply.value).toEqual({
+      status: "ready",
+      value: 2,
+    });
+    for (const id of [other, direct, group])
+      expect(audience.confirmed(id)).toBe(3);
+    await act(async () => held.resolve(2));
+    expect(audience.confirmed(channel)).toBe(2);
+    expect(audience.confirmed(privateChannel)).toBe(2);
+    expect(read).toHaveBeenCalledTimes(count + 2);
+  } finally {
+    await act(async () => held.resolve(2));
   }
 });

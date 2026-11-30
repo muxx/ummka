@@ -16,12 +16,14 @@ export function useLiveChannelAudience(
   account: WorkspaceConnection | undefined,
   channelId: string | null,
   online: boolean,
+  teamId: string | null,
   sessionIssue: (reason: "session" | "unauthorized") => void,
   denied?: () => void,
 ) {
   const view = useMemo(
-    () => account && liveChannelAudience(account).view(channelId, online),
-    [account, channelId, online],
+    () =>
+      account && liveChannelAudience(account).view(channelId, online, teamId),
+    [account, channelId, online, teamId],
   );
   const value = useSyncExternalStore(
     view?.subscribe ?? noSubscription,

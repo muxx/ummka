@@ -30,8 +30,24 @@ pub(crate) enum ChannelAudienceChange {
         #[serde(skip_serializing_if = "Option::is_none")]
         own: Option<&'static str>,
     },
+    TeamDeparture {
+        team_id: String,
+    },
     ReadingPaused,
     ActiveMembersChanged,
+}
+
+impl ChannelAudienceChange {
+    pub(super) fn affects(&self, channel_id: &str, team_id: Option<&str>) -> bool {
+        match self {
+            Self::Membership {
+                channel_id: changed,
+                ..
+            } => changed == channel_id,
+            Self::TeamDeparture { team_id: changed } => team_id == Some(changed.as_str()),
+            Self::ReadingPaused | Self::ActiveMembersChanged => true,
+        }
+    }
 }
 
 impl From<&ChannelMembershipEvent<'_>> for ChannelAudienceChange {
