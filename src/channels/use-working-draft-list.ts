@@ -16,21 +16,36 @@ export function useObserveWorkingDrafts(
   account: WorkspaceConnection,
   teamId: string,
   files: Pick<ComposerFiles, "readWorkingDrafts"> | null,
-  online: boolean,
-  catalog: TeamSidebar | null,
+  {
+    online,
+    catalog,
+    confirmedCatalog,
+    installation,
+    recheckCatalog,
+  }: {
+    online: boolean;
+    catalog: TeamSidebar | null;
+    confirmedCatalog?: number;
+    installation?: boolean | null;
+    recheckCatalog: () => void;
+  },
 ) {
   const list = useContext(ChannelEventTargetContext)?.workingDrafts;
   const scope = useMemo(
-    () => (files ? { account, teamId, files } : null),
-    [account, teamId, files],
+    () => (files ? { account, teamId, files, recheckCatalog } : null),
+    [account, teamId, files, recheckCatalog],
   );
-  const availability = useEffectEvent(() => ({ online, catalog }));
+  const current = useMemo(
+    () => ({ online, catalog, confirmedCatalog, installation }),
+    [online, catalog, confirmedCatalog, installation],
+  );
+  const availability = useEffectEvent(() => current);
   useLayoutEffect(() => {
     if (scope) return list?.open(scope, availability());
   }, [list, scope]);
   useLayoutEffect(() => {
-    if (scope) list?.setAvailability(scope, { online, catalog });
-  }, [list, scope, online, catalog]);
+    if (scope) list?.setAvailability(scope, current);
+  }, [list, scope, current]);
 }
 
 const ignoreSubscription = () => () => {};

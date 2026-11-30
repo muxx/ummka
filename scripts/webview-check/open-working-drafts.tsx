@@ -90,6 +90,18 @@ export async function checkOpenWorkingDrafts(
     gate.started();
     return Promise.all([value, gate.finished]).then(([snapshot]) => snapshot);
   };
+  function holdNextRead() {
+    let release!: () => void;
+    const held = new Promise<void>((started) => {
+      hold = {
+        started,
+        finished: new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+      };
+    });
+    return { held, release };
+  }
   const control = (step: string) => observe(`working-drafts-${step}`, "");
   const rows = (matches: (view: View["state"]) => boolean, label: string) =>
     waitFor(
@@ -232,22 +244,14 @@ export async function checkOpenWorkingDrafts(
     await control("finish");
     await control("silent");
 
-    let release!: () => void;
-    const held = new Promise<void>((started) => {
-      hold = {
-        started,
-        finished: new Promise<void>((resolve) => {
-          release = resolve;
-        }),
-      };
-    });
+    const warm = holdNextRead();
     current?.reopen();
-    await held;
+    await warm.held;
     check(
       current?.state.value?.drafts[0]?.rootId === rootId,
       "The first warm frame lost its thread draft",
     );
-    release();
+    warm.release();
     await rows(
       ({ value }) =>
         value?.drafts.some(
@@ -256,6 +260,23 @@ export async function checkOpenWorkingDrafts(
             "Notice missed until reopen",
         ) === true,
       "Reopen did not reconcile without an event",
+    );
+    await control("team-denied");
+    const stale = holdNextRead();
+    current?.reopen();
+    await stale.held;
+    await rows(
+      ({ status, value }) => status === "forbidden" && value === null,
+      "A confirmed team refusal must clear rows before held SQLite returns",
+    );
+    stale.release();
+    await control("team-allowed");
+    current?.reopen();
+    await rows(
+      ({ status, value }) =>
+        status === "ready" &&
+        value?.drafts.some((row) => row.rootId === rootId) === true,
+      "A fresh catalog and signed observation must restore the preserved draft",
     );
     await control("disabled");
     current?.reopen();

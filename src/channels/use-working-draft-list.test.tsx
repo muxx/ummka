@@ -20,7 +20,12 @@ const south = "s".repeat(26);
 const channel = "c".repeat(26);
 const fileChannel = "f".repeat(26);
 const rootId = "r".repeat(26);
-const catalog = { version: "fixture-catalog" } as unknown as TeamSidebar;
+function fixtureCatalog(...channels: string[]) {
+  return {
+    data: { channels: channels.map((id) => ({ id, deleteAt: 0 })) },
+  } as TeamSidebar;
+}
+const catalog = fixtureCatalog(channel, fileChannel);
 type Drafts = Awaited<ReturnType<ComposerFiles["readWorkingDrafts"]>>;
 type Row = Drafts["drafts"][number];
 type State = ReturnType<typeof useWorkingDraftList>["state"];
@@ -96,6 +101,8 @@ type Props = {
   files: Pick<ComposerFiles, "readWorkingDrafts"> | null;
   teamId: string;
   catalog: TeamSidebar | null;
+  confirmedCatalog?: number;
+  installation?: boolean | null;
   online: boolean;
   section: boolean;
 };
@@ -103,6 +110,8 @@ type Probe = {
   frame: (state: State) => void;
   observeSection: (state: State) => void;
   keepReopen: (reopen: () => void) => void;
+  keepCatalogOrder: (open: () => number) => void;
+  recheckCatalog: () => void;
   apply: NonNullable<
     ReturnType<typeof useAccountPostObserver>["active"]["current"]
   >["apply"];
@@ -124,13 +133,13 @@ function Section({
 
 function Window({ input, probe }: { input: Props; probe: Probe }) {
   const account = input.signed.account;
-  useObserveWorkingDrafts(
-    account,
-    input.teamId,
-    input.files,
-    input.online,
-    input.catalog,
-  );
+  useObserveWorkingDrafts(account, input.teamId, input.files, {
+    online: input.online,
+    catalog: input.catalog,
+    confirmedCatalog: input.confirmedCatalog,
+    installation: input.installation,
+    recheckCatalog: probe.recheckCatalog,
+  });
   const source = useWorkingDraftList(account, input.teamId);
   probe.frame(source.state);
   useLayoutEffect(
@@ -151,7 +160,8 @@ function App({ input, probe }: { input: Props; probe: Probe }) {
   const observer = useAccountPostObserver(account, probe.sessionIssue);
   useLayoutEffect(() => {
     observer.active.current = { signal: account.lifetime, apply: probe.apply };
-  }, [observer.active, account, probe]);
+    probe.keepCatalogOrder(observer.workingDrafts.beginCatalogRead);
+  }, [observer.active, observer.workingDrafts, account, probe]);
   return (
     <ChannelEventTargetContext.Provider value={observer}>
       <Window input={input} probe={probe} />
@@ -169,16 +179,22 @@ function open(
     files: storage.owner,
     teamId: north,
     catalog: initialCatalog,
+    installation: true,
     online: true,
     section: false,
   };
   let reopen = () => {};
+  let beginCatalog = () => 0;
   const probe = {
     frame: vi.fn<(state: State) => void>(),
     observeSection: vi.fn<(state: State) => void>(),
     keepReopen(open: () => void) {
       reopen = open;
     },
+    keepCatalogOrder(begin: () => number) {
+      beginCatalog = begin;
+    },
+    recheckCatalog: vi.fn(),
     apply: vi.fn<Probe["apply"]>().mockResolvedValue(undefined),
     sessionIssue: vi.fn(),
   };
@@ -189,6 +205,7 @@ function open(
     account,
     storage,
     reopen: () => reopen(),
+    beginCatalog: () => beginCatalog(),
     state: () => probe.frame.mock.lastCall?.[0],
     change(next: Partial<Props>) {
       props = { ...props, ...next };
@@ -220,6 +237,7 @@ test("badge and section use the same scoped snapshot; local writes and section s
   expect(account.refresh).toHaveBeenCalledExactlyOnceWith(
     north,
     expect.any(AbortSignal),
+    expect.objectContaining({ installation: true }),
   );
   const root = row("Thread draft", 30, { rootId });
   const picked = row("", 20, { channelId: fileChannel, fileCount: 1 });
@@ -396,4 +414,101 @@ test("revoked rows and foreign teams stay hidden after late results and a retire
     expect(state()).toEqual({ status: "ready", value: known([]) }),
   );
   expect(peer.observe).toHaveBeenCalledOnce();
+});
+
+test("a committed team refusal hides old local rows during a held SQLite read and offline", async () => {
+  const local = row("Stored in the private team", 10);
+  const { account, storage, state, reopen, beginCatalog, change } = open(
+    signed(),
+    files(known([local])),
+  );
+  await waitFor(() => expect(state()?.status).toBe("ready"));
+  const startedBeforeDenial = beginCatalog();
+  const heldRead = deferred<Drafts>();
+  const heldRequest = deferred<boolean>();
+  storage.read.mockReturnValueOnce(heldRead.promise);
+  account.refresh.mockReturnValueOnce(heldRequest.promise);
+  act(reopen);
+  const report = account.refresh.mock.calls[1]?.[2]?.published;
+  expect(report).toBeTypeOf("function");
+  act(() => report?.("forbidden"));
+  expect(state()).toEqual({ status: "forbidden", value: null });
+
+  storage.read.mockResolvedValue({
+    ...known([local]),
+    server: { kind: "forbidden" },
+  });
+  await act(async () => heldRequest.resolve(true));
+  await act(async () => heldRead.resolve(known([local])));
+  change({ online: false, confirmedCatalog: startedBeforeDenial });
+  expect(state()).toEqual({ status: "forbidden", value: null });
+
+  storage.read.mockResolvedValue(known([local]));
+  change({ online: true });
+  await waitFor(() => expect(account.refresh).toHaveBeenCalledTimes(3));
+  expect(state()).toEqual({ status: "forbidden", value: null });
+  change({
+    catalog: fixtureCatalog(channel),
+    confirmedCatalog: beginCatalog(),
+  });
+  await waitFor(() =>
+    expect(state()).toEqual({ status: "ready", value: known([local]) }),
+  );
+});
+
+test("a missed join recovers only after directory membership is proved by a newer catalog request", async () => {
+  const local = row("Returned member", 10);
+  const { account, state, recheckCatalog, beginCatalog, change, reopen } = open(
+    signed(),
+    files(known([local])),
+  );
+  await waitFor(() => expect(state()?.status).toBe("ready"));
+  const stale = beginCatalog();
+  const [receive, owner] = account.observe.mock.calls[0];
+  const left = {
+    kind: "ownChannelMembership",
+    change: "left",
+    channelId: channel,
+  } as const;
+  await act(async () => receive(left, owner));
+  expect(recheckCatalog).toHaveBeenCalledOnce();
+  expect(state()?.value?.drafts).toEqual([]);
+  change({ catalog: fixtureCatalog(channel), confirmedCatalog: stale });
+  await act(async () => receive({ kind: "reconcile" }, owner));
+  expect(state()?.value?.drafts).toEqual([]);
+  change({
+    catalog: fixtureCatalog(fileChannel),
+    confirmedCatalog: beginCatalog(),
+  });
+  act(reopen);
+  expect(state()?.value?.drafts).toEqual([]);
+
+  // The earlier replay can still arrive after membership has been restored.
+  const beganBeforeReplay = beginCatalog();
+  await act(async () => receive(left, owner));
+  change({
+    catalog: fixtureCatalog(channel),
+    confirmedCatalog: beganBeforeReplay,
+  });
+  expect(state()?.value?.drafts).toEqual([]);
+  change({
+    catalog: fixtureCatalog(channel),
+    confirmedCatalog: beginCatalog(),
+  });
+  await waitFor(() => expect(state()?.value?.drafts).toEqual([local]));
+});
+
+test("passive opening shares the fresh workspace installation policy; an explicit reopen rechecks it", async () => {
+  const { account, state, change, reopen } = open(
+    signed(),
+    files(known([])),
+    null,
+  );
+  change({ installation: undefined, catalog });
+  expect(account.refresh).not.toHaveBeenCalled();
+  change({ installation: false });
+  await waitFor(() => expect(state()?.status).toBe("ready"));
+  expect(account.refresh.mock.calls[0]?.[2]?.installation).toBe(false);
+  act(reopen);
+  expect(account.refresh.mock.calls[1]?.[2]?.installation).toBeUndefined();
 });

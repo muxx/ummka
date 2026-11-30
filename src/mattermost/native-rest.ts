@@ -513,6 +513,7 @@ export async function openAccountRestConnection(
   }
   let latestPolicyRead: symbol | undefined;
   let liveFileUpload: ServerPolicy["fileUpload"];
+  let liveSyncedDrafts: ServerPolicy["syncedDraftsAllowed"];
   let liveOwnProfilePolicy: OwnProfilePolicy | undefined;
   function retainedOwnPostCommit(
     load: number,
@@ -1508,12 +1509,16 @@ export async function openAccountRestConnection(
     readWorkspaceSettings() {
       return readWhileOpen(async (): Promise<SavedWorkspaceSettings> => {
         const saved = await readWorkspaceSettings();
-        return saved.server && liveFileUpload
-          ? {
-              ...saved,
+        return {
+          ...saved,
+          ...(saved.server &&
+            liveFileUpload && {
               server: { ...saved.server, fileUpload: liveFileUpload },
-            }
-          : saved;
+            }),
+          ...(liveSyncedDrafts !== undefined && {
+            syncedDraftsAllowed: liveSyncedDrafts,
+          }),
+        };
       });
     },
     subscribeToWorkspacePreferences(listener: () => void) {
@@ -1632,6 +1637,7 @@ export async function openAccountRestConnection(
               load,
               {
                 server: { fileUpload, ...server },
+                syncedDraftsAllowed,
                 eventAddress,
                 typing,
                 ownProfilePolicy,
@@ -1647,7 +1653,15 @@ export async function openAccountRestConnection(
                   eventAddress,
                 },
               );
-              return route && { route, fileUpload, typing, ownProfilePolicy };
+              return (
+                route && {
+                  route,
+                  fileUpload,
+                  syncedDraftsAllowed,
+                  typing,
+                  ownProfilePolicy,
+                }
+              );
             },
             (load) =>
               invoke<void>("cancel_workspace_policy_load", { rid, load }),
@@ -1657,6 +1671,7 @@ export async function openAccountRestConnection(
       if (!published) return false;
       if (!retired && latestPolicyRead === read && !signal?.aborted) {
         liveFileUpload = published.fileUpload;
+        liveSyncedDrafts = published.syncedDraftsAllowed;
         liveOwnProfilePolicy = published.ownProfilePolicy;
         onEventRoute?.(published.route, published.typing);
       }

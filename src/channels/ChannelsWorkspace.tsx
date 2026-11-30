@@ -315,6 +315,7 @@ export function ChannelsWorkspace({
   const readingReturn = workspace.messages.readingReturn;
   const text = workspaceCopy[language];
   const events = useContext(ChannelEventTargetContext);
+  const workingDrafts = events?.workingDrafts;
   const eventSlot = events?.active;
   const retryEvents = events?.retry;
   const eventThread = useRef<ReturnType<typeof openThreadReplyWindow> | null>(
@@ -587,11 +588,13 @@ export function ChannelsWorkspace({
   const sidebarReadAttempt = useRef(0);
   const refresh = useCallback(
     async (signal: AbortSignal) => {
-      const attempt = ++sidebarReadAttempt.current;
+      const attempt =
+        workingDrafts?.beginCatalogRead() ?? sidebarReadAttempt.current + 1;
+      sidebarReadAttempt.current = attempt;
       const stored = await connection.refreshTeamSidebar(team.id, signal);
       return stored ? attempt : undefined;
     },
-    [connection, team.id],
+    [connection, team.id, workingDrafts],
   );
   const directory = useWorkspaceRead(directoryScope, online, read, refresh);
   const roles = useTeamRoles(
@@ -615,8 +618,19 @@ export function ChannelsWorkspace({
     connection,
     team.id,
     directoryDenied ? null : composerFiles,
-    online,
-    published,
+    {
+      online,
+      catalog: published,
+      confirmedCatalog: directory.confirmation,
+      installation:
+        policy.server.status === "ready"
+          ? (policy.server.value?.syncedDraftsAllowed ?? null)
+          : policy.server.status === "loading" ||
+              policy.server.status === "refreshing"
+            ? undefined
+            : null,
+      recheckCatalog: directory.retry,
+    },
   );
   const publishedChannels = published?.data.channels;
   const publishedChannelIds = useMemo(

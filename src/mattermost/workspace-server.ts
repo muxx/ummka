@@ -83,6 +83,13 @@ export function loadWorkspaceConfiguration(
         ] as const);
         return {
           ownProfileConfig: response.raw.status === 200 ? data : undefined,
+          syncedDraftsAllowed:
+            response.raw.status === 200 &&
+            (data.AllowSyncedDrafts === undefined ||
+              data.AllowSyncedDrafts === "false" ||
+              data.AllowSyncedDrafts === "true")
+              ? data.AllowSyncedDrafts === "true"
+              : undefined,
           policy: {
             ...policy,
             ScheduledPosts: data.ScheduledPosts,
@@ -128,6 +135,9 @@ export function loadWorkspaceConfiguration(
     ]);
     return {
       server: workspaceServerPolicy(settings.policy, license, platform),
+      ...(settings.syncedDraftsAllowed !== undefined && {
+        syncedDraftsAllowed: settings.syncedDraftsAllowed,
+      }),
       eventAddress: settings.eventAddress,
       typing: settings.typing,
       ...(settings.ownProfileConfig && {

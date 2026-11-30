@@ -55,7 +55,7 @@ export function useAccountPostObserver(
       )
         scheduledPosts.invalidate(current);
       if (notice.kind === "ownDraftChange" || notice.kind === "reconcile")
-        workingDrafts.invalidate(current);
+        workingDrafts.invalidate(current, notice.kind === "reconcile");
       if (notice.kind === "ownChannelMembership")
         workingDrafts.membership(
           current,

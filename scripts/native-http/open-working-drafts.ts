@@ -19,8 +19,10 @@ export function openWorkingDraftsFixture(owner: string) {
   let upgrades = 0;
   let sequence = 0;
   let reads = 0;
+  let configReads = 0;
   let queued = 0;
   let sync = true;
+  let access = true;
   let remote: object | undefined;
   let heldDraft: (() => void) | undefined;
   let heldPost: (() => void) | undefined;
@@ -112,7 +114,12 @@ export function openWorkingDraftsFixture(owner: string) {
       if (path === `users/me/teams/${team}/drafts`) {
         assert.equal(req.method, "GET");
         assert(!heldDraft, "Overlapping signed draft requests");
-        assert(++reads <= 5, "Unexpected repeated draft request");
+        assert(++reads <= 7, "Unexpected repeated draft request");
+        if (!access)
+          return respond(
+            { status_code: 403, id: "api.context.permissions.app_error" },
+            403,
+          );
         if (reads === 2) {
           const stale = draft("Intermediate device edit", 2);
           heldDraft = () => respond([stale]);
@@ -121,7 +128,8 @@ export function openWorkingDraftsFixture(owner: string) {
         }
         return rows();
       }
-      if (path === "config/client")
+      if (path === "config/client") {
+        configReads++;
         return respond({
           AllowSyncedDrafts: String(sync),
           CollapsedThreads: "always_on",
@@ -131,6 +139,7 @@ export function openWorkingDraftsFixture(owner: string) {
           MaxFileSize: "10485760",
           WebsocketURL: "",
         });
+      }
       if (path === "license/client") return respond({ IsLicensed: "false" });
       if (path === "users/me/teams")
         return respond([
@@ -282,6 +291,11 @@ export function openWorkingDraftsFixture(owner: string) {
       switch (step.slice("working-drafts-".length)) {
         case "local":
           assert.equal(reads, 1);
+          assert.equal(
+            configReads,
+            2,
+            "Only workspace policy and managed categories read config at initial entry",
+          );
           break;
         case "saved":
           await until(() => Boolean(socket));
@@ -318,6 +332,12 @@ export function openWorkingDraftsFixture(owner: string) {
         case "silent":
           remote = draft("Notice missed until reopen", 4);
           break;
+        case "team-denied":
+          access = false;
+          break;
+        case "team-allowed":
+          access = true;
+          break;
         case "queued":
           await until(() => Boolean(heldPost));
           assert.equal(reads, 4);
@@ -331,16 +351,21 @@ export function openWorkingDraftsFixture(owner: string) {
           break;
         case "verify":
           assert.equal(upgrades, 1);
-          assert.equal(reads, 5);
+          assert.equal(reads, 7);
           assert.equal(queued, 1);
           console.log(
-            "Open working drafts verified one socket, 5 draft GETs, and one queued post.",
+            "Open working drafts verified one socket, 7 draft GETs, one queued post, and team access recovery.",
           );
           break;
         default:
           throw Error(`Unknown working draft fixture step: ${step}`);
       }
-      console.log("Open working drafts:", step, { reads, upgrades, queued });
+      console.log("Open working drafts:", step, {
+        reads,
+        upgrades,
+        queued,
+        configReads,
+      });
       return true;
     },
   };

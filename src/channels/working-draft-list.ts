@@ -9,10 +9,27 @@ type Account = Pick<
 >;
 type Files = Pick<ComposerFiles, "readWorkingDrafts">;
 type Drafts = Awaited<ReturnType<Files["readWorkingDrafts"]>>;
-type Scope = { account: Account; teamId: string; files: Files };
-type Availability = { online: boolean; catalog: TeamSidebar | null };
-type Status = "loading" | "refreshing" | "ready" | "offline" | "failed";
+type Scope = {
+  account: Account;
+  teamId: string;
+  files: Files;
+  recheckCatalog: () => void;
+};
+type Availability = {
+  online: boolean;
+  catalog: TeamSidebar | null;
+  confirmedCatalog?: number;
+  installation?: boolean | null;
+};
+type Status =
+  | "loading"
+  | "refreshing"
+  | "ready"
+  | "offline"
+  | "forbidden"
+  | "failed";
 type Snapshot = { value: Drafts | null; status: Status };
+type Refresh = "workspace" | "signed";
 
 export const loadingWorkingDrafts: Snapshot = {
   value: null,
@@ -23,9 +40,10 @@ type OpenList = {
   scope: Scope;
   availability: Availability;
   value: Drafts | null;
+  serverState?: Drafts["server"]["kind"];
   reading: boolean;
   readNeeded: boolean;
-  refreshNeeded: boolean;
+  refreshNeeded?: Refresh;
   readFailed: boolean;
   refreshFailed: boolean;
   unsubscribe?: () => void;
@@ -36,7 +54,14 @@ export function createWorkingDraftList(
   sessionIssue: (issue: "session" | "unauthorized") => void,
 ) {
   let active: OpenList | undefined;
-  let observation: { account: Account; denied: Set<string> } | undefined;
+  let observation:
+    | {
+        account: Account;
+        channels: Map<string, number>;
+        teams: Map<string, number>;
+      }
+    | undefined;
+  let catalogOrder = 0;
   let request: { list: OpenList; controller: AbortController } | undefined;
   let snapshot: Snapshot | undefined;
   const listeners = new Set<() => void>();
@@ -47,7 +72,12 @@ export function createWorkingDraftList(
 
   function publish(list: OpenList) {
     if (active !== list) return;
-    const denied = observation?.denied;
+    if (observation?.teams.has(list.scope.teamId)) {
+      snapshot = { value: null, status: "forbidden" };
+      notify();
+      return;
+    }
+    const denied = observation?.channels;
     const drafts = list.value;
     const visible = denied?.size
       ? drafts?.drafts.filter((row) => !denied.has(row.channelId))
@@ -58,7 +88,13 @@ export function createWorkingDraftList(
         : null;
     let status: Status;
     if (!list.availability.online) status = "offline";
-    else if (list.readFailed || list.refreshFailed) status = "failed";
+    else if (
+      list.readFailed ||
+      list.refreshFailed ||
+      (list.refreshNeeded === "workspace" &&
+        list.availability.installation === null)
+    )
+      status = "failed";
     else if (value === null) status = "loading";
     else if (list.reading || request?.list === list || list.refreshNeeded)
       status = "refreshing";
@@ -90,6 +126,24 @@ export function createWorkingDraftList(
     publish(list);
   }
 
+  function applyDrafts(list: OpenList, drafts: Drafts) {
+    list.serverState ??= drafts.server.kind;
+    const team = list.scope.teamId;
+    const teams = observation?.teams;
+    const denied = teams?.get(team);
+    if (drafts.server.kind === "forbidden") {
+      if (denied === undefined) {
+        teams?.set(team, catalogOrder);
+        list.serverState = "forbidden";
+      }
+      list.value = null;
+    } else {
+      const confirmed = list.availability.confirmedCatalog ?? 0;
+      if (denied !== undefined && confirmed > denied) teams?.delete(team);
+      list.value = drafts;
+    }
+  }
+
   async function read(list: OpenList) {
     list.reading = true;
     const { files, teamId } = list.scope;
@@ -99,7 +153,7 @@ export function createWorkingDraftList(
         try {
           const drafts = await files.readWorkingDrafts(teamId);
           if (active !== list || list.readNeeded) continue;
-          list.value = drafts;
+          applyDrafts(list, drafts);
           list.readFailed = false;
         } catch (error) {
           if (!list.readNeeded) fail(list, "storage", error);
@@ -116,10 +170,24 @@ export function createWorkingDraftList(
     if (!list.reading) void read(list);
   }
 
-  async function refresh(list: OpenList, signal: AbortSignal) {
+  async function refresh(
+    list: OpenList,
+    signal: AbortSignal,
+    installation?: boolean,
+  ) {
     const { account, teamId } = list.scope;
     try {
-      await account.refreshStoredSyncedDrafts(teamId, signal);
+      await account.refreshStoredSyncedDrafts(teamId, signal, {
+        installation,
+        published(kind) {
+          if (active !== list || signal.aborted) return;
+          list.serverState = kind;
+          if (kind !== "forbidden") return;
+          observation?.teams.set(teamId, catalogOrder);
+          list.value = null;
+          publish(list);
+        },
+      });
       if (active !== list || signal.aborted) return;
       list.refreshFailed = false;
       // Even a superseded ticket can leave a newer signed snapshot in SQLite.
@@ -142,16 +210,52 @@ export function createWorkingDraftList(
       !list.availability.catalog
     )
       return;
-    list.refreshNeeded = false;
+    const refreshMode = list.refreshNeeded;
+    const installation = list.availability.installation;
+    if (refreshMode === "workspace" && installation == null) return;
+    list.refreshNeeded = undefined;
     const controller = new AbortController();
     request = { list, controller };
     publish(list);
-    void refresh(list, controller.signal);
+    void refresh(
+      list,
+      controller.signal,
+      refreshMode === "workspace" ? (installation ?? undefined) : undefined,
+    );
   }
 
-  function refreshAgain(list: OpenList) {
-    list.refreshNeeded = true;
+  function refreshAgain(list: OpenList, mode: Refresh) {
+    if (list.refreshNeeded !== "signed") list.refreshNeeded = mode;
     startRefresh();
+  }
+
+  function updateCatalogTrust(list: OpenList) {
+    const { catalog, confirmedCatalog } = list.availability;
+    if (!catalog || confirmedCatalog === undefined) return;
+    const { channels, teams } = observation ?? {};
+    if (channels?.size)
+      for (const channel of catalog.data.channels) {
+        const blocked = channels.get(channel.id);
+        if (
+          blocked !== undefined &&
+          confirmedCatalog > blocked &&
+          !channel.deleteAt
+        )
+          channels.delete(channel.id);
+      }
+    const denied = teams?.get(list.scope.teamId);
+    if (
+      denied !== undefined &&
+      confirmedCatalog > denied &&
+      request?.list !== list &&
+      list.serverState === "forbidden"
+    )
+      refreshAgain(list, "workspace");
+  }
+
+  function recheckAccess(list: OpenList) {
+    if (observation?.teams.has(list.scope.teamId) || observation?.channels.size)
+      list.scope.recheckCatalog();
   }
 
   function selected(account: Account, teamId: string) {
@@ -161,19 +265,26 @@ export function createWorkingDraftList(
   }
 
   return {
+    beginCatalogRead() {
+      return ++catalogOrder;
+    },
     open(scope: Scope, availability: Availability) {
       if (active) stop(active);
       const { account } = scope;
       if (account.lifetime.aborted) return;
       if (observation?.account !== scope.account)
-        observation = { account: scope.account, denied: new Set() };
+        observation = {
+          account: scope.account,
+          teams: new Map(),
+          channels: new Map(),
+        };
       const list: OpenList = {
         scope,
         availability,
         value: null,
         reading: false,
         readNeeded: false,
-        refreshNeeded: availability.online,
+        refreshNeeded: availability.online ? "workspace" : undefined,
         readFailed: false,
         refreshFailed: false,
       };
@@ -190,6 +301,7 @@ export function createWorkingDraftList(
         unsubscribe();
         account.lifetime.removeEventListener("abort", closed);
       };
+      updateCatalogTrust(list);
       publish(list);
       readAgain(list);
       startRefresh();
@@ -201,33 +313,59 @@ export function createWorkingDraftList(
       const previous = list.availability;
       list.availability = availability;
       if (previous.catalog !== availability.catalog) readAgain(list);
+      if (previous.confirmedCatalog !== availability.confirmedCatalog) {
+        updateCatalogTrust(list);
+        readAgain(list);
+      }
       if (previous.online !== availability.online) {
-        if (availability.online) list.refreshNeeded = true;
+        if (availability.online) list.refreshNeeded ??= "workspace";
         else if (request?.list === list) request.controller.abort();
         publish(list);
       }
+      if (
+        previous.installation !== availability.installation &&
+        availability.installation !== undefined
+      ) {
+        list.refreshNeeded ??= "workspace";
+        if (availability.installation === null) publish(list);
+      }
       startRefresh();
     },
-    invalidate(account: Account) {
-      if (active?.scope.account === account) refreshAgain(active);
+    invalidate(account: Account, reconcile: boolean) {
+      if (active?.scope.account !== account) return;
+      if (reconcile) recheckAccess(active);
+      // A workspace refresh already checks the current signed settings.
+      const mode =
+        reconcile &&
+        (active.refreshNeeded === "workspace" ||
+          active.availability.installation === false)
+          ? "workspace"
+          : "signed";
+      refreshAgain(active, mode);
     },
     membership(account: Account, channelId: string, joined: boolean) {
       if (observation?.account !== account) {
         if (active) return;
-        observation = { account, denied: new Set() };
+        observation = { account, teams: new Map(), channels: new Map() };
       }
-      if (joined) observation.denied.delete(channelId);
-      else observation.denied.add(channelId);
-      if (active?.scope.account === account) {
-        if (!joined) publish(active);
-        readAgain(active);
-      }
+      if (joined && !observation.channels.has(channelId)) return;
+      if (!joined) observation.channels.set(channelId, catalogOrder);
+      if (active?.scope.account !== account) return;
+      if (!joined) publish(active);
+      if (
+        joined ||
+        active.availability.catalog?.data.channels.some(
+          ({ id }) => id === channelId,
+        )
+      )
+        active.scope.recheckCatalog();
     },
     reopen(account: Account, teamId: string) {
       const list = selected(account, teamId);
       if (!list) return;
+      recheckAccess(list);
       readAgain(list);
-      refreshAgain(list);
+      refreshAgain(list, "signed");
     },
     getSnapshot(account: Account, teamId: string) {
       return selected(account, teamId) ? snapshot : undefined;
