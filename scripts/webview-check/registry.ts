@@ -120,7 +120,8 @@ export async function resumeRegistryCheck(): Promise<boolean> {
         base === root
           ? Object.keys(saved.profiles).length !== 0
           : saved.usernames.fixture !== firstId ||
-            saved.profiles[firstId]?.username !== "fixture"
+            saved.profiles[firstId]?.username !== "fixture" ||
+            saved.profiles[firstId]?.timeZone !== "Asia/Tokyo"
       )
         throw Error("offline profile directory changed after process restart");
       await checkDraftRestore(recovered, base !== root);

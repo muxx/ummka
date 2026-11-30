@@ -1821,13 +1821,20 @@ export function webviewServers(
         "fixture",
       ]);
       visits.push("profiles-by-name");
-      res
-        .writeHead(200, { "Content-Type": "application/json" })
-        .end(
-          JSON.stringify([
-            { id: userId, username: "fixture", last_picture_update: -23 },
-          ]),
-        );
+      res.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify([
+          {
+            id: userId,
+            username: "fixture",
+            last_picture_update: -23,
+            timezone: {
+              useAutomaticTimezone: "true",
+              automaticTimezone: "Asia/Tokyo",
+              manualTimezone: "UTC",
+            },
+          },
+        ]),
+      );
       return;
     }
     if (url.pathname === `/team/chat/api/v4/users/${userId}/image`) {

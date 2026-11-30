@@ -3,6 +3,7 @@ import {
   type User,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
+import { selectedProfileTimezone } from "./profile-timezone.ts";
 
 export async function readSearchProfile(
   config: Configuration,
@@ -26,11 +27,7 @@ export async function readSearchTimezone(
 }
 
 export function profileSearchTimezone(user: User) {
-  const timezone = user.timezone;
-  const selected =
-    timezone?.useAutomaticTimezone === "true"
-      ? timezone.automaticTimezone
-      : timezone?.manualTimezone;
+  const selected = selectedProfileTimezone(user);
   if (selected !== undefined && typeof selected !== "string")
     throw new TypeError("Invalid profile timezone.");
   return selected || "UTC";

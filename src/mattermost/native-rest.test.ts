@@ -980,6 +980,67 @@ test.each(["failure", "abort", "close"] as const)(
   },
 );
 
+test("a late peer timezone from a retired account cannot reach another account's profile store", async () => {
+  const firstUser = "a".repeat(26);
+  const secondUser = "b".repeat(26);
+  const peer = "p".repeat(26);
+  const base = "https://chat.example.test";
+  const calendarProfile = (manualTimezone: string) => ({
+    id: peer,
+    username: "peer",
+    updateAt: 1,
+    timezone: { useAutomaticTimezone: "false", manualTimezone },
+  });
+  let publish!: (users: User[]) => void;
+  const held = new Promise<User[]>((resolve) => {
+    publish = resolve;
+  });
+  const read = vi
+    .spyOn(UsersApi.prototype, "getUsersByIds")
+    .mockReturnValueOnce(held)
+    .mockResolvedValueOnce([calendarProfile("UTC")]);
+  ipc.mockResolvedValueOnce(41).mockResolvedValueOnce(51);
+  const first = await openAccountRestConnection(base, firstUser);
+  const query = { ids: [peer], usernames: [] };
+  const old = first.refreshSavedProfiles(query);
+  try {
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+    ipc.mockResolvedValueOnce(undefined);
+    await first.close();
+    expect(read.mock.calls[0][1]).toMatchObject({ signal: { aborted: true } });
+    const saved = {
+      ...channelProfile(calendarProfile("UTC")),
+      nameObservation: "52",
+    };
+    ipc
+      .mockResolvedValueOnce(42)
+      .mockResolvedValueOnce(52)
+      .mockResolvedValueOnce([saved]);
+    const next = await openAccountRestConnection(base, secondUser);
+    await expect(next.refreshSavedProfiles(query)).resolves.toEqual([saved]);
+    expect(saved.timeZone).toBe("UTC");
+    publish([calendarProfile("Asia/Tokyo")]);
+    await expect(old).rejects.toBe("cancelled");
+    expect(
+      ipc.mock.calls.filter(
+        ([command]) => command === "store_channel_profiles",
+      ),
+    ).toEqual([
+      [
+        "store_channel_profiles",
+        {
+          rid: 42,
+          load: 52,
+          profiles: [channelProfile(calendarProfile("UTC"))],
+        },
+      ],
+    ]);
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    read.mockRestore();
+  }
+});
+
 test("reports a native write failure and cancellation after a committed profile write", async () => {
   ipc.mockResolvedValueOnce(9);
   const account = await openAccountRestConnection(
