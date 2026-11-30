@@ -4268,7 +4268,9 @@ test("the reaction palette marks only its actual source when both panes show the
   onTestFinished,
 }) => {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
-  onTestFinished(() => vi.unstubAllGlobals());
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
   mount(true, true, {
     directoryPermissions: ["add_reaction", "remove_reaction"],
     reactions: [fixtureReaction(root.id, "eyes", foreign)],
@@ -4285,6 +4287,7 @@ test("the reaction palette marks only its actual source when both panes show the
   for (const [row, selector] of [
     [channel, ".post-reaction-add"],
     [thread, ".post-reaction-palette"],
+    [thread, ".timeline-post-actions"],
   ] as const) {
     const opener = row.querySelector<HTMLButtonElement>(selector);
     if (!opener) throw Error("Missing reaction picker action");
@@ -4292,8 +4295,17 @@ test("the reaction palette marks only its actual source when both panes show the
       new DOMRect(0, 0, 28, 28),
     ] as unknown as DOMRectList);
     fireEvent.click(opener);
+    const fromMenu = selector === ".timeline-post-actions";
+    if (fromMenu) {
+      const menu = await screen.findByRole("dialog", {
+        name: "Message actions",
+      });
+      fireEvent.click(
+        within(menu).getByRole("button", { name: "Add reaction" }),
+      );
+    }
     const palette = await screen.findByRole("dialog", { name: "Add reaction" });
-    expect(opener.getAttribute("aria-expanded")).toBe("true");
+    expect(opener.getAttribute("aria-expanded")).toBe(String(!fromMenu));
     expect(
       Array.from(document.querySelectorAll("[data-reaction-palette-open]")),
     ).toEqual([opener]);
