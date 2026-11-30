@@ -51,6 +51,7 @@ export function recipientWindowFixture() {
   const visibility: { selfOpenedAt?: string } = {};
   const prefix = "/recipient-window/api/v4/";
   const browserToken = "fixture-recipient-window";
+  const participantPath = `users/${peer}`;
   const visits: string[] = [];
   let created = false;
   let refreshFailed = false;
@@ -63,6 +64,12 @@ export function recipientWindowFixture() {
     async confirmRemote() {
       await checked;
       signals.emit("eligible");
+    },
+    async waitForParticipantRead() {
+      if (visits.includes(participantPath)) return;
+      await once(signals, "participant-read", {
+        signal: AbortSignal.timeout(5000),
+      });
     },
     async serve(req: IncomingMessage, res: ServerResponse, url: URL) {
       if (!url.pathname.startsWith(prefix)) return false;
@@ -85,10 +92,12 @@ export function recipientWindowFixture() {
           FeatureFlagEnableSharedChannelsDMs: "true",
         });
       }
-      if (path === `users/${peer}`) {
+      if (path === participantPath) {
         assert.equal(req.method, "GET");
         assert.equal(url.search, "");
-        return send(people[1]);
+        send(people[1]);
+        signals.emit("participant-read");
+        return true;
       }
       if (path === "users") {
         assert.equal(req.method, "GET");
@@ -286,7 +295,7 @@ export function recipientWindowFixture() {
         1,
       );
       assert.equal(visits.filter((path) => path === "users/search").length, 1);
-      assert.equal(visits.filter((path) => path === `users/${peer}`).length, 1);
+      assert.equal(visits.filter((path) => path === participantPath).length, 1);
       assert.ok(
         visits.includes(remoteCheck),
         "Recipient picker did not check the remote recipient",
