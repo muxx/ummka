@@ -1,0 +1,8 @@
+The Android card image reader contains libwebp decode and demux and the skcms
+ICC converter. Their copyrights and license terms are included here.
+
+libwebp is from the WebM Project. See libwebp-COPYING and libwebp-PATENTS.
+https://chromium.googlesource.com/webm/libwebp/
+
+skcms is from the Skia project. See skcms-LICENSE.
+https://skia.googlesource.com/skcms/

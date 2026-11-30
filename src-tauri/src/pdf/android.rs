@@ -1,4 +1,4 @@
-use super::{Page, PageSize, PdfError, Region, raster};
+use super::{CardFrame, Page, PageSize, PdfError, Region, raster};
 use jni::{
     Env, EnvUnowned, JavaVM,
     errors::{Result as JniResult, ThrowRuntimeExAndDefault},
@@ -48,25 +48,46 @@ fn text<'local>(env: &mut Env<'local>, value: JObject<'local>) -> JniResult<Stri
 }
 
 pub(crate) fn image_pixels(file: File, width: i32, height: i32) -> Result<Vec<u8>, PdfError> {
-    let client = CLIENT.get().ok_or(PdfError::Storage)?;
     raster::receive_image(width, height, |output| {
-        decode(attached(|env| {
-            let answer = env
-                .call_method(
-                    client.as_obj(),
-                    jni_str!("image"),
-                    jni_sig!("(IIII)Ljava/lang/String;"),
-                    &[
-                        file.as_raw_fd().into(),
-                        width.into(),
-                        height.into(),
-                        output.as_raw_fd().into(),
-                    ],
-                )?
-                .l()?;
-            text(env, answer)
-        })?)
+        render_image(&file, width, height, output.as_raw_fd(), false)
     })
+}
+
+pub(crate) fn card_image_pixels(
+    file: File,
+    width: i32,
+    height: i32,
+) -> Result<CardFrame, PdfError> {
+    raster::receive_card_image(width, height, |output| {
+        render_image(&file, width, height, output.as_raw_fd(), true)
+    })
+}
+
+fn render_image(
+    file: &File,
+    width: i32,
+    height: i32,
+    output: i32,
+    card: bool,
+) -> Result<(), PdfError> {
+    let client = CLIENT.get().ok_or(PdfError::Storage)?;
+    decode(attached(|env| {
+        let answer = env
+            .call_method(
+                client.as_obj(),
+                jni_str!("image"),
+                jni_sig!("(IIIIZ)Ljava/lang/String;"),
+                &[
+                    file.as_raw_fd().into(),
+                    width.into(),
+                    height.into(),
+                    output.into(),
+                    card.into(),
+                ],
+            )?
+            .l()?;
+        text(env, answer)
+    })?)
 }
 
 pub(crate) struct Document(Global<JObject<'static>>);

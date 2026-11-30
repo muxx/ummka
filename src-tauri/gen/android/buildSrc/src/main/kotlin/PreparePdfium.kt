@@ -23,7 +23,7 @@ import org.gradle.work.DisableCachingByDefault
 
 internal fun verifyDigest(bytes: ByteArray, expected: String?, name: String) {
     val actual = java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
-    require(actual == expected) { "PDFium SHA-256 mismatch for $name" }
+    require(actual == expected) { "SHA-256 mismatch for $name" }
 }
 
 @DisableCachingByDefault(because = "Preparing a verified release is inexpensive once the archives are cached")

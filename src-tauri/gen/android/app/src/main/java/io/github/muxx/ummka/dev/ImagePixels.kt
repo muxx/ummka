@@ -2,8 +2,12 @@ package io.github.muxx.ummka.dev
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.os.ParcelFileDescriptor
 import android.system.Os
+import android.system.OsConstants
+import androidx.exifinterface.media.ExifInterface
+import java.io.IOException
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -12,6 +16,8 @@ import kotlin.math.sqrt
 
 private const val OUTPUT_PIXELS = 1048576
 private const val SOURCE_PIXELS = 33177600
+private const val CARD_BYTES = 16L * 1024 * 1024
+private val cardTypes = setOf("image/png", "image/jpeg", "image/gif", "image/avif")
 private val pngEnd = byteArrayOf(0, 0, 0, 0, 73, 69, 78, 68, -82, 66, 96, -126)
 private val jpegEnd = byteArrayOf(-1, -39)
 
@@ -34,15 +40,68 @@ private fun checkEnd(file: ParcelFileDescriptor, type: String?) {
     if (count != actual.size || !actual.contentEquals(expected)) throw PdfFailure("invalid")
 }
 
-internal fun writeImagePixels(file: ParcelFileDescriptor, maxWidth: Int, maxHeight: Int, output: OutputStream) {
+internal fun readImageOrientation(file: ParcelFileDescriptor): ImageOrientation {
+    val tag = try {
+        ExifInterface(file.fileDescriptor).getAttributeInt(
+            ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    } catch (_: IOException) {
+        throw PdfFailure("invalid")
+    }
+    // Reading metadata can advance the shared descriptor used for pixel decoding.
+    try {
+        Os.lseek(file.fileDescriptor, 0, OsConstants.SEEK_SET)
+    } catch (_: android.system.ErrnoException) {
+        throw PdfFailure("storage")
+    }
+    return ImageOrientation.entries.getOrElse(tag - 1) { ImageOrientation.NORMAL }
+}
+
+// In EXIF order. Transpose first, then mirror in the output axes.
+// The bounded native WebP writer uses the same three flags.
+internal enum class ImageOrientation(val transform: Int) {
+    NORMAL(0), MIRROR_HORIZONTAL(1), ROTATE_180(3), MIRROR_VERTICAL(2),
+    TRANSPOSE(4), ROTATE_90(5), TRANSVERSE(7), ROTATE_270(6);
+
+    val swapsAxes: Boolean get() = transform and 4 != 0
+
+    fun apply(bitmap: Bitmap): Bitmap {
+        if (this == NORMAL) return bitmap
+        val x = if (transform and 1 != 0) -1f else 1f
+        val y = if (transform and 2 != 0) -1f else 1f
+        val matrix = Matrix().apply {
+            setValues(if (swapsAxes)
+                floatArrayOf(0f, x, 0f, y, 0f, 0f, 0f, 0f, 1f)
+            else
+                floatArrayOf(x, 0f, 0f, 0f, y, 0f, 0f, 0f, 1f))
+        }
+        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, false)
+    }
+}
+
+internal fun validateImageRequest(file: ParcelFileDescriptor, maxWidth: Int, maxHeight: Int, card: Boolean) {
     if (maxWidth <= 0 || maxHeight <= 0) throw PdfFailure("rasterBounds")
+    val bytes = file.statSize
+    if (card && bytes > CARD_BYTES) throw PdfFailure("rasterBounds")
+    if (bytes < 0) throw PdfFailure("storage")
+}
+
+internal fun writeImagePixels(file: ParcelFileDescriptor, maxWidth: Int, maxHeight: Int, output: OutputStream, card: Boolean) {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFileDescriptor(file.fileDescriptor, null, bounds)
-    val w = bounds.outWidth
-    val h = bounds.outHeight
-    if (w <= 0 || h <= 0) throw PdfFailure("invalid")
-    if (w.toLong() * h > SOURCE_PIXELS) throw PdfFailure("rasterBounds")
-    checkEnd(file, bounds.outMimeType)
+    val rawWidth = bounds.outWidth
+    val rawHeight = bounds.outHeight
+    if (rawWidth <= 0 || rawHeight <= 0) throw PdfFailure("invalid")
+    if (rawWidth.toLong() * rawHeight > SOURCE_PIXELS) throw PdfFailure("rasterBounds")
+    if (card) {
+        if (bounds.outMimeType !in cardTypes) throw PdfFailure("invalid")
+    } else {
+        checkEnd(file, bounds.outMimeType)
+    }
+    val orientation = if (card && bounds.outMimeType == "image/jpeg")
+        readImageOrientation(file) else ImageOrientation.NORMAL
+    val swapped = orientation.swapsAxes
+    val w = if (swapped) rawHeight else rawWidth
+    val h = if (swapped) rawWidth else rawHeight
     val scale = minOf(1.0, maxWidth.toDouble() / w, maxHeight.toDouble() / h,
         sqrt(OUTPUT_PIXELS.toDouble() / (w.toLong() * h)), OUTPUT_PIXELS.toDouble() / maxOf(w, h))
     val width = maxOf(1, floor(w * scale).toInt())
@@ -56,33 +115,44 @@ internal fun writeImagePixels(file: ParcelFileDescriptor, maxWidth: Int, maxHeig
     val decoded = BitmapFactory.decodeFileDescriptor(file.fileDescriptor, null, options)
         ?: throw PdfFailure("invalid")
     try {
-        val fitted = Bitmap.createScaledBitmap(decoded, width, height, true)
+        val fitted = Bitmap.createScaledBitmap(decoded,
+            if (swapped) height else width, if (swapped) width else height, true)
         try {
-            output.write(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
-                .putInt(width).putInt(height).array())
-            // getPixels returns straight-alpha sRGB color ints from the platform bitmap.
-            val colors = IntArray(minOf(width, 2048))
-            val rgba = ByteArray(colors.size * 4)
-            for (y in 0 until height) {
-                var x = 0
-                while (x < width) {
-                    val count = minOf(width - x, colors.size)
-                    fitted.getPixels(colors, 0, count, x, y, count, 1)
-                    for (i in 0 until count) {
-                        val c = colors[i]
-                        rgba[4 * i] = (c ushr 16).toByte()
-                        rgba[4 * i + 1] = (c ushr 8).toByte()
-                        rgba[4 * i + 2] = c.toByte()
-                        rgba[4 * i + 3] = (c ushr 24).toByte()
-                    }
-                    output.write(rgba, 0, count * 4)
-                    x += count
-                }
+            val frame = orientation.apply(fitted)
+            try {
+                val header = ByteBuffer.allocate(if (card) 16 else 8).order(ByteOrder.LITTLE_ENDIAN)
+                if (card) header.putInt(w).putInt(h)
+                output.write(header.putInt(width).putInt(height).array())
+                writeRgba(frame, output)
+            } finally {
+                if (frame !== fitted) frame.recycle()
             }
         } finally {
             if (fitted !== decoded) fitted.recycle()
         }
     } finally {
         decoded.recycle()
+    }
+}
+
+private fun writeRgba(frame: Bitmap, output: OutputStream) {
+    // getPixels returns straight-alpha sRGB color ints from the platform bitmap.
+    val colors = IntArray(minOf(frame.width, 2048))
+    val rgba = ByteArray(colors.size * 4)
+    for (y in 0 until frame.height) {
+        var x = 0
+        while (x < frame.width) {
+            val count = minOf(frame.width - x, colors.size)
+            frame.getPixels(colors, 0, count, x, y, count, 1)
+            for (i in 0 until count) {
+                val c = colors[i]
+                rgba[4 * i] = (c ushr 16).toByte()
+                rgba[4 * i + 1] = (c ushr 8).toByte()
+                rgba[4 * i + 2] = c.toByte()
+                rgba[4 * i + 3] = (c ushr 24).toByte()
+            }
+            output.write(rgba, 0, count * 4)
+            x += count
+        }
     }
 }

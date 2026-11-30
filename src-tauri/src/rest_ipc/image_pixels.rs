@@ -12,16 +12,9 @@ use crate::{
     sessions::AccountSessions,
 };
 use serde::{Deserialize, Serialize};
-use std::sync::{
-    Arc, LazyLock,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{Resource, ResourceId, Runtime, Webview};
-use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
-
-// Retained by the worker through the system decode, even if its caller leaves.
-static DECODER: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(1)));
 
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "camelCase")]
@@ -196,9 +189,8 @@ pub(crate) async fn read_attachment_image<R: Runtime>(
             ),
         };
         let bytes = if let Some(file) = file {
-            serial_decode(DECODER.clone(), pending.cancel.clone(), move || {
+            pdf::decode_image(pending.cancel.clone(), move || {
                 pdf::image_pixels(file, request.max_width, request.max_height)
-                    .map_err(ImageError::from)
             })
             .await?
         } else {
@@ -224,66 +216,5 @@ async fn while_active<T>(
         biased;
         _ = cancel.cancelled() => Err(ImageError::Closed),
         result = work => result,
-    }
-}
-
-async fn serial_decode(
-    queue: Arc<Semaphore>,
-    cancel: CancellationToken,
-    decode: impl FnOnce() -> Result<Vec<u8>, ImageError> + Send + 'static,
-) -> Result<Vec<u8>, ImageError> {
-    let permit = queue
-        .acquire_owned()
-        .await
-        .map_err(|_| ImageError::Closed)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let _permit = permit;
-        if cancel.is_cancelled() {
-            return Err(ImageError::Closed);
-        }
-        decode()
-    })
-    .await
-    .map_err(|_| ImageError::Storage)?
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn cancelled_worker_retains_its_slot_and_a_cancelled_waiter_never_decodes() {
-        let slot = Arc::new(Semaphore::new(1));
-        let owner = CancellationToken::new();
-        let (entered, active) = tokio::sync::oneshot::channel();
-        let (release, hold) = std::sync::mpsc::channel();
-        let first = serial_decode(slot.clone(), owner.clone(), move || {
-            entered.send(()).unwrap();
-            hold.recv().unwrap();
-            Ok(vec![100])
-        });
-        let lifetime = owner.clone();
-        let first = tokio::spawn(async move { while_active(&lifetime, first).await });
-        active.await.unwrap();
-        owner.cancel();
-        assert!(matches!(first.await.unwrap(), Err(ImageError::Closed)));
-        assert_eq!(slot.available_permits(), 0);
-        let leave = CancellationToken::new();
-        let second = serial_decode(slot.clone(), leave.clone(), || {
-            panic!("cancelled waiter reached decoder")
-        });
-        tokio::pin!(second);
-        tokio::select! {
-            biased;
-            _ = &mut second => panic!("running worker lost permit"),
-            _ = std::future::ready(()) => {}
-        }
-        leave.cancel();
-        assert!(matches!(
-            while_active(&leave, second).await,
-            Err(ImageError::Closed)
-        ));
-        // The prior queued future must be dropped before reusing the permit.
-        release.send(()).unwrap();
     }
 }

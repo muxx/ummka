@@ -1,0 +1,4 @@
+{
+    global: Java_io_github_muxx_ummka_dev_CardWebp_render;
+    local: *;
+};
