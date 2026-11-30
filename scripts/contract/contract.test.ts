@@ -694,10 +694,28 @@ test("create-post correction detects changes in either tagged source", () => {
     const after = structuredClone(reference);
     const changed =
       changedVersion === "baseline" ? before : at(after, [route, "post"]);
-    object(at(changed, props), "properties").pending_post_id = {
+    const fields = object(at(changed, props), "properties");
+    fields.pending_post_id = {
       type: "string",
     };
     assert.throws(() => correctCreatePost(before, after), /Review CreatePost/);
+    delete fields.pending_post_id;
+
+    const priority = object(
+      at(fields, ["metadata", "properties", "priority", "properties"]),
+      "priority properties",
+    );
+    priority.persistent_notifications = { type: "boolean" };
+    assert.throws(
+      () => correctCreatePost(before, after),
+      /Review CreatePost\.metadata\.priority\.persistent_notifications/,
+    );
+    delete priority.persistent_notifications;
+    priority.requested_ack = { type: "string" };
+    assert.throws(
+      () => correctCreatePost(before, after),
+      /Review CreatePost\.metadata\.priority\.persistent_notifications/,
+    );
   }
 });
 

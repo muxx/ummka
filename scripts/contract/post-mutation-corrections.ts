@@ -34,21 +34,50 @@ function createProperties(operation: Fields) {
   return fields;
 }
 
+function createPriority(fields: Fields) {
+  const path = "CreatePost.metadata.priority";
+  const metadata = object(fields.metadata, "CreatePost.metadata");
+  const priority = object(
+    object(metadata.properties, "CreatePost.metadata properties").priority,
+    path,
+  );
+  const properties = object(priority.properties, `${path} properties`);
+  if (
+    metadata.type !== "object" ||
+    priority.type !== "object" ||
+    object(properties.priority, `${path}.priority`).type !== "string" ||
+    object(properties.requested_ack, `${path}.requested_ack`).type !==
+      "boolean" ||
+    Object.hasOwn(properties, "persistent_notifications")
+  )
+    throw Error(
+      `Review ${path}.persistent_notifications against the pinned Mattermost request`,
+    );
+  return properties;
+}
+
 // The two tagged servers accept Post.PendingPostId when creating a post, including a reply.
 // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/post.go#L137-L179
 // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/post.go#L126-L171
+// PostPriority.PersistentNotifications is an optional *bool in both versions.
+// https://github.com/mattermost/mattermost/blob/v10.10.1/server/public/model/post.go#L166-L171
+// https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/post.go#L221-L226
 export function correctCreatePost(
   operation: Fields,
   reference: Fields,
 ): Fields {
-  createProperties(
-    object(
-      object(reference["/api/v4/posts"], "12.1 posts").post,
-      "12.1 CreatePost",
+  createPriority(
+    createProperties(
+      object(
+        object(reference["/api/v4/posts"], "12.1 posts").post,
+        "12.1 CreatePost",
+      ),
     ),
   );
   const result = structuredClone(operation);
-  createProperties(result).pending_post_id = { type: "string" };
+  const fields = createProperties(result);
+  fields.pending_post_id = { type: "string" };
+  createPriority(fields).persistent_notifications = { type: "boolean" };
   return result;
 }
 

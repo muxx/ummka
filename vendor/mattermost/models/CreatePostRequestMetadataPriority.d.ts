@@ -1,6 +1,7 @@
 export interface CreatePostRequestMetadataPriority {
     priority?: string;
     requestedAck?: boolean;
+    persistentNotifications?: boolean;
 }
 export declare function instanceOfCreatePostRequestMetadataPriority(value: object): value is CreatePostRequestMetadataPriority;
 export declare function CreatePostRequestMetadataPriorityFromJSON(json: any): CreatePostRequestMetadataPriority;
