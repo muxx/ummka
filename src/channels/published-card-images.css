@@ -69,7 +69,10 @@
   align-content: center;
   gap: 2px;
   aspect-ratio: auto;
+  inline-size: 100%;
   min-block-size: 96px;
+  padding-inline: 8px;
+  text-align: center;
 }
 .published-card-image-open {
   display: grid;
@@ -91,11 +94,22 @@
   object-fit: contain;
 }
 .published-card-image-retry {
-  --reading-action-height: 32px;
+  min-inline-size: 44px;
+  min-block-size: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  cursor: pointer;
+}
+.published-card-image-retry:hover {
+  text-decoration: underline;
 }
 @media (pointer: coarse) {
   .published-card-image-retry {
-    --reading-action-height: 44px;
+    min-block-size: 44px;
   }
 }
 .attachment-details.published-card-viewer {

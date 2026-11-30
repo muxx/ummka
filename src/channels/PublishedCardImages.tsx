@@ -380,9 +380,7 @@ export function PublishedCardImage({
       )}
       <button
         className={
-          ready
-            ? "published-card-image-open"
-            : "reading-disclosure-action published-card-image-retry"
+          ready ? "published-card-image-open" : "published-card-image-retry"
         }
         type="button"
         tabIndex={ready || failed ? undefined : -1}

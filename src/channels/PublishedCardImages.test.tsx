@@ -168,3 +168,40 @@ test("retry confirms only the failed role and retains the adjacent image", async
   expect(close).toHaveBeenCalledTimes(1);
   expect(painted.mock.calls.map(([image]) => image.data[0])).toEqual([101, 38]);
 });
+
+test("returning to a visible post starts a fresh observation after a successful retry", async () => {
+  const failed = vi
+    .fn()
+    .mockRejectedValue({ kind: "unexpectedStatus", status: 503 });
+  const retry = vi.fn().mockResolvedValue(sample(38));
+  const reopened = vi.fn().mockResolvedValue(sample(60));
+  const close = vi.fn().mockResolvedValue(undefined);
+  const connect = vi
+    .fn()
+    .mockResolvedValueOnce({ readFrame: failed, close })
+    .mockResolvedValueOnce({ readFrame: retry, close })
+    .mockResolvedValueOnce({ readFrame: reopened, close });
+  const result = render(
+    view({ openCardImageView: connect }, [picture("Result")]),
+  );
+  show(true);
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  const button = await screen.findByRole("button", {
+    name: "Open image: Result",
+  });
+  const canvas = result.container.querySelector("canvas");
+  expect(canvas?.width).toBe(1);
+
+  show(false);
+  await waitFor(() => expect(canvas?.width).toBe(0));
+  expect(connect.mock.calls[0][1].aborted).toBe(true);
+  show(true);
+  expect(
+    await screen.findByRole("button", { name: "Open image: Result" }),
+  ).toBe(button);
+  expect(connect).toHaveBeenCalledTimes(3);
+  expect(failed).toHaveBeenCalledTimes(1);
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(reopened).toHaveBeenCalledTimes(1);
+  expect(painted.mock.calls.map(([image]) => image.data[0])).toEqual([38, 60]);
+});
