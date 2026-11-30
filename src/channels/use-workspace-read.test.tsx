@@ -1,0 +1,166 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import {
+  type SavedWorkspaceSettings,
+  sidebarPreferences,
+  workspaceServerPolicy,
+} from "../mattermost/workspace-preferences.ts";
+import { useAccountPolicy } from "./use-workspace-read.ts";
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
+
+function snapshot(collapsedThreads: string, enabled: boolean, synced = false) {
+  return {
+    server: workspaceServerPolicy({ CollapsedThreads: collapsedThreads }, {}),
+    preferences: {
+      ...sidebarPreferences("u".repeat(26), []),
+      collapsedThreads: enabled,
+    },
+    syncedDraftsAllowed: synced,
+  };
+}
+
+function signedAccount(saved: SavedWorkspaceSettings) {
+  const listeners = new Set<() => void>();
+  const release = vi.fn((changed: () => void) => listeners.delete(changed));
+  return {
+    // Even the same RID in another wrapper is a different owner.
+    rid: 17,
+    readWorkspaceSettings: vi
+      .fn<() => Promise<SavedWorkspaceSettings>>()
+      .mockResolvedValue(saved),
+    refreshWorkspaceServerPolicy: vi
+      .fn<(_signal: AbortSignal) => Promise<boolean>>()
+      .mockResolvedValue(true),
+    subscribeToWorkspacePreferences: vi.fn((changed: () => void) => {
+      listeners.add(changed);
+      return () => {
+        release(changed);
+      };
+    }),
+    changed: () => {
+      for (const listener of listeners) listener();
+    },
+    release,
+  };
+}
+
+test("a preference write publishes a whole snapshot without restarting an active server refresh", async () => {
+  const initial = snapshot("default_off", false);
+  const local = snapshot("disabled", true, true);
+  const latest = snapshot("default_on", false, true);
+  const finished = deferred<boolean>();
+  const former = deferred<SavedWorkspaceSettings>();
+  const account = signedAccount(initial);
+  account.refreshWorkspaceServerPolicy.mockReturnValue(finished.promise);
+  const { result } = renderHook(() => useAccountPolicy(account, true));
+  await waitFor(() => expect(result.current.server.status).toBe("refreshing"));
+  expect(account.readWorkspaceSettings).toHaveBeenCalledOnce();
+  expect(account.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+  const signal = account.refreshWorkspaceServerPolicy.mock.calls[0][0];
+
+  account.readWorkspaceSettings.mockResolvedValueOnce(local);
+  act(account.changed);
+  await waitFor(() => expect(result.current.user).toBe(local.preferences));
+  expect(result.current.server.value).toEqual({
+    ...local.server,
+    syncedDraftsAllowed: true,
+  });
+  expect(result.current.server.status).toBe("refreshing");
+  expect(signal.aborted).toBe(false);
+
+  account.readWorkspaceSettings.mockReturnValueOnce(former.promise);
+  await act(async () => finished.resolve(true));
+  expect(account.readWorkspaceSettings).toHaveBeenCalledTimes(3);
+  account.readWorkspaceSettings.mockResolvedValueOnce(latest);
+  act(account.changed);
+  await waitFor(() => expect(result.current.user).toBe(latest.preferences));
+  const latestServer = result.current.server.value;
+  expect(latestServer?.collapsedThreads).toBe("default_on");
+  await act(async () => former.resolve(local));
+  expect(result.current.server).toEqual({
+    value: latestServer,
+    status: "ready",
+  });
+  expect(result.current.server.value).toBe(latestServer);
+  expect(result.current.user).toBe(latest.preferences);
+  expect(account.readWorkspaceSettings).toHaveBeenCalledTimes(4);
+  expect(account.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+});
+
+test("old account data and subscriptions are discarded even when the next account uses the same RID", async () => {
+  const held = deferred<SavedWorkspaceSettings>();
+  const alpha = signedAccount(snapshot("default_off", false));
+  const betaSettings = snapshot("disabled", true);
+  const beta = signedAccount(betaSettings);
+  alpha.readWorkspaceSettings.mockReturnValue(held.promise);
+  const { result, rerender } = renderHook(
+    ({ account }) => useAccountPolicy(account, false),
+    { initialProps: { account: alpha } },
+  );
+  expect(alpha.readWorkspaceSettings).toHaveBeenCalledOnce();
+  rerender({ account: beta });
+  await waitFor(() =>
+    expect(result.current.user).toBe(betaSettings.preferences),
+  );
+  await act(async () => held.resolve(snapshot("always_on", true)));
+  expect(result.current.server.value?.collapsedThreads).toBe("disabled");
+  expect(result.current.server.status).toBe("offline");
+  expect(result.current.user).toBe(betaSettings.preferences);
+  expect(alpha.release).toHaveBeenCalledOnce();
+  act(alpha.changed);
+  expect(alpha.readWorkspaceSettings).toHaveBeenCalledOnce();
+  expect(beta.readWorkspaceSettings).toHaveBeenCalledOnce();
+});
+
+test("an offline storage failure has one explicit retry and a failed local refresh retains the confirmed pair", async () => {
+  const saved = snapshot("default_on", false);
+  const account = signedAccount(saved);
+  account.readWorkspaceSettings.mockRejectedValueOnce(
+    "history_storage_unavailable",
+  );
+  const { result } = renderHook(() => useAccountPolicy(account, false));
+  await waitFor(() => expect(result.current.server.status).toBe("storage"));
+  expect(result.current.server.value).toBeNull();
+  expect(result.current.userReadFailed).toBe(true);
+  expect(account.readWorkspaceSettings).toHaveBeenCalledOnce();
+  act(result.current.retry);
+  await waitFor(() => expect(result.current.server.status).toBe("offline"));
+  expect(result.current.user).toBe(saved.preferences);
+  expect(result.current.userReadFailed).toBe(false);
+  expect(account.readWorkspaceSettings).toHaveBeenCalledTimes(2);
+
+  account.readWorkspaceSettings.mockRejectedValueOnce(
+    "history_storage_unavailable",
+  );
+  act(account.changed);
+  await waitFor(() => expect(result.current.userReadFailed).toBe(true));
+  expect(result.current.server.value?.collapsedThreads).toBe("default_on");
+  expect(result.current.user).toBe(saved.preferences);
+  expect(account.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
+});
+
+test("local settings cannot restore a policy after the signed server refuses it", async () => {
+  const cached = snapshot("default_on", false);
+  const account = signedAccount(cached);
+  account.refreshWorkspaceServerPolicy.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
+  const { result } = renderHook(() => useAccountPolicy(account, true));
+  await waitFor(() => expect(result.current.server.status).toBe("forbidden"));
+  expect(result.current.server.value).toBeNull();
+  act(account.changed);
+  await waitFor(() =>
+    expect(account.readWorkspaceSettings).toHaveBeenCalledTimes(2),
+  );
+  expect(result.current.server).toEqual({ value: null, status: "forbidden" });
+  expect(result.current.user).toBe(cached.preferences);
+  expect(account.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+});

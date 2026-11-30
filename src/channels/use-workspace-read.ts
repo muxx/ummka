@@ -8,8 +8,11 @@ import {
 } from "react";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
-import type { SidebarPreferences } from "../mattermost/workspace-preferences.ts";
-import { observeWorkspaceRead, type WorkspaceRead } from "./workspace-data.ts";
+import {
+  observeWorkspaceRead,
+  type WorkspaceRead,
+  workspaceFailure,
+} from "./workspace-data.ts";
 
 export type WorkspaceConnection = Awaited<
   ReturnType<typeof openAccountRestConnection>
@@ -96,54 +99,133 @@ export function useWorkspaceRead<T, Confirmation>(
   return { state, confirmation: current?.confirmation, retry, publish, deny };
 }
 
+type AccountSettings = Awaited<
+  ReturnType<WorkspaceConnection["readWorkspaceSettings"]>
+>;
+type PolicyConnection = Pick<
+  WorkspaceConnection,
+  | "readWorkspaceSettings"
+  | "refreshWorkspaceServerPolicy"
+  | "subscribeToWorkspacePreferences"
+>;
+type PolicyState = WorkspaceRead<AccountSettings> & { userReadFailed: boolean };
+const initialPolicy: PolicyState = {
+  value: null,
+  status: "loading",
+  userReadFailed: false,
+};
+function policyDenied(status: PolicyState["status"]) {
+  return (
+    status === "forbidden" || status === "unauthorized" || status === "session"
+  );
+}
+
 export function useAccountPolicy(
-  connection: WorkspaceConnection | null,
+  connection: PolicyConnection | null,
   online: boolean,
 ) {
-  const scope = connection ? String(connection.rid) : null;
-  const loadServer = useCallback(async () => {
-    if (!connection) return null;
-    const { server, syncedDraftsAllowed } =
-      await connection.readWorkspaceSettings();
+  const [attempt, setAttempt] = useState(0);
+  const request = useMemo(
+    () => ({ connection, online, attempt }),
+    [connection, online, attempt],
+  );
+  const [result, setResult] = useState<{
+    request: typeof request;
+    state: PolicyState;
+  } | null>(null);
+  const preferences = useRef<{
+    connection: PolicyConnection;
+    reload: () => void;
+  } | null>(null);
+  useEffect(() => {
+    const { connection, online } = request;
+    if (!connection) return;
+    const account = connection;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let issued = 0;
+    let settled = 0;
+    function update(patch: Partial<PolicyState>) {
+      setResult((previous) => {
+        if (signal.aborted) return previous;
+        let state = initialPolicy;
+        if (previous?.request.connection === account) {
+          state =
+            previous.request === request
+              ? previous.state
+              : {
+                  ...previous.state,
+                  value: policyDenied(previous.state.status)
+                    ? null
+                    : previous.state.value,
+                  status: "refreshing",
+                };
+        }
+        return { request, state: { ...state, ...patch } };
+      });
+    }
+    async function read(fromPreferences = false) {
+      const ticket = ++issued;
+      try {
+        const value = await account.readWorkspaceSettings();
+        if (signal.aborted || ticket < settled) return null;
+        settled = ticket;
+        update({ value, userReadFailed: false });
+        return value;
+      } catch (error) {
+        if (signal.aborted || ticket < settled) return null;
+        settled = ticket;
+        const failure = workspaceFailure(error, "storage");
+        update({
+          ...(policyDenied(failure) && { value: null }),
+          userReadFailed: failure === "storage",
+        });
+        if (!fromPreferences) throw error;
+        return null;
+      }
+    }
+    const reload = () => void read(true);
+    preferences.current = { connection: account, reload };
+    const unsubscribe = account.subscribeToWorkspacePreferences(reload);
+    void observeWorkspaceRead({
+      signal,
+      online,
+      read,
+      refresh: (active) => account.refreshWorkspaceServerPolicy(active),
+      publish: ({ status }) => update({ status }),
+    });
+    return () => {
+      controller.abort();
+      preferences.current = null;
+      unsubscribe();
+    };
+  }, [request]);
+  const reloadUser = useCallback(() => {
+    const active = preferences.current;
+    if (active?.connection === connection) active.reload();
+  }, [connection]);
+  const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  const scoped = result?.request.connection === connection ? result : null;
+  const state = scoped?.state ?? initialPolicy;
+  const allowed = policyDenied(state.status) ? null : state.value;
+  const server = useMemo(() => {
+    const { server, syncedDraftsAllowed } = allowed ?? {};
     return server && syncedDraftsAllowed !== undefined
       ? { ...server, syncedDraftsAllowed }
-      : server;
-  }, [connection]);
-  const refreshServer = useCallback(
-    (signal: AbortSignal) =>
-      connection
-        ? connection.refreshWorkspaceServerPolicy(signal)
-        : Promise.resolve(false),
-    [connection],
-  );
-  const server = useWorkspaceRead(scope, online, loadServer, refreshServer);
-  const readUser = useCallback(
-    async () =>
-      connection
-        ? (await connection.readWorkspaceSettings()).preferences
-        : null,
-    [connection],
-  );
-  const user = useWorkspaceRead<SidebarPreferences, void>(
-    scope,
-    false,
-    readUser,
-    noRefresh,
-  );
-  const reloadUser = user.retry;
-  useEffect(
-    () => connection?.subscribeToWorkspacePreferences(reloadUser),
-    [connection, reloadUser],
-  );
+      : (server ?? null);
+  }, [allowed]);
   return {
-    server: server.state,
-    user: user.state.value,
-    userReadFailed: user.state.status === "storage",
-    reloadUser,
-    retry: () => {
-      server.retry();
-      user.retry();
+    server: {
+      value: server,
+      status:
+        scoped && scoped.request !== request
+          ? ("refreshing" as const)
+          : state.status,
     },
+    user: state.value?.preferences ?? null,
+    userReadFailed: state.userReadFailed,
+    reloadUser,
+    retry,
   };
 }
 
@@ -170,5 +252,3 @@ export function useTeamRoles(
     refresh,
   );
 }
-
-async function noRefresh() {}

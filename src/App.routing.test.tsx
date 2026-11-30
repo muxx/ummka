@@ -1492,3 +1492,53 @@ test("opens a new direct conversation from the empty direct category and returns
   );
   expect(connection.saveDraft).not.toHaveBeenCalled();
 });
+
+test.each([
+  ["the first snapshot", [0]],
+  ["the second snapshot", [1]],
+  ["a concurrent change to both settings", [0, 1]],
+] as const)(
+  "restores offline flat history with %s",
+  async (_case, sequence) => {
+    const { connection, channelId } = offlineWorkspace();
+    const saved = await connection.readWorkspaceSettings();
+    const snapshots = [
+      {
+        ...saved,
+        server: { ...saved.server, collapsedThreads: "default_off" },
+        preferences: { ...saved.preferences, collapsedThreads: false },
+      },
+      {
+        ...saved,
+        server: { ...saved.server, collapsedThreads: "disabled" },
+        preferences: { ...saved.preferences, collapsedThreads: true },
+      },
+    ];
+    let read = 0;
+    connection.readWorkspaceSettings
+      .mockClear()
+      .mockImplementation(
+        async () => snapshots[sequence[Math.min(read++, sequence.length - 1)]],
+      );
+    const localHistory = connection.readChannelWindow.getMockImplementation();
+    if (!localHistory) throw Error("Missing the saved timeline fixture");
+    connection.readChannelWindow.mockImplementation(async (query) => {
+      const page = await localHistory(query);
+      return "collapsedThreads" in query && query.collapsedThreads === false
+        ? page
+        : { ...page, posts: [] };
+    });
+    render(<App language="en" />);
+    await waitFor(() =>
+      expect(connection.readChannelWindow).toHaveBeenCalledExactlyOnceWith({
+        channelId,
+        collapsedThreads: false,
+        kind: "latest",
+        limit: 60,
+      }),
+    );
+    await screen.findByText("Saved in General");
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledOnce();
+    expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
+  },
+);
