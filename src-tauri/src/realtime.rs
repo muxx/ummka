@@ -17,6 +17,8 @@ mod membership;
 mod post_change;
 mod post_reaction;
 pub(crate) use post_reaction::PostReactionAddress;
+mod profile_picture;
+pub(crate) use profile_picture::ProfilePictureChange;
 mod scheduled_post_change;
 mod typing;
 pub use connection::{EventConnectionError, EventReader, EventSettings};

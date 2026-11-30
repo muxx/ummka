@@ -20,6 +20,7 @@ export type ChannelReactionNotice = {
 export type ChannelEventNotice =
   | ChannelHistoryNotice
   | ChannelReactionNotice
+  | { kind: "profilePicture"; userId: string; lastPictureUpdate: number }
   | {
       kind: "ownChannelMembership";
       change: "joined";
