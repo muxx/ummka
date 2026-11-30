@@ -1023,11 +1023,18 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         statements: &[SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER],
-        objects: &reaction_event_objects!(SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER),
+        objects: SCHEDULE_OBJECTS,
+    },
+    // Format 49 adds scheduledPostsEnabled to the strict server policy JSON.
+    Migration {
+        statements: &[],
+        objects: SCHEDULE_OBJECTS,
     },
 ];
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();
+const SCHEDULE_OBJECTS: &[&str] =
+    &reaction_event_objects!(SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER);
 
 const SCHEDULE_SCOPE: &str = include_str!("migrations/0048_schedule_scope.sql");
 const SCHEDULED_POST: &str = include_str!("migrations/0048_scheduled_post.sql");
