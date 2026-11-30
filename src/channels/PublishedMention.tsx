@@ -50,8 +50,26 @@ export function publishedPersonMentionLabel(
       mention.target.profile,
       mention.scope.destination.format,
     ),
+    literal: mention.literal,
     punctuation: mention.punctuation,
   };
+}
+
+function MentionLabel({
+  display,
+  literal,
+}: {
+  display: string;
+  literal: string;
+}) {
+  return (
+    <bdi
+      data-copy-mention={display !== literal ? literal : undefined}
+      data-copy-mention-display={display !== literal ? display : undefined}
+    >
+      {display}
+    </bdi>
+  );
 }
 
 export function PublishedMentionText({ node }: { node: Mention }) {
@@ -60,7 +78,7 @@ export function PublishedMentionText({ node }: { node: Mention }) {
   if (!label) return node.text;
   return (
     <>
-      <bdi>{label.name}</bdi>
+      <MentionLabel display={label.name} literal={label.literal} />
       {label.punctuation}
     </>
   );
@@ -81,7 +99,7 @@ export function PublishedMention({
   const literalSource = useRef<HTMLSpanElement>(null);
   const { open, card, sourceDenied } = useProfileTrigger(
     person?.id,
-    interactive ? profiles : null,
+    interactive && profiles?.online ? profiles : null,
     locale,
     { text: node.text, element: literalSource },
   );
@@ -110,7 +128,10 @@ export function PublishedMention({
           data-self={person?.id === scope.userId || undefined}
         >
           {person ? (
-            <bdi>{mentionDisplayName(person, scope.destination.format)}</bdi>
+            <MentionLabel
+              display={mentionDisplayName(person, scope.destination.format)}
+              literal={literal}
+            />
           ) : (
             literal
           )}
@@ -154,7 +175,7 @@ function MentionButton({
       onLostPointerCapture={updateMentionPress}
       onClick={(event) => onOpen(event.currentTarget)}
     >
-      <bdi>{display}</bdi>
+      <MentionLabel display={display} literal={literal} />
     </button>
   );
 }

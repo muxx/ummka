@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import {
   integrationCardBody,
+  publishedPostPreview,
   publishedPostSummary,
 } from "./published-post-summary.ts";
 
@@ -21,6 +22,22 @@ test("uses authored text before the ordered card excerpt", () => {
   expect(publishedPostSummary({ message: "", cards })).toBe(
     "macOS build Android passed Run complete.",
   );
+});
+
+test("a card-only preview keeps mentions literal just as the full card does", () => {
+  const cards = [card({ text: "Ask **@vera** :wave:" })];
+  const cardOnly = publishedPostPreview({ message: "", cards });
+  expect(cardOnly?.text).toBe("Ask @vera :wave:");
+  expect(cardOnly?.runs.find((run) => run.text === "@vera")).toMatchObject({
+    styles: ["strong"],
+  });
+  expect(cardOnly?.runs.flatMap(({ token }) => token?.kind ?? [])).toEqual([
+    "emoji",
+  ]);
+  const postBody = publishedPostPreview({ message: "Ask **@vera**", cards });
+  expect(postBody?.runs.flatMap(({ token }) => token?.kind ?? [])).toEqual([
+    "mention",
+  ]);
 });
 
 test.each(["", " \t\n ", "[reference]: https://example.test"])(

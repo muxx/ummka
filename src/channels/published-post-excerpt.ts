@@ -17,6 +17,7 @@ const plain: readonly Style[] = [];
 /** Flatten blocks while keeping authored styles and the source offsets of inline tokens. */
 export function compactPostText(
   document: readonly PublishedBlock[],
+  mentions: "resolve" | "literal" = "resolve",
 ): CompactPostText {
   const runs: Run[] = [];
   let length = 0;
@@ -46,8 +47,10 @@ export function compactPostText(
           write(node.text, styles);
           break;
         case "emoji":
-        case "mention":
           write(node.text, styles, node);
+          break;
+        case "mention":
+          write(node.text, styles, mentions === "resolve" ? node : undefined);
           break;
         case "code":
           write(node.text, [...styles, "code"]);

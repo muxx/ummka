@@ -35,6 +35,44 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+test("reconnect drops the previously confirmed mention identity until the current signed lookup validates it", async () => {
+  const connection = account();
+  connection.readSavedProfiles.mockResolvedValue(rows);
+  const pending = deferred<(typeof member)[]>();
+  const replacement = { ...member, id: "r".repeat(26) };
+  connection.refreshSavedProfiles
+    .mockResolvedValueOnce([member])
+    .mockReturnValueOnce(pending.promise);
+  const query = { ids: [], usernames: [], mentions: ["member"] };
+  const view = renderHook(
+    (online: boolean) =>
+      useWorkspaceProfiles(connection, query, online, sessionIssue),
+    { initialProps: true },
+  );
+  await waitFor(() =>
+    expect(view.result.current.usernames).toEqual({ member: member.id }),
+  );
+  view.rerender(false);
+  await waitFor(() =>
+    expect(connection.readSavedProfiles).toHaveBeenCalledTimes(3),
+  );
+  expect(view.result.current.usernames).toEqual({ member: member.id });
+  view.rerender(true);
+  expect(view.result.current.usernames).toEqual({});
+  await waitFor(() =>
+    expect(connection.refreshSavedProfiles).toHaveBeenCalledTimes(2),
+  );
+  expect(view.result.current.usernames).toEqual({});
+  connection.readSavedProfiles.mockResolvedValue({
+    profiles: { [replacement.id]: replacement },
+    usernames: { member: replacement.id },
+  });
+  await act(async () => pending.resolve([replacement]));
+  await waitFor(() =>
+    expect(view.result.current.usernames).toEqual({ member: replacement.id }),
+  );
+});
+
 test("a renamed user's retained SQLite alias cannot become an interactive mention", async () => {
   const connection = account();
   const pending = deferred<(typeof member)[]>();

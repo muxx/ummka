@@ -64,24 +64,47 @@ function plainText(nodes: PublishedInline[]): string {
     .join("");
 }
 
-function adjacentToWord(source: string, index: number, start: number) {
+function adjacentToWord(
+  source: string,
+  index: number,
+  start: number,
+  precedingWord: boolean,
+  authored = true,
+) {
   while (index > start && source[index - 1] === "_") index--;
+  if (index === 0) return precedingWord;
   const adjacent = source.slice(Math.max(start, index - 2), index);
-  const prefix = adjacent.endsWith(";")
-    ? decodeHTMLStrict(source.slice(start, index))
-    : adjacent;
+  const prefix =
+    authored && adjacent.endsWith(";")
+      ? decodeHTMLStrict(source.slice(start, index))
+      : adjacent;
   return /[\p{L}\p{N}\p{M}@]_*$/u.test(prefix);
 }
 
-function continuesAfterEntity(source: string, end: number) {
-  if (source[end] !== "&") return false;
-  return /^[.:_-]*[\p{L}\p{N}\p{M}]/u.test(decodeHTMLStrict(source.slice(end)));
+function continuesMention(
+  source: string,
+  end: number,
+  tokens: readonly MarkedToken[],
+  next: number,
+) {
+  const suffix = source.slice(end);
+  let visible = suffix.startsWith("&") ? decodeHTMLStrict(suffix) : suffix;
+  while (/^[.:_-]*$/u.test(visible)) {
+    const token = tokens[next++];
+    if (token?.type === "escape") visible = token.text;
+    else if (token?.type === "text")
+      visible = token.escaped ? token.raw : decodeHTMLStrict(token.raw);
+    else return false;
+  }
+  return /^[.:_-]*[\p{L}\p{N}\p{M}]/u.test(visible);
 }
 
 function appendAuthoredText(
   nodes: PublishedInline[],
   source: string,
   insideLink: boolean,
+  precedingWord: boolean,
+  continues: (end: number) => boolean,
 ) {
   const append = (text: string) => {
     for (const [index, line] of decodeHTMLStrict(text).split("\n").entries()) {
@@ -96,8 +119,8 @@ function appendAuthoredText(
     if (
       handle &&
       (insideLink ||
-        adjacentToWord(source, index, start) ||
-        continuesAfterEntity(source, index + text.length))
+        adjacentToWord(source, index, start, precedingWord) ||
+        continues(index + text.length))
     )
       continue;
     append(source.slice(start, index));
@@ -114,20 +137,44 @@ function appendAuthoredText(
 // Marked also types optional extension nodes. Our shared lexer uses only its built-in grammar.
 function inline(tokens: Token[], insideLink = false): PublishedInline[] {
   const nodes: PublishedInline[] = [];
+  const inlines = tokens as MarkedToken[];
   let rawLink = false;
-  for (const token of tokens as MarkedToken[]) {
+  let precedingWord = false;
+  for (const [index, token] of inlines.entries()) {
     const linked = insideLink || rawLink;
+    // Escapes can split visible words across lexer tokens. Only plain text
+    // supplies those boundaries, and only authored text supplies mentions.
+    if (token.type === "text") {
+      if (token.escaped) appendText(nodes, token.raw);
+      else
+        appendAuthoredText(nodes, token.raw, linked, precedingWord, (end) =>
+          continuesMention(token.raw, end, inlines, index + 1),
+        );
+      precedingWord = adjacentToWord(
+        token.raw,
+        token.raw.length,
+        0,
+        precedingWord,
+        !token.escaped,
+      );
+      continue;
+    }
+    if (token.type === "escape") {
+      appendText(nodes, token.text);
+      precedingWord = adjacentToWord(
+        token.text,
+        token.text.length,
+        0,
+        precedingWord,
+        false,
+      );
+      continue;
+    }
+    precedingWord = false;
     switch (token.type) {
-      case "text":
-        if (token.escaped) appendText(nodes, token.raw);
-        else appendAuthoredText(nodes, token.raw, linked);
-        break;
       case "html":
         if ("inLink" in token) rawLink = token.inLink;
         appendText(nodes, token.raw);
-        break;
-      case "escape":
-        appendText(nodes, token.text);
         break;
       case "br":
         nodes.push({ kind: "lineBreak" });
