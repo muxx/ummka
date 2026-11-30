@@ -652,6 +652,159 @@ fn a_missing_server_preference_keeps_the_choice_until_its_owner_signs_out() {
 }
 
 #[test]
+fn a_newer_directory_observation_retires_the_choice_before_a_later_deletion() {
+    let dir = tempdir().unwrap();
+    let mut owner = open(dir.path());
+    let _reservation = owner
+        .reserve_composer_preference(recent(PREVIOUS_CHOICE))
+        .unwrap()
+        .unwrap();
+    owner
+        .prepare_recent_schedule(Some(PREVIOUS_CHOICE))
+        .unwrap();
+    owner.settle_recent_schedule(PREVIOUS_CHOICE, None).unwrap();
+    assert_eq!(saved(&mut owner)["recentSchedule"], json!(PREVIOUS_CHOICE));
+
+    let mut directory = observed([false; 3], json!("default"));
+    let preferences = directory.composer_preferences.as_mut().unwrap();
+    preferences.recent_schedule = Some(LAST_CHOICE);
+    let newer = owner.begin_team_directory_load().unwrap();
+    assert!(
+        owner
+            .store_team_directory(newer, &[], Some(&directory))
+            .unwrap()
+    );
+    assert_eq!(saved(&mut owner)["recentSchedule"], json!(LAST_CHOICE));
+
+    directory
+        .composer_preferences
+        .as_mut()
+        .unwrap()
+        .recent_schedule = None;
+    let removed = owner.begin_team_directory_load().unwrap();
+    assert!(
+        owner
+            .store_team_directory(removed, &[], Some(&directory))
+            .unwrap()
+    );
+    drop(owner);
+    let mut reopened = open(dir.path());
+    assert!(saved(&mut reopened).get("recentSchedule").is_none());
+    assert_eq!(reopened.read(pending_recent_schedule).unwrap(), None);
+}
+
+#[test]
+fn an_obsolete_signed_read_does_not_retire_the_pending_choice() {
+    let dir = tempdir().unwrap();
+    let mut owner = open(dir.path());
+    owner
+        .write(|tx| stage_recent_schedule(tx, PREVIOUS_CHOICE))
+        .unwrap();
+    let (choice, action) = owner.prepare_recent_schedule(None).unwrap().unwrap();
+    let older = owner.begin_composer_preferences_read().unwrap();
+    let newer = owner.begin_team_directory_load().unwrap();
+    let directory = observed([false; 3], json!("default"));
+    assert!(
+        owner
+            .store_team_directory(newer, &[], Some(&directory))
+            .unwrap()
+    );
+
+    let mut late = standalone([false; 3], json!("default"));
+    late.recent_schedule = Some(LAST_CHOICE);
+    let published = owner.store_composer_preferences_read(older, &late).unwrap();
+    assert_eq!(published.recent_schedule, Some(PREVIOUS_CHOICE));
+    assert!(
+        !owner
+            .authorize_recent_schedule_recovery(choice, action, late.recent_schedule)
+            .unwrap()
+    );
+    assert_eq!(
+        owner.read(pending_recent_schedule).unwrap(),
+        Some((PREVIOUS_CHOICE, UNSENT))
+    );
+}
+
+#[test]
+fn cold_recovery_uses_the_signed_catalog_before_authorizing_one_put() {
+    let dir = tempdir().unwrap();
+    let mut previous = open(dir.path());
+    previous
+        .write(|tx| stage_recent_schedule(tx, LAST_CHOICE))
+        .unwrap();
+    drop(previous);
+
+    let mut reopened = open(dir.path());
+    let _reservation = reopened
+        .reserve_composer_preference(ComposerPreferenceChange::RecoverRecentSchedule)
+        .unwrap()
+        .unwrap();
+    let (choice, action) = reopened.prepare_recent_schedule(None).unwrap().unwrap();
+    assert_eq!(action, RecentScheduleAction::ReadBeforeWrite);
+    assert_eq!(
+        reopened.read(pending_recent_schedule).unwrap(),
+        Some((choice, UNSENT))
+    );
+    let load = reopened.begin_composer_preferences_read().unwrap();
+    reopened
+        .store_composer_preferences_read(load, &standalone([false; 3], json!("default")))
+        .unwrap();
+    assert!(
+        reopened
+            .authorize_recent_schedule_recovery(choice, action, None)
+            .unwrap()
+    );
+    assert!(
+        !reopened
+            .authorize_recent_schedule_recovery(choice, action, None)
+            .unwrap()
+    );
+    assert_eq!(
+        reopened.read(pending_recent_schedule).unwrap(),
+        Some((choice, UNCERTAIN))
+    );
+    let (choice, action) = reopened.prepare_recent_schedule(None).unwrap().unwrap();
+    assert_eq!(action, RecentScheduleAction::Check);
+    let load = reopened.begin_composer_preferences_read().unwrap();
+    reopened
+        .store_composer_preferences_read(load, &standalone([false; 3], json!("default")))
+        .unwrap();
+    assert!(
+        !reopened
+            .authorize_recent_schedule_recovery(choice, action, None)
+            .unwrap()
+    );
+    assert_eq!(reopened.prepare_recent_schedule(None).unwrap(), None);
+    assert_eq!(saved(&mut reopened)["recentSchedule"], json!(LAST_CHOICE));
+}
+
+#[test]
+fn a_newer_handpicked_time_staged_during_the_read_keeps_its_own_reservation() {
+    let dir = tempdir().unwrap();
+    let mut owner = open(dir.path());
+    owner
+        .write(|tx| stage_recent_schedule(tx, PREVIOUS_CHOICE))
+        .unwrap();
+    let (choice, action) = owner.prepare_recent_schedule(None).unwrap().unwrap();
+    let load = owner.begin_composer_preferences_read().unwrap();
+    owner
+        .write(|tx| stage_recent_schedule(tx, LAST_CHOICE))
+        .unwrap();
+    owner
+        .store_composer_preferences_read(load, &standalone([false; 3], json!("default")))
+        .unwrap();
+    assert!(
+        !owner
+            .authorize_recent_schedule_recovery(choice, action, None)
+            .unwrap()
+    );
+    assert_eq!(
+        owner.read(pending_recent_schedule).unwrap(),
+        Some((LAST_CHOICE, UNSENT))
+    );
+}
+
+#[test]
 fn the_recent_schedule_uses_the_same_read_order_and_its_own_write_lock() {
     let dir = tempdir().unwrap();
     let mut a = open(dir.path());

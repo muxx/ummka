@@ -10,6 +10,8 @@ export const originalManualSelection = 1_780_000_000_123;
 export const originalScheduleMessage = "Original draft for the signed schedule";
 export const nextScheduleMessage = "New draft for the signed schedule";
 export const presetScheduleMessage = "Preset at the same deadline";
+export const interruptedScheduleMessage =
+  "Handpicked deadline before reconnect";
 
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw Error(message);
@@ -180,20 +182,15 @@ export async function checkScheduleAttempt(
             saved.updatedAt === choice.updatedAt,
           "A confirmed handpicked deadline was absent before its preference PUT",
         );
+        const wrote = observe("received", "schedule-attempt-recovery-put");
+        check(
+          await cold.refreshJoinedTeams(),
+          "Cold reconnect did not publish its signed directory",
+        );
+        await wrote;
       } finally {
         await cold.close();
       }
-      let preferenceAcknowledged = false;
-      try {
-        await restored.rememberRecentManualSchedule(choice);
-        preferenceAcknowledged = true;
-      } catch {
-        // The server stores the preference and drops this response.
-      }
-      check(
-        !preferenceAcknowledged,
-        "Lost preference response appeared confirmed",
-      );
       const saved = (await restored.readSavedComposerPreferences())
         .recentSchedule;
       check(
@@ -284,9 +281,42 @@ export async function checkScheduleAttempt(
           presetReceipt.draft?.clearedBySubmission,
         "Preset at the same deadline was treated as a manual choice",
       );
+      const { draft: interrupted } = await restored.saveDraft({
+        ...location,
+        expectedRevision: presetReceipt.draft.revision,
+        message: interruptedScheduleMessage,
+      });
+      const interruptedReceipt = await restoredFiles.scheduleDraft({
+        ...selection,
+        revision: interrupted.revision,
+        manualSelectedAt: originalManualSelection + 6,
+      });
+      check(
+        interruptedReceipt.kind === "confirmed" &&
+          interruptedReceipt.recentManualChoice?.updatedAt ===
+            originalManualSelection + 6,
+        "The later confirmed pending choice was not saved",
+      );
     } finally {
       await restoredFiles.close();
       await restored.close();
+    }
+    await observe("schedule-attempt", "newer");
+    const reconnected = await open(base, userId);
+    try {
+      check(
+        await reconnected.refreshJoinedTeams(),
+        "Reconnected directory was not published",
+      );
+      const current = (await reconnected.readSavedComposerPreferences())
+        .recentSchedule;
+      check(
+        current?.updatedAt === originalManualSelection + 7 &&
+          current.scheduledAt === originalScheduleTime + 420_000,
+        "Cold recovery overwrote a newer preference from another device",
+      );
+    } finally {
+      await reconnected.close();
     }
     await observe("schedule-attempt", "finish");
   } finally {

@@ -149,6 +149,7 @@ export function webviewServers(
     "schedule-attempt-empty",
     "schedule-attempt-late",
     "schedule-attempt-next",
+    "schedule-attempt-recovery-put",
     "synced-draft-user-abort",
     "synced-draft-owner-close",
     "synced-draft-storage-race",
@@ -984,7 +985,15 @@ export function webviewServers(
     if (await formattingPreferences(req, res, url)) return;
     if (await postAcknowledgements.handle(req, res, url)) return;
     if (storedAcknowledgements.handle(req, res, url)) return;
-    if (await scheduleAttempt.handle(req, res, url)) return;
+    if (
+      await scheduleAttempt.handle(
+        req,
+        res,
+        url,
+        (path) => teamReads.get(path)?.body,
+      )
+    )
+      return;
     if (await scheduledPosts.handle(req, res, url)) return;
     if (await storedSchedule.handle(req, res, url)) return;
     if (await openSchedule.handle(req, res, url)) return;

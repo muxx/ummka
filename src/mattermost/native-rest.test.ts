@@ -2089,12 +2089,19 @@ test("an aborted directory refresh releases its ticket without publishing teams"
       };
     });
   try {
-    ipc.mockResolvedValueOnce(21).mockResolvedValueOnce(undefined);
+    ipc
+      .mockResolvedValueOnce(21)
+      .mockResolvedValueOnce("superseded")
+      .mockResolvedValueOnce(undefined);
     await expect(connection.refreshJoinedTeams(abort.signal)).rejects.toBe(
       reason,
     );
     expect(ipc.mock.calls.slice(1)).toEqual([
       ["begin_team_directory_load", { rid: 7 }],
+      [
+        "begin_composer_preference_write",
+        { rid: 7, change: { kind: "recoverRecentSchedule" } },
+      ],
       ["cancel_team_directory_load", { rid: 7, load: 21 }],
     ]);
     await expect(connection.refreshJoinedTeams(abort.signal)).rejects.toBe(
@@ -2127,7 +2134,10 @@ test("a directory commit notifies only its live account's workspace preference l
   peer.subscribeToWorkspacePreferences(foreign);
 
   try {
-    ipc.mockResolvedValueOnce(21).mockResolvedValueOnce(false);
+    ipc
+      .mockResolvedValueOnce(21)
+      .mockResolvedValueOnce("superseded")
+      .mockResolvedValueOnce(false);
     await expect(owner.refreshJoinedTeams()).resolves.toBe(false);
     expect(first).not.toHaveBeenCalled();
 
@@ -2135,7 +2145,10 @@ test("a directory commit notifies only its live account's workspace preference l
     const holding = new Promise<boolean>((resolve) => {
       commit = resolve;
     });
-    ipc.mockResolvedValueOnce(22).mockReturnValueOnce(holding);
+    ipc
+      .mockResolvedValueOnce(22)
+      .mockResolvedValueOnce("superseded")
+      .mockReturnValueOnce(holding);
     const changedRoute = new AbortController();
     const accepted = owner.refreshJoinedTeams(changedRoute.signal);
     await vi.waitFor(() =>
@@ -2157,7 +2170,10 @@ test("a directory commit notifies only its live account's workspace preference l
     const afterClose = new Promise<boolean>((resolve) => {
       finishRetired = resolve;
     });
-    ipc.mockResolvedValueOnce(23).mockReturnValueOnce(afterClose);
+    ipc
+      .mockResolvedValueOnce(23)
+      .mockResolvedValueOnce("superseded")
+      .mockReturnValueOnce(afterClose);
     const retired = owner.refreshJoinedTeams();
     await vi.waitFor(() =>
       expect(ipc).toHaveBeenLastCalledWith(
@@ -2170,7 +2186,10 @@ test("a directory commit notifies only its live account's workspace preference l
     await expect(retired).rejects.toBe("cancelled");
     expect(first).toHaveBeenCalledOnce();
 
-    ipc.mockResolvedValueOnce(24).mockResolvedValueOnce(true);
+    ipc
+      .mockResolvedValueOnce(24)
+      .mockResolvedValueOnce("superseded")
+      .mockResolvedValueOnce(true);
     await expect(peer.refreshJoinedTeams()).resolves.toBe(true);
     expect(foreign).toHaveBeenCalledOnce();
     expect(read).toHaveBeenCalledTimes(4);
@@ -3541,6 +3560,186 @@ test("a known newer manual choice skips both the preference PUT and native publi
   } finally {
     write.mockRestore();
     await owner.close();
+  }
+});
+
+test.each(["composer", "directory"] as const)(
+  "cold %s refresh reads the newer signed choice before any recovery PUT",
+  async (entry) => {
+    const userId = "a".repeat(26);
+    const choice = {
+      scheduledAt: 1_940_000_000_000,
+      updatedAt: 1_780_000_000_001,
+    };
+    const newer = {
+      scheduledAt: choice.scheduledAt + 60_000,
+      updatedAt: choice.updatedAt + 1,
+    };
+    const order: string[] = [];
+    ipc.mockImplementation(async (command, args) => {
+      switch (command) {
+        case "open_rest_connection":
+          return 18;
+        case "begin_composer_preferences_read":
+        case "begin_team_directory_load":
+          return 27;
+        case "begin_composer_preference_write":
+          order.push("reserve");
+          return { reservation: 31, choice, action: "readBeforeWrite" };
+        case "store_composer_preferences_read":
+        case "store_team_directory": {
+          order.push("publish");
+          const input = (args as { preferences: unknown }).preferences;
+          const preferences =
+            command === "store_team_directory"
+              ? (input as { composerPreferences: unknown }).composerPreferences
+              : input;
+          expect(preferences).toMatchObject({
+            recentSchedule: newer,
+            emojiTone: "1F3FB",
+          });
+          return command === "store_team_directory" ? true : preferences;
+        }
+        case "store_composer_preference":
+          order.push("authorize");
+          expect(args).toEqual({
+            rid: 18,
+            reservation: 31,
+            authorizeRecovery: true,
+            observed: newer,
+          });
+          return false;
+        case "end_composer_preference_write":
+          order.push("release");
+          break;
+      }
+    });
+    const owner = await openAccountRestConnection(
+      "https://chat.example.test/mm",
+      userId,
+    );
+    const read = vi
+      .spyOn(PreferencesApi.prototype, "getPreferences")
+      .mockImplementation(async () => {
+        order.push("GET");
+        return [
+          {
+            userId,
+            category: "scheduled_posts",
+            name: "recently_used_custom_time",
+            value: JSON.stringify({
+              timestamp: newer.scheduledAt,
+              update_at: newer.updatedAt,
+            }),
+          },
+          { userId, category: "emoji", name: "emoji_skintone", value: "1F3FB" },
+        ];
+      });
+    const put = vi.spyOn(PreferencesApi.prototype, "updatePreferencesRaw");
+    const teams = vi
+      .spyOn(TeamsApi.prototype, "getTeamsForUser")
+      .mockResolvedValue([]);
+    const memberships = vi
+      .spyOn(TeamsApi.prototype, "getTeamMembersForUser")
+      .mockResolvedValue([]);
+    try {
+      if (entry === "directory")
+        await expect(owner.refreshJoinedTeams()).resolves.toBe(true);
+      else
+        await expect(owner.refreshComposerPreferences()).resolves.toMatchObject(
+          {
+            recentSchedule: newer,
+            emojiTone: "1F3FB",
+          },
+        );
+      await vi.waitFor(() =>
+        expect(order).toEqual([
+          "reserve",
+          "GET",
+          "publish",
+          "authorize",
+          "release",
+        ]),
+      );
+      expect(read).toHaveBeenCalledOnce();
+      expect(put).not.toHaveBeenCalled();
+    } finally {
+      await owner.close();
+      for (const mock of [read, put, teams, memberships]) mock.mockRestore();
+    }
+  },
+);
+
+test("the signed catalog returns while an authorized recovery PUT is pending and still survives its failure", async () => {
+  const userId = "a".repeat(26);
+  const choice = {
+    scheduledAt: 1_940_000_000_000,
+    updatedAt: 1_780_000_000_001,
+  };
+  const order: string[] = [];
+  ipc.mockImplementation(async (command, args) => {
+    switch (command) {
+      case "open_rest_connection":
+        return 18;
+      case "begin_composer_preferences_read":
+        return 27;
+      case "begin_composer_preference_write":
+        order.push("reserve");
+        return { reservation: 31, choice, action: "readBeforeWrite" };
+      case "store_composer_preferences_read":
+        order.push("publish");
+        return (args as { preferences: unknown }).preferences;
+      case "store_composer_preference":
+        expect(args).toEqual({
+          rid: 18,
+          reservation: 31,
+          authorizeRecovery: true,
+          observed: null,
+        });
+        order.push("authorize");
+        return true;
+      case "end_composer_preference_write":
+        order.push("release");
+        break;
+    }
+  });
+  let rejectPut!: (error: Error) => void;
+  const read = vi
+    .spyOn(PreferencesApi.prototype, "getPreferences")
+    .mockImplementation(async () => {
+      order.push("GET");
+      return [
+        { userId, category: "emoji", name: "emoji_skintone", value: "1F3FB" },
+      ];
+    });
+  const put = vi
+    .spyOn(PreferencesApi.prototype, "updatePreferencesRaw")
+    .mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          order.push("PUT");
+          rejectPut = reject;
+        }),
+    );
+  const owner = await openAccountRestConnection(
+    "https://chat.example.test/mm",
+    userId,
+  );
+  try {
+    await expect(owner.refreshComposerPreferences()).resolves.toMatchObject({
+      emojiTone: "1F3FB",
+    });
+    await vi.waitFor(() =>
+      expect(order).toEqual(["reserve", "GET", "publish", "authorize", "PUT"]),
+    );
+    rejectPut(new TypeError("Lost scheduling preference response"));
+    await vi.waitFor(() => expect(order.at(-1)).toBe("release"));
+    expect(put).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledOnce();
+  } finally {
+    await owner.close();
+    put.mockRestore();
+    read.mockRestore();
   }
 });
 

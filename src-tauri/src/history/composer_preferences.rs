@@ -146,7 +146,7 @@ impl ComposerPreferenceChange {
             Self::FormattingBar { hidden, .. } => i64::from(hidden),
             Self::EmojiTone { tone } => tone as i64,
             Self::RecentSchedule { choice } => {
-                return publish_recent_schedule(tx, Some(choice), revision);
+                return publish_recent_schedule(tx, Some(choice), revision).map(drop);
             }
             Self::RecoverRecentSchedule => {
                 unreachable!("a recovery always stores its resolved choice")
@@ -182,13 +182,13 @@ fn publish_recent_schedule(
     tx: &Transaction<'_>,
     choice: Option<RecentSchedule>,
     revision: i64,
-) -> rusqlite::Result<()> {
-    tx.prepare_cached(PUT_RECENT_SCHEDULE)?.execute(params![
+) -> rusqlite::Result<bool> {
+    let rows = tx.prepare_cached(PUT_RECENT_SCHEDULE)?.execute(params![
         choice.map(|value| value.scheduled_at),
         choice.map(|value| value.updated_at),
         revision,
     ])?;
-    Ok(())
+    Ok(rows != 0)
 }
 
 pub(crate) struct ComposerPreferencesLoad {
@@ -214,11 +214,17 @@ impl ObservedComposerPreferences {
         for (key, value) in values {
             put.execute(params![key, value, revision])?;
         }
-        publish_recent_schedule(
-            tx,
-            self.recent_schedule.filter(|value| value.valid()),
-            revision,
-        )
+        let observed = self.recent_schedule.filter(|value| value.valid());
+        if publish_recent_schedule(tx, observed, revision)?
+            && let Some(observed) = observed
+        {
+            tx.prepare_cached(
+                "DELETE FROM pending_recent_schedule WHERE owner=1
+                 AND (updated_at < ?2 OR (updated_at = ?2 AND scheduled_at = ?1))",
+            )?
+            .execute(params![observed.scheduled_at, observed.updated_at])?;
+        }
+        Ok(())
     }
 }
 
@@ -303,11 +309,25 @@ fn retire_recent_schedule(tx: &Transaction<'_>, choice: RecentSchedule) -> rusql
     Ok(())
 }
 
+fn set_recent_schedule_phase(
+    tx: &Transaction<'_>,
+    choice: RecentSchedule,
+    phase: i64,
+) -> rusqlite::Result<()> {
+    tx.prepare_cached(
+        "UPDATE pending_recent_schedule SET phase=?3
+         WHERE owner=1 AND scheduled_at=?1 AND updated_at=?2",
+    )?
+    .execute(params![choice.scheduled_at, choice.updated_at, phase])?;
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum RecentScheduleAction {
     Write,
     Check,
+    ReadBeforeWrite,
 }
 
 impl AccountHistory {
@@ -405,12 +425,54 @@ impl AccountHistory {
             }
             match phase {
                 UNCERTAIN => Ok(Some((choice, RecentScheduleAction::Check))),
-                UNSENT if wanted.is_none_or(|wanted| wanted == choice) => {
-                    tx.prepare_cached("UPDATE pending_recent_schedule SET phase=?1 WHERE owner=1")?
-                        .execute([UNCERTAIN])?;
+                UNSENT if wanted.is_none() => {
+                    Ok(Some((choice, RecentScheduleAction::ReadBeforeWrite)))
+                }
+                UNSENT if wanted == Some(choice) => {
+                    set_recent_schedule_phase(tx, choice, UNCERTAIN)?;
                     Ok(Some((choice, RecentScheduleAction::Write)))
                 }
                 _ => Ok(None),
+            }
+        })
+    }
+
+    /// The signed catalog has already published under this recovery reservation.
+    pub(crate) fn authorize_recent_schedule_recovery(
+        &mut self,
+        choice: RecentSchedule,
+        action: RecentScheduleAction,
+        observed: Option<RecentSchedule>,
+    ) -> Result<bool, HistoryError> {
+        if observed.is_some_and(|value| !value.valid()) {
+            return Err(HistoryError::InvalidDirectory);
+        }
+        self.write(|tx| {
+            let Some((pending, phase)) = pending_recent_schedule(tx)? else {
+                return Ok(false);
+            };
+            if pending != choice {
+                return Ok(false);
+            }
+            // A newer catalog revision can win publication while this signed observation
+            // is still decisive evidence against sending the older choice.
+            if [observed, stored_recent_schedule(tx)?]
+                .into_iter()
+                .flatten()
+                .any(|value| value == choice || value.updated_at > choice.updated_at)
+            {
+                return Ok(false);
+            }
+            match (phase, action) {
+                (UNSENT, RecentScheduleAction::ReadBeforeWrite) => {
+                    set_recent_schedule_phase(tx, choice, UNCERTAIN)?;
+                    Ok(true)
+                }
+                (UNCERTAIN, RecentScheduleAction::Check) => {
+                    set_recent_schedule_phase(tx, choice, CHECKED_OLDER)?;
+                    Ok(false)
+                }
+                _ => Ok(false),
             }
         })
     }
@@ -434,15 +496,7 @@ impl AccountHistory {
                 }
                 retire_recent_schedule(tx, choice)?;
             } else {
-                tx.prepare_cached(
-                    "UPDATE pending_recent_schedule SET phase=?3
-                     WHERE owner=1 AND scheduled_at=?1 AND updated_at=?2",
-                )?
-                .execute(params![
-                    choice.scheduled_at,
-                    choice.updated_at,
-                    CHECKED_OLDER
-                ])?;
+                set_recent_schedule_phase(tx, choice, CHECKED_OLDER)?;
             }
             Ok(())
         })

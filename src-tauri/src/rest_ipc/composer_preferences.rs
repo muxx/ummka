@@ -37,16 +37,27 @@ impl ReservedComposerPreference {
         &self,
         view: &mut AccountHistory,
         observed: Option<RecentSchedule>,
-    ) -> Result<(), HistoryError> {
+        authorize_recovery: bool,
+    ) -> Result<bool, HistoryError> {
+        if authorize_recovery {
+            return match self.update {
+                PreferenceUpdate::Recent(choice, action) => {
+                    view.authorize_recent_schedule_recovery(choice, action, observed)
+                }
+                PreferenceUpdate::Regular(_) => Err(HistoryError::InvalidDirectory),
+            };
+        }
         match self.update {
             PreferenceUpdate::Regular(change) => view.store_composer_preference(change),
-            PreferenceUpdate::Recent(choice, RecentScheduleAction::Write) => {
-                view.settle_recent_schedule(choice, Some(choice))
-            }
+            PreferenceUpdate::Recent(
+                choice,
+                RecentScheduleAction::Write | RecentScheduleAction::ReadBeforeWrite,
+            ) => view.settle_recent_schedule(choice, Some(choice)),
             PreferenceUpdate::Recent(choice, RecentScheduleAction::Check) => {
                 view.settle_recent_schedule(choice, observed)
             }
-        }
+        }?;
+        Ok(false)
     }
 }
 
@@ -200,7 +211,8 @@ pub(crate) async fn store_composer_preference<R: Runtime>(
     rid: ResourceId,
     reservation: ResourceId,
     observed: Option<RecentSchedule>,
-) -> Result<(), ExchangeError> {
+    authorize_recovery: Option<bool>,
+) -> Result<bool, ExchangeError> {
     let owner = session(&webview, rid)?;
     owner
         .http
@@ -212,7 +224,7 @@ pub(crate) async fn store_composer_preference<R: Runtime>(
         .map_err(|_| ExchangeError::Cancelled)?;
     owner
         .with_history(&webview.state::<AccountSessions>(), move |view| {
-            reserved.store(view, observed)
+            reserved.store(view, observed, authorize_recovery.unwrap_or(false))
         })
         .await
 }
