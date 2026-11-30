@@ -5,6 +5,7 @@ import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { SavedProfiles } from "../mattermost/native-rest.ts";
 import type { VisibleProfileQuery } from "../mattermost/visible-profiles.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
+import { mockedProfileRefresh } from "./workspace-dom.test-utils.ts";
 
 afterEach(cleanup);
 const peer = channelProfile({ id: "p".repeat(26), username: "peer" });
@@ -18,11 +19,13 @@ const rows: SavedProfiles = {
 };
 const empty: SavedProfiles = { profiles: {}, usernames: {} };
 function account() {
+  const profileRefresh = mockedProfileRefresh();
   return {
     lifetime: new AbortController().signal,
     readSavedProfiles:
       vi.fn<(q: VisibleProfileQuery) => Promise<SavedProfiles>>(),
-    refreshSavedProfiles: vi.fn().mockResolvedValue([]),
+    refreshSavedProfiles: profileRefresh.read,
+    profileReads: profileRefresh.mock,
   };
 }
 const sessionIssue = vi.fn();
@@ -40,7 +43,7 @@ test("reconnect drops the previously confirmed mention identity until the curren
   connection.readSavedProfiles.mockResolvedValue(rows);
   const pending = deferred<(typeof member)[]>();
   const replacement = { ...member, id: "r".repeat(26) };
-  connection.refreshSavedProfiles
+  connection.profileReads
     .mockResolvedValueOnce([member])
     .mockReturnValueOnce(pending.promise);
   const query = { ids: [], usernames: [], mentions: ["member"] };
@@ -59,9 +62,7 @@ test("reconnect drops the previously confirmed mention identity until the curren
   expect(view.result.current.usernames).toEqual({ member: member.id });
   view.rerender(true);
   expect(view.result.current.usernames).toEqual({});
-  await waitFor(() =>
-    expect(connection.refreshSavedProfiles).toHaveBeenCalledTimes(2),
-  );
+  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(2));
   expect(view.result.current.usernames).toEqual({});
   connection.readSavedProfiles.mockResolvedValue({
     profiles: { [replacement.id]: replacement },
@@ -76,7 +77,7 @@ test("reconnect drops the previously confirmed mention identity until the curren
 test("a renamed user's retained SQLite alias cannot become an interactive mention", async () => {
   const connection = account();
   const pending = deferred<(typeof member)[]>();
-  connection.refreshSavedProfiles.mockReturnValue(pending.promise);
+  connection.profileReads.mockReturnValue(pending.promise);
   connection.readSavedProfiles.mockResolvedValue({
     profiles: { [member.id]: member },
     usernames: { member: member.id },
@@ -92,9 +93,7 @@ test("a renamed user's retained SQLite alias cannot become an interactive mentio
   );
   view.rerender(true);
   expect(view.result.current.usernames).toEqual({});
-  await waitFor(() =>
-    expect(connection.refreshSavedProfiles).toHaveBeenCalledOnce(),
-  );
+  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledOnce());
   // The online lookup omits the old name, while SQLite still has that alias.
   await act(async () => pending.resolve([]));
   expect(view.result.current.usernames).toEqual({});
@@ -108,7 +107,7 @@ test("a renamed user's retained SQLite alias cannot become an interactive mentio
     id: "r".repeat(26),
     username: "member",
   });
-  connection.refreshSavedProfiles.mockResolvedValue([replacement]);
+  connection.profileReads.mockResolvedValue([replacement]);
   connection.readSavedProfiles.mockResolvedValue({
     profiles: { [replacement.id]: replacement },
     usernames: { member: replacement.id },
@@ -131,18 +130,16 @@ test("a late signed username result cannot appear under another account", async 
     profiles: { [replacement.id]: replacement },
     usernames: { member: replacement.id },
   });
-  first.refreshSavedProfiles.mockReturnValue(firstRead.promise);
-  second.refreshSavedProfiles.mockReturnValue(secondRead.promise);
+  first.profileReads.mockReturnValue(firstRead.promise);
+  second.profileReads.mockReturnValue(secondRead.promise);
   const view = renderHook(
     (connection) => useWorkspaceProfiles(connection, query, true, sessionIssue),
     { initialProps: first },
   );
-  await waitFor(() =>
-    expect(first.refreshSavedProfiles).toHaveBeenCalledOnce(),
-  );
+  await waitFor(() => expect(first.profileReads).toHaveBeenCalledOnce());
   view.rerender(second);
-  const firstSignal = first.refreshSavedProfiles.mock.calls[0][1];
-  expect(firstSignal.aborted).toBe(true);
+  const firstSignal = first.profileReads.mock.calls[0][1];
+  expect(firstSignal?.aborted).toBe(true);
   await act(async () => firstRead.resolve([member]));
   expect(view.result.current.usernames).toEqual({});
   await act(async () => secondRead.resolve([replacement]));
@@ -170,11 +167,9 @@ test("group discovery waits for the signed username batch after reconnecting", a
   expect(view.result.current.unmatchedMentions).toBeUndefined();
 
   const pending = deferred<(typeof member)[]>();
-  connection.refreshSavedProfiles.mockReturnValue(pending.promise);
+  connection.profileReads.mockReturnValue(pending.promise);
   view.rerender(true);
-  await waitFor(() =>
-    expect(connection.refreshSavedProfiles).toHaveBeenCalledTimes(2),
-  );
+  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(2));
   expect(view.result.current.unmatchedMentions?.has("ops")).not.toBe(true);
   await act(async () => pending.resolve([]));
   await waitFor(() =>
@@ -298,7 +293,7 @@ test("a partial server result hides only the unreturned author's stale SQLite ro
     .mockResolvedValueOnce(saved)
     .mockReturnValueOnce(reread.promise)
     .mockResolvedValue(saved);
-  connection.refreshSavedProfiles.mockResolvedValue([renamed]);
+  connection.profileReads.mockResolvedValue([renamed]);
   const view = renderHook(
     ({ query, online }: { query: VisibleProfileQuery; online: boolean }) =>
       useWorkspaceProfiles(connection, query, online, sessionIssue),
@@ -307,7 +302,7 @@ test("a partial server result hides only the unreturned author's stale SQLite ro
   await waitFor(() =>
     expect(view.result.current.profiles).toEqual({ [peer.id]: renamed }),
   );
-  expect(connection.refreshSavedProfiles).toHaveBeenCalledTimes(1);
+  expect(connection.profileReads).toHaveBeenCalledTimes(1);
   expect(connection.readSavedProfiles).toHaveBeenCalledTimes(2);
   await act(async () => reread.resolve(saved));
   view.rerender({ query: { ids: [], usernames: [] }, online: false });
@@ -316,7 +311,7 @@ test("a partial server result hides only the unreturned author's stale SQLite ro
   expect(view.result.current.profiles).toEqual({ [peer.id]: renamed });
   await act(async () => {});
   expect(view.result.current.profiles).toEqual({ [peer.id]: renamed });
-  expect(connection.refreshSavedProfiles).toHaveBeenCalledTimes(1);
+  expect(connection.profileReads).toHaveBeenCalledTimes(1);
 });
 
 test("a 403 in another view clears the common author, while a network failure keeps previously read profiles", async () => {
@@ -426,7 +421,7 @@ test("uses the latest server fields at equal versions across an offline cycle", 
   });
   const query = { ids: [row.id], usernames: [] };
   connection.readSavedProfiles.mockResolvedValue(savedRows(row));
-  connection.refreshSavedProfiles
+  connection.profileReads
     .mockResolvedValueOnce([hidden])
     .mockResolvedValueOnce([allowed]);
   const view = renderHook(
@@ -444,19 +439,19 @@ test("uses the latest server fields at equal versions across an offline cycle", 
   await waitFor(() =>
     expect(view.result.current.profiles[row.id]).toBe(allowed),
   );
-  expect(connection.refreshSavedProfiles).toHaveBeenCalledTimes(2);
+  expect(connection.profileReads).toHaveBeenCalledTimes(2);
   const later = { ...row, firstName: "New SQLite version", updateAt: 101 };
   connection.readSavedProfiles.mockResolvedValue(savedRows(later));
   view.rerender(false);
   await waitFor(() => expect(view.result.current.profiles[row.id]).toBe(later));
-  expect(connection.refreshSavedProfiles).toHaveBeenCalledTimes(2);
+  expect(connection.profileReads).toHaveBeenCalledTimes(2);
 });
 
 test("a warm sidebar alias stays visible while the same mention waits for signed authority", async () => {
   const connection = account();
   const held = deferred<(typeof member)[]>();
   connection.readSavedProfiles.mockResolvedValue(rows);
-  connection.refreshSavedProfiles.mockReturnValue(held.promise);
+  connection.profileReads.mockReturnValue(held.promise);
   const view = renderHook(() =>
     useWorkspaceProfiles(
       connection,
@@ -466,9 +461,7 @@ test("a warm sidebar alias stays visible while the same mention waits for signed
     ),
   );
   try {
-    await waitFor(() =>
-      expect(connection.refreshSavedProfiles).toHaveBeenCalledOnce(),
-    );
+    await waitFor(() => expect(connection.profileReads).toHaveBeenCalledOnce());
     expect(view.result.current.usernames).toEqual({ member: member.id });
     expect(view.result.current).toHaveProperty("mentionUsernames", {});
     await act(async () => held.resolve([member]));
@@ -486,7 +479,7 @@ test("sidebar visibility does not preserve the old authority when a mention reop
   const held = deferred<(typeof member)[]>();
   const replacement = { ...member, id: "r".repeat(26) };
   connection.readSavedProfiles.mockResolvedValue(rows);
-  connection.refreshSavedProfiles
+  connection.profileReads
     .mockResolvedValueOnce([member])
     .mockReturnValueOnce(held.promise);
   const view = renderHook(
@@ -504,18 +497,16 @@ test("sidebar visibility does not preserve the old authority when a mention reop
     { initialProps: true },
   );
   try {
-    await waitFor(() =>
-      expect(connection.refreshSavedProfiles).toHaveBeenCalledOnce(),
-    );
+    await waitFor(() => expect(connection.profileReads).toHaveBeenCalledOnce());
     await waitFor(() =>
       expect(view.result.current.usernames).toEqual({ member: member.id }),
     );
     view.rerender(false);
     expect(view.result.current.usernames).toEqual({ member: member.id });
-    expect(connection.refreshSavedProfiles).toHaveBeenCalledOnce();
+    expect(connection.profileReads).toHaveBeenCalledOnce();
     view.rerender(true);
     await waitFor(() =>
-      expect(connection.refreshSavedProfiles).toHaveBeenCalledTimes(2),
+      expect(connection.profileReads).toHaveBeenCalledTimes(2),
     );
     expect(view.result.current.usernames).toEqual({ member: member.id });
     expect(view.result.current).toHaveProperty("mentionUsernames", {});

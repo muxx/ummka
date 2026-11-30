@@ -51,7 +51,7 @@ import {
 } from "./use-account-post-observer.ts";
 import * as workspaceSearch from "./use-workspace-search.tsx";
 import { createWorkingDraftList } from "./working-draft-list.ts";
-import "./workspace-dom.test-utils.ts";
+import { mockedProfileRefresh } from "./workspace-dom.test-utils.ts";
 
 let androidBack: (() => void) | undefined;
 vi.mock("@tauri-apps/api/app", () => ({
@@ -285,6 +285,7 @@ function mount(
     ...(options.directProfile ? [options.directProfile] : []),
     ...(options.additionalProfiles ?? []),
   ];
+  const profileRefresh = mockedProfileRefresh(storedProfiles);
   const connection = {
     ...emptyNavigationDrafts(),
     ...(options.workingDrafts && {
@@ -382,9 +383,7 @@ function mount(
         storedProfiles.map((profile) => [profile.username, profile.id]),
       ),
     }),
-    refreshSavedProfiles: vi
-      .fn<Connection["refreshSavedProfiles"]>()
-      .mockResolvedValue(storedProfiles),
+    refreshSavedProfiles: profileRefresh.read,
     refreshVisiblePerson: vi.fn<Connection["refreshVisiblePerson"]>(),
     searchMentionGroups: vi.fn<Connection["searchMentionGroups"]>(async (q) =>
       (options.mentionGroups ?? [])
@@ -617,6 +616,7 @@ function mount(
   let reactionObservation = 1000;
   return {
     ...connection,
+    refreshSavedProfiles: profileRefresh.mock,
     saved,
     writeSavedPost,
     unmount: view.unmount,

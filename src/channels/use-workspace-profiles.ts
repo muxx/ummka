@@ -10,6 +10,7 @@ import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import type { SavedProfiles } from "../mattermost/native-rest.ts";
 import {
   ForbiddenProfileBatch,
+  type ObserveProfileAliases,
   type VisibleProfileQuery,
 } from "../mattermost/visible-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -60,8 +61,8 @@ export function useWorkspaceProfiles(
     const aliases =
       result?.cycle.connection === connection
         ? result.aliases.filter(({ id, username }) => {
+            const known = result.observed.get(username);
             if (mentionNames.has(username)) {
-              const known = result.observed.get(username);
               const verified = online
                 ? result.cycle === cycle &&
                   result.confirmed.has(username) &&
@@ -69,7 +70,10 @@ export function useWorkspaceProfiles(
                 : known === id || known === undefined;
               if (verified) mentionAliases.add(username);
             }
-            return mentionAliases.has(username) || labelNames.has(username);
+            return (
+              mentionAliases.has(username) ||
+              (labelNames.has(username) && known !== refusedAlias)
+            );
           })
         : [];
     return { aliases, mentionAliases };
@@ -135,7 +139,6 @@ export function useWorkspaceProfiles(
     const names = new Set(usernames);
     const read = authors.begin(ids);
     let stage: "storage" | "network" = "storage";
-    let attemptedNames: readonly string[] = [];
 
     function observation() {
       return {
@@ -177,34 +180,57 @@ export function useWorkspaceProfiles(
       };
       if (!missing.ids.length && !missing.usernames.length) return;
       stage = "network";
-      attemptedNames = missing.usernames;
-      const refreshed = await connection.refreshSavedProfiles(missing, signal);
-      if (signal.aborted) return;
-      const returned = new Map(
-        refreshed.map((profile) => [profile.id, profile]),
-      );
-      read.publish(missing.ids, (id) => returned.get(id), "server", seen);
-      const returnedNames = new Map(
-        refreshed.map(({ id, username }) => [username, id]),
-      );
-      for (const name of missing.usernames) {
-        seen.names.add(name);
-        if (mentionNames.has(name)) seen.mentions.add(name);
-        seen.observed.delete(name);
-        seen.observed.set(name, returnedNames.get(name) ?? null);
-      }
-      // Retain recent negative confirmations across reopening and network changes.
-      for (const name of seen.observed.keys()) {
-        if (seen.observed.size <= 384) break;
-        if (!names.has(name)) seen.observed.delete(name);
-      }
-      if (missing.usernames.length) {
+      let observedAliases = false;
+      function publishObservations() {
         const signed = observation();
         setResult((prior) => ({
           ...signed,
           aliases: prior?.cycle.connection === connection ? prior.aliases : [],
         }));
       }
+      const rememberAliases: ObserveProfileAliases = (batch) => {
+        if (signal.aborted) return;
+        observedAliases = true;
+        for (const [name, id] of batch) {
+          seen.names.add(name);
+          if (mentionNames.has(name)) seen.mentions.add(name);
+          seen.observed.delete(name);
+          seen.observed.set(name, id);
+        }
+        // Retain recent negative confirmations across reopening and network changes.
+        for (const name of seen.observed.keys()) {
+          if (seen.observed.size <= 384) break;
+          if (!names.has(name)) seen.observed.delete(name);
+        }
+      };
+      let refusedAliases = false;
+      let returned: Map<string, ChannelProfile> | undefined;
+      try {
+        const refreshed = missing.usernames.length
+          ? await connection.refreshSavedProfiles(
+              missing,
+              signal,
+              rememberAliases,
+            )
+          : await connection.refreshSavedProfiles(missing, signal);
+        if (signal.aborted) return;
+        returned = new Map(refreshed.map((profile) => [profile.id, profile]));
+        const received = returned;
+        read.publish(missing.ids, (id) => received.get(id), "server", seen);
+      } catch (error) {
+        if (signal.aborted) return;
+        const issue = workspaceFailure(error, "network");
+        if (issue === "session" || issue === "unauthorized") throw error;
+        if (error instanceof ForbiddenProfileBatch) {
+          read.publish(error.ids, () => undefined, "server");
+          for (const name of error.usernames)
+            seen.observed.set(name, refusedAlias);
+          refusedAliases = error.usernames.length > 0;
+        }
+      }
+      // Publish once per refresh so successive batches do not restart group lookups.
+      if (observedAliases || refusedAliases) publishObservations();
+      if (!returned && !observedAliases) return;
       stage = "storage";
       const rows = await connection.readSavedProfiles(keys);
       if (signal.aborted) return;
@@ -212,7 +238,7 @@ export function useWorkspaceProfiles(
       // newer version written by another process and resolve current aliases.
       read.publish(
         ids.filter(
-          (id) => !returned.has(id) || rows.profiles[id] !== undefined,
+          (id) => !returned?.has(id) || rows.profiles[id] !== undefined,
         ),
         (id) => rows.profiles[id],
         "saved",
@@ -224,19 +250,7 @@ export function useWorkspaceProfiles(
         if (signal.aborted) return;
         const issue = workspaceFailure(error, stage);
         if (issue === "forbidden") {
-          const refused =
-            stage === "storage"
-              ? ids
-              : error instanceof ForbiddenProfileBatch
-                ? error.ids
-                : [];
-          if (stage === "network" && !refused.length && !attemptedNames.length)
-            return;
-          read.publish(refused, () => undefined, "server");
-          if (stage === "network" && !refused.length) {
-            for (const name of attemptedNames)
-              seen.observed.set(name, refusedAlias);
-          }
+          read.publish(ids, () => undefined, "server");
         } else if (issue === "unauthorized" || issue === "session") {
           authors.close();
           sessionIssue(issue);
