@@ -624,6 +624,34 @@ fn migration_59_preserves_v58_preferences_and_prevents_an_older_opener_from_disc
 }
 
 #[test]
+fn a_missing_server_preference_keeps_the_choice_until_its_owner_signs_out() {
+    let dir = tempdir().unwrap();
+    let mut original = open(dir.path());
+    let lease = original
+        .reserve_composer_preference(recent(LAST_CHOICE))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        original.prepare_recent_schedule(Some(LAST_CHOICE)).unwrap(),
+        Some((LAST_CHOICE, RecentScheduleAction::Write))
+    );
+    original.settle_recent_schedule(LAST_CHOICE, None).unwrap();
+    assert_eq!(original.prepare_recent_schedule(None).unwrap(), None);
+    assert_eq!(saved(&mut original)["recentSchedule"], json!(LAST_CHOICE));
+
+    HistoryDatabase::purge_account(dir.path(), &account()).unwrap();
+    let peer = Account::new(INSTALLATION, PEER).unwrap();
+    let mut replacement = AccountHistory::open(dir.path(), &peer).unwrap();
+    assert_eq!(replacement.read(pending_recent_schedule).unwrap(), None);
+    assert!(saved(&mut replacement).get("recentSchedule").is_none());
+    assert_eq!(
+        original.settle_recent_schedule(LAST_CHOICE, Some(LAST_CHOICE)),
+        Err(HistoryError::StaleOwner)
+    );
+    drop(lease);
+}
+
+#[test]
 fn the_recent_schedule_uses_the_same_read_order_and_its_own_write_lock() {
     let dir = tempdir().unwrap();
     let mut a = open(dir.path());
