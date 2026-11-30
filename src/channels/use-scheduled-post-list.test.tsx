@@ -356,33 +356,46 @@ test("retains cached scopes offline, then reconciles missed events using the sam
   });
 });
 
-test("shows the same team's retained rows while the next SQLite read is held", async () => {
-  const view = fixture();
-  const stored = { team: [appointment], directChannels: [] };
-  view.read.mockResolvedValue(stored);
-  view.select({ online: false });
-  await waitFor(() =>
+test.each([true, false])(
+  "retains rows and the correct first-frame status with online=%s while SQLite is held",
+  async (online) => {
+    const view = fixture();
+    const stored = { team: [appointment], directChannels: [] };
+    view.read.mockResolvedValue(stored);
+    view.refresh.mockResolvedValue(true);
+    view.select({ online });
+    const settled = online ? "ready" : "offline";
+    await waitFor(() =>
+      expect(view.result.current.state).toMatchObject({
+        status: settled,
+        rows: [appointment],
+      }),
+    );
+    view.select({ open: false });
+    const before = view.refresh.mock.calls.length;
+    const reads = view.read.mock.calls.length;
+
+    let finish!: (value: typeof stored) => void;
+    view.read.mockReturnValueOnce(
+      new Promise<typeof stored>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    view.select({ online });
+    expect(view.read).toHaveBeenCalledTimes(reads + 1);
     expect(view.result.current.state).toMatchObject({
-      status: "offline",
+      status: online ? "refreshing" : "offline",
       rows: [appointment],
-    }),
-  );
-  view.select({ open: false });
+    });
+    expect(view.refresh).toHaveBeenCalledTimes(before);
 
-  let finish!: (value: typeof stored) => void;
-  view.read.mockReturnValueOnce(
-    new Promise<typeof stored>((resolve) => {
-      finish = resolve;
-    }),
-  );
-  view.select({ online: false });
-  expect(view.read).toHaveBeenCalledTimes(2);
-  expect(view.result.current.state.rows).toEqual([appointment]);
-  expect(view.refresh).not.toHaveBeenCalled();
-
-  await act(async () => finish(stored));
-  expect(view.result.current.state).toMatchObject({
-    status: "offline",
-    rows: [appointment],
-  });
-});
+    await act(async () => finish(stored));
+    await waitFor(() =>
+      expect(view.result.current.state).toMatchObject({
+        status: settled,
+        rows: [appointment],
+      }),
+    );
+    expect(view.refresh).toHaveBeenCalledTimes(before + Number(online));
+  },
+);

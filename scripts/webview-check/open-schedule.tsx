@@ -17,6 +17,7 @@ const peerId = "b".repeat(26);
 const appointment = "s".repeat(26);
 const direct = "j".repeat(26);
 const southId = "m".repeat(26);
+const peerPost = "p".repeat(26);
 
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw Error(message);
@@ -105,6 +106,7 @@ export async function checkOpenSchedule(
   const root = createRoot(host);
   const options = { container: host, timeout: 7000 };
   const threadReads = createThreadReadCoordination();
+  const originalOnline = Object.getOwnPropertyDescriptor(navigator, "onLine");
   const sessionEnded = () => {
     throw Error("The signed session ended during schedule observation");
   };
@@ -191,12 +193,16 @@ export async function checkOpenSchedule(
       );
     }, options);
   }
-  function checkFirstLocalFrame(ids: string[], label: string) {
+  function checkFirstLocalFrame(
+    ids: string[],
+    label: string,
+    status = ids.length ? "refreshing" : "loading",
+  ) {
     const first = frames[0];
     check(
       first &&
         first.rows.map(({ id }) => id).join(",") === ids.join(",") &&
-        first.status === (ids.length ? "refreshing" : "loading"),
+        first.status === status,
       `${label}: ${JSON.stringify(first)}`,
     );
   }
@@ -311,15 +317,50 @@ export async function checkOpenSchedule(
     await ready(peerId, "loading", []);
     await control("count", "9");
     peerLocal.release.resolve();
-    const replacement = await ready(peerId, "ready", []);
+    const replacement = await ready(peerId, "ready", [peerPost]);
     check(
-      replacement.state.team?.length === 0 &&
+      replacement.state.team?.[0].userId === peerId &&
         replacement.state.directChannels?.length === 0,
       "Replacement account inherited old data",
     );
     await control("count", "10");
+    await control("peer-online");
+
+    screen(false, true);
+    await ready(peerId, "closed", []);
+    Object.defineProperty(navigator, "onLine", {
+      configurable: true,
+      value: false,
+    });
+    window.dispatchEvent(new Event("offline"));
+    await phase(
+      ({ workspace }) => !workspace.online,
+      "The signed window stayed online",
+    );
+    const offlineLocal = holdNextLocalRead();
+    screen(true, true);
+    await offlineLocal.started.promise;
+    checkFirstLocalFrame(
+      [peerPost],
+      "Offline warm frame before SQLite",
+      "offline",
+    );
+    const offline = await ready(peerId, "offline", [peerPost]);
+    await control("peer-offline");
+    offlineLocal.release.resolve();
+    await phase(
+      ({ state }) =>
+        state !== offline.state &&
+        state.status === "offline" &&
+        state.rows[0]?.id === peerPost,
+      "The signed cache did not settle offline",
+    );
+    await control("count", "10");
   } finally {
     flushSync(() => root.unmount());
+    if (originalOnline)
+      Object.defineProperty(navigator, "onLine", originalOnline);
+    else Reflect.deleteProperty(navigator, "onLine");
     host.remove();
   }
   await control("complete");

@@ -1,6 +1,7 @@
 import {
   useCallback,
   useContext,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useSyncExternalStore,
@@ -27,8 +28,9 @@ export function useScheduledPostList(
     () => (enabled ? { account: connection, teamId: team.id } : null),
     [enabled, connection, team.id],
   );
+  const openingOnline = useEffectEvent(() => online);
   useLayoutEffect(() => {
-    if (scope) return list?.open(scope);
+    if (scope) return list?.open(scope, openingOnline());
   }, [list, scope]);
   useLayoutEffect(() => {
     if (scope) list?.setOnline(scope, online);
@@ -44,7 +46,10 @@ export function useScheduledPostList(
       : snapshot?.scope === scope
         ? snapshot.state
         : retained
-          ? { ...retained, status: "refreshing" as const }
+          ? ({
+              ...retained,
+              status: online ? "refreshing" : "offline",
+            } as const)
           : loadingSchedule;
   const retry = useCallback(() => {
     if (scope) list?.retry(scope);

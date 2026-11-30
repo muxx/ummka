@@ -14,6 +14,7 @@ const directChannel = "d".repeat(26);
 const appointment = "s".repeat(26);
 const direct = "j".repeat(26);
 const other = "m".repeat(26);
+const peerPost = "p".repeat(26);
 const channelFor = (team: string) => (team === primary ? "c" : "g").repeat(26);
 
 function send(res: ServerResponse, result: unknown, status = 200) {
@@ -111,7 +112,17 @@ export function openScheduleFixture(owner: string) {
       directRows: [dg],
       hold: true,
     },
-    { label: "peer", team: primary, teamRows: [], directRows: [] },
+    {
+      label: "peer",
+      team: primary,
+      teamRows: [
+        {
+          ...row(peerPost, absentChannel, 3300, "Peer rehearsal"),
+          user_id: peerUser,
+        },
+      ],
+      directRows: [],
+    },
   ];
   function write(
     target: Duplex,
@@ -421,6 +432,19 @@ export function openScheduleFixture(owner: string) {
           break;
         case "enable":
           enabled = true;
+          break;
+        case "peer-online":
+          await until(
+            () => Boolean(peerSocket),
+            "The replacement account did not subscribe",
+          );
+          break;
+        case "peer-offline":
+          await until(
+            () => peerUpgrades === 1 && !peerSocket,
+            "The offline account kept its subscription",
+          );
+          assert.equal(requests.length, 10);
           break;
         case "complete":
           await until(

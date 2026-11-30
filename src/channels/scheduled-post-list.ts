@@ -137,17 +137,20 @@ export function createScheduledPostList(
   }
 
   return {
-    open(scope: Scope) {
+    open(scope: Scope, online = false) {
       if (active) stop();
       const list: OpenList = {
         scope,
         cache: retainedFor(scope) ?? unknown,
         initialRead: true,
-        online: false,
-        refreshNeeded: false,
+        online,
+        refreshNeeded: online,
       };
       active = list;
-      publish(list, list.cache === unknown ? "loading" : "refreshing");
+      publish(
+        list,
+        list.cache === unknown ? "loading" : online ? "refreshing" : "offline",
+      );
       void read(list)
         .then((cache) => {
           if (active !== list) return;
