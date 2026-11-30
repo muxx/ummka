@@ -75,14 +75,22 @@ pub(crate) struct WorkingDraftDetail {
 }
 
 #[derive(Debug, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 enum ServerAdoption {
     Ready {
+        file_count: usize,
         #[serde(skip)]
         content: AdoptedDraftContent,
     },
     Unsupported,
-    FileLimit,
+    FileLimit {
+        file_count: usize,
+        limit: usize,
+    },
     CommandPending,
 }
 
@@ -91,13 +99,27 @@ impl ServerAdoption {
         if local.command_pending {
             return Self::CommandPending;
         }
-        let Some(content) = server.adoptable_content() else {
+        let Some(mut content) = server.adoptable_content() else {
             return Self::Unsupported;
         };
-        if files.combined_count(&content.files) > MAX_FILES {
-            return Self::FileLimit;
+        if let Some(previous) = &local.adopted {
+            for file in &previous.files {
+                if file_adds_to_draft(&content.files, Some(&file.id)) {
+                    content.files.push(file.clone());
+                }
+            }
         }
-        Self::Ready { content }
+        let file_count = files.combined_count(&content.files);
+        if file_count > MAX_FILES {
+            return Self::FileLimit {
+                file_count,
+                limit: MAX_FILES,
+            };
+        }
+        Self::Ready {
+            file_count,
+            content,
+        }
     }
 }
 
@@ -406,7 +428,7 @@ fn apply_working_draft_change(
                 return Ok(WorkingDraftWrite::Conflict);
             };
             let content = match current.server_adoption {
-                Some(ServerAdoption::Ready { content }) => content,
+                Some(ServerAdoption::Ready { content, .. }) => content,
                 Some(ServerAdoption::Unsupported) => return Ok(WorkingDraftWrite::Unsupported),
                 _ => return Ok(WorkingDraftWrite::Conflict),
             };

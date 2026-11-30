@@ -623,7 +623,7 @@ function exactDraft(
           }
         : null,
       serverVersion: version ?? null,
-      serverAdoption: version ? { kind: "ready" } : null,
+      serverAdoption: version ? { kind: "ready", fileCount: 1 } : null,
     },
   };
 }
@@ -753,7 +753,10 @@ test.each(["unsupported", "fileLimit", "commandPending"] as const)(
     const listed = row("Here", 10);
     const detail = exactDraft("local", "A");
     if (!detail.draft) throw Error("test fixture");
-    detail.draft.serverAdoption = { kind: reason };
+    detail.draft.serverAdoption =
+      reason === "fileLimit"
+        ? { kind: reason, fileCount: 11, limit: 10 }
+        : { kind: reason };
     const fixture = open(signed(), files(known([listed])));
     await waitFor(() => expect(fixture.state()?.status).toBe("ready"));
     fixture.storage.address.mockResolvedValue(detail);

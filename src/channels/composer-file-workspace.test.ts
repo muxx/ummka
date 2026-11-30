@@ -490,7 +490,7 @@ test("adoption passes the shown revision and ordered selection on the same nativ
         updateAt: 200,
       },
       serverVersion: version,
-      serverAdoption: { kind: "ready" },
+      serverAdoption: { kind: "ready", fileCount: 0 },
     },
     files: [selected, { ...ready, id: "another-device-file" }],
   };
