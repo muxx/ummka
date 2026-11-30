@@ -114,7 +114,10 @@
   overscroll-behavior: contain;
 }
 /* The Android reader starts restricted until the device responds. */
-.post-reader-screen .post-reader-region:not([data-selection-allowed]) {
+.post-reader-screen .post-reader-region:not([data-selection-allowed]),
+.post-reader-screen
+  .post-reader-region:not([data-selection-allowed])
+  button.published-mention {
   -webkit-user-select: none;
   user-select: none;
 }

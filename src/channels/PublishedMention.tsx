@@ -28,7 +28,12 @@ export const PublishedMentionActions = createContext(true);
 
 function resolveMention(node: Mention, scope: MentionProfiles | null) {
   if (!scope || scope.account.lifetime.aborted) return;
-  const target = publishedMentionTarget(node, scope.person, scope.group);
+  const target = publishedMentionTarget(
+    node,
+    scope.person,
+    scope.group,
+    scope.unmatched,
+  );
   if (!target) return;
   const end = target.handle.length + 1;
   return {

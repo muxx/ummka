@@ -52,7 +52,7 @@ export function useWorkspaceProfiles(
     cycle: typeof cycle;
     aliases: ChannelProfile[];
     observed: ReadonlyMap<string, AliasObservation>;
-    unmatched: ReadonlySet<string>;
+    confirmed: ReadonlySet<string>;
   } | null>(null);
   const aliases = useMemo(() => {
     if (result?.cycle.connection !== connection) return [];
@@ -63,7 +63,9 @@ export function useWorkspaceProfiles(
       if (known === refusedAlias) return false;
       if (!mentionNames.has(username)) return true;
       return online
-        ? result.cycle === cycle && known === id
+        ? result.cycle === cycle &&
+            result.confirmed.has(username) &&
+            known === id
         : known === id || known === undefined;
     });
   }, [connection, keys, result, mentionNames, online, cycle]);
@@ -78,6 +80,25 @@ export function useWorkspaceProfiles(
     names: Set<string>;
     observed: Map<string, AliasObservation>;
   } | null>(null);
+  useLayoutEffect(() => {
+    const seen = checked.current;
+    if (seen?.connection !== connection || seen.online !== online) return;
+    const names = new Set(keys.usernames);
+    const removed = [...seen.names].filter((name) => !names.has(name));
+    if (!removed.length) return;
+    // End the authority before a later render can reopen the same username.
+    for (const name of removed) seen.names.delete(name);
+    setResult((current) =>
+      current?.cycle === cycle
+        ? {
+            ...current,
+            confirmed: new Set(
+              [...current.confirmed].filter((name) => names.has(name)),
+            ),
+          }
+        : current,
+    );
+  }, [connection, online, keys, cycle]);
   useEffect(() => {
     const previous = checked.current;
     const seen =
@@ -101,8 +122,6 @@ export function useWorkspaceProfiles(
     const { signal } = controller;
     const { ids, usernames } = keys;
     const names = new Set(usernames);
-    for (const name of seen.names)
-      if (!names.has(name)) seen.names.delete(name);
     const read = authors.begin(ids);
     let stage: "storage" | "network" = "storage";
 
@@ -110,9 +129,7 @@ export function useWorkspaceProfiles(
       return {
         cycle,
         observed: new Map(seen.observed),
-        unmatched: new Set(
-          [...seen.names].filter((name) => seen.observed.get(name) === null),
-        ),
+        confirmed: new Set(seen.names),
       };
     }
 
@@ -211,7 +228,7 @@ export function useWorkspaceProfiles(
           cycle,
           aliases: [],
           observed: new Map(seen.observed),
-          unmatched: new Set(),
+          confirmed: new Set(),
         });
       })
       .finally(read.stop);
@@ -246,7 +263,11 @@ export function useWorkspaceProfiles(
     const unmatchedMentions =
       online && mentionNames.size && result?.cycle === cycle
         ? new Set(
-            [...mentionNames].filter((name) => result.unmatched.has(name)),
+            [...mentionNames].filter(
+              (name) =>
+                result.confirmed.has(name) &&
+                result.observed.get(name) === null,
+            ),
           )
         : undefined;
     return unmatchedMentions

@@ -53,11 +53,13 @@ test("matches the full confirmed username first and keeps groups and special men
     [person.username, person],
     [punctuated.username, punctuated],
   ]);
+  const unmatched = new Set(["vera-."]);
   const target = (handle: string) =>
     publishedMentionTarget(
       { kind: "mention", handle, text: `@${handle}` },
       (name) => people.get(name),
       (name) => groups.get(name),
+      (name) => unmatched.has(name),
     );
   expect(target("vera-.")).toEqual({
     kind: "person",
@@ -65,6 +67,7 @@ test("matches the full confirmed username first and keeps groups and special men
     profile: punctuated,
   });
   people.delete("vera-");
+  unmatched.add("vera-");
   expect(target("vera-.")).toEqual({
     kind: "person",
     handle: "vera",
@@ -74,6 +77,9 @@ test("matches the full confirmed username first and keeps groups and special men
   expect(target("vera:remote")).toBeUndefined();
   expect(target("here_")).toEqual({ kind: "special", handle: "here" });
   people.set("vera", { ...person, deleteAt: 42 });
+  expect(target("vera-.")).toBeUndefined();
+  people.delete("vera");
+  unmatched.add("vera");
   expect(target("vera-.")).toEqual({ kind: "group", handle: "vera-", group });
 });
 
@@ -93,4 +99,34 @@ test("Markdown escapes preserve an email and split handle as literals", () => {
     usernames: ["maria", "vera"],
     handles: ["maria", "vera"],
   });
+});
+
+test("encoded email local-part punctuation never becomes a mention target", () => {
+  const post = {
+    message: String.raw`mail&#43;@example.test mail\+@example.test (@vera). +@maria!`,
+  };
+  expect(visibleMentionNames([post])).toEqual({
+    usernames: ["maria", "vera"],
+    handles: ["maria", "vera"],
+  });
+  expect(publishedPostExcerpt(publishedPostDocument(post))).toBe(
+    "mail+@example.test mail+@example.test (@vera). +@maria!",
+  );
+});
+
+test("an unresolved exact handle blocks already known shorter people and groups", () => {
+  const group = { id: "g".repeat(26), handle: "ops" };
+  const profile = channelProfile({ id: "v".repeat(26), username: "vera" });
+  const people = (name: string) => (name === "vera" ? profile : undefined);
+  const groups = (name: string) => (name === "ops" ? group : undefined);
+  for (const handle of ["vera-", "ops."]) {
+    expect(
+      publishedMentionTarget(
+        { kind: "mention", handle, text: `@${handle}` },
+        people,
+        groups,
+        () => false,
+      ),
+    ).toBeUndefined();
+  }
 });

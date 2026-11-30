@@ -64,21 +64,23 @@ function plainText(nodes: PublishedInline[]): string {
     .join("");
 }
 
-function adjacentToWord(
-  source: string,
-  index: number,
-  start: number,
-  precedingWord: boolean,
-  authored = true,
-) {
-  while (index > start && source[index - 1] === "_") index--;
-  if (index === 0) return precedingWord;
-  const adjacent = source.slice(Math.max(start, index - 2), index);
-  const prefix =
-    authored && adjacent.endsWith(";")
-      ? decodeHTMLStrict(source.slice(start, index))
-      : adjacent;
-  return /[\p{L}\p{N}\p{M}@]_*$/u.test(prefix);
+function adjacentToWord(text: string) {
+  let end = text.length;
+  while (text[end - 1] === "_") end--;
+  return /[\p{L}\p{N}\p{M}@]$/u.test(text.slice(Math.max(0, end - 2), end));
+}
+
+// A visible dot-atom can span decoded references and Markdown escape tokens.
+const emailDomain =
+  /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.?$/iu;
+const emailLocalPart =
+  /(?:[\p{L}\p{N}\p{M}!#$%&'*+/=?^_`{|}~-]+\.)*[\p{L}\p{N}\p{M}!#$%&'*+/=?^_`{|}~-]+$/u;
+
+function followsEmailLocalPart(prefix: string, handle: string) {
+  if (!emailDomain.test(handle)) return false;
+  // An email local part is at most 64 octets.
+  const localPart = emailLocalPart.exec(prefix.slice(-64))?.[0];
+  return localPart !== undefined && /[\p{L}\p{N}]/u.test(localPart);
 }
 
 function continuesMention(
@@ -103,7 +105,6 @@ function appendAuthoredText(
   nodes: PublishedInline[],
   source: string,
   insideLink: boolean,
-  precedingWord: boolean,
   continues: (end: number) => boolean,
 ) {
   const append = (text: string) => {
@@ -116,20 +117,25 @@ function appendAuthoredText(
   for (const { 0: text, 1: emoji, 2: handle, index } of source.matchAll(
     authoredPattern,
   )) {
+    append(source.slice(start, index));
+    start = index + text.length;
+    const previous = nodes.at(-1);
+    const prefix = previous?.kind === "text" ? previous.text : "";
     if (
       handle &&
       (insideLink ||
-        adjacentToWord(source, index, start, precedingWord) ||
-        continues(index + text.length))
-    )
+        adjacentToWord(prefix) ||
+        followsEmailLocalPart(prefix, handle) ||
+        continues(start))
+    ) {
+      append(text);
       continue;
-    append(source.slice(start, index));
+    }
     nodes.push(
       emoji
         ? { kind: "emoji", name: emoji, text }
         : { kind: "mention", handle: handle.toLowerCase(), text },
     );
-    start = index + text.length;
   }
   append(source.slice(start));
 }
@@ -139,7 +145,6 @@ function inline(tokens: Token[], insideLink = false): PublishedInline[] {
   const nodes: PublishedInline[] = [];
   const inlines = tokens as MarkedToken[];
   let rawLink = false;
-  let precedingWord = false;
   for (const [index, token] of inlines.entries()) {
     const linked = insideLink || rawLink;
     // Escapes can split visible words across lexer tokens. Only plain text
@@ -147,30 +152,15 @@ function inline(tokens: Token[], insideLink = false): PublishedInline[] {
     if (token.type === "text") {
       if (token.escaped) appendText(nodes, token.raw);
       else
-        appendAuthoredText(nodes, token.raw, linked, precedingWord, (end) =>
+        appendAuthoredText(nodes, token.raw, linked, (end) =>
           continuesMention(token.raw, end, inlines, index + 1),
         );
-      precedingWord = adjacentToWord(
-        token.raw,
-        token.raw.length,
-        0,
-        precedingWord,
-        !token.escaped,
-      );
       continue;
     }
     if (token.type === "escape") {
       appendText(nodes, token.text);
-      precedingWord = adjacentToWord(
-        token.text,
-        token.text.length,
-        0,
-        precedingWord,
-        false,
-      );
       continue;
     }
-    precedingWord = false;
     switch (token.type) {
       case "html":
         if ("inLink" in token) rawLink = token.inLink;
