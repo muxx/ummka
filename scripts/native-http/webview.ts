@@ -903,6 +903,13 @@ export function webviewServers(
   let draftCollectionRequests = 0;
   const cardFrames = cardImageFrames();
   const data = https.createServer(trusted, async (req, res) => {
+    if (
+      androidIme &&
+      req.url?.startsWith("/browser-action-check/api/v4/teams/") &&
+      req.url.endsWith("/channels/autocomplete?name=release")
+    ) {
+      console.log("Android Directory search arrived at the fixture server.");
+    }
     if (await cardFrames(req, res)) return;
     if (duringDraftCollection) draftCollectionRequests++;
     if (await emojiCatalog.respond(req, res)) return;
@@ -3489,6 +3496,11 @@ export function webviewServers(
           "attachment-search-results",
           "recipient-picker-ime-back",
           "presence-back",
+          "own-profile-start",
+          "own-profile-finish",
+          "own-profile-ime",
+          "own-profile-ime-back",
+          "own-profile-dialog-back",
           "recipient-picker-back",
           "reaction-profile-back-list",
           "reaction-profile-back-post",
@@ -3601,6 +3613,45 @@ export function webviewServers(
       assert.equal(name, ["options", "warning", "form"][presenceBack.length]);
       if (!(await press(pressWorkspaceBack))) return;
       presenceBack.push(name);
+    } else if (step === "own-profile-start" || step === "own-profile-finish") {
+      assert(!visits.includes(step));
+      assert.equal(
+        Boolean(liveVisibility.ownProfileActive),
+        step === "own-profile-finish",
+      );
+      liveVisibility.ownProfileActive = step === "own-profile-start";
+      visits.push(step);
+    } else if (step === "own-profile-ime") {
+      const ime = androidIme;
+      const point = /^([1-9]\d{0,3}),([1-9]\d{0,3})$/u.exec(name);
+      assert(ime && point && !visits.includes(step));
+      if (!(await press(() => ime.show(Number(point[1]), Number(point[2])))))
+        return;
+      visits.push(step);
+    } else if (step === "own-profile-ime-back") {
+      const ime = androidIme;
+      const verify = assertAndroidIme;
+      assert(
+        ime &&
+          verify &&
+          visits.includes("own-profile-ime") &&
+          !visits.includes(step),
+      );
+      if (
+        !(await press(async () => {
+          await verify(true, "before the own-profile keyboard Back");
+          await ime.back(1);
+          await verify(false, "after the own-profile keyboard Back");
+        }))
+      )
+        return;
+      visits.push(step);
+    } else if (step === "own-profile-dialog-back") {
+      const send = pressWorkspaceBack;
+      assert(send && !visits.includes(step));
+      if (!(await press(() => send(androidIme ? "Activity" : undefined))))
+        return;
+      visits.push(step);
     } else if (step === "search-result-back") {
       const marker = "android-" + step;
       assert(
@@ -4022,6 +4073,13 @@ export function webviewServers(
         "Missing signed owner-only presence readback",
       );
       assert.deepEqual(presenceBack, ["options", "warning", "form"]);
+      assert.deepEqual(liveVisibility.ownProfile, {
+        reads: 5,
+        writes: 3,
+        nickname: "Trail",
+        lastName: "Lake",
+        position: "",
+      });
       assert.deepEqual(originalRestartRequests, [
         ...(platform === "android" ? [originalRestartPolicy] : []),
         originalRestartFile,
@@ -4510,6 +4568,18 @@ export function webviewServers(
         "ping-headers",
         "ping-body",
       ];
+      expected.push(
+        "own-profile-start",
+        "own-profile-finish",
+        ...Array.from({ length: 5 }, () => "live-own-profile-read"),
+        "live-own-profile-write",
+        "live-own-profile-lost",
+        "live-own-profile-refused",
+        "own-profile-dialog-back",
+        ...(platform === "android"
+          ? ["own-profile-ime", "own-profile-ime-back"]
+          : []),
+      );
       if (platform === "macos")
         expected.push(
           "window",

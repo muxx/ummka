@@ -4406,6 +4406,7 @@ export function ChannelsWorkspace({
                   workspace={workspace}
                   language={language}
                   accountName={accountName}
+                  ownProfile={own}
                   address={serverAddress}
                   focusTeamChoice={accountOverlay.focusTeamChoice}
                   onTeamChoice={() =>

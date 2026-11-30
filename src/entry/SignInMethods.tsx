@@ -10,6 +10,7 @@ import { EntryLinkOutcome } from "./EntryLinkOutcome";
 import { EntryWindow } from "./EntryWindow";
 import { type EntryLanguage, entryText } from "./language";
 import { sessionText } from "./session-text";
+import { providerNames } from "./sign-in-provider-names.ts";
 import type { EntryLinkResult } from "./use-system-permalink";
 
 type Profile = Awaited<ReturnType<typeof inspectInstallation>>;
@@ -22,14 +23,6 @@ export type SignedInPresentation = {
   siteName: string;
 };
 type Text = (typeof sessionText)[EntryLanguage];
-const providerNames = {
-  gitlab: "GitLab",
-  google: "Google",
-  office365: "Office 365",
-  openid: "OpenID Connect",
-  saml: "SAML",
-} as const;
-
 function explain(error: unknown, text: Text): string {
   if (!error || typeof error !== "object" || !("kind" in error))
     return text.exchange;

@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -32,48 +33,49 @@ export function useWorkspaceRead<T, Confirmation>(
   refresh: (signal: AbortSignal) => Promise<Confirmation>,
 ) {
   const [attempt, setAttempt] = useState(0);
+  const request = useMemo(
+    () => ({ scope, online, attempt }),
+    [scope, online, attempt],
+  );
   const observer = useRef<{
-    scope: string;
-    attempt: number;
+    request: typeof request;
     controller: AbortController;
   } | null>(null);
   const [result, setResult] = useState<{
-    scope: string;
-    attempt: number;
+    request: typeof request;
     state: WorkspaceRead<T>;
     confirmation?: Confirmation;
   } | null>(null);
   useEffect(() => {
-    if (scope === null) return;
+    if (request.scope === null) return;
     const controller = new AbortController();
-    observer.current = { scope, attempt, controller };
+    observer.current = { request, controller };
     void observeWorkspaceRead({
       signal: controller.signal,
-      online,
+      online: request.online,
       read,
       refresh,
       publish: (state, confirmation) =>
-        setResult({ scope, attempt, state, confirmation }),
+        setResult({ request, state, confirmation }),
     });
     return () => {
       controller.abort();
       observer.current = null;
     };
-  }, [scope, online, read, refresh, attempt]);
+  }, [request, read, refresh]);
   // Reuse a fresh snapshot stored by another request for this workspace. The
   // ordinary observer may still be reading a snapshot from before that write.
   const replace = useCallback(
     (state: WorkspaceRead<T>) => {
       const active = observer.current;
-      if (!active || active.scope !== scope) return;
+      if (!active || active.request !== request) return;
       active.controller.abort();
       setResult({
-        scope,
-        attempt: active.attempt,
+        request,
         state,
       });
     },
-    [scope],
+    [request],
   );
   const publish = useCallback(
     (value: T) => replace({ value, status: "ready" }),
@@ -84,8 +86,8 @@ export function useWorkspaceRead<T, Confirmation>(
     [replace],
   );
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
-  const scoped = result?.scope === scope ? result : null;
-  const current = scoped?.attempt === attempt ? scoped : null;
+  const scoped = result?.request.scope === scope ? result : null;
+  const current = scoped?.request === request ? scoped : null;
   const state: WorkspaceRead<T> =
     current?.state ??
     (scoped

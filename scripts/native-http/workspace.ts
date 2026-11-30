@@ -166,6 +166,14 @@ export type WorkspaceFixtureState = {
   customCategoryDrag?: boolean;
   townFavorite?: boolean;
   checkedOwnPresence?: boolean;
+  ownProfileActive?: boolean;
+  ownProfile?: {
+    reads: number;
+    writes: number;
+    nickname: string;
+    lastName: string;
+    position: string;
+  };
   ownEarlierReply?: "lost" | "confirmed" | "deleted";
 };
 
@@ -223,6 +231,68 @@ export async function respondToWorkspace(
   const base = "/browser-action-check/api/v4/";
   if (!url.pathname.startsWith(base)) return;
   const path = url.pathname.slice(base.length);
+  if (
+    visible?.ownProfileActive &&
+    (path === "users/me" || path === "users/me/patch")
+  ) {
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    assert.equal(req.headers.cookie, undefined);
+    assert.equal(url.search, "");
+    visible.ownProfile ??= {
+      reads: 0,
+      writes: 0,
+      nickname: "",
+      lastName: "Severova",
+      position: "Backend",
+    };
+    const own = visible.ownProfile;
+    const fields = () => ({
+      id: member,
+      username: "fixture-author",
+      auth_service: "",
+      roles: "system_user",
+      first_name: "Irina",
+      last_name: own.lastName,
+      nickname: own.nickname,
+      position: own.position,
+      update_at: 100 + own.writes,
+      delete_at: 0,
+    });
+    if (path === "users/me") {
+      assert.equal(req.method, "GET");
+      own.reads++;
+      return json(fields(), "live-own-profile-read");
+    }
+    assert.equal(req.method, "PUT");
+    assert.equal(req.headers["content-type"], "application/json");
+    const patch = await readJson(req);
+    own.writes++;
+    switch (own.writes) {
+      case 1:
+        assert.deepEqual(patch, { nickname: "Trail" });
+        own.nickname = "Trail";
+        return json(fields(), "live-own-profile-write");
+      case 2:
+        assert.deepEqual(patch, { last_name: "Lake", position: "" });
+        own.lastName = "Lake";
+        own.position = "";
+        truncateStatusAcknowledgement(res);
+        return "live-own-profile-lost";
+      case 3:
+        assert.deepEqual(patch, { last_name: "Kept draft" });
+        return json(
+          {
+            status_code: 409,
+            id: "api.user.patch_user.login_provider_attribute_set.app_error",
+            message: "Localized message naming another field.",
+          },
+          "live-own-profile-refused",
+          409,
+        );
+      default:
+        throw Error("Unexpected extra signed profile write");
+    }
+  }
   if (visible && path === categoryPath && req.method === "POST") {
     assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
     assert.equal(req.headers.cookie, undefined);
@@ -1039,6 +1109,7 @@ export async function respondToWorkspace(
         ? {
             CollapsedThreads: "always_on",
             TeammateNameDisplay: "username",
+            LockProfileFieldsForEmailUsers: "none",
             EnableFileAttachments: "true",
             EnableMobileFileUpload: "true",
             MaxFileSize: "104857600",

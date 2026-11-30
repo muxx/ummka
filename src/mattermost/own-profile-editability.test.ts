@@ -34,6 +34,7 @@ const wire = {
   position: fields.position,
   email: "unused@fixture.test",
 };
+const identity = { username: wire.username, authService: wire.auth_service };
 const allEditable = {
   firstName: "editable",
   lastName: "editable",
@@ -164,6 +165,7 @@ test("only a confirmed older contract or explicit effective policy determines ab
     loadOwnProfileEditability(config, owner, () => old),
   ).resolves.toEqual({
     id: owner,
+    ...identity,
     values: fields,
     editability: allEditable,
   });
@@ -171,6 +173,7 @@ test("only a confirmed older contract or explicit effective policy determines ab
     loadOwnProfileEditability(config, owner, () => undefined),
   ).resolves.toEqual({
     id: owner,
+    ...identity,
     values: fields,
     editability: allPending,
   });
@@ -307,7 +310,7 @@ test.each([
           licensed,
         ),
       ),
-    ).resolves.toEqual({ id: owner, values: fields, editability });
+    ).resolves.toEqual({ id: owner, ...identity, values: fields, editability });
     expect(fetchApi).toHaveBeenCalledTimes(2);
   },
 );
@@ -447,6 +450,7 @@ test("signed profile reads reuse the normal policy load and keep two account con
   try {
     await expect(first.readOwnProfileEditability()).resolves.toEqual({
       id: owner,
+      ...identity,
       values: fields,
       editability: allPending,
     });
@@ -461,6 +465,7 @@ test("signed profile reads reuse the normal policy load and keep two account con
     });
     await expect(second.readOwnProfileEditability()).resolves.toEqual({
       id: peer,
+      ...identity,
       values: { ...fields, nickname: "neighbor" },
       editability: allPending,
     });
@@ -741,6 +746,7 @@ test("a policy refresh started while delivering a signed profile read is reflect
     expect(refresh).toBeDefined();
     expect(result).toEqual({
       id: owner,
+      ...identity,
       values: fields,
       editability: allPending,
     });
@@ -765,3 +771,25 @@ test("a policy refresh started while delivering a signed profile read is reflect
     await account.close();
   }
 });
+
+test.each([undefined, null, "", " "])(
+  "a signed own profile with username %s makes no inferred claim about its login",
+  async (username) => {
+    const { config, fetchApi } = signedFixture({
+      ...wire,
+      username,
+      auth_service: "gitlab",
+    });
+    const profile = await loadOwnProfileEditability(
+      config,
+      owner,
+      () => undefined,
+    );
+    expect(profile).toMatchObject({
+      username: null,
+      authService: "gitlab",
+      values: fields,
+    });
+    expect(fetchApi).toHaveBeenCalledOnce();
+  },
+);

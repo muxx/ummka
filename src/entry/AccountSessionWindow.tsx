@@ -1,9 +1,12 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { OwnPresence } from "../channels/use-own-presence.ts";
 import { workspaceCopy } from "../channels/workspace-copy";
+import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import type { TeamWorkspace } from "./AccountTeamWindow";
 import type { EntryLanguage } from "./language";
 import { OwnPresenceMenu, presenceMenuCopy } from "./OwnPresenceMenu.tsx";
+import { OwnProfileWindow } from "./OwnProfileWindow.tsx";
+import { ownProfileCopy } from "./own-profile-copy.ts";
 import { signOutText } from "./sign-out-text";
 import { teamChoiceText } from "./team-choice-text";
 import { teamText } from "./team-text";
@@ -28,6 +31,7 @@ export function AccountSessionWindow({
   address,
   focusTeamChoice,
   currentPresence,
+  ownProfile,
   onPresenceAnnouncement,
   onTeamChoice,
   onDismiss,
@@ -38,13 +42,15 @@ export function AccountSessionWindow({
   address: string;
   focusTeamChoice?: boolean;
   currentPresence?: OwnPresence;
+  ownProfile?: ChannelProfile;
   onPresenceAnnouncement: (value: string) => void;
   onTeamChoice: () => void;
   onDismiss: () => void;
 }) {
-  const [choosingPresence, setChoosingPresence] = useState(false);
+  const [child, setChild] = useState<"presence" | "profile" | null>(null);
   const presenceButton = useRef<HTMLButtonElement>(null);
-  const returningFromPresence = useRef(false);
+  const profileButton = useRef<HTMLButtonElement>(null);
+  const returning = useRef<typeof child>(null);
   const [page, setPage] = useState<Page>("account");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -66,11 +72,11 @@ export function AccountSessionWindow({
     presenceAllowed && workspace.online ? currentPresence : undefined;
 
   useLayoutEffect(() => {
-    if (choosingPresence) return;
+    if (child) return;
     const node = dialog.current;
     node?.showModal();
     return () => node?.close();
-  }, [choosingPresence]);
+  }, [child]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -78,15 +84,19 @@ export function AccountSessionWindow({
     };
   }, []);
   useLayoutEffect(() => {
-    if (choosingPresence) return;
-    const menuFocus = returningFromPresence.current
-      ? presenceButton.current && !presenceButton.current.disabled
-        ? presenceButton.current
-        : heading.current
-      : focusTeamChoice
-        ? teamChoiceButton.current
-        : heading.current;
-    returningFromPresence.current = false;
+    if (child) return;
+    const returningTo = returning.current;
+    const menuFocus =
+      returningTo === "profile"
+        ? profileButton.current
+        : returningTo === "presence"
+          ? presenceButton.current && !presenceButton.current.disabled
+            ? presenceButton.current
+            : heading.current
+          : focusTeamChoice
+            ? teamChoiceButton.current
+            : heading.current;
+    returning.current = null;
     const target =
       page === "account"
         ? menuFocus
@@ -94,7 +104,7 @@ export function AccountSessionWindow({
           ? primary.current
           : neutral.current;
     target?.focus({ preventScroll: true });
-  }, [page, focusTeamChoice, choosingPresence]);
+  }, [page, focusTeamChoice, child]);
 
   async function signOut() {
     if (working.current) return;
@@ -134,7 +144,11 @@ export function AccountSessionWindow({
       progress: text.cleaningExplanation,
     },
   };
-  if (choosingPresence)
+  function backFromChild() {
+    returning.current = child;
+    setChild(null);
+  }
+  if (child === "presence")
     return (
       <OwnPresenceMenu
         current={availablePresence}
@@ -144,10 +158,18 @@ export function AccountSessionWindow({
         language={language}
         announce={onPresenceAnnouncement}
         close={onDismiss}
-        back={() => {
-          returningFromPresence.current = true;
-          setChoosingPresence(false);
-        }}
+        back={backFromChild}
+      />
+    );
+  if (child === "profile")
+    return (
+      <OwnProfileWindow
+        workspace={workspace}
+        cached={ownProfile}
+        presence={availablePresence}
+        language={language}
+        back={backFromChild}
+        close={onDismiss}
       />
     );
   return (
@@ -235,13 +257,21 @@ export function AccountSessionWindow({
       <footer className="entry-session-actions">
         {isMenu ? (
           <>
+            <button
+              className="entry-secondary"
+              type="button"
+              ref={profileButton}
+              onClick={() => setChild("profile")}
+            >
+              {ownProfileCopy[language].mine}
+            </button>
             {presenceAllowed && (
               <button
                 ref={presenceButton}
                 className="entry-secondary"
                 type="button"
                 disabled={!availablePresence}
-                onClick={() => setChoosingPresence(true)}
+                onClick={() => setChild("presence")}
               >
                 {currentPresence
                   ? workspaceCopy[language].presence[currentPresence]

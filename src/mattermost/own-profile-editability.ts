@@ -151,6 +151,7 @@ export async function prepareOwnProfileEditability(
       throw TypeError("Unexpected Mattermost own profile identity.");
     const values = fieldValues((field) => text(own[field]));
     const auth = text(own.authService);
+    const username = text(own.username);
     const lock = policy()?.mailLock;
     const exemption =
       auth === "" &&
@@ -167,6 +168,8 @@ export async function prepareOwnProfileEditability(
         : "unknown";
     return (current: OwnProfilePolicy | undefined) => ({
       id: userId,
+      username: username?.trim() ? username : null,
+      authService: auth,
       values,
       editability: fieldValues((field) =>
         fieldDecision(field, values, auth, current, exemption),
