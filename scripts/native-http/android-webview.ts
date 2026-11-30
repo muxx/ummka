@@ -471,6 +471,15 @@ export async function launchWebview(
         }
       }
       assert.equal(result[1], expected, `${progress()}\n${output}`);
+      if (
+        process.env.UMMKA_OFFLINE_TRACE === "1" &&
+        (expected === "registry-removed" || expected === "registry-confirmed")
+      ) {
+        for (const [entry] of output.matchAll(
+          /UMMKA_WEBVIEW_STEP completed offline-(?:first|second)-[qwertyuiop]+-[qwertyuiop]+-[a-z-]+(?=\r?$)/gmu,
+        ))
+          console.log(entry);
+      }
       console.log(`Android WebView process ${pid} verified ${expected}.`);
       return pid;
     }

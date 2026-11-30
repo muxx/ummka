@@ -96,6 +96,42 @@ test("rejects a replacement process after the viewer handoff", async () => {
   );
 });
 
+test("reports only encoded cold startup measurements after a successful restore", async (t) => {
+  const original = process.env.UMMKA_OFFLINE_TRACE;
+  process.env.UMMKA_OFFLINE_TRACE = "1";
+  t.after(() => {
+    if (original === undefined) delete process.env.UMMKA_OFFLINE_TRACE;
+    else process.env.UMMKA_OFFLINE_TRACE = original;
+  });
+  const print = t.mock.method(console, "log", () => {});
+  const phases = [
+    "completed offline-first-q-q-mount",
+    "completed offline-first-wqe-y-rows",
+  ];
+  await runBrowserTimeline(
+    t,
+    [
+      [
+        800,
+        [
+          trace(phases[0]),
+          "AndroidRuntime: unrelated log line",
+          trace("completed offline-first-wq-w-malformed input"),
+          trace(phases[1]),
+          "UMMKA_WEBVIEW_CHECK registry-removed",
+        ].join("\n"),
+      ],
+    ],
+    "registry-removed",
+  );
+  assert.deepEqual(
+    print.mock.calls
+      .map(({ arguments: [line] }) => String(line))
+      .filter((line) => line.startsWith("UMMKA_")),
+    phases.map((phase) => `UMMKA_WEBVIEW_STEP ${phase}`),
+  );
+});
+
 function fixture(logs: string[]) {
   let reads = 0;
   async function adb(...args: string[]) {
