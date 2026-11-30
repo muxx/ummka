@@ -1,4 +1,5 @@
 import { expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import {
   type EmojiCatalogAccount,
   openEmojiPaletteResults,
@@ -140,8 +141,9 @@ test("late pages update browse independently and late cancelled searches cannot 
   );
 });
 
-test("a closed picker retires its owner and a replacement requests page zero independently", async () => {
-  const old = account();
+test("closing the picker cancels only its search, while retiring its account cancels the catalog", async () => {
+  const lifetime = new AbortController();
+  const old = { ...account(), lifetime: lifetime.signal };
   const next = account();
   const page = pending();
   const search = pending();
@@ -155,6 +157,10 @@ test("a closed picker retires its owner and a replacement requests page zero ind
   const searchRead = previous.search("old");
   previous.close();
   changed.mockClear();
+
+  expect(old.readCustomEmojiPage.mock.calls[0]?.[1]?.aborted).toBe(false);
+  expect(old.searchCustomEmoji.mock.calls[0]?.[1]?.aborted).toBe(true);
+  lifetime.abort();
 
   const replacement = openEmojiPaletteResults(next);
   await replacement.readNext();
@@ -170,4 +176,83 @@ test("a closed picker retires its owner and a replacement requests page zero ind
   expect(replacement.getSnapshot().browse.entries).toMatchObject([
     { name: "emoji_100" },
   ]);
+});
+
+test("reopens with confirmed pages, shares the held refresh and retains the same order", async () => {
+  const api = account();
+  const refresh = pending();
+  api.readCustomEmojiPage
+    .mockResolvedValueOnce(response(0, 48))
+    .mockResolvedValueOnce(response(48, 2))
+    .mockReturnValueOnce(refresh.promise);
+  const original = openEmojiPaletteResults(api);
+  await original.refresh();
+  await original.readNext();
+  const confirmed = original.getSnapshot().browse;
+  original.close();
+
+  const second = openEmojiPaletteResults(api);
+  expect(second.getSnapshot().browse).toBe(confirmed);
+  const started = second.refresh();
+  expect(second.getSnapshot().browse.entries).toBe(confirmed.entries);
+  second.close();
+  const third = openEmojiPaletteResults(api);
+  await third.refresh();
+  expect(third.getSnapshot().browse.entries).toBe(confirmed.entries);
+  expect(
+    api.readCustomEmojiPage.mock.calls.map(([query]) => query.page),
+  ).toEqual([0, 1, 0]);
+
+  refresh.resolve(response(0, 48));
+  await started;
+  expect(third.getSnapshot().browse).toEqual(confirmed);
+});
+
+test("retains results on a transient failure, then retires them and an in-flight search on refusal", async () => {
+  const failingRefresh = pending();
+  const retry = pending();
+  const lateSearch = pending();
+  const api = account();
+  api.readCustomEmojiPage
+    .mockResolvedValueOnce(response(0, 2))
+    .mockReturnValueOnce(failingRefresh.promise)
+    .mockReturnValueOnce(retry.promise);
+  api.searchCustomEmoji
+    .mockResolvedValueOnce(response(1, 1))
+    .mockReturnValueOnce(lateSearch.promise);
+  const first = openEmojiPaletteResults(api);
+  await first.refresh();
+  await first.search("emoji_1");
+  first.close();
+
+  const reopened = openEmojiPaletteResults(api);
+  const refresh = reopened.refresh();
+  const search = reopened.search("emoji_1");
+  expect(reopened.getSnapshot().search).toMatchObject({
+    term: "emoji_1",
+    phase: "loading",
+    entries: [{ name: "emoji_1" }],
+  });
+  failingRefresh.reject(new TypeError("lost response"));
+  await refresh;
+  expect(reopened.getSnapshot().browse).toMatchObject({
+    phase: "failed",
+    entries: [{ name: "emoji_0" }, { name: "emoji_1" }],
+  });
+  const repeating = reopened.readNext({ retry: true });
+  retry.reject(new ResponseError(new Response(null, { status: 403 })));
+  await repeating;
+  lateSearch.resolve(response(1, 1));
+  await search;
+  expect(reopened.getSnapshot()).toEqual({
+    browse: { phase: "disabled", entries: [], nextPage: null },
+    search: { phase: "idle", entries: [], term: "" },
+    denied: true,
+  });
+  expect(
+    api.readCustomEmojiPage.mock.calls.map(([query]) => query.page),
+  ).toEqual([0, 0, 0]);
+  const other = openEmojiPaletteResults(account());
+  expect(other.getSnapshot().browse.entries).toEqual([]);
+  expect(other.getSnapshot().denied).toBe(false);
 });

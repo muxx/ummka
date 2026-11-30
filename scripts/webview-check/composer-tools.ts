@@ -42,7 +42,7 @@ export async function checkComposerTools({
   )
     throw Error("Leaving preview lost the editor’s focus or selection");
 
-  async function open() {
+  async function open(confirmedImage?: string) {
     // Preview unmounts the composer controls. Activate the current button.
     const emojiButton = ui.getByRole("button", { name: "Insert emoji" });
     flushSync(() =>
@@ -62,9 +62,22 @@ export async function checkComposerTools({
     within(dialog).getByRole("button", { name: /^Close$/u });
     if (dialog.querySelector("h2"))
       throw Error("The compact picker contains a visible heading");
+    if (within(dialog).queryByText("Loading server emoji…"))
+      throw Error("The emoji catalog added a visible waiting row");
+    const catalog = within(dialog).getByRole("rowgroup", { name: "Custom" });
+    if (confirmedImage) {
+      const cell = within(catalog).getByRole("gridcell", {
+        name: "fixture_wave",
+      });
+      const image = cell.querySelector("img");
+      if (image?.src !== confirmedImage || !image.getBoundingClientRect().width)
+        throw Error(
+          "Reopening the picker lost its painted image while refreshing",
+        );
+    }
     await waitFor(
       () => {
-        if (within(dialog).queryByText("Loading server emoji…"))
+        if (catalog.getAttribute("aria-busy") === "true")
           throw Error("Waiting for the signed emoji catalog");
       },
       { timeout: 8000 },
@@ -111,6 +124,8 @@ export async function checkComposerTools({
     },
     { timeout: 8000 },
   );
+  const confirmedImage = item.querySelector("img")?.src;
+  if (!confirmedImage) throw Error("The signed emoji image was not confirmed");
   flushSync(() => fireEvent.click(item));
   const withEmoji = `**:fixture_wave:**${start.slice(6)}`;
   const caret = "**:fixture_wave:".length;
@@ -126,7 +141,7 @@ export async function checkComposerTools({
     );
 
   reply.setSelectionRange(3, 8, "backward");
-  const next = await open();
+  const next = await open(confirmedImage);
   await within(
     within(next.dialog).getByRole("rowgroup", { name: "Recent" }),
   ).findByRole("gridcell", { name: "fixture_wave" });

@@ -348,6 +348,14 @@ export async function respondToWorkspace(
   ) {
     assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
     assert.equal(req.headers.cookie, undefined);
+    const wave = {
+      id: emojiCatalogIds.wave,
+      name: "fixture_wave",
+      creator_id: member,
+      create_at: 1,
+      update_at: 1,
+      delete_at: 0,
+    };
     if (path === "emoji") {
       assert.equal(req.method, "GET");
       assert.deepEqual(Object.fromEntries(url.searchParams), {
@@ -355,7 +363,7 @@ export async function respondToWorkspace(
         per_page: "48",
         sort: "name",
       });
-      return json([], "composer-emoji-catalog");
+      return json([wave], "composer-emoji-catalog");
     }
     assert.equal(url.search, "");
     if (path === "emoji/search") {
@@ -366,19 +374,7 @@ export async function respondToWorkspace(
         term: "fixture_wave",
         prefix_only: false,
       });
-      return json(
-        [
-          {
-            id: emojiCatalogIds.wave,
-            name: "fixture_wave",
-            creator_id: member,
-            create_at: 1,
-            update_at: 1,
-            delete_at: 0,
-          },
-        ],
-        "composer-emoji-search",
-      );
+      return json([wave], "composer-emoji-search");
     }
     assert.equal(req.method, "GET");
     const image = Buffer.from(emojiCatalogPng.prefix, "base64");

@@ -38,14 +38,16 @@ import {
   emojiScrollTop,
   emojiWindow,
 } from "./emoji-grid-layout.ts";
-import { openEmojiPaletteResults } from "./emoji-palette-results.ts";
+import {
+  type EmojiCatalogAccount,
+  openEmojiPaletteResults,
+} from "./emoji-palette-results.ts";
 import type { EmojiInsertion } from "./use-composer-tools.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
-export type ComposerEmojiAccount = Pick<
-  WorkspaceConnection,
-  "readCustomEmojiPage" | "searchCustomEmoji" | "readCustomEmojiImage"
-> &
+export type ComposerEmojiAccount = EmojiCatalogAccount &
+  Pick<WorkspaceConnection, "readCustomEmojiImage"> &
+  Partial<Pick<WorkspaceConnection, "borrowCustomEmojiImage">> &
   ComposerEmojiHistoryAccount &
   ComposerEmojiToneAccount;
 
@@ -73,10 +75,8 @@ const labels = {
       flags: "Flags",
     },
     results: "Search results",
-    loading: "Loading server emoji…",
     problem: "Couldn’t load server emoji.",
     retry: "Retry",
-    localLoading: "Loading standard emoji…",
     localProblem: "Couldn’t load standard emoji.",
     noResults: "No emoji found.",
     noResultsHelp:
@@ -105,10 +105,8 @@ const labels = {
       flags: "Флаги",
     },
     results: "Результаты поиска",
-    loading: "Загружаем эмодзи сервера…",
     problem: "Не загрузились эмодзи сервера.",
     retry: "Повторить",
-    localLoading: "Загружаем стандартные эмодзи…",
     localProblem: "Не загрузились стандартные эмодзи.",
     noResults: "Эмодзи не найдены.",
     noResultsHelp:
@@ -129,6 +127,19 @@ function EmojiFace({
   return <ServerEmojiFace account={account} id={entry.id} tile={tile} />;
 }
 
+function sizeEmojiTile(image: HTMLImageElement | null) {
+  if (!image?.naturalWidth || !image.naturalHeight) return;
+  const ratio = image.naturalWidth / image.naturalHeight;
+  image.style.setProperty(
+    "--emoji-fit-width",
+    String(Math.min(ratio, Math.sqrt(ratio))),
+  );
+  image.style.setProperty(
+    "--emoji-source-limit",
+    `${2 * image.naturalWidth}px`,
+  );
+}
+
 export function ServerEmojiFace({
   account,
   id,
@@ -139,20 +150,33 @@ export function ServerEmojiFace({
   tile?: boolean;
 }) {
   const face = useRef<HTMLSpanElement>(null);
-  const [url, setUrl] = useState<string>();
-  useEffect(() => {
+  const [image, setImage] = useState<{
+    account: ComposerEmojiAccount;
+    id: string;
+    url: string;
+  }>();
+  const url =
+    image?.account === account && image.id === id ? image.url : undefined;
+  useLayoutEffect(() => {
     const cell = face.current;
     if (!cell) return;
+    const cached = account.borrowCustomEmojiImage?.(id);
+    if (cached) {
+      setImage({ account, id, url: cached.url });
+      return cached.release;
+    }
     const owner = new AbortController();
-    let objectUrl: string | undefined;
+    let release: (() => void) | undefined;
     const visible = new IntersectionObserver((entries) => {
       if (!entries.some((entry) => entry.isIntersecting)) return;
       visible.disconnect();
       void account.readCustomEmojiImage(id, owner.signal).then(
         (result) => {
           if (owner.signal.aborted || result.kind !== "found") return;
-          objectUrl = URL.createObjectURL(result.image);
-          setUrl(objectUrl);
+          const cached = account.borrowCustomEmojiImage?.(id);
+          const url = cached?.url ?? URL.createObjectURL(result.image);
+          release = cached?.release ?? (() => URL.revokeObjectURL(url));
+          setImage({ account, id, url });
         },
         () => {},
       );
@@ -161,7 +185,7 @@ export function ServerEmojiFace({
     return () => {
       visible.disconnect();
       owner.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      release?.();
     };
   }, [account, id]);
   return (
@@ -171,21 +195,10 @@ export function ServerEmojiFace({
           alt=""
           key={url}
           src={url}
+          ref={tile ? sizeEmojiTile : undefined}
           onLoad={
             tile
-              ? ({ currentTarget: image }) => {
-                  const { naturalWidth, naturalHeight } = image;
-                  if (!naturalWidth || !naturalHeight) return;
-                  const ratio = naturalWidth / naturalHeight;
-                  image.style.setProperty(
-                    "--emoji-fit-width",
-                    String(Math.min(ratio, Math.sqrt(ratio))),
-                  );
-                  image.style.setProperty(
-                    "--emoji-source-limit",
-                    `${2 * naturalWidth}px`,
-                  );
-                }
+              ? ({ currentTarget }) => sizeEmojiTile(currentTarget)
               : undefined
           }
         />
@@ -193,9 +206,6 @@ export function ServerEmojiFace({
     </span>
   );
 }
-
-const emptySnapshot = () => undefined;
-const noSubscription = () => () => {};
 
 type StandardCatalog = typeof import("../mattermost/standard-emoji.ts") &
   typeof import("../mattermost/standard-emoji-picker.ts");
@@ -271,13 +281,8 @@ export function ComposerEmojiPicker({
     layout: ReturnType<typeof emojiGridLayout>;
     term: string;
   }>(undefined);
-  const [model, setModel] =
-    useState<ReturnType<typeof openEmojiPaletteResults>>();
-  const results = model?.account === account ? model : undefined;
-  const server = useSyncExternalStore(
-    results?.subscribe ?? noSubscription,
-    results?.getSnapshot ?? emptySnapshot,
-  );
+  const results = useMemo(() => openEmojiPaletteResults(account), [account]);
+  const server = useSyncExternalStore(results.subscribe, results.getSnapshot);
   const [local, setLocal] = useState<StandardCatalog | "failed" | undefined>(
     standardCatalog,
   );
@@ -397,29 +402,26 @@ export function ComposerEmojiPicker({
   }
 
   useEffect(() => {
-    const next = openEmojiPaletteResults(account);
-    setModel(next);
-    void next.readNext();
+    void results.refresh();
     void history.refresh();
     void toneStore.refresh();
-    return next.close;
-  }, [account, history, toneStore]);
+    return results.close;
+  }, [history, results, toneStore]);
 
   useEffect(() => {
-    if (!results) return;
     if (!term) results.clearSearch();
     else if (!composing) void results.search(term);
     return results.cancelSearch;
   }, [results, term, composing]);
 
   const browseNext =
-    !term && !composing && server?.browse.phase === "ready"
+    !term && !composing && server.browse.phase === "ready"
       ? server.browse.nextPage
       : null;
   useEffect(() => {
     const marker = edge.current;
     const scroller = list.current;
-    if (browseNext === null || !marker || !scroller || !results) return;
+    if (browseNext === null || !marker || !scroller) return;
     let observing = true;
     const observer = new IntersectionObserver(
       (entries) => {
@@ -486,14 +488,17 @@ export function ComposerEmojiPicker({
 
   useEffect(() => () => clearTimeout(touch.current?.timer), []);
 
-  const browsingEntries = server?.browse.entries ?? emptyEntries;
+  const browsingEntries = server.browse.entries;
+  const customEmpty =
+    server.browse.phase === "ready" && !browsingEntries.length;
+  const browseTail = server.browse.phase === "failed" || customEmpty;
   const searchEntries =
-    server?.search.term === term && !composing
+    !server.denied && server.search.term === term && !composing
       ? server.search.entries
       : emptyEntries;
   const groups = useMemo<readonly EmojiGridGroup[]>(() => {
     const history = recent.flatMap<EmojiGridEntry>((entry) => {
-      if (entry.kind === "custom") return [entry];
+      if (entry.kind === "custom") return server.denied ? [] : [entry];
       const resolved =
         local && local !== "failed"
           ? local.findStandardEmoji(entry.name)
@@ -540,11 +545,11 @@ export function ComposerEmojiPicker({
         id: "custom",
         title: text.custom,
         entries: browsingEntries,
-        tail: true,
+        tail: browseTail,
       },
       ...standard,
     ];
-  }, [browsingEntries, local, recent, text, tone]);
+  }, [browseTail, browsingEntries, local, recent, server.denied, text, tone]);
 
   const filtered = useMemo<readonly EmojiGridGroup[]>(() => {
     if (!term) return [];
@@ -571,7 +576,7 @@ export function ComposerEmojiPicker({
     const custom = new Map<string, EmojiGridEntry>(
       searchEntries.map((entry) => [entry.name, entry]),
     );
-    for (const entry of reaction?.searchable ?? [])
+    for (const entry of server.denied ? [] : (reaction?.searchable ?? []))
       if (entry.name.includes(term) && !custom.has(entry.name))
         custom.set(entry.name, entry);
     return [
@@ -581,7 +586,15 @@ export function ComposerEmojiPicker({
         entries: [...standard.values(), ...custom.values()],
       },
     ];
-  }, [local, reaction?.searchable, searchEntries, term, text, tone]);
+  }, [
+    local,
+    reaction?.searchable,
+    searchEntries,
+    server.denied,
+    term,
+    text,
+    tone,
+  ]);
 
   const cellSize = view.compact ? 44 : 36;
   const columns = term ? 1 : Math.max(1, Math.floor(view.width / cellSize));
@@ -608,19 +621,33 @@ export function ComposerEmojiPicker({
         ? 0
         : emojiScrollTop(layout, browsePosition.current?.position);
     } else if (prior && prior.layout !== layout) {
-      next = emojiScrollTop(layout, emojiPosition(prior.layout, next));
+      let anchor = emojiPosition(prior.layout, next);
+      // If the pointer still rests on a selected tile, keep its row under it.
+      if (
+        selection &&
+        pointer.current &&
+        emojiFindCell(prior.layout, selection.group, selection.key) &&
+        emojiFindCell(layout, selection.group, selection.key)
+      ) {
+        const row = emojiScrollTop(prior.layout, { ...selection, offset: 0 });
+        const y = pointer.current.y - scroller.getBoundingClientRect().top;
+        if (y >= row - next && y < row - next + prior.layout.rowHeight)
+          anchor = { ...selection, offset: next - row };
+      }
+      next = emojiScrollTop(layout, anchor);
     }
     scroller.scrollTop = next;
     physicalTop.current = scroller.scrollTop;
     setTop(scroller.scrollTop);
-  }, [layout, term]);
+  }, [layout, selection, term]);
 
   const custom = term
-    ? server?.search.term === term && !composing
+    ? server.search.term === term && !composing
       ? server.search
       : undefined
-    : server?.browse;
+    : server.browse;
   const waiting =
+    !server.denied &&
     (!term || !composing) &&
     (!custom || custom.phase === "idle" || custom.phase === "loading");
   const failed = custom?.phase === "failed";
@@ -986,6 +1013,9 @@ export function ComposerEmojiPicker({
         className="composer-emoji-scroll"
         ref={list}
         onScroll={(event) => updateTop(event.currentTarget.scrollTop)}
+        onPointerLeave={() => {
+          pointer.current = undefined;
+        }}
       >
         {/* biome-ignore lint/a11y/useSemanticElements: The continuous windowed grid uses positioned rows. */}
         <div
@@ -997,6 +1027,7 @@ export function ComposerEmojiPicker({
           aria-rowcount={layout.rowCount}
           aria-colcount={columns}
           aria-activedescendant={selected && optionId(selected)}
+          aria-busy={Boolean(term && waiting) || undefined}
           onKeyDown={(event) => {
             if (event.target === grid.current) move(event, false);
           }}
@@ -1009,6 +1040,7 @@ export function ComposerEmojiPicker({
               className="composer-emoji-group"
               role="rowgroup"
               aria-label={section.title}
+              aria-busy={section.id === "custom" && waiting ? true : undefined}
               data-category={section.id}
             >
               <div className="composer-emoji-group__title" aria-hidden="true">
@@ -1050,17 +1082,17 @@ export function ComposerEmojiPicker({
                   ),
                 )}
               </div>
-              {section.tail && (
+              {section.id === "custom" && browseNext !== null && (
                 <div
-                  className="composer-emoji-pagination"
-                  ref={section.id === "custom" ? edge : undefined}
-                >
+                  className="composer-emoji-edge"
+                  ref={edge}
+                  aria-hidden="true"
+                />
+              )}
+              {section.tail && (
+                <div className="composer-emoji-pagination">
                   {section.id === "recent" ? (
                     <p className="composer-emoji-state">{text.recentEmpty}</p>
-                  ) : waiting ? (
-                    <p className="composer-emoji-state" role="status">
-                      {text.loading}
-                    </p>
                   ) : failed ? (
                     <>
                       <p className="composer-emoji-state" role="status">
@@ -1071,16 +1103,14 @@ export function ComposerEmojiPicker({
                         className="composer-emoji-more"
                         onClick={() => {
                           search.current?.focus({ preventScroll: true });
-                          void results?.readNext({ retry: true });
+                          void results.readNext({ retry: true });
                         }}
                       >
                         {text.retry}
                       </button>
                     </>
                   ) : (
-                    !section.entries.length && (
-                      <p className="composer-emoji-state">{text.customEmpty}</p>
-                    )
+                    <p className="composer-emoji-state">{text.customEmpty}</p>
                   )}
                 </div>
               )}
@@ -1092,6 +1122,7 @@ export function ComposerEmojiPicker({
         </div>
         {term &&
           !layout.rowCount &&
+          !composing &&
           !waiting &&
           local &&
           local !== "failed" &&
@@ -1101,15 +1132,27 @@ export function ComposerEmojiPicker({
               <p>{text.noResultsHelp}</p>
             </div>
           )}
-        {(!local || local === "failed") && (
+        {local === "failed" && (
           <p className="composer-emoji-state" role="status">
-            {local === "failed" ? text.localProblem : text.localLoading}
+            {text.localProblem}
           </p>
         )}
-        {term && (waiting || failed) && (
-          <p className="composer-emoji-state" role="status">
-            {waiting ? text.loading : text.problem}
-          </p>
+        {term && failed && (
+          <div className="composer-emoji-pagination">
+            <p className="composer-emoji-state" role="status">
+              {text.problem}
+            </p>
+            <button
+              type="button"
+              className="composer-emoji-more"
+              onClick={() => {
+                search.current?.focus({ preventScroll: true });
+                void results.search(term);
+              }}
+            >
+              {text.retry}
+            </button>
+          </div>
         )}
       </div>
       <div
