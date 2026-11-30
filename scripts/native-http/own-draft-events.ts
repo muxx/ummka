@@ -17,6 +17,9 @@ const team = "t".repeat(26);
 const initialQueue = "a".repeat(26);
 const replacement = "b".repeat(26);
 const peerQueue = "d".repeat(26);
+const scheduledChannel = "k".repeat(26);
+const scheduledRoot = "n".repeat(26);
+const scheduledReply = "s".repeat(26);
 
 function frame(
   seq: number,
@@ -58,6 +61,37 @@ function draft(seq: number, event: string, user: string, address: string) {
       }),
     },
     { user_id: user, channel_id: channel },
+  );
+}
+
+function scheduled(
+  seq: number,
+  event: string,
+  user: string,
+  id: string,
+  rootId: string,
+) {
+  return frame(
+    seq,
+    `scheduled_post_${event}`,
+    {
+      scheduledPost: JSON.stringify({
+        id,
+        user_id: user,
+        channel_id: scheduledChannel,
+        root_id: rootId,
+        message: "private scheduled content",
+        scheduled_at: 1934936300000,
+        file_ids: ["f".repeat(26)],
+        ...(event === "updated" && { repeat_type: "weekly" }),
+      }),
+    },
+    {
+      user_id: user,
+      channel_id: "",
+      team_id: "",
+      omit_connection_id: "o".repeat(26),
+    },
   );
 }
 
@@ -108,9 +142,9 @@ export function ownDraftEventsFixture(owner: string, peer: string) {
       const expected = [
         "owner ?connection_id=&sequence_number=0",
         `owner ?connection_id=${initialQueue}&sequence_number=1`,
-        `owner ?connection_id=${initialQueue}&sequence_number=7`,
+        `owner ?connection_id=${initialQueue}&sequence_number=11`,
         "peer ?connection_id=&sequence_number=0",
-        `peer ?connection_id=${peerQueue}&sequence_number=4`,
+        `peer ?connection_id=${peerQueue}&sequence_number=6`,
       ];
       assert.equal(address, expected[upgrades.length]);
       upgrades.push(address);
@@ -129,15 +163,19 @@ export function ownDraftEventsFixture(owner: string, peer: string) {
             Buffer.concat([
               draft(1, "draft_created", owner, ""),
               post(2),
+              scheduled(3, "created", owner, scheduledRoot, ""),
               frame(
-                3,
+                4,
                 "user_added",
                 { user_id: owner, team_id: team },
                 { channel_id: channel },
               ),
-              draft(4, "draft_deleted", owner, root),
-              draft(5, "draft_created", peer, "malformed private root"),
-              post(6),
+              scheduled(5, "updated", owner, scheduledReply, root),
+              draft(6, "draft_deleted", owner, root),
+              scheduled(7, "deleted", owner, scheduledReply, root),
+              draft(8, "draft_created", peer, "malformed private root"),
+              scheduled(9, "updated", peer, "private malformed ID", ""),
+              post(10),
               Buffer.from([0x88, 2, 0x03, 0xe8]),
             ]),
           );
@@ -147,6 +185,7 @@ export function ownDraftEventsFixture(owner: string, peer: string) {
             Buffer.concat([
               frame(0, "hello", { connection_id: replacement }),
               post(1),
+              scheduled(2, "updated", owner, scheduledRoot, ""),
             ]),
           );
           break;
@@ -161,15 +200,17 @@ export function ownDraftEventsFixture(owner: string, peer: string) {
                 owner,
                 "another private malformed root",
               ),
-              draft(3, "draft_updated", peer, root),
-              draft(4, "draft_deleted", peer, "invalid own root"),
-              post(5),
+              scheduled(3, "deleted", owner, "private old ID", root),
+              scheduled(4, "updated", peer, scheduledReply, root),
+              draft(5, "draft_updated", peer, root),
+              draft(6, "draft_deleted", peer, "invalid own root"),
+              post(7),
             ]),
           );
           break;
         case 5:
           socket.write(
-            Buffer.concat([draft(4, "draft_deleted", peer, root), post(5)]),
+            Buffer.concat([draft(6, "draft_deleted", peer, root), post(7)]),
           );
           break;
       }
@@ -184,7 +225,7 @@ export function ownDraftEventsFixture(owner: string, peer: string) {
         "peer /license/client",
       ]);
       console.log(
-        "Signed draft event window verified ordered delivery, ACK/replay, replacement, malformed addresses and account isolation.",
+        "Signed draft and scheduled post events verified ordered delivery, ACK/replay, replacement, malformed addresses and account isolation.",
       );
     },
   };

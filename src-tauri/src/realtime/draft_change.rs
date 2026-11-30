@@ -1,4 +1,4 @@
-use super::{EventConnectionError, ServerEvent, StreamError};
+use super::{EventConnectionError, OwnChangeKind, ServerEvent, StreamError};
 use crate::rest::is_mattermost_id;
 use serde::{Deserialize, Serialize};
 
@@ -6,16 +6,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OwnDraftChange {
-    pub change: DraftChangeKind,
+    pub change: OwnChangeKind,
     pub channel_id: String,
     pub root_id: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum DraftChangeKind {
-    Upserted,
-    Deleted,
 }
 
 #[derive(Deserialize)]
@@ -31,21 +24,17 @@ impl ServerEvent {
         account_user: &str,
     ) -> Result<Option<OwnDraftChange>, EventConnectionError> {
         let change = match self.name.as_str() {
-            "draft_created" | "draft_updated" => DraftChangeKind::Upserted,
-            "draft_deleted" => DraftChangeKind::Deleted,
+            "draft_created" | "draft_updated" => OwnChangeKind::Upserted,
+            "draft_deleted" => OwnChangeKind::Deleted,
             _ => return Ok(None),
         };
         let malformed = EventConnectionError::Protocol(StreamError::InvalidFrame);
-        let recipient = self.broadcast_address("user_id")?;
-        if !is_mattermost_id(account_user) || !is_mattermost_id(recipient) {
-            return Err(malformed);
-        }
-        if recipient != account_user {
+        if !self.addressed_to(account_user)? {
             return Ok(None);
         }
         let channel = self.broadcast_address("channel_id")?;
         let draft: Address = self.decode_object("draft")?;
-        if draft.user_id != recipient
+        if draft.user_id != account_user
             || !is_mattermost_id(channel)
             || channel != draft.channel_id
             || (!draft.root_id.is_empty() && !is_mattermost_id(&draft.root_id))

@@ -4,6 +4,19 @@ import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 const channelId = "c".repeat(26);
 const rootId = "r".repeat(26);
 
+function scheduled(
+  change: "upserted" | "deleted",
+  reply = false,
+): ChannelEventNotice {
+  return {
+    kind: "ownScheduledPostChange",
+    change,
+    scheduledPostId: (reply ? "s" : "n").repeat(26),
+    channelId: "k".repeat(26),
+    rootId: reply ? rootId : null,
+  };
+}
+
 function post(number: number): ChannelEventNotice {
   return {
     kind: "posts",
@@ -31,6 +44,7 @@ function compare(
     "rootId",
     "changes",
     "postId",
+    "scheduledPostId",
   ];
   const stripped = (notices: ChannelEventNotice[]) =>
     JSON.stringify(notices, keys);
@@ -43,6 +57,12 @@ function compare(
       Object.keys(notice).sort().join() !== "change,channelId,kind,rootId"
     )
       throw Error("Draft event IPC exposed more than its address");
+    if (
+      notice.kind === "ownScheduledPostChange" &&
+      Object.keys(notice).sort().join() !==
+        "change,channelId,kind,rootId,scheduledPostId"
+    )
+      throw Error("Scheduled post event IPC exposed more than its address");
   }
 }
 
@@ -68,6 +88,9 @@ export async function checkOwnDraftEvents(
     channelId,
     rootId,
   };
+  let heldResult: Promise<unknown> | undefined;
+  let retirement: unknown;
+  let interruptedSchedule = false;
   try {
     if (!(await owner.refreshWorkspaceServerPolicy()))
       throw Error("Could not prepare the owner's signed event route");
@@ -109,30 +132,44 @@ export async function checkOwnDraftEvents(
     if (!interrupted)
       throw Error("The held draft callback missed cancellation");
 
-    const resumed = new AbortController();
-    const evidence: ChannelEventNotice[] = [];
-    await owner.observeChannelEvents(
-      async (notice) => {
-        evidence.push(notice);
-        if (evidence.length === 7) resumed.abort();
-      },
-      AbortSignal.any([deadline, resumed.signal]),
-    );
-    deadline.throwIfAborted();
-    compare(evidence, [
+    const expected: ChannelEventNotice[] = [
       upsert,
       post(2),
+      scheduled("upserted"),
       {
         kind: "ownChannelMembership",
         change: "joined",
         channelId,
         teamId: "t".repeat(26),
       },
+      scheduled("upserted", true),
       deleted,
-      post(6),
+      scheduled("deleted", true),
+      post(10),
       { kind: "reconcile" },
       post(1),
-    ]);
+      scheduled("upserted"),
+    ];
+    const evidence: ChannelEventNotice[] = [];
+    let holdSchedule!: () => void;
+    const heldSchedule = new Promise<void>((resolve) => {
+      holdSchedule = resolve;
+    });
+    heldResult = owner
+      .observeChannelEvents(async (notice, signal) => {
+        evidence.push(notice);
+        if (evidence.length !== expected.length) return;
+        const cancelled = new Promise<void>((resolve) => {
+          signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+        holdSchedule();
+        await cancelled;
+        interruptedSchedule = signal.aborted;
+      }, deadline)
+      .catch((error: unknown) => error);
+    await Promise.race([heldSchedule, heldResult]);
+    deadline.throwIfAborted();
+    compare(evidence, expected);
     const local = await owner.readDraft(location);
     if (
       local.message !== saved.draft.message ||
@@ -141,7 +178,10 @@ export async function checkOwnDraftEvents(
       throw Error("A draft address changed local storage");
   } finally {
     await owner.close();
+    retirement = await heldResult;
   }
+  if (retirement !== "cancelled" || !interruptedSchedule)
+    throw Error("Retiring the login did not cancel its held schedule event");
 
   const peer = await openAccountRestConnection(
     `${origin}/draft-event-peer`,
@@ -158,7 +198,10 @@ export async function checkOwnDraftEvents(
       .catch((error: unknown) => error);
     if (result !== "event_stream_failed")
       throw Error("The current login acknowledged a damaged draft event");
-    compare(beforeRefusal, [{ ...upsert, rootId }]);
+    compare(beforeRefusal, [
+      scheduled("upserted", true),
+      { ...upsert, rootId },
+    ]);
 
     const resumed = new AbortController();
     const evidence: ChannelEventNotice[] = [];
@@ -170,7 +213,7 @@ export async function checkOwnDraftEvents(
       AbortSignal.any([deadline, resumed.signal]),
     );
     deadline.throwIfAborted();
-    compare(evidence, [deleted, post(5)]);
+    compare(evidence, [deleted, post(7)]);
     if ((await peer.readDraft({ channelId, rootId })).revision !== null)
       throw Error(
         "The replacement login read the retired account's local draft",
