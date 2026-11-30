@@ -7,7 +7,11 @@
   width: max-content;
 }
 
-.text-tooltip-content {
+.text-tooltip[data-tooltip-trigger="keyboard"] {
+  pointer-events: none;
+}
+
+.text-tooltip__content {
   box-sizing: border-box;
   padding: 6px 8px;
   border: 0;
@@ -24,7 +28,7 @@
   overflow-wrap: anywhere;
 }
 
-:root[data-appearance="dark"] .text-tooltip-content {
+:root[data-appearance="dark"] .text-tooltip__content {
   border: 1px solid rgb(255 255 255 / 8%);
   background: #38434f;
   color: #f5f7fa;

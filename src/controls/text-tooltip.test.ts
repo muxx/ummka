@@ -12,7 +12,7 @@ beforeEach(() => {
   const element = document.querySelector<HTMLElement>(".text-tooltip");
   if (!element) throw new Error("Text tooltip was not installed");
   tip = element;
-  const body = tip.querySelector<HTMLElement>(".text-tooltip-content");
+  const body = tip.querySelector<HTMLElement>(".text-tooltip__content");
   if (!body) throw new Error("Text tooltip body was not installed");
   content = body;
   vi.spyOn(tip, "offsetWidth", "get").mockReturnValue(200);
@@ -54,11 +54,16 @@ function button(
 
 function pointer(
   node: Element,
-  type: "pointerover" | "pointerout" | "pointerdown",
+  type: "pointerover" | "pointerout" | "pointerdown" | "pointermove",
   relatedTarget?: Element,
   pointerType = "mouse",
+  point?: Pick<MouseEventInit, "clientX" | "clientY">,
 ) {
-  const event = new MouseEvent(type, { bubbles: true, relatedTarget });
+  const event = new MouseEvent(type, {
+    bubbles: true,
+    relatedTarget,
+    ...point,
+  });
   Object.defineProperty(event, "pointerType", { value: pointerType });
   node.dispatchEvent(event);
 }
@@ -96,11 +101,23 @@ test("keyboard focus opens a tooltip immediately during the mouse hover delay", 
   expect(tip.textContent).toBe("Close");
 });
 
-test("touch inside a keyboard hint closes it while a mouse can drag its scrollbar", () => {
+test("a keyboard hint leaves hit testing until the mouse enters its bounds", () => {
   const trigger = button("A long list of participants");
+  vi.spyOn(tip, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(100, 100, 200, 40),
+  );
   document.documentElement.setAttribute("data-keyboard-navigation", "");
   trigger.focus();
   expect(tip.hidden).toBe(false);
+  expect(tip.dataset.tooltipTrigger).toBe("keyboard");
+  pointer(document.body, "pointerover");
+  vi.advanceTimersByTime(150);
+  expect(tip.hidden).toBe(false);
+  pointer(document.body, "pointermove", undefined, "mouse", {
+    clientX: 110,
+    clientY: 120,
+  });
+  expect(tip.dataset.tooltipTrigger).toBe("mouse");
   pointer(content, "pointerdown");
   expect(tip.hidden).toBe(false);
   pointer(content, "pointerdown", undefined, "touch");

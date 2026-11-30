@@ -1,5 +1,6 @@
 const attribute = "data-tooltip";
 const overflowAttribute = "data-tooltip-overflow";
+const triggerAttribute = "data-tooltip-trigger";
 const selector = "[data-tooltip]";
 const openDelay = 500;
 const closeDelay = 100;
@@ -30,7 +31,7 @@ export function observeTextTooltips(target: Window) {
   // The control supplies its accessible name or description independently.
   tip.setAttribute("aria-hidden", "true");
   const content = document.createElement("div");
-  content.className = "text-tooltip-content";
+  content.className = "text-tooltip__content";
   content.tabIndex = -1;
   tip.append(content);
   document.body.append(tip);
@@ -47,6 +48,7 @@ export function observeTextTooltips(target: Window) {
   let leaving = 0;
   let warmUntil = 0;
   const shown = () => !tip.hidden;
+  const keyboard = () => tip.getAttribute(triggerAttribute) === "keyboard";
   const observer = new MutationObserver(() => {
     if (!source) return;
     if (!source.isConnected || !source.getClientRects().length) {
@@ -64,6 +66,7 @@ export function observeTextTooltips(target: Window) {
       warmUntil = target.performance.now() + warmDuration;
     }
     source = null;
+    tip.removeAttribute(triggerAttribute);
     observer.disconnect();
   }
 
@@ -111,7 +114,9 @@ export function observeTextTooltips(target: Window) {
 
   function request(next: HTMLElement | null, immediate = false) {
     target.clearTimeout(leaving);
+    const trigger = immediate ? "keyboard" : "mouse";
     if (next && next === source) {
+      tip.setAttribute(triggerAttribute, trigger);
       if (immediate && !shown()) {
         target.clearTimeout(pending);
         show(next);
@@ -125,6 +130,7 @@ export function observeTextTooltips(target: Window) {
     }
     hide();
     source = next;
+    tip.setAttribute(triggerAttribute, trigger);
     observer.observe(document.body, {
       subtree: true,
       childList: true,
@@ -135,15 +141,42 @@ export function observeTextTooltips(target: Window) {
     else pending = target.setTimeout(() => show(next), openDelay);
   }
 
+  // The keyboard presentation starts outside pointer hit testing. A genuine
+  // mouse movement can still enter it directly to use its scrollbar or wheel.
+  function enterWithMouse({ clientX, clientY }: PointerEvent) {
+    if (!keyboard()) return false;
+    const { left, right, top, bottom } = tip.getBoundingClientRect();
+    if (
+      clientX < left ||
+      clientX >= right ||
+      clientY < top ||
+      clientY >= bottom
+    )
+      return false;
+    tip.setAttribute(triggerAttribute, "mouse");
+    target.clearTimeout(leaving);
+    return true;
+  }
+  document.addEventListener(
+    "pointermove",
+    (event) => {
+      if (event.pointerType === "mouse") enterWithMouse(event);
+    },
+    { signal, passive: true },
+  );
   document.addEventListener(
     "pointerover",
     (event) => {
       if (event.pointerType !== "mouse") return;
-      if (event.target instanceof Node && tip.contains(event.target)) {
+      if (
+        (event.target instanceof Node && tip.contains(event.target)) ||
+        enterWithMouse(event)
+      ) {
         target.clearTimeout(leaving);
         return;
       }
-      request(anchor(event.target));
+      const next = anchor(event.target);
+      if (next || !keyboard()) request(next);
     },
     { signal },
   );
@@ -158,7 +191,7 @@ export function observeTextTooltips(target: Window) {
         tip.contains(event.relatedTarget)
       )
         return;
-      if (!next && source) request(null);
+      if (!next && source && !keyboard()) request(null);
     },
     { signal },
   );
