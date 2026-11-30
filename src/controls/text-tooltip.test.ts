@@ -160,17 +160,23 @@ test("uses the actual dialog for keyboard focus and lets the next Escape reach t
   expect(dialogKey).toHaveBeenCalledOnce();
 });
 
-test("updates a visible label and removes it when the source is replaced", async () => {
+test("updates a visible label at its current scroll position and resets for a new source", async () => {
   const trigger = button("Old");
   pointer(trigger, "pointerover");
   vi.advanceTimersByTime(500);
   expect(tip.textContent).toBe("Old");
+  content.scrollTop = 90;
   trigger.dataset.tooltip = "New";
   await Promise.resolve();
   expect(tip.textContent).toBe("New");
+  expect(content.scrollTop).toBe(90);
   trigger.remove();
   await Promise.resolve();
   expect(tip.hidden).toBe(true);
+  const replacement = button("Replacement");
+  pointer(replacement, "pointerover");
+  expect(tip.textContent).toBe("Replacement");
+  expect(content.scrollTop).toBe(0);
 });
 
 test("keeps tall content reachable in a short window without moving source focus", () => {

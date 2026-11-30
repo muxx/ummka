@@ -74,6 +74,7 @@ export function observeTextTooltips(target: Window) {
       hide();
       return;
     }
+    const scrollTop = shown() ? content.scrollTop : 0;
     const host = next.closest("dialog[open]") ?? document.body;
     if (tip.parentElement !== host) host.append(tip);
     content.textContent = text;
@@ -97,7 +98,7 @@ export function observeTextTooltips(target: Window) {
       return;
     }
     content.style.maxHeight = `${room}px`;
-    content.scrollTop = 0;
+    content.scrollTop = scrollTop;
     // Keep the visual gap inside the pointer area of the tooltip.
     tip.style.paddingTop = up ? "0px" : `${gap}px`;
     tip.style.paddingBottom = up ? `${gap}px` : "0px";
