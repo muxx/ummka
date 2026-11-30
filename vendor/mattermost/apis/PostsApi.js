@@ -10,6 +10,7 @@ import { PostListFromJSON, } from '../models/PostList.js';
 import { PostListWithSearchMatchesFromJSON, } from '../models/PostListWithSearchMatches.js';
 import { SearchPostsInAllTeamsRequestToJSON, } from '../models/SearchPostsInAllTeamsRequest.js';
 import { SearchPostsRequestToJSON, } from '../models/SearchPostsRequest.js';
+import { SetPostReminderRequestToJSON, } from '../models/SetPostReminderRequest.js';
 import { SetPostUnreadRequestToJSON, } from '../models/SetPostUnreadRequest.js';
 import { StatusOKFromJSON, } from '../models/StatusOK.js';
 export class PostsApi extends runtime.BaseAPI {
@@ -571,6 +572,46 @@ export class PostsApi extends runtime.BaseAPI {
     }
     async searchPostsInAllTeams(requestParameters, initOverrides) {
         const response = await this.searchPostsInAllTeamsRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+    async setPostReminderRequestOpts(requestParameters) {
+        if (requestParameters['userId'] == null) {
+            throw new runtime.RequiredError('userId', 'Required parameter "userId" was null or undefined when calling setPostReminder().');
+        }
+        if (requestParameters['postId'] == null) {
+            throw new runtime.RequiredError('postId', 'Required parameter "postId" was null or undefined when calling setPostReminder().');
+        }
+        if (requestParameters['setPostReminderRequest'] == null) {
+            throw new runtime.RequiredError('setPostReminderRequest', 'Required parameter "setPostReminderRequest" was null or undefined when calling setPostReminder().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        headerParameters['Content-Type'] = 'application/json';
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/users/{user_id}/posts/{post_id}/reminder`;
+        urlPath = urlPath.replace('{user_id}', encodeURIComponent(String(requestParameters['userId'])));
+        urlPath = urlPath.replace('{post_id}', encodeURIComponent(String(requestParameters['postId'])));
+        return {
+            path: urlPath,
+            method: 'POST',
+            headers: headerParameters,
+            query: queryParameters,
+            body: SetPostReminderRequestToJSON(requestParameters['setPostReminderRequest']),
+        };
+    }
+    async setPostReminderRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.setPostReminderRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => StatusOKFromJSON(jsonValue));
+    }
+    async setPostReminder(requestParameters, initOverrides) {
+        const response = await this.setPostReminderRaw(requestParameters, initOverrides);
         return await response.value();
     }
     async setPostUnreadRequestOpts(requestParameters) {

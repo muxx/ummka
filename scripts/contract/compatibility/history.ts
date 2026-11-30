@@ -113,6 +113,7 @@ import {
   checkPreviouslyAcceptedPost,
 } from "./post-mutations.ts";
 import { checkPublishedPostPriority } from "./post-priority-create.ts";
+import { checkPostReminder } from "./post-reminder.ts";
 import { checkPostSearch } from "./post-search.ts";
 import { checkPostWebhookOrigin } from "./post-webhook-origin.ts";
 import { checkPresencePolicy } from "./presence-policy.ts";
@@ -603,6 +604,18 @@ await assert.rejects(
 );
 console.log(
   `Mattermost ${version} verified post context for members, nonmembers, a DM, and private posts.`,
+);
+
+assert.equal(reader.roles, "system_user");
+await checkPostReminder(readerPosts, {
+  userId: reader.id,
+  otherUserId: user.id,
+  postId: dmPost.id,
+  privatePostId: closedPost.id,
+  targetTime: Math.floor(Date.now() / 1000) + 7200,
+});
+console.log(
+  `Mattermost ${version} verified a signed post reminder and both permission refusals.`,
 );
 
 const lastReply = await message("Second reply", root.id);
