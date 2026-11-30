@@ -42,13 +42,32 @@ type OpenList = {
   refreshNeeded: boolean;
 };
 
+function sameSelection(a: Scope, b: Scope | null) {
+  return a.account === b?.account && a.teamId === b.teamId;
+}
+
 export function createScheduledPostList(
   sessionIssue: (issue: "session" | "unauthorized") => void,
 ) {
   let active: OpenList | undefined;
   let request: AbortController | undefined;
   let snapshot: { scope: Scope; state: Snapshot } | undefined;
+  let retained: { scope: Scope; cache: Schedule } | undefined;
   const listeners = new Set<() => void>();
+
+  function retainedFor(scope: Scope) {
+    return retained && sameSelection(retained.scope, scope)
+      ? retained.cache
+      : undefined;
+  }
+
+  function save(list: OpenList, cache: Schedule) {
+    list.cache = cache;
+    retained =
+      cache.team !== null || cache.directChannels !== null
+        ? { scope: list.scope, cache }
+        : undefined;
+  }
 
   function publish(list: OpenList, status: Status) {
     if (active !== list) return;
@@ -60,7 +79,7 @@ export function createScheduledPostList(
     const issue = workspaceFailure(error, status);
     if (active !== list) return;
     if (issue === "session" || issue === "unauthorized") {
-      list.cache = unknown;
+      save(list, unknown);
       list.refreshNeeded = false;
       sessionIssue(issue);
     }
@@ -84,7 +103,7 @@ export function createScheduledPostList(
       // A newer commit in a second signed window can supersede this response.
       const cache = await read(list);
       if (signal.aborted) return;
-      list.cache = cache;
+      save(list, cache);
       publish(list, list.refreshNeeded ? "refreshing" : "ready");
     } catch (error) {
       if (!signal.aborted) fail(list, source, error);
@@ -122,17 +141,17 @@ export function createScheduledPostList(
       if (active) stop();
       const list: OpenList = {
         scope,
-        cache: unknown,
+        cache: retainedFor(scope) ?? unknown,
         initialRead: true,
         online: false,
         refreshNeeded: false,
       };
       active = list;
-      publish(list, "loading");
+      publish(list, list.cache === unknown ? "loading" : "refreshing");
       void read(list)
         .then((cache) => {
           if (active !== list) return;
-          list.cache = cache;
+          save(list, cache);
           publish(list, list.online ? "refreshing" : "offline");
         })
         .catch((error: unknown) => fail(list, "storage", error))
@@ -144,6 +163,15 @@ export function createScheduledPostList(
         if (active === list) stop();
       };
     },
+
+    // The account window applies this even while the section is unmounted.
+    retainForSelection(scope: Scope | null) {
+      if (retained && !sameSelection(retained.scope, scope))
+        retained = undefined;
+      if (active && !sameSelection(active.scope, scope)) stop();
+    },
+
+    retainedFor,
 
     setOnline(scope: Scope, online: boolean) {
       const list = active;

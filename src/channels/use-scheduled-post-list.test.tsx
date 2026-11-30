@@ -355,3 +355,34 @@ test("retains cached scopes offline, then reconciles missed events using the sam
     rows: [],
   });
 });
+
+test("shows the same team's retained rows while the next SQLite read is held", async () => {
+  const view = fixture();
+  const stored = { team: [appointment], directChannels: [] };
+  view.read.mockResolvedValue(stored);
+  view.select({ online: false });
+  await waitFor(() =>
+    expect(view.result.current.state).toMatchObject({
+      status: "offline",
+      rows: [appointment],
+    }),
+  );
+  view.select({ open: false });
+
+  let finish!: (value: typeof stored) => void;
+  view.read.mockReturnValueOnce(
+    new Promise<typeof stored>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  view.select({ online: false });
+  expect(view.read).toHaveBeenCalledTimes(2);
+  expect(view.result.current.state.rows).toEqual([appointment]);
+  expect(view.refresh).not.toHaveBeenCalled();
+
+  await act(async () => finish(stored));
+  expect(view.result.current.state).toMatchObject({
+    status: "offline",
+    rows: [appointment],
+  });
+});

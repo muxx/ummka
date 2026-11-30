@@ -37,12 +37,15 @@ export function useScheduledPostList(
     list?.subscribe ?? ignoreSubscription,
     list?.getSnapshot ?? emptySnapshot,
   );
+  const retained = scope && list?.retainedFor(scope);
   const state =
     !list || !scope
       ? closedSchedule
       : snapshot?.scope === scope
         ? snapshot.state
-        : loadingSchedule;
+        : retained
+          ? { ...retained, status: "refreshing" as const }
+          : loadingSchedule;
   const retry = useCallback(() => {
     if (scope) list?.retry(scope);
   }, [list, scope]);

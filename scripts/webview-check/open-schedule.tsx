@@ -25,16 +25,37 @@ function check(condition: unknown, message: string): asserts condition {
 type View = ReturnType<typeof useScheduledPostList> & {
   workspace: TeamWorkspace;
 };
+type LocalRead = TeamWorkspace["connection"]["readStoredScheduledPosts"];
+type GateLocalRead = (read: LocalRead, teamId: string) => ReturnType<LocalRead>;
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((accept) => {
+    resolve = accept;
+  });
+  return { promise, resolve };
+}
 
 function Probe({
   workspace,
   open,
   report,
+  duringLocalRead,
 }: {
   workspace: TeamWorkspace;
   open: boolean;
   report: (view: View | null) => void;
+  duringLocalRead: GateLocalRead;
 }) {
+  const { connection } = workspace;
+  useLayoutEffect(() => {
+    const read = connection.readStoredScheduledPosts;
+    connection.readStoredScheduledPosts = (teamId) =>
+      duringLocalRead(read, teamId);
+    return () => {
+      connection.readStoredScheduledPosts = read;
+    };
+  }, [connection, duringLocalRead]);
   const schedule = useScheduledPostList(workspace, open);
   useLayoutEffect(() => {
     report({ workspace, ...schedule });
@@ -88,8 +109,33 @@ export async function checkOpenSchedule(
     throw Error("The signed session ended during schedule observation");
   };
   let view: View | null = null;
+  let frames: View["state"][] = [];
+  let localGate:
+    | {
+        started: ReturnType<typeof deferred>;
+        release: ReturnType<typeof deferred>;
+      }
+    | undefined;
+  function holdNextLocalRead() {
+    check(!localGate, "A local read is already held");
+    frames = [];
+    localGate = { started: deferred(), release: deferred() };
+    return localGate;
+  }
+  const duringLocalRead: GateLocalRead = (read, teamId) => {
+    const gate = localGate;
+    if (!gate) return read(teamId);
+    localGate = undefined;
+    // The data still comes from the normal signed SQLite command. Hold the
+    // completion seen by React before the observer can start a network read.
+    const stored = read(teamId);
+    gate.started.resolve();
+    return Promise.all([stored, gate.release.promise]).then(([value]) => value);
+  };
   const report = (current: View | null) => {
     view = current;
+    if (current && current.state.status !== "closed")
+      frames.push(current.state);
   };
   function screen(open: boolean, replacement = false) {
     flushSync(() =>
@@ -102,7 +148,12 @@ export async function checkOpenSchedule(
           onSessionEnded={sessionEnded}
         >
           {(workspace) => (
-            <Probe workspace={workspace} open={open} report={report} />
+            <Probe
+              workspace={workspace}
+              open={open}
+              report={report}
+              duringLocalRead={duringLocalRead}
+            />
           )}
         </AccountTeamWindow>,
       ),
@@ -139,6 +190,15 @@ export async function checkOpenSchedule(
         `Ordinary post missing from the open channel: ${text}`,
       );
     }, options);
+  }
+  function checkFirstLocalFrame(ids: string[], label: string) {
+    const first = frames[0];
+    check(
+      first &&
+        first.rows.map(({ id }) => id).join(",") === ids.join(",") &&
+        first.status === (ids.length ? "refreshing" : "loading"),
+      `${label}: ${JSON.stringify(first)}`,
+    );
   }
 
   try {
@@ -178,7 +238,13 @@ export async function checkOpenSchedule(
     await control("closed-events");
     await appears("Published while schedule is closed.", "z".repeat(26));
     await control("count", "2");
+    const warmLocal = holdNextLocalRead();
     screen(true);
+    await warmLocal.started.promise;
+    checkFirstLocalFrame([direct, appointment], "Warm frame before SQLite");
+    await ready(owner, "refreshing", [direct, appointment]);
+    await control("count", "2");
+    warmLocal.release.resolve();
     await control("arrived", "warm");
     await ready(owner, "refreshing", [direct, appointment]);
     await control("release", "warm");
@@ -229,10 +295,22 @@ export async function checkOpenSchedule(
     await control("count", "8");
 
     await control("enable");
+    const revokedLocal = holdNextLocalRead();
     (await ready(owner, "closed", [])).workspace.policy.retry();
+    await revokedLocal.started.promise;
+    checkFirstLocalFrame([], "First frame after revoked policy");
+    await ready(owner, "loading", []);
+    await control("count", "8");
+    revokedLocal.release.resolve();
     await control("arrived", "switch-account");
+    const peerLocal = holdNextLocalRead();
     screen(true, true);
     await control("aborted", "switch-account");
+    await peerLocal.started.promise;
+    checkFirstLocalFrame([], "First frame of the replacement account");
+    await ready(peerId, "loading", []);
+    await control("count", "9");
+    peerLocal.release.resolve();
     const replacement = await ready(peerId, "ready", []);
     check(
       replacement.state.team?.length === 0 &&
