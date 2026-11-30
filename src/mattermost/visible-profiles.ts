@@ -10,10 +10,16 @@ export type VisibleProfileQuery = {
 // Same batch size as the official client's missing-profile reader.
 const batchSize = 100;
 
+type ReadProfileBatch = (
+  ids: readonly string[],
+  fetchProfiles: () => Promise<ChannelProfile[]>,
+) => Promise<ChannelProfile[]>;
+
 export async function loadVisibleProfiles(
   config: Configuration,
   query: VisibleProfileQuery,
   signal?: AbortSignal,
+  readBatch: ReadProfileBatch = (_ids, fetchProfiles) => fetchProfiles(),
 ): Promise<ChannelProfile[]> {
   signal?.throwIfAborted();
   const ids = [...new Set(query.ids)];
@@ -30,28 +36,33 @@ export async function loadVisibleProfiles(
     for (let index = 0; index < keys.length; index += batchSize) {
       signal?.throwIfAborted();
       const batch = keys.slice(index, index + batchSize);
-      const request = { requestBody: batch };
-      const response =
-        kind === "id"
-          ? await users.getUsersByIdsRaw(request, { signal })
-          : await users.getUsersByUsernamesRaw(request, { signal });
-      if (response.raw.status !== 200) {
-        void response.raw.body?.cancel().catch(() => {});
-        throw TypeError("Incomplete Mattermost profile batch.");
-      }
-      const rows = await response.value();
-      signal?.throwIfAborted();
-      const expected = new Set(batch);
-      const received = new Set<string>();
-      for (const row of rows) {
-        const profile = channelProfile(row);
-        if (!expected.delete(profile[kind]) || received.has(profile.id))
-          throw new TypeError("Unexpected identity in the profile response.");
-        received.add(profile.id);
+      const observed = await readBatch(kind === "id" ? batch : [], async () => {
+        const request = { requestBody: batch };
+        const response =
+          kind === "id"
+            ? await users.getUsersByIdsRaw(request, { signal })
+            : await users.getUsersByUsernamesRaw(request, { signal });
+        if (response.raw.status !== 200) {
+          void response.raw.body?.cancel().catch(() => {});
+          throw TypeError("Incomplete Mattermost profile batch.");
+        }
+        const rows = await response.value();
+        signal?.throwIfAborted();
+        const expected = new Set(batch);
+        const received = new Set<string>();
+        return rows.map((row) => {
+          const profile = channelProfile(row);
+          if (!expected.delete(profile[kind]) || received.has(profile.id))
+            throw new TypeError("Unexpected identity in the profile response.");
+          received.add(profile.id);
+          if (kind === "id") usernames.delete(profile.username);
+          return profile;
+        });
+      });
+      for (const profile of observed) {
         const previous = profiles.get(profile.id);
         if (!previous || (profile.updateAt ?? 0) >= (previous.updateAt ?? 0))
           profiles.set(profile.id, profile);
-        if (kind === "id") usernames.delete(profile.username);
       }
     }
   }

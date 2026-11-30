@@ -67,7 +67,7 @@ export function useWorkspaceProfiles(
     for (const name of seen.names)
       if (!names.has(name)) seen.names.delete(name);
     const read = authors.begin(ids);
-    let attempted = ids;
+    let stage: "storage" | "network" = "storage";
 
     function publishNames(rows: SavedProfiles) {
       // Only SQLite's current, unambiguous lookup can resolve a username.
@@ -96,14 +96,14 @@ export function useWorkspaceProfiles(
         usernames: usernames.filter((name) => !seen.names.has(name)),
       };
       if (!missing.ids.length && !missing.usernames.length) return;
-      attempted = missing.ids;
+      stage = "network";
       const refreshed = await connection.refreshSavedProfiles(missing, signal);
       if (signal.aborted) return;
       const returned = new Map(
         refreshed.map((profile) => [profile.id, profile]),
       );
       read.publish(missing.ids, (id) => returned.get(id), "server", seen);
-      attempted = ids;
+      stage = "storage";
       const rows = await connection.readSavedProfiles(keys);
       if (signal.aborted) return;
       // The SQLite echo may contain older fields. It can still supply a
@@ -121,9 +121,11 @@ export function useWorkspaceProfiles(
     void load()
       .catch((error) => {
         if (signal.aborted) return;
-        const issue = workspaceFailure(error, "network");
-        if (issue === "forbidden")
-          read.publish(attempted, () => undefined, "server");
+        const issue = workspaceFailure(error, stage);
+        // A failed HTTP batch does not confirm absence for any profile.
+        // Completed ID responses already publish their own omissions.
+        if (issue === "forbidden" && stage === "storage")
+          read.publish(ids, () => undefined, "server");
         else if (issue === "unauthorized" || issue === "session") {
           authors.close();
           sessionIssue(issue);
