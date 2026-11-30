@@ -9,7 +9,13 @@ import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import "../empty-link-inbox.test-utils.ts";
-import { fixture, home, summer, winter } from "./navigation-app.test-utils.tsx";
+import {
+  fixture,
+  home,
+  root,
+  summer,
+  winter,
+} from "./navigation-app.test-utils.tsx";
 
 vi.mock("../mattermost/device-launch.ts", () => ({
   getDeviceLaunchContext: vi.fn(),
@@ -177,6 +183,83 @@ test("the header and sidebar wait for the catalog, preserve the editor and keep 
   );
   expect(document.activeElement).toBe(opener());
   expect(account.readManagedChannelCategories).toHaveBeenCalledOnce();
+});
+
+test("a confirmed sidebar action replaces the message confirmation on its own deadline", async () => {
+  const { account } = start();
+  const lifetime = new AbortController();
+  account.lifetime = lifetime.signal;
+  const cached = account.readChannelWindow.getMockImplementation();
+  account.readChannelWindow.mockImplementation(async (request) => ({
+    ...(await cached?.(request)),
+    posts: [{ ...root, channelId: home }],
+    firstInaccessiblePostTime: 0,
+    newer: { kind: "end" },
+    older: { kind: "end" },
+  }));
+  const writeText = vi
+    .fn<(text: string) => Promise<void>>()
+    .mockResolvedValue();
+  const previousClipboard = Object.getOwnPropertyDescriptor(
+    navigator,
+    "clipboard",
+  );
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+  await waitFor(() => expect(star()?.dataset.tooltip).toBe(add));
+  const opener = await screen.findByRole("button", {
+    name: /^Message actions/,
+  });
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(opener);
+    fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+    await act(async () => {});
+    expect(screen.getByText("Message link copied.")).toBeTruthy();
+    expect(writeText).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(opener);
+
+    await act(() => vi.advanceTimersByTimeAsync(2200));
+    const favorite = star();
+    if (!favorite) throw Error("No favorite control");
+    favorite.focus();
+    fireEvent.click(favorite);
+    await act(async () => {});
+    expect(screen.queryByText("Message link copied.")).toBeNull();
+    const feedback = screen.getByText(updated).closest(".workspace-feedback");
+    expect(feedback?.getAttribute("data-shown")).toBe("true");
+    expect(
+      feedback?.closest('[role="status"]')?.getAttribute("aria-atomic"),
+    ).toBe("true");
+    expect(
+      document.querySelectorAll(".workspace-feedback[data-shown='true']"),
+    ).toHaveLength(1);
+    expect(document.activeElement).toBe(star());
+
+    await act(() => vi.advanceTimersByTimeAsync(1400));
+    expect(feedback?.getAttribute("data-shown")).toBe("true");
+    await act(() => vi.advanceTimersByTimeAsync(1200));
+    expect(feedback?.getAttribute("data-shown")).toBe("false");
+    expect(feedback?.getAttribute("aria-hidden")).toBe("true");
+    expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+
+    const lateClipboard = deferred();
+    writeText.mockReturnValueOnce(lateClipboard.promise);
+    fireEvent.click(opener);
+    fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+    expect(writeText).toHaveBeenCalledTimes(2);
+    await act(async () => lifetime.abort());
+    await act(async () => lateClipboard.release());
+    expect(opener.isConnected).toBe(true);
+    expect(screen.queryByText("Message link copied.")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+    if (previousClipboard)
+      Object.defineProperty(navigator, "clipboard", previousClipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
 });
 
 test("mobile verification after a lost response reads only, waits for confirmation and returns to the conversation menu", async () => {

@@ -184,6 +184,7 @@ export function WorkspaceSidebar({
             };
           }
           setPicked((before) => before.filter((id) => !ids.includes(id)));
+          announce("");
         },
         { after: destination.after },
       );
@@ -710,10 +711,12 @@ export function WorkspaceSidebar({
                             row.id,
                             destination.id,
                             targetIds,
-                            (ids) =>
+                            (ids) => {
                               setPicked((before) =>
                                 before.filter((id) => !ids.includes(id)),
-                              ),
+                              );
+                              announce("");
+                            },
                           )
                         )
                           closeMove(menu);
