@@ -41,6 +41,7 @@ import {
 } from "../mattermost/workspace-preferences.ts";
 import { ChannelsWorkspace } from "./ChannelsWorkspace.tsx";
 import { createChannelBookmarkWrites } from "./channel-bookmark-writes.ts";
+import { emptyNavigationDrafts } from "./navigation-drafts.test-utils.ts";
 import { createScheduledPostList } from "./scheduled-post-list.ts";
 import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
 import {
@@ -48,6 +49,7 @@ import {
   type OpenEventTarget,
 } from "./use-account-post-observer.ts";
 import * as workspaceSearch from "./use-workspace-search.tsx";
+import { createWorkingDraftList } from "./working-draft-list.ts";
 import "./workspace-dom.test-utils.ts";
 
 let androidBack: (() => void) | undefined;
@@ -348,6 +350,7 @@ function mount(
       .fn<Connection["searchChannelDirectory"]>()
       .mockResolvedValue([]),
     changeOwnMembership: vi.fn<Connection["changeOwnMembership"]>(),
+    ...emptyNavigationDrafts(),
     lifetime: lifetime.signal,
     readSavedProfiles: vi.fn().mockResolvedValue({
       profiles: Object.fromEntries(
@@ -549,6 +552,7 @@ function mount(
           active: options.eventSlot,
           retry: vi.fn(),
           scheduledPosts: createScheduledPostList(vi.fn()),
+          workingDrafts: createWorkingDraftList(vi.fn()),
         }}
       >
         {content}

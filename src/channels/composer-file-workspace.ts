@@ -363,6 +363,11 @@ export function createComposerFileWorkspace(
   }
 
   return {
+    async readWorkingDrafts(teamId: string) {
+      const workspace = await resource();
+      if (closed) throw "cancelled";
+      return workspace.readWorkingDrafts(teamId);
+    },
     hasDraftFiles(place: DraftLocation) {
       const key = JSON.stringify([place.channelId, place.rootId ?? null]);
       return Boolean(drafts.get(key)?.snapshot().files.length);

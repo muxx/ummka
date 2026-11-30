@@ -101,11 +101,14 @@ export function useAccountPolicy(
   online: boolean,
 ) {
   const scope = connection ? String(connection.rid) : null;
-  const loadServer = useCallback(
-    async () =>
-      connection ? (await connection.readWorkspaceSettings()).server : null,
-    [connection],
-  );
+  const loadServer = useCallback(async () => {
+    if (!connection) return null;
+    const { server, syncedDraftsAllowed } =
+      await connection.readWorkspaceSettings();
+    return server && syncedDraftsAllowed !== undefined
+      ? { ...server, syncedDraftsAllowed }
+      : server;
+  }, [connection]);
   const refreshServer = useCallback(
     (signal: AbortSignal) =>
       connection

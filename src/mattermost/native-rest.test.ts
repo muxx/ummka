@@ -204,6 +204,123 @@ test.each([undefined, 42])(
   },
 );
 
+test("a working draft publishes once after each confirmed local change", async () => {
+  ipc.mockResolvedValueOnce(27).mockResolvedValueOnce(42);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "a".repeat(26),
+  );
+  const workspace = await account.openDraftFileWorkspace();
+  const observed = vi.fn();
+  const stop = account.subscribeToDraftChanges(observed);
+  const teamId = "t".repeat(26);
+  const draft = { channelId: localQuery.channelId };
+  const adopt = () =>
+    workspace.adoptWorkingServerDraft(teamId, draft, "local", "server", []);
+  const discard = () =>
+    workspace.clearWorkingDraft(teamId, draft, "adopted", []);
+  try {
+    ipc.mockResolvedValueOnce({ kind: "unsupported" }).mockResolvedValueOnce({
+      kind: "conflict",
+    });
+    await expect(adopt()).resolves.toEqual({ kind: "unsupported" });
+    await expect(discard()).resolves.toEqual({ kind: "conflict" });
+    expect(observed).not.toHaveBeenCalled();
+
+    let committed!: () => void;
+    ipc.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          committed = () =>
+            resolve({
+              kind: "adopted",
+              draft: { message: "Server text", revision: "adopted" },
+            });
+        }),
+    );
+    const applied = adopt();
+    expect(observed).not.toHaveBeenCalled();
+    committed();
+    await expect(applied).resolves.toMatchObject({ kind: "adopted" });
+    expect(observed).toHaveBeenCalledTimes(1);
+    expect(ipc).toHaveBeenLastCalledWith("change_working_draft", {
+      rid: 27,
+      workspace: 42,
+      request: {
+        teamId,
+        address: { channelId: draft.channelId, rootId: null },
+        expectedLocalRevision: "local",
+        selected: [],
+        change: { kind: "adoptServer", serverVersion: "server" },
+      },
+    });
+
+    ipc.mockResolvedValueOnce({
+      kind: "cleared",
+      draft: { message: "", revision: "cleared" },
+    });
+    await expect(discard()).resolves.toMatchObject({ kind: "cleared" });
+    expect(observed).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+    await account.close();
+  }
+});
+
+test.each(["adopt", "discard"] as const)(
+  "a late working draft %s cannot publish after the account changes",
+  async (operation) => {
+    const server = "https://chat.example.test";
+    ipc.mockResolvedValueOnce(27).mockResolvedValueOnce(42);
+    const old = await openAccountRestConnection(server, "a".repeat(26));
+    const workspace = await old.openDraftFileWorkspace();
+    const previous = vi.fn();
+    old.subscribeToDraftChanges(previous);
+    let finish!: () => void;
+    ipc.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({
+              kind: operation === "adopt" ? "adopted" : "cleared",
+              draft: { message: "Committed by the old owner", revision: "old" },
+            });
+        }),
+    );
+    const teamId = "t".repeat(26);
+    const draft = { channelId: localQuery.channelId };
+    const pending = (
+      operation === "adopt"
+        ? workspace.adoptWorkingServerDraft(teamId, draft, null, "server", [])
+        : workspace.clearWorkingDraft(teamId, draft, "local", [])
+    ).catch((error: unknown) => error);
+    await old.close();
+    ipc.mockResolvedValueOnce(28).mockResolvedValueOnce(43);
+    const next = await openAccountRestConnection(server, "b".repeat(26));
+    const nextWorkspace = await next.openDraftFileWorkspace();
+    const active = vi.fn();
+    next.subscribeToDraftChanges(active);
+    try {
+      finish();
+      expect(await pending).toBe("cancelled");
+      expect(previous).not.toHaveBeenCalled();
+      expect(active).not.toHaveBeenCalled();
+      ipc.mockResolvedValueOnce({
+        kind: "cleared",
+        draft: { message: "", revision: "new" },
+      });
+      await expect(
+        nextWorkspace.clearWorkingDraft(teamId, draft, "active", []),
+      ).resolves.toMatchObject({
+        kind: "cleared",
+      });
+      expect(active).toHaveBeenCalledOnce();
+    } finally {
+      await next.close();
+    }
+  },
+);
+
 test.each([undefined, 42])(
   "reads one working copy through the signed owner (workspace %s)",
   async (workspace) => {
@@ -1128,6 +1245,7 @@ test("opens a native account by installation and user ID", async () => {
     "submitDraftCommand",
     "submitOwnChannelJoinRequest",
     "subscribeToChannelHistory",
+    "subscribeToDraftChanges",
     "subscribeToPostActivity",
     "subscribeToSavedPostState",
     "subscribeToSavedPostWrites",

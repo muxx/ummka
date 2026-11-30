@@ -13,6 +13,7 @@ import type {
 } from "../mattermost/account-channel-events.ts";
 import { createScheduledPostList } from "./scheduled-post-list.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import { createWorkingDraftList } from "./working-draft-list.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
 export type OpenEventTarget = {
@@ -26,6 +27,7 @@ export const ChannelEventTargetContext = createContext<{
   active: RefObject<OpenEventTarget | null>;
   retry: () => void;
   scheduledPosts: ReturnType<typeof createScheduledPostList>;
+  workingDrafts: ReturnType<typeof createWorkingDraftList>;
 } | null>(null);
 
 export function useAccountPostObserver(
@@ -36,6 +38,7 @@ export function useAccountPostObserver(
   const [scheduledPosts] = useState(() =>
     createScheduledPostList(sessionIssue),
   );
+  const [workingDrafts] = useState(() => createWorkingDraftList(sessionIssue));
   const resume = useRef<(() => void) | null>(null);
   const retry = useCallback(() => resume.current?.(), []);
   useEffect(() => {
@@ -51,6 +54,14 @@ export function useAccountPostObserver(
         notice.kind === "reconcile"
       )
         scheduledPosts.invalidate(current);
+      if (notice.kind === "ownDraftChange" || notice.kind === "reconcile")
+        workingDrafts.invalidate(current, notice.kind === "reconcile");
+      if (notice.kind === "ownChannelMembership")
+        workingDrafts.membership(
+          current,
+          notice.channelId,
+          notice.change === "joined",
+        );
       if (
         notice.kind !== "posts" &&
         notice.kind !== "reconcile" &&
@@ -91,6 +102,6 @@ export function useAccountPostObserver(
       resume.current = null;
       owner.abort();
     };
-  }, [account, sessionIssue, retry, scheduledPosts]);
-  return { active, retry, scheduledPosts };
+  }, [account, sessionIssue, retry, scheduledPosts, workingDrafts]);
+  return { active, retry, scheduledPosts, workingDrafts };
 }
