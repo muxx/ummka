@@ -629,7 +629,7 @@ function ThreadContent({
   const offset = inboxWindow?.retained
     ? undefined
     : inboxWindow?.selectionOffset;
-  const freshWindow = online && opened === reader && root !== null;
+  const freshWindow = online && reader.hasReadPage() && root !== null;
   useLayoutEffect(() => {
     const feed = feedRef.current;
     if (

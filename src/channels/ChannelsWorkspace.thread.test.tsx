@@ -52,6 +52,7 @@ import { emptyNavigationDrafts } from "./navigation-drafts.test-utils.ts";
 import { createScheduledPostList } from "./scheduled-post-list.ts";
 import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
 import * as threadReplies from "./thread-reply-window.ts";
+import * as threadSelectionMotion from "./thread-selection-motion.ts";
 import {
   ChannelEventTargetContext,
   type OpenEventTarget,
@@ -3728,6 +3729,57 @@ test("a late anchor cannot reopen an editor after another tab has revoked its ro
   ).toBeNull();
   expect(account.readThreadPage).not.toHaveBeenCalled();
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+});
+
+test("an unread thread enters with its first confirmed page while the second boundary is held", async () => {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1180);
+  const connection = mount(true);
+  const source = inboxRow(connection);
+  const older = {
+    ...reply,
+    channelId: design,
+    rootId: source.id,
+    createAt: 199,
+    updateAt: 199,
+    message: "First confirmed page",
+  };
+  const newer = {
+    ...older,
+    id: "y".repeat(26),
+    createAt: 202,
+    updateAt: 202,
+    message: "Second confirmed page",
+  };
+  const second = deferred<void>();
+  connection.readThreadPage.mockImplementation(async ({ direction }) => {
+    if (direction === "down") await second.promise;
+    return {
+      kind: "page",
+      root: { ...source, rootId: "", messageSource: undefined },
+      replies: [direction === "up" ? older : newer],
+      next: null,
+    };
+  });
+  const seen: string[] = [];
+  vi.spyOn(
+    threadSelectionMotion,
+    "playThreadSelectionMotion",
+  ).mockImplementation((node, motion) => {
+    if (motion.kind === "replies") seen.push(node.textContent ?? "");
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Review this build/ }),
+  );
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText(older.message);
+  expect(pane.queryByText(newer.message)).toBeNull();
+  expect(seen).toEqual([expect.stringContaining(older.message)]);
+  await act(async () => second.resolve());
+  await pane.findByText(newer.message);
+  expect(seen).toHaveLength(1);
 });
 
 test("a followed thread loaded behind the search dialog stays unread until the reader returns", async () => {
