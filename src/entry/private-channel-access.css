@@ -17,6 +17,9 @@
   display: flex;
   flex-direction: column;
 }
+.private-channel-access > [hidden] {
+  display: none;
+}
 :root:has(.private-channel-access:modal) .system-post-notice {
   visibility: hidden;
 }
@@ -87,18 +90,12 @@
   overflow-wrap: anywhere;
 }
 .private-access-meta,
-.private-access-purpose,
+.private-access-content > .channel-field-text,
 .private-access-note,
 .private-access-count,
 .private-channel-access footer p {
   color: var(--muted);
   font-size: 0.84rem;
-}
-.private-access-purpose {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
 }
 .private-access-note {
   padding-top: 8px;

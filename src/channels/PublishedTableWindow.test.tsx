@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { ChannelFieldText } from "./ChannelFieldText.tsx";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import {
@@ -84,6 +85,23 @@ function preview() {
 afterEach(() => {
   cleanup();
   policy.observe.mockClear();
+});
+
+test("an Android channel dialog renders nested code and tables without a workspace reader", () => {
+  const quote = [large, "", "```text", ":wave:", "```"]
+    .join("\n")
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n");
+  render(
+    <ChannelFieldText source={quote} locale="en" channel="Release" inDialog />,
+  );
+  expect(screen.getByRole("table").closest(".post-table-preview")).toBeNull();
+  expect(screen.getByText("Extra").closest("td")).not.toBeNull();
+  expect(screen.getByText(":wave:").closest("pre")).not.toBeNull();
+  expect(
+    screen.queryByRole("button", { name: /Open (table|code)/u }),
+  ).toBeNull();
 });
 
 test.each([320, 383, 384, 390])(
