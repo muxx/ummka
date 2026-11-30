@@ -399,16 +399,11 @@
   .search-scope .window-select__trigger {
     max-width: none;
   }
-  .channels-search-dialog {
-    margin: 0;
-    width: 100%;
-    max-width: 100%;
-    height: 100dvh;
-    max-height: 100dvh;
-    border: 0;
-    border-radius: 0;
-    padding: max(1rem, env(safe-area-inset-top)) 1rem
-      max(1rem, env(safe-area-inset-bottom));
+  .channels-search-dialog[data-presentation="screen"] {
+    padding: max(1rem, var(--window-dialog-safe-top))
+      max(1rem, var(--window-dialog-safe-right))
+      max(1rem, var(--window-dialog-safe-bottom))
+      max(1rem, var(--window-dialog-safe-left));
   }
 }
 .search-return {

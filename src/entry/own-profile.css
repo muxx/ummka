@@ -1,4 +1,4 @@
-.directory-join-dialog.own-profile-dialog {
+.own-profile-dialog:not([data-presentation]) {
   width: min(560px, calc(100vw - 24px));
 }
 .directory-join-dialog.own-profile-dialog::backdrop {

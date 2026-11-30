@@ -1,12 +1,12 @@
 import {
   type KeyboardEvent,
-  type MouseEvent,
   useId,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { isDialogBackdrop, prefersActionSheet } from "./WindowDialog.tsx";
 import "./window-select.css";
 
 type Option<Value extends string> = {
@@ -26,7 +26,7 @@ function placePanel(
   const width = viewport?.width ?? window.innerWidth;
   const height = viewport?.height ?? window.innerHeight;
   const bottom = top + height;
-  const sheet = window.matchMedia("(max-width: 740px)").matches;
+  const sheet = prefersActionSheet();
   panel.toggleAttribute("data-sheet", sheet);
 
   if (sheet) {
@@ -49,18 +49,6 @@ function placePanel(
   panel.style.maxHeight = `${Math.max(0, Math.min(268, up ? above : below))}px`;
   panel.style.left = `${Math.max(left + margin, Math.min(field.left, left + width - panelWidth - margin))}px`;
   panel.style.top = `${up ? field.top - gap - panel.offsetHeight : field.bottom + gap}px`;
-}
-
-function onBackdrop(event: MouseEvent<HTMLDialogElement>) {
-  if (event.target !== event.currentTarget) return false;
-  const { top, right, bottom, left } =
-    event.currentTarget.getBoundingClientRect();
-  return (
-    event.clientX < left ||
-    event.clientX > right ||
-    event.clientY < top ||
-    event.clientY > bottom
-  );
 }
 
 function reveal(list: HTMLDivElement, option: Element | null | undefined) {
@@ -277,13 +265,13 @@ export function WindowSelect<Value extends string>({
             close();
           }}
           onPointerDown={(event) => {
-            outside.current = onBackdrop(event);
+            outside.current = isDialogBackdrop(event);
           }}
           onPointerCancel={() => {
             outside.current = false;
           }}
           onClick={(event) => {
-            const dismiss = outside.current && onBackdrop(event);
+            const dismiss = outside.current && isDialogBackdrop(event);
             outside.current = false;
             if (dismiss) close();
           }}

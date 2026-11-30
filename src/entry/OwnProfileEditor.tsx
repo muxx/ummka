@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { WorkspaceConnection } from "../channels/use-workspace-read.ts";
 import { workspaceFailure } from "../channels/workspace-data.ts";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import { mutationFailure } from "../mattermost/mutation-error.ts";
 import type { EntryLanguage } from "./language.ts";
 import { OwnProfileHeading } from "./OwnProfileHeading.tsx";
@@ -406,7 +407,8 @@ export function OwnProfileEditor({
             ? copy.loading
             : status;
   return (
-    <dialog
+    <WindowDialog
+      presentation="screen"
       ref={dialog}
       className="directory-join-dialog own-profile-dialog modal-layout"
       aria-labelledby={id}
@@ -499,6 +501,6 @@ export function OwnProfileEditor({
           </button>
         </footer>
       )}
-    </dialog>
+    </WindowDialog>
   );
 }

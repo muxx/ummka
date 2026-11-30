@@ -14,6 +14,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
+import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { ReactionPublication } from "../mattermost/live-post-reactions.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import {
@@ -853,7 +854,7 @@ function ReactionPeople({
   const reflow = useEffectEvent(() => {
     const element = dialog.current;
     if (!element) return;
-    if (profile || window.innerWidth <= 740) {
+    if (profile || prefersActionSheet()) {
       element.style.removeProperty("left");
       element.style.removeProperty("top");
       return;
@@ -944,7 +945,8 @@ function ReactionPeople({
       [next]?.focus({ preventScroll: true });
   }
   return createPortal(
-    <dialog
+    <WindowDialog
+      presentation={profile ? "task" : "actions"}
       ref={dialog}
       className={
         profile
@@ -1100,7 +1102,7 @@ function ReactionPeople({
           </div>
         </>
       )}
-    </dialog>,
+    </WindowDialog>,
     document.body,
   );
 }

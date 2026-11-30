@@ -8,6 +8,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { prefersActionSheet } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { StandardEmojiTone } from "../mattermost/standard-emoji-picker.ts";
 import {
@@ -467,7 +468,7 @@ export function ComposerEmojiPicker({
     const measure = () => {
       const width = scroller.clientWidth;
       const height = scroller.clientHeight;
-      const compact = window.matchMedia("(max-width: 740px)").matches;
+      const compact = prefersActionSheet();
       setView((before) =>
         before.width === width &&
         before.height === height &&

@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   categoryNameLimit,
@@ -69,8 +70,8 @@ export function SidebarCategoryEditor({
   }, [error, note]);
 
   return (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: Outside pointer dismissal has a corresponding Cancel and Close path.
-    <dialog
+    <WindowDialog
+      presentation={create ? "task" : "alert"}
       ref={dialog}
       aria-labelledby={id}
       aria-describedby={create || receipt ? undefined : `${id}-note`}
@@ -210,6 +211,6 @@ export function SidebarCategoryEditor({
           </button>
         </footer>
       </form>
-    </dialog>
+    </WindowDialog>
   );
 }

@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import { WindowSelect } from "../controls/WindowSelect.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
@@ -196,7 +197,8 @@ export function CreateTeamChannelDialog({
                 : text.refused(refusal);
   const blocked = busy || (!online && phase !== "unknown");
   return (
-    <dialog
+    <WindowDialog
+      presentation="screen"
       ref={dialog}
       className="directory-join-dialog create-channel-dialog"
       aria-labelledby={id}
@@ -367,6 +369,6 @@ export function CreateTeamChannelDialog({
           </button>
         </footer>
       </form>
-    </dialog>
+    </WindowDialog>
   );
 }

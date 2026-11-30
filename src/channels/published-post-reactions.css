@@ -356,15 +356,10 @@ button.post-reaction:focus-visible {
   margin: 0;
 }
 @media (max-width: 740px) {
-  .post-reaction-people {
-    inset: auto 0 0;
-    inline-size: 100%;
-    max-inline-size: none;
-    max-block-size: min(75dvh, 560px);
-    padding-block-end: env(safe-area-inset-bottom);
-    border-radius: 16px 16px 0 0;
+  .post-reaction-people[data-presentation="actions"] {
+    --window-dialog-action-height: min(75dvh, 560px);
   }
-  .post-reaction-people::backdrop {
+  .post-reaction-people[data-presentation="actions"]::backdrop {
     background: rgb(0 0 0 / 36%);
   }
   .post-reaction-people li {

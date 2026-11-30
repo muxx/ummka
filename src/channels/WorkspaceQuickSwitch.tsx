@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { usesMacOSOverlay } from "../build-platform.ts";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   directPartnerId,
@@ -302,7 +303,8 @@ function QuickSwitchDialog({
       ?.scrollIntoView?.({ block: "nearest" });
   }
   return (
-    <dialog
+    <WindowDialog
+      presentation="screen"
       className="channels-search-dialog quick-switch-dialog modal-layout"
       ref={dialog}
       aria-labelledby={label}
@@ -490,7 +492,7 @@ function QuickSwitchDialog({
         )}
       </div>
       <footer className="quick-switch-keys">{text.keyboard}</footer>
-    </dialog>
+    </WindowDialog>
   );
 }
 

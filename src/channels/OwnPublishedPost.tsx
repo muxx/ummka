@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { isMobile } from "../build-platform.ts";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
@@ -771,7 +772,8 @@ function OwnPostDialog({
     hourCycle,
   });
   return createPortal(
-    <dialog
+    <WindowDialog
+      presentation={versions ? "screen" : "alert"}
       className="own-post-dialog"
       ref={modal}
       aria-labelledby={title}
@@ -905,7 +907,7 @@ function OwnPostDialog({
           )}
         </div>
       )}
-    </dialog>,
+    </WindowDialog>,
     document.body,
   );
 }

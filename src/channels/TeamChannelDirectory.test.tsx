@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { isAndroid, isMobile } from "../build-platform.ts";
 import { projectTeamSidebar } from "../mattermost/team-sidebar.ts";
 import {
   type DirectoryProps,
@@ -125,10 +126,16 @@ test("members browse on demand, filter active public nonmembers, return to the s
     dialog.getByText("Channel description", { exact: false }),
   ).toBeTruthy();
   expect(document.activeElement).toBe(
-    dialog.getByRole("button", { name: "Join" }),
+    isMobile
+      ? dialog.getByRole("region", { name: "Join channel?" })
+      : dialog.getByRole("button", { name: "Join" }),
   );
   expect(account.changeOwnMembership).not.toHaveBeenCalled();
-  fireEvent.click(dialog.getByRole("button", { name: "Close dialog" }));
+  fireEvent.click(
+    dialog.getByRole("button", {
+      name: isMobile && !isAndroid ? "Cancel" : "Close dialog",
+    }),
+  );
   await waitFor(() => expect(document.activeElement).toBe(row));
   fireEvent.click(screen.getByRole("tab", { name: "My channels" }));
   browse();

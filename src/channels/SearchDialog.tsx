@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
 import type { SearchKind } from "./SearchResultsPanel.tsx";
@@ -247,7 +248,8 @@ export function SearchDialog({
     );
   }
   return (
-    <dialog
+    <WindowDialog
+      presentation="screen"
       ref={dialog}
       className="channels-search-dialog modal-layout"
       aria-labelledby={title}
@@ -385,6 +387,6 @@ export function SearchDialog({
           />
         )}
       </div>
-    </dialog>
+    </WindowDialog>
   );
 }

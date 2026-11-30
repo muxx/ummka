@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
+import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   type Bookmark,
@@ -139,7 +140,7 @@ function BookmarkActions({
     primary.current?.focus({ preventScroll: true });
     function position() {
       if (!node) return;
-      if (window.innerWidth <= 740) {
+      if (prefersActionSheet()) {
         node.style.removeProperty("left");
         node.style.removeProperty("top");
         return;
@@ -189,7 +190,8 @@ function BookmarkActions({
     ? preferred
     : actions[0]?.icon;
   return createPortal(
-    <dialog
+    <WindowDialog
+      presentation="actions"
       ref={dialog}
       className="bookmark-actions modal-layout"
       data-bookmark-menu={owner.dataset.bookmarkId}
@@ -243,7 +245,7 @@ function BookmarkActions({
           </button>
         ))}
       </div>
-    </dialog>,
+    </WindowDialog>,
     document.body,
   );
 }

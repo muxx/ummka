@@ -16,6 +16,10 @@
 dialog.system-post-notice {
   margin: 0;
 }
+.system-post-notice[data-presentation="alert"] {
+  inset: 0;
+  margin: auto;
+}
 .system-post-notice p {
   margin: 0;
 }

@@ -171,12 +171,8 @@
   .workspace-row {
     min-height: 44px;
   }
-  .workspace-account-menu {
-    inset: auto 0 0;
-    width: 100%;
-    max-width: none;
+  .workspace-account-menu[data-presentation="actions"] {
     padding-bottom: max(24px, env(safe-area-inset-bottom));
-    border-radius: 16px 16px 0 0;
   }
 }
 
@@ -334,13 +330,6 @@
 @media (max-width: 740px) {
   .workspace-presence-menu {
     max-height: 89dvh;
-  }
-  .workspace-presence-menu[data-step="list"] {
-    inset: 0;
-    margin: auto auto 0;
-    width: 100%;
-    border-radius: 16px 16px 0 0;
-    padding-bottom: env(safe-area-inset-bottom);
   }
   .workspace-presence-menu li button,
   .workspace-presence-menu footer button {

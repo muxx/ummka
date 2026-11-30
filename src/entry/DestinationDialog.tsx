@@ -1,5 +1,7 @@
 import { useId, useLayoutEffect, useRef } from "react";
+import { isMobile } from "../build-platform.ts";
 import type { openPostNavigation } from "../channels/post-navigation.ts";
+import { PromptDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "./language.ts";
 import "./destination-dialog.css";
 
@@ -102,6 +104,7 @@ export function DestinationDialog({
   const node = useRef<HTMLDialogElement>(null);
   const primary = useRef<HTMLButtonElement>(null);
   const titleNode = useRef<HTMLHeadingElement>(null);
+  const content = useRef<HTMLElement>(null);
   const heading = useId(),
     description = useId();
   const text = copy[language];
@@ -128,6 +131,7 @@ export function DestinationDialog({
       : [consent?.previousMembership, detail?.note ?? progress]
           .filter(Boolean)
           .join(" ");
+  const shortNotice = !consent && modal.kind === "error";
 
   useLayoutEffect(() => {
     const dialog = node.current;
@@ -137,44 +141,31 @@ export function DestinationDialog({
   useLayoutEffect(() => {
     if (modal.kind === "waiting")
       titleNode.current?.focus({ preventScroll: true });
-    else primary.current?.focus({ preventScroll: true });
-  }, [modal.kind]);
+    else
+      (isMobile && !shortNotice ? content.current : primary.current)?.focus({
+        preventScroll: true,
+      });
+  }, [modal.kind, shortNotice]);
 
   function dismiss() {
     if ("answer" in modal) modal.answer(false);
     if (modal.kind === "error") modal.close();
   }
   return (
-    <dialog
+    <PromptDialog
       ref={node}
       className="destination-dialog"
-      data-layout={!consent && modal.kind === "error" ? "notice" : undefined}
+      presentation={shortNotice ? "alert" : "task"}
+      data-layout={shortNotice ? "notice" : undefined}
       aria-labelledby={heading}
       aria-describedby={description}
-      onCancel={(event) => {
-        event.preventDefault();
-        dismiss();
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" && event.repeat) event.preventDefault();
-      }}
-      onPointerDown={(event) => {
-        if (event.target !== event.currentTarget) return;
-        const bounds = event.currentTarget.getBoundingClientRect();
-        if (
-          event.clientX < bounds.left ||
-          event.clientX > bounds.right ||
-          event.clientY < bounds.top ||
-          event.clientY > bounds.bottom
-        )
-          dismiss();
-      }}
-    >
-      <header>
+      heading={
         <h2 id={heading} ref={titleNode} tabIndex={-1}>
           {title}
         </h2>
-        {(consent || modal.kind === "error") && (
+      }
+      close={
+        (consent || modal.kind === "error") && (
           <button
             type="button"
             className="destination-close"
@@ -195,10 +186,55 @@ export function DestinationDialog({
               <path d="m6 6 12 12m0-12L6 18" />
             </svg>
           </button>
-        )}
-      </header>
+        )
+      }
+      cancel={
+        modal.kind !== "error" &&
+        (!waiting || consent) && (
+          <button type="button" disabled={waiting} onClick={dismiss}>
+            {text.cancel}
+          </button>
+        )
+      }
+      action={
+        modal.kind === "error" ? (
+          <button
+            type="button"
+            ref={primary}
+            aria-describedby={description}
+            onClick={dismiss}
+          >
+            {consent || modal.closeLabel ? text.close : text.ok}
+          </button>
+        ) : (
+          (!waiting || consent) && (
+            <button
+              type="button"
+              ref={primary}
+              disabled={waiting}
+              onClick={() => {
+                if ("answer" in modal) modal.answer(true);
+              }}
+            >
+              <span role={waiting ? "status" : undefined}>
+                {waiting
+                  ? progress
+                  : choice.kind === "localPending"
+                    ? text.save
+                    : text.join}
+              </span>
+            </button>
+          )
+        )
+      }
+      onCancel={(event) => {
+        event.preventDefault();
+        dismiss();
+      }}
+    >
       <section
-        className="destination-form"
+        ref={content}
+        className="destination-form modal-scroll"
         aria-labelledby={heading}
         // biome-ignore lint/a11y/noNoninteractiveTabindex: The description scrolls in a short window.
         tabIndex={0}
@@ -212,42 +248,6 @@ export function DestinationDialog({
           {notice}
         </p>
       </section>
-      <footer className="destination-actions">
-        {modal.kind === "error" ? (
-          <button
-            type="button"
-            ref={primary}
-            aria-describedby={description}
-            onClick={dismiss}
-          >
-            {consent || modal.closeLabel ? text.close : text.ok}
-          </button>
-        ) : (
-          (!waiting || consent) && (
-            <>
-              <button type="button" disabled={waiting} onClick={dismiss}>
-                {text.cancel}
-              </button>
-              <button
-                type="button"
-                ref={primary}
-                disabled={waiting}
-                onClick={() => {
-                  if ("answer" in modal) modal.answer(true);
-                }}
-              >
-                <span role={waiting ? "status" : undefined}>
-                  {waiting
-                    ? progress
-                    : choice.kind === "localPending"
-                      ? text.save
-                      : text.join}
-                </span>
-              </button>
-            </>
-          )
-        )}
-      </footer>
-    </dialog>
+    </PromptDialog>
   );
 }

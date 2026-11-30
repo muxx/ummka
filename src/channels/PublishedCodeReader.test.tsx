@@ -28,6 +28,9 @@ vi.mock("../build-platform.ts", () => ({
   get isAndroid() {
     return environment.android;
   },
+  get isMobile() {
+    return environment.android;
+  },
 }));
 vi.mock("../device/clipboard-policy.ts", () => ({
   readClipboardAllowed: environment.read,

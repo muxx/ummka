@@ -6,6 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language";
 import { AppearanceMark } from "./AppearanceMark";
 import { auroraColors, editableRoles, PaletteError } from "./palette";
@@ -161,7 +162,8 @@ export default function AppearanceDialog({
     (role) => saved[role].toLowerCase() !== auroraColors[mode][role],
   );
   return (
-    <dialog
+    <WindowDialog
+      presentation="screen"
       ref={dialog}
       className="appearance-dialog modal-layout"
       aria-labelledby={title}
@@ -269,6 +271,6 @@ export default function AppearanceDialog({
           {text.reset}
         </button>
       </footer>
-    </dialog>
+    </WindowDialog>
   );
 }

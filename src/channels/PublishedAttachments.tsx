@@ -12,6 +12,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
@@ -243,7 +244,8 @@ function FileDetails({
     ? `${text.inThread} ${window.roomTitle}`
     : window.roomTitle;
   return createPortal(
-    <dialog
+    <WindowDialog
+      presentation="screen"
       ref={dialog}
       className={pdf ? "pdf-reader" : "attachment-details modal-layout"}
       aria-labelledby={heading}
@@ -402,7 +404,7 @@ function FileDetails({
           )}
         </>
       )}
-    </dialog>,
+    </WindowDialog>,
     document.body,
   );
 }

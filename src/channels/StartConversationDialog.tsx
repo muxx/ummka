@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   type ChannelProfile,
@@ -172,11 +173,11 @@ export function StartConversationDialog({
     function measure() {
       if (!viewport || !modal) return;
       modal.style.setProperty(
-        "--recipient-viewport-height",
+        "--window-dialog-viewport-height",
         `${viewport.height}px`,
       );
       modal.style.setProperty(
-        "--recipient-viewport-top",
+        "--window-dialog-viewport-top",
         `${viewport.offsetTop}px`,
       );
     }
@@ -301,7 +302,8 @@ export function StartConversationDialog({
       ? rosterStatusId
       : statusId;
   return (
-    <dialog
+    <WindowDialog
+      presentation="screen"
       ref={dialog}
       className="modal-layout recipient-picker"
       aria-labelledby={title}
@@ -529,7 +531,7 @@ export function StartConversationDialog({
                 : text.open}
         </button>
       </footer>
-    </dialog>
+    </WindowDialog>
   );
 }
 

@@ -1,0 +1,112 @@
+import {
+  type ComponentProps,
+  type MouseEvent,
+  type ReactNode,
+  useRef,
+} from "react";
+import { isAndroid, isMobile } from "../build-platform.ts";
+import "./window-dialog.css";
+
+type Presentation = "task" | "actions" | "alert" | "screen";
+type DialogProps = ComponentProps<"dialog">;
+
+export function prefersActionSheet() {
+  return isMobile && window.innerWidth <= 740;
+}
+
+export function WindowDialog({
+  presentation,
+  className,
+  ...props
+}: DialogProps & { presentation: Presentation }) {
+  return (
+    <dialog
+      {...props}
+      className={className ? `window-dialog ${className}` : "window-dialog"}
+      data-presentation={isMobile ? presentation : undefined}
+      data-platform={isMobile ? (isAndroid ? "android" : "ios") : undefined}
+    />
+  );
+}
+
+export function isDialogBackdrop(event: MouseEvent<HTMLDialogElement>) {
+  if (event.target !== event.currentTarget) return false;
+  const { left, top, right, bottom } =
+    event.currentTarget.getBoundingClientRect();
+  return (
+    event.clientX < left ||
+    event.clientX > right ||
+    event.clientY < top ||
+    event.clientY > bottom
+  );
+}
+
+export function PromptDialog({
+  presentation = "task",
+  heading,
+  close,
+  cancel,
+  action,
+  className,
+  children,
+  onClick,
+  onKeyDown,
+  onPointerDown,
+  onPointerCancel,
+  ...props
+}: DialogProps & {
+  heading: ReactNode;
+  presentation?: "task" | "alert";
+  close?: ReactNode;
+  cancel?: ReactNode;
+  action?: ReactNode;
+}) {
+  const toolbar = presentation === "task" && isMobile && !isAndroid;
+  const pressedBackdrop = useRef(false);
+  return (
+    <WindowDialog
+      {...props}
+      presentation={presentation}
+      className={className ? `modal-layout ${className}` : "modal-layout"}
+      onKeyDown={(event) => {
+        onKeyDown?.(event);
+        if (event.key === "Enter" && event.repeat) event.preventDefault();
+      }}
+      onPointerDown={(event) => {
+        onPointerDown?.(event);
+        pressedBackdrop.current =
+          !event.defaultPrevented && isDialogBackdrop(event);
+      }}
+      onPointerCancel={(event) => {
+        onPointerCancel?.(event);
+        pressedBackdrop.current = false;
+      }}
+      onClick={(event) => {
+        onClick?.(event);
+        const dismiss =
+          pressedBackdrop.current &&
+          !event.defaultPrevented &&
+          event.detail > 0 &&
+          isDialogBackdrop(event);
+        pressedBackdrop.current = false;
+        if (dismiss)
+          event.currentTarget.dispatchEvent(
+            new Event("cancel", { cancelable: true }),
+          );
+      }}
+    >
+      <header className="window-dialog__heading">
+        {toolbar ? cancel : null}
+        {heading}
+        {toolbar ? action : close}
+      </header>
+      {children}
+      {!toolbar && (cancel || action) && (
+        <footer className="window-dialog__actions">
+          {cancel}
+          {action}
+        </footer>
+      )}
+    </WindowDialog>
+  );
+}
