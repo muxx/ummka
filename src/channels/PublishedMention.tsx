@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, type PointerEvent, useContext } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import {
@@ -135,6 +135,10 @@ function MentionButton({
         aria-haspopup="dialog"
         aria-description={literal !== display ? literal : undefined}
         data-tooltip={literal !== display ? literal : undefined}
+        onPointerDown={updateMentionPress}
+        onPointerUp={updateMentionPress}
+        onPointerCancel={updateMentionPress}
+        onLostPointerCapture={updateMentionPress}
         onClick={(event) => open?.(event.currentTarget)}
       >
         <bdi>{display}</bdi>
@@ -142,4 +146,13 @@ function MentionButton({
       {card}
     </>
   );
+}
+
+function updateMentionPress(event: PointerEvent<HTMLButtonElement>) {
+  if (event.pointerType === "touch" && event.isPrimary) {
+    event.currentTarget.toggleAttribute(
+      "data-touch-pressed",
+      event.type === "pointerdown",
+    );
+  }
 }

@@ -1842,6 +1842,15 @@ test("published mentions batch signed identities before looking up a group and o
   expect(account.readMentionGroupCounts).not.toHaveBeenCalled();
   expect(row.querySelector("a button, button button")).toBeNull();
 
+  const finger = { pointerType: "touch", isPrimary: true };
+  fireEvent.pointerDown(mention, finger);
+  expect(mention.hasAttribute("data-touch-pressed")).toBe(true);
+  fireEvent.pointerCancel(mention, finger);
+  expect(mention.hasAttribute("data-touch-pressed")).toBe(false);
+  expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+  fireEvent.pointerDown(mention, finger);
+  fireEvent.pointerUp(mention, finger);
+  expect(mention.hasAttribute("data-touch-pressed")).toBe(false);
   fireEvent.click(mention);
   const card = await screen.findByRole("dialog", { name: "Profile" });
   await within(card).findByRole("heading", { level: 3, name: "vera" });
