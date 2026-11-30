@@ -25,7 +25,14 @@ const change = (
   kind: ChannelPostChange["kind"],
   post = postId,
   root: string | null = null,
-): ChannelPostChange => ({ kind, postId: post, rootId: root, channelId });
+): ChannelPostChange => ({
+  ...(kind === "created"
+    ? { kind, audience: { mentioned: null, following: true } }
+    : { kind }),
+  postId: post,
+  rootId: root,
+  channelId,
+});
 function account() {
   return {
     refreshChannelHistory: vi

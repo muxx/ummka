@@ -479,6 +479,18 @@ fn recent(choice: RecentSchedule) -> ComposerPreferenceChange {
     ComposerPreferenceChange::RecentSchedule { choice }
 }
 
+fn check_recent(
+    view: &mut AccountHistory,
+    choice: RecentSchedule,
+    observed: Option<RecentSchedule>,
+) {
+    let load = view.begin_composer_preferences_read().unwrap();
+    assert!(
+        view.settle_recent_schedule_check(choice, &load, observed)
+            .unwrap()
+    );
+}
+
 #[test]
 fn another_owner_view_cannot_overwrite_a_known_newer_handpicked_time() {
     let dir = tempdir().unwrap();
@@ -502,9 +514,12 @@ fn another_owner_view_cannot_overwrite_a_known_newer_handpicked_time() {
             .unwrap(),
         Some((LAST_CHOICE, RecentScheduleAction::Write))
     );
-    next_window
-        .settle_recent_schedule(LAST_CHOICE, Some(LAST_CHOICE))
-        .unwrap();
+    let dispatch = next_window.begin_composer_preferences_read().unwrap();
+    assert!(
+        next_window
+            .confirm_recent_schedule_write(LAST_CHOICE, &dispatch)
+            .unwrap()
+    );
     drop(writer);
 
     let retired_choice = previous_window
@@ -554,9 +569,7 @@ fn a_lost_write_requires_one_read_and_an_older_response_preserves_the_confirmed_
             .unwrap(),
         Some((LAST_CHOICE, RecentScheduleAction::Check))
     );
-    reopened
-        .settle_recent_schedule(LAST_CHOICE, Some(PREVIOUS_CHOICE))
-        .unwrap();
+    check_recent(&mut reopened, LAST_CHOICE, Some(PREVIOUS_CHOICE));
     assert_eq!(reopened.prepare_recent_schedule(None).unwrap(), None);
     assert_eq!(
         reopened
@@ -579,9 +592,7 @@ fn a_lost_write_requires_one_read_and_an_older_response_preserves_the_confirmed_
         reopened.prepare_recent_schedule(None).unwrap(),
         Some((next, RecentScheduleAction::Check))
     );
-    reopened
-        .settle_recent_schedule(next, Some(other_device))
-        .unwrap();
+    check_recent(&mut reopened, next, Some(other_device));
     assert_eq!(reopened.prepare_recent_schedule(None).unwrap(), None);
     drop(recovery);
     assert_eq!(saved(&mut reopened)["recentSchedule"], json!(other_device));
@@ -596,7 +607,11 @@ fn migration_59_preserves_v58_preferences_and_prevents_an_older_opener_from_disc
     let owner = previous.restore(&account()).unwrap();
     previous
         .write(&owner, |tx| {
-            publish_recent_schedule(tx, Some(PREVIOUS_CHOICE), next_revision(tx)?)?;
+            tx.execute(
+                "INSERT INTO composer_recent_schedule (owner, scheduled_at, updated_at, write_revision)
+                 VALUES (1, ?1, ?2, ?3)",
+                params![PREVIOUS_CHOICE.scheduled_at, PREVIOUS_CHOICE.updated_at, next_revision(tx)?],
+            )?;
             Ok(())
         })
         .unwrap();
@@ -624,6 +639,136 @@ fn migration_59_preserves_v58_preferences_and_prevents_an_older_opener_from_disc
 }
 
 #[test]
+fn populated_v59_and_published_v60_upgrade_without_losing_choices_or_reminders() {
+    use crate::history::schema;
+
+    for version in [59, 60] {
+        let dir = tempdir().unwrap();
+        let previous = &MIGRATIONS[..version];
+        let mut old = HistoryDatabase::open_with(dir.path(), INSTALLATION, previous).unwrap();
+        let owner = old.restore(&account()).unwrap();
+        old.write(&owner, |tx| {
+            tx.execute(
+                "INSERT INTO composer_recent_schedule(owner, scheduled_at, updated_at, write_revision)
+                 VALUES (1, ?1, ?2, ?3)",
+                params![PREVIOUS_CHOICE.scheduled_at, PREVIOUS_CHOICE.updated_at, next_revision(tx)?],
+            )?;
+            tx.execute(
+                "INSERT INTO pending_recent_schedule(owner, scheduled_at, updated_at, phase)
+                 VALUES (1, ?1, ?2, ?3)",
+                params![LAST_CHOICE.scheduled_at, LAST_CHOICE.updated_at, UNCERTAIN],
+            )?;
+            tx.execute(
+                "INSERT INTO history_post(id, channel_id, user_id, message, create_at,
+                    update_at, edit_at, type, hashtags, is_pinned)
+                 VALUES (?1, ?2, ?1, 'Published post', 20, 20, 0, '', '', 0)",
+                params![USER, PEER],
+            )?;
+            if version == 60 {
+                tx.execute(
+                    "UPDATE history_post SET reminder_observation=1, reminder_update_at=20,
+                        reminder_target=?1 WHERE id=?2",
+                    params![r#"{"test":"exact v60"}"#, USER],
+                )?;
+            }
+            Ok(())
+        }).unwrap();
+
+        let mut interrupted = MIGRATIONS[..61]
+            .iter()
+            .map(|migration| Migration {
+                statements: migration.statements,
+                objects: migration.objects,
+            })
+            .collect::<Vec<_>>();
+        interrupted.push(Migration {
+            statements: &[
+                "UPDATE composer_recent_schedule SET latest_selection_at=updated_at",
+                "INSERT INTO missing_table VALUES (1)",
+            ],
+            objects: MIGRATIONS[61].objects,
+        });
+        assert_eq!(
+            HistoryDatabase::open_with(dir.path(), INSTALLATION, &interrupted).err(),
+            Some(HistoryError::Storage)
+        );
+        let unchanged = HistoryDatabase::open_with(dir.path(), INSTALLATION, previous).unwrap();
+        assert_eq!(
+            schema::version(&unchanged.connection).unwrap(),
+            version as i64
+        );
+        assert_eq!(
+            unchanged
+                .connection
+                .query_row(
+                    "SELECT updated_at FROM composer_recent_schedule",
+                    [],
+                    |row| row.get::<_, i64>(0)
+                )
+                .unwrap(),
+            PREVIOUS_CHOICE.updated_at
+        );
+        drop((old, unchanged));
+
+        let mut current = open(dir.path());
+        assert_eq!(saved(&mut current)["recentSchedule"], json!(LAST_CHOICE));
+        assert_eq!(
+            current.read(pending_recent_schedule).unwrap(),
+            Some((LAST_CHOICE, UNCERTAIN))
+        );
+        current
+            .read(|tx| {
+                assert_eq!(schema::version(tx)?, 62);
+                let known: i64 = tx.query_row(
+                    "SELECT latest_selection_at FROM composer_recent_schedule",
+                    [],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(known, PREVIOUS_CHOICE.updated_at);
+                let reminder: Option<String> = tx.query_row(
+                    "SELECT reminder_target FROM history_post WHERE id=?1",
+                    [USER],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(
+                    reminder.as_deref(),
+                    (version == 60).then_some(r#"{"test":"exact v60"}"#)
+                );
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            HistoryDatabase::open_with(dir.path(), INSTALLATION, previous).err(),
+            Some(HistoryError::UnsupportedSchema)
+        );
+    }
+}
+
+#[test]
+fn upgrading_a_removed_preference_does_not_invent_an_earlier_selection() {
+    let dir = tempdir().unwrap();
+    let mut previous =
+        HistoryDatabase::open_with(dir.path(), INSTALLATION, &MIGRATIONS[..60]).unwrap();
+    let owner = previous.restore(&account()).unwrap();
+    previous.write(&owner, |tx| {
+        tx.execute(
+            "INSERT INTO composer_recent_schedule(owner, scheduled_at, updated_at, write_revision) VALUES (1, NULL, NULL, ?1)",
+            [next_revision(tx)?],
+        )?;
+        Ok(())
+    }).unwrap();
+    drop(previous);
+    let mut upgraded = open(dir.path());
+    assert!(saved(&mut upgraded).get("recentSchedule").is_none());
+    assert_eq!(
+        upgraded
+            .prepare_recent_schedule(Some(PREVIOUS_CHOICE))
+            .unwrap(),
+        Some((PREVIOUS_CHOICE, RecentScheduleAction::Write))
+    );
+}
+
+#[test]
 fn a_missing_server_preference_keeps_the_choice_until_its_owner_signs_out() {
     let dir = tempdir().unwrap();
     let mut original = open(dir.path());
@@ -635,7 +780,8 @@ fn a_missing_server_preference_keeps_the_choice_until_its_owner_signs_out() {
         original.prepare_recent_schedule(Some(LAST_CHOICE)).unwrap(),
         Some((LAST_CHOICE, RecentScheduleAction::Write))
     );
-    original.settle_recent_schedule(LAST_CHOICE, None).unwrap();
+    let dispatch = original.begin_composer_preferences_read().unwrap();
+    check_recent(&mut original, LAST_CHOICE, None);
     assert_eq!(original.prepare_recent_schedule(None).unwrap(), None);
     assert_eq!(saved(&mut original)["recentSchedule"], json!(LAST_CHOICE));
 
@@ -645,10 +791,276 @@ fn a_missing_server_preference_keeps_the_choice_until_its_owner_signs_out() {
     assert_eq!(replacement.read(pending_recent_schedule).unwrap(), None);
     assert!(saved(&mut replacement).get("recentSchedule").is_none());
     assert_eq!(
-        original.settle_recent_schedule(LAST_CHOICE, Some(LAST_CHOICE)),
+        original.confirm_recent_schedule_write(LAST_CHOICE, &dispatch),
         Err(HistoryError::StaleOwner)
     );
     drop(lease);
+}
+
+#[test]
+fn a_newer_directory_observation_retires_the_choice_before_a_later_deletion() {
+    let dir = tempdir().unwrap();
+    let mut owner = open(dir.path());
+    let reservation = owner
+        .reserve_composer_preference(recent(PREVIOUS_CHOICE))
+        .unwrap()
+        .unwrap();
+    owner
+        .prepare_recent_schedule(Some(PREVIOUS_CHOICE))
+        .unwrap();
+    check_recent(&mut owner, PREVIOUS_CHOICE, None);
+    assert_eq!(saved(&mut owner)["recentSchedule"], json!(PREVIOUS_CHOICE));
+
+    let mut directory = observed([false; 3], json!("default"));
+    let preferences = directory.composer_preferences.as_mut().unwrap();
+    preferences.recent_schedule = Some(LAST_CHOICE);
+    let newer = owner.begin_team_directory_load().unwrap();
+    assert!(
+        owner
+            .store_team_directory(newer, &[], Some(&directory))
+            .unwrap()
+    );
+    assert_eq!(saved(&mut owner)["recentSchedule"], json!(LAST_CHOICE));
+
+    directory
+        .composer_preferences
+        .as_mut()
+        .unwrap()
+        .recent_schedule = None;
+    let removed = owner.begin_team_directory_load().unwrap();
+    assert!(
+        owner
+            .store_team_directory(removed, &[], Some(&directory))
+            .unwrap()
+    );
+    drop(owner);
+    drop(reservation);
+    let mut reopened = open(dir.path());
+    assert!(saved(&mut reopened).get("recentSchedule").is_none());
+    assert_eq!(reopened.read(pending_recent_schedule).unwrap(), None);
+    let _reservation = reopened
+        .reserve_composer_preference(recent(PREVIOUS_CHOICE))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        reopened
+            .prepare_recent_schedule(Some(PREVIOUS_CHOICE))
+            .unwrap(),
+        None
+    );
+    assert_eq!(reopened.read(pending_recent_schedule).unwrap(), None);
+    assert!(saved(&mut reopened).get("recentSchedule").is_none());
+}
+
+#[test]
+fn a_delayed_preference_check_cannot_restore_an_older_catalog_or_retire_its_choice() {
+    let dir = tempdir().unwrap();
+    let mut earlier = open(dir.path());
+    let mut later = open(dir.path());
+    let writer = earlier
+        .reserve_composer_preference(recent(PREVIOUS_CHOICE))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        earlier
+            .prepare_recent_schedule(Some(PREVIOUS_CHOICE))
+            .unwrap(),
+        Some((PREVIOUS_CHOICE, RecentScheduleAction::Write))
+    );
+    drop(writer);
+
+    let _checking = earlier
+        .reserve_composer_preference(recent(PREVIOUS_CHOICE))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        earlier
+            .prepare_recent_schedule(Some(PREVIOUS_CHOICE))
+            .unwrap(),
+        Some((PREVIOUS_CHOICE, RecentScheduleAction::Check))
+    );
+    let check_ticket = earlier.begin_composer_preferences_read().unwrap();
+    let current = later.begin_composer_preferences_read().unwrap();
+    let removed = standalone([false; 3], json!("default"));
+    later
+        .store_composer_preferences_read(current, &removed)
+        .unwrap();
+    assert!(
+        !earlier
+            .settle_recent_schedule_check(PREVIOUS_CHOICE, &check_ticket, Some(LAST_CHOICE))
+            .unwrap()
+    );
+    assert_eq!(saved(&mut later)["recentSchedule"], json!(PREVIOUS_CHOICE));
+    assert_eq!(
+        later.read(pending_recent_schedule).unwrap(),
+        Some((PREVIOUS_CHOICE, UNCERTAIN))
+    );
+}
+
+#[test]
+fn an_obsolete_signed_read_does_not_retire_the_pending_choice() {
+    let dir = tempdir().unwrap();
+    let mut owner = open(dir.path());
+    owner
+        .write(|tx| stage_recent_schedule(tx, PREVIOUS_CHOICE))
+        .unwrap();
+    let (choice, action) = owner.prepare_recent_schedule(None).unwrap().unwrap();
+    let older = owner.begin_composer_preferences_read().unwrap();
+    let newer = owner.begin_team_directory_load().unwrap();
+    let directory = observed([false; 3], json!("default"));
+    assert!(
+        owner
+            .store_team_directory(newer, &[], Some(&directory))
+            .unwrap()
+    );
+
+    let mut late = standalone([false; 3], json!("default"));
+    late.recent_schedule = Some(LAST_CHOICE);
+    let published = owner.store_composer_preferences_read(older, &late).unwrap();
+    assert_eq!(published.recent_schedule, Some(PREVIOUS_CHOICE));
+    assert!(
+        owner
+            .authorize_recent_schedule_recovery(choice, action, late.recent_schedule)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        owner.read(pending_recent_schedule).unwrap(),
+        Some((PREVIOUS_CHOICE, UNSENT))
+    );
+}
+
+#[test]
+fn a_delayed_recovery_write_acknowledgement_does_not_restore_a_removed_choice() {
+    let dir = tempdir().unwrap();
+    let mut previous = open(dir.path());
+    previous
+        .write(|tx| stage_recent_schedule(tx, LAST_CHOICE))
+        .unwrap();
+    drop(previous);
+    let mut sending = open(dir.path());
+    let mut catalog = open(dir.path());
+    let _reservation = sending
+        .reserve_composer_preference(ComposerPreferenceChange::RecoverRecentSchedule)
+        .unwrap()
+        .unwrap();
+    let (choice, action) = sending.prepare_recent_schedule(None).unwrap().unwrap();
+    assert_eq!(action, RecentScheduleAction::ReadBeforeWrite);
+    let profile = standalone([false; 3], json!("default"));
+    let before = sending.begin_composer_preferences_read().unwrap();
+    sending
+        .store_composer_preferences_read(before, &profile)
+        .unwrap();
+    let dispatch = sending
+        .authorize_recent_schedule_recovery(choice, action, None)
+        .unwrap()
+        .unwrap();
+
+    // Mattermost applied the PUT. A subsequent deletion is observed in the other window.
+    let newer = catalog.begin_composer_preferences_read().unwrap();
+    catalog
+        .store_composer_preferences_read(newer, &profile)
+        .unwrap();
+    assert_eq!(
+        catalog.read(pending_recent_schedule).unwrap(),
+        Some((choice, UNCERTAIN))
+    );
+    assert!(
+        !sending
+            .confirm_recent_schedule_write(choice, &dispatch)
+            .unwrap()
+    );
+    drop((sending, catalog));
+    let mut reopened = open(dir.path());
+    assert!(saved(&mut reopened).get("recentSchedule").is_none());
+    assert_eq!(reopened.read(pending_recent_schedule).unwrap(), None);
+    assert_eq!(
+        reopened.prepare_recent_schedule(Some(choice)).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn cold_recovery_uses_the_signed_catalog_before_authorizing_one_put() {
+    let dir = tempdir().unwrap();
+    let mut previous = open(dir.path());
+    previous
+        .write(|tx| stage_recent_schedule(tx, LAST_CHOICE))
+        .unwrap();
+    drop(previous);
+
+    let mut reopened = open(dir.path());
+    let _reservation = reopened
+        .reserve_composer_preference(ComposerPreferenceChange::RecoverRecentSchedule)
+        .unwrap()
+        .unwrap();
+    let (choice, action) = reopened.prepare_recent_schedule(None).unwrap().unwrap();
+    assert_eq!(action, RecentScheduleAction::ReadBeforeWrite);
+    assert_eq!(
+        reopened.read(pending_recent_schedule).unwrap(),
+        Some((choice, UNSENT))
+    );
+    let load = reopened.begin_composer_preferences_read().unwrap();
+    reopened
+        .store_composer_preferences_read(load, &standalone([false; 3], json!("default")))
+        .unwrap();
+    assert!(
+        reopened
+            .authorize_recent_schedule_recovery(choice, action, None)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        reopened
+            .authorize_recent_schedule_recovery(choice, action, None)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        reopened.read(pending_recent_schedule).unwrap(),
+        Some((choice, UNCERTAIN))
+    );
+    let (choice, action) = reopened.prepare_recent_schedule(None).unwrap().unwrap();
+    assert_eq!(action, RecentScheduleAction::Check);
+    let load = reopened.begin_composer_preferences_read().unwrap();
+    reopened
+        .store_composer_preferences_read(load, &standalone([false; 3], json!("default")))
+        .unwrap();
+    assert!(
+        reopened
+            .authorize_recent_schedule_recovery(choice, action, None)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(reopened.prepare_recent_schedule(None).unwrap(), None);
+    assert_eq!(saved(&mut reopened)["recentSchedule"], json!(LAST_CHOICE));
+}
+
+#[test]
+fn a_newer_handpicked_time_staged_during_the_read_keeps_its_own_reservation() {
+    let dir = tempdir().unwrap();
+    let mut owner = open(dir.path());
+    owner
+        .write(|tx| stage_recent_schedule(tx, PREVIOUS_CHOICE))
+        .unwrap();
+    let (choice, action) = owner.prepare_recent_schedule(None).unwrap().unwrap();
+    let load = owner.begin_composer_preferences_read().unwrap();
+    owner
+        .write(|tx| stage_recent_schedule(tx, LAST_CHOICE))
+        .unwrap();
+    owner
+        .store_composer_preferences_read(load, &standalone([false; 3], json!("default")))
+        .unwrap();
+    assert!(
+        owner
+            .authorize_recent_schedule_recovery(choice, action, None)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        owner.read(pending_recent_schedule).unwrap(),
+        Some((LAST_CHOICE, UNSENT))
+    );
 }
 
 #[test]

@@ -75,7 +75,7 @@ export function JoinedChannelDirectory({
   const unavailable = status === "network" || status === "storage";
   const content = visible && (
     <section
-      className="channel-directory directory-column"
+      className="channel-directory panel-column"
       aria-labelledby={heading}
     >
       <h2 id={heading} tabIndex={-1} hidden={!headingVisible}>

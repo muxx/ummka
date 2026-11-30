@@ -1,6 +1,7 @@
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
+import { DisplayPreferences } from "../../src/channels/display-preferences.ts";
 import type { LocalChannelWindow } from "../../src/mattermost/local-history.ts";
 
 export async function checkChannelTimeline() {
@@ -114,7 +115,9 @@ export async function checkChannelTimeline() {
       host.style.height = `${height}px`;
       const until = performance.now() + 4000;
       while (true) {
-        const box = pane?.getBoundingClientRect();
+        const box = host
+          .querySelector(".timeline-scroll")
+          ?.getBoundingClientRect();
         if (box?.width === width && box.height === height) break;
         if (performance.now() > until)
           throw Error(`Timeline did not resize to ${width} × ${height}`);
@@ -239,46 +242,63 @@ export async function checkChannelTimeline() {
     }));
     for (const width of [390, 820]) {
       await resize(width, 260);
-      flushSync(() =>
-        root.render(
-          <ChannelTimeline
-            channelId="groups"
-            locale="en"
-            timeZone="UTC"
-            offline={false}
-            author={() => ({ name: "Ada Example", isBot: false })}
-            page={{
-              posts: [...grouped].reverse(),
-              older: { kind: "end" },
-              newer: { kind: "end" },
-              firstInaccessiblePostTime: 0,
-            }}
-          />,
-        ),
-      );
-      const rows = [...pane.querySelectorAll(".timeline-post")];
-      const continued = rows
-        .filter((row) => row.hasAttribute("data-continuation"))
-        .map((row) => row.getAttribute("data-post-id"))
-        .join(",");
-      const body = (row: Element) =>
-        row.querySelector(".published-post")?.getBoundingClientRect();
-      const first = body(rows[0]);
-      const second = body(rows[1]);
-      if (
-        continued !== "1,4" ||
-        !first ||
-        !second ||
-        Math.abs(first.left - second.left) > 0.5 ||
-        rows[1].getBoundingClientRect().height >=
-          rows[0].getBoundingClientRect().height ||
-        rows[2].querySelector(".timeline-priority")?.textContent !==
-          "Important" ||
-        rows[3].querySelector(".timeline-priority")?.textContent !== "Urgent"
-      )
-        throw Error(
-          "Grouped channel changed its aligned body or priority headings",
+      for (const useMilitaryTime of [true, false]) {
+        flushSync(() =>
+          root.render(
+            <DisplayPreferences
+              value={{ useMilitaryTime, oneClickReactionsEnabled: true }}
+            >
+              <ChannelTimeline
+                channelId="groups"
+                locale="en"
+                timeZone="UTC"
+                offline={false}
+                author={() => ({ name: "Ada Example", isBot: false })}
+                page={{
+                  posts: [...grouped].reverse(),
+                  older: { kind: "end" },
+                  newer: { kind: "end" },
+                  firstInaccessiblePostTime: 0,
+                }}
+              />
+            </DisplayPreferences>,
+          ),
         );
+        const rows = [...host.querySelectorAll(".timeline-post")];
+        const continued = rows
+          .filter((row) => row.hasAttribute("data-continuation"))
+          .map((row) => row.getAttribute("data-post-id"))
+          .join(",");
+        const body = (row: Element) =>
+          row.querySelector(".published-post")?.getBoundingClientRect();
+        const first = body(rows[0]);
+        const second = body(rows[1]);
+        if (
+          continued !== "1,4" ||
+          !first ||
+          !second ||
+          Math.abs(first.left - second.left) > 0.5 ||
+          rows[1].getBoundingClientRect().height >=
+            rows[0].getBoundingClientRect().height ||
+          rows[2].querySelector(".timeline-priority")?.textContent !==
+            "Important" ||
+          rows[3].querySelector(".timeline-priority")?.textContent !== "Urgent"
+        )
+          throw Error(
+            "Grouped channel changed its aligned body or priority headings",
+          );
+        const clock = rows[1].querySelector(".timeline-continuation-time");
+        if (!clock || !second) throw Error("Missing grouped channel clock");
+        const glyphs = document.createRange();
+        glyphs.selectNodeContents(clock);
+        const gap = second.left - glyphs.getBoundingClientRect().right;
+        if (
+          gap < 0 ||
+          (!useMilitaryTime &&
+            Math.abs(gap - parseFloat(getComputedStyle(rows[1]).columnGap)) > 1)
+        )
+          throw Error("The grouped channel clock must clear the message body");
+      }
     }
   } finally {
     root.unmount();
