@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
+import { waitForUpload } from "./draft-file-workspace.ts";
 
 export async function checkSyncedDrafts(
   basePath: string,
@@ -397,6 +398,7 @@ async function checkStoredSnapshot(
       await account.refreshStoredSyncedDrafts(team),
       "Could not restore the accepted source before process restart",
     );
+    await checkAdoptedWorkingDraft(account, fresh, workspace, team);
     await checkWorkingDraftRestart(account);
     console.log(
       "Signed stored drafts verified two scopes, delayed reads, cold storage, typed refusal and disablement.",
@@ -406,6 +408,192 @@ async function checkStoredSnapshot(
   }
 }
 
+async function checkAdoptedWorkingDraft(
+  account: Account,
+  other: Account,
+  workspace: Awaited<ReturnType<Account["openDraftFileWorkspace"]>>,
+  team: string,
+) {
+  const location = { channelId: "f".repeat(26) };
+  const displayed = (await workspace.readWorkingDraft(team, location)).draft;
+  check(displayed?.serverVersion, "Missing confirmed continuation candidate");
+  const version = displayed.serverVersion;
+  const observed = (await workspace.readWorkingDrafts(team)).drafts.find(
+    (row) => row.channelId === location.channelId,
+  );
+  check(
+    observed?.fileCount === 2 && observed.serverVersion === version,
+    "The rendered draft address and its presented version disagreed",
+  );
+  await invoke<void>("prepare_draft_picker_fixture", { choice: "fast" });
+  const [selection] = await workspace.choose(location, {
+    kind: "allowed",
+    maxFileBytes: "10000000",
+  });
+  check(selection?.kind === "added", "Missing an independent device file");
+  check(
+    (
+      await workspace.adoptWorkingServerDraft(
+        team,
+        location,
+        displayed.local.revision,
+        version,
+        [],
+      )
+    ).kind === "conflict",
+    "A stale selection replaced the continued draft",
+  );
+  const local = await other.saveDraft({
+    ...location,
+    expectedRevision: displayed.local.revision,
+    message: "Another window saved this draft",
+  });
+  check(
+    local.kind === "saved",
+    "A second connection could not write its editor",
+  );
+  const selected = [selection.file.id];
+  check(
+    (
+      await workspace.adoptWorkingServerDraft(
+        team,
+        location,
+        displayed.local.revision,
+        version,
+        selected,
+      )
+    ).kind === "conflict",
+    "A stale local revision replaced another window's draft",
+  );
+  const adopted = await workspace.adoptWorkingServerDraft(
+    team,
+    location,
+    local.draft.revision,
+    version,
+    selected,
+  );
+  check(
+    adopted.kind === "adopted" &&
+      adopted.draft.adopted?.files[0]?.id === "j".repeat(26) &&
+      adopted.draft.adopted?.files[0]?.name === null &&
+      adopted.draft.adopted?.files[0]?.size === null &&
+      adopted.draft.adopted?.files[1]?.id === "i".repeat(26) &&
+      adopted.draft.adopted?.files[1]?.name === "fixture.txt" &&
+      adopted.draft.adopted?.files[1]?.size === 37 &&
+      adopted.draft.adopted.priority?.persistentNotifications === true &&
+      adopted.draft.adopted.priority.requestedAck === false &&
+      (await workspace.read(location)).files[0]?.id === selected[0] &&
+      JSON.stringify(await other.readDraft(location)) ===
+        JSON.stringify(adopted.draft),
+    "The confirmed content, unknown details or selected file did not survive adoption",
+  );
+  check(
+    (
+      await workspace.clearWorkingDraft(
+        team,
+        location,
+        adopted.draft.revision,
+        [],
+      )
+    ).kind === "conflict",
+    "Stale explicit deletion cleared a later file selection",
+  );
+  const readCount = async () =>
+    (await workspace.readWorkingDrafts(team)).drafts.find(
+      (row) => row.channelId === location.channelId,
+    )?.fileCount;
+  check((await readCount()) === 3, "A file without a server ID is counted");
+  const started = await workspace.startUpload(location, selected[0], {
+    kind: "allowed",
+    maxFileBytes: "10000000",
+  });
+  check(started.upload.kind === "reading", "The selected file must upload");
+  const uploaded = await waitForUpload(
+    workspace,
+    location,
+    selected[0],
+    "ready",
+  );
+  check(
+    uploaded.id === "i".repeat(26) && (await readCount()) === 2,
+    "A shared uploaded ID should count once",
+  );
+  const edited = await other.saveDraft({
+    ...location,
+    expectedRevision: adopted.draft.revision,
+    message: "Edited signed working draft",
+  });
+  check(
+    edited.kind === "saved" && edited.draft.revision,
+    "The ordinary editor could not update the adopted draft",
+  );
+  const first = await workspace.submit(
+    location,
+    edited.draft.revision,
+    selected,
+  );
+  check(
+    first.kind === "sending",
+    "The normal outbox did not stage the adopted draft",
+  );
+  check(
+    (await first.completion).kind === "unconfirmed",
+    "A lost acknowledgement became success",
+  );
+  const next = await other.saveDraft({
+    ...location,
+    expectedRevision: first.draft.revision,
+    message: "A newer editor draft",
+  });
+  check(next.kind === "saved", "Another window could not write after staging");
+  const retry = await other.resendPost(
+    { pendingId: first.post.pendingId, attempt: first.post.attempt },
+    { kind: "despiteUnknownDelivery" },
+  );
+  check(
+    retry.kind === "sending" && (await retry.completion).kind === "accepted",
+    "Explicit retry did not send the persisted version",
+  );
+  check(
+    JSON.stringify(await other.readDraft(location)) ===
+      JSON.stringify(next.draft),
+    "Completing the earlier send replaced the newer editor draft",
+  );
+  const deletion = await workspace.clearWorkingDraft(
+    team,
+    location,
+    next.draft.revision,
+    [],
+  );
+  check(
+    deletion.kind === "cleared",
+    "Could not clear the current workspace draft",
+  );
+  await checkRetainedPublication(account);
+  console.log(
+    "Signed working draft verified adoption, shared file identity, complete delivery and retry.",
+  );
+}
+
+async function checkRetainedPublication(account: Account) {
+  const [post] = await account.readPendingPosts({
+    channelId: "f".repeat(26),
+    limit: 2,
+  });
+  check(
+    post?.message === "Edited signed working draft" &&
+      post.attempt === 2 &&
+      post.confirmedPostId === "o".repeat(26) &&
+      post.files.map(({ id }) => id).join() ===
+        ["j".repeat(26), "i".repeat(26)].join() &&
+      post.files[0].name === null &&
+      post.files[0].size === null &&
+      post.publication?.priority?.persistentNotifications === true &&
+      post.publication?.priority?.requestedAck === false,
+    "Restoring the queue lost the complete adopted publication",
+  );
+}
+
 export async function checkRestoredWorkingDrafts(
   basePath: string,
   userId: string,
@@ -413,6 +601,7 @@ export async function checkRestoredWorkingDrafts(
   const account = await openAccountRestConnection(basePath, userId);
   try {
     await checkWorkingDraftRestart(account);
+    await checkRetainedPublication(account);
   } finally {
     await account.close();
   }

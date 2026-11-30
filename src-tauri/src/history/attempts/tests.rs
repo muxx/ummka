@@ -33,7 +33,7 @@ fn stage(view: &mut AccountHistory) -> PendingPost {
     else {
         panic!("fixture must stage its saved draft");
     };
-    post
+    *post
 }
 fn refusal() -> PostRefusal {
     PostRefusal {

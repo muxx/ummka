@@ -217,7 +217,7 @@ fn own_root_deletion_clears_only_its_draft_even_after_an_event() -> Result<(), H
     );
     assert_eq!(
         reopened.pending_posts(CHANNEL, Some(ROOT), 0, 10)?,
-        vec![pending]
+        vec![*pending]
     );
     Ok(())
 }

@@ -2,11 +2,12 @@ use super::{AccountHistory, ComposerDraft, HistoryError, PostRefusal, departure,
 use crate::rest::{file_upload::UploadedFile, is_mattermost_id};
 use rusqlite::{Row, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize, Serializer};
+use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 const JS_MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
-const MAX_FILES: usize = 10;
+pub(super) const MAX_FILES: usize = 10;
 
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -37,11 +38,19 @@ fn serialize_sequence<S: Serializer>(sequence: &i64, serializer: S) -> Result<S:
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct PendingPostFile {
     pub id: String,
-    pub name: String,
-    pub size: i64,
+    pub name: Option<String>,
+    pub size: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+pub struct PublicationFields {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub props: Option<Map<String, Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<Map<String, Value>>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -58,6 +67,8 @@ pub struct PendingPost {
     pub confirmed_post_id: Option<String>,
     pub attempt: u32,
     pub files: Vec<PendingPostFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub publication: Option<PublicationFields>,
     pub refusal: Option<Box<PostRefusal>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_refusal: Option<Box<PostRefusal>>,
@@ -67,7 +78,7 @@ pub struct PendingPost {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum StagePost {
     Created {
-        post: PendingPost,
+        post: Box<PendingPost>,
         draft: ComposerDraft,
     },
     NotStaged {
@@ -78,15 +89,15 @@ pub enum StagePost {
 macro_rules! pending_list {
     ($range:literal) => {
         concat!("SELECT sequence,pending_id,channel_id,NULLIF(root_id,''),message,created_at,login_generation<>?5,post_id,
-        COALESCE(attempt,1),CASE WHEN post_id IS NULL THEN refusal_status END,refusal_code,refusal_message,COALESCE(prior_uncertain,0)
+        COALESCE(attempt,1),CASE WHEN post_id IS NULL THEN refusal_status END,refusal_code,refusal_message,COALESCE(prior_uncertain,0),publication_fields
     FROM pending_post LEFT JOIN post_confirmation USING(pending_id) LEFT JOIN post_attempt USING(pending_id)
         WHERE channel_id=?1 AND root_id=?2 AND ", $range, " LIMIT ?4")
     };
 }
 const LIST: &str = pending_list!("sequence>?3 ORDER BY sequence");
 const RECENT: &str = pending_list!("sequence<=?3 ORDER BY sequence DESC");
-const INSERT: &str = "INSERT INTO pending_post(pending_id,channel_id,root_id,message,login_generation)
-    VALUES (?1,?2,?3,?4,?5) RETURNING sequence,pending_id,channel_id,NULLIF(root_id,''),message,created_at,0,NULL,1,NULL,NULL,NULL,0";
+const INSERT: &str = "INSERT INTO pending_post(pending_id,channel_id,root_id,message,login_generation,publication_fields)
+    VALUES (?1,?2,?3,?4,?5,?6) RETURNING sequence,pending_id,channel_id,NULLIF(root_id,''),message,created_at,0,NULL,1,NULL,NULL,NULL,0,publication_fields";
 const INSERT_FILE: &str = "INSERT INTO pending_post_file(pending_id,position,file_id,name,size)
     VALUES (?1,?2,?3,?4,?5)";
 pub(super) const FILES_FOR_PAGE: &str = "SELECT pending_id,file_id,name,size FROM pending_post_file
@@ -117,6 +128,7 @@ pub(super) fn post(row: &Row<'_>) -> rusqlite::Result<PendingPost> {
         confirmed_post_id: row.get(7)?,
         attempt: row.get(8)?,
         files: Vec::new(),
+        publication: drafts::read_json(row, 13)?,
         refusal,
         retry_refusal,
     })
@@ -145,6 +157,10 @@ pub(super) fn load_files(tx: &Transaction<'_>, posts: &mut [PendingPost]) -> rus
         });
     }
     Ok(())
+}
+
+pub(super) fn file_adds_to_draft(adopted: &[PendingPostFile], id: Option<&str>) -> bool {
+    id.is_none_or(|id| !adopted.iter().any(|file| file.id == id))
 }
 
 /// Text-only posts use the official editor's JavaScript String.trim() semantics.
@@ -195,7 +211,7 @@ impl AccountHistory {
             return Err(HistoryError::InvalidPost);
         }
         let mut seen = HashSet::with_capacity(files.len());
-        let files = files
+        let mut files = files
             .iter()
             .map(|file| {
                 if !is_mattermost_id(&file.id) || !seen.insert(file.id.as_str()) {
@@ -203,8 +219,8 @@ impl AccountHistory {
                 }
                 Ok(PendingPostFile {
                     id: file.id.clone(),
-                    name: file.name.clone(),
-                    size: i64::try_from(file.size).map_err(|_| HistoryError::InvalidPost)?,
+                    name: Some(file.name.clone()),
+                    size: Some(i64::try_from(file.size).map_err(|_| HistoryError::InvalidPost)?),
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -215,27 +231,54 @@ impl AccountHistory {
                 .access(&self.owner, TransactionBehavior::Immediate, |tx| {
                     let claim = claim()?;
                     let draft = drafts::draft(tx, channel, root)?;
+                    let has_files = !files.is_empty()
+                        || draft
+                            .adopted
+                            .as_ref()
+                            .is_some_and(|content| !content.files.is_empty());
                     let membership_matches = match membership {
                         Some(expected) => drafts::draft_membership(tx, channel)? == *expected,
                         None => true,
                     };
                     if draft.command_pending
                         || draft.revision.as_deref() != revision
-                        || (files.is_empty() && !has_text(&draft.message))
-                        || (!files.is_empty() && departure::is_departed(tx, channel)?)
+                        || (!has_files && !has_text(&draft.message))
+                        || ((has_files || draft.adopted.is_some())
+                            && departure::is_departed(tx, channel)?)
                         || !membership_matches
                     {
                         return Ok((StagePost::NotStaged { draft }, claim));
                     }
+                    let (mut combined, publication) = match draft.adopted {
+                        Some(content) => (content.files, Some(content.fields)),
+                        None => (Vec::new(), None),
+                    };
+                    files.retain(|file| file_adds_to_draft(&combined, Some(&file.id)));
+                    combined.extend(files);
+                    if combined.len() > MAX_FILES
+                        || combined
+                            .iter()
+                            .map(|file| file.id.as_str())
+                            .collect::<HashSet<_>>()
+                            .len()
+                            != combined.len()
+                    {
+                        return Err(HistoryError::InvalidPost);
+                    }
+                    let fields = publication
+                        .as_ref()
+                        .map(serde_json::to_string)
+                        .transpose()
+                        .map_err(|_| HistoryError::Storage)?;
                     let pending_id = format!("{user_id}:{}", Uuid::new_v4());
                     let mut post = tx.query_row(
                         INSERT,
-                        params![pending_id, channel, root, draft.message, generation],
+                        params![pending_id, channel, root, draft.message, generation, fields],
                         post,
                     )?;
-                    if !files.is_empty() {
+                    if !combined.is_empty() {
                         let mut store = tx.prepare_cached(INSERT_FILE)?;
-                        for (position, file) in (0_i64..).zip(&files) {
+                        for (position, file) in (0_i64..).zip(&combined) {
                             store.execute(params![
                                 pending_id, position, file.id, file.name, file.size
                             ])?;
@@ -246,12 +289,28 @@ impl AccountHistory {
                         channel,
                         root,
                         &draft.message,
-                        files.iter().map(|file| file.id.as_str()),
+                        combined.iter().map(|file| file.id.as_str()),
+                        publication.as_ref(),
                     )?;
-                    post.files = files;
-                    let draft =
-                        drafts::write_draft(tx, channel, root, "", Some(true), false, discarded)?;
-                    Ok((StagePost::Created { post, draft }, claim))
+                    post.files = combined;
+                    let draft = drafts::write_draft(
+                        tx,
+                        channel,
+                        root,
+                        drafts::DraftWrite {
+                            cleared_by_submission: Some(true),
+                            discarded,
+                            content: drafts::DraftContentChange::Clear,
+                            ..drafts::DraftWrite::default()
+                        },
+                    )?;
+                    Ok((
+                        StagePost::Created {
+                            post: Box::new(post),
+                            draft,
+                        },
+                        claim,
+                    ))
                 })?;
         Ok(staged)
     }

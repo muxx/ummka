@@ -46,7 +46,7 @@ type DraftCollectionEntry = {
   rootId: string | null;
   message: string;
   editedAt: number | null;
-  files: { name: string; size: string | null }[];
+  files: { name: string | null; size: string | null }[];
 };
 
 type WorkingServerState =
@@ -57,6 +57,7 @@ type DraftPreview = {
   message: string;
   fileCount: number;
   editedAt: number | null;
+  serverVersion?: string;
 };
 
 type WorkingDraftRead = {
@@ -80,6 +81,13 @@ type WorkingDraftList = {
     serverAlternative: DraftPreview | null;
   })[];
 };
+
+type DraftWrite =
+  | { kind: "adopted" | "cleared"; draft: ComposerDraft }
+  | { kind: "conflict" | "unsupported" };
+type DraftChange =
+  | { kind: "adoptServer"; serverVersion: string }
+  | { kind: "discardLocal" };
 
 export function readDraftCollection(
   rid: number,
@@ -159,6 +167,23 @@ export async function openDraftFileWorkspace(
   function request<T>(command: string, args?: Record<string, unknown>) {
     return whileOpen(() => invoke<T>(command, { ...args, rid, workspace }));
   }
+  function changeWorkingDraft(
+    teamId: string,
+    draft: DraftLocation,
+    expectedLocalRevision: string | null,
+    selected: readonly string[],
+    change: DraftChange,
+  ) {
+    return request<DraftWrite>("change_working_draft", {
+      request: {
+        teamId,
+        address: address(draft),
+        expectedLocalRevision,
+        selected,
+        change,
+      },
+    });
+  }
   const files = {
     choose(draft: FileAddress, policy: UploadPolicy) {
       return request<Selection[]>("choose_draft_files", {
@@ -203,6 +228,40 @@ export async function openDraftFileWorkspace(
     },
     readWorkingDraft(teamId: string, draft: DraftLocation) {
       return whileOpen(() => readWorkingDraft(rid, teamId, draft, workspace));
+    },
+    adoptWorkingServerDraft(
+      teamId: string,
+      draft: DraftLocation,
+      expectedLocalRevision: string | null,
+      serverVersion: string,
+      selected: readonly string[],
+    ) {
+      return changeWorkingDraft(
+        teamId,
+        draft,
+        expectedLocalRevision,
+        selected,
+        {
+          kind: "adoptServer",
+          serverVersion,
+        },
+      );
+    },
+    clearWorkingDraft(
+      teamId: string,
+      draft: DraftLocation,
+      expectedLocalRevision: string | null,
+      selected: readonly string[],
+    ) {
+      return changeWorkingDraft(
+        teamId,
+        draft,
+        expectedLocalRevision,
+        selected,
+        {
+          kind: "discardLocal",
+        },
+      );
     },
     choose: (draft: DraftLocation, policy: UploadPolicy) =>
       files.choose(address(draft), policy),

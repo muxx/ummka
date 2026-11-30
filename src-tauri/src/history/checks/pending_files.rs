@@ -34,7 +34,13 @@ fn check_files(post: &PendingPost, expected: &[UploadedFile]) {
     let fields: Vec<_> = post
         .files
         .iter()
-        .map(|file| (file.id.as_str(), file.name.as_str(), file.size))
+        .map(|file| {
+            (
+                file.id.as_str(),
+                file.name.as_deref().unwrap(),
+                file.size.unwrap(),
+            )
+        })
         .collect();
     assert_eq!(
         fields,
@@ -65,7 +71,7 @@ fn store(
     assert!(draft.message.is_empty());
     assert_eq!(draft.cleared_by_submission, Some(true));
     assert_ne!(draft.revision.as_deref(), revision);
-    Ok((post, draft))
+    Ok((*post, draft))
 }
 
 fn file_count(view: &mut AccountHistory) -> Result<u32, HistoryError> {
@@ -232,11 +238,9 @@ fn competes_for_one_revision(root: &Path, with_text: bool) -> Result<(), History
     assert_eq!(winner.message, if with_text { "reply" } else { "" });
     let draft = view.read_draft(CHANNEL, Some(ROOT))?;
     assert_eq!(file_count(&mut view)?, 1);
-    assert!(
-        outcomes
-            .iter()
-            .any(|outcome| matches!(outcome, StagePost::Created { post, .. } if post == winner))
-    );
+    assert!(outcomes.iter().any(
+        |outcome| matches!(outcome, StagePost::Created { post, .. } if post.as_ref() == winner)
+    ));
     assert!(outcomes.iter().any(
         |outcome| matches!(outcome, StagePost::NotStaged { draft: current } if current == &draft)
     ));
@@ -394,7 +398,7 @@ fn upgrades_populated_queue_and_pages_files(
     );
     assert!(
         page.iter()
-            .all(|post| post.files.len() == 1 && post.files[0].name == "first")
+            .all(|post| post.files.len() == 1 && post.files[0].name.as_deref() == Some("first"))
     );
     view.read(|tx| {
         let ids = serde_json::json!(page.iter().map(|post| &post.pending_id).collect::<Vec<_>>()).to_string();

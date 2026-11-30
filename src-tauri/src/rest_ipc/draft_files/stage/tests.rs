@@ -1,14 +1,15 @@
 use super::{
     super::{
-        Entry, SelectedDraftFiles, UploadFailure, close,
+        Entry, SelectedDraftFiles, UploadFailure, close, close_workspace,
         collection::{DraftCollectionEntry, read_collection},
         edit_time, list, open, remove, snapshot,
+        working::{change_working_draft, read_working_drafts, write_owned_draft},
     },
     *,
 };
 use crate::{
     device_document::DocumentInfo,
-    history::{AccountHistory, DraftSave},
+    history::{AccountHistory, DraftSave, RetryPost, ServerDraftPublication},
     rest::{RestConnection, file_upload::UploadedFile},
     rest_ipc::close_rest_connection,
     sessions::fixture::{TestVault, using},
@@ -377,7 +378,10 @@ async fn stale_order_failed_upload_and_refused_queue_transaction_keep_the_draft(
         Err(DraftFilesError::FilesChanged)
     );
     assert_eq!(fixture.file_ids(), [next]);
-    assert_eq!(history.pending_posts(CHANNEL, None, 0, 10).unwrap(), [post]);
+    assert_eq!(
+        history.pending_posts(CHANNEL, None, 0, 10).unwrap(),
+        [*post]
+    );
 }
 
 #[tokio::test]
@@ -661,4 +665,248 @@ async fn closing_the_connection_before_the_sqlite_writer_is_available_does_not_q
             .is_empty()
     );
     assert_eq!(reopened.read_draft(CHANNEL, None).unwrap(), draft);
+}
+
+#[tokio::test]
+async fn closing_an_empty_file_workspace_before_applying_a_working_draft_leaves_sqlite_unchanged() {
+    let fixture = Fixture::new().await;
+    let mut history = fixture.reopen().await;
+    seed_collection(&mut history);
+    let DraftSave::Saved(draft) = history
+        .save_draft(CHANNEL, None, None, "Keep this text")
+        .unwrap()
+    else {
+        panic!("text draft");
+    };
+    assert!(fixture.file_ids().is_empty());
+    let request = || {
+        serde_json::from_value(serde_json::json!({
+            "teamId": TEAM,
+            "address": { "channelId": CHANNEL, "rootId": null },
+            "expectedLocalRevision": draft.revision,
+            "selected": [],
+            "change": { "kind": "discardLocal" },
+        }))
+        .unwrap()
+    };
+    let command = request();
+    let account = fixture.owner();
+    let connection = account.clone();
+    let workspace = fixture.workspace;
+    let address = fixture.draft.clone();
+    let result = account
+        .with_history(&fixture.sessions, move |history| {
+            Ok(with_workspace(&connection, workspace, |owner| {
+                // The operation looked up its resource, but close wins its state lock.
+                close_workspace(&connection, workspace).unwrap();
+                write_owned_draft(history, &connection, owner, &address, command)
+            }))
+        })
+        .await
+        .unwrap();
+    assert!(matches!(result, Err(DraftFilesError::AccountUnavailable)));
+    assert_eq!(
+        fixture.reopen().await.read_draft(CHANNEL, None).unwrap(),
+        draft
+    );
+
+    let fresh = open(fixture.view(), fixture.rid).unwrap();
+    assert!(matches!(
+        change_working_draft(fixture.view().clone(), fixture.rid, fresh, request())
+            .await
+            .unwrap(),
+        crate::history::working_drafts::WorkingDraftWrite::Cleared { .. }
+    ));
+}
+
+#[tokio::test]
+async fn adopted_server_files_and_editor_uploads_share_one_ordered_limit_and_retry() {
+    use crate::history::working_drafts::WorkingDraftWrite;
+
+    let fixture = Fixture::new().await;
+    let mut history = fixture.reopen().await;
+    seed_collection(&mut history);
+    let server_ids: Vec<_> = "abcdefgi"
+        .chars()
+        .map(|letter| letter.to_string().repeat(26))
+        .collect();
+    let publish = |history: &mut AccountHistory, message, update_at| {
+        let load = history.begin_server_draft_load(TEAM).unwrap().unwrap();
+        let source: ServerDraftPublication = serde_json::from_value(serde_json::json!({
+            "kind": "available",
+            "drafts": [{
+                "userId": USER, "channelId": CHANNEL, "rootId": null, "message": message,
+                "createAt": 100, "updateAt": update_at, "deleteAt": 0, "fileIds": server_ids,
+                "metadata": { "files": [{ "id": "i".repeat(26), "name": "accepted.txt", "size": 37 }] },
+                "props": { "saved": [null, 0, false] },
+            }],
+        }))
+        .unwrap();
+        assert!(
+            history
+                .publish_server_drafts(load, source, || false)
+                .unwrap()
+        );
+    };
+    publish(&mut history, "Server version A", 100);
+
+    let read = async |address| {
+        serde_json::to_value(
+            read_working_drafts(
+                fixture.view().clone(),
+                fixture.rid,
+                TEAM.into(),
+                address,
+                Some(fixture.workspace),
+            )
+            .await
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let detail = read(Some(crate::rest_ipc::server_drafts::DraftAddress {
+        channel_id: CHANNEL.into(),
+        root_id: None,
+    }))
+    .await;
+    let version = detail["draft"]["serverVersion"].as_str().unwrap();
+    let adopt = async |selected: Vec<Uuid>| {
+        change_working_draft(
+            fixture.view().clone(),
+            fixture.rid,
+            fixture.workspace,
+            serde_json::from_value(serde_json::json!({
+                "teamId": TEAM,
+                "address": { "channelId": CHANNEL, "rootId": null },
+                "expectedLocalRevision": null,
+                "selected": selected,
+                "change": { "kind": "adoptServer", "serverVersion": version },
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap()
+    };
+    let shared = fixture.append_ready("i");
+    let distinct = fixture.append_ready("j");
+    let awaiting = fixture.append(EntryState::Failed(None, UploadFailure::PolicyUnavailable));
+    let excess = fixture.append_ready("k");
+    let remove = |id| {
+        remove(
+            fixture.view(),
+            fixture.rid,
+            fixture.workspace,
+            &fixture.draft,
+            id,
+        )
+    };
+    assert!(matches!(
+        adopt(vec![shared, distinct, awaiting, excess]).await,
+        WorkingDraftWrite::Conflict
+    ));
+    assert!(
+        history
+            .read_draft(CHANNEL, None)
+            .unwrap()
+            .revision
+            .is_none()
+    );
+    remove(excess).unwrap();
+    let WorkingDraftWrite::Adopted { draft } = adopt(vec![shared, distinct, awaiting]).await else {
+        panic!("the overlap and an unresolved file fit the shared limit of ten");
+    };
+    let first = read(None).await;
+    assert_eq!(first["drafts"][0]["fileCount"], 10);
+    assert_eq!(fixture.file_ids(), [shared, distinct, awaiting]);
+    assert_eq!(
+        fixture
+            .stage(draft.revision.clone(), fixture.file_ids())
+            .await,
+        Err(DraftFilesError::FilesNotReady)
+    );
+
+    publish(&mut history, "Server version B", 200);
+    let second = read(None).await;
+    assert_eq!(second["drafts"][0]["fileCount"], 10);
+    assert_eq!(
+        second["drafts"][0]["serverAlternative"]["message"],
+        "Server version B"
+    );
+    remove(awaiting).unwrap();
+    let last = fixture.append_ready("k");
+    let duplicated = fixture.append_ready("j");
+    assert_eq!(
+        fixture
+            .stage(draft.revision.clone(), fixture.file_ids())
+            .await,
+        Err(DraftFilesError::InvalidDraft)
+    );
+    remove(duplicated).unwrap();
+    let excess = fixture.append_ready("m");
+    assert_eq!(
+        fixture
+            .stage(draft.revision.clone(), fixture.file_ids())
+            .await,
+        Err(DraftFilesError::InvalidDraft)
+    );
+    remove(excess).unwrap();
+    assert_eq!(history.read_draft(CHANNEL, None).unwrap(), draft);
+    assert!(
+        history
+            .pending_posts(CHANNEL, None, 0, 10)
+            .unwrap()
+            .is_empty()
+    );
+
+    let StagePost::Created {
+        post,
+        draft: cleared,
+    } = fixture
+        .stage(draft.revision, vec![shared, distinct, last])
+        .await
+        .unwrap()
+    else {
+        panic!("the complete merged draft must enter the queue");
+    };
+    let expected_ids = server_ids
+        .into_iter()
+        .chain(["j".repeat(26), "k".repeat(26)])
+        .collect::<Vec<_>>();
+    assert_eq!(
+        post.files.iter().map(|file| &file.id).collect::<Vec<_>>(),
+        expected_ids.iter().collect::<Vec<_>>()
+    );
+    assert_eq!(post.files[7].name.as_deref(), Some("accepted.txt"));
+    assert_eq!(post.files[7].size, Some(37));
+    assert_eq!(post.files[8].name, post.files[9].name);
+    assert!(fixture.file_ids().is_empty());
+    let DraftSave::Saved(other) = history
+        .save_draft(
+            CHANNEL,
+            None,
+            cleared.revision.as_deref(),
+            "Local version C",
+        )
+        .unwrap()
+    else {
+        panic!("the other window can save its next draft");
+    };
+    drop(history);
+
+    let mut reopened = fixture.reopen().await;
+    let retry = reopened
+        .retry_post(&post.pending_id, 1, RetryPost::DespiteUnknownDelivery)
+        .unwrap()
+        .unwrap();
+    assert_eq!(retry.attempt, 2);
+    assert_eq!(retry.pending_id, post.pending_id);
+    assert_eq!(retry.files, post.files);
+    assert_eq!(retry.publication, post.publication);
+    assert_eq!(reopened.read_draft(CHANNEL, None).unwrap(), other);
+    let after = read(None).await;
+    assert_eq!(after["drafts"][0]["message"], "Local version C");
+    assert_eq!(
+        after["drafts"][0]["serverAlternative"]["message"],
+        "Server version B"
+    );
 }

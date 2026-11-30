@@ -1,6 +1,8 @@
 //! Complete signed draft observations, separate from the composer and outbox.
 use super::{
-    AccountHistory, HistoryError, HistoryOwner, drafts::visible_draft_channel,
+    AccountHistory, HistoryError, HistoryOwner, PendingPostFile,
+    drafts::{AdoptedDraftContent, visible_draft_channel},
+    pending::{MAX_FILES, PublicationFields},
     posts::reserve_observation,
 };
 use crate::rest::is_mattermost_id;
@@ -77,14 +79,60 @@ impl ServerDraft {
         &self,
         message: &str,
         file_ids: impl IntoIterator<Item = &'a str>,
+        fields: Option<&PublicationFields>,
     ) -> bool {
         self.message == message
             && file_ids
                 .into_iter()
                 .eq(self.file_ids.iter().map(String::as_str))
             && self.r#type.as_deref().unwrap_or_default().is_empty()
-            && nonempty_fields(self.props.as_ref()).is_none()
-            && nonempty_fields(self.priority.as_ref()).is_none()
+            && nonempty_fields(self.props.as_ref())
+                == nonempty_fields(fields.and_then(|fields| fields.props.as_ref()))
+            && nonempty_fields(self.priority.as_ref())
+                == nonempty_fields(fields.and_then(|fields| fields.priority.as_ref()))
+    }
+
+    pub(super) fn adoptable_content(&self) -> Option<AdoptedDraftContent> {
+        if self.r#type.as_ref().is_some_and(|kind| !kind.is_empty())
+            || (self.root_id.is_some() && nonempty_fields(self.priority.as_ref()).is_some())
+            || self.file_ids.len() > MAX_FILES
+            || self.file_ids.iter().collect::<HashSet<_>>().len() != self.file_ids.len()
+        {
+            return None;
+        }
+        let descriptions = self
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.get("files"))
+            .and_then(Value::as_array);
+        let files = self
+            .file_ids
+            .iter()
+            .map(|id| {
+                let details = descriptions.and_then(|rows| {
+                    rows.iter()
+                        .find(|row| row.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                });
+                PendingPostFile {
+                    id: id.clone(),
+                    name: details
+                        .and_then(|file| file.get("name"))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    size: details
+                        .and_then(|file| file.get("size"))
+                        .and_then(Value::as_i64)
+                        .filter(|size| (0..=(1_i64 << 53) - 1).contains(size)),
+                }
+            })
+            .collect();
+        Some(AdoptedDraftContent {
+            files,
+            fields: PublicationFields {
+                props: self.props.clone(),
+                priority: self.priority.clone(),
+            },
+        })
     }
 
     fn valid(&self, user: &str) -> bool {
@@ -188,6 +236,7 @@ pub(super) fn matching_fingerprint<'a>(
     root: &str,
     message: &str,
     file_ids: impl IntoIterator<Item = &'a str>,
+    fields: Option<&PublicationFields>,
 ) -> rusqlite::Result<Option<[u8; 32]>> {
     let row = tx
         .prepare_cached(
@@ -198,7 +247,7 @@ pub(super) fn matching_fingerprint<'a>(
         .optional()?;
     // A local write is authority for its actual send content only.
     Ok(row
-        .filter(|draft| draft.matches_local(message, file_ids))
+        .filter(|draft| draft.matches_local(message, file_ids, fields))
         .map(|draft| draft.fingerprint()))
 }
 

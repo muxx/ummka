@@ -1,5 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Post, PostsApi } from "../../vendor/mattermost/index.js";
+import type {
+  Post,
+  PostPriority,
+  PostsApi,
+} from "../../vendor/mattermost/index.js";
 import type { MutationRefusal } from "./mutation-error.ts";
 import type { ComposerDraft, DraftLocation, DraftSave } from "./native-rest.ts";
 import { outgoingRowState } from "./outgoing-row-state.ts";
@@ -19,6 +23,16 @@ type RetryChoice =
   | { kind: "despiteUnknownDelivery" }
   | { kind: "afterRefusal"; message: string };
 
+export type PublicationFields = {
+  props?: object;
+  priority?: PostPriority;
+};
+export type StoredPostFile = {
+  id: string;
+  name: string | null;
+  size: number | null;
+};
+
 export type PendingPost = {
   sequence: PendingSequence;
   pendingId: string;
@@ -29,7 +43,8 @@ export type PendingPost = {
   previousLogin: boolean;
   confirmedPostId: string | null;
   attempt: number;
-  files: { id: string; name: string; size: number }[];
+  files: StoredPostFile[];
+  publication?: PublicationFields;
   refusal: PostRefusal | null;
   retryRefusal?: PostRefusal;
 };

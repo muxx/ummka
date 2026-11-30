@@ -1,6 +1,10 @@
 use super::*;
-use crate::history::working_drafts::{
-    WorkingDraftFiles, working_address_visible, working_draft, working_drafts,
+use crate::history::{
+    DeliveryPost, DeliverySource, RetryPost,
+    working_drafts::{
+        WorkingDraftChange, WorkingDraftFiles, WorkingDraftRevision, WorkingDraftWrite,
+        working_address_visible, working_draft, working_drafts,
+    },
 };
 use serde_json::{Value, json};
 
@@ -24,7 +28,7 @@ fn projected(
             team,
             [((channel.to_owned(), root.map(str::to_owned)), files)]
                 .into_iter()
-                .filter(|(_, selection)| selection.count != 0),
+                .filter(|(_, selection)| !selection.selected_ids.is_empty()),
             state,
         )?;
         let detail = serde_json::to_value(detail).unwrap();
@@ -59,6 +63,540 @@ fn plain(channel: &str, root: Option<&str>, updated: i64, message: &str) -> Serv
         priority: None,
         file_ids: Vec::new(),
         ..draft(channel, root, updated, message)
+    }
+}
+
+fn write_working(
+    view: &mut AccountHistory,
+    team: &str,
+    root: Option<&str>,
+    expected_revision: Option<&str>,
+    change: WorkingDraftChange<'_>,
+) -> WorkingDraftWrite {
+    view.change_working_draft(
+        WorkingDraftRevision {
+            team,
+            channel: ROOM,
+            root,
+            local_revision: expected_revision,
+        },
+        &WorkingDraftFiles::default(),
+        change,
+        |_| Ok(Some(())),
+    )
+    .unwrap()
+}
+
+fn full_working(message: &str) -> ServerDraft {
+    let mut source = draft(ROOM, None, 1000, message);
+    source.r#type = None;
+    source.file_ids = vec![OTHER_FILE.into(), FILE.into()];
+    source.priority = Some(
+        json!({"priority":"important","requestedAck":false,"persistentNotifications":true})
+            .as_object()
+            .unwrap()
+            .clone(),
+    );
+    source
+}
+
+#[test]
+fn adopts_the_shown_version_then_saves_and_queues_the_full_copy() {
+    let dir = tempdir().unwrap();
+    let mut window = open(dir.path());
+    let mut other = open(dir.path());
+    seed(&mut window);
+    let before = saved(
+        other
+            .save_draft(ROOM, None, None, "Explicitly replace this local text")
+            .unwrap(),
+    );
+    let source = full_working("Continue the confirmed server copy");
+    let load = begin(&mut window, TEAM);
+    publish(&mut window, load, vec![source]);
+    let (detail, list) = address(&mut window, ROOM, None);
+    let observed = detail["serverVersion"].as_str().unwrap();
+    assert_eq!(
+        list.unwrap()["serverAlternative"]["serverVersion"],
+        observed,
+    );
+    let WorkingDraftWrite::Adopted { draft: adopted } = write_working(
+        &mut window,
+        TEAM,
+        None,
+        before.revision.as_deref(),
+        WorkingDraftChange::AdoptServer(observed),
+    ) else {
+        panic!("the explicitly selected alternative must be adopted");
+    };
+    assert_ne!(adopted.revision, before.revision);
+    let restored = other.read_draft(ROOM, None).unwrap();
+    assert_eq!(restored, adopted);
+    let payload = json!({
+        "files": [
+            {"id": OTHER_FILE, "name": null, "size": null},
+            {"id": FILE, "name": "demo.txt", "size": 30}
+        ],
+        "props": {"items":[0,false,null]},
+        "priority": {"priority":"important","requestedAck":false,"persistentNotifications":true}
+    });
+    assert_eq!(serde_json::to_value(&adopted).unwrap()["adopted"], payload);
+    let blank = saved(
+        other
+            .save_draft(ROOM, None, adopted.revision.as_deref(), "")
+            .unwrap(),
+    );
+    assert_eq!(serde_json::to_value(&blank).unwrap()["adopted"], payload);
+    let (detail, list) = address(&mut window, ROOM, None);
+    assert_eq!(detail["local"]["adopted"], payload);
+    assert_eq!(detail["origin"], "local");
+    assert!(detail["serverDraft"].is_null());
+    assert_eq!(list.unwrap()["fileCount"], 2);
+    let edited = saved(
+        other
+            .save_draft(
+                ROOM,
+                None,
+                blank.revision.as_deref(),
+                "Edited text before staging",
+            )
+            .unwrap(),
+    );
+    drop(window);
+    let mut window = open(dir.path());
+    assert_eq!(window.read_draft(ROOM, None).unwrap(), edited);
+    let StagePost::Created {
+        post,
+        draft: cleared,
+    } = window
+        .stage_post(ROOM, None, edited.revision.as_deref().unwrap())
+        .unwrap()
+    else {
+        panic!("the adopted copy must use the existing queue");
+    };
+    assert!(cleared.adopted.is_none() && cleared.message.is_empty());
+    assert_eq!(serde_json::to_value(&post.files).unwrap(), payload["files"]);
+    assert_eq!(
+        serde_json::to_value(&post.publication).unwrap(),
+        json!({
+            "props": payload["props"], "priority": payload["priority"]
+        })
+    );
+    let next = saved(
+        other
+            .save_draft(ROOM, None, cleared.revision.as_deref(), "New version B")
+            .unwrap(),
+    );
+    drop(window);
+    let mut window = open(dir.path());
+    assert_eq!(window.pending_posts(ROOM, None, 0, 10).unwrap(), [*post]);
+    let [post]: [crate::history::PendingPost; 1] = window
+        .pending_posts(ROOM, None, 0, 10)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let retry = window
+        .retry_post(&post.pending_id, 1, RetryPost::DespiteUnknownDelivery)
+        .unwrap()
+        .unwrap();
+    assert_eq!(retry.attempt, 2);
+    assert_eq!(
+        (
+            &retry.pending_id,
+            &retry.message,
+            &retry.files,
+            &retry.publication
+        ),
+        (
+            &post.pending_id,
+            &post.message,
+            &post.files,
+            &post.publication
+        )
+    );
+    assert!(
+        window
+            .confirm_delivery(
+                DeliverySource::Response {
+                    request_pending_id: post.pending_id.clone()
+                },
+                None,
+                &DeliveryPost {
+                    id: ROOT.into(),
+                    user_id: USER.into(),
+                    channel_id: ROOM.into(),
+                    root_id: None
+                },
+            )
+            .unwrap()
+    );
+    assert_eq!(window.read_draft(ROOM, None).unwrap(), next);
+}
+
+#[test]
+fn stale_choices_leave_both_versions_and_a_fresh_discard_keeps_the_other_server_copy() {
+    let dir = tempdir().unwrap();
+    let mut a = open(dir.path());
+    let mut b = open(dir.path());
+    seed(&mut a);
+    let load = begin(&mut a, TEAM);
+    publish(&mut a, load, vec![full_working("Server version A")]);
+    let (detail, _) = address(&mut a, ROOM, None);
+    let a_version = detail["serverVersion"].as_str().unwrap();
+    let saved_a = saved(
+        b.save_draft(ROOM, None, None, "Concurrent local edit")
+            .unwrap(),
+    );
+    assert!(matches!(
+        write_working(
+            &mut a,
+            TEAM,
+            None,
+            None,
+            WorkingDraftChange::AdoptServer(a_version)
+        ),
+        WorkingDraftWrite::Conflict
+    ));
+    assert_eq!(a.read_draft(ROOM, None).unwrap(), saved_a);
+    let load = begin(&mut b, TEAM);
+    let mut new = full_working("");
+    new.file_ids = vec![OTHER_FILE.into()];
+    new.priority
+        .as_mut()
+        .unwrap()
+        .insert("persistentNotifications".into(), false.into());
+    publish(&mut b, load, vec![new]);
+    assert!(matches!(
+        write_working(
+            &mut a,
+            TEAM,
+            None,
+            saved_a.revision.as_deref(),
+            WorkingDraftChange::AdoptServer(a_version)
+        ),
+        WorkingDraftWrite::Conflict
+    ));
+    let (detail, _) = address(&mut a, ROOM, None);
+    let current = detail["serverVersion"].as_str().unwrap();
+    for (team, root) in [(OTHER, None), (TEAM, Some(ROOT))] {
+        assert!(matches!(
+            write_working(
+                &mut a,
+                team,
+                root,
+                saved_a.revision.as_deref(),
+                WorkingDraftChange::AdoptServer(current)
+            ),
+            WorkingDraftWrite::Conflict
+        ));
+    }
+    let WorkingDraftWrite::Adopted { draft: file_only } = write_working(
+        &mut a,
+        TEAM,
+        None,
+        saved_a.revision.as_deref(),
+        WorkingDraftChange::AdoptServer(current),
+    ) else {
+        panic!("a single already-uploaded file with no text is a working draft");
+    };
+    let current = file_only.revision.as_deref().unwrap();
+    let StagePost::Created {
+        post,
+        draft: cleared,
+    } = a.stage_post(ROOM, None, current).unwrap()
+    else {
+        panic!("a confirmed file needs no second upload to stage");
+    };
+    assert_eq!(post.files[0].id, OTHER_FILE);
+    assert_eq!(
+        post.publication
+            .as_ref()
+            .unwrap()
+            .priority
+            .as_ref()
+            .unwrap()["persistentNotifications"],
+        false
+    );
+
+    let load = begin(&mut b, TEAM);
+    publish(&mut b, load, vec![full_working("Server version C")]);
+    let (observed, _) = address(&mut a, ROOM, None);
+    let WorkingDraftWrite::Adopted { draft: next } = write_working(
+        &mut a,
+        TEAM,
+        None,
+        cleared.revision.as_deref(),
+        WorkingDraftChange::AdoptServer(observed["serverVersion"].as_str().unwrap()),
+    ) else {
+        panic!("could not adopt the next exact source");
+    };
+    let load = begin(&mut b, TEAM);
+    publish(&mut b, load, vec![full_working("Server version D")]);
+    let edited = saved(
+        b.save_draft(ROOM, None, next.revision.as_deref(), "Revised adopted text")
+            .unwrap(),
+    );
+    assert!(matches!(
+        write_working(
+            &mut a,
+            TEAM,
+            None,
+            next.revision.as_deref(),
+            WorkingDraftChange::DiscardLocal
+        ),
+        WorkingDraftWrite::Conflict
+    ));
+    assert_eq!(a.read_draft(ROOM, None).unwrap(), edited);
+    let WorkingDraftWrite::Cleared { draft } = write_working(
+        &mut a,
+        TEAM,
+        None,
+        edited.revision.as_deref(),
+        WorkingDraftChange::DiscardLocal,
+    ) else {
+        panic!("the matched explicit clear must apply");
+    };
+    assert_eq!(draft, b.read_draft(ROOM, None).unwrap());
+    assert!(draft.message.is_empty() && draft.adopted.is_none());
+    assert_eq!(
+        address(&mut a, ROOM, None).0["serverDraft"]["message"],
+        "Server version D"
+    );
+    assert_eq!(a.pending_posts(ROOM, None, 0, 10).unwrap().len(), 1);
+}
+
+#[test]
+fn undisplayable_publication_types_remain_untouched_in_the_signed_source() {
+    let dir = tempdir().unwrap();
+    let mut a = open(dir.path());
+    seed(&mut a);
+    let mut special = full_working("Special post");
+    special.r#type = Some("burn_on_read".into());
+    let mut reply = full_working("Reply with priority");
+    reply.root_id = Some(ROOT.into());
+    let load = begin(&mut a, TEAM);
+    publish(&mut a, load, vec![special, reply]);
+    for root in [None, Some(ROOT)] {
+        let (detail, _) = address(&mut a, ROOM, root);
+        assert!(matches!(
+            write_working(
+                &mut a,
+                TEAM,
+                root,
+                None,
+                WorkingDraftChange::AdoptServer(detail["serverVersion"].as_str().unwrap())
+            ),
+            WorkingDraftWrite::Unsupported
+        ));
+        assert_eq!(address(&mut a, ROOM, root).0, detail);
+        assert!(a.read_draft(ROOM, root).unwrap().revision.is_none());
+        assert!(a.pending_posts(ROOM, root, 0, 10).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn the_adopted_copy_survives_a_failed_queue_write_and_reclaims_with_its_owner() {
+    let dir = tempdir().unwrap();
+    let mut window = open(dir.path());
+    seed(&mut window);
+    let source = full_working("Exact content belongs to this login");
+    let load = begin(&mut window, TEAM);
+    publish(&mut window, load, vec![source]);
+    let (detail, _) = address(&mut window, ROOM, None);
+    let WorkingDraftWrite::Adopted { draft } = write_working(
+        &mut window,
+        TEAM,
+        None,
+        None,
+        WorkingDraftChange::AdoptServer(detail["serverVersion"].as_str().unwrap()),
+    ) else {
+        panic!("the version should have become a full working copy");
+    };
+    let revision = draft.revision.as_deref().unwrap();
+    window
+        .write(|tx| {
+            tx.execute_batch(
+                "CREATE TEMP TRIGGER fail_adopted_file BEFORE INSERT ON pending_post_file
+         WHEN NEW.position = 1 BEGIN SELECT RAISE(ABORT, 'fixture rollback'); END",
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        window.stage_post(ROOM, None, revision),
+        Err(HistoryError::Storage)
+    );
+    assert_eq!(window.read_draft(ROOM, None).unwrap(), draft);
+    assert!(window.pending_posts(ROOM, None, 0, 10).unwrap().is_empty());
+    window
+        .write(|tx| tx.execute_batch("DROP TRIGGER fail_adopted_file"))
+        .unwrap();
+    let uploaded = crate::rest::file_upload::UploadedFile {
+        id: "z".repeat(26),
+        name: "Device file".into(),
+        size: 1,
+    };
+    let StagePost::Created { post, .. } = window
+        .stage_post_with_files(ROOM, None, Some(revision), &[uploaded])
+        .unwrap()
+    else {
+        panic!("the complete composition could not be staged");
+    };
+    assert_eq!(
+        post.files
+            .iter()
+            .map(|file| file.id.as_str())
+            .collect::<Vec<_>>(),
+        [OTHER_FILE, FILE, "zzzzzzzzzzzzzzzzzzzzzzzzzz"]
+    );
+    HistoryDatabase::purge_account(dir.path(), &account()).unwrap();
+    assert_eq!(
+        window.pending_posts(ROOM, None, 0, 10),
+        Err(HistoryError::StaleOwner)
+    );
+    let mut current = open(dir.path());
+    assert!(current.pending_posts(ROOM, None, 0, 10).unwrap().is_empty());
+    assert_eq!(
+        current.read_draft(ROOM, None).unwrap(),
+        ComposerDraft::default()
+    );
+}
+
+#[test]
+fn populated_v48_and_v49_upgrade_the_draft_queue_atomically_to_v50() {
+    for version in [48, 49] {
+        check_working_draft_upgrade(version);
+    }
+}
+
+fn check_working_draft_upgrade(version: usize) {
+    use crate::history::{filename, schema};
+
+    let dir = tempdir().unwrap();
+    let previous = &MIGRATIONS[..version];
+    let mut old = HistoryDatabase::open_with(dir.path(), URL, previous).unwrap();
+    let owner = old.new_login(&account()).unwrap();
+    let revision = "a".repeat(32);
+    let mut policy = json!({
+        "collapsedThreads": "default_on",
+        "separateUnreads": true,
+        "nameFormat": "full_name",
+        "lockNameFormat": true,
+    });
+    if version == 49 {
+        policy["scheduledPostsEnabled"] = json!(true);
+    }
+    let policy = policy.to_string();
+    let appointment = json!({
+        "id": PRIVATE, "userId": USER, "channelId": ROOM, "rootId": "",
+        "message": "Scheduled before the upgrade", "createAt": 12, "updateAt": 12,
+        "deleteAt": 0, "scheduledAt": 3600, "processedAt": 0, "errorCode": "",
+        "props": null, "fileIds": [FILE],
+    })
+    .to_string();
+    old.write(&owner, |tx| {
+        tx.execute(
+            "INSERT INTO composer_draft(channel_id,root_id,message,revision) VALUES (?1,'','Legacy draft',?2)",
+            params![ROOM, revision],
+        )?;
+        tx.execute(
+            "INSERT INTO pending_post(pending_id,channel_id,root_id,message,login_generation)
+             VALUES ('older',?1,'','Legacy queued post',?2)",
+            params![ROOM, owner.generation],
+        )?;
+        tx.execute(
+            "INSERT INTO pending_post_file VALUES ('older',0,?1,'Stored attachment',67)",
+            [FILE],
+        )?;
+        tx.execute("INSERT INTO workspace_settings(owner,server) VALUES (1,?1)", [&policy])?;
+        tx.execute("INSERT INTO schedule_scope(scope,observation) VALUES (?1,1)", [TEAM])?;
+        tx.execute(
+            "INSERT INTO scheduled_post(scope,id,scheduled_at,created_at,payload) VALUES (?1,?2,3600,12,?3)",
+            params![TEAM, PRIVATE, appointment],
+        )?;
+        Ok(())
+    }).unwrap();
+    let snapshot = |tx: &Transaction<'_>| {
+        let contents = tx.query_row(
+            "SELECT (SELECT message FROM composer_draft),
+                (SELECT message FROM pending_post), (SELECT name FROM pending_post_file),
+                (SELECT server FROM workspace_settings), (SELECT payload FROM scheduled_post)",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            },
+        )?;
+        Ok((schema::version(tx)?, contents))
+    };
+    let before = old.read(&owner, snapshot).unwrap();
+    assert_eq!(before.0, i64::try_from(version).unwrap());
+    let format = &MIGRATIONS[49];
+    let faulty = format
+        .statements
+        .iter()
+        .copied()
+        .chain(["INSERT INTO missing_table VALUES ('rollback after moving files')"])
+        .collect::<Vec<_>>();
+    let mut failing = MIGRATIONS[..49]
+        .iter()
+        .map(|m| Migration {
+            statements: m.statements,
+            objects: m.objects,
+        })
+        .collect::<Vec<_>>();
+    failing.push(Migration {
+        statements: faulty.leak(),
+        objects: format.objects,
+    });
+    assert_eq!(
+        HistoryDatabase::open_with(dir.path(), URL, &failing).err(),
+        Some(HistoryError::Storage),
+    );
+    assert_eq!(old.read(&owner, snapshot).unwrap(), before);
+    let mut reopened = HistoryDatabase::open_with(dir.path(), URL, previous).unwrap();
+    assert_eq!(reopened.read(&owner, snapshot).unwrap(), before);
+    drop(reopened);
+
+    let mut migrated = open(dir.path());
+    assert_eq!(migrated.read(snapshot).unwrap(), (50, before.1));
+    let settings = serde_json::to_value(migrated.read_workspace_settings().unwrap()).unwrap();
+    assert_eq!(settings["server"]["scheduledPostsEnabled"], version == 49);
+    assert_eq!(settings["server"]["separateUnreads"], true);
+    let schedule = serde_json::to_value(migrated.read_schedule(TEAM).unwrap()).unwrap();
+    assert_eq!(schedule["team"][0]["id"], PRIVATE);
+    assert_eq!(schedule["team"][0]["fileIds"], json!([FILE]));
+    let local = migrated.read_draft(ROOM, None).unwrap();
+    assert_eq!(local.message, "Legacy draft");
+    assert_eq!(local.revision.as_deref(), Some(revision.as_str()));
+    assert!(local.adopted.is_none());
+    let pending = migrated.pending_posts(ROOM, None, 0, 10).unwrap();
+    assert_eq!(pending[0].message, "Legacy queued post");
+    assert_eq!(
+        pending[0].files[0].name.as_deref(),
+        Some("Stored attachment")
+    );
+    assert_eq!(pending[0].files[0].size, Some(67));
+    assert!(pending[0].publication.is_none());
+
+    assert_eq!(
+        old.read(&owner, |_| Ok(())),
+        Err(HistoryError::UnsupportedSchema),
+    );
+    drop(old);
+    drop(migrated);
+    let database = dir.path().join("history").join(filename(URL));
+    let bytes = std::fs::read(&database).unwrap();
+    for unsupported_version in [48, 49] {
+        assert_eq!(
+            HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..unsupported_version]).err(),
+            Some(HistoryError::UnsupportedSchema),
+        );
+        assert_eq!(std::fs::read(&database).unwrap(), bytes);
     }
 }
 
@@ -273,9 +811,8 @@ fn local_sources_and_send_content_are_compared_without_clocks_or_file_descriptio
         ROOM,
         None,
         WorkingDraftFiles {
-            count: 2,
             edited_at: Some(10001),
-            ready_ids: Some(vec![FILE.into(), OTHER_FILE.into()]),
+            selected_ids: vec![Some(FILE.into()), Some(OTHER_FILE.into())],
         },
     );
     assert!(equals["serverDraft"].is_null());
@@ -285,9 +822,8 @@ fn local_sources_and_send_content_are_compared_without_clocks_or_file_descriptio
         ROOM,
         None,
         WorkingDraftFiles {
-            count: 2,
             edited_at: Some(10001),
-            ready_ids: Some(vec![OTHER_FILE.into(), FILE.into()]),
+            selected_ids: vec![Some(OTHER_FILE.into()), Some(FILE.into())],
         },
     );
     assert_eq!(
@@ -300,9 +836,8 @@ fn local_sources_and_send_content_are_compared_without_clocks_or_file_descriptio
         GROUP,
         None,
         WorkingDraftFiles {
-            count: 1,
             edited_at: Some(1600),
-            ready_ids: None,
+            selected_ids: vec![None],
         },
     );
     assert_eq!(file_only["origin"], "local");

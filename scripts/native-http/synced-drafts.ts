@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { type EventEmitter, once } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
-import { json } from "node:stream/consumers";
+import { arrayBuffer, json } from "node:stream/consumers";
 import { eventTextFrame, upgradeEventSocket } from "./event-socket.ts";
 
 export function syncedDraftsFixture(events: EventEmitter, userId: string) {
@@ -15,12 +15,15 @@ export function syncedDraftsFixture(events: EventEmitter, userId: string) {
   const direct = "f".repeat(26);
   const group = "g".repeat(26);
   const file = "i".repeat(26);
+  const olderFile = "j".repeat(26);
   const storageRelease = once(events, "release-synced-draft-storage");
   let otherReads = 0;
   const root = "r".repeat(26);
   const socketId = "d".repeat(26);
   let reads = 0;
   let sockets = 0;
+  let publications = 0;
+  let pendingId: string | undefined;
   const requests: string[] = [];
   const held = ["synced-draft-user-abort", "synced-draft-owner-close"];
   function signed(req: IncomingMessage) {
@@ -159,6 +162,21 @@ export function syncedDraftsFixture(events: EventEmitter, userId: string) {
             fullDraft(channel, root, "Reply A", 204),
             { ...draft(" \t\n\u00a0\uFEFF"), root_id: "y".repeat(26) },
             { ...draft(""), root_id: "x".repeat(26), file_ids: [file] },
+            {
+              ...draft("Continue signed working draft"),
+              channel_id: direct,
+              root_id: "",
+              file_ids: [olderFile, file],
+              props: { exact: [0, false, null] },
+              metadata: {
+                files: [{ id: file, name: "fixture.txt", size: 37 }],
+              },
+              priority: {
+                priority: "important",
+                requested_ack: false,
+                persistent_notifications: true,
+              },
+            },
           ]);
         } else {
           const name = held[index - 2];
@@ -208,6 +226,86 @@ export function syncedDraftsFixture(events: EventEmitter, userId: string) {
           create_at: 100,
         });
         respond(res, draft("Signed server draft"), 201);
+      } else if (path === "/files") {
+        assert.equal(req.method, "POST");
+        assert.equal(url.search, "");
+        const form = await new Response(await arrayBuffer(req), {
+          headers: { "Content-Type": req.headers["content-type"] ?? "" },
+        }).formData();
+        assert.deepEqual(
+          [...form.keys()],
+          ["channel_id", "client_ids", "files"],
+        );
+        assert.equal(form.get("channel_id"), direct);
+        const requestId = form.get("client_ids");
+        assert(
+          typeof requestId === "string" && /^[a-f0-9-]{36}$/u.test(requestId),
+        );
+        const source = form.get("files");
+        assert(source instanceof File);
+        assert.equal(source.name, "bridge-fast.txt");
+        assert.equal(await source.text(), "bridge-fast");
+        respond(
+          res,
+          {
+            client_ids: [requestId],
+            file_infos: [
+              {
+                id: file,
+                name: source.name,
+                size: source.size,
+                channel_id: direct,
+                user_id: userId,
+              },
+            ],
+          },
+          201,
+        );
+      } else if (path === "/posts") {
+        assert.equal(req.method, "POST");
+        assert.equal(url.search, "");
+        const body = (await json(req)) as Record<string, unknown>;
+        assert.match(
+          String(body.pending_post_id),
+          new RegExp(`^${userId}:[0-9a-f-]{36}$`, "u"),
+        );
+        pendingId ??= String(body.pending_post_id);
+        assert.deepEqual(body, {
+          channel_id: direct,
+          message: "Edited signed working draft",
+          pending_post_id: pendingId,
+          file_ids: [olderFile, file],
+          props: { exact: [0, false, null] },
+          metadata: {
+            priority: {
+              priority: "important",
+              requested_ack: false,
+              persistent_notifications: true,
+            },
+          },
+        });
+        if (++publications === 1) {
+          res.destroy();
+        } else {
+          assert.equal(
+            publications,
+            2,
+            "Only the explicit retry may publish again",
+          );
+          respond(
+            res,
+            {
+              ...body,
+              id: "o".repeat(26),
+              user_id: userId,
+              root_id: "",
+              create_at: 1000,
+              update_at: 1000,
+              delete_at: 0,
+            },
+            201,
+          );
+        }
       } else {
         assert.equal(path, `/users/me/channels/${channel}/drafts/${root}`);
         assert.equal(req.method, "DELETE");
@@ -290,7 +388,13 @@ export function syncedDraftsFixture(events: EventEmitter, userId: string) {
           .length,
         7,
       );
-      assert.equal(storage.length, 30);
+      assert.deepEqual(storage.slice(-3), [
+        "POST /files",
+        "POST /posts",
+        "POST /posts",
+      ]);
+      assert.equal(storage.length, 33);
+      assert.equal(publications, 2);
       assert.equal(sockets, 1);
       console.log(
         "Signed WebView drafts verified the active socket ID, cancellation, retirement, and zero draft requests during local edits.",

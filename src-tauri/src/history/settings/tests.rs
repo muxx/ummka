@@ -195,7 +195,17 @@ fn scheduling_policy_upgrades_v48_and_preserves_the_database_on_downgrade() {
         let reopened = db.read_workspace_settings().unwrap();
         assert_eq!(reopened.preferences, Some(preferences()));
         assert_eq!(reopened.server, Some(confirmed));
-        assert_eq!(db.read_draft(OTHER, None).unwrap().message, "preserved");
+        // This fixture deliberately stays on v49. Read the field available there.
+        let draft = db
+            .read(|tx| {
+                tx.query_row(
+                    "SELECT message FROM composer_draft WHERE channel_id=?1 AND root_id=''",
+                    [OTHER],
+                    |row| row.get::<_, String>(0),
+                )
+            })
+            .unwrap();
+        assert_eq!(draft, "preserved");
     }
 }
 
