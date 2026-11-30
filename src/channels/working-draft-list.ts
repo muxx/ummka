@@ -49,6 +49,12 @@ type OpenList = {
   unsubscribe?: () => void;
 };
 
+type RefreshRequest = {
+  list: OpenList;
+  controller: AbortController;
+  refused?: true;
+};
+
 /** A Channels window keeps this observation open even when only the badge is visible. */
 export function createWorkingDraftList(
   sessionIssue: (issue: "session" | "unauthorized") => void,
@@ -62,7 +68,7 @@ export function createWorkingDraftList(
       }
     | undefined;
   let catalogOrder = 0;
-  let request: { list: OpenList; controller: AbortController } | undefined;
+  let request: RefreshRequest | undefined;
   let snapshot: Snapshot | undefined;
   const listeners = new Set<() => void>();
 
@@ -170,11 +176,11 @@ export function createWorkingDraftList(
     if (!list.reading) void read(list);
   }
 
-  async function refresh(
-    list: OpenList,
-    signal: AbortSignal,
-    installation?: boolean,
-  ) {
+  async function refresh(attempt: RefreshRequest, installation?: boolean) {
+    const {
+      list,
+      controller: { signal },
+    } = attempt;
     const { account, teamId } = list.scope;
     try {
       await account.refreshStoredSyncedDrafts(teamId, signal, {
@@ -183,6 +189,7 @@ export function createWorkingDraftList(
           if (active !== list || signal.aborted) return;
           list.serverState = kind;
           if (kind !== "forbidden") return;
+          attempt.refused = true;
           observation?.teams.set(teamId, catalogOrder);
           list.value = null;
           publish(list);
@@ -214,12 +221,11 @@ export function createWorkingDraftList(
     const installation = list.availability.installation;
     if (refreshMode === "workspace" && installation == null) return;
     list.refreshNeeded = undefined;
-    const controller = new AbortController();
-    request = { list, controller };
+    const attempt = { list, controller: new AbortController() };
+    request = attempt;
     publish(list);
     void refresh(
-      list,
-      controller.signal,
+      attempt,
       refreshMode === "workspace" ? (installation ?? undefined) : undefined,
     );
   }
@@ -244,11 +250,13 @@ export function createWorkingDraftList(
           channels.delete(channel.id);
       }
     const denied = teams?.get(list.scope.teamId);
+    // A denied refresh can still be releasing its ticket. An ongoing refresh
+    // that has not published a denial already owns the server check.
     if (
       denied !== undefined &&
       confirmedCatalog > denied &&
-      request?.list !== list &&
-      list.serverState === "forbidden"
+      list.serverState === "forbidden" &&
+      (request?.list !== list || request.refused)
     )
       refreshAgain(list, "workspace");
   }

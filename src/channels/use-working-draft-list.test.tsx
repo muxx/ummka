@@ -443,6 +443,8 @@ test("a committed team refusal hides old local rows during a held SQLite read an
   change({ online: false, confirmedCatalog: startedBeforeDenial });
   expect(state()).toEqual({ status: "forbidden", value: null });
 
+  const resumed = deferred<boolean>();
+  account.refresh.mockReturnValueOnce(resumed.promise);
   storage.read.mockResolvedValue(known([local]));
   change({ online: true });
   await waitFor(() => expect(account.refresh).toHaveBeenCalledTimes(3));
@@ -451,9 +453,68 @@ test("a committed team refusal hides old local rows during a held SQLite read an
     catalog: fixtureCatalog(channel),
     confirmedCatalog: beginCatalog(),
   });
-  await waitFor(() =>
-    expect(state()).toEqual({ status: "ready", value: known([local]) }),
+  await act(async () => {
+    account.refresh.mock.calls[2]?.[2]?.published?.("available");
+    resumed.resolve(true);
+  });
+  expect(state()).toEqual({ status: "ready", value: known([local]) });
+  expect(account.refresh).toHaveBeenCalledTimes(3);
+});
+
+test("fresh catalog access queues one new server read behind a still-settling refusal", async () => {
+  const local = row("Cached before the team refused access", 10);
+  const { account, storage, state, reopen, beginCatalog, change, frame } = open(
+    signed(),
+    files(known([local])),
   );
+  await waitFor(() => expect(state()?.status).toBe("ready"));
+  const denied = deferred<boolean>();
+  const fresh = deferred<boolean>();
+  account.refresh
+    .mockReturnValueOnce(denied.promise)
+    .mockReturnValueOnce(fresh.promise);
+  act(reopen);
+  act(() => account.refresh.mock.calls[1]?.[2]?.published?.("forbidden"));
+  expect(state()).toEqual({ status: "forbidden", value: null });
+  frame.mockClear();
+
+  change({
+    catalog: fixtureCatalog(channel),
+    confirmedCatalog: beginCatalog(),
+  });
+  await waitFor(() =>
+    expect(state()).toEqual({ status: "refreshing", value: known([local]) }),
+  );
+  await act(async () =>
+    change({
+      catalog: fixtureCatalog(channel),
+      confirmedCatalog: beginCatalog(),
+    }),
+  );
+  expect(account.refresh).toHaveBeenCalledTimes(2);
+
+  await act(async () => denied.resolve(true));
+  expect(account.refresh).toHaveBeenCalledTimes(3);
+  expect(account.refresh.mock.calls[2]?.[2]?.installation).toBe(true);
+  expect(state()?.status).toBe("refreshing");
+  expect(frame.mock.calls.map(([snapshot]) => snapshot.status)).not.toContain(
+    "ready",
+  );
+
+  const remote = row("Read from the regained team", 20, { origin: "server" });
+  storage.read.mockResolvedValue(known([remote]));
+  await act(async () => {
+    account.refresh.mock.calls[2]?.[2]?.published?.("available");
+    fresh.resolve(true);
+  });
+  expect(state()).toEqual({ status: "ready", value: known([remote]) });
+  await act(async () =>
+    change({
+      catalog: fixtureCatalog(channel),
+      confirmedCatalog: beginCatalog(),
+    }),
+  );
+  expect(account.refresh).toHaveBeenCalledTimes(3);
 });
 
 test("a missed join recovers only after directory membership is proved by a newer catalog request", async () => {
