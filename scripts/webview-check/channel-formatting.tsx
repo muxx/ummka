@@ -360,6 +360,16 @@ async function checkTableSwipe(
   const feedStart = feed?.scrollTop;
   let started = false;
   let ended = false;
+  let settleScroll!: () => void;
+  const scrollSettled = new Promise<void>((resolve) => {
+    settleScroll = resolve;
+  });
+  const observeScrollEnd = (event: Event) => {
+    if (event.isTrusted && event.target === target && ended && moves())
+      settleScroll();
+  };
+  if (axis !== "preview")
+    target.addEventListener("scrollend", observeScrollEnd);
   const observe = (event: TouchEvent) => {
     if (!event.isTrusted) return;
     const touch = event.changedTouches[0];
@@ -377,7 +387,16 @@ async function checkTableSwipe(
           `Table ${axis} touch: offsets=${target.scrollLeft},${target.scrollTop}, area=${target.clientWidth}×${target.clientHeight}/${target.scrollWidth}×${target.scrollHeight}, requested=${requested} at ${scale}x, path=${path.join(" ")}${feed ? `, feed scrollTop=${feedStart}→${feed.scrollTop}` : ""}`,
         );
     });
+    // Lifting the finger is not the end of the compositor's fling. A reset
+    // or a swipe on the other axis can still race with that movement.
+    if (axis !== "preview")
+      await fixtureDeadline(
+        `Table ${axis} swipe scrollend`,
+        () => scrollSettled,
+        4000,
+      );
   } finally {
+    target.removeEventListener("scrollend", observeScrollEnd);
     for (const phase of phases) target.removeEventListener(phase, observe);
   }
 }
