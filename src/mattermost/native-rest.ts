@@ -172,8 +172,8 @@ import {
   prepareOwnPostEdit,
 } from "./own-post.ts";
 import {
-  loadOwnProfileEditability,
   type OwnProfilePolicy,
+  prepareOwnProfileEditability,
 } from "./own-profile-editability.ts";
 import { patchOwnProfileFields } from "./own-profile-fields.ts";
 import { createPostActivity } from "./post-activity.ts";
@@ -1238,17 +1238,21 @@ export async function openAccountRestConnection(
         signal,
       );
     },
-    readOwnProfileEditability(signal?: AbortSignal) {
-      return withAccountLifetime(
-        (active) =>
-          loadOwnProfileEditability(
+    async readOwnProfileEditability(signal?: AbortSignal) {
+      const active = accountSignal(signal);
+      const project = await readWhileOpen(
+        () =>
+          prepareOwnProfileEditability(
             config,
             userId,
             () => liveOwnProfilePolicy,
             active,
           ),
-        signal,
+        active,
       );
+      active.throwIfAborted();
+      // The policy may change while the completed read is being delivered.
+      return project(liveOwnProfilePolicy);
     },
     async readAccountDirectory(signal?: AbortSignal) {
       signal?.throwIfAborted();

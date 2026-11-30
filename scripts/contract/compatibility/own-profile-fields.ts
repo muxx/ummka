@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { loadOwnProfileEditability } from "../../../src/mattermost/own-profile-editability.ts";
+import { prepareOwnProfileEditability } from "../../../src/mattermost/own-profile-editability.ts";
 import { patchOwnProfileFields } from "../../../src/mattermost/own-profile-fields.ts";
 import { loadWorkspaceConfiguration } from "../../../src/mattermost/workspace-server.ts";
 import {
@@ -32,13 +32,13 @@ async function checkOwnership(
   assert.ok(original.id);
   const policy = (await loadWorkspaceConfiguration(config)).ownProfilePolicy;
   assert.equal(policy?.mailLock, "none");
-  const context = await loadOwnProfileEditability(
+  const project = await prepareOwnProfileEditability(
     config,
     original.id,
     () => policy,
   );
   const name = externalNames ? "provider" : "editable";
-  assert.deepEqual(context, {
+  assert.deepEqual(project(policy), {
     id: original.id,
     values: fields(original),
     editability: {

@@ -3,8 +3,8 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { Configuration, ResponseError } from "../../vendor/mattermost/index.js";
 import { openAccountRestConnection } from "./native-rest.ts";
 import {
-  loadOwnProfileEditability,
   ownProfilePolicy,
+  prepareOwnProfileEditability,
 } from "./own-profile-editability.ts";
 import { loadWorkspaceConfiguration } from "./workspace-server.ts";
 
@@ -136,6 +136,13 @@ function signedFixture(
     throw Error(`Unexpected URL ${input}`);
   });
   return { config: new Configuration({ basePath, fetchApi }), fetchApi };
+}
+
+async function loadOwnProfileEditability(
+  ...args: Parameters<typeof prepareOwnProfileEditability>
+) {
+  const project = await prepareOwnProfileEditability(...args);
+  return project(args[2]());
 }
 
 test("only a confirmed older contract or explicit effective policy determines absence", async () => {
@@ -625,6 +632,136 @@ test("a cold account that cannot read its own profile reports the transport fail
       { connection: 1, method: "GET", path: "/api/v4/users/me" },
     ]);
   } finally {
+    await account.close();
+  }
+});
+
+test.each([undefined, null, ""])(
+  "a signed read distinguishes a name of %s from the other confirmed empty name",
+  async (lastName) => {
+    const requests = nativeFixture(({ path }) => {
+      switch (path) {
+        case "/api/v4/config/client?format=old":
+          return {
+            value: { LockProfileFieldsForEmailUsers: "name_and_username" },
+          };
+        case "/api/v4/license/client?format=old":
+          return { value: licensed };
+        case "/api/v4/users/me":
+          return { value: { ...wire, first_name: "", last_name: lastName } };
+        case "/api/v4/roles/names":
+          return {
+            value: [
+              {
+                name: "system_user",
+                permissions: ["edit_other_users"],
+                delete_at: 0,
+              },
+            ],
+          };
+        default:
+          throw Error(`Unexpected request ${path}`);
+      }
+    });
+    const account = await openAccountRestConnection(basePath, owner);
+    try {
+      await account.refreshWorkspaceServerPolicy();
+      await expect(account.readOwnProfileEditability()).resolves.toMatchObject({
+        values: { ...fields, lastName: lastName ?? null },
+        editability: allEditable,
+      });
+      expect(
+        requests.slice(2).map(({ method, path }) => `${method} ${path}`),
+      ).toEqual(
+        lastName === ""
+          ? ["GET /api/v4/users/me"]
+          : ["GET /api/v4/users/me", "POST /api/v4/roles/names"],
+      );
+    } finally {
+      await account.close();
+    }
+  },
+);
+
+test("a policy refresh started while delivering a signed profile read is reflected in its decisions", async () => {
+  const configPath = "/api/v4/config/client?format=old";
+  const userPath = "/api/v4/users/me";
+  let deliver!: (response: { value: unknown }) => void;
+  const held = new Promise<{ value: unknown }>((resolve) => {
+    deliver = resolve;
+  });
+  let loads = 0;
+  const requests = nativeFixture(({ path }) => {
+    switch (path) {
+      case configPath:
+        return ++loads === 1
+          ? { value: { LockProfileFieldsForEmailUsers: "none" } }
+          : held;
+      case "/api/v4/license/client?format=old":
+        return { value: licensed };
+      case userPath:
+        return { value: wire };
+      case "/api/v4/roles/names":
+        return {
+          value: [{ name: "system_user", permissions: [], delete_at: 0 }],
+        };
+      default:
+        throw Error(`Unexpected request ${path}`);
+    }
+  });
+  const account = await openAccountRestConnection(basePath, owner);
+  let refresh: Promise<boolean> | undefined;
+  const newPolicy = { value: { LockProfileFieldsForEmailUsers: "all" } };
+  try {
+    await account.refreshWorkspaceServerPolicy();
+    const dispatch = ipc.getMockImplementation();
+    if (!dispatch) throw Error("Expected a signed IPC fixture.");
+    let profileEof = false;
+    ipc.mockImplementation(async (command, ...args) => {
+      const response = await dispatch(command, ...args);
+      if (
+        !profileEof &&
+        command === "read_rest_body" &&
+        response instanceof ArrayBuffer &&
+        response.byteLength === 0
+      ) {
+        profileEof = true;
+        // Start a separate policy load after this response has been decoded.
+        // Its server response stays held while the public profile call completes.
+        function startRefresh(remaining: number) {
+          if (remaining > 0) queueMicrotask(() => startRefresh(remaining - 1));
+          else refresh = account.refreshWorkspaceServerPolicy();
+        }
+        queueMicrotask(() => startRefresh(4));
+      }
+      return response;
+    });
+
+    const result = await account.readOwnProfileEditability();
+    expect(refresh).toBeDefined();
+    expect(result).toEqual({
+      id: owner,
+      values: fields,
+      editability: allPending,
+    });
+    expect(requests.filter(({ path }) => path === userPath)).toHaveLength(1);
+    expect(requests.some(({ path }) => path === "/api/v4/roles/names")).toBe(
+      false,
+    );
+
+    deliver(newPolicy);
+    await expect(refresh).resolves.toBe(true);
+    await expect(account.readOwnProfileEditability()).resolves.toMatchObject({
+      editability: {
+        firstName: "editable",
+        lastName: "administrator",
+        nickname: "administrator",
+        position: "administrator",
+      },
+    });
+  } finally {
+    deliver(newPolicy);
+    await Promise.allSettled([refresh]);
     await account.close();
   }
 });

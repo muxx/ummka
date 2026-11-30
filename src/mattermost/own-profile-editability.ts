@@ -128,7 +128,7 @@ function text(value: unknown) {
   return typeof value === "string" ? value : null;
 }
 
-export async function loadOwnProfileEditability(
+export async function prepareOwnProfileEditability(
   config: Configuration,
   userId: string,
   policy: () => OwnProfilePolicy | undefined,
@@ -157,7 +157,7 @@ export async function loadOwnProfileEditability(
       typeof own.roles === "string" &&
       (lock === "all" ||
         (lock === "name_and_username" &&
-          Boolean(values.firstName || values.lastName)))
+          (values.firstName !== "" || values.lastName !== "")))
         ? await loadSystemPermission(
             config,
             own.roles,
@@ -165,14 +165,13 @@ export async function loadOwnProfileEditability(
             signal,
           )
         : "unknown";
-    const current = policy();
-    return {
+    return (current: OwnProfilePolicy | undefined) => ({
       id: userId,
       values,
       editability: fieldValues((field) =>
         fieldDecision(field, values, auth, current, exemption),
       ),
-    };
+    });
   } finally {
     signal?.throwIfAborted();
   }
