@@ -152,6 +152,14 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
     let sibling = sibling(main);
     #[cfg(any(target_os = "android", target_os = "macos"))]
     let file_draft = json!({"channelId":"a".repeat(26),"rootId":null});
+    let schedule_address = json!({"channelId":"a".repeat(26),"rootId":null});
+    let reserve_schedule = json!({
+        "teamId":"t".repeat(26),
+        "address":schedule_address,
+        "expectedRevision":null,
+        "scheduledAt":1_940_000_000_000_i64,
+        "selected":[]
+    });
     assert_eq!(main.window().label(), sibling.window().label());
     for (view, origin) in [(&sibling, LOCAL), (main, "https://remote.example.test/")] {
         for (command, body) in [
@@ -281,6 +289,34 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
             (
                 "save_composer_draft",
                 json!({"rid":0,"channelId":"a".repeat(26),"rootId":null,"expectedRevision":null,"message":"local"}),
+            ),
+            (
+                "read_schedule_attempt",
+                json!({"rid":0,"teamId":"t".repeat(26),"address":schedule_address}),
+            ),
+            (
+                "reserve_schedule_attempt",
+                json!({"rid":0,"workspace":0,"request":reserve_schedule}),
+            ),
+            (
+                "begin_schedule_verification",
+                json!({"rid":0,"teamId":"t".repeat(26),"address":schedule_address,"id":"i".repeat(26)}),
+            ),
+            (
+                "record_schedule_attempt_missing",
+                json!({"rid":0,"teamId":"t".repeat(26),"address":schedule_address,"id":"i".repeat(26),"mayRecordMissing":true}),
+            ),
+            (
+                "confirm_schedule_attempt",
+                json!({"rid":0,"workspace":0,"receipt":{"id":"i".repeat(26),"userId":"u".repeat(26),"channelId":"a".repeat(26),"rootId":""}}),
+            ),
+            (
+                "refuse_schedule_attempt",
+                json!({"rid":0,"id":"i".repeat(26)}),
+            ),
+            (
+                "release_schedule_dispatch",
+                json!({"rid":0,"reservation":0}),
             ),
             #[cfg(any(target_os = "android", target_os = "macos"))]
             ("open_draft_file_workspace", json!({"rid":0})),
@@ -507,6 +543,23 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
     };
     assert_eq!(read(foreign).unwrap_err(), "unknown_connection");
     assert_eq!(read(first).unwrap_err(), "session_unavailable");
+    for rid in [foreign, first] {
+        for (command, body) in [
+            (
+                "read_schedule_attempt",
+                json!({"rid":rid,"teamId":"t".repeat(26),"address":schedule_address}),
+            ),
+            (
+                "reserve_schedule_attempt",
+                json!({"rid":rid,"workspace":0,"request":reserve_schedule}),
+            ),
+        ] {
+            assert_eq!(
+                invoke(main, command, LOCAL, body).unwrap_err(),
+                "account_unavailable",
+            );
+        }
+    }
     for (rid, expected) in [
         (foreign, "unknown_connection"),
         (first, "session_unavailable"),

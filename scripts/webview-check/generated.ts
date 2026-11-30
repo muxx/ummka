@@ -63,11 +63,13 @@ import { checkOwnDraftEvents } from "./own-draft-events.ts";
 import { checkOwnMembershipEvents } from "./own-membership-events.ts";
 import { checkOwnPresenceIndicator } from "./own-presence-indicator.tsx";
 import { checkOwnStatusWrite } from "./own-status-write.ts";
+import { checkPostAcknowledgements } from "./post-acknowledgements.ts";
 import { checkCollectionRemoval } from "./post-collections.ts";
 import { checkPostContext } from "./post-context.ts";
 import { checkPostMutations } from "./post-mutations.ts";
 import { checkPostReactions } from "./post-reactions.ts";
 import { checkResultTraversal } from "./result-traversal.ts";
+import { checkScheduleAttempt } from "./schedule-attempt.ts";
 import { checkScheduledPosts } from "./scheduled-posts.ts";
 import { checkSidebarDisplaySettings } from "./sidebar-display-settings.ts";
 import {
@@ -1210,8 +1212,19 @@ export async function checkGeneratedRequests(ports: string[]) {
         observed,
       ),
     );
+    await fixtureStep("signed-post-acknowledgements", () =>
+      checkPostAcknowledgements(accountPrefix, userId),
+    );
     await fixtureStep("signed-scheduled-posts", () =>
       checkScheduledPosts(accountPrefix, true),
+    );
+    await fixtureStep("signed-schedule-attempt", () =>
+      checkScheduleAttempt(
+        openAccountRestConnection,
+        prefixed.basePath,
+        userId,
+        observed,
+      ),
     );
     await fixtureStep("signed-stored-schedule", async () => {
       await checkStoredSchedule(origin, userId, observed);

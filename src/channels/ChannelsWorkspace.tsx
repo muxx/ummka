@@ -41,6 +41,7 @@ import { effectiveWorkspacePreferences } from "../mattermost/workspace-preferenc
 import { ArchiveTeamChannelDialog } from "./ArchiveTeamChannelDialog.tsx";
 import { archiveTeamChannelCopy } from "./archive-team-channel-copy.ts";
 import { ChannelBookmarksPanel } from "./ChannelBookmarksPanel.tsx";
+import { useCompactChannelField } from "./ChannelFieldText.tsx";
 import { ChannelFilesPanel } from "./ChannelFilesPanel.tsx";
 import {
   ChannelInformationButton,
@@ -119,8 +120,6 @@ import {
 import { PostActionScope, usePostActionScope } from "./post-action-scope.ts";
 import { showPostArrival } from "./post-arrival.ts";
 import { newestCollectionItems } from "./post-collection.ts";
-import { publishedPostDocument } from "./published-post-document.ts";
-import { compactPostText } from "./published-post-excerpt.ts";
 import {
   capturePublishedReadingOrigin,
   type PublishedLinkLanding,
@@ -3231,13 +3230,7 @@ export function ChannelsWorkspace({
     : text.choose;
   const channelInfoId = useId();
   const topicSource = channel?.deleteAt === 0 ? channel.header : undefined;
-  const channelTopic = useMemo(() => {
-    if (!topicSource?.trim()) return undefined;
-    const topic = compactPostText(
-      publishedPostDocument({ message: topicSource }),
-    );
-    return topic.text ? topic : undefined;
-  }, [topicSource]);
+  const channelTopic = useCompactChannelField(topicSource);
   let channelDescription = "";
   if (channel) {
     const { kind } = channel;
