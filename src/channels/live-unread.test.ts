@@ -306,3 +306,123 @@ test.each(["deleted", "cutoff", "unavailable", "read", "wrongRoot"] as const)(
     expect(unread.getSnapshot().fresh.has(next.id)).toBe(true);
   },
 );
+
+test.each([null, "thread"])(
+  "a signed address starts the first unread episode after an earlier latest response painted its row (root %s)",
+  (rootId) => {
+    const unread = createLiveUnread();
+    const old = post("old", 12);
+    const own = { ...post("own", 12, "me"), rootId };
+    const first = { ...post("first", 12), rootId };
+    const later = { ...post("later", 12), rootId };
+    const cached = { ...post("cached", 5), rootId };
+    const latest = [cached, old, own, first, later];
+    const address = (id: string) => ({ ...event(id), rootId });
+    unread.record([address(own.id)], latest, [old, own], "me", true, true);
+    expect(unread.getSnapshot().fresh.size).toBe(0);
+    unread.record(
+      [address(cached.id), address(own.id), address(old.id)],
+      latest,
+      latest,
+      "me",
+      true,
+      true,
+    );
+    expect(unread.getSnapshot().fresh.size).toBe(0);
+    unread.record([address(first.id)], latest, latest, "me", true, true);
+    expect([...unread.getSnapshot().fresh.keys()]).toEqual([first.id]);
+    unread.record(
+      [address(later.id), address(first.id)],
+      latest,
+      latest,
+      "me",
+      true,
+      true,
+    );
+    expect([...unread.getSnapshot().fresh.keys()]).toEqual([
+      first.id,
+      later.id,
+    ]);
+    unread.readEnd();
+    unread.record(
+      [address(first.id), address(later.id)],
+      latest,
+      latest,
+      "me",
+      true,
+      true,
+    );
+    expect(unread.getSnapshot().fresh.size).toBe(0);
+
+    const openedToEnd = createLiveUnread();
+    openedToEnd.record([address(own.id)], latest, [old, own], "me", true, true);
+    openedToEnd.readEnd();
+    openedToEnd.record(
+      [address(first.id), address(later.id)],
+      latest,
+      latest,
+      "me",
+      true,
+      true,
+    );
+    expect(openedToEnd.getSnapshot().fresh.size).toBe(0);
+  },
+);
+
+test("the first late address still works after 201 candidates across multiple latest pages", () => {
+  const unread = createLiveUnread();
+  const old = post("old", 1);
+  const confirmed = post("confirmed", 2);
+  const own = post("own", 2, "me");
+  unread.record([event(confirmed.id)], [confirmed], [old], "me", true, true);
+  const candidates = Array.from({ length: 201 }, (_, index) =>
+    post(`later${index}`, index + 10),
+  );
+  let before = [confirmed, own];
+  for (let offset = 0; offset < candidates.length; offset += 60) {
+    const received = candidates.slice(offset, offset + 60);
+    unread.record([event(own.id)], received, before, "me", true, true);
+    before = received;
+  }
+  unread.record(
+    [event("later0"), event("later200")],
+    before,
+    before,
+    "me",
+    true,
+    true,
+  );
+  expect([...unread.getSnapshot().fresh.keys()]).toEqual([
+    confirmed.id,
+    "later0",
+    "later200",
+  ]);
+});
+
+test("losing history access clears both the episode and still-unconfirmed candidates", () => {
+  const unread = createLiveUnread();
+  const previous = post("old", 2);
+  const first = post("first", 5);
+  const pending = post("pending", 6);
+  unread.record(
+    [event(first.id)],
+    [first, pending],
+    [previous],
+    "me",
+    true,
+    true,
+  );
+  const delivering = unread.afterReading(true);
+  unread.denyAccess();
+  expect(delivering()).toBe(false);
+  unread.record(
+    [event(pending.id)],
+    [first, pending],
+    [first, pending],
+    "me",
+    true,
+    true,
+  );
+  expect(unread.getSnapshot().boundary.size).toBe(0);
+  expect(unread.getSnapshot().fresh.size).toBe(0);
+});

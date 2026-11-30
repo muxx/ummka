@@ -37,6 +37,11 @@ export function createLiveUnread() {
     if (remaining.size !== state.fresh.size)
       publish({ ...state, fresh: remaining });
   }
+  function finishReading() {
+    atEnd = true;
+    endVisits++;
+    episodePosts.clear();
+  }
   function readable(id: string, { createAt, rootId }: PostStamp) {
     return (
       createAt > cutoff &&
@@ -111,6 +116,7 @@ export function createLiveUnread() {
       const firstAddress = received.findIndex(
         (row) => created.has(row.id) && eligible(row),
       );
+      const hasLatestTail = latest && before.length > 0 && created.size > 0;
       const incoming = new Map<string, PostStamp>();
       const pageIds = new Set(received.map(({ id }) => id));
       for (const [id, stamp] of episodePosts) {
@@ -137,9 +143,13 @@ export function createLiveUnread() {
             episodePosts.set(id, stamp);
             incoming.set(id, stamp);
           } else if (awaitingAddress(id)) episodePosts.delete(id);
-        } else if (foreign && firstAddress >= 0 && index > firstAddress) {
-          // A latest page can commit later posts before their signed notices.
-          // Only the tail after a confirmed new address can supply them.
+        } else if (
+          foreign &&
+          ((firstAddress >= 0 && index > firstAddress) ||
+            (hasLatestTail && createAt >= knownTail))
+        ) {
+          // A signed refresh can commit the new tail before its posted notices.
+          // Keep the candidates until their own notices confirm the episode.
           episodePosts.set(id, { rootId, createAt });
         }
       }
@@ -170,10 +180,12 @@ export function createLiveUnread() {
       } else if (changed) publish({ boundary, fresh });
     },
     readEnd() {
-      atEnd = true;
-      endVisits++;
-      episodePosts.clear();
+      finishReading();
       dismissJump();
+    },
+    denyAccess() {
+      finishReading();
+      publish(empty);
     },
     dismissJump,
   };

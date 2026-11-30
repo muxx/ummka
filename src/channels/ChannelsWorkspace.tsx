@@ -2937,6 +2937,8 @@ export function ChannelsWorkspace({
           threadAtEnd,
         );
       if (outcome === "forbidden") {
+        channelUnread.denyAccess();
+        threadUnread.denyAccess();
         if (inbox.visible) {
           const previous = channelHistoryAccess.get(eventChannel);
           channelHistoryAccess.set(eventChannel, {

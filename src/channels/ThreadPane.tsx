@@ -622,6 +622,9 @@ function ThreadContent({
   const { titleDate } = time;
   const hour12 = time.clock.resolvedOptions().hour12 === true;
   const live = useLiveUnread(liveUnread, outgoing.messages);
+  useLayoutEffect(() => {
+    if (state.unavailable) liveUnread?.denyAccess();
+  }, [liveUnread, state.unavailable]);
   if (inaccessible && !deletedRoot)
     return (
       <p className="timeline-empty" role="alert">
