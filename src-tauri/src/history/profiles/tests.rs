@@ -609,6 +609,156 @@ fn bot_description_follows_full_observations_and_survives_reopening() {
 }
 
 #[test]
+fn exact_denial_removes_profile_and_username_across_connections_and_restarts() {
+    let root = tempdir().unwrap();
+    let mut first = open(root.path());
+    let mut second = open(root.path());
+    let mut bot = person(1, Some(100));
+    bot.is_bot = true;
+    bot.bot_description = Some("Confirmed description".into());
+    let neighbor = person(2, Some(100));
+    store(&mut first, &[bot.clone(), neighbor.clone()]).unwrap();
+    let older_success = first.begin_profile_load().unwrap();
+    let later_denial = second.begin_profile_load().unwrap();
+    assert_eq!(second.deny_profile(later_denial, &bot.id).unwrap(), None);
+    let query = lookup(&[&bot.id, &neighbor.id], &[&bot.username]);
+    let later = open(root.path()).read_profiles(&query).unwrap();
+    assert!(!later.profiles.contains_key(&bot.id));
+    assert!(!later.usernames.contains_key(&bot.username));
+    assert!(later.profiles.contains_key(&neighbor.id));
+
+    // A later completion can carry a higher server revision and still predate the refusal.
+    let mut stale = bot.clone();
+    stale.update_at = Some(200);
+    let profile = first
+        .store_profiles(older_success, vec![stale.clone()])
+        .unwrap();
+    assert!(profile.is_empty());
+    let mut partial = bot.clone();
+    partial.update_at = None;
+    assert!(store(&mut first, &[partial]).unwrap().is_empty());
+    assert_eq!(open(root.path()).read_profiles(&query).unwrap(), later);
+
+    // Restoring visibility requires a new versioned observation. Its server
+    // revision is deliberately lower than the stale request's response.
+    let later_visible = first.begin_profile_load().unwrap();
+    let before_restore = second.begin_profile_load().unwrap();
+    let second_denial = first.begin_profile_load().unwrap();
+    assert_eq!(first.deny_profile(second_denial, &bot.id).unwrap(), None);
+    let mut restored = bot.clone();
+    restored.bot_description = Some("Currently visible description".into());
+    let accepted = store(&mut second, &[restored]).unwrap().remove(0);
+    assert_eq!(
+        first
+            .store_profiles(later_visible, vec![stale.clone()])
+            .unwrap(),
+        vec![accepted.clone()]
+    );
+    assert_eq!(
+        first.store_profiles(before_restore, vec![stale]).unwrap(),
+        vec![accepted.clone()]
+    );
+    assert_eq!(
+        open(root.path()).read_profiles(&query).unwrap().profiles[&bot.id],
+        accepted
+    );
+
+    let outsider = Account::new(URL, "nnnnnnnnnnnnnnnnnnnnnnnnnn").unwrap();
+    let other_directory = tempdir().unwrap();
+    let mut outside = AccountHistory::open(other_directory.path(), &outsider).unwrap();
+    let visible = store(&mut outside, &[bot.clone()]).unwrap().remove(0);
+    let goodbye = first.begin_profile_load().unwrap();
+    first.deny_profile(goodbye, &bot.id).unwrap();
+    assert_eq!(
+        outside.read_profiles(&query).unwrap().profiles[&bot.id],
+        visible
+    );
+}
+
+#[test]
+fn a_delayed_denial_cannot_erase_a_newer_grant_even_with_an_older_server_revision() {
+    let root = tempdir().unwrap();
+    let mut first = open(root.path());
+    let mut second = open(root.path());
+    let initial = person(1, Some(200));
+    let accepted = store(&mut first, &[initial.clone()]).unwrap().remove(0);
+    let denial = first.begin_profile_load().unwrap();
+    let mut newer = initial.clone();
+    newer.update_at = Some(100);
+    assert_eq!(
+        store(&mut second, &[newer]).unwrap(),
+        vec![accepted.clone()]
+    );
+    assert_eq!(
+        first.deny_profile(denial, &initial.id).unwrap(),
+        Some(accepted.clone())
+    );
+    assert_eq!(
+        first
+            .read_profiles(&lookup(&[&initial.id], &[]))
+            .unwrap()
+            .profiles[&initial.id],
+        accepted
+    );
+}
+
+#[test]
+fn upgrades_published_profile_and_schedule_databases_to_the_visibility_schema() {
+    let attempted = "g".repeat(26);
+    for version in [55, 56, 57] {
+        let root = tempdir().unwrap();
+        let previous = &MIGRATIONS[..version];
+        let mut old = HistoryDatabase::open_with(root.path(), URL, previous).unwrap();
+        let owner = old.restore(&account()).unwrap();
+        old.write(&owner, |tx| {
+            tx.execute(
+                "INSERT INTO channel_profile(id,username,first_name,last_name,nickname,position,update_at,is_bot,is_guest,remote_username)
+                 VALUES(?1,'build','Build','Bot','','',100,1,0,'')",
+                [ME],
+            )?;
+            if version >= 56 {
+                tx.execute("UPDATE channel_profile SET bot_description='Stored description' WHERE id=?1", [ME])?;
+            }
+            tx.execute(
+                "INSERT INTO schedule_attempt(channel_id,root_id,id,team_id,direct,scheduled_at,selected,file_ids,checked_missing)
+                 VALUES (lower(hex(randomblob(13))),'',?1,lower(hex(randomblob(13))),0,1800000,'[]','[]',1)",
+                [&attempted],
+            )?;
+            if version == 57 {
+                tx.execute("UPDATE schedule_attempt SET manual_selected_at=1750000 WHERE id=?1", [&attempted])?;
+            }
+            Ok(())
+        }).unwrap();
+        drop(old);
+        let query = lookup(&[ME], &["build"]);
+        let mut current = open(root.path());
+        assert_eq!(current.owner.generation, owner.generation);
+        let row = current.read_profiles(&query).unwrap();
+        assert_eq!(row.usernames["build"], ME);
+        assert_eq!(
+            row.profiles[ME].bot_description.as_deref(),
+            (version >= 56).then_some("Stored description")
+        );
+        let attempt = current.read(|tx| {
+            tx.query_row("SELECT checked_missing,scheduled_at,manual_selected_at FROM schedule_attempt WHERE id=?1",
+                [&attempted], |row| Ok((row.get::<_, bool>(0)?, row.get::<_, i64>(1)?, row.get::<_, Option<i64>>(2)?)))
+        }).unwrap();
+        assert_eq!(attempt, (true, 1800000, (version == 57).then_some(1750000)));
+        let ticket = current.begin_profile_load().unwrap();
+        current.deny_profile(ticket, ME).unwrap();
+        drop(current);
+        assert!(matches!(
+            HistoryDatabase::open_with(root.path(), URL, previous),
+            Err(HistoryError::UnsupportedSchema)
+        ));
+        assert_eq!(
+            open(root.path()).read_profiles(&query).unwrap(),
+            ProfileLookup::default()
+        );
+    }
+}
+
+#[test]
 fn migrates_populated_profiles_through_format_56_and_preserves_new_values_from_old_clients() {
     for version in [54, 55] {
         let root = tempdir().unwrap();
@@ -716,9 +866,10 @@ fn indexed_reads_cover_the_visible_subset_at_workspace_sizes() {
         );
     }
     db.read(|tx| {
-        for (sql, index) in [
-            (BY_ID, "PRIMARY KEY"),
-            (BY_NAME, "channel_profile_by_username"),
+        for (sql, table, index) in [
+            (BY_ID, "channel_profile", "PRIMARY KEY"),
+            (BY_NAME, "channel_profile", "channel_profile_by_username"),
+            (VISIBILITY, "channel_profile_visibility", "PRIMARY KEY"),
         ] {
             let mut query = tx.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
             let plan = query
@@ -726,7 +877,7 @@ fn indexed_reads_cover_the_visible_subset_at_workspace_sizes() {
                 .collect::<rusqlite::Result<Vec<_>>>()?
                 .join(" ");
             assert!(
-                plan.contains("SEARCH channel_profile USING") && plan.contains(index),
+                plan.contains(&format!("SEARCH {table} USING")) && plan.contains(index),
                 "{plan}"
             );
             assert!(!plan.contains("TEMP B-TREE"), "{plan}");

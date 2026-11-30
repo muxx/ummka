@@ -667,7 +667,11 @@ export async function openAccountRestConnection(
     );
   }
   const profileLoad = {
-    begin: () => invoke<number>("begin_channel_profile_load", { rid }),
+    begin: (exactId?: string) =>
+      invoke<number>(
+        "begin_channel_profile_load",
+        exactId === undefined ? { rid } : { rid, exactId },
+      ),
     store: (load: number, profiles: ChannelProfile[]) =>
       invoke<ChannelProfile[]>("store_channel_profiles", {
         rid,
@@ -1177,7 +1181,7 @@ export async function openAccountRestConnection(
           throw TypeError("Invalid Mattermost profile ID.");
         return refreshNavigation(
           active,
-          profileLoad.begin,
+          () => profileLoad.begin(id),
           () =>
             readConversationRecipient(
               new UsersApi(config),
@@ -1186,13 +1190,12 @@ export async function openAccountRestConnection(
               active,
             ),
           async (load, profile) => {
-            if (!profile) {
-              await profileLoad.cancel(load);
-              return null;
-            }
-            const [stored] = await profileLoad.store(load, [profile]);
-            if (stored?.id !== id) throw "invalid_directory";
-            return stored;
+            const [stored] = await profileLoad.store(
+              load,
+              profile ? [profile] : [],
+            );
+            if (stored && stored.id !== id) throw "invalid_directory";
+            return stored ?? null;
           },
           profileLoad.cancel,
         );

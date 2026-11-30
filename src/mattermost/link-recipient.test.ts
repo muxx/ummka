@@ -225,6 +225,7 @@ test("a visible profile reserves its observation before the exact GET and return
   const pending = account.refreshVisiblePerson(id);
   expect(invoke).toHaveBeenLastCalledWith("begin_channel_profile_load", {
     rid: 12,
+    exactId: id,
   });
   expect(getUser).not.toHaveBeenCalled();
   ticket.resolve(42);
@@ -251,8 +252,31 @@ test("a visible profile reserves its observation before the exact GET and return
   ]);
 });
 
-test.each([403, 404, "wrong identity"] as const)(
-  "an exact visible profile %s discards its observation without storing rows",
+test.each([403, 404] as const)(
+  "an exact visible profile %s records only the requested identity as unavailable",
+  async (status) => {
+    const { users, fetchApi } = fixture({ id: "different-error" }, status);
+    const wire = users.getUserRaw.bind(users);
+    vi.spyOn(UsersApi.prototype, "getUserRaw").mockImplementation(wire);
+    vi.mocked(invoke)
+      .mockResolvedValueOnce(12)
+      .mockResolvedValueOnce(42)
+      .mockResolvedValueOnce([]);
+    const account = await openAccountRestConnection(basePath, id);
+    await expect(account.refreshVisiblePerson(id)).resolves.toBeNull();
+    expect(fetchApi).toHaveBeenCalledExactlyOnceWith(
+      `${basePath}/api/v4/users/${id}`,
+      expect.objectContaining({ method: "GET" }),
+    );
+    expect(vi.mocked(invoke).mock.calls.slice(1)).toEqual([
+      ["begin_channel_profile_load", { rid: 12, exactId: id }],
+      ["store_channel_profiles", { rid: 12, load: 42, profiles: [] }],
+    ]);
+  },
+);
+
+test.each([500, "wrong identity"] as const)(
+  "an exact visible profile %s discards its observation without treating it as a denial",
   async (status) => {
     const { users, fetchApi } = fixture(
       { ...row, id: "b".repeat(26) },
@@ -262,13 +286,12 @@ test.each([403, 404, "wrong identity"] as const)(
     vi.spyOn(UsersApi.prototype, "getUserRaw").mockImplementation(wire);
     vi.mocked(invoke).mockResolvedValueOnce(12).mockResolvedValueOnce(42);
     const account = await openAccountRestConnection(basePath, id);
-    const pending = account.refreshVisiblePerson(id);
-    if (status === "wrong identity")
-      await expect(pending).rejects.toThrow(TypeError);
-    else await expect(pending).resolves.toBeNull();
+    await expect(account.refreshVisiblePerson(id)).rejects.toThrow(
+      status === "wrong identity" ? TypeError : ResponseError,
+    );
     expect(fetchApi).toHaveBeenCalledOnce();
     expect(vi.mocked(invoke).mock.calls.slice(1)).toEqual([
-      ["begin_channel_profile_load", { rid: 12 }],
+      ["begin_channel_profile_load", { rid: 12, exactId: id }],
       ["cancel_channel_profile_load", { rid: 12, load: 42 }],
     ]);
   },
@@ -306,7 +329,7 @@ test.each(["source closure", "account switch", "sign-out"] as const)(
       owner === "source closure" ? "source closed" : "cancelled",
     );
     expect(vi.mocked(invoke).mock.calls.slice(1)).toEqual([
-      ["begin_channel_profile_load", { rid: 12 }],
+      ["begin_channel_profile_load", { rid: 12, exactId: id }],
       ...(owner === "source closure"
         ? []
         : [

@@ -51,6 +51,13 @@ const BY_ID: &str = "SELECT id, username, first_name, last_name, nickname, posit
     delete_at, last_picture_update, is_bot, is_guest, remote_username, name_observation, time_zone, bot_description
     FROM channel_profile WHERE id = ?1";
 const BY_NAME: &str = "SELECT id FROM channel_profile WHERE username = ?1 LIMIT 2";
+const VISIBILITY: &str =
+    "SELECT granted_observation, denied_observation FROM channel_profile_visibility WHERE id = ?1";
+const GRANT: &str = "INSERT INTO channel_profile_visibility(id, granted_observation) VALUES (?1, ?2)
+    ON CONFLICT(id) DO UPDATE SET granted_observation = max(granted_observation, excluded.granted_observation)";
+const DENY: &str = "INSERT INTO channel_profile_visibility(id, denied_observation) VALUES (?1, ?2)
+    ON CONFLICT(id) DO UPDATE SET denied_observation = max(denied_observation, excluded.denied_observation)
+    RETURNING granted_observation";
 const UPSERT: &str = "INSERT INTO channel_profile(id, username, first_name, last_name, nickname, position,
     update_at, delete_at, last_picture_update, is_bot, is_guest, remote_username, name_observation, time_zone, bot_description)
     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
@@ -118,6 +125,29 @@ impl AccountHistory {
         })
     }
 
+    pub(crate) fn deny_profile(
+        &mut self,
+        load: ProfileLoad,
+        id: &str,
+    ) -> Result<Option<ChannelProfile>, HistoryError> {
+        if self.owner != load.owner {
+            return Err(HistoryError::StaleOwner);
+        }
+        if !is_mattermost_id(id) {
+            return Err(HistoryError::InvalidDirectory);
+        }
+        self.write(|tx| {
+            let granted: i64 = tx.query_row(DENY, params![id, load.order], |row| row.get(0))?;
+            if granted > load.order {
+                return tx
+                    .query_row(BY_ID, [id], ChannelProfile::from_row)
+                    .optional();
+            }
+            tx.execute("DELETE FROM channel_profile WHERE id = ?1", [id])?;
+            Ok(None)
+        })
+    }
+
     pub(crate) fn store_profiles(
         &mut self,
         load: ProfileLoad,
@@ -137,9 +167,28 @@ impl AccountHistory {
             let mut insert = tx.prepare_cached(UPSERT)?;
             let mut update_observed = tx.prepare_cached(UPDATE_OBSERVED_FIELDS)?;
             let mut by_id = tx.prepare_cached(BY_ID)?;
+            let mut visibility = tx.prepare_cached(VISIBILITY)?;
+            let mut grant = tx.prepare_cached(GRANT)?;
             let mut observed = Vec::with_capacity(rows.len());
             for mut profile in rows {
                 let order = profile.update_at.map(|_| load.order);
+                let (granted, denied): (i64, i64) = visibility
+                    .query_row([&profile.id], |row| Ok((row.get(0)?, row.get(1)?)))
+                    .optional()?
+                    .unwrap_or_default();
+                if load.order <= denied || (order.is_none() && denied > granted) {
+                    if let Some(current) = by_id
+                        .query_row([&profile.id], ChannelProfile::from_row)
+                        .optional()?
+                    {
+                        observed.push(current);
+                    }
+                    continue;
+                }
+                // A signed full observation confirms visibility independently of update_at.
+                if let Some(order) = order {
+                    grant.execute(params![profile.id, order])?;
+                }
                 let inserted = insert.execute(params![
                     profile.id,
                     profile.username,
