@@ -155,7 +155,7 @@ export async function checkCardImageFrames(port: string) {
       "closed",
     );
     const failed = await account.openCardImageView(cardFrameTarget);
-    await command(account, "arm", "post");
+    await command(account, "arm-failing-post", "post");
     const failures = Promise.all([
       rejected(failed.readFrame(initial), "unexpectedStatus"),
       rejected(
@@ -176,17 +176,27 @@ export async function checkCardImageFrames(port: string) {
     // An explicit retry opens a new observation of the same visible version.
     const a = await account.openCardImageView(cardFrameTarget);
     const b = await account.openCardImageView(cardFrameTarget);
-    const [png, jpeg] = await Promise.all([
-      a.readFrame(initial),
-      a.readFrame({
-        ...initial,
-        role: "thumbnail",
-        maxWidth: 12,
-        maxHeight: 24,
-      }),
-    ]);
-    checkPng(png);
-    checkJpeg(jpeg, 12, 24);
+    await command(account, "arm", "post");
+    const cold = new AbortController();
+    const firstSlot = rejected(a.readFrame(initial, cold.signal), "cancelled");
+    await command(account, "wait", "post");
+    const secondSlot = a.readFrame({
+      ...initial,
+      role: "thumbnail",
+      maxWidth: 12,
+      maxHeight: 24,
+    });
+    cold.abort("cancelled");
+    await firstSlot;
+    const awaitingPost = await command(account);
+    check(
+      Object.keys(awaitingPost.files).length === 0,
+      "A role delivered before the shared exact post response",
+    );
+    await command(account, "release", "post");
+    checkJpeg(await secondSlot, 12, 24);
+    await command(account, "closed", "post");
+    checkPng(await a.readFrame(initial));
     checkPng(await a.readFrame(initial));
     check(
       (await a.readFrame({ ...initial, role: "footerIcon" })) === null,
@@ -196,7 +206,7 @@ export async function checkCardImageFrames(port: string) {
     const first = await command(account);
     check(
       first.posts === 2 && first.files.a === 2 && first.files.b === 1,
-      "Rerender or second role repeated the signed GET",
+      `Cancelling the first slot or rerendering repeated the exact GET: ${JSON.stringify(first)}`,
     );
 
     checkJpeg(await b.readFrame({ ...initial, card: 1 }));
@@ -207,6 +217,18 @@ export async function checkCardImageFrames(port: string) {
       (await command(account)).posts === 3,
       "Two views must independently confirm the post",
     );
+
+    const closing = await account.openCardImageView(cardFrameTarget);
+    await command(account, "arm", "post");
+    const closedBeforeDecode = rejected(
+      closing.readFrame(initial),
+      "cancelled",
+    );
+    await command(account, "wait", "post");
+    await closing.close();
+    await closedBeforeDecode;
+    // No fixture reply is released: closing the view must end the signed GET itself.
+    await command(account, "closed", "post");
 
     const stop = new AbortController();
     await command(account, "arm", "a");
@@ -296,9 +318,17 @@ export async function checkCardImageFrames(port: string) {
     await command(account, "arm", "b");
     // The native retirement may reach the read callback before the JS sign-out reply.
     const retired = rejected(retiring.readFrame(edited), "cancelled", "closed");
-    const before = await command(account, "wait", "b");
+    await command(account, "wait", "b");
+    const warming = await account.openCardImageView(cardFrameRetiringTarget);
+    await command(account, "arm", "post");
+    const retiredPost = rejected(
+      warming.readFrame(edited),
+      "cancelled",
+      "closed",
+    );
+    const before = await command(account, "wait", "post");
     check(
-      before.posts === 6 &&
+      before.posts === 8 &&
         before.files.a === 5 &&
         before.files.b === 8 &&
         before.files.u === 1 &&
@@ -310,7 +340,8 @@ export async function checkCardImageFrames(port: string) {
       (await account.signOutOnDevice()) === "removed",
       "Account did not retire",
     );
-    await retired;
+    await Promise.all([retired, retiredPost]);
+    await command(peer, "owner-post-closed");
     await rejected(retiring.readFrame(edited), "cancelled");
     await rejected(
       account.openCardImageView(cardFrameRetiringTarget),

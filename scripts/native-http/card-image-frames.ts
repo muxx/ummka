@@ -24,6 +24,7 @@ const files = new Map([
   ["u", { type: "image/bmp", bytes: bmp }],
 ]);
 type Hold = {
+  failPost: boolean;
   reply?: () => void;
   arrived: Promise<void>;
   arrive: () => void;
@@ -65,11 +66,10 @@ export function cardImageFrames() {
     }
     function deferReply(slot: string, reply: () => void) {
       const hold = state?.holds.get(slot);
-      if (!hold) {
+      if (!hold || hold.reply) {
         reply();
         return;
       }
-      assert(!hold.reply);
       hold.reply = reply;
       res.once("close", hold.close);
       hold.arrive();
@@ -78,11 +78,12 @@ export function cardImageFrames() {
       const action = url.searchParams.get("action");
       const slot = url.searchParams.get("slot") ?? "";
       if (action === "edit") state.version++;
-      if (action === "arm") {
+      if (action === "arm" || action === "arm-failing-post") {
         assert((slot === "post" || files.has(slot)) && !state.holds.has(slot));
         const arrived = deferred();
         const closed = deferred();
         state.holds.set(slot, {
+          failPost: action === "arm-failing-post",
           arrived: arrived.promise,
           arrive: arrived.resolve,
           closed: closed.promise,
@@ -98,6 +99,14 @@ export function cardImageFrames() {
           await hold.closed;
           state.holds.delete(slot);
         }
+      }
+      if (action === "owner-post-closed") {
+        assert.equal(name, "card-frames-peer");
+        const owner = routes.get("card-frames");
+        const hold = owner?.holds.get("post");
+        assert(hold);
+        await hold.closed;
+        owner?.holds.delete("post");
       }
       json({ posts: state.posts, files: state.files });
       return true;
@@ -115,7 +124,7 @@ export function cardImageFrames() {
     assert.equal(url.search, "");
     if (collection === "posts") {
       state.posts++;
-      if (state.holds.has("post")) {
+      if (state.holds.get("post")?.failPost) {
         deferReply("post", () => json({}, 503));
         return true;
       }
@@ -132,21 +141,23 @@ export function cardImageFrames() {
         return `https://${req.headers.host}/${name}/api/v4/files/${slot.repeat(26)}`;
       }
       const flip = state.version > 41;
-      json({
-        id,
-        channel_id: target.channelId,
-        delete_at: 0,
-        update_at: state.version,
-        props: {
-          attachments: [
-            { image_url: image(flip ? "b" : "a"), thumb_url: image("b") },
-            { image_url: image(flip ? "a" : "b") },
-            { image_url: image("u") },
-            { image_url: image("m") },
-          ],
-        },
-        metadata: { embeds: [{ type: "message_attachment" }] },
-      });
+      deferReply("post", () =>
+        json({
+          id,
+          channel_id: target.channelId,
+          delete_at: 0,
+          update_at: state.version,
+          props: {
+            attachments: [
+              { image_url: image(flip ? "b" : "a"), thumb_url: image("b") },
+              { image_url: image(flip ? "a" : "b") },
+              { image_url: image("u") },
+              { image_url: image("m") },
+            ],
+          },
+          metadata: { embeds: [{ type: "message_attachment" }] },
+        }),
+      );
       return true;
     }
     assert.equal(collection, "files");
