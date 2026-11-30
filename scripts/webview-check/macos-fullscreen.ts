@@ -19,6 +19,7 @@ export const fullscreenPointerSteps = [
   "fullscreen-pointer-reveal",
   "fullscreen-pointer-hide",
   "fullscreen-pointer-restore",
+  "fullscreen-key-check",
 ] as const;
 type FullscreenPointerStep = (typeof fullscreenPointerSteps)[number];
 
@@ -58,6 +59,11 @@ async function prepareFullscreenPointer(directory: string) {
       original = undefined;
     }
     async function pointer(step: FullscreenPointerStep) {
+      if (step === "fullscreen-key-check") {
+        assert(original, "No foreground fullscreen fixture owns key input");
+        await move("key");
+        return;
+      }
       if (step === "fullscreen-pointer-restore") {
         assert(original, "No captured fullscreen pointer position");
         return restore();
@@ -167,6 +173,15 @@ export async function checkMacFullscreen(
         .filter((line) => line.startsWith("UMMKA_WEBVIEW_STEP "))
         .at(-1);
       if (output.includes("UMMKA_WEBVIEW_CHECK FAIL")) {
+        console.log(
+          output
+            .filter(
+              (line) =>
+                line.startsWith("UMMKA_FULLSCREEN_FOCUS") ||
+                /UMMKA_WEBVIEW_STEP.*fullscreen/u.test(line),
+            )
+            .join("\n"),
+        );
         const trace = (await readFile(stderr, "utf8")).match(
           /^WebView check stopped at (fail=.*)$/mu,
         );
@@ -178,6 +193,15 @@ export async function checkMacFullscreen(
         );
       }
       if (output.includes("UMMKA_WEBVIEW_CHECK fullscreen-chrome")) {
+        console.log(
+          output
+            .filter(
+              (line) =>
+                line.startsWith("UMMKA_FULLSCREEN_FOCUS") ||
+                /UMMKA_WEBVIEW_STEP.*fullscreen/u.test(line),
+            )
+            .join("\n"),
+        );
         assert(driver, "No native fullscreen input was delivered");
         driver.verify();
         console.log(

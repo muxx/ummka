@@ -126,6 +126,24 @@ pub(crate) async fn check_system_post_window<R: Runtime>(
     prepare: bool,
 ) -> Result<Observation, String> {
     let scenario = std::env::var("UMMKA_CHECK_SCENARIO").unwrap_or_default();
+    if scenario == "fullscreen-chrome" && !prepare && window.label() == "main" {
+        return on_main(window, |app, window| {
+            let state = Observation::read(app, window);
+            let key_number = app.keyWindow().map(|value| value.windowNumber());
+            let main_number = app.mainWindow().map(|value| value.windowNumber());
+            let first = window.firstResponder();
+            let responder = first.as_deref().map(|value| value.class().name().to_string_lossy());
+            println!(
+                "UMMKA_FULLSCREEN_FOCUS window={} active={} key={} own_main={} key_number={key_number:?} main_number={main_number:?} responder={responder:?}",
+                state.number,
+                state.active,
+                state.key,
+                window.isMainWindow()
+            );
+            Ok(state)
+        })
+        .await;
+    }
     let mode = Mode::for_scenario(&scenario).ok_or("not a system link window fixture")?;
     if window.label() != "main" {
         return Err("not the fixture's main window".into());

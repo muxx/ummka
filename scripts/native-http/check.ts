@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
+import { get } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -17,11 +18,12 @@ assert(
 );
 const workspaceBackOnly = process.argv[3] === "workspace-back";
 const inboxOnly = process.argv[3] === "thread-inbox";
-const fullSuite = !workspaceBackOnly && !inboxOnly;
+const fullscreenFocus = process.argv[3] === "fullscreen-focus";
+const fullSuite = !workspaceBackOnly && !inboxOnly && !fullscreenFocus;
 assert(
   process.argv.length === 3 ||
     (process.argv.length === 4 && platform === "macos" && !fullSuite),
-  "expected optionally 'workspace-back' or 'thread-inbox' for macOS",
+  "expected optionally 'workspace-back', 'thread-inbox' or 'fullscreen-focus' for macOS",
 );
 const dir = await mkdtemp(join(tmpdir(), "ummka-http-"));
 const external =
@@ -29,6 +31,29 @@ const external =
 try {
   const fixture = await startFixture(dir, external?.receipt);
   try {
+    if (fullscreenFocus) {
+      await new Promise<void>((resolve, reject) => {
+        get(
+          {
+            host: "127.0.0.1",
+            port: fixture.webviewPorts[1],
+            ca: fixture.ca,
+            path: "/api/v4/system/ping?step=before",
+            signal: AbortSignal.timeout(3000),
+          },
+          (response) => {
+            response.resume();
+            if (response.statusCode === 204) resolve();
+            else
+              reject(
+                Error(
+                  `Could not establish zero fixture connections: ${response.statusCode}`,
+                ),
+              );
+          },
+        ).on("error", reject);
+      });
+    }
     const config = await buildWebviewFixture(
       dir,
       fixture.webviewPorts,
@@ -84,7 +109,12 @@ try {
             registerFullscreenPointer: fixture.onMacFullscreenPointerReady,
             progress: fixture.webviewProgress,
           },
-          { workspaceBackOnly, inboxOnly, externalHandoff: external !== null },
+          {
+            workspaceBackOnly,
+            inboxOnly,
+            fullscreenFocus,
+            externalHandoff: external !== null,
+          },
         );
       } catch (error) {
         console.error("macOS WebView fixture:", fixture.webviewProgress());

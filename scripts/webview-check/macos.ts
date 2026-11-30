@@ -199,10 +199,12 @@ export async function checkMacWebview(
     workspaceBackOnly,
     inboxOnly,
     externalHandoff,
+    fullscreenFocus,
   }: {
     workspaceBackOnly: boolean;
     inboxOnly: boolean;
     externalHandoff: boolean;
+    fullscreenFocus: boolean;
   },
 ) {
   const keychain = join(dir, "sessions.keychain-db");
@@ -264,6 +266,12 @@ export async function checkMacWebview(
         UMMKA_CHECK_SEED_ACCOUNTS: scope,
         UMMKA_CHECK_CACHE_EXPORT_PORT: port,
       });
+    if (fullscreenFocus) {
+      assert(isGitHubHostedMac(process.platform, env));
+      await seed(undefined, "secondary");
+      await checkMacFullscreen(dir, env, fixture.registerFullscreenPointer);
+      return;
+    }
     const cachedPort =
       !workspaceBackOnly && !inboxOnly
         ? await seedCachedExport(dir, seed)

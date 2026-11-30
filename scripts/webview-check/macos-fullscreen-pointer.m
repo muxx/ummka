@@ -48,6 +48,15 @@ int main(int argc, char **argv) {
         CGPoint inside = CGPointMake(CGRectGetMidX(display), CGRectGetMidY(display));
         CGPoint top = CGPointMake(inside.x, CGRectGetMinY(display) + 1);
         CGPoint current = location();
+        if (strcmp(argv[2], "key") == 0 && argc == 3) {
+            CGEventRef down = CGEventCreateKeyboardEvent(NULL, 123, true);
+            CGEventRef up = CGEventCreateKeyboardEvent(NULL, 123, false);
+            CGEventPost(kCGHIDEventTap, down);
+            CGEventPost(kCGHIDEventTap, up);
+            CFRelease(up);
+            CFRelease(down);
+            return 0;
+        }
         if (strcmp(argv[2], "start") == 0 && argc == 3) {
             move(inside);
             printf("%.2f %.2f\n", current.x, current.y);

@@ -1,0 +1,31 @@
+name: Diagnostic 0644 native focus
+on:
+  push:
+    branches: [diagnostic/rfc-0644-native-focus]
+
+permissions:
+  contents: read
+
+jobs:
+  native-focus:
+    runs-on: macos-26
+    timeout-minutes: 18
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896644e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          env-vars: DEVELOPER_DIR
+          cache-bin: false
+          save-if: false
+      - run: npm ci
+      - name: Observe AppKit key and main windows, then post a global key to Search
+        run: node scripts/native-http/check.ts macos fullscreen-focus

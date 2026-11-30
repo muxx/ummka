@@ -35,7 +35,6 @@ export async function checkFullscreenChrome(
         );
         if (
           document.visibilityState !== "visible" ||
-          !document.hasFocus() ||
           state.mode !== expected ||
           Boolean(mark) !== (expected === "fullscreen") ||
           (await window.isFullscreen()) !== (expected !== "windowed")
@@ -71,12 +70,46 @@ export async function checkFullscreenChrome(
       },
       { container: host, timeout: 8500 },
     );
+  async function physicalKeyboard(label: string) {
+    await fixtureStep(`fullscreen-key-${label}`, async () => {
+      const native = await invoke("check_system_post_window", {
+        prepare: false,
+      });
+      let received = false;
+      const loaded = (event: KeyboardEvent) => {
+        if (
+          event.isTrusted &&
+          event.key === "ArrowLeft" &&
+          event.target === search
+        ) {
+          received = true;
+          event.preventDefault();
+        }
+      };
+      search.addEventListener("keydown", loaded);
+      try {
+        await pointer("fullscreen-key-check");
+        await waitFor(
+          () => {
+            if (!received)
+              throw Error(
+                `The global key did not reach Search; AppKit=${JSON.stringify(native)} document.hasFocus=${document.hasFocus()}`,
+              );
+          },
+          { container: host, timeout: 2000 },
+        );
+      } finally {
+        search.removeEventListener("keydown", loaded);
+      }
+    });
+  }
   let claimed = false;
   try {
     await pointer("fullscreen-pointer-start");
     claimed = true;
     search.focus({ preventScroll: true });
     let revision = await visual("windowed");
+    await physicalKeyboard("initial");
     for (const theme of ["light", "dark"] as const) {
       applyPalette(html, theme, resolvePalette(theme));
       const transition = async (
@@ -89,6 +122,7 @@ export async function checkFullscreenChrome(
           const next = await visual(mode);
           if (next <= revision) throw Error(`AppKit did not publish ${mode}`);
           revision = next;
+          await physicalKeyboard(`${label}-${theme}`);
         });
       };
       await transition("enter", "fullscreen", () => window.setFullscreen(true));
