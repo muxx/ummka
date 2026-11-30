@@ -1,11 +1,9 @@
 import {
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
-  useState,
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
@@ -13,6 +11,7 @@ import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { channelFavoriteCopy } from "./channel-favorite-copy.ts";
 import type { SidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import type { ReportWorkspaceFeedback } from "./WorkspaceFeedback.tsx";
 
 type Connection = Pick<WorkspaceConnection, "moveSidebarChannels">;
 type Operation = {
@@ -61,6 +60,7 @@ export function useChannelFavorites({
   catalog,
   confirmedCatalog,
   language,
+  reportFeedback,
 }: {
   connection: Connection;
   teamId: string;
@@ -69,6 +69,7 @@ export function useChannelFavorites({
   catalog: SidebarCategoryCatalog;
   confirmedCatalog: TeamSidebar | null;
   language: EntryLanguage;
+  reportFeedback: ReportWorkspaceFeedback;
 }) {
   const text = channelFavoriteCopy[language];
   const { memberships, destinations } = useMemo(() => {
@@ -97,35 +98,10 @@ export function useChannelFavorites({
   useLayoutEffect(() => {
     current.current = { online, text };
   });
-  const [notice, setNotice] = useState<{
-    owner: Owner;
-    text: string;
-    success: boolean;
-    shown: boolean;
-    sequence: number;
-  } | null>(null);
-  useEffect(() => {
-    if (!notice?.shown) return;
-    const timer = window.setTimeout(
-      () =>
-        setNotice((current) =>
-          current === notice ? { ...notice, shown: false } : current,
-        ),
-      2600,
-    );
-    return () => window.clearTimeout(timer);
-  }, [notice]);
   const notify = useCallback(
-    (message: string, success = false) => {
-      setNotice((previous) => ({
-        owner,
-        text: message,
-        success,
-        shown: true,
-        sequence: (previous?.sequence ?? 0) + 1,
-      }));
-    },
-    [owner],
+    (message: string, success = false) =>
+      reportFeedback(message, { check: success }),
+    [reportFeedback],
   );
 
   useLayoutEffect(() => {
@@ -321,6 +297,5 @@ export function useChannelFavorites({
   return {
     action,
     openMenu: catalog.readAssignments,
-    notice: notice?.owner === owner ? notice : null,
   };
 }

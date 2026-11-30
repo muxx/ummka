@@ -7,47 +7,6 @@ import "./archive-channel-dialog.css";
 import "./create-team-channel.css";
 import "./close-conversation.css";
 
-export function WorkspaceActionNotice({
-  notice,
-}: {
-  notice: {
-    sequence: number;
-    shown: boolean;
-    success: boolean;
-    text: string;
-  } | null;
-}) {
-  return (
-    <div role="status" aria-atomic="true">
-      {notice && (
-        <div
-          key={notice.sequence}
-          className="post-action-notice workspace-feedback favorite-notice"
-          data-shown={notice.shown}
-          aria-hidden={!notice.shown || undefined}
-        >
-          {notice.success && (
-            <svg
-              className="workspace-feedback-check"
-              width="17"
-              height="17"
-              viewBox="0 0 24 24"
-              aria-hidden="true"
-              fill="none"
-              stroke="currentColor"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M5 12l5 5l10 -10" />
-            </svg>
-          )}
-          <span>{notice.text}</span>
-        </div>
-      )}
-    </div>
-  );
-}
-
 export function CloseConversationItem({
   action,
   use,

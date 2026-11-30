@@ -222,31 +222,3 @@
     max-height: 89dvh;
   }
 }
-.appearance-notice {
-  position: fixed;
-  z-index: 10;
-  bottom: max(16px, env(safe-area-inset-bottom));
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: calc(100vw - 32px);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 13px;
-  border-radius: 8px;
-  background: var(--text);
-  color: var(--canvas);
-  font-size: 0.8rem;
-  pointer-events: none;
-  box-shadow: 0 12px 42px #0618392b;
-}
-.appearance-notice svg {
-  width: 17px;
-  height: 17px;
-  flex: none;
-  color: #81c79d;
-  stroke-width: 2.4;
-}
-:root[data-appearance="dark"] .appearance-notice svg {
-  color: #22706a;
-}

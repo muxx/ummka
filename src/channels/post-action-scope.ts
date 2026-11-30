@@ -16,6 +16,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import { isSavedPostWriteRefused } from "../mattermost/post-collection-actions.ts";
 import { canonicalServerUrl } from "../mattermost/server-url.ts";
+import type { ReportWorkspaceFeedback } from "./WorkspaceFeedback.tsx";
 import { workspaceFailure } from "./workspace-data.ts";
 
 type SavingConnection = Pick<
@@ -105,6 +106,7 @@ export function usePostActionScope(
   account: SavingConnection,
   online: boolean,
   sessionIssue: (issue: "session" | "unauthorized") => void,
+  reportFeedback: ReportWorkspaceFeedback,
 ) {
   const presentation = useMemo(() => ({ route }), [route]);
   const text = postActionText[locale];
@@ -112,10 +114,6 @@ export function usePostActionScope(
   const [menu, setMenu] = useState<{
     anchor: HTMLButtonElement;
     presentation: typeof presentation;
-  } | null>(null);
-  const [notice, setNotice] = useState<{
-    presentation?: typeof presentation;
-    message: string;
   } | null>(null);
   const active = useRef<typeof presentation | null>(null);
   const savingOwner = useRef<SavingConnection | null>(null);
@@ -144,8 +142,6 @@ export function usePostActionScope(
     [],
   );
   if (menu && menu.presentation !== presentation) setMenu(null);
-  if (notice?.presentation && notice.presentation !== presentation)
-    setNotice(null);
   const ownsRoute = useCallback(
     () => active.current === presentation,
     [presentation],
@@ -157,14 +153,9 @@ export function usePostActionScope(
   const close = useCallback((origin: HTMLButtonElement) => {
     setMenu((current) => (current?.anchor === origin ? null : current));
   }, []);
-  useEffect(() => {
-    if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(null), 3500);
-    return () => window.clearTimeout(timer);
-  }, [notice]);
   async function changeSaved(postId: string, desired: boolean) {
     if (!online) {
-      setNotice({ message: text.saveFailed(desired, "offline") });
+      reportFeedback(text.saveFailed(desired, "offline"));
       return;
     }
     let message: string;
@@ -186,7 +177,7 @@ export function usePostActionScope(
               isSavedPostWriteRefused(error) ? "refused" : "network",
             );
     }
-    if (savingOwner.current === account) setNotice({ message });
+    if (savingOwner.current === account) reportFeedback(message);
   }
   return {
     allowed,
@@ -196,7 +187,6 @@ export function usePostActionScope(
     anchor: menu?.anchor,
     open: (anchor: HTMLButtonElement) => setMenu({ anchor, presentation }),
     close,
-    notice,
     ownsRoute,
     isCurrent,
     copyGuard(origin: HTMLElement) {
@@ -205,7 +195,7 @@ export function usePostActionScope(
         grant !== null && clipboardGrant.current === grant && isCurrent(origin);
     },
     notify(origin: HTMLElement, message: string) {
-      if (isCurrent(origin)) setNotice({ presentation, message });
+      if (isCurrent(origin)) reportFeedback(message, { route });
     },
     save(
       postId: string,

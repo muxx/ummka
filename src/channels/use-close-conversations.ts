@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useReducer,
-  useRef,
-  useState,
-} from "react";
+import { useLayoutEffect, useMemo, useReducer, useRef } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
@@ -13,6 +6,7 @@ import { directoryProblem } from "../mattermost/account-directory-error.ts";
 import { mutationFailure } from "../mattermost/mutation-error.ts";
 import { ConversationVisibilityError } from "../mattermost/stored-conversation-visibility.ts";
 import { closeConversationCopy } from "./close-conversation-copy.ts";
+import type { ReportWorkspaceFeedback } from "./WorkspaceFeedback.tsx";
 import { workspaceCopy } from "./workspace-copy.ts";
 
 type Commit = () => Promise<boolean>;
@@ -42,6 +36,7 @@ export function useCloseConversations({
   teamId,
   online,
   language,
+  reportFeedback,
   sessionIssue,
   reloadVisibility,
   prepare,
@@ -50,6 +45,7 @@ export function useCloseConversations({
   teamId: string;
   online: boolean;
   language: EntryLanguage;
+  reportFeedback: ReportWorkspaceFeedback;
   sessionIssue: TeamWorkspace["sessionIssue"];
   reloadVisibility: () => void;
   prepare: (id: string) => Promise<Commit | null>;
@@ -86,30 +82,8 @@ export function useCloseConversations({
     };
   }, [owner]);
 
-  const [notice, setNotice] = useState<{
-    owner: Owner;
-    text: string;
-    success: boolean;
-    sequence: number;
-    shown: boolean;
-  } | null>(null);
-  useEffect(() => {
-    if (!notice?.shown) return;
-    const timeout = window.setTimeout(() => {
-      setNotice((current) =>
-        current === notice ? { ...notice, shown: false } : current,
-      );
-    }, 2600);
-    return () => window.clearTimeout(timeout);
-  }, [notice]);
   function notify(message: string, success = false) {
-    setNotice((previous) => ({
-      owner,
-      text: message,
-      success,
-      shown: true,
-      sequence: (previous?.sequence ?? 0) + 1,
-    }));
+    reportFeedback(message, { check: success });
   }
   async function confirmed(
     id: string,
@@ -265,6 +239,5 @@ export function useCloseConversations({
   }
   return {
     action,
-    notice: notice?.owner === owner ? notice : null,
   };
 }

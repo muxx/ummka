@@ -1,5 +1,4 @@
 import {
-  useEffect,
   useEffectEvent,
   useLayoutEffect,
   useMemo,
@@ -16,6 +15,7 @@ import {
 } from "./sidebar-category-copy.ts";
 import type { SidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import type { ReportWorkspaceFeedback } from "./WorkspaceFeedback.tsx";
 
 type Connection = Pick<
   WorkspaceConnection,
@@ -93,12 +93,6 @@ type Operation = {
   phase: "sending" | "confirming" | "unknown" | "checking";
   receipt?: Awaited<ReturnType<Connection["createCustomCategory"]>> | "removed";
 };
-type Notice = {
-  message: string;
-  shown: boolean;
-  sequence: number;
-};
-
 function normalized(name: string) {
   return name.toLocaleLowerCase("ru-RU").replaceAll("ё", "е");
 }
@@ -124,6 +118,7 @@ export function useCustomSidebarCategories({
   readAttempt,
   catalog,
   language,
+  reportFeedback,
 }: {
   connection: Connection;
   teamId: string;
@@ -135,6 +130,7 @@ export function useCustomSidebarCategories({
   readAttempt: { readonly current: number };
   catalog: SidebarCategoryCatalog;
   language: EntryLanguage;
+  reportFeedback: ReportWorkspaceFeedback;
 }) {
   const text = sidebarCategoryCopy[language];
   const owner = useMemo(
@@ -144,7 +140,6 @@ export function useCustomSidebarCategories({
       denied,
       controller: null as AbortController | null,
       editor: null as Editor | null,
-      notice: null as Notice | null,
       operations: new Map<string, Operation>(),
       move: null as Move | null,
     }),
@@ -178,24 +173,9 @@ export function useCustomSidebarCategories({
     };
   }, [owner]);
 
-  const notification = owner.notice;
-  useEffect(() => {
-    if (!notification?.shown) return;
-    const timer = window.setTimeout(() => {
-      if (owner.notice === notification) {
-        owner.notice = { ...notification, shown: false };
-        repaint();
-      }
-    }, 2600);
-    return () => window.clearTimeout(timer);
-  }, [notification, owner]);
-
   function notify(message: string, shown: boolean) {
-    owner.notice = {
-      message,
-      shown,
-      sequence: (owner.notice?.sequence ?? 0) + 1,
-    };
+    if (!owner.controller || owner.controller.signal.aborted) return;
+    reportFeedback(message, { announcementOnly: !shown });
     repaint();
   }
 
@@ -733,7 +713,6 @@ export function useCustomSidebarCategories({
   }
 
   return {
-    notice: owner.notice,
     editor: owner.editor,
     destinations: (origin: string, ids: readonly string[]) =>
       destinations(origin, ids, sidebar, language),

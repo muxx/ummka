@@ -50,10 +50,7 @@ import {
 import { ChannelMembersPanel } from "./ChannelMembersPanel.tsx";
 import { ChannelNotificationsDialog } from "./ChannelNotificationsDialog.tsx";
 import { ChannelsFrame, ThreadMark } from "./ChannelsFrame.tsx";
-import {
-  CloseConversationPrompt,
-  WorkspaceActionNotice,
-} from "./CloseConversation.tsx";
+import { CloseConversationPrompt } from "./CloseConversation.tsx";
 import {
   type ChannelMenu,
   ChannelQuickActionsButton,
@@ -184,6 +181,10 @@ import {
   WorkingDraftsPane,
   workingDraftPaneCopy,
 } from "./WorkingDraftsPane.tsx";
+import {
+  useWorkspaceFeedback,
+  WorkspaceFeedback,
+} from "./WorkspaceFeedback.tsx";
 import { useWorkspaceQuickSwitch } from "./WorkspaceQuickSwitch.tsx";
 import { WorkspaceSidebar } from "./WorkspaceSidebar.tsx";
 import type {
@@ -403,13 +404,12 @@ export function ChannelsWorkspace({
   const appearanceButton = useRef<HTMLButtonElement>(null);
   const savedButton = useRef<HTMLButtonElement>(null);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
-  const [appearanceNotice, setAppearanceNotice] = useState("");
   const appearanceLabel = language === "ru" ? "Оформление" : "Appearance";
-  useEffect(() => {
-    if (!appearanceNotice) return;
-    const timeout = window.setTimeout(() => setAppearanceNotice(""), 2600);
-    return () => window.clearTimeout(timeout);
-  }, [appearanceNotice]);
+  const {
+    notice: feedback,
+    report: reportFeedback,
+    discardOtherRoute,
+  } = useWorkspaceFeedback(connection, team.id);
   const archivePolicy = policy.server.value?.search?.archivedChannels;
   const browser = workspace.messages.browser;
   const { closeSavedSurface } = workspace.messages;
@@ -760,6 +760,7 @@ export function ChannelsWorkspace({
     catalog: sidebarCatalog,
     confirmedCatalog: status === "ready" ? published : null,
     language,
+    reportFeedback,
   });
   const customCategories = useCustomSidebarCategories({
     connection,
@@ -772,6 +773,7 @@ export function ChannelsWorkspace({
     readAttempt: sidebarReadAttempt,
     catalog: sidebarCatalog,
     language,
+    reportFeedback,
   });
   const reopenFavoriteMenu = () => {
     favorite.openMenu();
@@ -785,6 +787,7 @@ export function ChannelsWorkspace({
     sessionIssue,
     reloadVisibility: policy.reloadUser,
     prepare: prepareConversationClose,
+    reportFeedback,
   });
   const requestedReturn = workspace.messages.savedReturn;
   const savedReturn =
@@ -3096,7 +3099,8 @@ export function ChannelsWorkspace({
         ownedArchive.channel.id,
         directory.state.value,
       );
-      setArchiveNotice(hide ? words.archived : words.missing);
+      if (hide) reportFeedback(words.archived);
+      else setArchiveNotice(words.missing);
     } else focusAfterClose.current = ownedArchive.opener;
   }
   const editingChannel =
@@ -3305,6 +3309,10 @@ export function ChannelsWorkspace({
     presentationScope,
     inbox.visible || channel ? displayedTitle : (selectedLabel ?? ""),
   );
+  useLayoutEffect(
+    () => discardOtherRoute(presentationScope),
+    [discardOtherRoute, presentationScope],
+  );
   const actions = usePostActionScope(
     presentationScope,
     workspace.serverUrl,
@@ -3315,6 +3323,7 @@ export function ChannelsWorkspace({
     connection,
     online,
     sessionIssue,
+    reportFeedback,
   );
   const [composerEmoji, setComposerEmoji] = useState<HTMLDialogElement | null>(
     null,
@@ -4088,10 +4097,7 @@ export function ChannelsWorkspace({
               data-tooltip={appearanceLabel}
               aria-label={appearanceLabel}
               aria-haspopup="dialog"
-              onClick={() => {
-                setAppearanceNotice("");
-                setAppearanceOpen(true);
-              }}
+              onClick={() => setAppearanceOpen(true)}
             >
               <AppearanceMark name="palette" />
             </button>
@@ -5255,15 +5261,9 @@ export function ChannelsWorkspace({
             language={language}
             close={() => setAppearanceOpen(false)}
             opener={appearanceButton}
-            applied={setAppearanceNotice}
+            applied={(message) => reportFeedback(message, { check: true })}
           />
         </Suspense>
-      )}
-      {appearanceNotice && (
-        <div className="appearance-notice" role="status">
-          <AppearanceMark name="check" />
-          {appearanceNotice}
-        </div>
       )}
       {accountOverlay && accountOverlay.kind !== "account" && (
         <TeamSwitchDialog
@@ -5289,11 +5289,16 @@ export function ChannelsWorkspace({
           ? presenceAnnouncement.value
           : undefined}
       </span>
-      {actions.notice && !revocationActive && !resultRevocation && (
-        <div className="post-action-notice" role="status">
-          {actions.notice.message}
-        </div>
-      )}
+      <WorkspaceFeedback
+        notice={
+          revocationActive ||
+          resultRevocation ||
+          (feedback?.options.route !== undefined &&
+            feedback.options.route !== presentationScope)
+            ? null
+            : feedback
+        }
+      />
       {resultRevocation && (
         <span
           className="post-action-notice workspace-feedback saved-return-notice"
@@ -5331,32 +5336,9 @@ export function ChannelsWorkspace({
           }}
         />
       )}
-      <WorkspaceActionNotice notice={closing.notice} />
       {editUnavailable && (
         <div className="post-action-notice" role="status">
           {editTeamChannelCopy[language].unavailable}
-        </div>
-      )}
-      <WorkspaceActionNotice notice={favorite.notice ?? null} />
-      <span
-        className="workspace-presence-announcement"
-        role="status"
-        aria-atomic="true"
-      >
-        {customCategories.notice && (
-          <span key={customCategories.notice.sequence}>
-            {customCategories.notice.message}
-          </span>
-        )}
-      </span>
-      {customCategories.notice?.shown && (
-        <div
-          key={customCategories.notice.sequence}
-          className="post-action-notice workspace-feedback"
-          data-shown={true}
-          aria-hidden="true"
-        >
-          <span>{customCategories.notice.message}</span>
         </div>
       )}
       {archiveNotice && (
