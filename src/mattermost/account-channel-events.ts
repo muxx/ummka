@@ -32,6 +32,13 @@ export type ChannelEventNotice =
       change: "upserted" | "deleted";
       channelId: string;
       rootId: string | null;
+    }
+  | {
+      kind: "ownScheduledPostChange";
+      change: "upserted" | "deleted";
+      scheduledPostId: string;
+      channelId: string;
+      rootId: string | null;
     };
 
 type Packet =

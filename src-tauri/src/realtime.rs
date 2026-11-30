@@ -17,15 +17,17 @@ mod membership;
 mod post_change;
 mod post_reaction;
 pub(crate) use post_reaction::PostReactionAddress;
+mod scheduled_post_change;
 mod typing;
 pub use connection::{EventConnectionError, EventReader, EventSettings};
-pub use draft_change::{DraftChangeKind, OwnDraftChange};
+pub use draft_change::OwnDraftChange;
 pub use membership::{ChannelMembershipEvent, MembershipChange};
 pub use post_change::{ChannelPostChange, PostChangeKind};
+pub use scheduled_post_change::OwnScheduledPostChange;
 pub use typing::TypingEvent;
 
 use crate::rest::is_mattermost_id;
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
@@ -59,6 +61,13 @@ pub struct ServerEvent {
     pub broadcast: Map<String, Value>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OwnChangeKind {
+    Upserted,
+    Deleted,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum ReplyStatus {
@@ -87,6 +96,14 @@ impl ServerEvent {
                 .as_str()
                 .ok_or(EventConnectionError::Protocol(StreamError::InvalidFrame))
         })
+    }
+
+    fn addressed_to(&self, account_user: &str) -> Result<bool, EventConnectionError> {
+        let recipient = self.broadcast_address("user_id")?;
+        if !is_mattermost_id(account_user) || !is_mattermost_id(recipient) {
+            return Err(EventConnectionError::Protocol(StreamError::InvalidFrame));
+        }
+        Ok(recipient == account_user)
     }
 }
 

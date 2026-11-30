@@ -38,6 +38,13 @@ test.each<ChannelEventNotice>([
     channelId: "c".repeat(26),
     rootId: "r".repeat(26),
   },
+  {
+    kind: "ownScheduledPostChange",
+    change: "upserted",
+    scheduledPostId: "s".repeat(26),
+    channelId: "c".repeat(26),
+    rootId: null,
+  },
 ])("$kind does not reach the existing history consumer", async (ignored) => {
   const { observe, account } = observer();
   const { result } = renderHook(() => useAccountPostObserver(account, session));
