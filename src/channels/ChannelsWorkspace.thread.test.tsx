@@ -4171,7 +4171,7 @@ function liveWorkspace(collapsed = true, second = false, viewer?: string) {
   };
 }
 
-async function unreadWorkspace() {
+async function unreadWorkspace(focusedTail = false) {
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   const live = liveWorkspace();
   const { account } = live;
@@ -4222,7 +4222,10 @@ async function unreadWorkspace() {
   });
   account.refreshChannelHistory.mockImplementation(
     async ({ kind, channelId }, signal) => {
-      if (kind === "latest" && channelId === general) {
+      if (
+        channelId === general &&
+        (kind === "latest" || (focusedTail && kind === "focused"))
+      ) {
         latest = { ...page, posts: tail };
         account.notifyChannelHistoryChanged(
           channelId,
@@ -4310,6 +4313,23 @@ test("the open channel reserves reconciled posts until their own signed addresse
     { ...liveRoot, postId: peer.id },
   );
   expect(jump()).toBeNull();
+});
+
+test("a visible tail root delivered by a focused reply read awaits its own posted address", async () => {
+  const { account, deliver, pane, peer } = await unreadWorkspace(true);
+  await deliver(liveReply);
+  expect(account.refreshChannelHistory.mock.calls.map(([q]) => q.kind)).toEqual(
+    ["focused"],
+  );
+  const row = (await screen.findByText(peer.message)).closest("article");
+  expect(row?.dataset.postId).toBe(peer.id);
+  expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
+  await deliver({ ...liveRoot, postId: peer.id });
+  const divider = await screen.findByRole("separator", {
+    name: "Unread messages",
+  });
+  expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(row);
+  expect(pane.scrollTop).toBe(42);
 });
 
 test("a delayed posted event stays read after using the ordinary earlier page control", async () => {
@@ -4491,6 +4511,69 @@ test.each([
     expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
   },
 );
+
+test("reconnect during the initial reply read reserves only the later reply", async () => {
+  const { account, openThread, deliver, target } = liveWorkspace();
+  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  const initial = deferred<typeof page>();
+  const reconciled = deferred<typeof page>();
+  const historical = {
+    ...reply,
+    userId: foreign,
+    message: "Initial signed reply",
+  };
+  const peer = {
+    ...historical,
+    id: liveReply.postId,
+    createAt: 300,
+    updateAt: 300,
+    message: "Reply arriving during initial read",
+  };
+  account.readThreadPage
+    .mockReturnValueOnce(initial.promise)
+    .mockReturnValueOnce(reconciled.promise)
+    .mockResolvedValue({ ...page, replies: [historical, peer] });
+  const thread = within(await openThread());
+  await waitFor(() => expect(account.readThreadPage).toHaveBeenCalledOnce());
+  const pane = thread.getByRole("region", { name: "Replies" });
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 800 },
+  });
+  fireEvent.wheel(pane, { deltaY: -100 });
+  pane.scrollTop = 42;
+  fireEvent.scroll(pane);
+  const owner = target();
+  let pending!: Promise<void>;
+  await act(async () => {
+    pending = owner.apply({ kind: "reconcile" }, owner.signal);
+  });
+  expect(account.readThreadPage).toHaveBeenCalledOnce();
+  expect(thread.queryByText(historical.message)).toBeNull();
+  await act(async () => initial.resolve({ ...page, replies: [historical] }));
+  await waitFor(() => expect(account.readThreadPage).toHaveBeenCalledTimes(2));
+  expect(pane.scrollTop).toBe(42);
+  expect(account.readThreadPage.mock.calls.map(([q]) => q.direction)).toEqual([
+    "up",
+    "down",
+  ]);
+  await act(async () => {
+    reconciled.resolve({ ...page, replies: [historical, peer] });
+    await pending;
+  });
+  const row = (await thread.findByText(peer.message)).closest("article");
+  expect(row?.dataset.postId).toBe(peer.id);
+  await deliver({ ...liveReply, postId: historical.id });
+  expect(
+    thread.queryByRole("separator", { name: "Unread replies" }),
+  ).toBeNull();
+  await deliver(liveReply);
+  const divider = await thread.findByRole("separator", {
+    name: "Unread replies",
+  });
+  expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(row);
+  expect(pane.scrollTop).toBe(42);
+});
 
 test("a first confirmed reply count preserves the visible reply at the top of the thread", async () => {
   const { account, target } = liveWorkspace();

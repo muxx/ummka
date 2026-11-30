@@ -36,6 +36,11 @@ type Account = Pick<
   "lifetime" | "readThreadPage" | "readSavedProfiles"
 >;
 type ThreadPage = Awaited<ReturnType<Account["readThreadPage"]>>;
+export type ReplyPageObserver = (
+  before: readonly LocalPost[],
+  received: readonly LocalPost[],
+  latest: boolean,
+) => void;
 type Scope = Pick<
   ThreadPageRequest,
   "channelId" | "rootId" | "collapsedThreads"
@@ -503,6 +508,7 @@ export function openThreadReplyWindow(
     changes: readonly ReturnType<typeof channelPostChange>[],
     attempt: AbortSignal,
     firstVisible?: string,
+    onPage?: ReplyPageObserver,
   ) {
     attempt.throwIfAborted();
     if (lifetime.signal.aborted) return;
@@ -548,6 +554,8 @@ export function openThreadReplyWindow(
       return;
     const signal = AbortSignal.any([attempt, lifetime.signal]);
     const prior = state.replies;
+    const wasLatest =
+      state.down.status === "end" && state.savedAuthorsPrepared === true;
     const first = prior.findIndex((row) => row.id === firstVisible);
     const cursor = reconcile
       ? first > 0
@@ -647,6 +655,7 @@ export function openThreadReplyWindow(
     if (extendsEnd)
       cursors.down = reconcile ? (page.next ?? undefined) : undefined;
     if (!reconcile && !prior.length) cursors.up = page.next ?? undefined;
+    onPage?.(prior, received, wasLatest && extendsEnd);
     publish({
       ...state,
       savedAuthorsPrepared: true,

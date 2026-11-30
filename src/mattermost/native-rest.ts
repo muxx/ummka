@@ -1919,12 +1919,12 @@ export async function openAccountRestConnection(
         historyWriter,
         query,
         signal,
-        (changes, order) =>
+        (changes, tailOrder) =>
           historyChanges.notify(
             channelId,
             signal,
             historyChangesForNotice(changes),
-            query.kind === "latest" ? order : undefined,
+            tailOrder,
             signedReadStartedAt,
           ),
         publishedEmoji.observePosts,

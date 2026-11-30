@@ -8,7 +8,10 @@ import {
   PostObservationSuperseded,
   retryPostObservation,
 } from "../mattermost/message-anchors.ts";
-import type { openThreadReplyWindow } from "./thread-reply-window.ts";
+import type {
+  openThreadReplyWindow,
+  ReplyPageObserver,
+} from "./thread-reply-window.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 type Scope = {
@@ -21,6 +24,7 @@ type Scope = {
   firstVisibleReply?: string;
   onHistoryAccess?: (access: LiveHistoryAccess) => void;
   onThreadDeleted?: (rootId: string) => void;
+  onThreadPage?: ReplyPageObserver;
 };
 type Account = Pick<
   WorkspaceConnection,
@@ -247,5 +251,6 @@ export async function applyOpenChannelEvents(
       applied?.changes ?? [],
       signal,
       scope.firstVisibleReply,
+      scope.onThreadPage,
     );
 }

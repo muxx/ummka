@@ -2819,24 +2819,25 @@ export function ChannelsWorkspace({
         ),
       );
       let committed: Extract<ChannelPostChange, { kind: "save" }>[] = [];
+      let threadPageCommitted = false;
       // The same history read that refreshes the open timeline provides the
       // author and timestamp. Only use commits from this delivery attempt.
       const unwatch = channelBefore
         ? connection.subscribeToChannelHistory(
             eventChannel,
-            (source, rows, latestOrder) => {
-              if (source !== signal || signal.aborted || !rows || !latestOrder)
+            (source, rows, tailOrder) => {
+              if (source !== signal || signal.aborted || !rows || !tailOrder)
                 return;
               const saved = new Map(
                 rows
                   .filter((row) => row.kind === "save")
                   .map((row) => [row.id, row]),
               );
-              committed = [...latestOrder].reverse().flatMap((id) => {
+              committed = [...tailOrder].reverse().flatMap((id) => {
                 const row = saved.get(id);
                 return row ? [row] : [];
               });
-              // The latest transaction can reach the reader before the rest of
+              // The tail transaction can reach the reader before the rest of
               // this delivery finishes. Reserve its tail before the reader can
               // reach the end of that page and retire the pending IDs.
               channelUnread.record(
@@ -2862,6 +2863,17 @@ export function ChannelsWorkspace({
             firstVisibleReply,
             thread: activeReader,
             threadOnly: inbox.visible,
+            onThreadPage(before, received, latest) {
+              threadPageCommitted = true;
+              threadUnread.record(
+                reconcile ? "signed-latest" : threadChanges,
+                received,
+                before,
+                userId,
+                threadAway(),
+                latest,
+              );
+            },
             onThreadDeleted(rootId) {
               const focus = timeline.focus;
               if (selection && panePost?.id === rootId)
@@ -2941,12 +2953,13 @@ export function ChannelsWorkspace({
         );
       if (
         !outcome &&
+        !threadPageCommitted &&
         threadBefore &&
         activeReader &&
-        (reconcile || threadChanges.length)
+        threadChanges.length
       )
         threadUnread.record(
-          reconcile ? "signed-latest" : threadChanges,
+          threadChanges,
           activeReader.getSnapshot().replies,
           threadBefore.replies,
           userId,
