@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import type { IncomingMessage } from "node:http";
+import { json } from "node:stream/consumers";
 import { test } from "node:test";
 import { createRestTransport } from "../../src/mattermost/rest-transport.ts";
 import { createSystemApi } from "../../src/mattermost/system-api.ts";
 import {
   Configuration,
+  PostsApi,
   ResponseError,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
@@ -298,4 +300,82 @@ test("GetUser uses the installation prefix, a single user ID segment and the ori
       ["me", id, "me"].map((userId) => `${prefix}/api/v4/users/${userId}`),
     ),
   );
+});
+
+test("CreatePost sends exact persistent notification booleans and ordinary bodies", async (t) => {
+  const received: unknown[] = [];
+  const { base } = await listen(t, async (req, res) => {
+    assert.equal(req.method, "POST");
+    assert.equal(req.url, "/team/chat/api/v4/posts");
+    assert.equal(req.headers.authorization, "Bearer synthetic-session");
+    assert.equal(req.headers.cookie, undefined);
+    received.push(await json(req));
+    res
+      .writeHead(201, { "Content-Type": "application/json" })
+      .end('{"id":"fixture-post"}');
+  });
+  const posts = new PostsApi(
+    new Configuration({
+      ...createRestTransport(base + "/team/chat", fetch),
+      accessToken: "synthetic-session",
+    }),
+  );
+  const channelId = "c".repeat(26);
+  const fileIds = ["z".repeat(26), "a".repeat(26)];
+  const props = { rehearsal: { enabled: false, count: 2 } };
+  const pendingPostId = "synthetic-post-attempt";
+  const priority = { priority: "urgent", requestedAck: false };
+  const wirePriority = { priority: "urgent", requested_ack: false };
+  const expected: unknown[] = [];
+  for (const persistentNotifications of [true, false, undefined]) {
+    const message = `Priority ${persistentNotifications}`;
+    const response = await posts.createPostRaw({
+      createPostRequest: {
+        channelId,
+        message,
+        metadata: {
+          priority: {
+            ...priority,
+            ...(persistentNotifications !== undefined && {
+              persistentNotifications,
+            }),
+          },
+        },
+        ...(persistentNotifications === true && {
+          fileIds,
+          props,
+          pendingPostId,
+        }),
+      },
+    });
+    assert.equal(response.raw.status, 201);
+    assert.equal((await response.value()).id, "fixture-post");
+    expected.push({
+      channel_id: channelId,
+      message,
+      metadata: {
+        priority: {
+          ...wirePriority,
+          ...(persistentNotifications !== undefined && {
+            persistent_notifications: persistentNotifications,
+          }),
+        },
+      },
+      ...(persistentNotifications === true && {
+        file_ids: fileIds,
+        props,
+        pending_post_id: pendingPostId,
+      }),
+    });
+  }
+  assert.equal(
+    (
+      await posts.createPost({
+        createPostRequest: { channelId, message: "Ordinary body" },
+      })
+    ).id,
+    "fixture-post",
+  );
+  expected.push({ channel_id: channelId, message: "Ordinary body" });
+  assert.deepEqual(received, expected);
 });
