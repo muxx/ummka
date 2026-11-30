@@ -242,6 +242,8 @@ test("preview shows only ready files without transferring or submitting any atta
     submit: vi.fn(),
     confirmUploadPolicy: vi.fn(),
     openEdit: vi.fn(),
+    scheduleDraft: vi.fn(),
+    verifyScheduleAttempt: vi.fn(),
   };
   const workspace = createComposerFileWorkspace(
     async () => native,

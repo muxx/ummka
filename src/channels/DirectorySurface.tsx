@@ -1,5 +1,11 @@
-import type { ComponentProps, RefObject } from "react";
+import { type ComponentProps, type RefObject, useId } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import {
+  useChannelFieldLabel,
+  useCompactChannelField,
+} from "./ChannelFieldText.tsx";
+import { DirectoryChannelIcon } from "./DirectoryChannelIcon.tsx";
+import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import "./channel-directory.css";
 
 export const directoryCopy = {
@@ -26,6 +32,53 @@ export const directoryCopy = {
     changeQueryOrTab: "Измените запрос или вкладку.",
   },
 } as const;
+
+export function DirectoryChannelRow({
+  id,
+  title,
+  name,
+  purpose,
+  fallback,
+  kind,
+  meta,
+  onClick,
+}: {
+  id: string;
+  title: string;
+  name: string;
+  purpose?: string;
+  fallback: string;
+  kind: ComponentProps<typeof DirectoryChannelIcon>["kind"];
+  meta?: string;
+  onClick: ComponentProps<"button">["onClick"];
+}) {
+  const description = useId();
+  const content = useCompactChannelField(purpose);
+  const { ref, label } = useChannelFieldLabel(content);
+  return (
+    <li>
+      <button
+        type="button"
+        className="directory-channel"
+        data-directory-id={id}
+        aria-label={name}
+        aria-describedby={content ? description : undefined}
+        data-tooltip={label || undefined}
+        data-tooltip-overflow=".directory-channel-info > span"
+        onClick={onClick}
+      >
+        <DirectoryChannelIcon kind={kind} />
+        <span className="directory-channel-info">
+          <strong>{title}</strong>
+          <span id={description} ref={ref}>
+            {content ? <PublishedCompactText content={content} /> : fallback}
+          </span>
+        </span>
+        {meta && <span className="directory-channel-meta">{meta}</span>}
+      </button>
+    </li>
+  );
+}
 
 // Tabler glyphs shared with the interactive directory prototype.
 export function DirectoryCompass({ size = 16 }: { size?: number }) {

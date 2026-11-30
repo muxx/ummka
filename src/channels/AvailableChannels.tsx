@@ -2,7 +2,6 @@ import {
   type ReactNode,
   type RefObject,
   useEffect,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -11,7 +10,6 @@ import {
 } from "react";
 import { availableDirectoryCopy } from "./available-directory-copy.ts";
 import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
-import { DirectoryChannelIcon } from "./DirectoryChannelIcon.tsx";
 import {
   type DirectoryChannel,
   DirectoryJoinDialog,
@@ -20,7 +18,11 @@ import {
   DirectoryPosition,
   directoryFocusFallback,
 } from "./DirectoryPosition.tsx";
-import { DirectorySearch, directoryCopy } from "./DirectorySurface.tsx";
+import {
+  DirectoryChannelRow,
+  DirectorySearch,
+  directoryCopy,
+} from "./DirectorySurface.tsx";
 import {
   availableDirectoryChannels,
   openChannelDirectoryList,
@@ -58,8 +60,7 @@ export function AvailableChannels({
 }) {
   const active = visible && selectedTab;
   const text = availableDirectoryCopy[language],
-    common = workspaceCopy[language],
-    id = useId();
+    common = workspaceCopy[language];
   const [accessLost, setAccessLost] = useState(false);
   const [model, setModel] = useState<Model | null>(null),
     [input, setInput] = useState("");
@@ -325,28 +326,20 @@ export function AvailableChannels({
           {!!rows.length && (
             <ul aria-label={text.available} data-directory-rows>
               {rows.map((row) => (
-                <li key={row.id}>
-                  <button
-                    type="button"
-                    className="directory-channel"
-                    data-directory-id={row.id}
-                    aria-label={row.displayName}
-                    aria-describedby={row.purpose ? id + row.id : undefined}
-                    onClick={(event) => {
-                      opener.current = event.currentTarget;
-                      setSelected(row);
-                    }}
-                  >
-                    <DirectoryChannelIcon kind="public" />
-                    <span className="directory-channel-info">
-                      <strong>{row.displayName}</strong>
-                      <span id={id + row.id}>
-                        {row.purpose || directoryCopy[language].public}
-                      </span>
-                    </span>
-                    <span className="directory-channel-meta">{text.join}</span>
-                  </button>
-                </li>
+                <DirectoryChannelRow
+                  key={row.id}
+                  id={row.id}
+                  title={row.displayName}
+                  name={row.displayName}
+                  purpose={row.purpose}
+                  fallback={directoryCopy[language].public}
+                  kind="public"
+                  meta={text.join}
+                  onClick={(event) => {
+                    opener.current = event.currentTarget;
+                    setSelected(row);
+                  }}
+                />
               ))}
             </ul>
           )}

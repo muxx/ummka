@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { StagePost } from "./account-delivery.ts";
+import type { accountScheduleAttempts } from "./account-schedule-attempts.ts";
 import type { SyncedServerDraft } from "./account-synced-drafts.ts";
 import type { ComposerDraft, DraftLocation } from "./native-rest.ts";
 import type { StoredSyncedDrafts } from "./stored-synced-drafts.ts";
@@ -173,6 +174,7 @@ export async function openDraftFileWorkspace(
   rid: number,
   whileOpen: <T>(operation: () => Promise<T>) => Promise<T>,
   draftChanged: () => void,
+  scheduleForWorkspace: ReturnType<typeof accountScheduleAttempts>["attach"],
 ) {
   const workspace = await whileOpen(() =>
     invoke<number>("open_draft_file_workspace", { rid }),
@@ -242,6 +244,7 @@ export async function openDraftFileWorkspace(
     },
   };
   return {
+    ...scheduleForWorkspace(workspace),
     readDraftCollection(teamId: string) {
       return whileOpen(() => readDraftCollection(rid, teamId, workspace));
     },

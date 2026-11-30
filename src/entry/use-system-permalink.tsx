@@ -75,6 +75,11 @@ export type SystemPostRequest = {
   positioned: (channelId?: string) => void;
   shown: (postId: string) => void;
   dismiss: () => void;
+  handoffPublishedLink?: (
+    href: string,
+    origin: HTMLAnchorElement,
+    route: AccountChannelsLink,
+  ) => void;
   stop: (reason: Stop, connection?: "offline") => void;
 };
 export type SignedLinkOpening = {
@@ -109,6 +114,7 @@ type Gate = {
   conversationScope: ConversationLinkScope;
   membershipUserId?: string;
   source?: PublishedSource;
+  handoff?: true;
   stopWatchingSource?: () => void;
   positioned?: boolean;
   settled: Promise<void>;
@@ -286,6 +292,8 @@ export function useSystemPermalink(
   const [waiting, setWaiting] = useState<{ id: string; count?: number }>();
   const subscribeAgain = useRef<(() => void) | null>(null);
   const current = useRef<Gate | null>(null);
+  const publishedSequence = useRef(0);
+  const pendingPost = useRef<Gate | null>(null);
   const observer = useRef<Awaited<
     ReturnType<typeof watchSystemChannelsLinks>
   > | null>(null);
@@ -345,7 +353,11 @@ export function useSystemPermalink(
     [enqueueSelection, pauseForServer],
   );
   const finish = useCallback(
-    (gate: Gate, outcome: "shown" | "dismissed" | "superseded") => {
+    (
+      gate: Gate,
+      outcome: "shown" | "dismissed" | "superseded",
+      successor: Gate | null = null,
+    ) => {
       if (current.current !== gate || gate.finishing) return;
       gate.finishing = true;
       gate.stopWatchingSource?.();
@@ -359,7 +371,7 @@ export function useSystemPermalink(
       setReady(true);
       // The host owns this write. A dismissed link must not race the next installation selection.
       const complete = () => {
-        if (current.current === gate) current.current = null;
+        if (current.current === gate) current.current = successor;
         gate.finish();
       };
       const selection = gate.selecting;
@@ -377,7 +389,7 @@ export function useSystemPermalink(
     [reopen],
   );
   const start = useCallback(
-    async (gate: Gate, reload = false) => {
+    async function startGate(gate: Gate, reload = false): Promise<void> {
       const first = !gate.controller;
       gate.stopWatchingSource?.();
       gate.controller?.abort();
@@ -454,7 +466,12 @@ export function useSystemPermalink(
           setReady(true);
           return;
         }
-        if (gate.source && first && !gate.source.origin.isConnected) {
+        if (
+          gate.source &&
+          first &&
+          !gate.handoff &&
+          !gate.source.origin.isConnected
+        ) {
           finish(gate, "superseded");
           return;
         }
@@ -524,6 +541,40 @@ export function useSystemPermalink(
           dismiss: () => {
             if (!signal.aborted) finish(gate, "dismissed");
           },
+          handoffPublishedLink(href, origin, route) {
+            if (
+              signal.aborted ||
+              current.current !== gate ||
+              gate.finishing ||
+              !matchedAccount ||
+              !origin.isConnected ||
+              !origin.closest(".private-channel-access[open]")
+            )
+              return;
+            const next = makeGate(
+              `published-${++publishedSequence.current}`,
+              route,
+              {
+                kind: "link",
+                href,
+                origin,
+              },
+            );
+            // The system inbox may deliver its next link as soon as this
+            // request closes. Reserve the explicit successor before that.
+            next.handoff = true;
+            pendingPost.current = next;
+            finish(gate, "dismissed", next);
+            void gate.settled
+              .then(async () => {
+                if (current.current !== next) return;
+                await startGate(next);
+                await next.settled;
+              })
+              .finally(() => {
+                if (pendingPost.current === next) pendingPost.current = null;
+              });
+          },
           stop: (kind, connection) => {
             if (signal.aborted || current.current !== gate) return;
             if (kind === "paused" && gate.source) {
@@ -556,7 +607,7 @@ export function useSystemPermalink(
         if (!signal.aborted) {
           if (
             gate.source &&
-            (!gate.source.origin.isConnected ||
+            ((!gate.handoff && !gate.source.origin.isConnected) ||
               gate.source.reading?.signal.aborted)
           ) {
             finish(gate, "superseded");
@@ -573,8 +624,6 @@ export function useSystemPermalink(
     },
     [enqueueSelection, finish, reopen],
   );
-  const publishedSequence = useRef(0);
-  const pendingPost = useRef<Gate | null>(null);
   const run = useCallback(
     async (gate: Gate, signal?: AbortSignal) => {
       while (current.current) {

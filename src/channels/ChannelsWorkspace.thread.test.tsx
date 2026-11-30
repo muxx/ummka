@@ -44,6 +44,7 @@ import { createChannelBookmarkWrites } from "./channel-bookmark-writes.ts";
 import { emptyNavigationDrafts } from "./navigation-drafts.test-utils.ts";
 import { createScheduledPostList } from "./scheduled-post-list.ts";
 import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
+import * as threadReplies from "./thread-reply-window.ts";
 import {
   ChannelEventTargetContext,
   type OpenEventTarget,
@@ -3206,6 +3207,21 @@ test.each([false, true])(
       target: { value: "Original channel draft" },
     });
     const source = inboxRow(connection, direct);
+    const finishOpening = deferred<void>();
+    const openThreadReplyWindow = threadReplies.openThreadReplyWindow;
+    vi.spyOn(threadReplies, "openThreadReplyWindow").mockImplementation(
+      (...args) => {
+        const reader = openThreadReplyWindow(...args);
+        if (reader.rootId !== source.id) return reader;
+        return {
+          ...reader,
+          async open() {
+            await reader.open();
+            await finishOpening.promise;
+          },
+        };
+      },
+    );
     const fresh = {
       ...reply,
       channelId: design,
@@ -3256,7 +3272,11 @@ test.each([false, true])(
       ["up", 201],
       ["down", 200],
     ]);
-    expect(connection.markFollowedThreadRead).toHaveBeenCalledTimes(1);
+    expect(connection.markFollowedThreadRead).not.toHaveBeenCalled();
+    await act(async () => finishOpening.resolve());
+    await waitFor(() =>
+      expect(connection.markFollowedThreadRead).toHaveBeenCalledOnce(),
+    );
     expect(row.textContent).toContain("1 new reply");
     const draft = await within(pane).findByRole<HTMLTextAreaElement>(
       "textbox",
@@ -3277,6 +3297,11 @@ test.each([false, true])(
     );
     await act(async () => confirm());
     await waitFor(() => expect(row.textContent).not.toContain("1 new reply"));
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(connection.markFollowedThreadRead).toHaveBeenCalledOnce();
     expect(
       within(pane).getByRole("separator", { name: "Unread replies" }),
     ).toBeTruthy();

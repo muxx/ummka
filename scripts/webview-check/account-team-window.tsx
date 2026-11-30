@@ -173,8 +173,27 @@ export async function checkSavedTeamWindow(
     const ui = within(element);
     const nativeWait = { container: element, timeout: 7000 };
     const savedText = "Saved fixture room message";
-    const saved = (options = nativeWait) =>
-      ui.findByText(savedText, {}, options);
+    const timeline = () =>
+      element.querySelector("main.channels-conversation .timeline-scroll");
+    const uniqueRow = (feed: Element | null, selector: string) => {
+      const rows = feed?.querySelectorAll<HTMLElement>(selector);
+      return rows?.length === 1 ? rows[0] : null;
+    };
+    const savedRow = (feed: Element | null) => {
+      const row = uniqueRow(feed, `article[data-post-id="${systemRoot}"]`);
+      return row &&
+        !row.hasAttribute("data-outgoing") &&
+        row.querySelector(".published-post > p")?.textContent === savedText
+        ? row
+        : null;
+    };
+    const saved = () =>
+      waitFor(() => {
+        const row = savedRow(timeline());
+        if (!row)
+          throw Error("The saved Town post is missing from its timeline");
+        return row;
+      }, nativeWait);
     const originalDraft = "  Черновик канала\n🐻‍❄️ ";
     const restoredDraft = (expected: string) =>
       waitFor(() => {
@@ -190,8 +209,15 @@ export async function checkSavedTeamWindow(
     const stored = await readRestoredOutgoing(observer);
     // The native host prints the URL-encoded failure on one logcat line.
     // Report only known fixture markers and counts, never a dump of the window.
-    const restoreWait = (waiting: "saved" | "outgoing") => ({
+    let waiting: "saved" | "outgoing" = "saved";
+    const outgoingSelector = `article[data-post-id="${CSS.escape(stored.pendingId)}"]`;
+    const restoreWait = {
       ...nativeWait,
+      mutationObserverOptions: {
+        subtree: true,
+        childList: true,
+        characterData: true,
+      },
       onTimeout: () => {
         const page = ["conversation", "navigation", "thread", "details"].find(
           (name) =>
@@ -263,18 +289,22 @@ export async function checkSavedTeamWindow(
           ].join(" "),
         );
       },
-    });
-    const [, outgoing] = await Promise.all([
-      saved(restoreWait("saved")),
-      waitFor(() => {
-        const row = ui.queryByText(stored.message)?.closest("article");
-        if (!row || row.dataset.postId !== stored.pendingId)
-          throw Error(
-            "The restored post is in SQLite but its row is missing from the offline timeline",
-          );
-        return row;
-      }, restoreWait("outgoing")),
-    ]).catch(async (error: unknown) => {
+    };
+    const outgoing = await waitFor(() => {
+      const feed = timeline();
+      waiting = "saved";
+      if (!savedRow(feed))
+        throw Error("The saved Town post is missing from its timeline");
+      waiting = "outgoing";
+      const row = uniqueRow(feed, outgoingSelector);
+      if (
+        !row?.hasAttribute("data-outgoing") ||
+        row.querySelector(".timeline-attempt-text")?.textContent !==
+          stored.message
+      )
+        throw Error("The restored outgoing post is missing from its timeline");
+      return row;
+    }, restoreWait).catch(async (error: unknown) => {
       if (!(error instanceof OfflineRestoreTimeout)) throw error;
       const windows = await readOfflineTownWindows(observer, stored.channelId);
       throw new Error(`${error.message} sqlite=${JSON.stringify(windows)}`, {
@@ -417,8 +447,7 @@ export async function checkSavedTeamWindow(
     const edited = field.value + " Ещё строка.";
     flushSync(() => fireEvent.input(field, { target: { value: edited } }));
     if (usesMacOSOverlay && !removeOutgoing) {
-      const post = (await saved()).closest("article");
-      if (!post) throw Error("The saved post is outside its timeline row");
+      const post = await saved();
       await checkRowPermalink(
         post,
         `${serverUrl}/fixture/pl/${"v".repeat(26)}`,

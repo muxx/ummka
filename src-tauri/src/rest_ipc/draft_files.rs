@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 pub(crate) mod bridge;
 pub(crate) mod collection;
+pub(crate) mod schedule_attempt;
 mod stage;
 mod transfer;
 pub(crate) mod working;
