@@ -258,10 +258,10 @@ export async function checkMacWebview(
   security("create-keychain", "-p", password, keychain);
   try {
     security("unlock-keychain", "-p", password, keychain);
-    const seed = (port?: string) =>
+    const seed = (port?: string, scope: "1" | "secondary" = "1") =>
       launch("credentials-seeded", {
         ...env,
-        UMMKA_CHECK_SEED_ACCOUNTS: "1",
+        UMMKA_CHECK_SEED_ACCOUNTS: scope,
         UMMKA_CHECK_CACHE_EXPORT_PORT: port,
       });
     const cachedPort =
@@ -287,9 +287,12 @@ export async function checkMacWebview(
           },
           fixture,
         );
-      if (isGitHubHostedMac(process.platform, env))
-        await checkMacFullscreen(dir, env, fixture.registerFullscreenPointer);
       await launch("PASS", { ...env, UMMKA_CHECK_KEY_INPUT: "1" }, fixture);
+      if (isGitHubHostedMac(process.platform, env)) {
+        // PASS asserts zero initial sockets and deliberately removes this login.
+        await seed(undefined, "secondary");
+        await checkMacFullscreen(dir, env, fixture.registerFullscreenPointer);
+      }
     }
     if (!workspaceBackOnly) {
       await launch(

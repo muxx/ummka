@@ -373,7 +373,10 @@ pub fn run() {
         config
     };
     #[cfg(all(feature = "webview-check", target_os = "macos"))]
-    if std::env::var("UMMKA_CHECK_SEED_ACCOUNTS").as_deref() == Ok("1") {
+    if matches!(
+        std::env::var("UMMKA_CHECK_SEED_ACCOUNTS").as_deref(),
+        Ok("1" | "secondary")
+    ) {
         let port = config.config().plugins.0["ummkaFixture"]["dataPort"]
             .as_u64()
             .and_then(|value| u16::try_from(value).ok())

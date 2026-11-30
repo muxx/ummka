@@ -4118,6 +4118,10 @@ export function webviewServers(
       `control=${controlProgress}, window data=${windowDataProgress}, data visits=${visits.length} [${visits.slice(-6).join(", ")}], completed Back steps=${stepIndex}`,
     onMacFullscreenPointerReady(pointer: FullscreenPointer) {
       assert(
+        before,
+        "Fullscreen launched before the zero-connection acknowledgement",
+      );
+      assert(
         !macFullscreenPointer,
         "A macOS fixture already owns pointer input",
       );

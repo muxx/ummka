@@ -270,6 +270,11 @@ pub(crate) fn seed_check_sessions(
     let export = format!("{prefixed}/desktop-export");
     let system_post = format!("{root}/system-post-check");
     let secondary = format!("{prefixed}/secondary");
+    let secondary_session = (
+        secondary.as_str(),
+        "bbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "fixture-second-session",
+    );
     let collections = format!("{root}/collection-window");
     let confirmed = format!("{prefixed}/confirmed");
     let originals = format!("{root}/original-acquisition");
@@ -277,6 +282,11 @@ pub(crate) fn seed_check_sessions(
     let card_frames_peer = format!("{root}/card-frames-peer");
     let originals_peer = format!("{root}/original-acquisition-peer");
     tauri::async_runtime::block_on(async {
+        #[cfg(target_os = "macos")]
+        if std::env::var("UMMKA_CHECK_SEED_ACCOUNTS").as_deref() == Ok("secondary") {
+            let (base, account, token) = secondary_session;
+            return sessions.activate(base, account, token).await;
+        }
         for (base, account, token) in [
             #[cfg(target_os = "macos")]
             (
@@ -324,11 +334,7 @@ pub(crate) fn seed_check_sessions(
                 "ffffffffffffffffffffffffff",
                 "fixture-system-post",
             ),
-            (
-                secondary.as_str(),
-                "bbbbbbbbbbbbbbbbbbbbbbbbbb",
-                "fixture-second-session",
-            ),
+            secondary_session,
             (
                 &format!("{prefixed}/command-suggestions-peer"),
                 "bbbbbbbbbbbbbbbbbbbbbbbbbb",

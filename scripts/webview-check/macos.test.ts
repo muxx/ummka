@@ -242,14 +242,14 @@ test("fullscreen pointer commands belong to the current native fixture", async (
   const fixture = await startFixture(dir);
   t.after(() => fixture.close());
   t.mock.method(console, "error", () => {});
-  const reveal = () =>
+  const observe = (step: string) =>
     new Promise<number | undefined>((resolve, reject) => {
       get(
         {
           host: "127.0.0.1",
           port: fixture.webviewPorts[1],
           ca: fixture.ca,
-          path: "/api/v4/system/ping?step=fullscreen-pointer-reveal",
+          path: `/api/v4/system/ping?step=${step}`,
           signal: AbortSignal.timeout(2000),
         },
         (response) => {
@@ -258,7 +258,13 @@ test("fullscreen pointer commands belong to the current native fixture", async (
         },
       ).on("error", reject);
     });
+  const reveal = () => observe("fullscreen-pointer-reveal");
   assert.equal(await reveal(), 409);
+  assert.throws(
+    () => fixture.onMacFullscreenPointerReady(async () => {}),
+    /before the zero-connection acknowledgement/u,
+  );
+  assert.equal(await observe("before"), 204);
   const commands: string[] = [];
   const release = fixture.onMacFullscreenPointerReady(async (step) => {
     commands.push(step);
