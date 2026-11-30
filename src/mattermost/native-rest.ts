@@ -1175,7 +1175,10 @@ export async function openAccountRestConnection(
         signal,
       );
     },
-    refreshVisiblePerson(id: string, signal?: AbortSignal) {
+    refreshVisiblePerson(
+      id: string,
+      signal?: AbortSignal,
+    ): Promise<ChannelProfile | null> {
       return withAccountLifetime((active) => {
         if (!isMattermostId(id))
           throw TypeError("Invalid Mattermost profile ID.");
