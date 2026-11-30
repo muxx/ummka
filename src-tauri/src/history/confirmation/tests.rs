@@ -70,6 +70,7 @@ fn saved(post: DeliveryPost) -> PostChange {
         cards: None,
         reactions: None,
         acknowledgements: None,
+        reminder_target: None,
         reaction_observation: None,
     }))
 }

@@ -1,0 +1,39 @@
+{
+  "allowed": [
+    "ab",
+    "winter",
+    "mobile-team2",
+    "legacy__team",
+    "preparing-workspace-two"
+  ],
+  "rejected": [
+    "admin-room",
+    "api",
+    "api-team",
+    "channel-team",
+    "claim-team",
+    "error-team",
+    "files-team",
+    "help-team",
+    "landing-team",
+    "login-team",
+    "mfa-team",
+    "oauth-team",
+    "plugins-team",
+    "post-team",
+    "signup-team",
+    "boards-team",
+    "playbooks-team",
+    "preparing-workspace",
+    "_redirect",
+    "a",
+    "UPPER",
+    "-invalid",
+    "mixed__under-score",
+    "one_underscore",
+    "winter/teams",
+    "winter%2Fteams",
+    "winter\nteam",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ]
+}

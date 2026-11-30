@@ -8,7 +8,11 @@ import {
   type IntegrationCard,
   receivedIntegrationCards,
 } from "./integration-cards.ts";
-import { isMattermostId, isMattermostTime } from "./model-fields.ts";
+import {
+  isChannelsTeamName,
+  isMattermostId,
+  isMattermostTime,
+} from "./model-fields.ts";
 import { receivedPostAttachments } from "./post-attachments.ts";
 import { historyPostReactions } from "./post-reaction-rows.ts";
 
@@ -24,6 +28,10 @@ export type PostAcknowledgements =
       kind: "requested";
       participants: readonly { userId: string; acknowledgedAt: number }[];
     };
+
+export type PostReminderTarget =
+  | { kind: "target"; postId: string; teamName: string; username?: string }
+  | { kind: "unavailable" };
 
 /** Project the complete REST dictionary into channel history observations. */
 export function channelPostChanges(
@@ -47,6 +55,7 @@ export function channelPostChanges(
       priority: ordered.has(id) ? "full" : "partial",
       reactionCoverage: "complete",
       acknowledgementCoverage: ordered.has(id) ? "complete" : "partial",
+      reminderCoverage: ordered.has(id) ? "complete" : "partial",
     }),
   );
 }
@@ -61,6 +70,7 @@ export function channelPostChange(
     embeds = "complete",
     reactionCoverage = "partial",
     acknowledgementCoverage = "partial",
+    reminderCoverage = "partial",
     cardObservation,
   }: {
     collapsedThreads?: boolean;
@@ -68,6 +78,7 @@ export function channelPostChange(
     embeds?: EmbedCoverage;
     reactionCoverage?: "complete" | "partial";
     acknowledgementCoverage?: "complete" | "partial";
+    reminderCoverage?: "complete" | "partial";
     cardObservation?: { cards?: readonly IntegrationCard[] };
   } = {},
 ) {
@@ -128,8 +139,13 @@ export function channelPostChange(
     acknowledgementCoverage === "complete"
       ? readPostAcknowledgements(post, id, channelId)
       : undefined;
+  const reminderTarget =
+    type === "reminder" && reminderCoverage === "complete"
+      ? readReminderTarget(post.props, id)
+      : undefined;
   return {
     ...(acknowledgements && { acknowledgements }),
+    ...(reminderTarget && { reminderTarget }),
     ...(attachments && { attachments }),
     ...(reactions !== undefined && { reactions }),
     ...(cards !== undefined && { cards }),
@@ -150,6 +166,35 @@ export function channelPostChange(
     messageSource: messageSource ?? null,
     hashtags,
     isPinned,
+  };
+}
+
+function readReminderTarget(
+  props: unknown,
+  reminderId: string,
+): PostReminderTarget {
+  if (!props || typeof props !== "object" || Array.isArray(props))
+    return { kind: "unavailable" };
+
+  const own = (name: string): unknown =>
+    Object.getOwnPropertyDescriptor(props, name)?.value;
+  const postId = own("post_id");
+  const teamName = own("team_name");
+  if (
+    !isMattermostId(postId) ||
+    postId === reminderId ||
+    (teamName !== "" && !isChannelsTeamName(teamName))
+  )
+    return { kind: "unavailable" };
+
+  const username = own("username");
+  return {
+    kind: "target",
+    postId,
+    teamName,
+    ...(typeof username === "string" &&
+      username.length <= 64 &&
+      /^[a-z0-9.\-_:]+$/u.test(username) && { username }),
   };
 }
 
@@ -236,12 +281,14 @@ export type ChannelPostChange = ReturnType<typeof channelPostChange>;
 export function mergePostObservation<
   T extends {
     updateAt: number;
+    type?: string;
     fromWebhook?: boolean;
     displayPriority?: DisplayPriority;
     aiAttribution?: AiAttribution;
     cards?: readonly IntegrationCard[];
     reactions?: readonly Reaction[];
     acknowledgements?: PostAcknowledgements;
+    reminderTarget?: PostReminderTarget;
   },
 >(
   previous: T | null | undefined,
@@ -272,12 +319,17 @@ export function mergePostObservation<
       : (previous.reactions ?? received.reactions);
   const acknowledgements =
     received.acknowledgements ?? previous.acknowledgements;
+  const reminderTarget =
+    row.type === "reminder"
+      ? (received.reminderTarget ?? previous.reminderTarget)
+      : undefined;
   return row.fromWebhook === fromWebhook &&
     row.aiAttribution === aiAttribution &&
     row.displayPriority === displayPriority &&
     row.cards === cards &&
     row.reactions === reactions &&
-    row.acknowledgements === acknowledgements
+    row.acknowledgements === acknowledgements &&
+    row.reminderTarget === reminderTarget
     ? row
     : {
         ...row,
@@ -286,6 +338,7 @@ export function mergePostObservation<
         displayPriority,
         cards,
         reactions,
+        reminderTarget,
         ...(acknowledgements !== undefined && { acknowledgements }),
       };
 }

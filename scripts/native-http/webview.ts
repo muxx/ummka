@@ -57,6 +57,7 @@ import { recipientWindowFixture } from "./recipient-window.ts";
 import { scheduleAttemptFixture } from "./schedule-attempt.ts";
 import { scheduledPostsFixture } from "./scheduled-posts.ts";
 import { storedPostAcknowledgementsFixture } from "./stored-post-acknowledgements.ts";
+import { storedPostRemindersFixture } from "./stored-post-reminders.ts";
 import { storedScheduleFixture } from "./stored-schedule.ts";
 import { submissionFixture } from "./submit-post.ts";
 import { syncedDraftsFixture } from "./synced-drafts.ts";
@@ -404,6 +405,11 @@ export function webviewServers(
     true,
   );
   const storedAcknowledgements = storedPostAcknowledgementsFixture(
+    "/team/chat",
+    userId,
+    "fixture-prefixed-session",
+  );
+  const storedReminders = storedPostRemindersFixture(
     "/team/chat",
     userId,
     "fixture-prefixed-session",
@@ -984,6 +990,7 @@ export function webviewServers(
     if (await formattingPreferences(req, res, url)) return;
     if (await postAcknowledgements.handle(req, res, url)) return;
     if (storedAcknowledgements.handle(req, res, url)) return;
+    if (storedReminders.handle(req, res, url)) return;
     if (await scheduleAttempt.handle(req, res, url)) return;
     if (await scheduledPosts.handle(req, res, url)) return;
     if (await storedSchedule.handle(req, res, url)) return;
@@ -3513,6 +3520,7 @@ export function webviewServers(
     }
     if (
       (await storedAcknowledgements.control(step)) ||
+      storedReminders.control(step) ||
       (await openSchedule.control(step, url.searchParams.get("case") ?? "")) ||
       (await openWorkingDrafts.control(step)) ||
       (await eventWindow.control(step, url.searchParams.get("case")))
@@ -4241,6 +4249,7 @@ export function webviewServers(
       windowEvents.verify();
       postAcknowledgements.verify();
       storedAcknowledgements.verify();
+      storedReminders.verify();
       scheduledPosts.verify();
       scheduleAttempt.verify();
       storedSchedule.verify();

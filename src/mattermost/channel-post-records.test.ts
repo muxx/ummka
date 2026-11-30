@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import expected from "../../contracts/mattermost/fixtures/channel-post-changes.json";
 import windowPage from "../../contracts/mattermost/fixtures/channel-window-page.json";
+import teamSlugs from "../../contracts/mattermost/fixtures/team-link-slugs.json";
 import { PostListFromJSON } from "../../vendor/mattermost/index.js";
 import { channelHistoryPage } from "./channel-history-page.ts";
 import {
@@ -8,6 +9,7 @@ import {
   channelPostChanges,
   mergePostObservation,
 } from "./channel-post-records.ts";
+import { parseChannelsLink } from "./channels-link.ts";
 
 const channel = "c".repeat(26);
 const root = "r".repeat(26);
@@ -60,6 +62,144 @@ function decode(postRecord: object) {
   if (!row) throw Error("Missing decoded fixture post.");
   return row;
 }
+
+describe("delivered reminder targets", () => {
+  const target = "x".repeat(26);
+  const props = {
+    post_id: target,
+    team_name: "",
+    username: "fixture.author",
+    target_time: 1900000000,
+    unsafe_url: "https://unrelated.example.test",
+  };
+  const reminder = { ...post, type: "reminder", props };
+
+  it("uses the same named team addresses as the link router", () => {
+    const base = "https://chat.example.test/mm";
+    for (const [names, valid] of [
+      [teamSlugs.allowed, true],
+      [teamSlugs.rejected, false],
+    ] as const) {
+      for (const teamName of names) {
+        const path = `${base}/${encodeURIComponent(teamName)}/pl/${target}`;
+        const route = parseChannelsLink(base, path);
+        expect(route?.team === teamName, teamName).toBe(valid);
+        const row = changes({
+          [root]: { ...reminder, props: { ...props, team_name: teamName } },
+        })[0];
+        expect(row).toHaveProperty(
+          "reminderTarget",
+          valid
+            ? {
+                kind: "target",
+                postId: target,
+                teamName,
+                username: props.username,
+              }
+            : { kind: "unavailable" },
+        );
+      }
+    }
+    expect(
+      parseChannelsLink(base, `${base}/_redirect/pl/${target}`),
+    ).toMatchObject({
+      kind: "permalink",
+      team: null,
+    });
+    expect(parseChannelsLink(base, `${base}//pl/${target}`)).toBeNull();
+    expect(changes({ [root]: reminder })[0]).toHaveProperty(
+      "reminderTarget.teamName",
+      "",
+    );
+  });
+
+  it.each(["", "winter", "legacy__team"])(
+    "keeps only the target from a complete reminder (%j)",
+    (teamName) => {
+      const wire = { ...reminder, props: { ...props, team_name: teamName } };
+      expect(changes({ [root]: wire })[0]).toMatchObject({
+        kind: "save",
+        message: post.message,
+        messageSource: post.message_source,
+      });
+      expect(changes({ [root]: wire })[0]).toHaveProperty("reminderTarget", {
+        kind: "target",
+        postId: target,
+        teamName,
+        username: "fixture.author",
+      });
+    },
+  );
+
+  it.each([
+    undefined,
+    { ...props, post_id: "missing" },
+    { ...props, post_id: root },
+    { ...props, team_name: null },
+    { ...props, team_name: "winter/../../spring" },
+    { ...props, team_name: "c".repeat(65) },
+  ])(
+    "keeps a valid post visible when its target is invalid (%j)",
+    (invalid) => {
+      expect(
+        changes({ [root]: { ...reminder, props: invalid } })[0],
+      ).toMatchObject({
+        kind: "save",
+        type: "reminder",
+        message: post.message,
+        reminderTarget: { kind: "unavailable" },
+      });
+    },
+  );
+
+  it("omits an invalid optional username and ignores other types and deleted posts", () => {
+    const wire = { ...reminder, props: { ...props, username: "invalid name" } };
+    expect(changes({ [root]: wire })[0]).toHaveProperty("reminderTarget", {
+      kind: "target",
+      postId: target,
+      teamName: "",
+    });
+    expect(changes({ [root]: { ...wire, type: "" } })[0]).not.toHaveProperty(
+      "reminderTarget",
+    );
+    expect(changes({ [root]: { ...wire, delete_at: 120 } })[0]).toEqual({
+      kind: "remove",
+      id: root,
+      channelId: channel,
+    });
+  });
+
+  it("keeps a confirmed target through partial and stale observations for the same type", () => {
+    const [confirmed] = changes({ [root]: reminder });
+    const partial = channelPostChange(
+      channel,
+      root,
+      decode({ ...reminder, props: {} }),
+    );
+    const stale = changes({
+      [root]: { ...reminder, props: {}, update_at: 109 },
+    })[0];
+    const ordinary = changes({
+      [root]: { ...reminder, type: "", update_at: 111 },
+    })[0];
+    if (
+      confirmed.kind !== "save" ||
+      partial.kind !== "save" ||
+      stale.kind !== "save" ||
+      ordinary.kind !== "save"
+    )
+      throw Error("Expected saved rows");
+    expect(partial).not.toHaveProperty("reminderTarget");
+    expect(mergePostObservation(confirmed, partial, "refresh")).toHaveProperty(
+      "reminderTarget",
+      confirmed.reminderTarget,
+    );
+    expect(mergePostObservation(confirmed, stale, "refresh")).toBe(confirmed);
+    expect(
+      mergePostObservation(confirmed, ordinary, "refresh").reminderTarget,
+    ).toBeUndefined();
+  });
+});
 
 describe("reactions from channel history", () => {
   it("keeps separate active rows for two users who chose the same emoji", () => {

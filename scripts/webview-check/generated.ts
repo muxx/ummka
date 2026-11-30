@@ -73,6 +73,7 @@ import { checkScheduleAttempt } from "./schedule-attempt.ts";
 import { checkScheduledPosts } from "./scheduled-posts.ts";
 import { checkSidebarDisplaySettings } from "./sidebar-display-settings.ts";
 import { checkStoredPostAcknowledgements } from "./stored-post-acknowledgements.ts";
+import { checkStoredPostReminders } from "./stored-post-reminders.ts";
 import {
   checkRetainedSchedule,
   checkStoredSchedule,
@@ -1222,6 +1223,14 @@ export async function checkGeneratedRequests(ports: string[]) {
         accountPrefix,
         () => openAccountRestConnection(accountPrefix.basePath, userId),
         observed,
+      ),
+    );
+    await fixtureStep("signed-stored-post-reminders", () =>
+      checkStoredPostReminders(
+        accountPrefix,
+        accountRoot,
+        () => openAccountRestConnection(accountPrefix.basePath, userId),
+        () => observed("reminder-history-complete", ""),
       ),
     );
     await fixtureStep("signed-scheduled-posts", () =>

@@ -41,6 +41,7 @@ fn save(id: &str, stamp: i64) -> PostChange {
         cards: None,
         reactions: None,
         acknowledgements: None,
+        reminder_target: None,
         reaction_observation: None,
     }))
 }
