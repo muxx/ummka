@@ -1576,3 +1576,32 @@ test("offline startup still opens cached history when a concurrent preference re
   });
   expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
 });
+
+test("an already open offline account returns to sign-in when a preference reread loses its session", async () => {
+  const { connection } = offlineWorkspace();
+  render(<App language="en" />);
+  await screen.findByText("Saved in General");
+  expect(connection.readWorkspaceSettings).toHaveBeenCalledOnce();
+  launch.mockResolvedValue({
+    status: "sign_in_required",
+    serverUrl: origin,
+    installations: [origin],
+  });
+  inspect.mockResolvedValue(profile);
+  connection.readWorkspaceSettings.mockRejectedValueOnce("session_unavailable");
+  await act(async () => {
+    for (const [changed] of connection.subscribeToWorkspacePreferences.mock
+      .calls)
+      changed();
+  });
+
+  await screen.findByRole("heading", { name: "Sign in again" });
+  expect(screen.queryByText("Saved in General")).toBeNull();
+  expect(connection.close).toHaveBeenCalledOnce();
+  expect(openAccountRestConnection).toHaveBeenCalledExactlyOnceWith(
+    origin,
+    user,
+  );
+  expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(2);
+  expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
+});

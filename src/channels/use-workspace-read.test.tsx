@@ -167,6 +167,29 @@ test("an older settings read cannot restore a pair after a newer account denial"
   expect(account.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
 });
 
+test.each([
+  ["offline", false],
+  ["ready", true],
+] as const)(
+  "a preference reread publishes session loss after the policy settles as %s",
+  async (status, online) => {
+    const saved = snapshot("default_on", false);
+    const account = signedAccount(saved);
+    const { result } = renderHook(() => useAccountPolicy(account, online));
+    await waitFor(() => expect(result.current.server.status).toBe(status));
+    expect(result.current.user).toBe(saved.preferences);
+    account.readWorkspaceSettings.mockRejectedValueOnce("session_unavailable");
+    await act(async () => account.changed());
+
+    expect(result.current.server).toEqual({ value: null, status: "session" });
+    expect(result.current.user).toBeNull();
+    expect(result.current.userReadFailed).toBe(false);
+    expect(account.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(
+      online ? 1 : 0,
+    );
+  },
+);
+
 test("old account data and subscriptions are discarded even when the next account uses the same RID", async () => {
   const held = deferred<SavedWorkspaceSettings>();
   const alpha = signedAccount(snapshot("default_off", false));

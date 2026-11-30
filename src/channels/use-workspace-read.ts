@@ -174,13 +174,13 @@ export function useAccountPolicy(
     function recordRead(
       ticket: number,
       userReadFailed: boolean,
-      value?: AccountSettings | null,
+      patch: { value?: AccountSettings | null; status?: PolicyDenial } = {},
     ) {
       const latest = ticket >= latestOutcome;
       if (latest) latestOutcome = ticket;
-      if (value !== undefined || latest)
+      if (patch.value !== undefined || latest)
         update({
-          ...(value !== undefined && { value }),
+          ...patch,
           ...(latest && { userReadFailed }),
         });
     }
@@ -191,7 +191,7 @@ export function useAccountPolicy(
         if (signal.aborted) return null;
         if (ticket < accepted.ticket) return accepted.value;
         accepted = { ticket, value };
-        recordRead(ticket, false, value);
+        recordRead(ticket, false, { value });
         return value;
       } catch (error) {
         if (signal.aborted) return null;
@@ -199,7 +199,7 @@ export function useAccountPolicy(
         const failure = workspaceFailure(error, "storage");
         if (policyDenied(failure)) {
           accepted = { ticket, value: null, denial: failure };
-          recordRead(ticket, false, null);
+          recordRead(ticket, false, { value: null, status: failure });
         } else recordRead(ticket, failure === "storage");
         if (!fromPreferences) throw error;
         return null;
