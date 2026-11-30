@@ -2308,6 +2308,51 @@ test("copies each published message's own permalink in Channels and in a thread,
   expect(draft.value).toBe("Keep this draft");
 });
 
+test.each([false, true])(
+  "the action dialog returns pointer ownership only to its hit-tested source (inside: %s)",
+  async (inside) => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("pointer: fine"),
+    }));
+    mount(true);
+    const opener = await rowActions(root.message);
+    const row = opener.closest("article");
+    const previous = Object.getOwnPropertyDescriptor(
+      document,
+      "elementFromPoint",
+    );
+    const hitTest = vi.fn(() => (inside ? opener : document.body));
+    Object.defineProperty(document, "elementFromPoint", {
+      configurable: true,
+      value: hitTest,
+    });
+    try {
+      fireEvent.click(opener);
+      const dialog = screen.getByRole("dialog", { name: "Message actions" });
+      expect(opener.getAttribute("aria-expanded")).toBe("true");
+      expect(document.querySelector("[data-post-tools-open]")).toBe(opener);
+      fireEvent.pointerDown(dialog, {
+        button: 0,
+        pointerType: "mouse",
+        clientX: 12,
+        clientY: 34,
+      });
+      await waitFor(() => expect(document.activeElement).toBe(opener));
+      expect(dialog.isConnected).toBe(false);
+      expect(opener.getAttribute("aria-expanded")).toBe("false");
+      expect(document.querySelector("[data-post-tools-open]")).toBeNull();
+      expect(hitTest).toHaveBeenCalledExactlyOnceWith(12, 34);
+      expect(row?.hasAttribute("data-post-pointer-return")).toBe(inside);
+      fireEvent.pointerMove(document.body);
+      expect(row?.hasAttribute("data-post-pointer-return")).toBe(false);
+    } finally {
+      if (previous)
+        Object.defineProperty(document, "elementFromPoint", previous);
+      else Reflect.deleteProperty(document, "elementFromPoint");
+    }
+  },
+);
+
 test("a removed published row closes its open action", async () => {
   const account = mount(true);
   const origin = await rowActions(root.message);
@@ -4577,11 +4622,11 @@ test("the reaction palette marks only its actual source when both panes show the
     const palette = await screen.findByRole("dialog", { name: "Add reaction" });
     expect(opener.getAttribute("aria-expanded")).toBe(String(!fromMenu));
     expect(
-      Array.from(document.querySelectorAll("[data-reaction-palette-open]")),
+      Array.from(document.querySelectorAll("[data-post-tools-open]")),
     ).toEqual([opener]);
     fireEvent(palette, new Event("cancel", { cancelable: true }));
     await waitFor(() =>
-      expect(document.querySelector("[data-reaction-palette-open]")).toBeNull(),
+      expect(document.querySelector("[data-post-tools-open]")).toBeNull(),
     );
   }
 });
