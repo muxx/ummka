@@ -287,7 +287,7 @@ for (const { limit, timeline, lastStage } of [
     const pidFile = join(directory, "pid");
     await writeFile(
       executable,
-      `#!${process.execPath}
+      `#!/usr/bin/env node
 const assert = require("node:assert/strict");
 const { writeFileSync } = require("node:fs");
 assert.deepEqual(process.argv.slice(2, 7), ["-s", "emulator-test", "logcat", "-d", "--pid=125"]);
@@ -351,7 +351,7 @@ test("an in-budget ADB subprocess can complete or report its own error", async (
   const executable = join(directory, "adb.cjs");
   await writeFile(
     executable,
-    `#!${process.execPath}
+    `#!/usr/bin/env node
 const [,, , device, group, action] = process.argv;
 if (action === "am") console.log("Status: ok");
 else if (action === "pidof") console.log("125");
