@@ -69,6 +69,7 @@ class PdfReaderService : Service() {
                 file.use {
                     output.use {
                         if (stopped) throw PdfFailure("closed")
+                        validateImageRequest(file, width, height, card)
                         // The shared Rust decoder holds its permit until the pipe is drained.
                         if (card && isCardWebp(file)) {
                             CardWebp.write(file, width, height, output)

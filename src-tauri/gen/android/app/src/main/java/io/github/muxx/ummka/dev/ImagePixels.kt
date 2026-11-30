@@ -3,10 +3,10 @@ package io.github.muxx.ummka.dev
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
-import android.media.ExifInterface
 import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
+import androidx.exifinterface.media.ExifInterface
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.ByteBuffer
@@ -40,42 +40,52 @@ private fun checkEnd(file: ParcelFileDescriptor, type: String?) {
     if (count != actual.size || !actual.contentEquals(expected)) throw PdfFailure("invalid")
 }
 
-private fun orientation(file: ParcelFileDescriptor): Int {
+internal fun readImageOrientation(file: ParcelFileDescriptor): ImageOrientation {
     val tag = try {
         ExifInterface(file.fileDescriptor).getAttributeInt(
             ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
     } catch (_: IOException) {
         throw PdfFailure("invalid")
     }
-    // Some platform EXIF readers advance the shared descriptor to the end.
+    // Reading metadata can advance the shared descriptor used for pixel decoding.
     try {
         Os.lseek(file.fileDescriptor, 0, OsConstants.SEEK_SET)
     } catch (_: android.system.ErrnoException) {
         throw PdfFailure("storage")
     }
-    return tag
+    return ImageOrientation.entries.getOrElse(tag - 1) { ImageOrientation.NORMAL }
 }
 
-private fun orient(bitmap: Bitmap, orientation: Int): Bitmap {
-    val matrix = Matrix().apply {
-        when (orientation) {
-            2 -> setScale(-1f, 1f)
-            3 -> setRotate(180f)
-            4 -> setScale(1f, -1f)
-            5 -> { setRotate(90f); postScale(-1f, 1f) }
-            6 -> setRotate(90f)
-            7 -> { setRotate(-90f); postScale(-1f, 1f) }
-            8 -> setRotate(-90f)
-            else -> return bitmap
+// In EXIF order. Transpose first, then mirror in the output axes.
+// The bounded native WebP writer uses the same three flags.
+internal enum class ImageOrientation(val transform: Int) {
+    NORMAL(0), MIRROR_HORIZONTAL(1), ROTATE_180(3), MIRROR_VERTICAL(2),
+    TRANSPOSE(4), ROTATE_90(5), TRANSVERSE(7), ROTATE_270(6);
+
+    val swapsAxes: Boolean get() = transform and 4 != 0
+
+    fun apply(bitmap: Bitmap): Bitmap {
+        if (this == NORMAL) return bitmap
+        val x = if (transform and 1 != 0) -1f else 1f
+        val y = if (transform and 2 != 0) -1f else 1f
+        val matrix = Matrix().apply {
+            setValues(if (swapsAxes)
+                floatArrayOf(0f, x, 0f, y, 0f, 0f, 0f, 0f, 1f)
+            else
+                floatArrayOf(x, 0f, 0f, 0f, y, 0f, 0f, 0f, 1f))
         }
+        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, false)
     }
-    return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, false)
+}
+
+internal fun validateImageRequest(file: ParcelFileDescriptor, maxWidth: Int, maxHeight: Int, card: Boolean) {
+    if (maxWidth <= 0 || maxHeight <= 0) throw PdfFailure("rasterBounds")
+    val bytes = file.statSize
+    if (card && bytes > CARD_BYTES) throw PdfFailure("rasterBounds")
+    if (bytes < 0) throw PdfFailure("storage")
 }
 
 internal fun writeImagePixels(file: ParcelFileDescriptor, maxWidth: Int, maxHeight: Int, output: OutputStream, card: Boolean) {
-    if (maxWidth <= 0 || maxHeight <= 0) throw PdfFailure("rasterBounds")
-    if (card && file.statSize > CARD_BYTES) throw PdfFailure("rasterBounds")
-    if (file.statSize < 0) throw PdfFailure("storage")
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFileDescriptor(file.fileDescriptor, null, bounds)
     val rawWidth = bounds.outWidth
@@ -87,8 +97,9 @@ internal fun writeImagePixels(file: ParcelFileDescriptor, maxWidth: Int, maxHeig
     } else {
         checkEnd(file, bounds.outMimeType)
     }
-    val turn = if (card && bounds.outMimeType == "image/jpeg") orientation(file) else 1
-    val swapped = turn in 5..8
+    val orientation = if (card && bounds.outMimeType == "image/jpeg")
+        readImageOrientation(file) else ImageOrientation.NORMAL
+    val swapped = orientation.swapsAxes
     val w = if (swapped) rawHeight else rawWidth
     val h = if (swapped) rawWidth else rawHeight
     val scale = minOf(1.0, maxWidth.toDouble() / w, maxHeight.toDouble() / h,
@@ -107,7 +118,7 @@ internal fun writeImagePixels(file: ParcelFileDescriptor, maxWidth: Int, maxHeig
         val fitted = Bitmap.createScaledBitmap(decoded,
             if (swapped) height else width, if (swapped) width else height, true)
         try {
-            val frame = orient(fitted, turn)
+            val frame = orientation.apply(fitted)
             try {
                 val header = ByteBuffer.allocate(if (card) 16 else 8).order(ByteOrder.LITTLE_ENDIAN)
                 if (card) header.putInt(w).putInt(h)

@@ -22,10 +22,11 @@ internal fun isCardWebp(source: ParcelFileDescriptor): Boolean {
 internal object CardWebp {
     init { System.loadLibrary("ummka_card_webp") }
 
-    @JvmStatic private external fun render(source: Int, width: Int, height: Int, output: Int): Int
+    @JvmStatic private external fun render(source: Int, width: Int, height: Int, transform: Int, output: Int): Int
 
     fun write(source: ParcelFileDescriptor, width: Int, height: Int, output: ParcelFileDescriptor) {
-        when (render(source.fd, width, height, output.fd)) {
+        val orientation = readImageOrientation(source)
+        when (render(source.fd, width, height, orientation.transform, output.fd)) {
             0 -> Unit
             1 -> throw PdfFailure("invalid")
             7 -> throw PdfFailure("rasterBounds")

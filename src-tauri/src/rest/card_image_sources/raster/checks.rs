@@ -58,6 +58,84 @@ fn sizes(frame: &CardImageRaster, source: (u32, u32), output: (u32, u32)) {
 }
 
 #[cfg(target_os = "android")]
+async fn check_webp_orientations(directory: &Path, cancel: &CancellationToken) -> Check<()> {
+    let samples: [&[u8]; 8] = [
+        include_bytes!("fixtures/orientation-1.webp"),
+        include_bytes!("fixtures/orientation-2.webp"),
+        include_bytes!("fixtures/orientation-3.webp"),
+        include_bytes!("fixtures/orientation-4.webp"),
+        include_bytes!("fixtures/orientation-5.webp"),
+        include_bytes!("fixtures/orientation-6.webp"),
+        include_bytes!("fixtures/orientation-7.webp"),
+        include_bytes!("fixtures/orientation-8.webp"),
+    ];
+    let colors = [
+        [210, 30, 50, 255],
+        [22, 198, 66, 128],
+        [14, 38, 220, 255],
+        [236, 202, 36, 255],
+    ];
+    let corners = [
+        [0, 1, 2, 3],
+        [1, 0, 3, 2],
+        [3, 2, 1, 0],
+        [2, 3, 0, 1],
+        [0, 2, 1, 3],
+        [2, 0, 3, 1],
+        [3, 1, 2, 0],
+        [1, 3, 0, 2],
+    ];
+    let render = async |input: &[u8], bounds: (i32, i32)| {
+        let file = private_descriptor(directory, input.to_vec()).map_err(|_| PdfError::Storage)?;
+        pdf::decode_image(cancel.clone(), move || {
+            pdf::card_image_pixels(file, bounds.0, bounds.1)
+        })
+        .await
+        .map(CardImageRaster::from)
+    };
+    for (index, (input, pixels)) in samples.into_iter().zip(corners).enumerate() {
+        let source = if index < 4 { (48, 24) } else { (24, 48) };
+        let bitmap = render(input, (48, 48))
+            .await
+            .map_err(CardImageRasterError::from)?;
+        sizes(&bitmap, source, source);
+        let points = [
+            (source.0 / 4, source.1 / 4),
+            (source.0 * 3 / 4, source.1 / 4),
+            (source.0 / 4, source.1 * 3 / 4),
+            (source.0 * 3 / 4, source.1 * 3 / 4),
+        ];
+        for ((x, y), color) in points.into_iter().zip(pixels.map(|i| colors[i])) {
+            pixel(&bitmap, x, y, color, 1);
+            assert_eq!(
+                bitmap.rgba[((y * bitmap.width + x) * 4 + 3) as usize],
+                color[3]
+            );
+        }
+        for (bounds, frame) in [
+            ((16, 8), if index < 4 { (16, 8) } else { (4, 8) }),
+            ((8, 16), if index < 4 { (8, 4) } else { (8, 16) }),
+        ] {
+            let fitted = render(input, bounds)
+                .await
+                .map_err(CardImageRasterError::from)?;
+            sizes(&fitted, source, frame);
+        }
+    }
+    let animated = render(include_bytes!("fixtures/offset-6.webp"), (48, 48))
+        .await
+        .map_err(CardImageRasterError::from)?;
+    sizes(&animated, (24, 48), (24, 48));
+    for (x, y) in [(23, 0), (0, 47), (7, 30)] {
+        pixel(&animated, x, y, [0; 4], 0);
+    }
+    pixel(&animated, 16, 13, [223, 31, 45, 255], 2);
+    pixel(&animated, 8, 29, [10, 221, 70, 180], 2);
+    assert_eq!(animated.rgba[(29 * 24 + 8) * 4 + 3], 180);
+    Ok(())
+}
+
+#[cfg(target_os = "android")]
 async fn check_webp_posters(
     seen: &CardImageObservation<'_>,
     cancel: &CancellationToken,
@@ -208,7 +286,10 @@ async fn signed_cards(
     }
 
     #[cfg(target_os = "android")]
-    check_webp_posters(&seen, &cancel).await?;
+    {
+        check_webp_posters(&seen, &cancel).await?;
+        check_webp_orientations(store.private_directory(), &cancel).await?;
+    }
 
     // Both attachment representations keep their former frame header.
     const THUMB: &[u8] = include_bytes!(
