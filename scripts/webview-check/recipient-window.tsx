@@ -6,6 +6,7 @@ import { AccountTeamWindow } from "../../src/entry/AccountTeamWindow.tsx";
 import { openNativeRestConnection } from "../../src/mattermost/native-rest.ts";
 import { createThreadReadCoordination } from "../../src/mattermost/thread-read-coordination.ts";
 import { openChannelNavigation } from "./account-team-window.tsx";
+import { withVisibleTestWindow } from "./visible-window.ts";
 
 export async function checkRecipientWindow(port: string, controlPort: string) {
   const serverUrl = `https://127.0.0.1:${port}/recipient-window`;
@@ -155,7 +156,7 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
     const navigation = within(ui.getByRole("navigation", { name: "Channels" }));
     await navigation.findByRole("button", { name: "fixture-author" });
     await verifyGroup();
-    await verifyParticipantBack();
+    await withVisibleTestWindow(verifyParticipantBack);
     await press("recipient-picker-complete");
 
     async function verifyParticipantBack() {
