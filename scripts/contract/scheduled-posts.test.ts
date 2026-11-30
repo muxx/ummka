@@ -4,6 +4,7 @@ import type { ServerResponse } from "node:http";
 import { test } from "node:test";
 import { accountScheduledPosts } from "../../src/mattermost/account-scheduled-posts.ts";
 import { createRestTransport } from "../../src/mattermost/rest-transport.ts";
+import { readSearchTimezone } from "../../src/mattermost/search-timezone.ts";
 import { Configuration } from "../../vendor/mattermost/index.js";
 import { scheduledPostsFixture } from "../native-http/scheduled-posts.ts";
 import {
@@ -35,24 +36,32 @@ for (const [version, repeating] of [
         );
     });
     const connectionId = "i".repeat(26);
-    const api = accountScheduledPosts(
-      new Configuration({
-        ...createRestTransport(`${base}${prefix}`, (url, init) => {
-          const headers = new Headers(init?.headers);
-          headers.set("Authorization", `Bearer ${token}`);
-          const method = init?.method;
-          assert.equal(
-            headers.get("Connection-Id"),
-            method === "GET" ? null : connectionId,
-          );
-          return fetch(url, { ...init, headers });
-        }),
+    const config = new Configuration({
+      ...createRestTransport(`${base}${prefix}`, (url, init) => {
+        const headers = new Headers(init?.headers);
+        headers.set("Authorization", `Bearer ${token}`);
+        const method = init?.method;
+        assert.equal(
+          headers.get("Connection-Id"),
+          method === "GET" ? null : connectionId,
+        );
+        return fetch(url, { ...init, headers });
       }),
+    });
+    const api = accountScheduledPosts(
+      config,
       userId,
       (run, signal = new AbortController().signal) => run(signal),
       async () => connectionId,
     );
-    await checkScheduledPosts(api, repeating);
+    await checkScheduledPosts(
+      {
+        ...api,
+        readSearchTimezone: (signal) =>
+          readSearchTimezone(config, userId, signal),
+      },
+      repeating,
+    );
     fixture.verify();
   });
 }

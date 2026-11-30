@@ -36,19 +36,26 @@ export function profileSearchTimezone(user: User) {
   return selected || "UTC";
 }
 
-export function searchTimezoneOffsetSeconds(timeZone: string, at = new Date()) {
-  const part = new Intl.DateTimeFormat("en-US", {
+export function timezoneOffsetReader(timeZone: string) {
+  const format = new Intl.DateTimeFormat("en-US", {
     timeZone,
     timeZoneName: "longOffset",
-  })
-    .formatToParts(at)
-    .find((value) => value.type === "timeZoneName");
-  if (part?.value === "GMT") return 0;
-  const offset = /^GMT([+-])(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(
-    part?.value ?? "",
-  );
-  if (!offset) throw new RangeError("Unknown timezone offset.");
-  const seconds =
-    Number(offset[2]) * 3600 + Number(offset[3]) * 60 + Number(offset[4] ?? 0);
-  return offset[1] === "-" ? -seconds : seconds;
+  });
+  return (at: number | Date) => {
+    const name = format
+      .formatToParts(at)
+      .find((part) => part.type === "timeZoneName")?.value;
+    if (name === "GMT") return 0;
+    const offset = /^GMT([+-])(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(name ?? "");
+    if (!offset) throw new RangeError("Unknown timezone offset.");
+    const seconds =
+      Number(offset[2]) * 3600 +
+      Number(offset[3]) * 60 +
+      Number(offset[4] ?? 0);
+    return offset[1] === "-" ? -seconds : seconds;
+  };
+}
+
+export function searchTimezoneOffsetSeconds(timeZone: string, at = new Date()) {
+  return timezoneOffsetReader(timeZone)(at);
 }

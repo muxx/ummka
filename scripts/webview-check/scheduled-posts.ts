@@ -1,4 +1,5 @@
 import type { accountScheduledPosts } from "../../src/mattermost/account-scheduled-posts.ts";
+import { readSchedulingCalendar } from "../../src/mattermost/scheduling-calendar.ts";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 
 export const scheduleTeam = "t".repeat(26);
@@ -7,7 +8,7 @@ export const scheduledReply = "s".repeat(26);
 export const scheduledDirect = "d".repeat(26);
 export const scheduledLost = "l".repeat(26);
 export const deniedTeam = "x".repeat(26);
-export const scheduledTime = 1_793_000_000_000;
+export const scheduledTime = Date.UTC(2026, 10, 1, 6, 30);
 export const disconnectedMessage = "Written before disconnect";
 const scheduledFile = "f".repeat(26);
 
@@ -31,7 +32,8 @@ function check(condition: unknown, message: string): asserts condition {
 }
 
 export async function checkScheduledPosts(
-  account: ReturnType<typeof accountScheduledPosts>,
+  account: ReturnType<typeof accountScheduledPosts> &
+    Parameters<typeof readSchedulingCalendar>[0],
   repeating: boolean,
 ) {
   const empty = await account.readScheduledPosts(scheduleTeam, false);
@@ -40,7 +42,24 @@ export async function checkScheduledPosts(
     "Empty schedule group",
   );
 
-  const created = await account.createScheduledPost(scheduledDraft);
+  const calendar = await readSchedulingCalendar(account);
+  check(calendar.timeZone === "America/New_York", "Wrong signed clock");
+  const now = Date.UTC(2026, 9, 31, 12);
+  const civil = { year: 2026, month: 11, day: 1, hour: 1, minute: 30 };
+  const fold = calendar.resolve(civil, now);
+  check(
+    fold.kind === "ambiguous" &&
+      fold.instants.length === 2 &&
+      fold.instants[0].scheduledAt === Date.UTC(2026, 10, 1, 5, 30) &&
+      fold.instants[1].scheduledAt === scheduledTime,
+    "Both autumn occurrences must reach the chooser",
+  );
+  const chosen = calendar.resolve(civil, now, fold.instants[1].scheduledAt);
+  check(chosen.kind === "ready", "The explicit occurrence must be available");
+  const created = await account.createScheduledPost({
+    ...scheduledDraft,
+    scheduledAt: chosen.instant.scheduledAt,
+  });
   check(created.kind === "confirmed", "Missing creation receipt");
   const { post } = created;
   check(
@@ -98,14 +117,21 @@ export async function checkScheduledPosts(
     );
   }
 
+  const reopened = calendar.restore(post.scheduledAt);
+  check(reopened, "The confirmed time must reopen");
+  const selection = calendar.resolve(reopened.value, now, reopened.chosenAt);
+  check(
+    selection.kind === "ready",
+    "Reopening must keep the chosen occurrence",
+  );
   const updated = await account.updateScheduledPost({
     ...post,
-    scheduledAt: scheduledTime + 1000,
+    scheduledAt: selection.instant.scheduledAt,
   });
   check(
     updated.kind === "confirmed" &&
       updated.post.id === post.id &&
-      updated.post.scheduledAt === scheduledTime + 1000,
+      updated.post.scheduledAt === scheduledTime,
     "Missing update receipt",
   );
   const removed = await account.deleteScheduledPost(post.id);
@@ -139,5 +165,8 @@ export async function checkScheduledPosts(
   check(
     denied.kind === "refused" && denied.refusal.status === 403,
     "The server must decide whether the scheduled post belongs to the owner",
+  );
+  console.log(
+    "Signed schedule calendar retained the second New York occurrence for creation and rescheduling.",
   );
 }

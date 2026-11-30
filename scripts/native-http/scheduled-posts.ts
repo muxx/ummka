@@ -52,6 +52,8 @@ export function scheduledPostsFixture(
     }),
   };
 
+  const list = "/api/v4/posts/scheduled/team";
+  const mutate = "/api/v4/posts/schedule";
   let team: Record<string, unknown>[] = [];
   let personalPost = personal;
   let posted = 0;
@@ -63,13 +65,29 @@ export function scheduledPostsFixture(
   }
   return {
     async handle(req: IncomingMessage, res: ServerResponse, url: URL) {
-      if (!url.pathname.startsWith(`${prefix}/api/v4/posts/schedule`))
+      const profile =
+        url.pathname === `${prefix}/api/v4/users/me` &&
+        requests.length === 1 &&
+        requests[0] ===
+          `GET ${list}/${scheduleTeam}?includeDirectChannels=false`;
+      if (!profile && !url.pathname.startsWith(`${prefix}${mutate}`))
         return false;
       assert.equal(req.headers.authorization, `Bearer ${token}`);
       assert.equal(req.headers.cookie, undefined);
       const path = url.pathname.slice(prefix.length);
       requests.push(`${req.method} ${path}${url.search}`);
-      if (req.method === "GET") {
+      if (profile) {
+        assert.equal(req.method, "GET");
+        assert.equal(url.search, "");
+        respond(res, 200, {
+          id: userId,
+          timezone: {
+            useAutomaticTimezone: "false",
+            manualTimezone: "America/New_York",
+            automaticTimezone: "Asia/Tokyo",
+          },
+        });
+      } else if (req.method === "GET") {
         if (path === `/api/v4/posts/scheduled/team/${deniedTeam}`) {
           respond(res, 403, {
             status_code: 403,
@@ -152,7 +170,7 @@ export function scheduledPostsFixture(
             id,
             user_id,
             create_at,
-            scheduled_at: scheduledTime + 1000,
+            scheduled_at: scheduledTime,
             ...(repeating && {
               repeat_type: "",
               repeat_timezone: "",
@@ -185,10 +203,9 @@ export function scheduledPostsFixture(
       return true;
     },
     verify() {
-      const list = "/api/v4/posts/scheduled/team";
-      const mutate = "/api/v4/posts/schedule";
       assert.deepEqual(requests, [
         `GET ${list}/${scheduleTeam}?includeDirectChannels=false`,
+        "GET /api/v4/users/me",
         `POST ${mutate}`,
         `GET ${list}/${scheduleTeam}?includeDirectChannels=true`,
         ...(repeating
