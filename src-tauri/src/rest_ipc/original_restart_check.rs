@@ -4,6 +4,9 @@ mod image_variants;
 use super::open_transport;
 use crate::rest::{TransportError, file_transfer::FileRepresentation};
 use crate::sessions::AccountSessions;
+use crate::webview_check_output::finish;
+#[cfg(target_os = "android")]
+use crate::webview_check_output::receipt;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 use tauri::{Manager, Runtime, Webview};
@@ -96,15 +99,21 @@ pub(super) fn finish_online<R: Runtime>(view: &Webview<R>) {
         }
         .await;
         if let Err(error) = seed_result {
-            eprintln!("UMMKA_WEBVIEW_CHECK FAIL seed original/PDF {error}");
-            #[cfg(target_os = "macos")]
-            app.exit(1);
+            finish(
+                app,
+                format_args!("FAIL"),
+                Some(format_args!("Could not seed original/PDF: {error}")),
+            );
             return;
         }
         if let Err(error) = image_variants::seed(app).await {
-            eprintln!("UMMKA_WEBVIEW_CHECK FAIL seed image representations {error}");
-            #[cfg(target_os = "macos")]
-            app.exit(1);
+            finish(
+                app,
+                format_args!("FAIL"),
+                Some(format_args!(
+                    "Could not seed image representations: {error}"
+                )),
+            );
             return;
         }
         #[cfg(target_os = "macos")]
@@ -122,13 +131,19 @@ pub(super) fn finish_online<R: Runtime>(view: &Webview<R>) {
                     .await
                     .is_err()
                 {
-                    println!("UMMKA_WEBVIEW_CHECK FAIL seed viewer {suffix}");
+                    finish(
+                        app,
+                        format_args!("FAIL"),
+                        Some(format_args!("Could not seed viewer {suffix}")),
+                    );
                     return;
                 }
             }
             view.eval("location.replace('/?viewer')")
                 .expect("start viewer fixture");
-            println!("UMMKA_WEBVIEW_CHECK viewer-started");
+            if receipt(format_args!("viewer-started")).is_err() {
+                app.exit(1);
+            }
         }
     });
 }
@@ -272,12 +287,14 @@ pub(super) fn finish_restart<R: Runtime>(webview: &Webview<R>) {
         }
         .await
         .and(images);
-        match &result {
-            Ok(()) => println!("UMMKA_WEBVIEW_CHECK registry-removed"),
-            Err(error) => eprintln!("UMMKA_WEBVIEW_CHECK FAIL original restart {error}"),
+        match result {
+            Ok(()) => finish(&app, format_args!("registry-removed"), None),
+            Err(error) => finish(
+                &app,
+                format_args!("FAIL"),
+                Some(format_args!("Original restart failed: {error}")),
+            ),
         }
-        #[cfg(not(target_os = "android"))]
-        app.exit(i32::from(result.is_err()));
     });
 }
 
@@ -297,7 +314,11 @@ pub(super) fn prepare_viewer<R: Runtime>(view: &Webview<R>, new_login: bool) {
             obtain(&sessions, &site, &[FileRepresentation::Original]).await
         };
         if result.is_err() {
-            println!("UMMKA_WEBVIEW_CHECK FAIL prepare viewer original");
+            finish(
+                app,
+                format_args!("FAIL"),
+                Some(format_args!("Could not prepare viewer original")),
+            );
             return;
         }
         let destination = if new_login {

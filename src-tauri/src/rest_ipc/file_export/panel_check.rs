@@ -161,9 +161,9 @@ impl SheetCheck {
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            eprintln!(
+            crate::webview_check_output::diagnostic(format_args!(
                 "The native file panel did not present the fixture's selected URL on its own window."
-            );
+            ));
             owner.app_handle().exit(1);
         });
     }

@@ -97,7 +97,14 @@ pub(crate) fn acknowledge_channels_link(inbox: State<'_, ChannelsLinks>, id: Str
     if state.links.front().is_some_and(|link| link.id == id) {
         state.links.pop_front();
         #[cfg(feature = "webview-check")]
-        println!("UMMKA_LINK_ACK {id} {}", std::process::id());
+        if crate::webview_check_output::stdout_line(format_args!(
+            "UMMKA_LINK_ACK {id} {}",
+            std::process::id()
+        ))
+        .is_err()
+        {
+            std::process::exit(1);
+        }
         true
     } else {
         false

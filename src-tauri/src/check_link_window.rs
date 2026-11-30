@@ -1,3 +1,4 @@
+use crate::webview_check_output::{finish, stdout_line};
 use dispatch2::DispatchQueue;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSWindow, NSWindowOcclusionState};
@@ -47,18 +48,27 @@ pub(crate) fn observe_rejected_control<R: Runtime>(app: &AppHandle<R>) {
     let window = app
         .get_webview_window("main")
         .expect("invalid link fixture window");
+    let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        on_main(window, |app, window| {
+        let report = on_main(window, |app, window| {
             let state = Observation::read(app, window);
             let minimized = Mode::Minimized.reached(&state);
-            println!(
+            stdout_line(format_args!(
                 "UMMKA_LINK_WINDOW rejected {} {minimized} {state:?}",
                 std::process::id()
-            );
-            Ok(())
+            ))
+            .map_err(|error| error.to_string())
         })
-        .await
-        .expect("observe AppKit after rejecting the fixture URL");
+        .await;
+        if let Err(error) = report {
+            finish(
+                &app,
+                format_args!("FAIL"),
+                Some(format_args!(
+                    "Could not report rejected link state: {error}"
+                )),
+            );
+        }
     });
 }
 
@@ -134,10 +144,11 @@ pub(crate) async fn check_system_post_window<R: Runtime>(
         return on_main(window, |app, window| {
             let state = Observation::read(app, window);
             if state.presented() {
-                println!(
+                stdout_line(format_args!(
                     "UMMKA_LINK_WINDOW presented {} {state:?}",
                     std::process::id()
-                );
+                ))
+                .map_err(|error| error.to_string())?;
             }
             Ok(state)
         })
@@ -145,7 +156,11 @@ pub(crate) async fn check_system_post_window<R: Runtime>(
     }
     let initial = on_main(window.clone(), move |app, window| {
         let state = Observation::read(app, window);
-        println!("UMMKA_LINK_WINDOW initial {} {state:?}", std::process::id());
+        stdout_line(format_args!(
+            "UMMKA_LINK_WINDOW initial {} {state:?}",
+            std::process::id()
+        ))
+        .map_err(|error| error.to_string())?;
         if !state.presented() {
             return Err(format!("window must start visible and focused: {state:?}"));
         }
@@ -163,10 +178,11 @@ pub(crate) async fn check_system_post_window<R: Runtime>(
         })
         .await?;
         if mode.reached(&state) {
-            println!(
+            stdout_line(format_args!(
                 "UMMKA_LINK_WINDOW prepared {} {state:?}",
                 std::process::id()
-            );
+            ))
+            .map_err(|error| error.to_string())?;
             return Ok(initial);
         }
         if Instant::now() >= deadline {

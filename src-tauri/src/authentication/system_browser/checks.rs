@@ -4,6 +4,7 @@ use crate::authentication::{
     NativeAuthentication,
     browser::{BrowserProvider, BrowserSignIn},
 };
+use crate::webview_check_output::{diagnostic, finish};
 use tauri::{Builder, Context, Manager, RunEvent, WebviewWindow, Wry};
 
 pub(crate) fn run(mut context: Context<Wry>, mode: &str) {
@@ -13,7 +14,9 @@ pub(crate) fn run(mut context: Context<Wry>, mode: &str) {
             if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
                 || std::env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted")
             {
-                eprintln!("The browser start fixture requires GitHub-hosted macOS.");
+                diagnostic(format_args!(
+                    "The browser start fixture requires GitHub-hosted macOS."
+                ));
                 std::process::exit(1);
             }
             true
@@ -35,13 +38,17 @@ pub(crate) fn run(mut context: Context<Wry>, mode: &str) {
         );
         let url = attempt.browser_url();
         if macos::check_anchor(&window, &url).is_err() {
-            eprintln!("AuthenticationServices did not return the application's own window.");
-            app.exit(1);
+            finish(
+                app,
+                format_args!("FAIL"),
+                Some(format_args!(
+                    "AuthenticationServices did not return the application's own window."
+                )),
+            );
         } else if show {
             tauri::async_runtime::spawn(check_started(window, url));
         } else {
-            println!("UMMKA_WEBVIEW_CHECK browser-anchor");
-            app.exit(0);
+            finish(app, format_args!("browser-anchor"), None);
         }
     });
 }
@@ -63,9 +70,14 @@ async fn check_started(window: WebviewWindow, url: reqwest::Url) {
     }
     .await;
     if check.is_ok() {
-        println!("UMMKA_WEBVIEW_CHECK browser-started");
+        finish(window.app_handle(), format_args!("browser-started"), None);
     } else {
-        eprintln!("The system browser session failed its start and cancellation check.");
+        finish(
+            window.app_handle(),
+            format_args!("FAIL"),
+            Some(format_args!(
+                "The system browser session failed its start and cancellation check."
+            )),
+        );
     }
-    window.app_handle().exit(i32::from(check.is_err()));
 }
