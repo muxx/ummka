@@ -70,10 +70,11 @@ export function useAccountPostObserver(
         scheduledPosts.invalidate(current);
       if (notice.kind === "ownDraftChange" || notice.kind === "reconcile")
         workingDrafts.invalidate(current, notice.kind === "reconcile");
-      if (notice.kind === "channelAudienceChanged")
-        audience.membership(notice.channelId);
+      if (notice.kind === "channelAudienceChanged") {
+        audience.membership(notice.channelId, notice.own);
+        return;
+      }
       if (notice.kind === "ownChannelMembership") {
-        audience.membership(notice.channelId, notice.change);
         workingDrafts.membership(
           current,
           notice.channelId,

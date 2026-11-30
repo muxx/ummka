@@ -10,11 +10,16 @@ const base = "/team/chat/secondary/api/v4/";
 const member = "b".repeat(26),
   peer = "p".repeat(26),
   team = "t".repeat(26),
-  channel = "c".repeat(26),
+  liveChannel = "c".repeat(26),
   otherChannel = "j".repeat(26);
+const typingChannel = "typingroom0000000000000000";
 const one = "a".repeat(26),
   two = "z".repeat(26),
   reply = "q".repeat(26);
+const typingRoot = "typingroot".padEnd(26, "0"),
+  typingReply = "typingreply".padEnd(26, "0"),
+  typingArrival = "typingarrival".padEnd(26, "0"),
+  typingHeldArrival = "typingheldarrival".padEnd(26, "0");
 const endpoint = `${base}websocket`;
 function emoji(id: string, name: string) {
   return {
@@ -36,10 +41,11 @@ function row(
   message: string,
   root = "",
   metadata?: { emojis: ReturnType<typeof emoji>[] },
+  channelId = liveChannel,
 ) {
   return {
     id,
-    channel_id: channel,
+    channel_id: channelId,
     user_id: peer,
     root_id: root,
     type: "",
@@ -62,6 +68,7 @@ export function openChannelEventFixture() {
     reads = 0,
     submitAttempts = 0,
     initialReads = 0;
+  let channel = liveChannel;
   let socket: Duplex | undefined;
   const completed: string[] = [];
   const frames: Buffer[] = [];
@@ -264,6 +271,7 @@ export function openChannelEventFixture() {
         active = true;
         collapsed = op === "begin" || op === "emoji" || op === "typing";
         scenario = op === "begin" ? "crt" : op;
+        channel = op === "typing" ? typingChannel : liveChannel;
         rows.clear();
         removedAt.clear();
         reads = 0;
@@ -281,24 +289,52 @@ export function openChannelEventFixture() {
         pendingRootDeletion = false;
         emojiReady = false;
         if (op === "typing") {
-          const first = row(one, "Channel with live typing");
+          const first = row(
+            typingRoot,
+            "Channel with live typing",
+            "",
+            undefined,
+            channel,
+          );
           const second = {
-            ...row(reply, "Reply for typing", one),
+            ...row(
+              typingReply,
+              "Reply for typing",
+              typingRoot,
+              undefined,
+              channel,
+            ),
             create_at: 101,
             update_at: 101,
           };
           rows.set(first.id, first);
           rows.set(second.id, second);
         }
-      } else if (op === "typing-hold-posts") {
+      } else if (
+        op === "typing-hold-posts" ||
+        op === "typing-hold-join-history"
+      ) {
         assert.equal(scenario, "typing");
-        assert.deepEqual(typingActions, [], "restoring a draft sent typing");
+        const joining = op === "typing-hold-join-history";
+        assert.deepEqual(
+          typingActions,
+          joining ? ["", typingRoot] : [],
+          "unexpected typing before the held history",
+        );
         const changed = {
-          ...row(two, "History loaded while typing"),
-          create_at: 102,
-          update_at: 102,
+          ...row(
+            joining ? typingHeldArrival : typingArrival,
+            joining
+              ? "History before the membership change"
+              : "History loaded while typing",
+            "",
+            undefined,
+            channel,
+          ),
+          create_at: joining ? 103 : 102,
+          update_at: joining ? 103 : 102,
         };
-        rows.set(two, changed);
+        rows.set(changed.id, changed);
         awaiting = true;
         emit("posted", changed);
         await until(() => Boolean(respond), "Missing held history for typing");
@@ -316,12 +352,14 @@ export function openChannelEventFixture() {
           () => typingActions.length >= 2,
           "No typing for the thread reply",
         );
-        assert.deepEqual(typingActions, ["", one]);
+        assert.deepEqual(typingActions, ["", typingRoot]);
       } else if (op === "typing-join" || op === "typing-leave") {
         assert.equal(scenario, "typing");
         assert(socket);
         const baseline = typingReads;
         const joined = op === "typing-join";
+        if (joined)
+          assert(respond, "The prior history receipt must still be held");
         typingMembers = joined ? 3 : 2;
         holdTypingStats = joined;
         const changed = eventTextFrame(
@@ -340,16 +378,19 @@ export function openChannelEventFixture() {
           "Membership did not refresh typing statistics",
         );
       } else if (op === "typing-release") {
-        assert.deepEqual(typingActions, ["", one]);
+        assert.deepEqual(typingActions, ["", typingRoot]);
         assert(releaseTypingStats);
         releaseTypingStats();
         releaseTypingStats = undefined;
+        assert(respond, "The history completed before the membership response");
+        respond();
+        respond = undefined;
       } else if (op === "typing-recovered") {
         await until(
           () => typingActions.length >= 3,
           "Typing did not resume when the member count fell",
         );
-        assert.deepEqual(typingActions, ["", one, one]);
+        assert.deepEqual(typingActions, ["", typingRoot, typingRoot]);
       } else if (op === "typing-online") {
         await until(
           () => typingConnections === 2 && typingPings === 1 && Boolean(socket),
@@ -357,7 +398,7 @@ export function openChannelEventFixture() {
         );
         assert.deepEqual(
           typingActions,
-          ["", one, one],
+          ["", typingRoot, typingRoot],
           "Offline typing was queued",
         );
       } else if (op === "typing-final") {
@@ -365,7 +406,12 @@ export function openChannelEventFixture() {
           () => typingActions.length >= 4,
           "No typing from a fresh edit after reconnecting",
         );
-        assert.deepEqual(typingActions, ["", one, one, one]);
+        assert.deepEqual(typingActions, [
+          "",
+          typingRoot,
+          typingRoot,
+          typingRoot,
+        ]);
         assert(
           typingReads >= 4 && typingReads <= 6,
           `Unexpected signed statistics reads ${typingReads}`,
@@ -614,7 +660,12 @@ export function openChannelEventFixture() {
           "A deleted reply draft reached POST /posts",
         );
         if (scenario === "typing")
-          assert.deepEqual(typingActions, ["", one, one, one]);
+          assert.deepEqual(typingActions, [
+            "",
+            typingRoot,
+            typingRoot,
+            typingRoot,
+          ]);
         if (scenario === "emoji") {
           assert.deepEqual([...emojiRequests].sort(), expectedEmojiRequests);
           console.log(
@@ -709,7 +760,11 @@ export function openChannelEventFixture() {
       if (path === `${teamRoute}/channels`)
         return send(
           [
-            [channel, "town-square", "Live room"],
+            [
+              channel,
+              "town-square",
+              scenario === "typing" ? "Typing room" : "Live room",
+            ],
             [otherChannel, "other-room", "Other room"],
           ].map(([id, name, display_name]) => ({
             id,
@@ -759,8 +814,7 @@ export function openChannelEventFixture() {
             MaxNotificationsPerChannel: "3",
           }),
         });
-      if (scenario === "typing" && path.endsWith("/stats")) {
-        assert.equal(path, `channels/${channel}/stats`);
+      if (scenario === "typing" && path === `channels/${channel}/stats`) {
         assert.equal(req.method, "GET");
         assert.equal(url.search, "?exclude_files_count=true");
         typingReads++;
@@ -855,22 +909,23 @@ export function openChannelEventFixture() {
           page.prev_post_id = "m".repeat(26);
         return send(page);
       }
-      if (path === `posts/${one}/thread`) {
+      const threadRoot = scenario === "typing" ? typingRoot : one;
+      if (path === `posts/${threadRoot}/thread`) {
         threadReads.push({
           query: url.search,
-          root: rows.has(one),
-          reply: rows.has(reply),
+          root: rows.has(threadRoot),
+          reply: rows.has(scenario === "typing" ? typingReply : reply),
         });
       }
-      if (path === `posts/${one}/thread` && rows.has(one)) {
+      if (path === `posts/${threadRoot}/thread` && rows.has(threadRoot)) {
         const replies = [...rows.values()]
           .filter(
             (post) =>
-              post.root_id === one &&
+              post.root_id === threadRoot &&
               post.id !== url.searchParams.get("fromPost"),
           )
           .map((post) => post.id);
-        return send({ ...list([one, ...replies]), has_next: false });
+        return send({ ...list([threadRoot, ...replies]), has_next: false });
       }
       const post = rows.get(path.slice("posts/".length));
       if (path.startsWith("posts/") && post) {

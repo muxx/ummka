@@ -1,6 +1,4 @@
-use super::Address;
-use crate::realtime::{EventConnectionError, MembershipChange, ServerEvent};
-use crate::sessions::Account;
+use crate::realtime::{ChannelMembershipEvent, MembershipChange};
 use serde::Serialize;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -19,33 +17,47 @@ pub(crate) enum OwnChannelMembership {
     },
 }
 
-pub(super) fn project_membership(
-    event: &ServerEvent,
-    account: &Account,
-) -> Result<Option<Address>, EventConnectionError> {
-    let Some(membership) = event
-        .channel_membership(account)
-        .map_err(EventConnectionError::Protocol)?
-    else {
-        return Ok(None);
-    };
-    let channel_id = membership.channel_id.to_owned();
-    if !membership.own {
-        return Ok(Some(Address::ChannelAudience(channel_id)));
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChannelAudienceChange {
+    channel_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    own: Option<&'static str>,
+}
+
+impl From<&ChannelMembershipEvent<'_>> for ChannelAudienceChange {
+    fn from(membership: &ChannelMembershipEvent<'_>) -> Self {
+        let own = membership.own.then_some(match membership.change {
+            MembershipChange::Joined { .. } => "joined",
+            MembershipChange::Left { .. } => "left",
+        });
+        Self {
+            channel_id: membership.channel_id.to_owned(),
+            own,
+        }
     }
-    Ok(Some(Address::Membership(match membership.change {
-        MembershipChange::Joined { team_id } => OwnChannelMembership::Joined {
-            channel_id,
-            team_id: team_id.map(str::to_owned),
-        },
-        MembershipChange::Left { .. } => OwnChannelMembership::Left { channel_id },
-    })))
+}
+
+pub(super) fn own_membership(
+    membership: ChannelMembershipEvent<'_>,
+) -> Option<OwnChannelMembership> {
+    membership.own.then(|| {
+        let channel_id = membership.channel_id.to_owned();
+        match membership.change {
+            MembershipChange::Joined { team_id } => OwnChannelMembership::Joined {
+                channel_id,
+                team_id: team_id.map(str::to_owned),
+            },
+            MembershipChange::Left { .. } => OwnChannelMembership::Left { channel_id },
+        }
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::Notice;
     use super::*;
+    use crate::{realtime::ServerEvent, sessions::Account};
     use serde_json::{Value, json};
 
     #[test]
@@ -108,16 +120,24 @@ mod tests {
                 data: data.as_object().unwrap().clone(),
                 broadcast: broadcast.as_object().unwrap().clone(),
             };
-            let projected = project_membership(&frame, &account)
+            let projected = frame
+                .channel_membership(&account)
                 .unwrap()
-                .map(|value| match value {
-                    Address::Membership(change) => Notice::OwnChannelMembership(change),
-                    Address::ChannelAudience(channel_id) => {
-                        Notice::ChannelAudienceChanged { channel_id }
+                .map(|membership| {
+                    let change =
+                        serde_json::to_value(ChannelAudienceChange::from(&membership)).unwrap();
+                    assert_eq!(change["channelId"], channel);
+                    assert!(change.get("userId").is_none());
+                    if let Some(own) = own_membership(membership) {
+                        let notice =
+                            serde_json::to_value(Notice::OwnChannelMembership(own)).unwrap();
+                        assert_eq!(change["own"], notice["change"]);
+                        notice
+                    } else {
+                        assert!(change.get("own").is_none());
+                        json!({"kind":"channelAudienceChanged","channelId":change["channelId"]})
                     }
-                    _ => panic!("expected membership or audience"),
-                })
-                .map(|notice| serde_json::to_value(notice).unwrap());
+                });
             assert_eq!(projected, expected);
         }
     }

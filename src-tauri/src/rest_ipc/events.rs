@@ -8,7 +8,7 @@ use crate::sessions::{Account, AccountSessions};
 use serde::Serialize;
 
 mod membership;
-use membership::{OwnChannelMembership, project_membership};
+use membership::{ChannelAudienceChange, OwnChannelMembership, own_membership};
 use tauri::{Manager, ResourceId, Runtime, Webview, ipc::Channel};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -17,17 +17,9 @@ use uuid::Uuid;
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Notice {
-    Posts {
-        changes: Vec<ChannelPostChange>,
-    },
-    Reactions {
-        addresses: Vec<PostReactionAddress>,
-    },
+    Posts { changes: Vec<ChannelPostChange> },
+    Reactions { addresses: Vec<PostReactionAddress> },
     OwnChannelMembership(OwnChannelMembership),
-    ChannelAudienceChanged {
-        #[serde(rename = "channelId")]
-        channel_id: String,
-    },
     OwnDraftChange(OwnDraftChange),
     OwnScheduledPostChange(OwnScheduledPostChange),
     ProfilePicture(ProfilePictureChange),
@@ -48,6 +40,11 @@ pub(crate) enum EventPacket {
     Socket {
         generation: u32,
         socket: Option<String>,
+    },
+    Audience {
+        generation: u32,
+        socket: String,
+        change: ChannelAudienceChange,
     },
 }
 
@@ -340,7 +337,6 @@ enum Address {
     Post(ChannelPostChange),
     Reaction(PostReactionAddress),
     Membership(OwnChannelMembership),
-    ChannelAudience(String),
     Draft(OwnDraftChange),
     ScheduledPost(OwnScheduledPostChange),
     ProfilePicture(ProfilePictureChange),
@@ -397,8 +393,29 @@ impl crate::realtime::EventConsumer for WindowSink {
         if continuity == Continuity::ReplacedConnection {
             return Ok(Some(Address::Reconcile));
         }
-        if let Some(address) = project_membership(&event, &self.account)? {
-            return Ok(Some(address));
+        if let Some(membership) = event
+            .channel_membership(&self.account)
+            .map_err(EventConnectionError::Protocol)?
+        {
+            let packet = {
+                let mut window = self.owner.events.lock().unwrap();
+                window.current(&self.observer).and_then(|listener| {
+                    listener
+                        .output
+                        .as_ref()
+                        .map(|output| EventPacket::Audience {
+                            generation: listener.generation,
+                            socket: output.socket.clone(),
+                            change: ChannelAudienceChange::from(&membership),
+                        })
+                })
+            };
+            if let Some(packet) = packet {
+                self.events
+                    .send(packet)
+                    .map_err(|_| EventConnectionError::ConsumerUnavailable)?;
+            }
+            return Ok(own_membership(membership).map(Address::Membership));
         }
         if let Some(change) = event.own_draft_change(self.account.user_id())? {
             return Ok(Some(Address::Draft(change)));
@@ -416,7 +433,7 @@ impl crate::realtime::EventConsumer for WindowSink {
             .channel_post_change(self.account.user_id())
             .map(|change| change.map(Address::Post))
     }
-    async fn apply(&mut self, addresses: Vec<Address>) -> Result<(), EventConnectionError> {
+    async fn apply(&self, addresses: Vec<Address>) -> Result<(), EventConnectionError> {
         let mut addresses = addresses.into_iter().peekable();
         while let Some(address) = addresses.next() {
             let notice = match address {
@@ -456,9 +473,6 @@ impl crate::realtime::EventConsumer for WindowSink {
                     Notice::Reactions { addresses }
                 }
                 Address::Membership(change) => Notice::OwnChannelMembership(change),
-                Address::ChannelAudience(channel_id) => {
-                    Notice::ChannelAudienceChanged { channel_id }
-                }
                 Address::Draft(change) => Notice::OwnDraftChange(change),
                 Address::ScheduledPost(change) => Notice::OwnScheduledPostChange(change),
                 Address::ProfilePicture(change) => Notice::ProfilePicture(change),

@@ -17,10 +17,15 @@ export type ChannelReactionNotice = {
   addresses: PostReactionAddress[];
 };
 
+type ChannelAudienceChange = {
+  channelId: string;
+  own?: "joined" | "left";
+};
+
 export type ChannelEventNotice =
   | ChannelHistoryNotice
   | ChannelReactionNotice
-  | { kind: "channelAudienceChanged"; channelId: string }
+  | ({ kind: "channelAudienceChanged" } & ChannelAudienceChange)
   | { kind: "profilePicture"; userId: string; lastPictureUpdate: number }
   | {
       kind: "ownChannelMembership";
@@ -51,7 +56,13 @@ type Packet =
       notice: ChannelEventNotice;
     }
   | { kind: "cancel"; receipt: string }
-  | { kind: "socket"; generation: number; socket: string | null };
+  | { kind: "socket"; generation: number; socket: string | null }
+  | {
+      kind: "audience";
+      generation: number;
+      socket: string;
+      change: ChannelAudienceChange;
+    };
 type Apply = (
   notice: ChannelEventNotice,
   attemptSignal: AbortSignal,
@@ -125,6 +136,17 @@ async function observe(
       return;
     if (packet.kind === "socket") {
       publishSocket(packet.socket);
+      return;
+    }
+    if (packet.kind === "audience") {
+      if (packet.socket !== socket) return;
+      // A membership invalidation cannot wait for an earlier history receipt.
+      void apply(
+        { kind: "channelAudienceChanged", ...packet.change },
+        signal,
+      ).catch((error) => {
+        if (!closed && !signal.aborted) fail(error);
+      });
       return;
     }
     const attempt = new AbortController();

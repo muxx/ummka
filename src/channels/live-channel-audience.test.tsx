@@ -130,7 +130,7 @@ test("self-departure and a retired account suppress late counts while a real den
   await act(async () => {
     socket?.("session1");
     await apply(
-      { kind: "ownChannelMembership", change: "left", channelId: channel },
+      { kind: "channelAudienceChanged", own: "left", channelId: channel },
       new AbortController().signal,
     );
   });
@@ -160,4 +160,42 @@ test("self-departure and a retired account suppress late counts while a real den
   expect(result.current.value).toEqual({ status: "denied" });
   expect(denied).toHaveBeenCalledTimes(2);
   expect(session).not.toHaveBeenCalled();
+});
+
+test("a replacement signed socket rechecks the count after a denied read", async () => {
+  const { account, read, ready } = signedAccount();
+  const sessionIssue = vi.fn();
+  const audience = liveChannelAudience(account);
+  const { result } = renderHook(() => {
+    useAccountPostObserver(account, sessionIssue);
+    return useLiveChannelAudience(account, channel, true, sessionIssue);
+  });
+  const [apply, , socket] = await ready;
+  await act(async () => socket?.("first"));
+  expect(audience.confirmed(channel)).toBe(2);
+  const baseline = read.mock.calls.length;
+  read.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
+  await act(async () =>
+    apply(
+      { kind: "channelAudienceChanged", channelId: channel },
+      new AbortController().signal,
+    ),
+  );
+  expect(result.current.value.status).toBe("denied");
+  expect(audience.confirmed(channel)).toBeUndefined();
+  const fresh = deferred<number>();
+  read.mockReturnValueOnce(fresh.promise);
+  await act(async () => {
+    socket?.(null);
+    expect(read).toHaveBeenCalledTimes(baseline + 1);
+    socket?.("replacement");
+    socket?.("replacement");
+  });
+  expect(read).toHaveBeenCalledTimes(baseline + 2);
+  expect(audience.confirmed(channel)).toBeUndefined();
+  await act(async () => fresh.resolve(3));
+  expect(audience.confirmed(channel)).toBe(3);
+  expect(result.current.value).toEqual({ status: "ready", value: 3 });
 });

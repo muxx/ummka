@@ -47,7 +47,12 @@ test("offline cancels application and an earlier generation cannot acknowledge t
   });
   const owner = new AbortController();
   const attempts: AbortSignal[] = [];
-  const apply = async (_notice: ChannelEventNotice, signal: AbortSignal) => {
+  const audiences: ChannelEventNotice[] = [];
+  const apply = async (notice: ChannelEventNotice, signal: AbortSignal) => {
+    if (notice.kind === "channelAudienceChanged") {
+      audiences.push(notice);
+      return;
+    }
     attempts.push(signal);
     if (attempts.length === 1) {
       started.resolve();
@@ -71,6 +76,20 @@ test("offline cancels application and an earlier generation cannot acknowledge t
   expect(await sendTyping(channel)).toBe(true);
   send(packet);
   await started.promise;
+  const audience = {
+    kind: "audience",
+    generation: 0,
+    socket: "first-physical-socket",
+    change: { channelId: channel },
+  };
+  send(audience);
+  expect(audiences).toEqual([
+    { kind: "channelAudienceChanged", channelId: channel },
+  ]);
+  expect(invoke).not.toHaveBeenCalledWith(
+    "acknowledge_channel_notice",
+    expect.anything(),
+  );
   online.mockReturnValue(false);
   window.dispatchEvent(new Event("offline"));
   expect(await sendTyping(channel, root)).toBe(false);
@@ -82,6 +101,20 @@ test("offline cancels application and an earlier generation cannot acknowledge t
   send({ kind: "socket", generation: 2, socket: "second-physical-socket" });
   expect(await sendTyping(channel, root)).toBe(true);
   send(packet);
+  send(audience);
+  send({ ...audience, generation: 2 });
+  expect(audiences).toHaveLength(1);
+  send({
+    ...audience,
+    generation: 2,
+    socket: "second-physical-socket",
+    change: { channelId: channel, own: "left" },
+  });
+  expect(audiences.at(-1)).toEqual({
+    kind: "channelAudienceChanged",
+    channelId: channel,
+    own: "left",
+  });
   send({ ...packet, receipt: "new", generation: 2 });
   send({ kind: "cancel", receipt: "old" });
   released.resolve();

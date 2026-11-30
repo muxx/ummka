@@ -190,7 +190,12 @@ export async function checkOpenChannelEvents(
           );
           const draft = await room.findByRole<HTMLTextAreaElement>(
             "textbox",
-            { name: "Message #Live room…" },
+            {
+              name:
+                mode === "typing"
+                  ? "Message #Typing room…"
+                  : "Message #Live room…",
+            },
             options,
           );
           await control("ready");
@@ -633,7 +638,7 @@ async function checkComposerTyping(
   openThread: () => Promise<HTMLTextAreaElement>,
 ) {
   const audience = liveChannelAudience(account);
-  const channelId = "c".repeat(26);
+  const channelId = "typingroom0000000000000000";
   const audienceIs = (count: number | undefined, phase: string) =>
     waitFor(
       () => {
@@ -679,6 +684,7 @@ async function checkComposerTyping(
     edit(reply, "An ordinary reply edit");
     await control("typing-thread");
     advance();
+    await control("typing-hold-join-history");
     await control("typing-join");
     await audienceIs(undefined, "during stats refresh");
     edit(reply, "New draft while stats arrive");

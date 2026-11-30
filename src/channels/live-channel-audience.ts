@@ -125,7 +125,10 @@ function createChannelAudience(account: Account) {
       socket = next;
       for (const [id, reading] of readings) {
         reading.confirmed = undefined;
-        if (next !== null) invalidate(id);
+        if (next !== null) {
+          if (reading.value.status === "denied") publish(reading, loading);
+          invalidate(id);
+        }
       }
     },
   };
