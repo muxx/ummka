@@ -78,6 +78,7 @@ pub(crate) struct WorkingDraftDetail {
 pub(crate) enum WorkingDraftWrite {
     Adopted { draft: ComposerDraft },
     Cleared { draft: ComposerDraft },
+    Updated { draft: ComposerDraft },
     Conflict,
     Unsupported,
 }
@@ -105,6 +106,7 @@ impl WorkingDraftRevision<'_> {
 pub(crate) enum WorkingDraftChange<'a> {
     AdoptServer(&'a str),
     DiscardLocal,
+    RemoveRetainedFile(&'a str),
 }
 
 fn validate_server_version(version: &str) -> Result<(), HistoryError> {
@@ -163,7 +165,7 @@ fn choose(
 ) -> (WorkingDraftOrigin, bool) {
     let current_server =
         server.filter(|row| discarded.is_none_or(|previous| row.fingerprint() != previous));
-    let origin = if adopted.is_some()
+    let origin = if adopted.is_some_and(|content| !content.files.is_empty())
         || !files.selected_ids.is_empty()
         || local.is_some_and(|message| !message.is_empty())
     {
@@ -318,6 +320,42 @@ fn apply_working_draft_change(
             )?;
             Ok(WorkingDraftWrite::Cleared { draft })
         }
+        WorkingDraftChange::RemoveRetainedFile(file) => {
+            let current = draft(tx, channel, root)?;
+            if current.revision.as_deref() != local_revision || current.command_pending {
+                return Ok(WorkingDraftWrite::Conflict);
+            }
+            let Some(mut adopted) = current.adopted else {
+                return Ok(WorkingDraftWrite::Conflict);
+            };
+            let Some(index) = adopted.files.iter().position(|row| row.id == file) else {
+                return Ok(WorkingDraftWrite::Conflict);
+            };
+            adopted.files.remove(index);
+            let empty = current.message.is_empty()
+                && adopted.files.is_empty()
+                && files
+                    .selected_ids
+                    .iter()
+                    .all(|id| id.as_deref() == Some(file));
+            let content = if empty {
+                DraftContentChange::Clear
+            } else {
+                DraftContentChange::Adopt(&adopted)
+            };
+            let draft = write_draft(
+                tx,
+                channel,
+                root,
+                DraftWrite {
+                    message: &current.message,
+                    cleared_by_submission: empty.then_some(false),
+                    content,
+                    ..DraftWrite::default()
+                },
+            )?;
+            Ok(WorkingDraftWrite::Updated { draft })
+        }
         WorkingDraftChange::AdoptServer(version) => {
             let current = working_draft(
                 tx,
@@ -367,8 +405,12 @@ impl AccountHistory {
         claim: impl FnOnce(&Transaction<'_>) -> Result<Option<G>, HistoryError>,
     ) -> Result<WorkingDraftWrite, HistoryError> {
         let root = choice.root_key()?;
-        if let WorkingDraftChange::AdoptServer(version) = change {
-            validate_server_version(version)?;
+        match change {
+            WorkingDraftChange::AdoptServer(version) => validate_server_version(version)?,
+            WorkingDraftChange::RemoveRetainedFile(file) if !is_mattermost_id(file) => {
+                return Err(HistoryError::InvalidDraft);
+            }
+            _ => {}
         }
         let (result, _claim) =
             self.database

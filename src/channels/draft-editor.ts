@@ -15,11 +15,16 @@ export type SubmitDraftFiles = (
   Awaited<ReturnType<DraftStorage["submitDraft"]>> | { kind: "unchanged" }
 >;
 
+type RemoveRetainedFile = (
+  revision: string | null,
+) => Promise<{ kind: "updated"; draft: ComposerDraft } | { kind: "conflict" }>;
+
 type EditorState = {
   message: string;
   stored: ComposerDraft;
   conflict: boolean;
   submitting: boolean;
+  changingFiles: boolean;
   error: unknown;
 };
 
@@ -35,6 +40,7 @@ export async function openDraftEditor(
     stored,
     conflict: false,
     submitting: false,
+    changingFiles: false,
     error: null,
   };
   let editGeneration = 0;
@@ -44,7 +50,11 @@ export async function openDraftEditor(
   let lastFailure: "read" | "write" | { keep: string | null } = "read";
   let timer: ReturnType<typeof setTimeout> | undefined;
   let active:
-    | { kind: "read" | "write" | "submit"; done: Promise<unknown> }
+    | {
+        kind: "read" | "write" | "submit" | "files";
+        done: Promise<unknown>;
+        savedDraft?: ComposerDraft;
+      }
     | undefined;
 
   function publish(next: EditorState) {
@@ -60,7 +70,7 @@ export async function openDraftEditor(
   }
 
   function start<T>(
-    kind: "read" | "write" | "submit",
+    kind: "read" | "write" | "submit" | "files",
     operation: () => Promise<T>,
   ) {
     const done = operation().finally(() => {
@@ -79,11 +89,14 @@ export async function openDraftEditor(
         message,
       });
       writeUnconfirmed = false;
+      if (result.kind === "saved" && active?.kind === "write")
+        active.savedDraft = result.draft;
       const conflict =
         result.kind === "conflict" && state.message !== result.draft.message;
       if (conflict) unschedule();
       // Typing may have continued while the device was writing this revision.
       publish({ ...state, stored: result.draft, conflict, error: null });
+      return result;
     } catch (error) {
       writeUnconfirmed = true;
       lastFailure = "write";
@@ -103,7 +116,7 @@ export async function openDraftEditor(
       (state.message === state.stored.message && !writeUnconfirmed)
     )
       return Promise.resolve();
-    return start("write", saveCurrent);
+    return start("write", saveCurrent).then(() => {});
   }
 
   function scheduleSave() {
@@ -131,46 +144,99 @@ export async function openDraftEditor(
     }
   }
 
+  async function readCurrent() {
+    let latest: ComposerDraft;
+    try {
+      latest = await storage.readDraft(key);
+    } catch (error) {
+      lastFailure = "read";
+      publish({ ...state, error });
+      throw error;
+    }
+    const sameText = state.message === state.stored.message;
+    const clean = sameText && !writeUnconfirmed;
+    writeUnconfirmed = false;
+    if (latest.revision === state.stored.revision) {
+      if (
+        (state.conflict && sameText) ||
+        (state.error !== null && (sameText || lastFailure === "read"))
+      ) {
+        publish({
+          ...state,
+          conflict: state.conflict && !sameText,
+          error: null,
+        });
+        if (!sameText && !state.conflict && timer === undefined) scheduleSave();
+      }
+      return;
+    }
+    unschedule();
+    const conflict = !clean && latest.message !== state.message;
+    publish({
+      ...state,
+      message: conflict ? state.message : latest.message,
+      stored: latest,
+      conflict,
+      error: null,
+    });
+  }
+
   function refresh(): Promise<void> {
     if (active?.kind === "read") return active.done.then(() => {});
     if (active) return active.done.then(refresh);
-    return start("read", async () => {
-      let latest: ComposerDraft;
-      try {
-        latest = await storage.readDraft(key);
-      } catch (error) {
+    return start("read", readCurrent);
+  }
+
+  async function removeRetainedFile(
+    expectedRevision: string | null,
+    remove: RemoveRetainedFile,
+  ) {
+    let revision = expectedRevision;
+    const matches = () =>
+      !state.conflict &&
+      !state.stored.commandPending &&
+      state.stored.revision === revision;
+    if (state.changingFiles || state.submitting || !matches()) return false;
+    unschedule();
+    publish({ ...state, changingFiles: true });
+    try {
+      while (active) {
+        const pending = active;
+        await pending.done;
+        // Moving focus to the tile can start a save before the click.
+        if (pending.savedDraft === state.stored)
+          revision = state.stored.revision;
+      }
+      if (!matches()) return false;
+      return await start("files", async () => {
+        if (state.message !== state.stored.message || writeUnconfirmed) {
+          const saved = await saveCurrent();
+          if (saved.kind === "conflict" || state.conflict) return false;
+        }
+        const result = await remove(state.stored.revision);
+        if (result.kind === "conflict") {
+          await readCurrent();
+          return false;
+        }
+        // The file change does not own keystrokes typed while it was settling.
+        publish({ ...state, stored: result.draft, error: null });
+        return true;
+      });
+    } catch (error) {
+      if (state.error !== error && error !== "cancelled") {
         lastFailure = "read";
         publish({ ...state, error });
-        throw error;
       }
-      const sameText = state.message === state.stored.message;
-      const clean = sameText && !writeUnconfirmed;
-      writeUnconfirmed = false;
-      if (latest.revision === state.stored.revision) {
-        if (
-          (state.conflict && sameText) ||
-          (state.error !== null && (sameText || lastFailure === "read"))
-        ) {
-          publish({
-            ...state,
-            conflict: state.conflict && !sameText,
-            error: null,
-          });
-          if (!sameText && !state.conflict && timer === undefined)
-            scheduleSave();
-        }
-        return;
-      }
-      unschedule();
-      const conflict = !clean && latest.message !== state.message;
-      publish({
-        ...state,
-        message: conflict ? state.message : latest.message,
-        stored: latest,
-        conflict,
-        error: null,
-      });
-    });
+      return false;
+    } finally {
+      publish({ ...state, changingFiles: false });
+      if (
+        !state.conflict &&
+        state.message !== state.stored.message &&
+        timer === undefined
+      )
+        scheduleSave();
+    }
   }
 
   async function takeStored(seenRevision: string | null): Promise<void> {
@@ -197,11 +263,13 @@ export async function openDraftEditor(
   ) {
     const { message, stored } = state;
     const generation = editGeneration;
+    const hasAttachments = Boolean(submitFiles || stored.adopted?.files.length);
     if (
       signal?.aborted ||
       state.submitting ||
+      state.changingFiles ||
       state.conflict ||
-      (!message.trim() && !submitFiles)
+      (!message.trim() && !hasAttachments)
     )
       return null;
     await flush();
@@ -209,6 +277,7 @@ export async function openDraftEditor(
     const isCurrent = () =>
       !signal?.aborted &&
       !state.conflict &&
+      !state.changingFiles &&
       editGeneration === generation &&
       state.message === message &&
       state.stored.message === message &&
@@ -217,12 +286,14 @@ export async function openDraftEditor(
       (revision === null && !submitFiles) ||
       (message === stored.message && revision !== stored.revision) ||
       state.submitting ||
+      state.changingFiles ||
       !isCurrent()
     )
       return null;
     return {
       message,
       revision,
+      hasAttachments,
       isCurrent,
       location: key,
       submitPost: () => submit({ isCurrent, submitFiles }),
@@ -238,8 +309,11 @@ export async function openDraftEditor(
     const unchanged = { kind: "unchanged" } as const;
     if (
       state.submitting ||
+      state.changingFiles ||
       state.conflict ||
-      (!intended.trim() && !submitFiles) ||
+      (!intended.trim() &&
+        !submitFiles &&
+        !state.stored.adopted?.files.length) ||
       prepared?.isCurrent() === false
     )
       return unchanged;
@@ -341,6 +415,7 @@ export async function openDraftEditor(
     edit,
     submit: () => submit(),
     prepareSubmission,
+    removeRetainedFile,
     flush,
     refresh,
     takeStored,

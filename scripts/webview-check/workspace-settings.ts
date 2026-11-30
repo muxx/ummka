@@ -176,6 +176,8 @@ export async function checkWorkspaceSettings(
     Object.hasOwn(saved.server, "eventAddress") ||
     Object.hasOwn(saved.server, "eventRoute") ||
     Object.hasOwn(saved.server, "typing") ||
+    Object.hasOwn(saved.server, "syncedDraftsAllowed") ||
+    saved.syncedDraftsAllowed !== false ||
     Object.hasOwn(saved.server, "EnableUserTypingMessages") ||
     Object.hasOwn(saved.server, "TimeBetweenUserTypingUpdatesMilliseconds") ||
     Object.hasOwn(saved.server, "MaxNotificationsPerChannel") ||

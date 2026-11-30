@@ -714,7 +714,8 @@ async fn closing_an_empty_file_workspace_before_applying_a_working_draft_leaves_
     assert!(matches!(
         change_working_draft(fixture.view().clone(), fixture.rid, fresh, request())
             .await
-            .unwrap(),
+            .unwrap()
+            .change,
         crate::history::working_drafts::WorkingDraftWrite::Cleared { .. }
     ));
 }
@@ -786,6 +787,7 @@ async fn adopted_server_files_and_editor_uploads_share_one_ordered_limit_and_ret
         )
         .await
         .unwrap()
+        .change
     };
     let shared = fixture.append_ready("i");
     let distinct = fixture.append_ready("j");
@@ -910,3 +912,5 @@ async fn adopted_server_files_and_editor_uploads_share_one_ordered_limit_and_ret
         "Server version B"
     );
 }
+
+mod retained;

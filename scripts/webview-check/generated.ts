@@ -57,6 +57,7 @@ import { checkObservedPresence } from "./observed-presence.ts";
 import { checkOpenChannelEvents } from "./open-channel-events.tsx";
 import { checkOpenSchedule } from "./open-schedule.tsx";
 import { checkOpenTimelineCommits } from "./open-timeline-commits.tsx";
+import { checkOpenWorkingDrafts } from "./open-working-drafts.tsx";
 import { checkOriginalAcquisition } from "./original-acquisition.ts";
 import { checkOwnDraftEvents } from "./own-draft-events.ts";
 import { checkOwnMembershipEvents } from "./own-membership-events.ts";
@@ -1218,6 +1219,11 @@ export async function checkGeneratedRequests(ports: string[]) {
     });
     await fixtureStep("signed-open-schedule", () =>
       withVisibleTestWindow(() => checkOpenSchedule(origin, userId, observed)),
+    );
+    await fixtureStep("signed-open-working-drafts", () =>
+      withVisibleTestWindow(() =>
+        checkOpenWorkingDrafts(origin, userId, observed),
+      ),
     );
     await fixtureStep("signed-synced-drafts", () =>
       withVisibleTestWindow(() =>

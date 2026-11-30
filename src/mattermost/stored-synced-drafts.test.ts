@@ -119,3 +119,28 @@ test("only the native ticket can publish the validated snapshot", async () => {
     ["cancel_server_draft_load", { rid: 7, load: 19 }],
   ]);
 });
+
+test.each([false, true])(
+  "only a committed refusal notifies the window (applied=%s)",
+  async (applied) => {
+    const remote = vi.fn(async () => ({ kind: "forbidden" as const }));
+    const account = storedSyncedDrafts(7, remote, whileOpen);
+    native.mockImplementation(async (command) =>
+      command === "begin_server_draft_load"
+        ? 19
+        : command === "publish_server_drafts"
+          ? applied
+          : undefined,
+    );
+    const published = vi.fn();
+    const signal = new AbortController().signal;
+    await expect(
+      account.refreshStoredSyncedDrafts(teamId, signal, {
+        installation: true,
+        published,
+      }),
+    ).resolves.toBe(applied);
+    expect(remote).toHaveBeenCalledExactlyOnceWith(teamId, signal, true);
+    expect(published.mock.calls).toEqual(applied ? [["forbidden"]] : []);
+  },
+);

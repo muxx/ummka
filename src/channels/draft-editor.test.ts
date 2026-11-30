@@ -496,3 +496,67 @@ test("recognizes the same edit in two windows without an extra write", async () 
     conflict: false,
   });
 });
+
+test("retained-file conflict reads the newer version and leaves in-flight typing for the conflict choice", async () => {
+  vi.useFakeTimers();
+  const initial = {
+    message: "Original draft",
+    revision: "r1",
+    adopted: { files: [{ id: "f".repeat(26), name: "notes.pdf", size: 12 }] },
+  };
+  const latest = {
+    ...initial,
+    message: "Changed on another device",
+    revision: "r2",
+    adopted: { files: [{ id: "n".repeat(26), name: null, size: null }] },
+  };
+  const store = storage(initial);
+  const editor = await openDraftEditor(store, channel);
+  let refuse!: () => void;
+  const remove = vi.fn(
+    () =>
+      new Promise<{ kind: "conflict" }>((resolve) => {
+        refuse = () => resolve({ kind: "conflict" });
+      }),
+  );
+  const pending = editor.removeRetainedFile("r1", remove);
+  expect(remove).toHaveBeenCalledExactlyOnceWith("r1");
+  editor.edit("More text while the removal is pending");
+  await expect(editor.prepareSubmission()).resolves.toBeNull();
+  store.readDraft.mockResolvedValue(latest);
+  refuse();
+  await expect(pending).resolves.toBe(false);
+  expect(editor.getSnapshot()).toMatchObject({
+    message: "More text while the removal is pending",
+    stored: latest,
+    changingFiles: false,
+    conflict: true,
+  });
+  expect(store.readDraft).toHaveBeenCalledTimes(2);
+  expect(store.saveDraft).not.toHaveBeenCalled();
+  expect(remove).toHaveBeenCalledOnce();
+});
+
+test("checking an unacknowledged retained removal reads the device without replaying it", async () => {
+  const initial = {
+    message: "",
+    revision: "r1",
+    adopted: { files: [{ id: "f".repeat(26), name: null, size: null }] },
+  };
+  const store = storage(initial);
+  const editor = await openDraftEditor(store, channel);
+  const confirmed = { message: "", revision: "r2" };
+  const remove = vi.fn(async () => {
+    store.readDraft.mockResolvedValue(confirmed);
+    throw new Error("lost native response");
+  });
+  await expect(editor.removeRetainedFile("r1", remove)).resolves.toBe(false);
+  expect(editor.getSnapshot().stored).toBe(initial);
+  await editor.retryStorage();
+  expect(editor.getSnapshot()).toMatchObject({
+    stored: confirmed,
+    error: null,
+  });
+  expect(remove).toHaveBeenCalledOnce();
+  expect(store.readDraft).toHaveBeenCalledTimes(2);
+});

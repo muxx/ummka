@@ -43,6 +43,7 @@ import { historyRefreshFixture } from "./history-refresh.ts";
 import { integrationCardRaceFixture } from "./integration-card-race.ts";
 import { openChannelEventFixture } from "./open-channel-event-fixture.ts";
 import { openScheduleFixture } from "./open-schedule.ts";
+import { openWorkingDraftsFixture } from "./open-working-drafts.ts";
 import { originalAcquisitionServer } from "./original-acquisition-server.ts";
 import { originalViewerServer } from "./original-viewer-server.ts";
 import { ownDraftEventsFixture } from "./own-draft-events.ts";
@@ -392,6 +393,7 @@ export function webviewServers(
   );
   const storedSchedule = storedScheduleFixture(events, userId);
   const openSchedule = openScheduleFixture(userId);
+  const openWorkingDrafts = openWorkingDraftsFixture(userId);
   const syncedDrafts = syncedDraftsFixture(events, userId);
   const draftEvents = ownDraftEventsFixture(userId, "b".repeat(26));
   const channelMutationId = "teamchannelcontract".padEnd(26, "0");
@@ -959,6 +961,7 @@ export function webviewServers(
     if (await scheduledPosts.handle(req, res, url)) return;
     if (await storedSchedule.handle(req, res, url)) return;
     if (await openSchedule.handle(req, res, url)) return;
+    if (await openWorkingDrafts.handle(req, res, url)) return;
     if (await syncedDrafts.handle(req, res, url)) return;
     if (draftEvents.handle(req, res, url)) return;
     const desktopExport =
@@ -3435,6 +3438,7 @@ export function webviewServers(
     if (syncedDrafts.upgrade(request, socket)) return;
     if (draftEvents.upgrade(request, socket)) return;
     if (openSchedule.upgrade(request, socket)) return;
+    if (openWorkingDrafts.upgrade(request, socket)) return;
     if (eventWindow.upgrade(request, socket)) return;
     const url = new URL(request.url ?? "/", "https://localhost");
     if (url.pathname === "/team/chat/api/v4/websocket") {
@@ -3475,6 +3479,7 @@ export function webviewServers(
     }
     if (
       (await openSchedule.control(step, url.searchParams.get("case") ?? "")) ||
+      (await openWorkingDrafts.control(step)) ||
       (await eventWindow.control(step, url.searchParams.get("case")))
     ) {
       res.writeHead(204).end();
