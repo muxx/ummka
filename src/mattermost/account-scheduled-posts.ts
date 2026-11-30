@@ -170,21 +170,24 @@ export function accountScheduledPosts(
     },
 
     createScheduledPost(
-      post: CreateScheduledPostRequest,
+      { id, ...content }: CreateScheduledPostRequest,
       signal?: AbortSignal,
     ) {
       return whileOpen(async (active) => {
-        validateContent(post);
-        const unavailable = await checkWeekly(post, active);
+        validateContent(content);
+        if (id !== undefined && !isMattermostId(id))
+          throw new TypeError("Invalid Mattermost scheduled post ID.");
+        const unavailable = await checkWeekly(content, active);
         if (unavailable) return unavailable;
         return mutate(
           active,
           (connectionId) =>
             api.createScheduledPostRaw(
-              { createScheduledPostRequest: post, connectionId },
+              { createScheduledPostRequest: { id, ...content }, connectionId },
               { signal: active },
             ),
-          post,
+          content,
+          id,
         );
       }, signal);
     },

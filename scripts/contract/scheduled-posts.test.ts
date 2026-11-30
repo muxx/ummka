@@ -130,6 +130,108 @@ test("a create receipt must be a 201 for the signed owner and exact post locatio
   assert.equal(sent, replies.length);
 });
 
+for (const outcome of ["matching", "different", "lost", "expired"] as const) {
+  test(`a signed schedule create preserves its identity: ${outcome}`, async (t) => {
+    const id = "a".repeat(26);
+    const otherId = "b".repeat(26);
+    const userId = "u".repeat(26);
+    const teamId = "t".repeat(26);
+    const socketId = "i".repeat(26);
+    const prefix = "/Mattermost/team";
+    const mutationPath = `${prefix}/api/v4/posts/schedule`;
+    const readPath = `${prefix}/api/v4/posts/scheduled/team/${teamId}?includeDirectChannels=true`;
+    const draft = {
+      channelId: scheduledDraft.channelId,
+      rootId: scheduledDraft.rootId,
+      message: "A separate scheduled attempt",
+      fileIds: scheduledDraft.fileIds,
+      scheduledAt: scheduledDraft.scheduledAt,
+    };
+    const content = {
+      channel_id: draft.channelId,
+      root_id: draft.rootId,
+      message: draft.message,
+      file_ids: draft.fileIds,
+      scheduled_at: draft.scheduledAt,
+    };
+    const receipt = {
+      ...content,
+      create_at: scheduledDraft.scheduledAt - 1,
+      user_id: userId,
+    };
+    const requests: string[] = [];
+    const scheduled = [{ ...receipt, id: otherId }];
+    const reply = (res: ServerResponse, status: number, body: unknown) =>
+      res
+        .writeHead(status, { "content-type": "application/json" })
+        .end(JSON.stringify(body));
+    const { base } = await listen(t, async (req, res) => {
+      assert.equal(req.headers.authorization, "Bearer identity-fixture");
+      requests.push(`${req.method} ${req.url}`);
+      if (req.method === "POST") {
+        assert.equal(req.url, mutationPath);
+        assert.equal(req.headers["connection-id"], socketId);
+        assert.deepEqual(await json(req), { ...content, id });
+        if (outcome === "lost" || outcome === "expired") {
+          scheduled.push({ ...receipt, id });
+          res.destroy();
+          return;
+        }
+        reply(res, 201, {
+          ...receipt,
+          id: outcome === "matching" ? id : otherId,
+        });
+      } else {
+        assert.equal(req.method, "GET");
+        assert.equal(req.url, readPath);
+        assert.equal(req.headers["connection-id"], undefined);
+        reply(res, 200, {
+          [teamId]: outcome === "expired" ? [] : scheduled,
+          directChannels: [],
+        });
+      }
+    });
+    const account = accountScheduledPosts(
+      new Configuration({
+        ...createRestTransport(base + prefix, fetch),
+        accessToken: "identity-fixture",
+      }),
+      userId,
+      (run, signal = new AbortController().signal) => run(signal),
+      async () => socketId,
+      async () => null,
+    );
+    await assert.rejects(
+      account.createScheduledPost({ ...draft, id: "" }),
+      /scheduled post ID/u,
+    );
+    assert.deepEqual(requests, []);
+
+    const created = await account.createScheduledPost({ ...draft, id });
+    if (outcome === "matching") {
+      assert.equal(created.kind, "confirmed");
+      assert.equal(created.post.id, id);
+    } else {
+      assert.deepEqual(created, { kind: "unconfirmed" });
+    }
+    assert.deepEqual(requests, [`POST ${mutationPath}`]);
+    if (outcome !== "matching") {
+      const rows = await account.readScheduledPosts(teamId, true);
+      const expectedIds = [otherId];
+      if (outcome === "lost") expectedIds.push(id);
+      assert.deepEqual(
+        rows.team.map((post) => post.id),
+        outcome === "expired" ? [] : expectedIds,
+      );
+      assert.equal(
+        rows.team.find((post) => post.id === id)?.id,
+        outcome === "lost" ? id : undefined,
+      );
+      assert.deepEqual(requests, [`POST ${mutationPath}`, `GET ${readPath}`]);
+    }
+  });
+}
+
 test("a signed schedule read aborts the HTTP request with the caller's reason", async (t) => {
   let received!: (response: ServerResponse) => void;
   const pendingRequest = new Promise<ServerResponse>((resolve) => {
