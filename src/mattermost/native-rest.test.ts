@@ -2680,6 +2680,7 @@ test("uses the signed account's mobile upload policy on phone and tablet widths 
     nameFormat: "username",
     lockNameFormat: false,
     userStatusesEnabled: true,
+    scheduledPostsEnabled: false,
     search: { allTeams: false, files: false, archivedChannels: true },
     sharedChannelDMs: false,
   } as const;
@@ -2804,6 +2805,124 @@ test("uses the signed account's mobile upload policy on phone and tablet widths 
     window.innerWidth = widthBefore;
     await account.close();
     await other.close();
+  }
+});
+
+test("refreshes and removes the exact scheduling permission on each signed server", async () => {
+  const sites = [
+    { rid: 41, base: "https://north.example.test/mm", user: "a".repeat(26) },
+    { rid: 42, base: "https://south.example.test/chat", user: "b".repeat(26) },
+  ];
+  const legacy = {
+    collapsedThreads: "disabled",
+    separateUnreads: false,
+    userStatusesEnabled: true,
+    nameFormat: "username",
+    lockNameFormat: false,
+  };
+  const snapshots = new Map<
+    number,
+    typeof legacy & { scheduledPostsEnabled?: boolean }
+  >();
+  const configs = [
+    { ScheduledPosts: "true", IsLicensed: "true" },
+    { ScheduledPosts: "true", IsLicensed: "false" },
+  ];
+  const pending = new Map<number, ArrayBuffer>();
+  const requests: [number, string][] = [];
+  let sequence = 100;
+  ipc.mockImplementation(async (command, input) => {
+    const args = input as Record<string, unknown>;
+    switch (command) {
+      case "open_rest_connection": {
+        const site = sites.find(({ base }) => base === args.basePath);
+        expect(args.userId).toBe(site?.user);
+        return site?.rid;
+      }
+      case "begin_workspace_policy_load":
+      case "prepare_rest_request":
+        return ++sequence;
+      case "send_rest_request": {
+        const rid = Number(args.connection);
+        const index = sites.findIndex((site) => site.rid === rid);
+        const { base } = sites[index];
+        const { ScheduledPosts, IsLicensed } = configs[index];
+        const configUrl = `${base}/api/v4/config/client?format=old`;
+        const licenseUrl = `${base}/api/v4/license/client?format=old`;
+        const url = String(args.url);
+        expect(args.method).toBe("GET");
+        expect([configUrl, licenseUrl]).toContain(url);
+        requests.push([rid, url]);
+        const body = await Response.json(
+          url === configUrl ? { ScheduledPosts } : { IsLicensed },
+        ).arrayBuffer();
+        pending.set(Number(args.exchange), body);
+        return { status: 200, headers: [], hasBody: true };
+      }
+      case "read_rest_body": {
+        const exchange = Number(args.exchange);
+        const body = pending.get(exchange);
+        pending.delete(exchange);
+        return body ?? new ArrayBuffer(0);
+      }
+      case "store_workspace_policy":
+        snapshots.set(Number(args.rid), args.server as typeof legacy);
+        return "sameInstallation";
+      case "read_workspace_settings":
+        return {
+          server: snapshots.get(Number(args.rid)) ?? legacy,
+          preferences: null,
+        };
+      case "close_rest_connection":
+        return undefined;
+      default:
+        throw Error(`Unexpected IPC command ${command}`);
+    }
+  });
+  const [north, south] = await Promise.all(
+    sites.map(({ base, user }) => openAccountRestConnection(base, user)),
+  );
+  try {
+    expect((await north.readWorkspaceSettings()).server).toEqual(legacy);
+    expect(requests).toHaveLength(0);
+    await Promise.all([
+      north.refreshWorkspaceServerPolicy(),
+      south.refreshWorkspaceServerPolicy(),
+    ]);
+    expect(
+      (await north.readWorkspaceSettings()).server?.scheduledPostsEnabled,
+    ).toBe(true);
+    expect(
+      (await south.readWorkspaceSettings()).server?.scheduledPostsEnabled,
+    ).toBe(false);
+
+    configs[0].ScheduledPosts = "false";
+    configs[1].IsLicensed = "true";
+    await south.refreshWorkspaceServerPolicy();
+    expect(
+      (await south.readWorkspaceSettings()).server?.scheduledPostsEnabled,
+    ).toBe(true);
+    expect(
+      (await north.readWorkspaceSettings()).server?.scheduledPostsEnabled,
+    ).toBe(true);
+    await north.refreshWorkspaceServerPolicy();
+    expect(
+      (await north.readWorkspaceSettings()).server?.scheduledPostsEnabled,
+    ).toBe(false);
+    for (const { rid, base } of sites) {
+      expect(
+        requests
+          .filter(([id]) => id === rid)
+          .map(([, url]) => url)
+          .sort(),
+      ).toEqual(
+        ["config", "config", "license", "license"].map(
+          (part) => `${base}/api/v4/${part}/client?format=old`,
+        ),
+      );
+    }
+  } finally {
+    await Promise.all([north.close(), south.close()]);
   }
 });
 

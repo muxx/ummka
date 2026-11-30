@@ -20,6 +20,7 @@ fn open(path: &Path) -> AccountHistory {
 }
 fn policy() -> ServerPolicy {
     ServerPolicy {
+        scheduled_posts_enabled: false,
         user_statuses_enabled: true,
         hide_guest_tags: None,
         dm_recipient_scope: Some(RecipientScope::Team),
@@ -106,6 +107,39 @@ fn legacy_presence_policy_is_enabled_and_a_saved_disable_survives_reopening() {
         db.read_workspace_settings().unwrap().server.unwrap(),
         initial
     );
+}
+
+#[test]
+fn old_workspace_settings_disable_scheduling_and_store_both_confirmed_values() {
+    let root = tempdir().unwrap();
+    let mut db = open(root.path());
+    let mut legacy = serde_json::to_value(policy()).unwrap();
+    legacy
+        .as_object_mut()
+        .unwrap()
+        .remove("scheduledPostsEnabled")
+        .unwrap();
+    db.write(|tx| {
+        tx.execute(
+            "INSERT INTO workspace_settings(owner,server) VALUES(1,?1)",
+            [legacy.to_string()],
+        )
+    })
+    .unwrap();
+    assert_eq!(db.read_workspace_settings().unwrap().server, Some(policy()));
+
+    for enabled in [true, false] {
+        let mut confirmed = policy();
+        confirmed.scheduled_posts_enabled = enabled;
+        let load = db.begin_server_policy_load().unwrap();
+        assert!(db.store_server_policy(load, &confirmed).unwrap());
+        drop(db);
+        db = open(root.path());
+        assert_eq!(
+            db.read_workspace_settings().unwrap().server,
+            Some(confirmed)
+        );
+    }
 }
 
 #[test]

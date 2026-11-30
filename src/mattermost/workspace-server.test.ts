@@ -57,6 +57,7 @@ test("projects display and mention policy from the old config and license endpoi
     nameFormat: "full_name",
     lockNameFormat: false,
     userStatusesEnabled: false,
+    scheduledPostsEnabled: false,
     hideGuestTags: false,
     sharedChannelDMs: true,
     dmRecipientScope: "team",
@@ -72,6 +73,35 @@ test("projects display and mention policy from the old config and license endpoi
     },
   });
 });
+
+test.each([
+  ["true", "true", true],
+  ["true", "false", false],
+  ["false", "true", false],
+  ["false", "false", false],
+  [undefined, "true", false],
+  ["true", undefined, false],
+  ["TRUE", "true", false],
+  [true, "true", false],
+  [null, "true", false],
+] as const)(
+  "projects scheduled sending from config %s and license %s",
+  async (ScheduledPosts, IsLicensed, expected) => {
+    const fetchApi = vi.fn<typeof fetch>(async (url) =>
+      Response.json(
+        String(url).includes("/config/")
+          ? { ScheduledPosts, CollapsedThreads: "always_on" }
+          : { IsLicensed },
+      ),
+    );
+    const policy = await loadWorkspaceServerPolicy(
+      new Configuration({ basePath, fetchApi }),
+    );
+    expect(policy.scheduledPostsEnabled).toBe(expected);
+    expect(policy.collapsedThreads).toBe("always_on");
+    expect(fetchApi).toHaveBeenCalledTimes(2);
+  },
+);
 
 test("keeps a missing guest-tag flag unknown and accepts only exact wire booleans", async () => {
   let settings: Record<string, unknown> = {};
