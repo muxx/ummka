@@ -21,6 +21,10 @@ import {
 } from "./PublishedCardImages.tsx";
 import { CodeCopy, CodePreview } from "./PublishedCodeReader.tsx";
 import {
+  PublishedCustomEmoji,
+  PublishedEmojiAccount,
+} from "./PublishedCustomEmoji.tsx";
+import {
   PublishedLinkNavigation,
   PublishedPostLink,
 } from "./PublishedPostLink.tsx";
@@ -122,22 +126,53 @@ function bodyText(text: string, clipText?: boolean) {
 
 function InlineEmojiText({ source }: { source: string }) {
   const findEmoji = useStandardEmojiLookup();
-  const text = findEmoji
-    ? source.replace(
-        publishedEmojiPattern,
-        (original, name: string) =>
-          findEmoji(name.toLowerCase())?.glyph ?? original,
-      )
-    : source;
+  const account = useContext(PublishedEmojiAccount);
+  if (!findEmoji) return decodeEmojiText(source);
+
+  const parts: React.ReactNode[] = [];
+  let start = 0;
+  let text = "";
+  for (const match of source.matchAll(publishedEmojiPattern)) {
+    const [literal, name] = match;
+    const standard = findEmoji(name.toLowerCase());
+    text += source.slice(start, match.index);
+    start = match.index + literal.length;
+    if (standard || !account) {
+      text += standard?.glyph ?? literal;
+      continue;
+    }
+    if (text) parts.push(decodeEmojiText(text, match.index));
+    text = "";
+    parts.push(
+      <PublishedCustomEmoji
+        key={match.index}
+        account={account}
+        name={name}
+        literal={literal}
+      />,
+    );
+  }
+  text += source.slice(start);
+  if (!parts.length) return decodeEmojiText(text);
+  if (text) parts.push(decodeEmojiText(text, source.length));
+  return parts;
+}
+
+function decodeEmojiText(text: string, key?: number) {
   const decoded = decodeHTMLStrict(text);
   if (!decoded.includes("\n")) return decoded;
-  return decoded.split("\n").map((line, index) => (
+  const lines = decoded.split("\n").map((line, index) => (
     // biome-ignore lint/suspicious/noArrayIndexKey: Soft lines keep their authored order within this token.
     <Fragment key={index}>
       {index > 0 && <br />}
       {line}
     </Fragment>
   ));
+  return key === undefined ? (
+    lines
+  ) : (
+    <Fragment key={`text-${key}`}>{lines}</Fragment>
+  );
 }
 
 function inlineNode(

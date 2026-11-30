@@ -102,6 +102,7 @@ import {
 } from "./PublishedAttachments.tsx";
 import { CardImageConnection } from "./PublishedCardImages.tsx";
 import { PublishedCodeReader } from "./PublishedCodeReader.tsx";
+import { PublishedEmojiAccount } from "./PublishedCustomEmoji.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import {
   PublishedReaderWindow,
@@ -5051,7 +5052,9 @@ export function ChannelsWorkspace({
                   <PublishedReactions value={publishedReactions}>
                     <CardImageConnection value={cardImages}>
                       <PostActionScope value={actions}>
-                        {content}
+                        <PublishedEmojiAccount value={connection}>
+                          {content}
+                        </PublishedEmojiAccount>
                       </PostActionScope>
                     </CardImageConnection>
                     <div role="status">
