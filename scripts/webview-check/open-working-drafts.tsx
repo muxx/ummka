@@ -564,8 +564,9 @@ export async function checkOpenWorkingDrafts(
         "Could not store the second signed catalog",
       );
       const activeSidebar = await seeded.readTeamSidebar(team);
+      check(activeSidebar, "Could not read the active signed catalog");
       check(
-        activeSidebar?.data.channels.every(
+        activeSidebar.data.channels.every(
           ({ id }) => id !== direct && id !== group,
         ),
         "The active catalog must not already contain these D/G rooms",
