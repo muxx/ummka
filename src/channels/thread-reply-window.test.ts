@@ -1313,3 +1313,64 @@ test("a newer full thread page disconnected from the prior end leaves a real for
   });
   expect(messages(view)).toEqual(["a", "f", "z"]);
 });
+
+test("opens reminders in the root and replies with the committed targets of the signed page", async () => {
+  const target = {
+    kind: "target" as const,
+    postId: "x".repeat(26),
+    teamName: "north",
+  };
+  const replyTarget = { ...target, teamName: "" };
+  const signed = {
+    ...page([
+      { ...local("p", 121), type: "reminder", reminderTarget: replyTarget },
+    ]),
+    root: { ...root, type: "reminder", reminderTarget: target },
+  };
+  const reader = openThreadReplyWindow(
+    { readThreadPage: async () => signed },
+    scope,
+  );
+  await reader.open();
+  expect(reader.getSnapshot().root?.reminderTarget).toEqual(target);
+  expect(reader.getSnapshot().replies[0]?.reminderTarget).toEqual(replyTarget);
+});
+
+test.each([
+  [120, { kind: "unavailable" as const }],
+  [124, { kind: "unavailable" as const }],
+  [124, undefined],
+] as const)(
+  "merges a committed reminder target at version %i with observation %j",
+  async (updateAt, observed) => {
+    const target = {
+      kind: "target" as const,
+      postId: "x".repeat(26),
+      teamName: "north",
+    };
+    const signed = {
+      ...page([]),
+      root: {
+        ...root,
+        type: "reminder",
+        updateAt,
+        ...(observed !== undefined && { reminderTarget: observed }),
+      },
+    };
+    const reader = openThreadReplyWindow(
+      { readThreadPage: async () => signed },
+      scope,
+    );
+    reader.confirmRoot({
+      ...local("r", 120),
+      rootId: null,
+      type: "reminder",
+      reminderTarget: target,
+    });
+    expect(reader.getSnapshot().root?.reminderTarget).toEqual(target);
+    await reader.open();
+    expect(reader.getSnapshot().root?.reminderTarget).toEqual(
+      observed ?? target,
+    );
+  },
+);

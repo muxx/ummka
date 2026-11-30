@@ -55,7 +55,12 @@ export function channelPostChanges(
       priority: ordered.has(id) ? "full" : "partial",
       reactionCoverage: "complete",
       acknowledgementCoverage: ordered.has(id) ? "complete" : "partial",
-      reminderCoverage: ordered.has(id) ? "complete" : "partial",
+      // Since/latest history can include a parent outside the ordered slice.
+      // The explicit target is usable even when its absence would be ambiguous.
+      reminderCoverage:
+        ordered.has(id) || hasReminderProps(post?.props)
+          ? "complete"
+          : "partial",
     }),
   );
 }
@@ -167,6 +172,16 @@ export function channelPostChange(
     hashtags,
     isPinned,
   };
+}
+
+function hasReminderProps(props: unknown) {
+  return (
+    props !== null &&
+    typeof props === "object" &&
+    !Array.isArray(props) &&
+    Object.hasOwn(props, "post_id") &&
+    Object.hasOwn(props, "team_name")
+  );
 }
 
 function readReminderTarget(

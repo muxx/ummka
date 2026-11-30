@@ -74,6 +74,55 @@ describe("delivered reminder targets", () => {
   };
   const reminder = { ...post, type: "reminder", props };
 
+  const supplementaryParent = (observation: object) => {
+    const page = PostListFromJSON({
+      order: [reply],
+      posts: {
+        [reply]: {
+          ...post,
+          id: reply,
+          root_id: root,
+          create_at: 150,
+          update_at: 150,
+        },
+        [root]: observation,
+      },
+    });
+    return channelPostChanges(channel, page).find((row) => row.id === root);
+  };
+
+  it("takes the delivered reminder target from a complete parent accompanying a newer reply", () => {
+    expect(supplementaryParent(reminder)).toHaveProperty("reminderTarget", {
+      kind: "target",
+      postId: target,
+      teamName: "",
+      username: props.username,
+    });
+  });
+
+  it.each([undefined, {}, { post_id: target }, { team_name: "" }])(
+    "keeps a supplemental parent's confirmed target when its props are incomplete (%j)",
+    (partial) => {
+      const current = supplementaryParent(reminder);
+      const incoming = supplementaryParent({
+        ...reminder,
+        props: partial,
+        update_at: 124,
+      });
+      if (current?.kind !== "save" || incoming?.kind !== "save")
+        throw Error("Expected saved supplementary posts.");
+      expect(incoming).not.toHaveProperty("reminderTarget");
+      expect(
+        mergePostObservation(current, incoming, "refresh").reminderTarget,
+      ).toEqual(current.reminderTarget);
+    },
+  );
+
+  it("recognizes explicitly invalid coordinates on a supplemental parent", () => {
+    expect(
+      supplementaryParent({ ...reminder, props: { ...props, post_id: root } }),
+    ).toHaveProperty("reminderTarget", { kind: "unavailable" });
+  });
   it("uses the same named team addresses as the link router", () => {
     const base = "https://chat.example.test/mm";
     for (const [names, valid] of [
