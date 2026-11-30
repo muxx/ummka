@@ -119,6 +119,26 @@ function Fixture({
   );
 }
 
+const firstImage =
+  '[data-published-card="0"] [data-card-role="image"][data-state="ready"]';
+
+function expectRed(canvas: HTMLCanvasElement | null, surface: string) {
+  const context = canvas?.getContext("2d");
+  if (!canvas || !context) throw Error(`Missing ${surface} pixel context`);
+  const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+  if (
+    canvas.width !== 4 ||
+    canvas.height !== 2 ||
+    r !== 255 ||
+    g !== 0 ||
+    b !== 0 ||
+    a !== 255
+  )
+    throw Error(
+      `${surface} selected ${canvas.width}×${canvas.height}, rgba(${r},${g},${b},${a})`,
+    );
+}
+
 export async function checkPublishedCardImages(port: string) {
   const base = `https://127.0.0.1:${port}/card-frames-peer`;
   const account = await openAccountRestConnection(base, cardFramePeer);
@@ -135,11 +155,6 @@ export async function checkPublishedCardImages(port: string) {
       },
       { timeout: 10_000 },
     );
-  }
-  function samples(canvas: HTMLCanvasElement) {
-    const context = canvas.getContext("2d");
-    if (!context) throw Error("No pixel context");
-    return [...context.getImageData(0, 0, 1, 1).data];
   }
   async function nativeBack() {
     const response = await account.fetchApi(
@@ -169,11 +184,10 @@ export async function checkPublishedCardImages(port: string) {
       view.render(<Fixture account={account} post={post} raw={raw} />),
     );
     const active = ".channel-timeline";
-    const main = '[data-card-role="image"][data-state="ready"]';
-    const first = await visible<HTMLButtonElement>(`${active} ${main} button`);
-    const inline = first.querySelector("canvas");
-    if (!inline || JSON.stringify(samples(inline)) !== "[255,0,0,255]")
-      throw Error("Channel selected the wrong signed pixels");
+    const first = await visible<HTMLButtonElement>(
+      `${active} ${firstImage} button`,
+    );
+    expectRed(first.querySelector("canvas"), "Channel card 0");
     for (const role of ["thumbnail", "authorIcon", "footerIcon"]) {
       const icon = await visible(
         `${active} [data-card-role="${role}"][data-ready]`,
@@ -189,16 +203,14 @@ export async function checkPublishedCardImages(port: string) {
     );
     flushSync(() => fireEvent.click(opener));
     const trigger = await visible<HTMLButtonElement>(
-      `.thread-feed ${main} button`,
+      `.thread-feed ${firstImage} button`,
     );
     trigger.scrollIntoView({ block: "center" });
     flushSync(() => fireEvent.click(trigger));
     const dialog = await visible<HTMLDialogElement>(
       ".published-card-viewer[open]",
     );
-    const canvas = dialog.querySelector("canvas");
-    if (!canvas || JSON.stringify(samples(canvas)) !== "[255,0,0,255]")
-      throw Error("The thread viewer lost the selected image");
+    expectRed(dialog.querySelector("canvas"), "Thread card 0 viewer");
     if (navigator.userAgent.includes("Android")) await nativeBack();
     else flushSync(() => fireEvent.keyDown(dialog, { key: "Escape" }));
     await waitFor(() => {
