@@ -25,10 +25,14 @@ fn exit_status(written: io::Result<()>, failed: bool) -> i32 {
 }
 
 pub(crate) fn finish(exit: impl FnOnce(i32), phase: Arguments<'_>, failure: Option<Arguments<'_>>) {
-    let written = receipt(phase);
-    if let Some(details) = failure {
+    let written = if let Some(details) = failure {
+        // A logcat poll can finish as soon as the terminal record appears.
+        let result = receipt(format_args!("{phase}: {details}"));
         diagnostic(details);
-    }
+        result
+    } else {
+        receipt(phase)
+    };
     // Android keeps the Activity for the subsequent fixture stages.
     if written.is_err() || !cfg!(target_os = "android") {
         exit(exit_status(written, failure.is_some()));

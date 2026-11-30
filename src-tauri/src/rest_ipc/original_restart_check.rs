@@ -127,14 +127,13 @@ pub(super) fn finish_online<R: Runtime>(view: &Webview<R>) {
                 ),
                 ("viewer-other", [FileRepresentation::Original].as_slice()),
             ] {
-                if seed(&sessions, &format!("{data}/{suffix}"), representations)
-                    .await
-                    .is_err()
+                if let Err(error) =
+                    seed(&sessions, &format!("{data}/{suffix}"), representations).await
                 {
                     finish(
                         |status| app.exit(status),
                         format_args!("FAIL"),
-                        Some(format_args!("Could not seed viewer {suffix}")),
+                        Some(format_args!("Could not seed viewer {suffix}: {error}")),
                     );
                     return;
                 }
@@ -317,7 +316,7 @@ pub(super) fn prepare_viewer<R: Runtime>(view: &Webview<R>, new_login: bool) {
         } else {
             obtain(&sessions, &site, &[FileRepresentation::Original]).await
         };
-        if result.is_err() {
+        if let Err(error) = result {
             let phase = if new_login {
                 "viewer-reenter"
             } else {
@@ -326,7 +325,7 @@ pub(super) fn prepare_viewer<R: Runtime>(view: &Webview<R>, new_login: bool) {
             finish(
                 |status| app.exit(status),
                 format_args!("FAIL {phase}"),
-                Some(format_args!("Could not prepare viewer original")),
+                Some(format_args!("Could not prepare viewer original: {error}")),
             );
             return;
         }

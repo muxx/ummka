@@ -75,10 +75,13 @@ fn successful_exit_requires_the_terminal_receipt() {
 }
 
 #[test]
-fn losing_the_diagnostic_stream_preserves_the_failure_receipt() {
+fn losing_the_diagnostic_stream_preserves_the_failure_phase_and_reason() {
     let (status, received) = run_receipt(true, false, true);
     assert_eq!(status.code(), Some(1));
-    assert_eq!(received, "UMMKA_WEBVIEW_CHECK FAIL viewer-refetch\n");
+    assert_eq!(
+        received,
+        "UMMKA_WEBVIEW_CHECK FAIL viewer-refetch: test fixture delivery failed\n"
+    );
 }
 
 #[test]
