@@ -55,7 +55,8 @@ const copy = {
     missing: "The other version was removed.",
     unavailable: "This draft is unavailable.",
     unsupported: "This app can’t continue the other version.",
-    fileLimit: "Both versions would exceed the attachment limit.",
+    fileLimit: (count: number, limit: number) =>
+      `Both versions contain ${count} files. The limit is ${limit}. Both versions are kept.`,
     commandPending:
       "Wait for the command to finish before replacing this draft.",
     showText: "Show full text",
@@ -95,7 +96,8 @@ const copy = {
     unavailable: "Черновик недоступен",
     unsupported:
       "Эта версия содержит элементы, которые редактор не поддерживает",
-    fileLimit: "Вложений из обеих версий больше допустимого",
+    fileLimit: (count: number, limit: number) =>
+      `Вместе получится ${russianFiles(count)}, больше допустимых ${limit}. Обе версии сохранены.`,
     commandPending: "Дождитесь завершения команды перед заменой черновика",
     showText: "Показать полностью",
     hideText: "Свернуть текст",
@@ -263,7 +265,6 @@ function VersionChoices({
     localDraft?.adopted?.files ?? [],
     snapshot?.files ?? [],
   );
-  const selected = snapshot?.files ?? [];
   const remote =
     remoteDraft?.fileIds.map((id) => {
       const info = remoteDraft.metadata?.files?.find(
@@ -274,15 +275,15 @@ function VersionChoices({
   const localFiles = local.map((entry) =>
     "document" in entry ? { id: entry.id, ...entry.document } : entry,
   );
-  const added = composerAttachments(
-    remote.map((file) => ({
-      id: file.id,
-      name: file.name ?? null,
-      size: file.size ?? null,
-    })),
-    selected,
-  ).length;
-  const verdict = snapshot?.draft?.serverAdoption?.kind;
+  const adoption = snapshot?.draft?.serverAdoption;
+  const blocked =
+    adoption?.kind === "ready"
+      ? undefined
+      : adoption?.kind === "fileLimit"
+        ? text.fileLimit(adoption.fileCount, adoption.limit)
+        : adoption
+          ? text[adoption.kind]
+          : text.unavailable;
   return (
     <fieldset
       id={id}
@@ -319,14 +320,12 @@ function VersionChoices({
           files={remote}
           language={language}
           label={text.take}
-          summary={text.takeFiles(added)}
-          blocked={
-            verdict && verdict !== "ready"
-              ? text[verdict]
-              : verdict
-                ? undefined
-                : text.unavailable
+          summary={
+            adoption?.kind === "ready"
+              ? text.takeFiles(adoption.fileCount)
+              : undefined
           }
+          blocked={blocked}
           pending={choice.pending}
           choose={() => choose("server")}
         />

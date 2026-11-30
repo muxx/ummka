@@ -280,6 +280,46 @@ export async function checkOpenWorkingDrafts(
         ) === true,
       "Reopen did not reconcile without an event",
     );
+    // Prepare an earlier server download in an independent signed window.
+    const earlier = await openAccountRestConnection(serverUrl, owner);
+    try {
+      const files = await earlier.openDraftFileWorkspace();
+      try {
+        const slot = { channelId: channel, rootId };
+        const shown = (await files.readWorkingDraft(team, slot)).draft;
+        check(
+          shown?.serverVersion && shown.serverAdoption?.kind === "ready",
+          "The earlier remote reply must be available to adopt",
+        );
+        const result = await files.adoptWorkingServerDraft(
+          team,
+          slot,
+          shown.local.revision,
+          shown.serverVersion,
+          [],
+        );
+        check(result.kind === "adopted", "The earlier copy was not saved");
+        check(
+          result.draft.adopted?.files.map(({ id }) => id).join() ===
+            "o".repeat(26),
+          "The earlier copy did not retain its server attachment",
+        );
+        check(
+          (
+            await earlier.saveDraft({
+              ...slot,
+              expectedRevision: result.draft.revision,
+              message: "Local thread draft",
+            })
+          ).kind === "saved",
+          "Editing the earlier working copy must preserve its retained file",
+        );
+      } finally {
+        await files.close();
+      }
+    } finally {
+      await earlier.close();
+    }
     await control("team-denied");
     const stale = holdNextRead();
     current?.reopen();
@@ -341,6 +381,12 @@ export async function checkOpenWorkingDrafts(
       const remote = await choices.findByRole(
         "button",
         { name: "Take from another device" },
+        options,
+      );
+      await choices.findByText("проверка.pdf · 1.2 MB", {}, options);
+      await choices.findByText(
+        "Text from another device, files from both versions: 3",
+        {},
         options,
       );
       const slot = { channelId: channel, rootId };
@@ -452,16 +498,14 @@ export async function checkOpenWorkingDrafts(
         );
       }, options);
 
-      await select("Town Square");
-      const origin = (
-        await ui.findByText("Release rehearsal discussion", {}, options)
-      ).closest("article");
-      check(origin, "Missing root for the adopted reply");
-      click(within(origin).getByRole("button", { name: /^Message actions/ }));
+      click(await ui.findByRole("button", { name: "Back to drafts" }, options));
+      draftList = within(
+        await ui.findByRole("region", { name: "Drafts" }, options),
+      );
       click(
-        await within(document.body).findByRole(
+        await draftList.findByRole(
           "button",
-          { name: "Reply in thread" },
+          { name: /Готовлю итоговый отчёт.*3 files/ },
           options,
         ),
       );
@@ -477,6 +521,7 @@ export async function checkOpenWorkingDrafts(
       );
       const replyUI = within(replyEditor);
       await replyUI.findByText("Details not loaded", {}, options);
+      await replyUI.findByRole("button", { name: "проверка.pdf" }, options);
       click(replyUI.getByRole("button", { name: "Remove итоги.xlsx" }));
       await waitFor(
         () =>

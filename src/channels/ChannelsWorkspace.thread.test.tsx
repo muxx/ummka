@@ -8197,7 +8197,7 @@ test.skipIf(!isAndroid && !usesMacOSOverlay)(
             updateAt: 201,
           },
           serverVersion: "remote-a",
-          serverAdoption: { kind: "ready" },
+          serverAdoption: { kind: "ready", fileCount: 1 },
           serverComparison: null,
         },
       });

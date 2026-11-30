@@ -37,6 +37,7 @@ export function openWorkingDraftsFixture(
   const ready = "j".repeat(26);
   const unknown = "k".repeat(26);
   const device = "i".repeat(26);
+  const prior = "o".repeat(26);
   const turn = new EventTarget();
 
   function post(id: string, message: string, time: number) {
@@ -127,7 +128,7 @@ export function openWorkingDraftsFixture(
         if (retained) {
           retainedReads++;
           assert(
-            retainedReads <= 2,
+            retainedReads <= 3,
             "Unexpected draft read during editor navigation",
           );
           const reply = () =>
@@ -149,7 +150,7 @@ export function openWorkingDraftsFixture(
                 },
               },
             ]);
-          if (retainedReads === 1) return reply();
+          if (retainedReads !== 2) return reply();
           heldReturn = reply;
           turn.dispatchEvent(new Event("change"));
           return true;
@@ -331,7 +332,7 @@ export function openWorkingDraftsFixture(
                 channel_id: channel,
                 root_id: root,
                 message: "Готовлю итоговый отчёт",
-                file_ids: [unknown, device],
+                file_ids: [unknown, prior, device],
               };
           assert.deepEqual(body, {
             ...expected,
@@ -435,7 +436,14 @@ export function openWorkingDraftsFixture(
           remote = undefined;
           break;
         case "silent":
-          remote = draft("Notice missed until reopen", 4);
+          remote = {
+            ...draft("Notice missed until reopen", 4),
+            root_id: root,
+            file_ids: [prior],
+            metadata: {
+              files: [{ id: prior, name: "проверка.pdf", size: 1258291 }],
+            },
+          };
           break;
         case "team-denied":
           access = false;
@@ -489,10 +497,11 @@ export function openWorkingDraftsFixture(
           break;
         case "retained-reply":
           await until(() => retainedPosts === 2);
+          assert.equal(retainedReads, 3);
           assert.equal(retainedPosts, 2);
           assert.equal(retainedUploads, 1);
           console.log(
-            "Retained draft composers sent exact channel/reply JSON; only one newly selected file uploaded.",
+            "Retained draft composers sent exact channel/reply JSON with the earlier retained ID; only one newly selected file uploaded.",
           );
           break;
         default:
