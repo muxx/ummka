@@ -30,7 +30,10 @@ import {
 } from "./post-reaction-actions.ts";
 import { firstGrapheme } from "./profile-initials.ts";
 import { ReactionParticipantProfile } from "./ReactionParticipantProfile.tsx";
-import { useStandardEmojiLookup } from "./standard-emoji-lookup.ts";
+import {
+  useStandardEmojiLookup,
+  useStandardEmojiLookupState,
+} from "./standard-emoji-lookup.ts";
 import type { PostSurface } from "./use-own-published-post.ts";
 import { PublishedReactions } from "./use-published-reactions.ts";
 import "./published-post-reactions.css";
@@ -85,17 +88,19 @@ function ReactionFace({
   scope,
   name,
   customId,
+  badge = false,
 }: {
   scope: Reactions;
   name: string;
   customId?: string;
+  badge?: boolean;
 }) {
-  const lookup = useStandardEmojiLookup();
+  const lookup = useStandardEmojiLookupState();
   const glyph = lookup?.(name)?.glyph;
   const [custom, setCustom] = useState<{
     name: string;
     account: Reactions["account"];
-    id: string;
+    id?: string;
   }>();
   const visible = useRef<HTMLSpanElement>(null);
   const { account, customEmojiId } = scope;
@@ -107,7 +112,7 @@ function ReactionFace({
       if (!entries.some((entry) => entry.isIntersecting)) return;
       observer.disconnect();
       void customEmojiId(name).then((id) => {
-        if (!cancelled && id) setCustom({ name, account, id });
+        if (!cancelled) setCustom({ name, account, id });
       });
     });
     observer.observe(target);
@@ -116,17 +121,21 @@ function ReactionFace({
       observer.disconnect();
     };
   }, [lookup, glyph, customId, account, name, customEmojiId]);
-  const id =
-    customId ??
-    (custom?.account === account && custom.name === name
-      ? custom.id
-      : undefined);
+  const resolved =
+    custom?.account === account && custom.name === name ? custom : undefined;
+  const id = customId ?? resolved?.id;
+  const pending = badge && lookup !== null && !id && !glyph && !resolved;
   return (
-    <span className="post-reaction-face" ref={visible} aria-hidden="true">
+    <span
+      className="post-reaction-face"
+      ref={visible}
+      aria-hidden="true"
+      data-face={glyph ? "standard" : pending ? "pending" : undefined}
+    >
       {id ? (
         <ServerEmojiFace account={account} id={id} key={id} />
       ) : (
-        (glyph ?? `:${name}:`)
+        (glyph ?? (pending ? null : `:${name}:`))
       )}
     </span>
   );
@@ -393,7 +402,7 @@ function Badge({
   };
   const inside = (
     <>
-      <ReactionFace scope={scope} name={name} />
+      <ReactionFace scope={scope} name={name} badge />
       {count}
     </>
   );

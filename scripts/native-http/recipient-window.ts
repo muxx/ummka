@@ -264,6 +264,7 @@ export function recipientWindowFixture() {
       common.pathname = `/browser-action-check/api/v4/${path}`;
       const label =
         (await respondToWorkspace(req, res, common, own, false, {
+          allowReactions: true,
           visible: created ? visibility : undefined,
           browserToken,
           groups: groupCreated

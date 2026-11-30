@@ -164,6 +164,33 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
         "article",
       );
       if (!origin) throw Error("Missing original reaction source");
+      const badge = await within(origin).findByRole("button", {
+        name: /^Reaction heart, 1/,
+      });
+      await waitFor(() => {
+        const face = badge.querySelector(".post-reaction-face");
+        if (face?.textContent !== "❤️")
+          throw Error(
+            "The published reaction did not render its standard emoji",
+          );
+        const expectedSize =
+          0.78 *
+          parseFloat(getComputedStyle(document.documentElement).fontSize);
+        const style = getComputedStyle(badge);
+        const box = badge.getBoundingClientRect();
+        const touch = matchMedia(
+          "(max-width: 740px), (pointer: coarse)",
+        ).matches;
+        if (
+          Math.abs(parseFloat(style.fontSize) - expectedSize) > 0.05 ||
+          Math.abs(parseFloat(getComputedStyle(face).fontSize) - expectedSize) >
+            0.05 ||
+          style.columnGap !== "0px" ||
+          box.height < (touch ? 36 : 24) ||
+          (touch && box.width < 36)
+        )
+          throw Error("The published reaction lost its compact metrics");
+      });
       const field = await ui.findByRole<HTMLTextAreaElement>("textbox", {
         name: /^Message .*north, south/,
       });
