@@ -16,7 +16,7 @@ fn terminal_receipt_child() {
     io::stdin().read_exact(&mut [0]).unwrap();
     let (phase, failure) = if mode == "fail" {
         (
-            format_args!("FAIL"),
+            format_args!("FAIL viewer-refetch"),
             Some(format_args!("test fixture delivery failed")),
         )
     } else {
@@ -78,7 +78,7 @@ fn successful_exit_requires_the_terminal_receipt() {
 fn losing_the_diagnostic_stream_preserves_the_failure_receipt() {
     let (status, received) = run_receipt(true, false, true);
     assert_eq!(status.code(), Some(1));
-    assert_eq!(received, "UMMKA_WEBVIEW_CHECK FAIL\n");
+    assert_eq!(received, "UMMKA_WEBVIEW_CHECK FAIL viewer-refetch\n");
 }
 
 #[test]

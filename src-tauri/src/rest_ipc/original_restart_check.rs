@@ -318,9 +318,14 @@ pub(super) fn prepare_viewer<R: Runtime>(view: &Webview<R>, new_login: bool) {
             obtain(&sessions, &site, &[FileRepresentation::Original]).await
         };
         if result.is_err() {
+            let phase = if new_login {
+                "viewer-reenter"
+            } else {
+                "viewer-refetch"
+            };
             finish(
                 |status| app.exit(status),
-                format_args!("FAIL"),
+                format_args!("FAIL {phase}"),
                 Some(format_args!("Could not prepare viewer original")),
             );
             return;
