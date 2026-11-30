@@ -242,6 +242,27 @@ test("an offline storage failure has one explicit retry and a failed local refre
   expect(account.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
 });
 
+test("an offline observer settles when a preference reread recovers local settings", async () => {
+  const saved = snapshot("default_off", false, true);
+  const account = signedAccount(saved);
+  account.readWorkspaceSettings.mockRejectedValueOnce(
+    "history_storage_unavailable",
+  );
+  const { result } = renderHook(() => useAccountPolicy(account, false));
+  await waitFor(() => expect(result.current.server.status).toBe("storage"));
+  expect(result.current.server.value).toBeNull();
+  expect(result.current.userReadFailed).toBe(true);
+  await act(async () => account.changed());
+  expect(result.current.server).toEqual({
+    value: { ...saved.server, syncedDraftsAllowed: true },
+    status: "offline",
+  });
+  expect(result.current.user).toBe(saved.preferences);
+  expect(result.current.userReadFailed).toBe(false);
+  expect(account.readWorkspaceSettings).toHaveBeenCalledTimes(2);
+  expect(account.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
+});
+
 test("local settings cannot restore a policy after the signed server refuses it", async () => {
   const cached = snapshot("default_on", false);
   const account = signedAccount(cached);

@@ -177,6 +177,8 @@ export function useAccountPolicy(
       if (sessionLoss) return sessionLoss;
       if (policyDenied(observationStatus)) return observationStatus;
       if (accepted.denial) return accepted.denial;
+      if (observationStatus === "storage" && !online && accepted.value)
+        return "offline";
       // A reread issued after a confirmed write can recover a failed reread.
       if (
         observationStatus === "storage" &&
