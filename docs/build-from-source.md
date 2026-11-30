@@ -55,7 +55,11 @@ The macOS check validates the actual window that anchors AuthenticationServices.
 
 The Apple Silicon binary targets macOS 11. Its WKWebView comes from the installed system, with Safari 14 in the initial Big Sur release. The Android package keeps `minSdk` at 24, and the installed WebView provider supplies the rendering engine. Android 7 can use Chrome 51 or a compatible standalone WebView provider. The Android native HTTP fixture exercises API 36. [Safari 14 release notes](https://developer.apple.com/documentation/safari-release-notes/safari-14-release-notes) · [Android WebView providers](https://developer.android.com/about/versions/nougat/android-7.0#webview)
 
-Run `npm run test:reaction-surfaces` with Chrome or Chromium installed to check composited fills on hovered messages. The test drives the ordinary channel and thread views in both palettes. CI uses the Ubuntu runner's `google-chrome`. Set `CHROME_BIN` to another Chromium executable to check the same pixels on an older engine.
+The reaction surface check drives the ordinary channel and thread views in both palettes. It verifies the composited fills and the contrast of the selected count at rest, on hover and while pressed. CI downloads Chrome Headless Shell 158.0.8127.88 and verifies the Linux archive checksum. Download the same `chrome-headless-shell` release for your platform and set `CHROME_BIN` to its executable to run that check locally. [Chrome for Testing downloads](https://googlechromelabs.github.io/chrome-for-testing/)
+
+```sh
+CHROME_BIN="/path/to/chrome-headless-shell" npm run test:reaction-surfaces
+```
 
 The frontend and its REST tests use the generated ES modules and TypeScript declarations in `vendor/mattermost/`. A native connection supplies the generated client's `basePath` and `fetchApi`. The platform checks call `SystemApi.getPing` over HTTPS at the server root and under a path prefix. After `npm ci`, run `npm test` or `npm run build`.
 

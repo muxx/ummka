@@ -23,6 +23,7 @@
 .post-reaction {
   --reaction-base: transparent;
   --reaction-ink: var(--reaction-ink-rest);
+  --reaction-interaction-color: var(--accent);
   --reaction-overlay: rgba(var(--reaction-ink-rgb), var(--reaction-ink));
   background-color: var(--reaction-base);
   background-image: linear-gradient(
@@ -46,17 +47,19 @@ button.post-reaction,
   --reaction-base: var(--accent-tint);
   --reaction-ink: 0;
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--reaction-interaction-color);
 }
 
 @media (hover: hover) {
   button.post-reaction:not([aria-disabled="true"]):hover {
     --reaction-ink: var(--reaction-ink-hover);
+    --reaction-interaction-color: var(--text);
   }
 }
 
 button.post-reaction:not([aria-disabled="true"]):active {
   --reaction-ink: var(--reaction-ink-pressed);
+  --reaction-interaction-color: var(--text);
 }
 
 button.post-reaction:focus-visible {

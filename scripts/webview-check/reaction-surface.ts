@@ -50,13 +50,33 @@ function color(actual: RGB, expected: RGB, label: string) {
   );
 }
 
+function readableCount(foreground: string, background: RGB, label: string) {
+  const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/u.exec(foreground);
+  assert.ok(rgb, `Unexpected count foreground: ${foreground}`);
+  const linear = (component: number) => {
+    const channel = component / 255;
+    return channel <= 0.04045
+      ? channel / 12.92
+      : ((channel + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = ([r, g, b]: RGB) =>
+    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+  const text = luminance([Number(rgb[1]), Number(rgb[2]), Number(rgb[3])]);
+  const fill = luminance(background);
+  const ratio = (Math.max(text, fill) + 0.05) / (Math.min(text, fill) + 0.05);
+  assert.ok(ratio >= 4.5, `${label}: count contrast ${ratio.toFixed(2)}:1`);
+  return ratio.toFixed(2);
+}
+
+const browser = process.env.CHROME_BIN;
+assert.ok(browser, "Set CHROME_BIN as described in docs/build-from-source.md");
 const profile = await mkdtemp(join(tmpdir(), "ummka-reaction-browser-"));
 const vite = await createServer({
   cacheDir: join(profile, "vite"),
   server: { host: "127.0.0.1", port: 0 },
 });
 const chrome = spawn(
-  process.env.CHROME_BIN || "google-chrome",
+  browser,
   [
     "--headless",
     "--disable-background-networking",
@@ -104,6 +124,8 @@ try {
   socket = new WebSocket(target.webSocketDebuggerUrl);
   await once(socket, "open");
   const cdp = connection(socket);
+  const { product } = await cdp<{ product: string }>("Browser.getVersion");
+  console.log(`Reaction surfaces: ${product}`);
   const evaluate = async <T, A>(
     fn: (value: A) => T,
     value: A,
@@ -199,7 +221,13 @@ try {
       ({ neutral, own }) => {
         const element = document.querySelector<HTMLButtonElement>(neutral);
         const selected = document.querySelector<HTMLButtonElement>(own);
-        if (!element || !selected)
+        const count = selected?.lastElementChild;
+        if (
+          !element ||
+          !selected ||
+          !count ||
+          !/^\d+$/u.test(count.textContent ?? "")
+        )
           throw Error("Missing published reaction buttons");
         const box = element.getBoundingClientRect(),
           selectedBox = selected.getBoundingClientRect();
@@ -218,6 +246,7 @@ try {
           height: box.height,
           neutralBorder: css.borderColor,
           ownBorder: selectedCss.borderColor,
+          ownCountColor: getComputedStyle(count).color,
           pressed: selected.getAttribute("aria-pressed"),
         };
       },
@@ -292,6 +321,11 @@ try {
         `${theme} neutral chip on the hovered ${label}`,
       );
       color(selected, own, `${theme} selected chip on the hovered ${label}`);
+      const selectedContrast = readableCount(
+        check.ownCountColor,
+        selected,
+        `${theme} ${label} selected rest`,
+      );
 
       const at = await waitFor(
         () => point(badge(surface, "eyes")),
@@ -306,10 +340,14 @@ try {
           ),
         "selected chip hover",
       );
-      color(
-        (await pixels([check.own]))[0],
-        composite(own, alpha[1]),
-        `${theme} selected hover`,
+      const hovered = (await pixels([check.own]))[0];
+      color(hovered, composite(own, alpha[1]), `${theme} selected hover`);
+      const hoverStyle = await sample(surface);
+      assert.equal(hoverStyle.ownBorder, check.ownBorder);
+      const hoverContrast = readableCount(
+        hoverStyle.ownCountColor,
+        hovered,
+        `${theme} ${label} selected hover`,
       );
       await button(at, "mousePressed");
       await waitFor(
@@ -320,16 +358,20 @@ try {
           ),
         "selected chip active",
       );
-      color(
-        (await pixels([check.own]))[0],
-        composite(own, alpha[2]),
-        `${theme} selected press`,
+      const pressed = (await pixels([check.own]))[0];
+      color(pressed, composite(own, alpha[2]), `${theme} selected press`);
+      const pressStyle = await sample(surface);
+      assert.equal(pressStyle.ownBorder, check.ownBorder);
+      const pressContrast = readableCount(
+        pressStyle.ownCountColor,
+        pressed,
+        `${theme} ${label} selected press`,
       );
       const away = { x: 1170, y: 1 };
       await move(away);
       await button(away, "mouseReleased");
       console.log(
-        `${theme} ${label}: reaction ${painted}, hovered row ${neighboring}, selected ${selected}`,
+        `${theme} ${label}: reaction ${painted}, hovered row ${neighboring}, selected ${selected}, count contrast ${selectedContrast}/${hoverContrast}/${pressContrast}`,
       );
 
       if (surface === channel) {
