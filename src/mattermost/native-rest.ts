@@ -6,6 +6,7 @@ import {
   Configuration,
   FilesApi,
   type PatchUserRequest,
+  type Post,
   PostsApi,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
@@ -187,6 +188,7 @@ import { accountCollectionActions } from "./post-collection-actions.ts";
 import { readPostDestination } from "./post-destination.ts";
 import { readPostEditHistory } from "./post-edit-history.ts";
 import { readPrivateConversationRoster } from "./private-conversation-roster.ts";
+import { publishedCustomEmojiIds } from "./published-custom-emoji.ts";
 import { openRecentMentions } from "./recent-mentions.ts";
 import { openRecipientConversation } from "./recipient-conversation.ts";
 import { createRestTransport } from "./rest-transport.ts";
@@ -409,10 +411,16 @@ export async function openAccountRestConnection(
   );
   const commands = new CommandsApi(config);
   const search = accountSearch(config, readWhileOpen);
-  const readOwnedEmojiImage = shareCustomEmojiImages(
-    (id, signal) => readCustomEmojiImage(config, id, signal),
+  const publishedEmoji = publishedCustomEmojiIds(
+    (name, signal) => readCustomEmoji(config, name, signal),
     accountLifetime.signal,
   );
+  const readOwnedEmojiImage = shareCustomEmojiImages(async (id, signal) => {
+    const result = await readCustomEmojiImage(config, id, signal);
+    if (result.kind === "missing" && !signal.aborted)
+      publishedEmoji.missingImage(id);
+    return result;
+  }, accountLifetime.signal);
   const historyWriter = {
     begin: (channelId: string) =>
       invoke<number>("begin_channel_history_load", { rid, channelId }),
@@ -873,6 +881,8 @@ export async function openAccountRestConnection(
           stored.reactions.length !== changes.length
         )
           throw new TypeError("Incomplete cached thread observations.");
+        if (!signal?.aborted)
+          publishedEmoji.observePosts([page.root, ...page.replies]);
         const attachObservations = (
           post: typeof page.root,
           index: number,
@@ -934,9 +944,12 @@ export async function openAccountRestConnection(
           postId,
         });
         let anchor: Awaited<ReturnType<typeof readPostAnchor>>;
+        let source: Post | undefined;
         try {
           if (retired) throw "cancelled";
-          anchor = await readPostAnchor(posts, postId, signal);
+          anchor = await readPostAnchor(posts, postId, signal, (post) => {
+            source = post;
+          });
           if (retired) throw "cancelled";
           signal?.throwIfAborted();
         } catch (error) {
@@ -979,6 +992,12 @@ export async function openAccountRestConnection(
             cards: post.cards,
           },
         });
+        if (
+          (accepted.kind === "uncached" || accepted.kind === "cached") &&
+          !signal?.aborted &&
+          source
+        )
+          publishedEmoji.observePosts([source]);
         switch (accepted.kind) {
           case "uncached":
             return anchor;
@@ -1163,6 +1182,12 @@ export async function openAccountRestConnection(
     },
     readCustomEmoji(emojiName: string, signal?: AbortSignal) {
       return readWhileOpen(() => readCustomEmoji(config, emojiName, signal));
+    },
+    readPublishedCustomEmojiId(name: string, signal?: AbortSignal) {
+      return withAccountLifetime(
+        (active) => publishedEmoji.read(name, active),
+        signal,
+      );
     },
     readCustomEmojiPage(page: CustomEmojiPage, signal?: AbortSignal) {
       return withAccountLifetime(
@@ -1742,6 +1767,7 @@ export async function openAccountRestConnection(
             channelId,
             addresses,
             active,
+            publishedEmoji.observePosts,
           ),
         signal,
       );
@@ -1770,6 +1796,7 @@ export async function openAccountRestConnection(
             query.kind === "latest" ? order : undefined,
             signedReadStartedAt,
           ),
+        publishedEmoji.observePosts,
       );
     },
     close() {

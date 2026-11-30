@@ -1060,6 +1060,7 @@ test("opens a native account by installation and user ID", async () => {
     "readPostSearchPage",
     "readPrivateConversationRoster",
     "readProfileImage",
+    "readPublishedCustomEmojiId",
     "readRecentEmoji",
     "readRecentTeamSearches",
     "readSavedComposerPreferences",

@@ -23,7 +23,9 @@ export type CustomEmojiPage = { page: number; perPage: number };
 
 const disabled = "api.emoji.disabled.app_error";
 
-function activeEmoji(emoji: Emoji | null | undefined) {
+export function isActiveCustomEmoji(
+  emoji: Emoji | null | undefined,
+): emoji is Emoji {
   return (
     !!emoji &&
     isMattermostEmojiName(emoji.name) &&
@@ -83,7 +85,7 @@ export async function readCustomEmoji(
     throw error;
   }
   signal?.throwIfAborted();
-  if (!activeEmoji(emoji) || emoji.name !== name)
+  if (!isActiveCustomEmoji(emoji) || emoji.name !== name)
     throw new TypeError("Invalid active Mattermost custom emoji.");
   return { kind: "found", emoji };
 }
@@ -101,7 +103,7 @@ async function readCatalog(
     }
     const emoji = await response.value();
     signal?.throwIfAborted();
-    if (!Array.isArray(emoji) || !emoji.every(activeEmoji))
+    if (!Array.isArray(emoji) || !emoji.every(isActiveCustomEmoji))
       throw new TypeError("Invalid active Mattermost custom emoji catalog.");
     return { kind: "ready", emoji };
   } catch (error) {
