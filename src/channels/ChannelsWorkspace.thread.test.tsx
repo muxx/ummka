@@ -7624,3 +7624,48 @@ test("an explicit same-name click supersedes a confirmed read failure without a 
   expect(account.removeOwnReaction).toHaveBeenCalledTimes(1);
   expect(account.rememberRecentEmoji).toHaveBeenCalledTimes(1);
 });
+
+test("one later signed reaction list clears every failed acknowledged read on the post", async () => {
+  const peerEyes = fixtureReaction(root.id, "eyes", foreign);
+  const peerThumb = fixtureReaction(root.id, "+1", foreign);
+  const ownedEyes = fixtureReaction(root.id, "eyes");
+  const ownedThumb = fixtureReaction(root.id, "+1");
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [peerEyes, peerThumb],
+  });
+  account.readPostReactions
+    .mockResolvedValueOnce([peerEyes, peerThumb])
+    .mockResolvedValueOnce([peerEyes, peerThumb, ownedEyes]);
+  account.addOwnReaction
+    .mockResolvedValueOnce(ownedEyes)
+    .mockResolvedValueOnce(ownedThumb);
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing message");
+  const shown = within(row);
+  const eyes = shown.getByRole("button", { name: /^Reaction eyes, 1:/ });
+  const thumbs = shown.getByRole("button", { name: /^Reaction \+1, 1:/ });
+  fireEvent.click(eyes);
+  await shown.findByText("Reaction saved, but the list didn’t refresh.");
+  fireEvent.click(thumbs);
+  await waitFor(() => expect(thumbs.getAttribute("aria-busy")).toBeNull());
+  expect(account.refreshAcknowledgedPostReactions).toHaveBeenCalledTimes(2);
+  expect(eyes.getAttribute("aria-pressed")).toBe("true");
+  expect(thumbs.getAttribute("aria-pressed")).toBe("true");
+
+  // Both changes were later reversed by another client. The signed list
+  // contains the authoritative count for the entire post.
+  await act(async () =>
+    account.publishReaction(root.id, [peerEyes, peerThumb]),
+  );
+  expect(eyes.getAttribute("aria-label")).toMatch(/^Reaction eyes, 1:/);
+  expect(thumbs.getAttribute("aria-label")).toMatch(/^Reaction \+1, 1:/);
+  expect(eyes.getAttribute("aria-pressed")).toBe("false");
+  expect(thumbs.getAttribute("aria-pressed")).toBe("false");
+  expect(shown.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(account.addOwnReaction).toHaveBeenCalledTimes(2);
+  expect(account.verifySelectedPostReactions).not.toHaveBeenCalled();
+});

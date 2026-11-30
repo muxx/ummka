@@ -14,6 +14,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
+import type { ReactionPublication } from "../mattermost/live-post-reactions.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import {
   ComposerEmojiPicker,
@@ -41,7 +42,7 @@ import "./published-post-reactions.css";
 type Reactions = NonNullable<ContextType<typeof PublishedReactions>>;
 type Post = Pick<
   LocalPost,
-  "id" | "channelId" | "rootId" | "type" | "reactions"
+  "id" | "channelId" | "rootId" | "type" | "reactions" | "reactionObservation"
 >;
 type Source = { post: Post; surface: PostSurface };
 const empty: NonNullable<Post["reactions"]> = [];
@@ -470,34 +471,35 @@ function ReactionDetails({
   );
   const intents = scope.badges(post.id);
   const operation = scope.operation(post.id);
-  const acknowledged = [...(intents?.values() ?? [])].find(
+  const recoveries = [...(intents?.values() ?? [])].filter(
     (intent) => intent.recovery && !intent.revoked,
   );
-  const observedOwn =
-    acknowledged && badges.get(acknowledged.name)?.own === true;
-  const acceptAcknowledgement = useEffectEvent(() => {
-    if (acknowledged) scope.observeAcknowledgement(post.id, acknowledged);
-  });
+  const [acknowledged] = recoveries;
+  const acceptAcknowledgements = useEffectEvent(
+    (rows: Post["reactions"], reaction?: ReactionPublication) => {
+      if (
+        reaction &&
+        BigInt(reaction.observation) <= BigInt(post.reactionObservation ?? "0")
+      )
+        return;
+      for (const intent of recoveries) {
+        const own = badges.get(intent.name)?.own === true;
+        if (reaction || (rows && own === (intent.action === "add")))
+          scope.observeAcknowledgement(post.id, intent);
+      }
+    },
+  );
   useLayoutEffect(() => {
     if (!acknowledged) return;
-    if (post.reactions && observedOwn === (acknowledged.action === "add")) {
-      acceptAcknowledgement();
-      return;
-    }
+    acceptAcknowledgements(post.reactions);
     return scope.account.subscribeToChannelHistory(
       post.channelId,
       (_source, _posts, _order, _start, reaction) => {
-        if (reaction?.postId === post.id) acceptAcknowledgement();
+        if (reaction?.postId === post.id)
+          acceptAcknowledgements(undefined, reaction);
       },
     );
-  }, [
-    acknowledged,
-    observedOwn,
-    post.reactions,
-    post.channelId,
-    post.id,
-    scope.account,
-  ]);
+  }, [acknowledged, post.reactions, post.channelId, post.id, scope.account]);
   const visibleBadges = [
     ...new Set([...badges.keys(), ...(intents?.keys() ?? [])]),
   ].flatMap((name) => {

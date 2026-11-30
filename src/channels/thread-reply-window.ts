@@ -660,7 +660,7 @@ export function openThreadReplyWindow(
       const order = BigInt(observation);
       if (order <= (storedReactions.get(postId) ?? 0n)) return;
       storedReactions.set(postId, order);
-      const updated = { ...row, reactions };
+      const updated = { ...row, reactions, reactionObservation: observation };
       publish(
         row === state.root
           ? { ...state, root: updated }
