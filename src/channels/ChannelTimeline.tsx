@@ -532,6 +532,7 @@ export function ChannelTimeline({
                 locale={locale}
                 author={author}
                 time={time.clock}
+                titleDate={time.titleDate}
                 menuDate={time}
                 ownName={ownName}
                 onOpenThread={onOpenThread}

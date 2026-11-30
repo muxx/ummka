@@ -1,3 +1,4 @@
+import { tooltipText } from "./controls/tooltip-text.test-utils.ts";
 import "./empty-link-inbox.test-utils";
 import {
   act,
@@ -125,7 +126,7 @@ test.each([true, false])(
       expect.any(Function),
     );
     expect(open).toHaveBeenCalledExactlyOnceWith(origin, current);
-    expect(screen.getByTitle(origin).textContent).toBe(
+    expect(screen.getByText(tooltipText(origin)).textContent).toBe(
       "chat.example.test/Work",
     );
     expect(Boolean(screen.queryByText("Winter"))).toBe(sameAccount);
@@ -212,7 +213,7 @@ test("the empty first choice returns from saved servers to the same account and 
   fireEvent.change(input, { target: { value: "chat.example.test/Work/Lab/" } });
   fireEvent.submit(input.closest("form") as HTMLFormElement);
   await screen.findByRole("heading", { name: "No teams yet" });
-  expect(screen.getByTitle(next)).toBeTruthy();
+  expect(screen.getByText(tooltipText(next))).toBeTruthy();
   expect(selectInstallation).toHaveBeenCalledExactlyOnceWith(next);
   expect(open.mock.calls).toEqual([
     [origin, user],
@@ -296,13 +297,13 @@ test.each([true, false])(
         name: "Add server",
       });
       expect(document.activeElement).toBe(restored);
-      expect(screen.getByTitle(third)).toBeTruthy();
+      expect(screen.getByText(tooltipText(third))).toBeTruthy();
       expect(selected).toBe(origin);
       expect(open).toHaveBeenCalledExactlyOnceWith(origin, user);
       authenticatedThird = true;
       await add();
       await screen.findByRole("heading", { name: "No teams yet" });
-      expect(screen.getByTitle(third)).toBeTruthy();
+      expect(screen.getByText(tooltipText(third))).toBeTruthy();
       expect(open.mock.calls).toEqual([
         [origin, user],
         [third, otherUser],
@@ -400,7 +401,7 @@ test("keeps the saved list open on a failed switch and reads the new installatio
   expect(inspect).toHaveBeenCalledOnce();
   fireEvent.click(destination);
   await screen.findByRole("heading", { name: "Sign in again" });
-  expect(screen.getByTitle(next)).toBeTruthy();
+  expect(screen.getByText(tooltipText(next))).toBeTruthy();
   expect(inspect.mock.calls.map(([url]) => url)).toEqual([origin, next]);
   expect(connectInstallation).not.toHaveBeenCalled();
 });
@@ -1288,7 +1289,7 @@ test("an explicit device selection completes before another address can be submi
       : screen.getByRole("button", { name: "Sign in with GitLab" }),
   );
   expect(screen.getByText("Other")).toBeTruthy();
-  expect(screen.getByTitle(next)).toBeTruthy();
+  expect(screen.getByText(tooltipText(next))).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.getByRole<HTMLInputElement>("textbox").value).toBe(next);
   fireEvent.keyDown(window, { key: "Escape" });
@@ -1299,7 +1300,7 @@ test("an explicit device selection completes before another address can be submi
   ).toBe("true");
   fireEvent.keyDown(window, { key: "Escape" });
   expect(screen.getByRole("heading", { name: "Sign in again" })).toBeTruthy();
-  expect(screen.getByTitle(next)).toBeTruthy();
+  expect(screen.getByText(tooltipText(next))).toBeTruthy();
   expect(document.activeElement).toBe(
     screen.getByRole("button", { name: "Another server" }),
   );

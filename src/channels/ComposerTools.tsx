@@ -157,7 +157,7 @@ export function ComposerFormatRow({ language, tools, disabled }: Props) {
         <button
           type="button"
           key={action}
-          title={text[action]}
+          data-tooltip={text[action]}
           aria-label={text[action]}
           disabled={disabled}
           onClick={() => tools.format(action)}
@@ -165,7 +165,7 @@ export function ComposerFormatRow({ language, tools, disabled }: Props) {
           <Icon name={action} />
         </button>
       ))}
-      <span className="composer-markdown-help" title={text.help}>
+      <span className="composer-markdown-help" data-tooltip={text.help}>
         <PublishedPostLink target={markdownHelp}>
           <Icon name="help" />
           <span className="draft-announcement">{text.help}</span>
@@ -241,7 +241,7 @@ export function ComposerToolButtons({
           <button
             type="button"
             aria-label={text.format}
-            title={text.format}
+            data-tooltip={text.format}
             aria-expanded={tools.formatting}
             aria-busy={tools.formattingBusy || undefined}
             aria-disabled={tools.formattingBlocked || undefined}
@@ -261,7 +261,7 @@ export function ComposerToolButtons({
           <button
             type="button"
             aria-label={text.emoji}
-            title={text.emoji}
+            data-tooltip={text.emoji}
             aria-haspopup="dialog"
             aria-expanded={Boolean(tools.emoji)}
             disabled={disabled}
@@ -277,7 +277,7 @@ export function ComposerToolButtons({
         type="button"
         className="composer-preview-toggle"
         aria-label={tools.preview ? text.edit : text.preview}
-        title={tools.preview ? text.edit : text.preview}
+        data-tooltip={tools.preview ? text.edit : text.preview}
         aria-pressed={tools.preview}
         disabled={!tools.preview && (disabled || !tools.canPreview)}
         onClick={tools.togglePreview}

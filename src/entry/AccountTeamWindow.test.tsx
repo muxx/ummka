@@ -12,6 +12,7 @@ import {
   ResponseError,
 } from "../../vendor/mattermost/index.js";
 import { isMobile } from "../build-platform";
+import { tooltipText } from "../controls/tooltip-text.test-utils.ts";
 import { atDirectoryStep } from "../mattermost/account-directory-error";
 import { channelProfile } from "../mattermost/channel-profiles";
 import type { JoinedTeams } from "../mattermost/joined-teams";
@@ -396,7 +397,9 @@ test("shows only the current account’s cached name without waiting or moving f
   const mounted = render(view(vi.fn(), user, "Наша установка"));
   const alpha = await screen.findByRole("button", { name: "Альфа" });
   expect(screen.getByText("Вход выполнен.")).toBeTruthy();
-  expect(screen.getByTitle(server).textContent).toBe("work.example.test/Work");
+  expect(screen.getByText(tooltipText(server)).textContent).toBe(
+    "work.example.test/Work",
+  );
   expect(screen.getAllByText("Наша установка")).toHaveLength(3);
   alpha.focus();
   const profile = channelProfile({

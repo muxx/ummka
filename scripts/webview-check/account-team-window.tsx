@@ -5,6 +5,7 @@ import { App } from "../../src/App.tsx";
 import { isMobile, usesMacOSOverlay } from "../../src/build-platform.ts";
 import { workspaceCopy } from "../../src/channels/workspace-copy.ts";
 import { channelPageSize } from "../../src/channels/workspace-data.ts";
+import { tooltipText } from "../../src/controls/tooltip-text.test-utils.ts";
 import {
   connectInstallation,
   forgetInstallation,
@@ -36,7 +37,7 @@ export async function checkFirstTeamChoice(
   await fixtureStep("check-first-team-choice", async () => {
     const option = await ui.findByRole("button", { name: "Browser team" });
     const heading = ui.getByRole("heading", { name: "Choose a team" });
-    const address = ui.getByTitle(server);
+    const address = ui.getByText(tooltipText(server));
     const other = ui.getByRole("button", { name: "Release team" });
     if (
       document.activeElement !== (isMobile ? heading : option) ||

@@ -7,6 +7,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { tooltipText } from "../controls/tooltip-text.test-utils.ts";
 import {
   cancelBrowserSignIn,
   signInWithBrowser,
@@ -75,7 +76,7 @@ test("cancels once after receiving the native request ID and restores keyboard f
     name: "Continue in your browser",
   });
   expect(document.activeElement).toBe(heading);
-  expect(screen.getByTitle(profile.serverUrl).textContent).toBe(
+  expect(screen.getByText(tooltipText(profile.serverUrl)).textContent).toBe(
     "chat.example.test/work",
   );
   const button = screen

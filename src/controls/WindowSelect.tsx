@@ -229,7 +229,8 @@ export function WindowSelect<Value extends string>({
         ref={trigger}
         tabIndex={0}
         aria-labelledby={`${id}-label ${id}-value`}
-        title={selectedLabel}
+        data-tooltip={selectedLabel}
+        data-tooltip-overflow=".window-select__value"
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={listId}

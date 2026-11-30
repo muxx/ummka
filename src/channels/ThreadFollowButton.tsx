@@ -137,7 +137,7 @@ export function ThreadFollowButton({
         aria-disabled={!online || busy}
         aria-busy={busy || undefined}
         aria-describedby={detail ? id : undefined}
-        data-follow-tooltip={hint}
+        data-tooltip={detail && !dismissed ? undefined : hint}
         onFocus={() => setDismissed(false)}
         onPointerEnter={(event) => {
           if (event.pointerType === "mouse") setDismissed(false);

@@ -235,7 +235,12 @@ export function SignInMethods({
         </span>
         <div>
           <strong className="entry-link-server">{name}</strong>
-          <p className="entry-address" dir="ltr" title={profile.serverUrl}>
+          <p
+            className="entry-address"
+            dir="ltr"
+            aria-description={profile.serverUrl}
+            data-tooltip={profile.serverUrl}
+          >
             <svg
               className="entry-link-lock"
               viewBox="0 0 16 16"

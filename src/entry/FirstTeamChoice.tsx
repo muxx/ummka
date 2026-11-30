@@ -89,7 +89,12 @@ export function EntryInstallationPlate({
       </span>
       <div>
         {siteName && <strong className="entry-link-server">{siteName}</strong>}
-        <p className="entry-address" dir="ltr" title={serverUrl}>
+        <p
+          className="entry-address"
+          dir="ltr"
+          aria-description={serverUrl}
+          data-tooltip={serverUrl}
+        >
           {address.protocol === "https:" && <Icon name="lock" />}
           {address.host}
           <strong>{serverUrl.slice(address.origin.length)}</strong>

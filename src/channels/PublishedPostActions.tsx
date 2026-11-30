@@ -121,7 +121,7 @@ function AvailableActions({
             ? `${scope.text.actions} · ${author}, ${postTime.label}`
             : scope.text.actions
         }
-        title={scope.text.actions}
+        data-tooltip={scope.text.actions}
         onKeyDown={guardButtonActivation}
         onClick={(e) => {
           e.currentTarget.focus({ preventScroll: true });
@@ -214,7 +214,7 @@ function SaveButton({
       aria-disabled={disabled || undefined}
       aria-describedby={menu && detail ? hint : undefined}
       aria-description={menu ? undefined : detail}
-      title={menu ? undefined : (detail ?? label)}
+      data-tooltip={menu ? undefined : (detail ?? label)}
       onKeyDown={(event) => guardButtonActivation(event, disabled)}
       onClick={(event) => {
         if (!disabled) onChange(event.currentTarget);

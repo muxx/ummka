@@ -586,6 +586,42 @@ const firstSearchPage = {
   firstInaccessiblePostTime: 0,
 };
 
+test.each([
+  [false, "The next results haven’t loaded yet."],
+  [true, "This is the last result."],
+])(
+  "describes both navigation boundaries and any incomplete result list (%s)",
+  async (isEnd, nextReason) => {
+    const { account } = fixture();
+    account.readPostSearchPage.mockResolvedValueOnce({
+      ...firstSearchPage,
+      isEnd,
+    });
+    const results = await search();
+    fireEvent.click(
+      await results.findByRole("button", { name: "Search root snippet" }),
+    );
+    const bar = within(await screen.findByRole("group", { name: "«window»" }));
+    expect(
+      bar.getByRole("button", {
+        name: "Previous result",
+        description: "This is the first result.",
+      }),
+    ).toBeTruthy();
+    expect(
+      bar.getByRole("button", {
+        name: "Next result",
+        description: nextReason,
+      }),
+    ).toBeTruthy();
+    expect(
+      bar.getByRole("status", {
+        description: isEnd ? "" : "The rest of the list hasn’t loaded yet.",
+      }),
+    ).toBeTruthy();
+  },
+);
+
 test.each([403, 404])(
   "a revoked search page clears the message count across tabs and can be searched again (%i)",
   async (status) => {

@@ -189,14 +189,14 @@ test("the access list owns Escape and Tab and selects without submitting the par
   expect(document.activeElement).toBe(list);
   expect(form.contains(list)).toBe(false);
   fireEvent.keyDown(list, { key: "End" });
-  expect(access().getAttribute("title")).toBe("Public");
+  expect(access().getAttribute("data-tooltip")).toBe("Public");
   // Workspace Back also dispatches cancel to the focused open dialog.
   fireEvent.keyDown(window, { key: "Escape" });
   expect(screen.queryByRole("listbox", { name: "Access" })).toBeNull();
   expect(form.open).toBe(true);
   expect(document.activeElement).toBe(access());
   expect(title.value).toBe("Release rehearsal");
-  expect(access().getAttribute("title")).toBe("Public");
+  expect(access().getAttribute("data-tooltip")).toBe("Public");
 
   fireEvent.click(access());
   list = screen.getByRole("listbox", { name: "Access" });
@@ -209,7 +209,7 @@ test("the access list owns Escape and Tab and selects without submitting the par
   fireEvent.keyDown(list, { key: "Enter" });
   expect(screen.queryByRole("listbox", { name: "Access" })).toBeNull();
   expect(document.activeElement).toBe(access());
-  expect(access().getAttribute("title")).toBe("Private");
+  expect(access().getAttribute("data-tooltip")).toBe("Private");
   expect(f.write).not.toHaveBeenCalled();
   fireEvent.click(submit);
   await waitFor(() => expect(f.write).toHaveBeenCalledOnce());

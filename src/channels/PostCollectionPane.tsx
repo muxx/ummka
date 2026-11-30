@@ -366,7 +366,10 @@ export function PostCollectionPane({
           icon={<CollectionMark kind={kind} />}
           caption={
             caption && (
-              <span id={captionId} title={roomTitle ? caption : undefined}>
+              <span
+                id={captionId}
+                data-tooltip={roomTitle ? caption : undefined}
+              >
                 {caption}
               </span>
             )
@@ -526,7 +529,8 @@ export function PostCollectionPane({
                       <time
                         className="collection-date"
                         dateTime={stamp.toISOString()}
-                        title={dates.full.format(stamp)}
+                        aria-description={dates.full.format(stamp)}
+                        data-tooltip={dates.full.format(stamp)}
                       >
                         {dates.short.format(stamp)}
                       </time>
@@ -538,7 +542,7 @@ export function PostCollectionPane({
                       className="collection-remove channels-icon-action"
                       data-collection-remove={row.id}
                       aria-label={kind === "all" ? text.unsave : text.unpin}
-                      title={kind === "all" ? text.unsave : text.unpin}
+                      data-tooltip={kind === "all" ? text.unsave : text.unpin}
                       aria-disabled={state.removing.includes(row.id)}
                       onClick={(event) => {
                         if (state.removing.includes(row.id)) return;

@@ -11,6 +11,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
 import { isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import { tooltipText } from "../controls/tooltip-text.test-utils.ts";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
 import {
   cancelBrowserSignIn,
@@ -1103,7 +1104,7 @@ test("successful linked sign-in shows one stage until the exact post can open", 
   await waitFor(() => expect(release).toBeTypeOf("function"));
   expect(document.activeElement).toBe(heading);
   expect(screen.getByRole("status").textContent).toBe("Waiting for the server");
-  expect(screen.getByTitle(base).textContent).toBe("example.test");
+  expect(screen.getByText(tooltipText(base)).textContent).toBe("example.test");
   expect(screen.getByText("Winter")).toBeTruthy();
   expect(document.querySelector(".system-post-notice")).toBeNull();
   expect(screen.queryByRole("heading", { name: "Choose a team" })).toBeNull();
@@ -1452,8 +1453,8 @@ test("choosing a neighboring installation leaves the original target pending unt
     screen.getByRole("heading", { name: "Servers on this device" }),
   ).toBeTruthy();
   const current = screen.getByRole("button", { current: true });
-  expect(within(current).getByTitle(nested)).toBeTruthy();
-  const neighbor = screen.getByTitle(base).closest("button");
+  expect(within(current).getByText(tooltipText(nested))).toBeTruthy();
+  const neighbor = screen.getByText(tooltipText(base)).closest("button");
   if (!neighbor) throw Error("Missing saved installation");
   fireEvent.click(neighbor);
   await screen.findByRole("textbox", { name: "Message #Home…" });
@@ -1549,7 +1550,7 @@ test("a failed saved-server choice leaves the picker and pending link available"
   fireEvent.click(
     await screen.findByRole("button", { name: "Another server" }),
   );
-  const neighbor = screen.getByTitle(nested).closest("button");
+  const neighbor = screen.getByText(tooltipText(nested)).closest("button");
   if (!neighbor) throw Error("Missing saved installation");
   fireEvent.click(neighbor);
   fireEvent.click(neighbor);
