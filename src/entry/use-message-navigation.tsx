@@ -7,6 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { PublishedEmojiAccount } from "../channels/PublishedCustomEmoji.tsx";
 import {
   type MembershipReceipt,
   openPostNavigation,
@@ -111,7 +112,7 @@ type ReadingNotice =
 const noReading = () => undefined;
 const subscribeToNothing = () => () => {};
 type Queue = <T>(work: () => Promise<T>) => Promise<T>;
-type Modal = AccessPrompt | DestinationModal;
+type Modal = (AccessPrompt & { requestId: number }) | DestinationModal;
 const copy = {
   en: {
     device: "Changes still need to be saved on this device.",
@@ -558,7 +559,12 @@ export function useMessageNavigation(
           result.target,
           membershipDetail(),
           signal,
-          setModal,
+          (prompt) =>
+            setModal({
+              ...prompt,
+              requestId,
+              handoffPublishedLink: system?.request.handoffPublishedLink,
+            }),
           () => {
             task.abort();
             restore();
@@ -1089,11 +1095,14 @@ export function useMessageNavigation(
     captureTeamChange,
     dialog:
       modal?.kind === "access" ? (
-        <PrivateChannelAccess
-          prompt={modal}
-          language={language}
-          online={online}
-        />
+        <PublishedEmojiAccount value={connection}>
+          <PrivateChannelAccess
+            key={modal.requestId}
+            prompt={modal}
+            language={language}
+            online={online}
+          />
+        </PublishedEmojiAccount>
       ) : (
         modal && <DestinationDialog modal={modal} language={language} />
       ),

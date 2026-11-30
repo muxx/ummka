@@ -83,6 +83,7 @@ export function fixture({
   fileSearch = true,
   homeKind = "O",
   homeHeader = "",
+  homePurpose = "",
   homeName = "Home",
   initialTeam = winter,
   preferences = sidebarPreferences(user, []),
@@ -97,6 +98,7 @@ export function fixture({
   fileSearch?: boolean;
   homeKind?: "O" | "P" | "D" | "G";
   homeHeader?: string;
+  homePurpose?: string;
   homeName?: string;
   initialTeam?: string | null;
   preferences?: ReturnType<typeof sidebarPreferences>;
@@ -159,6 +161,7 @@ export function fixture({
                     : name,
             displayName: direct && id === design ? "" : name,
             header: id === home ? homeHeader : "",
+            purpose: id === home ? homePurpose : "",
             type:
               id === home
                 ? homeKind
@@ -281,6 +284,8 @@ export function fixture({
       return true;
     }),
     readTeamSidebar: vi.fn<Account["readTeamSidebar"]>(readSidebar),
+    readChannelDirectoryPage: vi.fn<Account["readChannelDirectoryPage"]>(),
+    searchChannelDirectory: vi.fn<Account["searchChannelDirectory"]>(),
     createCustomCategory: vi.fn<Account["createCustomCategory"]>(),
     removeCustomCategory: vi.fn<Account["removeCustomCategory"]>(),
     moveSidebarChannels: vi

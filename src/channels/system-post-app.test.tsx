@@ -4532,6 +4532,330 @@ const requestable = {
   ...namedPublic,
   channel: { ...namedPublic.channel, type: "P", privateAdmission: "request" },
 } as const;
+test("signed channel fields share the compact and full readers across directory and access", async () => {
+  const guide = "https://docs.example.org/guide";
+  const schedule = "https://docs.example.org/schedule";
+  const literal = "https://docs.example.org/releases";
+  const source = `**Release** [Guide](${guide}) and [Schedule](${schedule}) :wave: · code \`:wave:\`. *Current checks.* ${literal}`;
+  const { account } = namedPost({ homeHeader: source, homePurpose: source });
+  account.readSavedTeamRoles.mockResolvedValue({
+    systemRoles: "",
+    definitions: [
+      {
+        name: "writer",
+        permissions: [
+          "create_post",
+          "read_channel_content",
+          "list_team_channels",
+          "join_public_channels",
+        ],
+      },
+    ],
+  });
+  account.readChannelDirectoryPage.mockResolvedValue({
+    hasMore: false,
+    items: [
+      {
+        id: "f".repeat(26),
+        name: "preview",
+        displayName: "Preview",
+        kind: "O",
+        deleteAt: 0,
+        purpose: source,
+        header: source,
+      },
+    ],
+  });
+  account.readNamedChannelDestination.mockResolvedValue({
+    ...requestable,
+    channel: { ...requestable.channel, purpose: source },
+  });
+  const native = vi.mocked(invoke).getMockImplementation();
+  if (!native) throw new Error("Missing native fixture");
+  vi.mocked(invoke).mockImplementation((command, args, options) =>
+    command === "open_external_post_link"
+      ? Promise.resolve()
+      : native(command, args, options),
+  );
+  async function formatted(element: HTMLElement) {
+    await waitFor(() => expect(element.textContent).toContain("👋"));
+    expect(element.querySelector("code")?.textContent).toBe(":wave:");
+    expect(element.querySelector("strong")?.textContent).toBe("Release");
+    expect(element.querySelector("em")?.textContent).toBe("Current checks.");
+    expect(element.textContent).toContain(literal);
+    expect(element.textContent).not.toMatch(
+      /\]\(|docs\.example\.org\/(?:guide|schedule)/u,
+    );
+  }
+  async function compact(element: HTMLElement, name: string) {
+    expect(element.matches("button")).toBe(true);
+    expect(within(element).queryAllByRole("link")).toHaveLength(0);
+    const description = document.getElementById(
+      element.getAttribute("aria-describedby") ?? "",
+    );
+    if (!description) throw new Error("Missing accessible channel field");
+    await formatted(description);
+    expect(description.textContent).toMatch(
+      /Release Guide and Schedule 👋 · code :wave:/u,
+    );
+    expect(
+      within(element.parentElement as HTMLElement).getByRole("button", {
+        name,
+      }),
+    ).toBe(element);
+    expect(element.getAttribute("data-tooltip")).toMatch(
+      /Release Guide and Schedule 👋 · code :wave:/u,
+    );
+  }
+  async function full(element: HTMLElement, copies: number) {
+    const fields = Array.from(
+      element.querySelectorAll<HTMLElement>(".published-post"),
+    );
+    expect(fields).toHaveLength(copies);
+    for (const field of fields) await formatted(field);
+    const body = within(element);
+    const guides = body.getAllByRole("link", { name: /^Guide$/u });
+    const schedules = body.getAllByRole("link", { name: /^Schedule$/u });
+    expect(guides).toHaveLength(copies);
+    expect(schedules).toHaveLength(copies);
+    for (const [link, href] of [
+      [guides[0], guide],
+      [schedules[0], schedule],
+    ] as const) {
+      expect(link.getAttribute("href")).toBe(href);
+      const opens = () =>
+        vi
+          .mocked(invoke)
+          .mock.calls.filter(
+            ([command]) => command === "open_external_post_link",
+          )
+          .map((call) => call[1]);
+      const previous = opens();
+      fireEvent.click(link);
+      await waitFor(() => expect(opens()).toEqual([...previous, { href }]));
+      expect(element.isConnected).toBe(true);
+    }
+  }
+
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  const topic = document.querySelector<HTMLElement>(
+    ".conversation-heading-description",
+  );
+  if (!topic) throw new Error("Missing channel topic");
+  await formatted(topic);
+  if (topic instanceof HTMLButtonElement) fireEvent.click(topic);
+  else {
+    fireEvent.click(screen.getByRole("button", { name: "Channel menu, Home" }));
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Conversation info" }),
+    );
+  }
+  const info = await screen.findByRole("complementary", {
+    name: "About this channel",
+  });
+  await full(info, 2);
+  fireEvent.click(
+    within(info).getByRole("button", { name: "Close channel info" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Directory" }));
+  await compact(
+    await screen.findByRole("button", { name: "Home, Public channel" }),
+    "Home, Public channel",
+  );
+  fireEvent.click(await screen.findByRole("tab", { name: "Available" }));
+  const opener = await screen.findByRole("button", { name: "Preview" });
+  await compact(opener, "Preview");
+  fireEvent.click(opener);
+  const join = await screen.findByRole("dialog", { name: "Join channel?" });
+  await full(join, 2);
+  fireEvent.click(within(join).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+
+  act(() => enqueue("access-formatting", `${base}/winter/channels/design`));
+  const access = await screen.findByRole("dialog", { name: "Design" });
+  await full(access, 1);
+  expect(account.changeOwnMembership).not.toHaveBeenCalled();
+  expect(account.submitOwnChannelJoinRequest).not.toHaveBeenCalled();
+});
+test("a refused external opener can retry without altering the private access request", async () => {
+  const target = "https://docs.example.org/guide";
+  const { account } = namedPost();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  account.readNamedChannelDestination.mockResolvedValue({
+    ...requestable,
+    channel: { ...requestable.channel, purpose: `[Guide](${target})` },
+  });
+  const native = vi.mocked(invoke).getMockImplementation();
+  if (!native) throw new Error("Missing native fixture");
+  const open = vi
+    .fn()
+    .mockRejectedValueOnce(Error("No handler"))
+    .mockResolvedValueOnce(undefined);
+  vi.mocked(invoke).mockImplementation((command, args, options) =>
+    command === "open_external_post_link"
+      ? open(args)
+      : native(command, args, options),
+  );
+  act(() => enqueue("access-external", `${base}/winter/channels/design`));
+  const dialog = within(await screen.findByRole("dialog", { name: "Design" }));
+  const comment = await dialog.findByRole<HTMLInputElement>("textbox", {
+    name: "Message (optional)",
+  });
+  const link = dialog.getByRole("link", { name: "Guide" });
+  fireEvent.change(comment, { target: { value: "Need the release guide" } });
+  fireEvent.click(link);
+  await dialog.findByText("Couldn’t open this link on your device.");
+  expect(open).toHaveBeenCalledExactlyOnceWith({ href: target });
+  expect(acks).toEqual([]);
+  fireEvent.click(dialog.getByRole("button", { name: "Try again" }));
+  await waitFor(() =>
+    expect(dialog.queryByRole("button", { name: "Try again" })).toBeNull(),
+  );
+  expect(open.mock.calls).toEqual([[{ href: target }], [{ href: target }]]);
+  expect(document.activeElement).toBe(link);
+  expect(comment.value).toBe("Need the release guide");
+  expect(account.submitOwnChannelJoinRequest).not.toHaveBeenCalled();
+  expect(acks).toEqual([]);
+});
+test.each([
+  { withDraft: true, failSelection: false },
+  { withDraft: false, failSelection: false },
+  { withDraft: true, failSelection: true },
+])(
+  "a private access link hands off its own gate with draft=$withDraft and failure=$failSelection",
+  async ({ withDraft, failSelection }) => {
+    const { account, targetInfo } = namedPost();
+    const read = deferred();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    account.readNamedChannelDestination.mockResolvedValue({
+      ...requestable,
+      channel: {
+        ...requestable.channel,
+        purpose: `[Read the post](${href(root.id)})`,
+      },
+    });
+    account.readPostDestination.mockImplementationOnce(async () => {
+      await read.promise;
+      return targetInfo;
+    });
+    act(() => enqueue("access-nested", `${base}/winter/channels/design`));
+    const form = within(await screen.findByRole("dialog", { name: "Design" }));
+    const comment = await form.findByRole<HTMLInputElement>("textbox", {
+      name: "Message (optional)",
+    });
+    const link = form.getByRole("link", { name: "Read the post" });
+    if (failSelection) {
+      const native = vi.mocked(invoke).getMockImplementation();
+      if (!native) throw new Error("Missing native fixture");
+      let refused = false;
+      vi.mocked(invoke).mockImplementation((command, args, options) => {
+        if (command === "read_installation_selection" && !refused) {
+          refused = true;
+          return Promise.reject(
+            Error("Could not read the selected installation"),
+          );
+        }
+        return native(command, args, options);
+      });
+    }
+    if (withDraft) {
+      const value = "Need to review the mock";
+      fireEvent.change(comment, { target: { value } });
+      fireEvent.click(link);
+      const choice = () =>
+        screen.findByRole("dialog", {
+          name: "Open this link?",
+          description: "The comment in this form won’t be saved.",
+        });
+      const stay = within(await choice()).getByRole("button", { name: "Stay" });
+      expect(document.activeElement).toBe(stay);
+      fireEvent.click(stay);
+      expect(comment.value).toBe(value);
+      expect(document.activeElement).toBe(link);
+      fireEvent.click(link);
+      fireEvent(await choice(), new Event("cancel", { cancelable: true }));
+      expect(comment.value).toBe(value);
+      expect(document.activeElement).toBe(link);
+      expect(account.readPostDestination).not.toHaveBeenCalled();
+      expect(acks).toEqual([]);
+      fireEvent.click(link);
+      act(() => enqueue("queued-one", href(reply.id)));
+      fireEvent.click(
+        within(await choice()).getByRole("button", { name: "Open link" }),
+      );
+    } else {
+      act(() => enqueue("queued-one", href(reply.id)));
+      fireEvent.click(link);
+    }
+    await waitFor(() =>
+      expect(acks.map(({ id }) => id)).toEqual(["access-nested"]),
+    );
+    if (failSelection) {
+      await screen.findByText(/^Couldn’t open the linked message\./u);
+      expect(account.readPostDestination).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    }
+    await waitFor(() =>
+      expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+        root.id,
+      ]),
+    );
+    expect(screen.queryByRole("dialog", { name: "Design" })).toBeNull();
+    expect(account.submitOwnChannelJoinRequest).not.toHaveBeenCalled();
+    expect(account.withdrawOwnChannelJoinRequest).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith("open_external_post_link", {
+      href: href(root.id),
+    });
+    await act(async () => read.resolve());
+    await waitFor(() =>
+      expect(acks.map(({ id }) => id)).toEqual(["access-nested", "queued-one"]),
+    );
+    expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+      root.id,
+      reply.id,
+    ]);
+  },
+);
+test("a closed signed access owner retires its pending description link", async () => {
+  const { account, view } = namedPost();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  account.readNamedChannelDestination.mockResolvedValue({
+    ...requestable,
+    channel: {
+      ...requestable.channel,
+      purpose: `[Read the post](${href(root.id)})`,
+    },
+  });
+  act(() => enqueue("access-stale", `${base}/winter/channels/design`));
+  const dialog = within(await screen.findByRole("dialog", { name: "Design" }));
+  await dialog.findByRole("textbox", { name: "Message (optional)" });
+  const native = vi.mocked(invoke).getMockImplementation();
+  if (!native) throw new Error("Missing native fixture");
+  const resolved = deferred();
+  const installations = vi.fn(async () => {
+    await resolved.promise;
+    return saved;
+  });
+  vi.mocked(invoke).mockImplementation((command, args, options) =>
+    command === "list_installations"
+      ? installations()
+      : native(command, args, options),
+  );
+  const link = dialog.getByRole("link", { name: "Read the post" });
+  fireEvent.click(link);
+  await waitFor(() => expect(installations).toHaveBeenCalledOnce());
+  view.unmount();
+  selected = nested;
+  expect(link.isConnected).toBe(false);
+  await act(async () => resolved.resolve());
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+  expect(account.submitOwnChannelJoinRequest).not.toHaveBeenCalled();
+  expect(invoke).not.toHaveBeenCalledWith(
+    "open_external_post_link",
+    expect.anything(),
+  );
+  expect(acks).toEqual([]);
+});
 const ownRequest = {
   id: "q".repeat(26),
   channelId: design,

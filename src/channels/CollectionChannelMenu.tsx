@@ -1,10 +1,4 @@
-import {
-  type RefObject,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { type RefObject, useId, useLayoutEffect, useRef } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { archiveTeamChannelCopy } from "./archive-team-channel-copy.ts";
 import { BookmarkIcon } from "./BookmarkIcon.tsx";
@@ -14,6 +8,7 @@ import {
   ChannelFavoriteStar,
   FavoriteMenuStatus,
 } from "./ChannelFavorite.tsx";
+import { useChannelFieldLabel } from "./ChannelFieldText.tsx";
 import { FileIcon, filePanelCopy } from "./ChannelFilesPanel.tsx";
 import { channelInformationTitle } from "./ChannelInformationPanel.tsx";
 import { CloseConversationItem } from "./CloseConversation.tsx";
@@ -130,13 +125,6 @@ export function ChannelQuickActionsButton({
   );
 }
 
-function renderedTopicText(node: Node): string {
-  if (node instanceof HTMLImageElement)
-    return node.alt.replace(/^:(.*):$/u, "$1");
-  if (node instanceof Text) return node.data;
-  return Array.from(node.childNodes, renderedTopicText).join("");
-}
-
 function ChannelTopicButton({
   id,
   topic,
@@ -150,21 +138,7 @@ function ChannelTopicButton({
   activate: (opener: HTMLButtonElement) => void;
   openInfoId?: string;
 }) {
-  const content = useRef<HTMLElement>(null);
-  const [label, setLabel] = useState(topic.text);
-  useLayoutEffect(() => {
-    const target = content.current;
-    if (!target) return;
-    const measure = () => setLabel(renderedTopicText(target) || topic.text);
-    measure();
-    const observer = new MutationObserver(measure);
-    observer.observe(target, {
-      subtree: true,
-      childList: true,
-      characterData: true,
-    });
-    return () => observer.disconnect();
-  }, [topic]);
+  const { ref, label } = useChannelFieldLabel(topic);
   return (
     <button
       type="button"
@@ -177,7 +151,7 @@ function ChannelTopicButton({
       data-tooltip-overflow=""
       onClick={(event) => activate(event.currentTarget)}
     >
-      <bdi ref={content}>
+      <bdi ref={ref}>
         <PublishedCompactText content={topic} />
       </bdi>
     </button>

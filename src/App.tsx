@@ -140,26 +140,26 @@ function EntryRoute({
           ? signedIn
           : undefined;
       return (
-        <AccountTeamWindow
-          serverUrl={launch.serverUrl}
-          userId={launch.userId}
-          language={language}
-          threadReads={threadReads}
-          onSessionEnded={reopen}
-          systemPost={request}
-          opening={opening}
-          linkNotice={opening ? notice : null}
-          siteName={identity?.siteName}
-          deviceServers={{
-            installations: launch.installations,
-            select: inbox.selectSaved,
-            restore: inbox.restoreSaved,
-            connect: inbox.connect,
-            changed: reopen,
-          }}
-        >
-          {(workspace) => (
-            <PublishedLinkNavigation.Provider value={links}>
+        <PublishedLinkNavigation.Provider value={links}>
+          <AccountTeamWindow
+            serverUrl={launch.serverUrl}
+            userId={launch.userId}
+            language={language}
+            threadReads={threadReads}
+            onSessionEnded={reopen}
+            systemPost={request}
+            opening={opening}
+            linkNotice={opening ? notice : null}
+            siteName={identity?.siteName}
+            deviceServers={{
+              installations: launch.installations,
+              select: inbox.selectSaved,
+              restore: inbox.restoreSaved,
+              connect: inbox.connect,
+              changed: reopen,
+            }}
+          >
+            {(workspace) => (
               <ChannelsWorkspace
                 key={JSON.stringify([
                   workspace.connection.rid,
@@ -168,9 +168,9 @@ function EntryRoute({
                 workspace={workspace}
                 language={language}
               />
-            </PublishedLinkNavigation.Provider>
-          )}
-        </AccountTeamWindow>
+            )}
+          </AccountTeamWindow>
+        </PublishedLinkNavigation.Provider>
       );
     }
     return (

@@ -256,6 +256,19 @@
 .directory-join-body p + p {
   margin-top: 14px;
 }
+.directory-join-details {
+  display: grid;
+  gap: 12px;
+}
+.directory-join-details > section > h3 {
+  margin: 0 0 2px;
+  color: var(--text);
+  font-size: inherit;
+  font-weight: 600;
+}
+.directory-join-body > .directory-join-details + p {
+  margin-top: 14px;
+}
 .directory-join-dialog footer {
   flex: none;
   display: flex;
