@@ -658,7 +658,7 @@ function ThreadContent({
     person(name: string) {
       return mentionScope.names.has(name)
         ? mentionScope.person(name)
-        : profiles.profiles[profiles.usernames[name]];
+        : profiles.profiles[profiles.mentionUsernames?.[name] ?? ""];
     },
     group: (name: string) =>
       groups.get(name) ?? (sharedGroups ? mentionScope.group(name) : undefined),
