@@ -1,4 +1,5 @@
 use super::*;
+use crate::{history::PostChange, native_http::NativeHttp, sessions::Account};
 use serde_json::json;
 
 #[cfg(target_os = "macos")]
@@ -6,6 +7,7 @@ mod signed;
 
 const CHANNEL: &str = "Abc01234567890123456789012";
 const POST: &str = "Def01234567890123456789012";
+const NEIGHBOR: &str = "Qrs01234567890123456789012";
 const FIRST: &str = "https://images.example.test/Превью.png?x=A+B&y=%2F";
 const SECOND: &str = "/workspace/static/second.png";
 
@@ -102,4 +104,95 @@ fn complete_plain_posts_supply_no_image_places() {
     item["metadata"] = json!({});
     let result = post_images(&serde_json::to_vec(&item).unwrap(), CHANNEL, POST, 400).unwrap();
     assert!(result.0.is_empty());
+}
+
+async fn check_deletion(cached: bool, removed: &str, expected: Result<(), CardImageError>) {
+    let directory = tempfile::tempdir().unwrap();
+    let base = "https://chat.example.test";
+    let user = "XYZ01234567890123456789012";
+    let account = Account::new(base, user).unwrap();
+    let mut writer = AccountHistory::open(directory.path(), &account).unwrap();
+    let make_post = |id| {
+        serde_json::from_value::<PostChange>(json!({
+            "kind": "save", "id": id, "channelId": CHANNEL, "userId": user,
+            "createAt": 1, "updateAt": 400, "editAt": 0, "type": "",
+            "message": "Synthetic release", "hashtags": "", "isPinned": false,
+        }))
+        .unwrap()
+    };
+    let mut initial = vec![make_post(NEIGHBOR)];
+    if cached {
+        initial.push(make_post(POST));
+    }
+    let load = writer.begin_channel_load(CHANNEL).unwrap();
+    writer.apply_channel_page(load, &initial).unwrap();
+
+    let connection = RestConnection::with_client(base, || {
+        NativeHttp::from_builder(reqwest::Client::builder().no_proxy().tls_certs_only([]))
+    })
+    .unwrap();
+    let window = CardImageWindow {
+        connection: &connection,
+        history: Arc::new(AsyncMutex::new(
+            AccountHistory::open(directory.path(), &account).unwrap(),
+        )),
+        channel_id: CHANNEL.into(),
+        post_id: POST.into(),
+        active: Mutex::default(),
+    };
+    let observed = window.observe(400).unwrap();
+    let before = window.visibility().await.unwrap();
+    assert_eq!(before.post_version, cached.then_some(400));
+    let deletion_revision = before.deletion_revision;
+    let membership_revision = before.membership_revision.clone();
+    // Supply a completed signed read. Both visibility reads use the file-backed store.
+    let cards = post_images(&serde_json::to_vec(&wire()).unwrap(), CHANNEL, POST, 400).unwrap();
+    assert!(observed.confirmed.set(Ok((before, cards))).is_ok());
+    let place = [CardImagePlace {
+        card: 1,
+        role: CardImageRole::Image,
+    }];
+    let selected = observed.select(&place).await.unwrap();
+    assert_eq!(selected[0].as_ref().unwrap().url, FIRST);
+
+    let load = writer.begin_channel_load(CHANNEL).unwrap();
+    writer
+        .apply_channel_page(
+            load,
+            &[PostChange::Remove {
+                id: removed.into(),
+                channel_id: CHANNEL.into(),
+            }],
+        )
+        .unwrap();
+    let current = window.visibility().await.unwrap();
+    assert_ne!(deletion_revision, current.deletion_revision);
+    assert_eq!(membership_revision, current.membership_revision);
+    assert_eq!(
+        current.post_version,
+        (cached && removed != POST).then_some(400)
+    );
+    assert_eq!(
+        observed
+            .select(&place)
+            .await
+            .map(|images| assert_eq!(images, selected)),
+        expected,
+    );
+}
+
+#[tokio::test]
+async fn cached_target_removal_is_definitive() {
+    check_deletion(true, POST, Err(CardImageError::Unavailable)).await;
+}
+
+#[tokio::test]
+async fn cached_target_survives_neighbor_removal() {
+    check_deletion(true, NEIGHBOR, Ok(())).await;
+}
+
+#[tokio::test]
+async fn cold_target_needs_reconfirmation_after_any_channel_removal() {
+    check_deletion(false, POST, Err(CardImageError::Superseded)).await;
+    check_deletion(false, NEIGHBOR, Err(CardImageError::Superseded)).await;
 }

@@ -323,6 +323,7 @@ async fn signed_stock_posts() -> TestResult {
         .begin_channel_membership_update(&fixture.team_id, &fixture.channel_id)?
         .unwrap();
     assert!(local.finish_channel_membership_update(&membership, true)?);
+    assert!(local.read_post(&fixture.reply_id)?.is_none());
     let restored = reply.observe(version)?;
     let current_images = restored.select(&PLACES[..2]).await?;
     assert_eq!(

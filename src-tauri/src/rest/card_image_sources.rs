@@ -218,6 +218,7 @@ impl CardImageObservation<'_> {
         {
             return Err(CardImageError::Unavailable);
         }
+        // The deletion revision is shared by the channel, so a cold read needs fresh confirmation.
         if before.membership_revision != current.membership_revision
             || before.departed != current.departed
             || (current.post_version.is_none()
