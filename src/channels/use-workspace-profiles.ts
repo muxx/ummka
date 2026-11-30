@@ -35,11 +35,12 @@ export function useWorkspaceProfiles(
     query.usernames,
     query.mentions ?? [],
   ]);
-  const { keys, mentionNames } = useMemo(() => {
+  const { keys, labelNames, mentionNames } = useMemo(() => {
     const [ids, usernames, mentions]: [string[], string[], string[]] =
       JSON.parse(key);
     return {
       keys: { ids, usernames: [...new Set([...usernames, ...mentions])] },
+      labelNames: new Set(usernames),
       mentionNames: new Set(mentions),
     };
   }, [key]);
@@ -54,21 +55,26 @@ export function useWorkspaceProfiles(
     observed: ReadonlyMap<string, AliasObservation>;
     confirmed: ReadonlySet<string>;
   } | null>(null);
-  const aliases = useMemo(() => {
-    if (result?.cycle.connection !== connection) return [];
-    const names = new Set(keys.usernames);
-    return result.aliases.filter(({ id, username }) => {
-      if (!names.has(username)) return false;
-      const known = result.observed.get(username);
-      if (known === refusedAlias) return false;
-      if (!mentionNames.has(username)) return true;
-      return online
-        ? result.cycle === cycle &&
-            result.confirmed.has(username) &&
-            known === id
-        : known === id || known === undefined;
-    });
-  }, [connection, keys, result, mentionNames, online, cycle]);
+  const { aliases, mentionAliases } = useMemo(() => {
+    const mentionAliases = new Set<string>();
+    const aliases =
+      result?.cycle.connection === connection
+        ? result.aliases.filter(({ id, username }) => {
+            const known = result.observed.get(username);
+            if (known === refusedAlias) return false;
+            if (mentionNames.has(username)) {
+              const verified = online
+                ? result.cycle === cycle &&
+                  result.confirmed.has(username) &&
+                  known === id
+                : known === id || known === undefined;
+              if (verified) mentionAliases.add(username);
+            }
+            return mentionAliases.has(username) || labelNames.has(username);
+          })
+        : [];
+    return { aliases, mentionAliases };
+  }, [connection, labelNames, result, mentionNames, online, cycle]);
   const select = useMemo(
     () => authors.select([...keys.ids, ...aliases.map(({ id }) => id)]),
     [authors, keys, aliases],
@@ -78,27 +84,32 @@ export function useWorkspaceProfiles(
     connection: ProfileConnection;
     online: boolean;
     names: Set<string>;
+    mentions: Set<string>;
     observed: Map<string, AliasObservation>;
   } | null>(null);
   useLayoutEffect(() => {
     const seen = checked.current;
     if (seen?.connection !== connection || seen.online !== online) return;
     const names = new Set(keys.usernames);
-    const removed = [...seen.names].filter((name) => !names.has(name));
+    for (const name of seen.names)
+      if (!names.has(name)) seen.names.delete(name);
+    const removed = [...seen.mentions].filter(
+      (name) => !mentionNames.has(name),
+    );
     if (!removed.length) return;
-    // End the authority before a later render can reopen the same username.
-    for (const name of removed) seen.names.delete(name);
+    // Remaining sidebar visibility does not extend an expired mention's authority.
+    for (const name of removed) seen.mentions.delete(name);
     setResult((current) =>
       current?.cycle === cycle
         ? {
             ...current,
             confirmed: new Set(
-              [...current.confirmed].filter((name) => names.has(name)),
+              [...current.confirmed].filter((name) => mentionNames.has(name)),
             ),
           }
         : current,
     );
-  }, [connection, online, keys, cycle]);
+  }, [connection, online, keys, cycle, mentionNames]);
   useEffect(() => {
     const previous = checked.current;
     const seen =
@@ -108,6 +119,7 @@ export function useWorkspaceProfiles(
             connection,
             online,
             names: new Set<string>(),
+            mentions: new Set<string>(),
             observed:
               previous?.connection === connection
                 ? new Map(
@@ -129,7 +141,7 @@ export function useWorkspaceProfiles(
       return {
         cycle,
         observed: new Map(seen.observed),
-        confirmed: new Set(seen.names),
+        confirmed: new Set(seen.mentions),
       };
     }
 
@@ -165,7 +177,11 @@ export function useWorkspaceProfiles(
 
       const missing = {
         ids: ids.filter((id) => !authors.verified(id, seen)),
-        usernames: usernames.filter((name) => !seen.names.has(name)),
+        usernames: usernames.filter(
+          (name) =>
+            !seen.names.has(name) ||
+            (mentionNames.has(name) && !seen.mentions.has(name)),
+        ),
       };
       if (!missing.ids.length && !missing.usernames.length) return;
       stage = "network";
@@ -180,6 +196,7 @@ export function useWorkspaceProfiles(
       );
       for (const name of missing.usernames) {
         seen.names.add(name);
+        if (mentionNames.has(name)) seen.mentions.add(name);
         seen.observed.delete(name);
         seen.observed.set(name, returnedNames.get(name) ?? null);
       }
@@ -244,11 +261,18 @@ export function useWorkspaceProfiles(
     sessionIssue,
     savedAuthorsPrepared,
     cycle,
+    mentionNames,
   ]);
 
-  return useMemo(() => {
+  return useMemo<
+    SavedProfiles & {
+      mentionUsernames?: SavedProfiles["usernames"];
+      unmatchedMentions?: ReadonlySet<string>;
+    }
+  >(() => {
     const profiles: SavedProfiles["profiles"] = {};
     const usernames: SavedProfiles["usernames"] = {};
+    const mentionUsernames: SavedProfiles["usernames"] = {};
     for (const id of keys.ids) {
       const profile = selected.get(id);
       if (profile) profiles[id] = profile;
@@ -259,6 +283,8 @@ export function useWorkspaceProfiles(
       if (profile?.username !== alias.username) continue;
       profiles[profile.id] = profile;
       usernames[profile.username] = profile.id;
+      if (mentionAliases.has(profile.username))
+        mentionUsernames[profile.username] = profile.id;
     }
     const unmatchedMentions =
       online && mentionNames.size && result?.cycle === cycle
@@ -270,8 +296,22 @@ export function useWorkspaceProfiles(
             ),
           )
         : undefined;
-    return unmatchedMentions
-      ? { profiles, usernames, unmatchedMentions }
+    return mentionNames.size
+      ? {
+          profiles,
+          usernames,
+          mentionUsernames,
+          ...(unmatchedMentions && { unmatchedMentions }),
+        }
       : { profiles, usernames };
-  }, [keys, aliases, selected, online, mentionNames, result, cycle]);
+  }, [
+    keys,
+    aliases,
+    mentionAliases,
+    selected,
+    online,
+    mentionNames,
+    result,
+    cycle,
+  ]);
 }

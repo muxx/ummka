@@ -3433,7 +3433,7 @@ export function ChannelsWorkspace({
     groupsRequested: new Set(groupRequests),
     groupChannel: chosen ?? undefined,
     groupScope,
-    person: (name) => profiles.byUsername.get(name),
+    person: (name) => saved.profiles[saved.mentionUsernames?.[name] ?? ""],
     group: (name) => groups.get(name),
     destination: profileDestination,
     dialog: setMentionDialog,

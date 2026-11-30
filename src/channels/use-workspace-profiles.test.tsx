@@ -499,3 +499,83 @@ test("uses the latest server fields at equal versions across an offline cycle", 
   await waitFor(() => expect(view.result.current.profiles[row.id]).toBe(later));
   expect(connection.refreshSavedProfiles).toHaveBeenCalledTimes(2);
 });
+
+test("a warm sidebar alias stays visible while the same mention waits for signed authority", async () => {
+  const connection = account();
+  const held = deferred<(typeof member)[]>();
+  connection.readSavedProfiles.mockResolvedValue(rows);
+  connection.refreshSavedProfiles.mockReturnValue(held.promise);
+  const view = renderHook(() =>
+    useWorkspaceProfiles(
+      connection,
+      { ids: [], usernames: [member.username], mentions: [member.username] },
+      true,
+      sessionIssue,
+    ),
+  );
+  try {
+    await waitFor(() =>
+      expect(connection.refreshSavedProfiles).toHaveBeenCalledOnce(),
+    );
+    expect(view.result.current.usernames).toEqual({ member: member.id });
+    expect(view.result.current).toHaveProperty("mentionUsernames", {});
+    await act(async () => held.resolve([member]));
+    expect(view.result.current.usernames).toEqual({ member: member.id });
+    expect(view.result.current).toHaveProperty("mentionUsernames", {
+      member: member.id,
+    });
+  } finally {
+    await act(async () => held.resolve([]));
+  }
+});
+
+test("sidebar visibility does not preserve the old authority when a mention reopens", async () => {
+  const connection = account();
+  const held = deferred<(typeof member)[]>();
+  const replacement = { ...member, id: "r".repeat(26) };
+  connection.readSavedProfiles.mockResolvedValue(rows);
+  connection.refreshSavedProfiles
+    .mockResolvedValueOnce([member])
+    .mockReturnValueOnce(held.promise);
+  const view = renderHook(
+    (visible: boolean) =>
+      useWorkspaceProfiles(
+        connection,
+        {
+          ids: [],
+          usernames: [member.username],
+          mentions: visible ? [member.username] : [],
+        },
+        true,
+        sessionIssue,
+      ),
+    { initialProps: true },
+  );
+  try {
+    await waitFor(() =>
+      expect(connection.refreshSavedProfiles).toHaveBeenCalledOnce(),
+    );
+    await waitFor(() =>
+      expect(view.result.current.usernames).toEqual({ member: member.id }),
+    );
+    view.rerender(false);
+    expect(view.result.current.usernames).toEqual({ member: member.id });
+    expect(connection.refreshSavedProfiles).toHaveBeenCalledOnce();
+    view.rerender(true);
+    await waitFor(() =>
+      expect(connection.refreshSavedProfiles).toHaveBeenCalledTimes(2),
+    );
+    expect(view.result.current.usernames).toEqual({ member: member.id });
+    expect(view.result.current).toHaveProperty("mentionUsernames", {});
+    connection.readSavedProfiles.mockResolvedValue({
+      profiles: { [replacement.id]: replacement },
+      usernames: { member: replacement.id },
+    });
+    await act(async () => held.resolve([replacement]));
+    expect(view.result.current).toHaveProperty("mentionUsernames", {
+      member: replacement.id,
+    });
+  } finally {
+    await act(async () => held.resolve([]));
+  }
+});
