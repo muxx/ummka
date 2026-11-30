@@ -1363,6 +1363,7 @@ test("opens a native account by installation and user ID", async () => {
     "searchMentionGroups",
     "selectJoinedTeam",
     "selectSidebarChannel",
+    "setOwnPostReminder",
     "setPostPinned",
     "setPostSaved",
     "setThreadFollowing",
