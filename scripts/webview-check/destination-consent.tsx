@@ -1,5 +1,6 @@
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { isAndroid, isMobile } from "../../src/build-platform.ts";
 import { DestinationDialog } from "../../src/entry/DestinationDialog.tsx";
 
 export function checkDestinationConsent() {
@@ -43,20 +44,41 @@ export function checkDestinationConsent() {
     const box = dialog.getBoundingClientRect();
     const width = window.innerWidth,
       height = window.innerHeight;
+    const inset = isMobile && !isAndroid ? 8 : 0;
+    const bottomInset = inset
+      ? Math.max(
+          inset,
+          Number.parseFloat(
+            getComputedStyle(dialog).getPropertyValue(
+              "--window-dialog-safe-bottom",
+            ),
+          ),
+        )
+      : 0;
+    const expectedWidth = isMobile
+      ? Math.min(576, width - inset * 2)
+      : Math.min(560, width - 24);
+    const centered = (rect: DOMRect) =>
+      Math.abs(rect.top + rect.height / 2 - height / 2) <= 1;
     if (
-      Math.abs(box.width - Math.min(560, width - 24)) > 1 ||
+      Math.abs(box.width - expectedWidth) > 1 ||
       Math.abs(box.left + box.width / 2 - width / 2) > 1 ||
-      Math.abs(box.top + box.height / 2 - height / 2) > 1
+      !(isMobile
+        ? Math.abs(box.bottom - height + bottomInset) <= 1
+        : centered(box))
     )
       throw Error(
         `Consent bounds ${box.x} ${box.y} ${box.width} ${box.height} in ${width}x${height}`,
       );
-    const buttons = Array.from(dialog.querySelectorAll("button"));
+    const actions = dialog.querySelectorAll(
+      isMobile && !isAndroid ? "header button" : "footer button",
+    );
     if (
-      buttons.length !== 3 ||
-      document.activeElement !== buttons[2] ||
+      actions.length !== 2 ||
+      document.activeElement !==
+        (isMobile ? dialog.querySelector(".destination-form") : actions[1]) ||
       (width <= 740 &&
-        buttons.slice(1).some((b) => b.getBoundingClientRect().height < 44))
+        Array.from(actions).some((b) => b.getBoundingClientRect().height < 44))
     )
       throw Error("Consent action focus or touch size");
     let closed = 0;
@@ -76,11 +98,13 @@ export function checkDestinationConsent() {
         />,
       ),
     );
+    const refusal = dialog.getBoundingClientRect();
     if (
       host.querySelector("dialog") !== dialog ||
       Math.abs(
-        dialog.getBoundingClientRect().width - Math.min(560, width - 24),
-      ) > 1
+        refusal.width - (isMobile ? Math.min(340, width - 32) : expectedWidth),
+      ) > 1 ||
+      !centered(refusal)
     )
       throw Error("Refusal must use the same centered dialog");
     const close = dialog.querySelector("footer button");
