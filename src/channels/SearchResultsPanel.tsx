@@ -13,6 +13,7 @@ import type { JoinedTeam } from "../mattermost/joined-teams.ts";
 import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
+import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { SearchFileResult, SearchPostResult } from "./SearchResultRow.tsx";
 import { SearchScopeNote, SearchScopeSelect } from "./SearchScopeSelect.tsx";
 import { type SearchCondition, searchConditions } from "./search-conditions.ts";
@@ -76,6 +77,7 @@ export function SearchResultsPanel({
   dismiss,
   channelName,
   authorName,
+  authorProfile,
   activate,
   restore,
 }: {
@@ -104,6 +106,7 @@ export function SearchResultsPanel({
   dismiss: () => void;
   channelName: (id: string) => string | undefined;
   authorName: (id: string) => string | undefined;
+  authorProfile?: (id: string) => ProfileAvatarIdentity | undefined;
   activate: (
     source: { kind: "post" | "file"; id: string },
     button: HTMLButtonElement,
@@ -419,6 +422,9 @@ export function SearchResultsPanel({
                     key={row.id}
                     row={row}
                     author={row.userId ? authorName(row.userId) : undefined}
+                    profile={
+                      row.userId ? authorProfile?.(row.userId) : undefined
+                    }
                     channel={channelName(row.channelId)}
                     language={language}
                     pattern={patterns.post}

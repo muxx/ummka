@@ -100,6 +100,7 @@ import { OwnPostDeleteUpdates, OwnPostDialogs } from "./OwnPublishedPost.tsx";
 import { applyOpenChannelEvents } from "./open-channel-events.ts";
 import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
 import { CollectionMark, PostCollectionPane } from "./PostCollectionPane.tsx";
+import { ProfileAvatars } from "./ProfileAvatar.tsx";
 import {
   AttachmentWindow,
   useAttachmentWindow,
@@ -1071,6 +1072,7 @@ export function ChannelsWorkspace({
             : room.title;
       },
       author: (id) => author(id)?.name,
+      authorProfile: (id) => profiles.byId.get(id),
       condition: (kind, value) => {
         if (kind === "channel") {
           return snapshot?.data.channels.find(
@@ -1165,6 +1167,8 @@ export function ChannelsWorkspace({
     }
     for (const post of collections.state?.value?.items ?? [])
       if (isMattermostId(post.userId)) ids.add(post.userId);
+    for (const post of collections.mentionState?.items ?? [])
+      if (isMattermostId(post.userId)) ids.add(post.userId);
     const usernames = new Set(query.usernames);
     for (const id of missingRooms) {
       const room = extraRooms.get(id);
@@ -1187,6 +1191,7 @@ export function ChannelsWorkspace({
     inbox.visible,
     inbox.state?.page.rows,
     collections.state?.value,
+    collections.mentionState?.items,
     resultChannelIds,
     resultItems,
     missingRooms,
@@ -1818,6 +1823,7 @@ export function ChannelsWorkspace({
     return profile && settings
       ? {
           name: teammateName(profile, settings.nameFormat),
+          profile,
           isBot: profile.isBot,
         }
       : undefined;
@@ -3356,7 +3362,9 @@ export function ChannelsWorkspace({
     participant(id) {
       const profile = profiles.byId.get(id);
       const name = author(id)?.name;
-      return name && profile ? { name, username: profile.username } : undefined;
+      return name && profile
+        ? { name, username: profile.username, profile }
+        : undefined;
     },
     profileDestination: {
       format: settings?.nameFormat ?? "username",
@@ -4457,6 +4465,7 @@ export function ChannelsWorkspace({
               online={online}
               standalone={collections.view.standalone}
               authorName={(id) => author(id)?.name}
+              authorProfile={(id) => profiles.byId.get(id)}
               channelName={(id) => {
                 const room = resultRooms.get(id);
                 if (!room) return undefined;
@@ -4497,6 +4506,7 @@ export function ChannelsWorkspace({
               }
               channelInfo={(id) => resultRooms.get(id)}
               authorName={(id) => author(id)?.name}
+              authorProfile={(id) => profiles.byId.get(id)}
               savedIds={knownSaves.ids}
               restore={collections.restore}
               reading={collections.reading}
@@ -4698,6 +4708,7 @@ export function ChannelsWorkspace({
           )
         }
         accountName={accountName}
+        accountProfile={own}
         accountMenu={
           accountOverlay?.kind === "account"
             ? (currentPresence) => (
@@ -5370,7 +5381,9 @@ export function ChannelsWorkspace({
                     <PublishedReactions value={publishedReactions}>
                       <CardImageConnection value={cardImages}>
                         <PostActionScope value={actions}>
-                          {content}
+                          <ProfileAvatars account={connection} online={online}>
+                            {content}
+                          </ProfileAvatars>
                         </PostActionScope>
                       </CardImageConnection>
                       <div role="status">

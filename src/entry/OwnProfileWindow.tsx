@@ -181,6 +181,7 @@ export function OwnProfileWindow({
       <div className="directory-join-body own-profile-card-body modal-scroll">
         <ProfileCardIdentity
           name={name}
+          profile={cached?.id === userId ? cached : undefined}
           title={name ?? copy.mine}
           username={known.username ?? undefined}
           note={note}

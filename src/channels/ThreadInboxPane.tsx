@@ -17,6 +17,7 @@ import { collectionCopy } from "./collection-copy.ts";
 import { useAccountHourCycle } from "./display-preferences.ts";
 import { draftCopy } from "./draft-copy.ts";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
+import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
@@ -572,9 +573,11 @@ export function ThreadInboxPane({
                           className="timeline-avatar inbox-author"
                           aria-hidden="true"
                         >
-                          {profile
-                            ? (profile.avatar ?? Array.from(name)[0])
-                            : "•"}
+                          {profile?.avatar ?? (
+                            <ProfileAvatar profile={profile?.profile}>
+                              {profile ? Array.from(name)[0] : "•"}
+                            </ProfileAvatar>
+                          )}
                         </span>
                         <span className="inbox-row-heading">
                           {(row.unreadMentions > 0 ||
@@ -629,8 +632,11 @@ export function ThreadInboxPane({
                               return (
                                 person && (
                                   <span className="timeline-avatar" key={id}>
-                                    {person.avatar ??
-                                      Array.from(person.name)[0]}
+                                    {person.avatar ?? (
+                                      <ProfileAvatar profile={person.profile}>
+                                        {Array.from(person.name)[0]}
+                                      </ProfileAvatar>
+                                    )}
                                   </span>
                                 )
                               );

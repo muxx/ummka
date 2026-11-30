@@ -2,6 +2,7 @@ import type { KeyboardEvent, MouseEvent } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { conversationRow } from "../mattermost/sidebar-rows.ts";
 import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
+import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { firstGrapheme } from "./profile-initials.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import "./sidebar-conversation-row.css";
@@ -94,7 +95,9 @@ export function SidebarConversationRow({
         <RowIcon name="archive" title={text.archived} />
       ) : row.kind === "D" ? (
         <span className="sidebar-conversation-row__initial" aria-hidden="true">
-          {directInitial(row.displayName, language)}
+          <ProfileAvatar profile={row.profile}>
+            {directInitial(row.displayName, language)}
+          </ProfileAvatar>
         </span>
       ) : (
         <RowIcon

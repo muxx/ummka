@@ -76,6 +76,9 @@ export function conversationRow(
     id: c.id,
     kind: c.kind,
     displayName: name,
+    ...(person && {
+      profile: { id: person.id, lastPictureUpdate: person.lastPictureUpdate },
+    }),
     title:
       c.kind === "G" && (!name || name === c.name)
         ? captions[ctx.locale].group

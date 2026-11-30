@@ -10,6 +10,7 @@ import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import type { Member, PageReading } from "./channel-list-reading.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
+import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { initials } from "./profile-initials.ts";
 import { useChannelListControls } from "./use-channel-list-controls.tsx";
 import { useChannelListPages } from "./use-channel-list-pages.ts";
@@ -208,7 +209,9 @@ export function ChannelMembersPanel({
                       tabIndex={-1}
                     >
                       <span aria-hidden="true" className="timeline-avatar">
-                        {initials(memberName)}
+                        <ProfileAvatar profile={row.profile}>
+                          {initials(memberName)}
+                        </ProfileAvatar>
                       </span>
                       <div>
                         <strong>{memberName}</strong>

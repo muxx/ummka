@@ -2,7 +2,9 @@ import { Fragment, useId, useMemo } from "react";
 import type { FileInfo } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ReceivedResultPost } from "../mattermost/received-result-post.ts";
+import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
+import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { initials } from "./profile-initials.ts";
 import type { CompactPostText } from "./published-post-excerpt.ts";
 import { searchCopy } from "./search-copy.ts";
@@ -72,6 +74,7 @@ function ResultIcon({ name }: { name: keyof typeof glyphs }) {
 }
 
 type ResultContext = {
+  profile?: ProfileAvatarIdentity;
   author?: string;
   channel?: string;
   language: EntryLanguage;
@@ -81,6 +84,7 @@ type Open = (button: HTMLButtonElement) => void;
 export function SearchPostResult({
   row,
   author,
+  profile,
   channel,
   language,
   pattern,
@@ -126,7 +130,9 @@ export function SearchPostResult({
           data-known={author ? "" : undefined}
           aria-hidden="true"
         >
-          {author ? initials(author) : <ResultIcon name="member" />}
+          <ProfileAvatar profile={author ? profile : undefined}>
+            {author ? initials(author) : <ResultIcon name="member" />}
+          </ProfileAvatar>
         </span>
         <span className="search-result-main">
           <span id={id}>

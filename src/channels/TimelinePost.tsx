@@ -9,10 +9,12 @@ import {
 } from "./OwnPublishedPost.tsx";
 import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
+import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedAttachments } from "./PublishedAttachments.tsx";
 import { PublishedPostActions } from "./PublishedPostActions.tsx";
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import { PublishedPostReactions } from "./PublishedPostReactions.tsx";
+import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { initials } from "./profile-initials.ts";
 import { formatReplyCount } from "./reply-count.ts";
 import { SearchPostHighlight } from "./search-post-highlight.ts";
@@ -83,9 +85,14 @@ export function useTimelinePostFormat(
   return { ...format, today: touch ? format.dayKey.format(Date.now()) : null };
 }
 
-export type TimelineAuthor = (
-  id: string,
-) => { name: string; avatar?: ReactNode; isBot?: boolean } | undefined;
+export type TimelineAuthor = (id: string) =>
+  | {
+      name: string;
+      avatar?: ReactNode;
+      profile?: ProfileAvatarIdentity;
+      isBot?: boolean;
+    }
+  | undefined;
 
 type ThreadSummary = NonNullable<LocalPost["threadSummary"]>;
 
@@ -120,7 +127,11 @@ function ReplyCount({
     return person
       ? [
           <span className="timeline-avatar" key={id}>
-            {person.avatar ?? initials(person.name)}
+            {person.avatar ?? (
+              <ProfileAvatar profile={person.profile}>
+                {initials(person.name)}
+              </ProfileAvatar>
+            )}
           </span>,
         ]
       : [];
@@ -254,9 +265,11 @@ export function TimelinePost({
   const showHistory = !post.outgoing && own?.controls(post).history;
   const person = author(post.userId);
   const name = person?.name || (post.outgoing && ownName) || text.unknown;
-  const avatar =
-    person?.avatar ??
-    (person?.name || (post.outgoing && ownName) ? initials(name) : "•");
+  const avatar = person?.avatar ?? (
+    <ProfileAvatar profile={person?.profile}>
+      {person?.name || (post.outgoing && ownName) ? initials(name) : "•"}
+    </ProfileAvatar>
+  );
   const when = new Date(post.createAt);
   const stamp = Number.isFinite(when.getTime()) && {
     dateTime: when.toISOString(),

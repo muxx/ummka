@@ -24,6 +24,7 @@ import { routeChannelsLink } from "../mattermost/route-channels-link.ts";
 import { sidebarCategoryName } from "../mattermost/sidebar-rows.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import type { WorkspacePreferences } from "../mattermost/workspace-preferences.ts";
+import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { directInitial } from "./SidebarConversationRow.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
@@ -432,7 +433,9 @@ function QuickSwitchDialog({
                   aria-hidden="true"
                 >
                   {row.kind === "D" ? (
-                    directInitial(row.displayName, language)
+                    <ProfileAvatar profile={row.profile}>
+                      {directInitial(row.displayName, language)}
+                    </ProfileAvatar>
                   ) : (
                     <SwitchIcon
                       kind={
