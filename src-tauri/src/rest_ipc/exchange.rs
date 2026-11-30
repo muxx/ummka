@@ -221,8 +221,13 @@ impl Session {
                 self.http
                     .check_request(&request)
                     .map_err(ExchangeError::Transport)?;
-                self.authorize_recent_schedule_send(sessions, reservation, &request)
-                    .await?;
+                self.authorize_recent_schedule_send(
+                    sessions,
+                    reservation,
+                    &request,
+                    &exchange.cancel,
+                )
+                .await?;
             }
             self.http
                 .exchange(request, response::split)

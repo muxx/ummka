@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import type { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 
 export const attemptLocation = {
@@ -385,8 +386,35 @@ export async function checkScheduleAttempt(
     } finally {
       await reconnected.close();
     }
+    const interruptedWriter = await invoke<number>("open_rest_connection", {
+      basePath: base,
+      userId,
+    });
+    try {
+      const lease = await invoke<{ action: string } | null>(
+        "begin_composer_preference_write",
+        {
+          rid: interruptedWriter,
+          change: {
+            kind: "recentSchedule",
+            choice: {
+              scheduledAt: originalScheduleTime + 480_000,
+              updatedAt: originalManualSelection + 8,
+            },
+          },
+        },
+      );
+      check(
+        lease?.action === "write",
+        "The staged choice could not reserve a normal PUT",
+      );
+    } finally {
+      // Interrupt before the renderer enters native send. Reconnection must still dispatch.
+      await invoke("close_rest_connection", { rid: interruptedWriter });
+    }
     const sender = await open(base, userId);
     const observer = await open(base, userId);
+    let senderClosed = false;
     try {
       const held = observe("received", "schedule-attempt-held-ack");
       await sender.refreshComposerPreferences();
@@ -404,15 +432,24 @@ export async function checkScheduleAttempt(
       const reopened = await open(base, userId);
       try {
         check(
-          !(await reopened.readSavedComposerPreferences()).recentSchedule,
-          "A delayed PUT acknowledgement revived the removed preference after reopening",
+          (await reopened.readSavedComposerPreferences()).recentSchedule
+            ?.updatedAt ===
+            originalManualSelection + 8,
+          "A retained overlapping read displaced the acknowledged preference before successful reconciliation",
+        );
+        senderClosed = true;
+        await sender.close();
+        await observe("schedule-attempt", "ack-refresh");
+        check(
+          !(await reopened.refreshComposerPreferences()).recentSchedule,
+          "A successful signed read after reopening failed to confirm the removal",
         );
       } finally {
         await reopened.close();
       }
     } finally {
       await observer.close();
-      await sender.close();
+      if (!senderClosed) await sender.close();
     }
 
     const writer = await open(base, userId);

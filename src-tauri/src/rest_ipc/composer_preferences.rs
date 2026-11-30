@@ -43,7 +43,7 @@ enum PreferenceUpdate {
         choice: RecentSchedule,
         action: RecentScheduleAction,
         publication: OnceLock<ComposerPreferencesLoad>,
-        dispatched: AtomicBool,
+        recovery_authorized: AtomicBool,
     },
 }
 
@@ -59,18 +59,13 @@ impl ReservedComposerPreference {
                 PreferenceUpdate::Recent {
                     choice,
                     action,
-                    publication,
+                    recovery_authorized,
                     ..
                 } => {
-                    let Some(dispatch) =
-                        view.authorize_recent_schedule_recovery(*choice, *action, observed)?
-                    else {
-                        return Ok(false);
-                    };
-                    publication
-                        .set(dispatch)
-                        .map_err(|_| HistoryError::InvalidDirectory)?;
-                    Ok(true)
+                    let authorized =
+                        view.authorize_recent_schedule_recovery(*choice, *action, observed)?;
+                    recovery_authorized.store(authorized, Ordering::Release);
+                    Ok(authorized)
                 }
                 PreferenceUpdate::Regular(_) => Err(HistoryError::InvalidDirectory),
             };
@@ -84,17 +79,12 @@ impl ReservedComposerPreference {
                 choice,
                 action,
                 publication,
-                dispatched,
+                ..
             } => {
                 let load = publication.get().ok_or(HistoryError::InvalidDirectory)?;
                 match action {
-                    RecentScheduleAction::Write | RecentScheduleAction::ReadBeforeWrite
-                        if dispatched.load(Ordering::Acquire) =>
-                    {
-                        view.confirm_recent_schedule_write(*choice, load)
-                    }
                     RecentScheduleAction::Write | RecentScheduleAction::ReadBeforeWrite => {
-                        Err(HistoryError::InvalidDirectory)
+                        view.confirm_recent_schedule_write(*choice, load)
                     }
                     RecentScheduleAction::Check => {
                         view.settle_recent_schedule_check(*choice, load, observed)
@@ -155,6 +145,7 @@ impl Session {
         sessions: &AccountSessions,
         reservation: ResourceId,
         request: &Request,
+        cancel: &CancellationToken,
     ) -> Result<(), ExchangeError> {
         let account = self
             .http
@@ -168,7 +159,7 @@ impl Session {
             choice,
             action,
             publication,
-            dispatched,
+            recovery_authorized,
         } = &reserved.update
         else {
             return Err(ExchangeError::Transport(TransportError::OperationDenied));
@@ -179,19 +170,26 @@ impl Session {
             account.user_id(),
             *choice,
         )?;
-        if *action == RecentScheduleAction::Check || publication.get().is_none() {
+        if *action == RecentScheduleAction::Check
+            || (*action == RecentScheduleAction::ReadBeforeWrite
+                && !recovery_authorized.load(Ordering::Acquire))
+        {
             return Err(ExchangeError::Transport(TransportError::OperationDenied));
         }
         let choice = *choice;
-        let current = self
+        let cancel = cancel.clone();
+        let dispatch = self
             .with_history(sessions, move |view| {
-                view.recent_schedule_write_is_current(choice)
+                if cancel.is_cancelled() {
+                    return Ok(None);
+                }
+                view.claim_recent_schedule_write(choice)
             })
-            .await?;
-        if !current || dispatched.swap(true, Ordering::AcqRel) {
-            return Err(ExchangeError::SupersededPreference);
-        }
-        Ok(())
+            .await?
+            .ok_or(ExchangeError::SupersededPreference)?;
+        publication
+            .set(dispatch)
+            .map_err(|_| ExchangeError::InvalidExchangeState)
     }
 }
 
@@ -281,8 +279,13 @@ pub(crate) async fn begin_composer_preference_write<R: Runtime>(
                         Some(PreferenceUpdate::Recent {
                             choice,
                             action,
-                            publication: OnceLock::from(view.begin_composer_preferences_read()?),
-                            dispatched: AtomicBool::new(false),
+                            publication: match action {
+                                RecentScheduleAction::Check => {
+                                    OnceLock::from(view.begin_composer_preferences_read()?)
+                                }
+                                _ => OnceLock::new(),
+                            },
+                            recovery_authorized: AtomicBool::new(false),
                         })
                     } else {
                         None
@@ -294,7 +297,7 @@ pub(crate) async fn begin_composer_preference_write<R: Runtime>(
                         choice,
                         action,
                         publication: OnceLock::new(),
-                        dispatched: AtomicBool::new(false),
+                        recovery_authorized: AtomicBool::new(false),
                     }),
                 change => Some(PreferenceUpdate::Regular(change)),
             };

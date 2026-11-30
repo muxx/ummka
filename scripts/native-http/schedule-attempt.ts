@@ -80,6 +80,7 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
               "next",
               "reconcile",
               "held-ack",
+              "ack-refresh",
               "overlapping-put",
               "overlapping-catalog",
             ].includes(name),
@@ -127,7 +128,14 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
             res
               .writeHead(200, { "Content-Type": "application/json" })
               .end(JSON.stringify([captured]));
-          } else if (preferenceReads === 13) {
+          } else if (preferenceReads === 12) {
+            const captured = preference;
+            sequence.push("GET preferences after ACK (held)");
+            await wait("ack-refresh");
+            res
+              .writeHead(200, { "Content-Type": "application/json" })
+              .end(JSON.stringify(captured ? [captured] : []));
+          } else if (preferenceReads === 14) {
             const captured = preference;
             sequence.push("GET preferences started during PUT (held)");
             await wait("overlapping-catalog");
@@ -141,8 +149,6 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
             res
               .writeHead(200, { "Content-Type": "application/json" })
               .end(JSON.stringify(preference ? [preference] : []));
-            if (preferenceReads === 12)
-              events.emit("schedule-attempt-ack-refresh-received");
           }
         } else {
           assert.equal(req.method, "PUT");
@@ -277,6 +283,7 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
         "GET preference",
         "PUT preference 8",
         "GET preference",
+        "GET preferences after ACK (held)",
         "GET preference",
         "PUT preference 9",
         "GET preferences started during PUT (held)",

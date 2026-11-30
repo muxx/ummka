@@ -449,10 +449,7 @@ impl AccountHistory {
                 UNSENT if wanted.is_none() => {
                     Ok(Some((choice, RecentScheduleAction::ReadBeforeWrite)))
                 }
-                UNSENT if wanted == Some(choice) => {
-                    set_recent_schedule_phase(tx, choice, UNCERTAIN)?;
-                    Ok(Some((choice, RecentScheduleAction::Write)))
-                }
+                UNSENT if wanted == Some(choice) => Ok(Some((choice, RecentScheduleAction::Write))),
                 _ => Ok(None),
             }
         })
@@ -464,16 +461,16 @@ impl AccountHistory {
         choice: RecentSchedule,
         action: RecentScheduleAction,
         observed: Option<RecentSchedule>,
-    ) -> Result<Option<ComposerPreferencesLoad>, HistoryError> {
+    ) -> Result<bool, HistoryError> {
         if observed.is_some_and(|value| !value.valid()) {
             return Err(HistoryError::InvalidDirectory);
         }
-        let revision = self.write(|tx| {
+        self.write(|tx| {
             let Some((pending, phase)) = pending_recent_schedule(tx)? else {
-                return Ok(None);
+                return Ok(false);
             };
             if pending != choice {
-                return Ok(None);
+                return Ok(false);
             }
             // A newer catalog revision can win publication while this signed observation
             // is still decisive evidence against sending the older choice.
@@ -482,19 +479,30 @@ impl AccountHistory {
                 .flatten()
                 .any(|value| value == choice || value.updated_at > choice.updated_at)
             {
-                return Ok(None);
+                return Ok(false);
             }
             match (phase, action) {
-                (UNSENT, RecentScheduleAction::ReadBeforeWrite) => {
-                    set_recent_schedule_phase(tx, choice, UNCERTAIN)?;
-                    Ok(Some(next_revision(tx)?))
-                }
+                (UNSENT, RecentScheduleAction::ReadBeforeWrite) => Ok(true),
                 (UNCERTAIN, RecentScheduleAction::Check) => {
                     set_recent_schedule_phase(tx, choice, CHECKED_OLDER)?;
-                    Ok(None)
+                    Ok(false)
                 }
-                _ => Ok(None),
+                _ => Ok(false),
             }
+        })
+    }
+
+    /// Validated native dispatch claims a write once, after all renderer handoffs.
+    pub(crate) fn claim_recent_schedule_write(
+        &mut self,
+        choice: RecentSchedule,
+    ) -> Result<Option<ComposerPreferencesLoad>, HistoryError> {
+        let revision = self.write(|tx| {
+            if pending_recent_schedule(tx)? != Some((choice, UNSENT)) {
+                return Ok(None);
+            }
+            set_recent_schedule_phase(tx, choice, UNCERTAIN)?;
+            Ok(Some(next_revision(tx)?))
         })?;
         Ok(revision.map(|revision| ComposerPreferencesLoad {
             owner: self.owner.clone(),
@@ -511,36 +519,18 @@ impl AccountHistory {
             return Err(HistoryError::StaleOwner);
         }
         self.write(|tx| {
-            if pending_recent_schedule(tx)? == Some((choice, UNCERTAIN))
-                && !publish_observed_recent_schedule(tx, Some(choice), dispatch.revision)?
-            {
-                // Preserve a newer catalog's accepted value while retiring this exact write.
-                tx.prepare_cached(
-                    "UPDATE composer_recent_schedule SET latest_selection_at=?1
-                     WHERE owner=1 AND (latest_selection_at IS NULL OR latest_selection_at < ?1)",
-                )?
-                .execute([choice.updated_at])?;
-                retire_recent_schedule(tx, choice)?;
-            }
             // Catalogs issued before the ACK can carry pre-write values. Fence their
             // schedule field and let one new signed read settle any overlap.
             let acknowledged = next_revision(tx)?;
-            tx.prepare_cached(
-                "UPDATE composer_recent_schedule SET write_revision=?1 WHERE owner=1",
-            )?
-            .execute([acknowledged])?;
+            if pending_recent_schedule(tx)? == Some((choice, UNCERTAIN)) {
+                // The ACK proves this choice even if the overlap cannot yet be reconciled.
+                publish_observed_recent_schedule(tx, Some(choice), acknowledged)?;
+            }
             Ok(
                 acknowledged == dispatch.revision + 1
                     && stored_recent_schedule(tx)? == Some(choice),
             )
         })
-    }
-
-    pub(crate) fn recent_schedule_write_is_current(
-        &mut self,
-        choice: RecentSchedule,
-    ) -> Result<bool, HistoryError> {
-        self.read(|tx| Ok(pending_recent_schedule(tx)? == Some((choice, UNCERTAIN))))
     }
 
     pub(crate) fn settle_recent_schedule_check(
