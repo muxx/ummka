@@ -194,6 +194,11 @@
   font-size: 0.79rem;
   font-weight: 750;
 }
+.channels-team__icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 .channels-team__name {
   flex: 1;
   min-width: 0;

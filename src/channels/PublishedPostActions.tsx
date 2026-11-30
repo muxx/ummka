@@ -33,6 +33,7 @@ import {
   OwnPublishedPost,
   type PostSurface,
 } from "./use-own-published-post.ts";
+import { PublishedReactions } from "./use-published-reactions.ts";
 
 type Scope = NonNullable<ContextType<typeof PostActionScope>>;
 type PostTime = { label: string; dateTime: string; dayLabel: string };
@@ -86,6 +87,8 @@ function AvailableActions({
   scope,
 }: PublishedActions & { scope: Scope }) {
   const id = useId();
+  const reaction = useContext(PublishedReactions)?.overlay;
+  const ownsPalette = reaction?.kind === "palette" && reaction.anchor.id === id;
   const status = useSyncExternalStore(
     scope.account.subscribeToSavedPostState,
     () => scope.account.getSavedPostPresentation(post.id),
@@ -112,6 +115,7 @@ function AvailableActions({
         aria-haspopup="dialog"
         aria-controls={anchor ? `${id}-menu` : undefined}
         aria-expanded={Boolean(anchor)}
+        data-reaction-palette-open={ownsPalette || undefined}
         aria-label={
           postTime
             ? `${scope.text.actions} · ${author}, ${postTime.label}`
