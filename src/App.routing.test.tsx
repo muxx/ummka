@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { useLayoutEffect } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { emptyNavigationDrafts } from "./channels/navigation-drafts.test-utils.ts";
 import "./channels/workspace-dom.test-utils.ts";
 import { App } from "./App";
 import { isMobile } from "./build-platform";
@@ -627,6 +628,7 @@ function offlineWorkspace() {
       firstInaccessiblePostTime: 0,
     })),
     refreshChannelHistory: vi.fn(),
+    ...emptyNavigationDrafts(),
     lifetime: new AbortController().signal,
     readSavedProfiles: vi.fn(
       async (_query: { ids: readonly string[] }): Promise<SavedProfiles> => ({

@@ -160,6 +160,7 @@ import {
 import { useReopenConversation } from "./use-reopen-conversation.ts";
 import { useResultChannelIdentities } from "./use-result-channel-identities.ts";
 import { useSidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
+import { useObserveWorkingDrafts } from "./use-working-draft-list.ts";
 import { useWorkspaceBack } from "./use-workspace-back.ts";
 import { useWorkspaceCollections } from "./use-workspace-collections.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
@@ -314,6 +315,7 @@ export function ChannelsWorkspace({
   const readingReturn = workspace.messages.readingReturn;
   const text = workspaceCopy[language];
   const events = useContext(ChannelEventTargetContext);
+  const workingDrafts = events?.workingDrafts;
   const eventSlot = events?.active;
   const retryEvents = events?.retry;
   const eventThread = useRef<ReturnType<typeof openThreadReplyWindow> | null>(
@@ -586,11 +588,13 @@ export function ChannelsWorkspace({
   const sidebarReadAttempt = useRef(0);
   const refresh = useCallback(
     async (signal: AbortSignal) => {
-      const attempt = ++sidebarReadAttempt.current;
+      const attempt =
+        workingDrafts?.beginCatalogRead() ?? sidebarReadAttempt.current + 1;
+      sidebarReadAttempt.current = attempt;
       const stored = await connection.refreshTeamSidebar(team.id, signal);
       return stored ? attempt : undefined;
     },
-    [connection, team.id],
+    [connection, team.id, workingDrafts],
   );
   const directory = useWorkspaceRead(directoryScope, online, read, refresh);
   const roles = useTeamRoles(
@@ -609,6 +613,24 @@ export function ChannelsWorkspace({
   const status = directory.state.status;
   const directoryDenied = ["forbidden", "session", "unauthorized"].includes(
     status,
+  );
+  useObserveWorkingDrafts(
+    connection,
+    team.id,
+    directoryDenied ? null : composerFiles,
+    {
+      online,
+      catalog: published,
+      confirmedCatalog: directory.confirmation,
+      installation:
+        policy.server.status === "ready"
+          ? (policy.server.value?.syncedDraftsAllowed ?? null)
+          : policy.server.status === "loading" ||
+              policy.server.status === "refreshing"
+            ? undefined
+            : null,
+      recheckCatalog: directory.retry,
+    },
   );
   const publishedChannels = published?.data.channels;
   const publishedChannelIds = useMemo(
@@ -4441,6 +4463,12 @@ export function ChannelsWorkspace({
           accountName ? undefined : teamChoiceText[language].profilePending
         }
         teamName={teamName}
+        teamIcon={{
+          account: connection,
+          id: team.id,
+          lastTeamIconUpdate: team.lastTeamIconUpdate,
+          online,
+        }}
         channel={
           inbox.visible
             ? { id: "team-threads", title: inboxText.title }

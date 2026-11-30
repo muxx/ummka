@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { DraftAttachment } from "./composer-attachments.ts";
 import {
   composerFileCopy,
   draftFileFailure,
@@ -79,12 +80,12 @@ function stateText(file: DraftFile, language: EntryLanguage, online: boolean) {
 }
 
 type TileActions = Pick<
-  Props,
+  Props<DraftAttachment>,
   "online" | "language" | "disabled" | "holdId"
 > & {
-  file: DraftFile;
+  file: DraftAttachment;
   open(button: HTMLButtonElement): void;
-  remove(restore: boolean): Promise<void>;
+  remove(button: HTMLButtonElement): Promise<void>;
   retry(): Promise<boolean>;
 };
 
@@ -99,11 +100,35 @@ function AttachmentTile({
   retry,
 }: TileActions) {
   const label = composerFileCopy[language];
-  const name = draftFileName(file);
-  const active = isFileTransferring(file);
-  const failed =
-    file.upload.kind === "failed" || file.upload.kind === "selected";
-  const percent = transferPercent(file);
+  const selected = "upload" in file ? file : null;
+  const retained = "upload" in file ? null : file;
+  const unknown = retained !== null && retained.name === null;
+  const name = selected
+    ? draftFileName(selected)
+    : (retained?.name ?? label.unknownName);
+  const upload = selected?.upload;
+  const active = selected !== null && isFileTransferring(selected);
+  const failed = upload?.kind === "failed" || upload?.kind === "selected";
+  const percent = selected ? transferPercent(selected) : undefined;
+  const description = selected
+    ? stateText(selected, language, online)
+    : unknown
+      ? label.unknownDetails
+      : retained?.size == null
+        ? ""
+        : draftFileSize(String(retained.size), language);
+  const content = (
+    <>
+      <DraftFileIcon
+        name={
+          selected?.document.mimeType?.startsWith("image/")
+            ? "image"
+            : "document"
+        }
+      />
+      <span>{name}</span>
+    </>
+  );
   const status = useId();
   const close = useRef<HTMLButtonElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
@@ -120,37 +145,45 @@ function AttachmentTile({
       data-draft-file={file.id}
       data-state={active ? "uploading" : failed ? "failed" : "ready"}
     >
-      <button
-        className="draft-attachment__name"
-        type="button"
-        aria-describedby={status}
-        onClick={(event) => open(event.currentTarget)}
-      >
-        <DraftFileIcon
-          name={
-            file.document.mimeType?.startsWith("image/") ? "image" : "document"
-          }
-        />
-        <span>{name}</span>
-      </button>
+      {unknown ? (
+        <span className="draft-attachment__name" aria-describedby={status}>
+          {content}
+        </span>
+      ) : (
+        <button
+          className="draft-attachment__name"
+          type="button"
+          aria-describedby={description ? status : undefined}
+          onClick={(event) => open(event.currentTarget)}
+        >
+          {content}
+        </button>
+      )}
       <button
         ref={close}
         className="draft-attachment__remove"
         type="button"
         aria-disabled={disabled || undefined}
         aria-describedby={holdId}
-        aria-label={active ? label.cancel(name) : label.remove(name)}
+        aria-label={
+          unknown
+            ? label.removeUnknown
+            : active
+              ? label.cancel(name)
+              : label.remove(name)
+        }
         onClick={(event) => {
-          if (!disabled)
-            void remove(document.activeElement === event.currentTarget);
+          if (!disabled) void remove(event.currentTarget);
         }}
       >
         <DraftFileIcon name="close" />
       </button>
-      <span className="draft-attachment__status" id={status}>
-        {failed && <DraftFileIcon name="failure" />}
-        {stateText(file, language, online)}
-      </span>
+      {description && (
+        <span className="draft-attachment__status" id={status}>
+          {failed && <DraftFileIcon name="failure" />}
+          {description}
+        </span>
+      )}
       {active && (
         <div
           className="draft-attachment__progress"
@@ -160,14 +193,14 @@ function AttachmentTile({
           aria-valuemax={100}
           aria-valuenow={percent}
           aria-valuetext={
-            file.upload.kind === "processing" ? label.processing : undefined
+            upload?.kind === "processing" ? label.processing : undefined
           }
         >
           <span style={{ inlineSize: `${percent ?? 0}%` }} />
         </div>
       )}
-      {(file.upload.kind === "selected" ||
-        (file.upload.kind === "failed" && file.upload.failure.canRetry)) && (
+      {(upload?.kind === "selected" ||
+        (upload?.kind === "failed" && upload.failure.canRetry)) && (
         <button
           ref={retryButton}
           className="draft-attachment__retry"
@@ -197,7 +230,7 @@ function DraftFileDetails({
   from,
   close,
 }: {
-  file: DraftFile;
+  file: DraftAttachment;
   language: EntryLanguage;
   from: HTMLButtonElement;
   close: () => void;
@@ -216,12 +249,22 @@ function DraftFileDetails({
       if (from.isConnected) from.focus({ preventScroll: true });
     };
   }, [from]);
-  const name = draftFileName(file);
+  const selected = "upload" in file ? file : null;
+  const name =
+    "upload" in file
+      ? draftFileName(file)
+      : (file.name ?? composerFileCopy[language].unknownName);
   const size =
-    file.upload.kind === "ready" ? file.upload.size : file.document.size;
+    "upload" in file
+      ? file.upload.kind === "ready"
+        ? file.upload.size
+        : file.document.size
+      : file.size === null
+        ? null
+        : String(file.size);
   const type =
     /\.([a-z0-9]{1,8})$/i.exec(name)?.[1]?.toUpperCase() ??
-    file.document.mimeType;
+    selected?.document.mimeType;
   return (
     <dialog
       className="attachment-details modal-layout draft-file-details"
@@ -268,20 +311,20 @@ function DraftFileDetails({
   );
 }
 
-type Props = {
+type Props<File extends DraftAttachment> = {
   language: EntryLanguage;
   thread: boolean;
   online: boolean;
   disabled: boolean;
   holdId?: string;
-  files: DraftFile[];
+  files: File[];
   notice: DraftNotice | null;
   field: RefObject<HTMLTextAreaElement | null>;
-  remove(file: DraftFile): Promise<boolean>;
-  retry(file: DraftFile): Promise<boolean>;
+  remove(file: File): Promise<boolean>;
+  retry(file: File): Promise<boolean>;
 };
 
-export function DraftAttachmentList({
+export function DraftAttachmentList<File extends DraftAttachment>({
   language,
   thread,
   online,
@@ -292,7 +335,7 @@ export function DraftAttachmentList({
   field,
   remove,
   retry,
-}: Props) {
+}: Props<File>) {
   const label = composerFileCopy[language];
   const list = useRef<HTMLUListElement>(null);
   const [detail, setDetail] = useState<{
@@ -323,20 +366,29 @@ export function DraftAttachmentList({
               disabled={disabled}
               holdId={holdId}
               open={(button) => setDetail({ id: file.id, button })}
-              remove={async (restore) => {
+              remove={async (trigger) => {
+                const input = field.current;
+                const restore = document.activeElement === trigger;
                 const adjacent = files[index + 1]?.id ?? files[index - 1]?.id;
-                if (
-                  (await remove(file)) &&
-                  restore &&
-                  field.current?.isConnected
-                ) {
-                  const button =
-                    adjacent &&
-                    list.current?.querySelector<HTMLButtonElement>(
-                      `[data-draft-file="${adjacent}"] .draft-attachment__name`,
-                    );
-                  (button || field.current)?.focus({ preventScroll: true });
-                }
+                if (!(await remove(file)) || !restore || !input) return;
+                requestAnimationFrame(() => {
+                  if (
+                    field.current !== input ||
+                    !input.isConnected ||
+                    (document.activeElement !== trigger &&
+                      document.activeElement !== document.body)
+                  )
+                    return;
+                  const tile = adjacent
+                    ? list.current?.querySelector(
+                        `[data-draft-file="${adjacent}"]`,
+                      )
+                    : undefined;
+                  const button = tile?.querySelector<HTMLButtonElement>(
+                    "button.draft-attachment__name, button.draft-attachment__remove",
+                  );
+                  (button || input).focus({ preventScroll: true });
+                });
               }}
               retry={() => retry(file)}
             />

@@ -1067,6 +1067,14 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         statements: &[],
         objects: ADOPTED_DRAFT_OBJECTS,
     },
+    Migration {
+        statements: &[COMPOSER_RECENT_SCHEDULE],
+        objects: &reaction_event_objects!(
+            @drafts COMPOSER_DRAFT_V50, PENDING_POST_V50,
+            PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER, COMPOSER_RECENT_SCHEDULE
+        ),
+    },
 ];
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();
@@ -1097,6 +1105,7 @@ const ADD_REACTION_UPDATE: &str =
     "ALTER TABLE history_post ADD COLUMN reaction_update_at INTEGER CHECK (reaction_update_at > 0)";
 const ADD_REACTION_OBSERVATION: &str = "ALTER TABLE history_post ADD COLUMN reaction_observation INTEGER CHECK (reaction_observation > 0)";
 const COMPOSER_PREFERENCE: &str = include_str!("migrations/0043_composer_preference.sql");
+const COMPOSER_RECENT_SCHEDULE: &str = include_str!("migrations/0052_composer_recent_schedule.sql");
 const COMPOSER_PREFERENCE_CLOCK: &str =
     include_str!("migrations/0045_composer_preference_clock.sql");
 const RECENT_EMOJI: &str = include_str!("migrations/0042_recent_emoji.sql");

@@ -173,6 +173,9 @@ function ReactionToolbar({
   menuAnchor?: HTMLButtonElement;
   dismiss?: () => void;
 }) {
+  const paletteId = useId();
+  const paletteOpen =
+    scope.overlay?.kind === "palette" && scope.overlay.anchor.id === paletteId;
   const history = composerEmojiHistory(scope.account);
   const recent = useSyncExternalStore(history.subscribe, history.getSnapshot);
   const standard = useStandardEmojiLookup();
@@ -257,8 +260,11 @@ function ReactionToolbar({
       {allowPalette && (
         <button
           type="button"
+          id={paletteId}
           className="post-reaction-palette"
           aria-haspopup="dialog"
+          aria-expanded={paletteOpen}
+          data-reaction-palette-open={paletteOpen || undefined}
           aria-label={scope.text.add}
           title={scope.text.add}
           aria-disabled={Boolean(blocked) || undefined}
@@ -459,6 +465,7 @@ function ReactionDetails({
   post,
   surface,
 }: Source & { scope: Reactions }) {
+  const paletteId = useId();
   const access = scope.getAccess(post.channelId) ?? unavailableAccess;
   const badges = postReactionBadges(
     post.id,
@@ -472,6 +479,8 @@ function ReactionDetails({
     scope.overlay?.post.id === post.id && scope.overlay.surface === surface
       ? scope.overlay
       : null;
+  const paletteOpen =
+    overlay?.kind === "palette" && overlay.anchor.id === paletteId;
   return (
     <>
       {!!badges.size && (
@@ -494,10 +503,13 @@ function ReactionDetails({
           {!access.archived && access.add === "allowed" && (
             <button
               type="button"
+              id={paletteId}
               className="post-reaction-add"
               title={scope.text.add}
               aria-label={scope.text.add}
               aria-haspopup="dialog"
+              aria-expanded={paletteOpen}
+              data-reaction-palette-open={paletteOpen || undefined}
               aria-disabled={Boolean(operation) || undefined}
               onClick={(event) => {
                 if (!operation)

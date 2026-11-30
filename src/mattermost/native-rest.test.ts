@@ -204,6 +204,185 @@ test.each([undefined, 42])(
   },
 );
 
+test("a working draft publishes once after each confirmed local change", async () => {
+  ipc.mockResolvedValueOnce(27).mockResolvedValueOnce(42);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "a".repeat(26),
+  );
+  const workspace = await account.openDraftFileWorkspace();
+  const observed = vi.fn();
+  const stop = account.subscribeToDraftChanges(observed);
+  const teamId = "t".repeat(26);
+  const draft = { channelId: localQuery.channelId };
+  const adopt = () =>
+    workspace.adoptWorkingServerDraft(teamId, draft, "local", "server", []);
+  const discard = () =>
+    workspace.clearWorkingDraft(teamId, draft, "adopted", []);
+  try {
+    ipc.mockResolvedValueOnce({ kind: "unsupported" }).mockResolvedValueOnce({
+      kind: "conflict",
+    });
+    await expect(adopt()).resolves.toEqual({ kind: "unsupported" });
+    await expect(discard()).resolves.toEqual({ kind: "conflict" });
+    expect(observed).not.toHaveBeenCalled();
+
+    let committed!: () => void;
+    ipc.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          committed = () =>
+            resolve({
+              kind: "adopted",
+              draft: { message: "Server text", revision: "adopted" },
+            });
+        }),
+    );
+    const applied = adopt();
+    expect(observed).not.toHaveBeenCalled();
+    committed();
+    await expect(applied).resolves.toMatchObject({ kind: "adopted" });
+    expect(observed).toHaveBeenCalledTimes(1);
+    expect(ipc).toHaveBeenLastCalledWith("change_working_draft", {
+      rid: 27,
+      workspace: 42,
+      request: {
+        teamId,
+        address: { channelId: draft.channelId, rootId: null },
+        expectedLocalRevision: "local",
+        selected: [],
+        change: { kind: "adoptServer", serverVersion: "server" },
+      },
+    });
+
+    ipc.mockResolvedValueOnce({
+      kind: "cleared",
+      draft: { message: "", revision: "cleared" },
+    });
+    await expect(discard()).resolves.toMatchObject({ kind: "cleared" });
+    expect(observed).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+    await account.close();
+  }
+});
+
+test("removing a retained file notifies only after the signed workspace returns an updated draft", async () => {
+  ipc.mockResolvedValueOnce(27).mockResolvedValueOnce(42);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "a".repeat(26),
+  );
+  const workspace = await account.openDraftFileWorkspace();
+  const observed = vi.fn();
+  const stop = account.subscribeToDraftChanges(observed);
+  const teamId = "t".repeat(26);
+  const draft = { channelId: localQuery.channelId, rootId: "r".repeat(26) };
+  const selected = ["dce8465a-00fa-48e5-a34b-ee4e0b02f674"];
+  const fileId = "f".repeat(26);
+  const remove = () =>
+    workspace.removeRetainedWorkingDraftFile(
+      teamId,
+      draft,
+      "local",
+      selected,
+      fileId,
+    );
+  try {
+    ipc.mockResolvedValueOnce({ kind: "conflict" });
+    await expect(remove()).resolves.toEqual({ kind: "conflict" });
+    ipc.mockRejectedValueOnce("history_unavailable");
+    await expect(remove()).rejects.toBe("history_unavailable");
+    expect(observed).not.toHaveBeenCalled();
+
+    const result = {
+      kind: "updated",
+      draft: { message: "", revision: "new" },
+      files: [],
+    };
+    let confirm!: () => void;
+    ipc.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          confirm = () => resolve(result);
+        }),
+    );
+    const pending = remove();
+    expect(observed).not.toHaveBeenCalled();
+    expect(ipc).toHaveBeenLastCalledWith("change_working_draft", {
+      rid: 27,
+      workspace: 42,
+      request: {
+        teamId,
+        address: draft,
+        expectedLocalRevision: "local",
+        selected,
+        change: { kind: "removeRetainedFile", fileId },
+      },
+    });
+    confirm();
+    await expect(pending).resolves.toEqual(result);
+    expect(observed).toHaveBeenCalledOnce();
+  } finally {
+    stop();
+    await account.close();
+  }
+});
+
+test.each(["adopt", "discard"] as const)(
+  "a late working draft %s cannot publish after the account changes",
+  async (operation) => {
+    const server = "https://chat.example.test";
+    ipc.mockResolvedValueOnce(27).mockResolvedValueOnce(42);
+    const old = await openAccountRestConnection(server, "a".repeat(26));
+    const workspace = await old.openDraftFileWorkspace();
+    const previous = vi.fn();
+    old.subscribeToDraftChanges(previous);
+    let finish!: () => void;
+    ipc.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({
+              kind: operation === "adopt" ? "adopted" : "cleared",
+              draft: { message: "Committed by the old owner", revision: "old" },
+            });
+        }),
+    );
+    const teamId = "t".repeat(26);
+    const draft = { channelId: localQuery.channelId };
+    const pending = (
+      operation === "adopt"
+        ? workspace.adoptWorkingServerDraft(teamId, draft, null, "server", [])
+        : workspace.clearWorkingDraft(teamId, draft, "local", [])
+    ).catch((error: unknown) => error);
+    await old.close();
+    ipc.mockResolvedValueOnce(28).mockResolvedValueOnce(43);
+    const next = await openAccountRestConnection(server, "b".repeat(26));
+    const nextWorkspace = await next.openDraftFileWorkspace();
+    const active = vi.fn();
+    next.subscribeToDraftChanges(active);
+    try {
+      finish();
+      expect(await pending).toBe("cancelled");
+      expect(previous).not.toHaveBeenCalled();
+      expect(active).not.toHaveBeenCalled();
+      ipc.mockResolvedValueOnce({
+        kind: "cleared",
+        draft: { message: "", revision: "new" },
+      });
+      await expect(
+        nextWorkspace.clearWorkingDraft(teamId, draft, "active", []),
+      ).resolves.toMatchObject({
+        kind: "cleared",
+      });
+      expect(active).toHaveBeenCalledOnce();
+    } finally {
+      await next.close();
+    }
+  },
+);
+
 test.each([undefined, 42])(
   "reads one working copy through the signed owner (workspace %s)",
   async (workspace) => {
@@ -1099,6 +1278,7 @@ test("opens a native account by installation and user ID", async () => {
     "refreshVisiblePerson",
     "refreshWorkspaceServerPolicy",
     "rememberRecentEmoji",
+    "rememberRecentManualSchedule",
     "rememberTeamSearch",
     "removeCustomCategory",
     "removeOwnReaction",
@@ -1128,6 +1308,7 @@ test("opens a native account by installation and user ID", async () => {
     "submitDraftCommand",
     "submitOwnChannelJoinRequest",
     "subscribeToChannelHistory",
+    "subscribeToDraftChanges",
     "subscribeToPostActivity",
     "subscribeToSavedPostState",
     "subscribeToSavedPostWrites",
@@ -1472,6 +1653,7 @@ test("a directory delivered after the account signs out is discarded", async () 
       preferences: [],
       formattingBarHidden: { post: false, comment: false, edit: false },
       emojiTone: "default",
+      recentSchedule: null,
     });
     await expect(pending).rejects.toBe("cancelled");
     await expect(account.readAccountDirectory()).rejects.toBe("cancelled");
@@ -1489,6 +1671,7 @@ test("a directory delivered after the account signs out is discarded", async () 
         preferences: [],
         formattingBarHidden: { post: false, comment: false, edit: false },
         emojiTone: "1F3FF",
+        recentSchedule: null,
       });
       await expect(next.readAccountDirectory()).resolves.toMatchObject({
         emojiTone: "1F3FF",
@@ -1834,6 +2017,7 @@ test("an aborted directory refresh releases its ticket without publishing teams"
         preferences: [],
         formattingBarHidden: { post: false, comment: false, edit: false },
         emojiTone: "default",
+        recentSchedule: null,
       };
     });
   try {
@@ -1865,6 +2049,7 @@ test("a directory commit notifies only its live account's workspace preference l
     preferences: [],
     formattingBarHidden: { post: false, comment: false, edit: false },
     emojiTone: "default",
+    recentSchedule: null,
   });
   const first = vi.fn();
   const released = vi.fn();
@@ -3240,6 +3425,7 @@ test("fresh composer preferences read only the signed account endpoint and retur
           preferences: {
             formattingBarHidden: { post: true, comment: false, edit: false },
             emojiTone: "1F3FB",
+            recentSchedule: null,
           },
         },
       ],
@@ -3337,7 +3523,7 @@ test("the signed composer reader rejects an abort during native publication even
       expect(ipc).toHaveBeenLastCalledWith("store_composer_preferences_read", {
         rid: 18,
         load: 26,
-        preferences: published,
+        preferences: { ...published, recentSchedule: null },
       }),
     );
     abort.abort(reason);

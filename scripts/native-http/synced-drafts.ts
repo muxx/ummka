@@ -163,6 +163,15 @@ export function syncedDraftsFixture(events: EventEmitter, userId: string) {
             { ...draft(" \t\n\u00a0\uFEFF"), root_id: "y".repeat(26) },
             { ...draft(""), root_id: "x".repeat(26), file_ids: [file] },
             {
+              ...draft(""),
+              root_id: "w".repeat(26),
+              file_ids: [olderFile, file],
+              props: { clean: [0, false, null] },
+              metadata: {
+                files: [{ id: file, name: "fixture.txt", size: 37 }],
+              },
+            },
+            {
               ...draft("Continue signed working draft"),
               channel_id: direct,
               root_id: "",

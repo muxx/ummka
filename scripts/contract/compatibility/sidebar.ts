@@ -120,6 +120,7 @@ export async function checkSidebarReads(
       preferences: [],
       formattingBarHidden: { post: false, comment: false, edit: false },
       emojiTone: "default",
+      recentSchedule: null,
     });
   } finally {
     await fixture("PUT", "users/me/preferences", existing);
