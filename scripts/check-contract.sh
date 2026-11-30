@@ -203,8 +203,11 @@ declare const user: User;
 user.position satisfies string | undefined;
 user.isBot satisfies boolean | undefined;
 user.remoteId satisfies string | undefined;
+user.botDescription satisfies string | undefined;
 // @ts-expect-error The bot flag is a boolean.
 const invalidUser: User = { isBot: "true" };
+// @ts-expect-error The bot description is a string.
+const invalidBotDescription: User = { botDescription: 42 };
 const ids: GetUsersByIdsRequest = { requestBody: ["an-id"], since: 123 };
 // @ts-expect-error Mattermost accepts string IDs only.
 const numbers: GetUsersByIdsRequest = { requestBody: [42] };

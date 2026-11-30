@@ -12,10 +12,13 @@ import {
 } from "../../vendor/mattermost/index.js";
 import { listen } from "./test-server.ts";
 
+const botDescription = "First **literal** line.\nВторая строка.";
+
 test("the generated profile codecs preserve optional identity fields", () => {
   for (const wire of [
     { username: "ordinary", position: "", remote_id: "" },
     { username: "bot-user", is_bot: true },
+    { username: "bot-user", is_bot: true, bot_description: botDescription },
     {
       username: "local-alias",
       position: "Developer",
@@ -28,9 +31,53 @@ test("the generated profile codecs preserve optional identity fields", () => {
     assert.equal(profile.position, wire.position);
     assert.equal(profile.remoteId, wire.remote_id);
     assert.equal(profile.isBot, wire.is_bot);
+    assert.equal(profile.botDescription, wire.bot_description);
     assert.deepEqual(JSON.parse(JSON.stringify(UserToJSON(profile))), wire);
   }
 });
+
+const botUser = { id: "b".repeat(26), username: "bot-user", is_bot: true };
+for (const { path, read, batch } of [
+  {
+    path: `/api/v4/users/${botUser.id}`,
+    read: (api: UsersApi) => api.getUser({ userId: botUser.id }),
+    batch: false,
+  },
+  {
+    path: "/api/v4/users/ids",
+    read: async (api: UsersApi) =>
+      (await api.getUsersByIds({ requestBody: [botUser.id] }))[0],
+    batch: true,
+  },
+  {
+    path: "/api/v4/users/usernames",
+    read: async (api: UsersApi) =>
+      (await api.getUsersByUsernames({ requestBody: [botUser.username] }))[0],
+    batch: true,
+  },
+]) {
+  test(`${path} preserves the bot description and a profile with the field omitted`, async () => {
+    for (const wire of [
+      { ...botUser, bot_description: botDescription },
+      { ...botUser, bot_description: undefined },
+    ]) {
+      const api = new UsersApi(
+        new Configuration({
+          basePath: "https://chat.example.test",
+          fetchApi: async (input) => {
+            assert.equal(new URL(String(input)).pathname, path);
+            return Response.json(batch ? [wire] : wire);
+          },
+        }),
+      );
+      const { id, username, isBot, botDescription } = await read(api);
+      assert.equal(id, botUser.id);
+      assert.equal(username, botUser.username);
+      assert.equal(isBot, true);
+      assert.equal(botDescription, wire.bot_description);
+    }
+  });
+}
 
 test("presence keeps an empty server response distinct from an explicit offline row", async () => {
   const userId = "u".repeat(26);
