@@ -332,51 +332,51 @@ try {
         `${theme} ${label} selected rest`,
       );
 
-      const at = await waitFor(
-        () => point(badge(surface, "eyes")),
-        "selected reaction location",
-      );
-      await move(at);
-      await waitFor(
-        () =>
-          evaluate(
-            (selector) => document.querySelector(selector)?.matches(":hover"),
-            badge(surface, "eyes"),
-          ),
-        "selected chip hover",
-      );
-      const hovered = (await pixels([check.own]))[0];
-      color(hovered, composite(own, alpha[1]), `${theme} selected hover`);
-      const hoverStyle = await sample(surface);
-      assert.equal(hoverStyle.ownBorder, check.ownBorder);
-      const hoverContrast = readableCount(
-        hoverStyle.ownCountColor,
-        hovered,
-        `${theme} ${label} selected hover`,
-      );
-      await button(at, "mousePressed");
-      await waitFor(
-        () =>
-          evaluate(
-            (selector) => document.querySelector(selector)?.matches(":active"),
-            badge(surface, "eyes"),
-          ),
-        "selected chip active",
-      );
-      const pressed = (await pixels([check.own]))[0];
-      color(pressed, composite(own, alpha[2]), `${theme} selected press`);
-      const pressStyle = await sample(surface);
-      assert.equal(pressStyle.ownBorder, check.ownBorder);
-      const pressContrast = readableCount(
-        pressStyle.ownCountColor,
-        pressed,
-        `${theme} ${label} selected press`,
-      );
-      const away = { x: 1170, y: 1 };
-      await move(away);
-      await button(away, "mouseReleased");
+      const contrasts = [selectedContrast];
+      const neutralFills: RGB[] = [];
+      for (const [reaction, selector, pixel] of [
+        ["neutral", neutral(surface), check.neutral],
+        ["selected", badge(surface, "eyes"), check.own],
+      ] as const) {
+        const at = await waitFor(() => point(selector), `${reaction} location`);
+        await move(at);
+        for (const [state, weight] of [
+          ["hover", alpha[1]],
+          ["active", alpha[2]],
+        ] as const) {
+          if (state === "active") await button(at, "mousePressed");
+          const detail = `${theme} ${label} ${reaction} ${state}`;
+          await waitFor(
+            () =>
+              evaluate(
+                ({ selector, state }) =>
+                  document.querySelector(selector)?.matches(`:${state}`),
+                { selector, state },
+              ),
+            detail,
+          );
+          const [fill, adjacent] = await pixels([pixel, check.row]);
+          const style = await sample(surface);
+          color(adjacent, row, `${detail} adjacent row`);
+          color(
+            fill,
+            composite(reaction === "selected" ? own : adjacent, weight),
+            detail,
+          );
+          if (reaction === "selected") {
+            assert.equal(style.ownBorder, check.ownBorder);
+            contrasts.push(readableCount(style.ownCountColor, fill, detail));
+          } else {
+            assert.equal(style.neutralBorder, check.neutralBorder);
+            neutralFills.push(fill);
+          }
+        }
+        const away = { x: 1170, y: 1 };
+        await move(away);
+        await button(away, "mouseReleased");
+      }
       console.log(
-        `${theme} ${label}: reaction ${painted}, hovered row ${neighboring}, selected ${selected}, count contrast ${selectedContrast}/${hoverContrast}/${pressContrast}`,
+        `${theme} ${label}: neutral rest ${painted}, hover ${neutralFills[0]}, press ${neutralFills[1]}, hovered row ${neighboring}, selected ${selected}, count contrast ${contrasts.join("/")}`,
       );
 
       if (surface === channel) {
