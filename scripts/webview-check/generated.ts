@@ -68,6 +68,10 @@ import { checkPostReactions } from "./post-reactions.ts";
 import { checkResultTraversal } from "./result-traversal.ts";
 import { checkScheduledPosts } from "./scheduled-posts.ts";
 import { checkSidebarDisplaySettings } from "./sidebar-display-settings.ts";
+import {
+  checkRetainedSchedule,
+  checkStoredSchedule,
+} from "./stored-schedule.ts";
 import { checkSubmissions } from "./submission.ts";
 import { checkFileSubmissions } from "./submission-files.ts";
 import { checkStoredSyncedDrafts, checkSyncedDrafts } from "./synced-drafts.ts";
@@ -1207,6 +1211,10 @@ export async function checkGeneratedRequests(ports: string[]) {
     await fixtureStep("signed-scheduled-posts", () =>
       checkScheduledPosts(accountPrefix, true),
     );
+    await fixtureStep("signed-stored-schedule", async () => {
+      await checkStoredSchedule(origin, userId, observed);
+      await checkRetainedSchedule(origin, userId);
+    });
     await fixtureStep("signed-synced-drafts", () =>
       withVisibleTestWindow(() =>
         checkSyncedDrafts(`${origin}/synced-drafts`, userId, observed),

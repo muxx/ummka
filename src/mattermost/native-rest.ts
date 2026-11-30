@@ -206,6 +206,7 @@ import {
 import type { StandardEmojiTone } from "./standard-emoji-picker.ts";
 import { storedCommandCatalog } from "./stored-command-catalog.ts";
 import { storedConversationVisibility } from "./stored-conversation-visibility.ts";
+import { storedScheduledPosts } from "./stored-scheduled-posts.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
 import {
   projectTeamSidebar,
@@ -645,6 +646,12 @@ export async function openAccountRestConnection(
     withAccountLifetime,
     () => invoke<string | null>("read_account_event_connection_id", { rid }),
   );
+  const scheduledPosts = accountScheduledPosts(
+    config,
+    userId,
+    withAccountLifetime,
+    () => invoke<string | null>("read_account_event_connection_id", { rid }),
+  );
   const commandSuggestions = accountCommandSuggestions(
     commands,
     withAccountLifetime,
@@ -679,8 +686,11 @@ export async function openAccountRestConnection(
     },
     observeChannelEvents: accountChannelEvents(rid),
     ...syncedDrafts,
-    ...accountScheduledPosts(config, userId, withAccountLifetime, () =>
-      invoke<string | null>("read_account_event_connection_id", { rid }),
+    ...scheduledPosts,
+    ...storedScheduledPosts(
+      rid,
+      scheduledPosts.readScheduledPosts,
+      withAccountLifetime,
     ),
     ...storedSyncedDrafts(rid, readListForStorage, withAccountLifetime),
     hasCachedOriginal,

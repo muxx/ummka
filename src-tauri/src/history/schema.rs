@@ -206,6 +206,30 @@ macro_rules! card_objects {
 const SHARED_CHANNEL_OBJECTS: &[&str] =
     &directory_objects!(JOINED_TEAMS_V13, SIDEBAR_CHANNEL_V16, COMPOSER_DRAFT_V12);
 
+macro_rules! reaction_event_objects {
+    ($($extra:expr),* $(,)?) => {
+        card_objects!(
+            @posts POSTS_V46; JOINED_TEAM_V41; CHANNEL_PROFILE_V39; SIDEBAR_TEAM_V37;
+            COMPOSER_DRAFT_V36,
+            PENDING_POST_FILE,
+            TEXT_DRAFT_ORDER,
+            ACTIVE_DIRECT_BY_CHANNEL,
+            SERVER_DRAFT,
+            SERVER_DRAFT_TEAM,
+            SERVER_DRAFT_STATE,
+            SERVER_DRAFT_ORDER,
+            CONVERSATION_VISIBILITY,
+            VISIBILITY_VERSION_INDEX,
+            TEAM_COMMAND_CATALOG,
+            RECENT_EMOJI,
+            RECENT_EMOJI_IDENTITY,
+            COMPOSER_PREFERENCE,
+            COMPOSER_PREFERENCE_CLOCK
+            $(, $extra)*
+        )
+    };
+}
+
 pub(super) const MIGRATIONS: &[Migration] = &[
     Migration {
         statements: &[CREATE_OWNER],
@@ -997,26 +1021,18 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         statements: &[],
         objects: REACTION_EVENT_OBJECTS,
     },
+    Migration {
+        statements: &[SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER],
+        objects: &reaction_event_objects!(SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER),
+    },
 ];
 
-const REACTION_EVENT_OBJECTS: &[&str] = &card_objects!(
-    @posts POSTS_V46; JOINED_TEAM_V41; CHANNEL_PROFILE_V39; SIDEBAR_TEAM_V37;
-    COMPOSER_DRAFT_V36,
-    PENDING_POST_FILE,
-    TEXT_DRAFT_ORDER,
-    ACTIVE_DIRECT_BY_CHANNEL,
-    SERVER_DRAFT,
-    SERVER_DRAFT_TEAM,
-    SERVER_DRAFT_STATE,
-    SERVER_DRAFT_ORDER,
-    CONVERSATION_VISIBILITY,
-    VISIBILITY_VERSION_INDEX,
-    TEAM_COMMAND_CATALOG,
-    RECENT_EMOJI,
-    RECENT_EMOJI_IDENTITY,
-    COMPOSER_PREFERENCE,
-    COMPOSER_PREFERENCE_CLOCK
-);
+const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();
+
+const SCHEDULE_SCOPE: &str = include_str!("migrations/0048_schedule_scope.sql");
+const SCHEDULED_POST: &str = include_str!("migrations/0048_scheduled_post.sql");
+const SCHEDULED_POST_ORDER: &str =
+    "CREATE INDEX scheduled_post_order ON scheduled_post(scope, scheduled_at, created_at, id)";
 
 const POSTS_V46: &str = include_str!("migrations/0046_posts_schema.sql");
 const ADD_REACTION_EVENT_OBSERVATION: &str = "ALTER TABLE history_post ADD COLUMN reaction_event_observation INTEGER CHECK (reaction_event_observation > 0)";
