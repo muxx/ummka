@@ -8,8 +8,8 @@ import { promisify } from "node:util";
 import { postLinks } from "./link-examples.ts";
 import { checkMacFileExport, seedCachedExport } from "./macos-file-export.ts";
 import {
+  checkMacFullscreen,
   type FullscreenPointer,
-  prepareFullscreenPointer,
 } from "./macos-fullscreen.ts";
 import {
   checkMacSystemLinks,
@@ -29,7 +29,6 @@ export type KeyDriver = (
 type InteractiveFixture = {
   registerKey: KeyDriver;
   registerFullscreenPointer: (pointer: FullscreenPointer) => () => void;
-  fullscreenDriver?: Awaited<ReturnType<typeof prepareFullscreenPointer>>;
   progress: () => string;
 };
 const windowStepTimeout = 10_000;
@@ -123,11 +122,6 @@ async function launch(
         else processRun.child.kill();
       }, stepBudget)
     : undefined;
-  const pid = processRun.child.pid;
-  const fullscreen =
-    pid === undefined ? undefined : fixture?.fullscreenDriver?.(pid);
-  const releaseFullscreen =
-    fullscreen && fixture?.registerFullscreenPointer(fullscreen.pointer);
   let releaseKeyDriver: (() => void) | undefined;
   try {
     if (fixture && watchdog) {
@@ -178,12 +172,6 @@ async function launch(
       stdout.split(/\r?\n/u).includes(`UMMKA_WEBVIEW_CHECK ${expected}`),
       stdout,
     );
-    if (fullscreen) {
-      fullscreen.verify();
-      console.log(
-        "Signed WKWebView retained Search focus and reading position through both AppKit fullscreen control cycles.",
-      );
-    }
     const stage = fixture
       ? ` (last browser stage: ${lastWebviewStep}; last native stage: ${lastWindowStep ?? "none"})`
       : "";
@@ -193,7 +181,6 @@ async function launch(
   } finally {
     watchdog?.close();
     releaseKeyDriver?.();
-    releaseFullscreen?.();
   }
 }
 
@@ -300,17 +287,9 @@ export async function checkMacWebview(
           },
           fixture,
         );
-      const fullscreenDriver = isGitHubHostedMac(process.platform, env)
-        ? await prepareFullscreenPointer(dir)
-        : undefined;
-      await launch(
-        "PASS",
-        { ...env, UMMKA_CHECK_KEY_INPUT: "1" },
-        {
-          ...fixture,
-          fullscreenDriver,
-        },
-      );
+      if (isGitHubHostedMac(process.platform, env))
+        await checkMacFullscreen(dir, env, fixture.registerFullscreenPointer);
+      await launch("PASS", { ...env, UMMKA_CHECK_KEY_INPUT: "1" }, fixture);
     }
     if (!workspaceBackOnly) {
       await launch(

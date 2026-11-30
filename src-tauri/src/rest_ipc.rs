@@ -478,6 +478,7 @@ pub(crate) fn report_check<R: Runtime>(webview: &Webview<R>, url: &tauri::Url) {
             | "formatting-preferences"
             | "formatting-preferences-cold"
             | "workspace-back"
+            | "fullscreen-chrome"
             | "thread-inbox"
             | "external-handoff"),
         ) = url.query()

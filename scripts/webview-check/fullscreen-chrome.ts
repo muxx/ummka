@@ -10,6 +10,7 @@ type ChromeMode = "windowed" | "fullscreen" | "fullscreenControls";
 
 export async function checkFullscreenChrome(
   host: HTMLElement,
+  pane: HTMLElement,
   readingOffset: () => number,
   pointer: FullscreenPointer,
 ) {
@@ -19,6 +20,7 @@ export async function checkFullscreenChrome(
   const style = html.getAttribute("style");
   const appearance = html.dataset.appearance;
   const offset = readingOffset();
+  const originalScroll = pane.scrollTop;
   const snapshot = () =>
     invoke<{ mode: ChromeMode; revision: number }>(
       "read_desktop_window_chrome",
@@ -39,7 +41,7 @@ export async function checkFullscreenChrome(
           (await window.isFullscreen()) !== (expected !== "windowed")
         )
           throw Error(
-            `Expected ${expected}, got ${state.mode}, lockup=${Boolean(mark)}, page=${document.visibilityState}, focused=${document.hasFocus()}`,
+            `Expected ${expected}, got ${state.mode}, lockup=${Boolean(mark)}, page=${document.visibilityState}, focused=${document.hasFocus()}, search=${document.activeElement === search}`,
           );
         if (mark) {
           await mark.decode();
@@ -91,16 +93,20 @@ export async function checkFullscreenChrome(
       };
       await transition("enter", "fullscreen", () => window.setFullscreen(true));
       const layout = searchBox();
+      const fullscreenScroll = pane.scrollTop;
       await transition("reveal", "fullscreenControls", () =>
         pointer("fullscreen-pointer-reveal"),
       );
-      if (searchBox() !== layout) throw Error("System buttons moved Search");
+      if (searchBox() !== layout || pane.scrollTop !== fullscreenScroll)
+        throw Error("System buttons moved Search or changed scroll");
       await transition("hide", "fullscreen", () =>
         pointer("fullscreen-pointer-hide"),
       );
-      if (searchBox() !== layout)
-        throw Error("Hiding the system buttons moved Search");
+      if (searchBox() !== layout || pane.scrollTop !== fullscreenScroll)
+        throw Error("Hiding the system buttons moved Search or changed scroll");
       await transition("exit", "windowed", () => window.setFullscreen(false));
+      if (Math.abs(pane.scrollTop - originalScroll) > 1)
+        throw Error("Fullscreen exit changed the windowed scroll position");
     }
   } finally {
     try {

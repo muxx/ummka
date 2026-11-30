@@ -334,9 +334,10 @@ pub fn run() {
             main.url = tauri::WebviewUrl::App("picker-check.html".into());
             main.visible = true;
         }
-        let visible = std::env::var_os("UMMKA_CHECK_SYSTEM_POST_WINDOW").is_some()
-            || std::env::var_os("UMMKA_CHECK_KEY_INPUT").is_some();
         let scenario = std::env::var("UMMKA_CHECK_SCENARIO").ok();
+        let visible = std::env::var_os("UMMKA_CHECK_SYSTEM_POST_WINDOW").is_some()
+            || std::env::var_os("UMMKA_CHECK_KEY_INPUT").is_some()
+            || scenario.as_deref() == Some("fullscreen-chrome");
         if visible || scenario.is_some() {
             let main = config
                 .config_mut()
@@ -357,6 +358,7 @@ pub fn run() {
                             | "formatting-preferences"
                             | "formatting-preferences-cold"
                             | "workspace-back"
+                            | "fullscreen-chrome"
                             | "thread-inbox"
                             | "external-handoff"
                     ) || check_link_window

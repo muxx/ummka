@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { cp, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+
+import {
+  macWebviewBundle,
+  macWebviewExecutable,
+  runningMacFixturePids,
+  stopMacFixtureBundle,
+} from "./macos-links.ts";
 
 const exec = promisify(execFile);
 
@@ -15,7 +24,7 @@ type FullscreenPointerStep = (typeof fullscreenPointerSteps)[number];
 
 export type FullscreenPointer = (step: FullscreenPointerStep) => Promise<void>;
 
-export async function prepareFullscreenPointer(directory: string) {
+async function prepareFullscreenPointer(directory: string) {
   const tool = join(directory, "fullscreen-pointer");
   await exec("xcrun", [
     "clang",
@@ -43,12 +52,15 @@ export async function prepareFullscreenPointer(directory: string) {
       );
       return stdout.trim();
     }
+    async function restore() {
+      if (!original) return;
+      await move("restore", original);
+      original = undefined;
+    }
     async function pointer(step: FullscreenPointerStep) {
       if (step === "fullscreen-pointer-restore") {
         assert(original, "No captured fullscreen pointer position");
-        await move("restore", original);
-        original = undefined;
-        return;
+        return restore();
       }
       assert.equal(step, expected);
       switch (step) {
@@ -73,6 +85,7 @@ export async function prepareFullscreenPointer(directory: string) {
     }
     return {
       pointer,
+      restore,
       verify() {
         assert.equal(
           cycles,
@@ -87,4 +100,111 @@ export async function prepareFullscreenPointer(directory: string) {
       },
     };
   };
+}
+
+export async function checkMacFullscreen(
+  directory: string,
+  env: NodeJS.ProcessEnv,
+  register: (pointer: FullscreenPointer) => () => void,
+) {
+  const dir = await realpath(directory);
+  const bundle = join(dir, "Fullscreen check.app");
+  // Use the same signed identity that seeded the disposable account's Keychain.
+  await cp(macWebviewBundle, bundle, { recursive: true });
+  await exec("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle]);
+  const bin = await macWebviewExecutable(bundle);
+  const stdout = join(dir, "fullscreen.stdout");
+  const stderr = join(dir, "fullscreen.stderr");
+  await Promise.all([writeFile(stdout, ""), writeFile(stderr, "")]);
+  const variables = [
+    "UMMKA_WEBVIEW_CHECK_PORTS",
+    "UMMKA_CHECK_KEYCHAIN",
+    "UMMKA_HTTP_TEST_CA",
+  ];
+  const extra = variables.flatMap((key) => {
+    assert(env[key], `missing fixture environment ${key}`);
+    return ["--env", `${key}=${env[key]}`];
+  });
+  const prepare = await prepareFullscreenPointer(dir);
+  let pid: number | undefined;
+  let driver: ReturnType<typeof prepare> | undefined;
+  const release = register(async (step) => {
+    if (!driver) {
+      const pids = await runningMacFixturePids(bin);
+      assert.equal(
+        pids.length,
+        1,
+        "LaunchServices did not identify one fullscreen fixture",
+      );
+      pid = pids[0];
+      driver = prepare(pid);
+    }
+    await driver.pointer(step);
+  });
+  const interrupted = new AbortController();
+  const interrupt = () => interrupted.abort();
+  process.on("SIGINT", interrupt);
+  process.on("SIGTERM", interrupt);
+  try {
+    await exec("/usr/bin/open", [
+      "-n",
+      "-a",
+      bundle,
+      "--stdout",
+      stdout,
+      "--stderr",
+      stderr,
+      "--env",
+      "UMMKA_CHECK_SCENARIO=fullscreen-chrome",
+      ...extra,
+    ]);
+    const deadline = Date.now() + 55_000;
+    let lastStep: string | undefined;
+    while (Date.now() < deadline) {
+      interrupted.signal.throwIfAborted();
+      const output = (await readFile(stdout, "utf8")).split("\n");
+      lastStep = output
+        .filter((line) => line.startsWith("UMMKA_WEBVIEW_STEP "))
+        .at(-1);
+      if (output.includes("UMMKA_WEBVIEW_CHECK FAIL")) {
+        const trace = (await readFile(stderr, "utf8")).match(
+          /^WebView check stopped at (fail=.*)$/mu,
+        );
+        const failure = new URLSearchParams(trace?.[1])
+          .get("fail")
+          ?.split("\n")[0];
+        throw Error(
+          failure ?? `Fullscreen fixture failed after ${lastStep ?? "launch"}`,
+        );
+      }
+      if (output.includes("UMMKA_WEBVIEW_CHECK fullscreen-chrome")) {
+        assert(driver, "No native fullscreen input was delivered");
+        driver.verify();
+        console.log(
+          "Signed WKWebView retained Search focus and reading position through both AppKit fullscreen control cycles.",
+        );
+        return;
+      }
+      await delay(50, undefined, { signal: interrupted.signal });
+    }
+    throw Error(
+      `LaunchServices fullscreen fixture timed out after ${lastStep ?? "launch"}`,
+    );
+  } finally {
+    release();
+    try {
+      await driver
+        ?.restore()
+        .catch((error: unknown) =>
+          console.error(
+            "Could not restore the fullscreen fixture pointer",
+            error,
+          ),
+        );
+      await stopMacFixtureBundle(bin, pid);
+    } finally {
+      process.off("SIGINT", interrupt);
+      process.off("SIGTERM", interrupt);
+    }
+  }
 }
