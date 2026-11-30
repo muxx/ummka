@@ -115,7 +115,9 @@ export async function checkChannelTimeline() {
       host.style.height = `${height}px`;
       const until = performance.now() + 4000;
       while (true) {
-        const box = pane?.getBoundingClientRect();
+        const box = host
+          .querySelector(".timeline-scroll")
+          ?.getBoundingClientRect();
         if (box?.width === width && box.height === height) break;
         if (performance.now() > until)
           throw Error(`Timeline did not resize to ${width} × ${height}`);
