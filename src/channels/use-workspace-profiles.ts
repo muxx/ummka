@@ -44,13 +44,15 @@ export function useWorkspaceProfiles(
   const [owner] = useState(() => ({}));
   useLayoutEffect(() => () => authors.pin(owner, []), [authors, owner]);
   useLayoutEffect(() => authors.pin(owner, keys.ids), [authors, owner, keys]);
+  const cycle = useMemo(() => ({ connection, online }), [connection, online]);
   const [result, setResult] = useState<{
-    connection: ProfileConnection;
+    cycle: typeof cycle;
     aliases: ChannelProfile[];
     observed: ReadonlyMap<string, AliasObservation>;
+    unmatched: ReadonlySet<string>;
   } | null>(null);
   const aliases = useMemo(() => {
-    if (result?.connection !== connection) return [];
+    if (result?.cycle.connection !== connection) return [];
     const names = new Set(keys.usernames);
     return result.aliases.filter(({ id, username }) => {
       if (!names.has(username)) return false;
@@ -95,13 +97,23 @@ export function useWorkspaceProfiles(
     let attempted = ids;
     let attemptedNames: readonly string[] = [];
 
+    function observation() {
+      return {
+        cycle,
+        observed: new Map(seen.observed),
+        unmatched: new Set(
+          [...seen.names].filter((name) => seen.observed.get(name) === null),
+        ),
+      };
+    }
+
     function publishNames(rows: SavedProfiles) {
       // Only SQLite's current, unambiguous lookup can resolve a username.
       const aliases = usernames.flatMap((name) => {
         const profile = rows.profiles[rows.usernames[name]];
         return profile?.username === name ? [profile] : [];
       });
-      setResult({ connection, aliases, observed: new Map(seen.observed) });
+      setResult({ ...observation(), aliases });
     }
 
     async function load() {
@@ -134,6 +146,7 @@ export function useWorkspaceProfiles(
         refreshed.map(({ id, username }) => [username, id]),
       );
       for (const name of missing.usernames) {
+        seen.names.add(name);
         seen.observed.delete(name);
         seen.observed.set(name, returnedNames.get(name) ?? null);
       }
@@ -143,11 +156,10 @@ export function useWorkspaceProfiles(
         if (!names.has(name)) seen.observed.delete(name);
       }
       if (missing.usernames.length) {
-        const observed = new Map(seen.observed);
+        const signed = observation();
         setResult((prior) => ({
-          connection,
-          aliases: prior?.connection === connection ? prior.aliases : [],
-          observed,
+          ...signed,
+          aliases: prior?.cycle.connection === connection ? prior.aliases : [],
         }));
       }
       attempted = ids;
@@ -162,7 +174,6 @@ export function useWorkspaceProfiles(
         (id) => rows.profiles[id],
         "saved",
       );
-      for (const name of missing.usernames) seen.names.add(name);
       publishNames(rows);
     }
     void load()
@@ -178,9 +189,10 @@ export function useWorkspaceProfiles(
           sessionIssue(issue);
         } else return;
         setResult({
-          connection,
+          cycle,
           aliases: [],
           observed: new Map(seen.observed),
+          unmatched: new Set(),
         });
       })
       .finally(read.stop);
@@ -188,7 +200,15 @@ export function useWorkspaceProfiles(
       controller.abort();
       read.stop();
     };
-  }, [connection, authors, keys, online, sessionIssue, savedAuthorsPrepared]);
+  }, [
+    connection,
+    authors,
+    keys,
+    online,
+    sessionIssue,
+    savedAuthorsPrepared,
+    cycle,
+  ]);
 
   return useMemo(() => {
     const profiles: SavedProfiles["profiles"] = {};
@@ -205,15 +225,13 @@ export function useWorkspaceProfiles(
       usernames[profile.username] = profile.id;
     }
     const unmatchedMentions =
-      online && mentionNames.size && result?.connection === connection
+      online && mentionNames.size && result?.cycle === cycle
         ? new Set(
-            [...mentionNames].filter(
-              (name) => result.observed.get(name) === null,
-            ),
+            [...mentionNames].filter((name) => result.unmatched.has(name)),
           )
         : undefined;
     return unmatchedMentions
       ? { profiles, usernames, unmatchedMentions }
       : { profiles, usernames };
-  }, [keys, aliases, selected, online, mentionNames, result, connection]);
+  }, [keys, aliases, selected, online, mentionNames, result, cycle]);
 }

@@ -113,6 +113,37 @@ test("a late signed username result cannot appear under another account", async 
   );
 });
 
+test("group discovery waits for the signed username batch after reconnecting", async () => {
+  const connection = account();
+  connection.readSavedProfiles.mockResolvedValue(empty);
+  const query = { ids: [], usernames: [], mentions: ["ops"] };
+  const view = renderHook(
+    (online: boolean) =>
+      useWorkspaceProfiles(connection, query, online, sessionIssue),
+    { initialProps: true },
+  );
+  await waitFor(() =>
+    expect(view.result.current.unmatchedMentions?.has("ops")).toBe(true),
+  );
+  view.rerender(false);
+  await waitFor(() =>
+    expect(connection.readSavedProfiles).toHaveBeenCalledTimes(3),
+  );
+  expect(view.result.current.unmatchedMentions).toBeUndefined();
+
+  const pending = deferred<(typeof member)[]>();
+  connection.refreshSavedProfiles.mockReturnValue(pending.promise);
+  view.rerender(true);
+  await waitFor(() =>
+    expect(connection.refreshSavedProfiles).toHaveBeenCalledTimes(2),
+  );
+  expect(view.result.current.unmatchedMentions?.has("ops")).not.toBe(true);
+  await act(async () => pending.resolve([]));
+  await waitFor(() =>
+    expect(view.result.current.unmatchedMentions?.has("ops")).toBe(true),
+  );
+});
+
 test("keeps only shared sidebar identities while the next timeline loads and adopts a subsequent removal", async () => {
   const connection = account();
   let publish!: (next: SavedProfiles) => void;
