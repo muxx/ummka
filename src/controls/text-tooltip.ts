@@ -93,7 +93,13 @@ export function observeTextTooltips(target: Window) {
 
   function request(next: HTMLElement | null, immediate = false) {
     target.clearTimeout(leaving);
-    if (next && next === source) return;
+    if (next && next === source) {
+      if (immediate && !shown()) {
+        target.clearTimeout(pending);
+        show(next);
+      }
+      return;
+    }
     if (!next || next === suppressed || !hint(next)) {
       if (shown()) leaving = target.setTimeout(hide, closeDelay);
       else hide();

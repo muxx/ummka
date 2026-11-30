@@ -74,6 +74,17 @@ test("waits on first hover, lets the pointer enter the hint, and switches to a n
   expect(tip.hidden).toBe(true);
 });
 
+test("keyboard focus opens a tooltip immediately during the mouse hover delay", () => {
+  const trigger = button("Close");
+  pointer(trigger, "pointerover");
+  vi.advanceTimersByTime(100);
+  expect(tip.hidden).toBe(true);
+  document.documentElement.setAttribute("data-keyboard-navigation", "");
+  trigger.focus();
+  expect(tip.hidden).toBe(false);
+  expect(tip.textContent).toBe("Close");
+});
+
 test("shows only the innermost clipped source, clamps to viewport edges, and closes on scroll", () => {
   const parent = button("Outer");
   const child = document.createElement("span");

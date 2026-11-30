@@ -2,6 +2,7 @@ import {
   type ReactNode,
   useEffect,
   useEffectEvent,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -181,9 +182,18 @@ export function CollectionResultSteps({
     return () => window.removeEventListener("keydown", handle);
   }, []);
   const shortcut = usesMacOSOverlay ? "Meta+G" : "Control+G";
+  const explanation = useId();
   const prev = search ? text.searchPrevious : text.previous;
   const next = search ? text.searchNext : text.next;
   const finish = search ? text.searchEnd : text.end;
+  const partialHint = steps?.partial ? text.partial : undefined;
+  const previousReason = search && steps?.index === 0 ? text.first : undefined;
+  const nextReason =
+    search && steps && steps.index === steps.count - 1
+      ? steps.partial
+        ? text.more
+        : text.last
+      : undefined;
   const total = steps && `${steps.count}${steps.partial ? "+" : ""}`;
   const failed =
     attempt?.failure && text.failures[attempt.failure](attempt.number);
@@ -205,6 +215,21 @@ export function CollectionResultSteps({
       aria-busy={(search && steps?.pending) || undefined}
       data-cross-team={Boolean(sourceTeam) || undefined}
     >
+      {partialHint && (
+        <span hidden id={`${explanation}-partial`}>
+          {partialHint}
+        </span>
+      )}
+      {previousReason && (
+        <span hidden id={`${explanation}-prev`}>
+          {previousReason}
+        </span>
+      )}
+      {nextReason && (
+        <span hidden id={`${explanation}-next`}>
+          {nextReason}
+        </span>
+      )}
       <span className="collection-step-source" aria-hidden="true">
         {icon}
         <span>{search?.query ?? name}</span>
@@ -220,7 +245,10 @@ export function CollectionResultSteps({
               role="status"
               data-failed={failed ? true : undefined}
               data-waiting={progress ? true : undefined}
-              data-tooltip={steps.partial ? text.partial : undefined}
+              aria-describedby={
+                partialHint ? `${explanation}-partial` : undefined
+              }
+              data-tooltip={partialHint}
               aria-label={
                 search?.team && !failed && !progress && !notice
                   ? `${text.position(steps.index + 1, steps.count)}${steps.partial ? "+" : ""}, ${saved.sourceTeam(search.team)}`
@@ -238,7 +266,10 @@ export function CollectionResultSteps({
             className="channels-icon-action"
             data-result-step="-1"
             aria-label={prev}
-            data-tooltip={search && steps.index === 0 ? text.first : prev}
+            aria-describedby={
+              previousReason ? `${explanation}-prev` : undefined
+            }
+            data-tooltip={previousReason ?? prev}
             aria-keyshortcuts={`Shift+${shortcut}`}
             disabled={!search && (blocked || steps.index === 0)}
             aria-disabled={
@@ -258,13 +289,8 @@ export function CollectionResultSteps({
             className="channels-icon-action"
             data-result-step="1"
             aria-label={next}
-            data-tooltip={
-              search && steps.index === steps.count - 1
-                ? steps.partial
-                  ? text.more
-                  : text.last
-                : next
-            }
+            aria-describedby={nextReason ? `${explanation}-next` : undefined}
+            data-tooltip={nextReason ?? next}
             aria-keyshortcuts={shortcut}
             disabled={!search && (blocked || steps.index === steps.count - 1)}
             aria-disabled={
