@@ -657,7 +657,7 @@ fn populated_v50_and_v51_upgrade_recent_schedule_atomically_and_use_one_owner_ke
             .unwrap();
         current
             .read(|tx| {
-                assert_eq!(schema::version(tx)?, 52);
+                assert_eq!(schema::version(tx)?, MIGRATIONS.len() as i64);
                 let plan: String = tx.query_row(
                     &format!("EXPLAIN QUERY PLAN {READ_RECENT_SCHEDULE}"),
                     [],
