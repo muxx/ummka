@@ -11,6 +11,7 @@ import {
   channelProfile,
 } from "../mattermost/channel-profiles.ts";
 import { openAccountRestConnection } from "../mattermost/native-rest.ts";
+import { directConversationNavigation } from "./direct-conversation-navigation.ts";
 import { avatarsFor } from "./profile-avatar-store.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
 import { observeVisiblePerson } from "./visible-person-observation.ts";
@@ -533,6 +534,212 @@ test("an accepted batch omission delivered late cannot hide a newer complete con
     );
   } finally {
     deliver.resolve();
+    card.close();
+    await account.close();
+  }
+});
+
+test.each(["ids", "usernames"] as const)(
+  "an earlier %s batch can commit a newer profile revision and clear the open description",
+  async (kind) => {
+    const { open } = nativeBoundary();
+    const account = await open("a");
+    const card = await ready(account);
+    const started = deferred();
+    const finish = deferred();
+    const cleared = { ...bot, updateAt: bot.updateAt + 1, botDescription: "" };
+    vi.spyOn(
+      UsersApi.prototype,
+      kind === "ids" ? "getUsersByIdsRaw" : "getUsersByUsernamesRaw",
+    ).mockImplementationOnce(async () => {
+      started.resolve();
+      await finish.promise;
+      return wire([cleared]);
+    });
+    const query = {
+      ids: kind === "ids" ? [bot.id] : [],
+      usernames: kind === "usernames" ? [bot.username] : [],
+    };
+    const earlier = account.refreshSavedProfiles(query);
+    try {
+      await started.promise;
+      await expect(account.refreshVisiblePerson(bot.id)).resolves.toEqual(
+        known,
+      );
+      expect(card.getSnapshot().value?.botDescription).toBe(bot.botDescription);
+      finish.resolve();
+      await earlier;
+      const saved = (await account.readSavedProfiles(requested)).profiles[
+        bot.id
+      ];
+      expect(saved).toEqual(channelProfile(cleared));
+      expect(card.getSnapshot()).toEqual({ status: "ready", value: saved });
+    } finally {
+      finish.resolve();
+      await Promise.allSettled([earlier]);
+      card.close();
+      await account.close();
+    }
+  },
+);
+
+test.each(["user-id", "username"] as const)(
+  "a delayed signed %s link cannot navigate after a newer exact refusal",
+  async (kind) => {
+    const { open, exact, holdPublication } = nativeBoundary();
+    const account = await open("a");
+    const card = await ready(account);
+    const team = { id: "t".repeat(26), name: "polar", displayName: "Polar" };
+    vi.spyOn(account, "readLinkTeamDestination").mockResolvedValue({
+      kind: "joined-team",
+      team,
+    });
+    const directory = vi
+      .spyOn(account, "readTeamDirectory")
+      .mockResolvedValue({ teamId: team.id, channels: [], categories: [] });
+    const create = vi
+      .spyOn(account, "openRecipientConversation")
+      .mockResolvedValue({
+        kind: "applied",
+        channelKind: "D",
+        channelId: "d".repeat(26),
+      });
+    const committed = deferred();
+    const deliver = deferred();
+    holdPublication(async () => {
+      committed.resolve();
+      await deliver.promise;
+    });
+    const scope = {};
+    const route = directConversationNavigation(
+      account,
+      "a".repeat(26),
+      team.name,
+      kind === "user-id" ? { kind, id: bot.id } : { kind, name: bot.username },
+      null,
+      scope,
+    );
+    const opening = route.inspectDestination(new AbortController().signal);
+    try {
+      await committed.promise;
+      expect(exact).toHaveBeenLastCalledWith(
+        { userId: bot.id },
+        expect.anything(),
+      );
+      exact.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+      await expect(account.refreshVisiblePerson(bot.id)).resolves.toBeNull();
+      expect(card.getSnapshot()).toEqual({ status: "forbidden", value: null });
+      expect((await account.readSavedProfiles(requested)).profiles).toEqual({});
+      deliver.resolve();
+      await expect(opening).resolves.toEqual({ kind: "unavailable" });
+      expect(scope).not.toHaveProperty("recipientId");
+      expect(directory).not.toHaveBeenCalled();
+      expect(create).not.toHaveBeenCalled();
+    } finally {
+      deliver.resolve();
+      await Promise.allSettled([opening]);
+      card.close();
+      await account.close();
+    }
+  },
+);
+
+test("a delayed higher revision from before a refusal cannot replace the restored signed recipient", async () => {
+  const { open, exact, holdPublication } = nativeBoundary();
+  const account = await open("a");
+  const card = await ready(account);
+  const committed = deferred();
+  const deliver = deferred();
+  holdPublication(async () => {
+    committed.resolve();
+    await deliver.promise;
+  });
+  const before = {
+    ...bot,
+    updateAt: 125,
+    botDescription: "Before access loss",
+  };
+  const after = {
+    ...bot,
+    updateAt: 124,
+    botDescription: "After permission restored",
+  };
+  vi.spyOn(UsersApi.prototype, "getUsersByIdsRaw").mockResolvedValueOnce(
+    wire([before]),
+  );
+  const earlier = account.refreshSavedProfiles({
+    ids: [bot.id],
+    usernames: [],
+  });
+  try {
+    await committed.promise;
+    exact.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+    await expect(account.refreshVisiblePerson(bot.id)).resolves.toBeNull();
+    expect(card.getSnapshot().status).toBe("forbidden");
+    exact.mockResolvedValueOnce(wire(after));
+    await expect(account.refreshVisiblePerson(bot.id)).resolves.toEqual(
+      channelProfile(after),
+    );
+    deliver.resolve();
+    await earlier;
+    expect(card.getSnapshot()).toEqual({
+      status: "ready",
+      value: channelProfile(after),
+    });
+  } finally {
+    deliver.resolve();
+    await Promise.allSettled([earlier]);
+    card.close();
+    await account.close();
+  }
+});
+
+test("an exact success delivered late returns the newer signed revision already shown in the card", async () => {
+  const { open, holdPublication } = nativeBoundary();
+  const account = await open("a");
+  const card = await ready(account);
+  const batchStarted = deferred();
+  const finishBatch = deferred();
+  const exactCommitted = deferred();
+  const deliverExact = deferred();
+  const cleared = { ...bot, updateAt: bot.updateAt + 1, botDescription: "" };
+  vi.spyOn(UsersApi.prototype, "getUsersByIdsRaw").mockImplementationOnce(
+    async () => {
+      batchStarted.resolve();
+      await finishBatch.promise;
+      return wire([cleared]);
+    },
+  );
+  const batch = account.refreshSavedProfiles({ ids: [bot.id], usernames: [] });
+  let exact: Promise<ChannelProfile | null> | undefined;
+  try {
+    await batchStarted.promise;
+    holdPublication(async () => {
+      exactCommitted.resolve();
+      await deliverExact.promise;
+    });
+    exact = account.refreshVisiblePerson(bot.id);
+    await exactCommitted.promise;
+    finishBatch.resolve();
+    await batch;
+    expect(card.getSnapshot()).toEqual({
+      status: "ready",
+      value: channelProfile(cleared),
+    });
+    deliverExact.resolve();
+    await expect(exact).resolves.toEqual(channelProfile(cleared));
+    expect(card.getSnapshot()).toEqual({
+      status: "ready",
+      value: channelProfile(cleared),
+    });
+  } finally {
+    finishBatch.resolve();
+    deliverExact.resolve();
+    await Promise.allSettled([batch, exact]);
     card.close();
     await account.close();
   }

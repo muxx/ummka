@@ -732,15 +732,13 @@ export async function openAccountRestConnection(
           readSavedProfiles,
           active,
           async (id, read): Promise<ChannelProfile | null> => {
-            const [stored] = await refreshAccountProfiles(
-              { exactId: id },
-              active,
-              async () => {
-                const profile = await read();
-                return profile ? [profile] : [];
-              },
-            );
-            return stored ?? null;
+            await refreshAccountProfiles({ exactId: id }, active, async () => {
+              const profile = await read();
+              return profile ? [profile] : [];
+            });
+            // Another signed read may have changed visibility while the
+            // committed result was in flight through the native bridge.
+            return accountProfilesFor(accountLifetime.signal).confirmed(id);
           },
         ),
       signal,
