@@ -105,7 +105,7 @@ const inFavorites = () =>
 test("the header and sidebar wait for the catalog, preserve the editor and keep focus on the chosen surface", async () => {
   const { account } = start();
   const user = userEvent.setup();
-  await waitFor(() => expect(star()?.title).toBe(add));
+  await waitFor(() => expect(star()?.dataset.tooltip).toBe(add));
   const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Message #Home…",
   });
@@ -226,7 +226,9 @@ test("opening the same menu retries failed assignments and keeps its focus; 403 
     },
   );
   await waitFor(() =>
-    expect(star()?.title).toBe("Could not load categories: no connection"),
+    expect(star()?.dataset.tooltip).toBe(
+      "Could not load categories: no connection",
+    ),
   );
   const opener = screen.getByRole("button", { name: "Actions for Home" });
   fireEvent.click(opener);
@@ -254,7 +256,7 @@ test("opening the same menu retries failed assignments and keeps its focus; 403 
   );
   fireEvent.click(item);
   await screen.findByText(managed);
-  expect(star()?.title).toBe(managed);
+  expect(star()?.dataset.tooltip).toBe(managed);
   expect(star()?.getAttribute("aria-disabled")).toBe("true");
   expect(account.readManagedChannelCategories).toHaveBeenCalledTimes(3);
   expect(document.activeElement).toBe(opener);
@@ -272,7 +274,7 @@ test("the archive omits the favorite action on the header, row and phone", async
 
 test("a successful late response from a previous team cannot publish a catalog or toast", async () => {
   const { account } = start();
-  await waitFor(() => expect(star()?.title).toBe(add));
+  await waitFor(() => expect(star()?.dataset.tooltip).toBe(add));
   const write = deferred();
   account.moveSidebarChannels.mockReturnValueOnce(write.promise);
   fireEvent.click(screen.getByRole("button", { name: add }));
@@ -303,7 +305,7 @@ test("the normal catalog read on reconnection resolves a changed favorite withou
     .mockImplementation(() => online);
   try {
     const { account, setRemote } = start();
-    await waitFor(() => expect(star()?.title).toBe(add));
+    await waitFor(() => expect(star()?.dataset.tooltip).toBe(add));
     account.moveSidebarChannels.mockImplementationOnce(async () => {
       setRemote(true);
       throw new TypeError("Network", { cause: "network" });
@@ -332,7 +334,7 @@ test("the normal catalog read on reconnection resolves a changed favorite withou
 
 test("refusal or an unconfirmed write that did not apply keeps the previous favorite and waits for a new click", async () => {
   const { account } = start();
-  await waitFor(() => expect(star()?.title).toBe(add));
+  await waitFor(() => expect(star()?.dataset.tooltip).toBe(add));
   const button = screen.getByRole("button", { name: add });
   account.refreshTeamSidebar.mockClear();
   account.moveSidebarChannels.mockRejectedValueOnce(

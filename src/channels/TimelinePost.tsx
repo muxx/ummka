@@ -64,6 +64,13 @@ export function useTimelinePostFormat(
         month: "long",
         timeZone,
       }),
+      titleDate: new Intl.DateTimeFormat(locale, {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+        timeZone,
+      }),
       dayKey: new Intl.DateTimeFormat("sv-SE", {
         day: "2-digit",
         month: "2-digit",
@@ -257,7 +264,7 @@ export function TimelinePost({
   };
   const stampTitle =
     stamp && titleDate
-      ? `${titleDate.format(when)} · ${stamp.label}`
+      ? `${titleDate.format(when)}, ${stamp.label}`
       : undefined;
   const priority = post.outgoing ? undefined : post.displayPriority;
   const open =
@@ -296,7 +303,8 @@ export function TimelinePost({
           <time
             className="timeline-continuation-time"
             dateTime={stamp.dateTime}
-            title={stampTitle}
+            aria-description={stampTitle}
+            data-tooltip={stampTitle}
           >
             {stamp.label}
           </time>
@@ -319,7 +327,11 @@ export function TimelinePost({
             <span className="timeline-bot">{text.bot}</span>
           )}
           {!continuation && stamp && (
-            <time dateTime={stamp.dateTime} title={stampTitle}>
+            <time
+              dateTime={stamp.dateTime}
+              aria-description={stampTitle}
+              data-tooltip={stampTitle}
+            >
               {stamp.label}
             </time>
           )}
@@ -329,7 +341,8 @@ export function TimelinePost({
                 <button
                   type="button"
                   className="own-post-history-link"
-                  title={ownText.history}
+                  aria-description={ownText.history}
+                  data-tooltip={ownText.history}
                   onClick={(event) =>
                     own.start("history", {
                       post,
@@ -355,7 +368,7 @@ export function TimelinePost({
                   type="button"
                   className="timeline-open-thread"
                   aria-label={text.open}
-                  title={text.open}
+                  data-tooltip={text.open}
                   aria-expanded={expanded}
                   onClick={open}
                 >

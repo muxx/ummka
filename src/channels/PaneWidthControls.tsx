@@ -76,7 +76,7 @@ export function PaneSizeToggle() {
       className="channels-icon-action pane-header-action pane-size-toggle"
       data-pane-width-control="right"
       aria-label={label}
-      title={label}
+      data-tooltip={label}
       onClick={(event) => {
         event.currentTarget.focus({ preventScroll: true });
         pane.toggle();
@@ -158,7 +158,8 @@ export function PaneResizer({ pane, range, language, preview, save }: Props) {
       aria-valuemax={range.max}
       aria-valuenow={range.width}
       aria-valuetext={text.size(range.width)}
-      title={text.drag}
+      data-tooltip={text.drag}
+      aria-description={text.drag}
       onPointerDown={(event) => {
         if (!event.isPrimary || event.button !== 0 || drag.current) return;
         event.preventDefault();

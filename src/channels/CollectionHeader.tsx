@@ -23,7 +23,7 @@ export function CollectionHeader({
       type="button"
       className="channels-icon-action pane-header-action collection-close"
       aria-label={closeLabel}
-      title={closeLabel}
+      data-tooltip={closeLabel}
       onClick={close}
     >
       <svg

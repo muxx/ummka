@@ -211,7 +211,7 @@ export function CodeCopy({
             type="button"
             aria-label={words.action}
             aria-disabled={status === "writing" || undefined}
-            title={words.action}
+            data-tooltip={words.action}
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => void write()}
           >

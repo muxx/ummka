@@ -28,7 +28,7 @@ export function ChannelFavoriteStar({ action }: { action: FavoriteControl }) {
       type="button"
       className="channels-icon-action channel-favorite-star"
       aria-label={action.title}
-      title={action.title}
+      data-tooltip={action.title}
       aria-pressed={action.pressed}
       aria-disabled={action.disabled}
       aria-busy={action.busy}
@@ -119,7 +119,7 @@ export function SidebarFavoriteTrigger({
       className="sidebar-favorite-trigger"
       data-sidebar-favorite={channelId}
       aria-label={label}
-      title={label}
+      data-tooltip={label}
       aria-haspopup="dialog"
       aria-expanded={expanded}
       aria-controls={expanded ? menuId : undefined}

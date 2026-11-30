@@ -6873,13 +6873,13 @@ test("choosing own presence with the keyboard keeps the channel draft and return
   await waitFor(() => expect(fixture.writes).toHaveLength(1));
   expect(fixture.reads).toEqual([[userId]]);
   expect(fixture.writes[0].body).toEqual({ user_id: userId, status: "away" });
-  expect(owner.title).toContain("Online");
+  expect(owner.dataset.tooltip).toContain("Online");
   expect(choices.getByRole("status").textContent).toContain("Updating");
   fireEvent.click(away);
   expect(fixture.writes).toHaveLength(1);
   await act(async () => fixture.writes[0].reply(403));
   expect(await choices.findByRole("alert")).toBeTruthy();
-  expect(owner.title).toContain("Online");
+  expect(owner.dataset.tooltip).toContain("Online");
   fireEvent.click(away);
   await waitFor(() => expect(fixture.writes).toHaveLength(2));
   await act(async () => fixture.writes[1].reply());
@@ -7166,7 +7166,7 @@ test("a suspended presence menu aborts its write, disables choices, and waits fo
     visibility.mockReturnValue("visible");
     fireEvent(document, new Event("visibilitychange"));
     await waitFor(() => expect(away.hasAttribute("aria-disabled")).toBe(false));
-    expect(owner.title).toContain("Online");
+    expect(owner.dataset.tooltip).toContain("Online");
     expect(fixture.reads).toEqual([[userId], [userId]]);
   } finally {
     visibility.mockRestore();
@@ -7219,7 +7219,7 @@ test.each(["applied", "previous", "unknown"])(
     expect(fixture.writes).toHaveLength(1);
     if (outcome === "applied") {
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-      expect(owner.title).toContain("Online");
+      expect(owner.dataset.tooltip).toContain("Online");
       expect(document.activeElement).toBe(owner);
       expect(
         screen.getByText("Status is “Online”. Automatic replies turned off."),
@@ -7229,7 +7229,7 @@ test.each(["applied", "previous", "unknown"])(
       expect(document.activeElement).toBe(
         confirm.getByRole("button", { name: "Change to “Online”" }),
       );
-      expect(owner.title).toContain("Out of office");
+      expect(owner.dataset.tooltip).toContain("Out of office");
     } else {
       await waitFor(() =>
         expect(confirm.getByRole("alert").textContent).toContain("unclear"),
@@ -7334,7 +7334,7 @@ test("closing a pending DND returns to the account button while a refusal permit
   expect(enable.getAttribute("aria-disabled")).toBe("true");
   await act(async () => fixture.writes[0].reply(403));
   expect(form.getByRole("alert")).toBeTruthy();
-  expect(owner.title).toContain("Away");
+  expect(owner.dataset.tooltip).toContain("Away");
   fireEvent.click(enable);
   await waitFor(() => expect(fixture.writes).toHaveLength(2));
   fireEvent.click(form.getByRole("button", { name: "Close" }));
@@ -7342,7 +7342,7 @@ test("closing a pending DND returns to the account button while a refusal permit
   expect(document.activeElement).toBe(owner);
   expect(fixture.writes[1].signal.aborted).toBe(true);
   await act(async () => fixture.writes[1].reply());
-  expect(owner.title).toContain("Away");
+  expect(owner.dataset.tooltip).toContain("Away");
 });
 
 test.each([

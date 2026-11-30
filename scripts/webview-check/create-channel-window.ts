@@ -96,7 +96,7 @@ export async function checkCreateChannelWindow(
       popup.queryByRole("listbox", { name: "Access" }) ||
       !first.open ||
       document.activeElement !== access ||
-      access.getAttribute("title") !== "Public" ||
+      access.getAttribute("data-tooltip") !== "Public" ||
       (android && name.value !== "Unsaved channel")
     )
       throw Error(

@@ -171,7 +171,7 @@ export function SearchFileResult({
           }
         />
         <span className="search-result-main">
-          <strong title={name}>
+          <strong data-tooltip={name} data-tooltip-overflow="">
             <bdi>
               <Highlight parts={markedText(name, pattern)} />
             </bdi>
@@ -198,7 +198,7 @@ export function SearchFileResult({
             [where && id, date && `${id}-date`].filter(Boolean).join(" ") ||
             undefined
           }
-          title={text.filePost(name)}
+          data-tooltip={text.filePost(name)}
           aria-disabled={!online}
           onClick={(event) => {
             if (online) open(event.currentTarget);

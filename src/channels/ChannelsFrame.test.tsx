@@ -82,7 +82,7 @@ test("exposes the whole team name and updates the decorative initial in the same
   const props = frame();
   const { rerender } = render(<ChannelsFrame {...props} />);
   const team = screen.getByRole("button", { name: "Switch team, Aurora" });
-  expect(team.title).toBe("Aurora");
+  expect(team.dataset.tooltip).toBe("Aurora");
   expect(team.getAttribute("aria-haspopup")).toBe("dialog");
   const initial = within(team).getByText("A");
   expect(initial.getAttribute("aria-hidden")).toBe("true");
@@ -92,7 +92,7 @@ test("exposes the whole team name and updates the decorative initial in the same
   expect(screen.getByRole("button", { name: `Switch team, ${nextName}` })).toBe(
     team,
   );
-  expect(team.title).toBe(nextName);
+  expect(team.dataset.tooltip).toBe(nextName);
   expect(initial.textContent).toBe("С");
   fireEvent.click(team);
   expect(props.onTeam).toHaveBeenCalledExactlyOnceWith(team);
@@ -498,7 +498,7 @@ test("the account button announces the owner's confirmed status and keeps keyboa
           .querySelector("[data-presence]")
           ?.getAttribute("data-presence"),
       ).toBe(badge);
-      expect(described.title).toBe(`Description retained · ${label}`);
+      expect(described.dataset.tooltip).toBe(`Description retained · ${label}`);
       expect(document.activeElement).toBe(account);
     }
     rerender(

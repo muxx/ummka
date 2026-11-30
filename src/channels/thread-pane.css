@@ -100,15 +100,6 @@
   .thread-follow-toggle[aria-busy="true"]:not([aria-pressed]) {
   color: var(--muted);
 }
-.thread-follow-toggle:focus-visible::after {
-  content: attr(data-follow-tooltip);
-}
-@media (hover: hover) {
-  .thread-follow-toggle:hover::after {
-    content: attr(data-follow-tooltip);
-  }
-}
-.thread-follow-toggle::after,
 .thread-follow-status {
   position: absolute;
   z-index: 3;
@@ -121,15 +112,6 @@
   text-align: start;
   box-shadow: 0 4px 16px rgb(0 0 0 / 12%);
   pointer-events: none;
-}
-.thread-follow-toggle::after {
-  inset-block-start: calc(100% + 3px);
-  inset-inline-end: 0;
-  color: var(--text);
-  inline-size: max-content;
-  max-inline-size: 190px;
-}
-.thread-follow-status {
   inset-block-start: calc(100% + 4px);
   inset-inline-end: 10px;
   max-inline-size: calc(100% - 20px);
@@ -143,10 +125,6 @@
   border: 0;
   overflow: hidden;
   clip-path: inset(50%);
-}
-.thread-follow-slot:has(.thread-follow-status:not(:empty, [data-dismissed]))
-  .thread-follow-toggle::after {
-  content: none;
 }
 @container (width <= 740px) {
   .thread-view-status button {

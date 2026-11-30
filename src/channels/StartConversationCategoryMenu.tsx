@@ -47,7 +47,7 @@ export function StartConversationCategoryMenu({
         type="button"
         className="direct-message-category__trigger channels-icon-action"
         aria-label={text.menu}
-        title={text.menu}
+        data-tooltip={text.menu}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
