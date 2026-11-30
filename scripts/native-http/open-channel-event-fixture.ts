@@ -73,6 +73,12 @@ export function openChannelEventFixture() {
   let separateLatest = false;
   let scenario: "crt" | "flat" | "unread" | "emoji" = "crt";
   const emojiRequests: string[] = [];
+  let emojiReady = false;
+  const expectedEmojiRequests = [
+    "image:aurora2",
+    "image:aurora_night",
+    "name:missing-aurora",
+  ];
   let releaseEmoji: (() => void) | undefined;
   let channelDenied = false;
   let threadReads: { query: string; root: boolean; reply: boolean }[] = [];
@@ -213,22 +219,31 @@ export function openChannelEventFixture() {
         channelDenied = false;
         threadReads = [];
         pendingRootDeletion = false;
-        if (op === "emoji") {
-          const first = row(
-            one,
-            "Северный отчёт :aurora_night: и :wave:. Повтор :aurora_night:.",
-            "",
-            { emojis: [emojiNight, unrelatedEmoji] },
-          );
-          const second = row(
-            reply,
-            "Ответ :aurora_night: и :aurora2:. Неизвестно :missing-aurora:.",
-            one,
-            { emojis: [emojiNight, emojiTwo] },
-          );
-          rows.set(first.id, first);
-          rows.set(second.id, second);
-        }
+        emojiReady = false;
+      } else if (op === "emoji-content") {
+        assert.equal(scenario, "emoji");
+        assert(
+          emojiReady,
+          "The signed CRT window must be ready before exposing emoji",
+        );
+        assert.deepEqual(emojiRequests, []);
+        // The account may use the saved flat policy while opening. Publish the
+        // fixture posts only after the signed CRT history and observer are ready.
+        const first = row(
+          one,
+          "Северный отчёт :aurora_night: и :wave:. Повтор :aurora_night:.",
+          "",
+          { emojis: [emojiNight, unrelatedEmoji] },
+        );
+        const second = row(
+          reply,
+          "Ответ :aurora_night: и :aurora2:. Неизвестно :missing-aurora:.",
+          one,
+          { emojis: [emojiNight, emojiTwo] },
+        );
+        rows.set(first.id, first);
+        rows.set(second.id, second);
+        emit("posted", first);
       } else if (op === "emoji-release") {
         await until(
           () => Boolean(releaseEmoji),
@@ -236,6 +251,14 @@ export function openChannelEventFixture() {
         );
         releaseEmoji?.();
         releaseEmoji = undefined;
+      } else if (op === "emoji-root-rendered") {
+        assert.deepEqual(emojiRequests, ["image:aurora_night"]);
+      } else if (op === "emoji-first-thread-rendered") {
+        await until(
+          () => emojiRequests.includes("name:missing-aurora"),
+          "The first visit never checked the unknown emoji name",
+        );
+        assert.deepEqual([...emojiRequests].sort(), expectedEmojiRequests);
       } else if (op === "reply-diagnostic") {
         assert(detail);
         console.log("Open-channel browser snapshot:", detail);
@@ -264,6 +287,7 @@ export function openChannelEventFixture() {
           await new Promise((r) => setTimeout(r, 8));
         }
         initialReads = reads;
+        if (scenario === "emoji") emojiReady = true;
       } else if (op === "first") {
         const post = row(one, "First event message");
         rows.set(one, post);
@@ -430,11 +454,7 @@ export function openChannelEventFixture() {
           "A deleted reply draft reached POST /posts",
         );
         if (scenario === "emoji") {
-          assert.deepEqual([...emojiRequests].sort(), [
-            "image:aurora2",
-            "image:aurora_night",
-            "name:missing-aurora",
-          ]);
+          assert.deepEqual([...emojiRequests].sort(), expectedEmojiRequests);
           console.log(
             "Signed published inline emoji HTTP",
             JSON.stringify(emojiRequests),

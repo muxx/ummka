@@ -139,6 +139,7 @@ export async function checkOpenChannelEvents(
           );
           await control("ready");
           if (mode === "emoji") {
+            await control("emoji-content");
             const source = await waitFor(() => {
               const row = item("a");
               if (
@@ -182,6 +183,7 @@ export async function checkOpenChannelEvents(
                 }
               }, options);
             await assertImages(source, [":aurora_night:", ":aurora_night:"]);
+            await control("emoji-root-rendered");
             for (let visit = 0; visit < 2; visit++) {
               openThread(source);
               const pane = await room.findByRole(
@@ -202,6 +204,7 @@ export async function checkOpenChannelEvents(
                 return reply;
               }, options);
               await assertImages(row, [":aurora_night:", ":aurora2:"]);
+              if (visit === 0) await control("emoji-first-thread-rendered");
               fireEvent.click(
                 within(pane).getByRole("button", { name: "Close thread" }),
               );
