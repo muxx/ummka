@@ -4,6 +4,7 @@ import {
   Configuration,
   GroupsApi,
   ResponseError,
+  SystemApi,
 } from "../../../vendor/mattermost/index.js";
 
 export async function checkChannelAudience(
@@ -34,6 +35,10 @@ export async function checkChannelAudience(
     (await groupFailure.json()).id,
     "api.channel.channel_member_counts_by_group.license.error",
   );
+  const license = await new SystemApi(
+    new Configuration({ basePath: base, accessToken: reader.token }),
+  ).getClientLicenseRaw({ format: "old" });
+  assert.equal((await license.raw.json()).IsLicensed, "false");
   for (const [credentials, status, code] of [
     [
       new Configuration({ basePath: base }),
@@ -47,7 +52,29 @@ export async function checkChannelAudience(
     ],
   ] as const) {
     const groups = new GroupsApi(credentials);
+    let membershipReads = 0;
+    // The licence gate responds before filtering. Check the URL the SDK is
+    // about to send, then let that same request reach the stock server.
+    const membership = groups.withPreMiddleware(async ({ url, init }) => {
+      const request = new URL(url);
+      assert.equal(request.origin + request.pathname, `${base}/api/v4/groups`);
+      assert.equal(init.method, "GET");
+      assert.deepEqual([...request.searchParams].sort(), [
+        ["filter_allow_reference", "true"],
+        ["filter_has_member", reader.id],
+        ["page", "0"],
+        ["per_page", "60"],
+      ]);
+      membershipReads++;
+    });
     for (const request of [
+      () =>
+        membership.getGroups({
+          filterHasMember: reader.id,
+          page: 0,
+          perPage: 60,
+          filterAllowReference: true,
+        }),
       () =>
         groups.getGroups({
           q: "qa",
@@ -78,6 +105,7 @@ export async function checkChannelAudience(
       assert.equal(failure.status, status);
       assert.equal((await failure.json()).id, code);
     }
+    assert.equal(membershipReads, 1);
   }
   const baseline = {
     channelId: dm.id,

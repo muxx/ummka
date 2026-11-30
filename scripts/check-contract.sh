@@ -305,6 +305,9 @@ for (const group of matches) {
 }
 // @ts-expect-error A textual flag would change the wire representation.
 mentionGroups.getGroups({ filterAllowReference: "true" });
+(await mentionGroups.getGroups({ filterHasMember: "member", page: 0, perPage: 60 }))[0]?.name satisfies string | undefined;
+// @ts-expect-error Membership filtering expects a user ID.
+mentionGroups.getGroups({ filterHasMember: 123 });
 import type { Role, RolesApi } from "./compiled/index.js";
 declare const roles: RolesApi;
 const assigned = await roles.getRolesByNames({ requestBody: ["channel_user", "team_guest"] });

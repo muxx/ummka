@@ -11,6 +11,7 @@ export interface GetGroupsRequest {
     notAssociatedToChannel?: string;
     since?: number;
     filterAllowReference?: boolean;
+    filterHasMember?: string;
 }
 export interface GetGroupsAssociatedToChannelsByTeamRequest {
     teamId: string;
