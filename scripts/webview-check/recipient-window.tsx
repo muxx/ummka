@@ -152,7 +152,8 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
         throw Error("Recipient window lost the original draft");
     });
     openChannelNavigation(host, "Channels");
-    await ui.findByRole("button", { name: "fixture-author" });
+    const navigation = within(ui.getByRole("navigation", { name: "Channels" }));
+    await navigation.findByRole("button", { name: "fixture-author" });
     await verifyGroup();
     await verifyParticipantBack();
     await press("recipient-picker-complete");
