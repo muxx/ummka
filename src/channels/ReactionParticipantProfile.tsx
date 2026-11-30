@@ -26,6 +26,11 @@ const copy = {
     failed: "Couldn’t load the profile",
     retry: "Retry",
     message: "Send message",
+    check: "Check",
+    checking: "Checking the conversation…",
+    unconfirmed: "Couldn’t confirm that the conversation was created.",
+    checkFailed: "Couldn’t check whether the conversation was created.",
+    noConversation: "The conversation isn’t in the updated list.",
   },
   ru: {
     offline: "Нет связи",
@@ -36,6 +41,11 @@ const copy = {
     failed: "Не удалось загрузить профиль",
     retry: "Повторить",
     message: "Написать сообщение",
+    check: "Проверить",
+    checking: "Проверяем беседу…",
+    unconfirmed: "Не удалось подтвердить создание беседы",
+    checkFailed: "Не удалось проверить, появилась ли беседа",
+    noConversation: "Беседы пока нет в обновлённом списке",
   },
 };
 const loading = { status: "loading", value: null } as const;
@@ -75,7 +85,8 @@ export function ReactionParticipantProfile({
   const recipientText = startConversationCopy[language];
   const body = useRef<HTMLDivElement>(null);
   const actionButton = useRef<HTMLButtonElement>(null);
-  const focusUnavailable = useRef(false);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const focusAfterRead = useRef<"heading" | "message">(undefined);
   const [observation, setObservation] = useState<Observation>();
   const onlineAtOpen = useEffectEvent(() => online);
   useLayoutEffect(() => {
@@ -88,9 +99,15 @@ export function ReactionParticipantProfile({
   const subscribe = useCallback(
     (notify: () => void) =>
       observation?.subscribe(() => {
-        focusUnavailable.current =
-          profileUnavailable(observation.getSnapshot()) &&
-          actionButton.current === document.activeElement;
+        const next = observation.getSnapshot();
+        const focused = document.activeElement;
+        if (
+          profileUnavailable(next) &&
+          (actionButton.current === focused || retryButton.current === focused)
+        )
+          focusAfterRead.current = "heading";
+        else if (next.status === "ready" && retryButton.current === focused)
+          focusAfterRead.current = "message";
         notify();
       }) ?? (() => {}),
     [observation],
@@ -118,13 +135,30 @@ export function ReactionParticipantProfile({
   const person = profile.value;
   const unavailable = profileUnavailable(profile);
   useLayoutEffect(() => {
-    if (!unavailable || !focusUnavailable.current) return;
+    const next = focusAfterRead.current;
+    if (
+      (next === "heading" && !unavailable) ||
+      (next === "message" && profile.status !== "ready")
+    )
+      return;
+    focusAfterRead.current = undefined;
+    if (!next) return;
     const heading = body.current?.querySelector("h3");
-    if (heading) {
-      heading.tabIndex = -1;
-      heading.focus({ preventScroll: true });
+    if (heading) heading.tabIndex = -1;
+    const target =
+      next === "message" ? (actionButton.current ?? heading) : heading;
+    target?.focus({ preventScroll: true });
+  }, [profile.status, unavailable]);
+  const [retrying, setRetrying] = useState(false);
+  async function retryProfile() {
+    if (retrying || !online || !observation) return;
+    setRetrying(true);
+    try {
+      await observation.retry(true);
+    } finally {
+      setRetrying(false);
     }
-  }, [unavailable]);
+  }
   const failed = profile.status === "storage" || profile.status === "network";
   const name =
     person && !unavailable
@@ -152,6 +186,7 @@ export function ReactionParticipantProfile({
     directory: destination.directory,
     refresh: destination.refresh,
     sessionIssue: destination.sessionIssue,
+    checkUnconfirmedDirect: true,
     choose(room) {
       dismiss();
       destination.choose(room, null);
@@ -163,12 +198,25 @@ export function ReactionParticipantProfile({
   }, [unavailable, stop]);
   const busy = opening.kind === "creating" || opening.kind === "checking";
   const actionable = Boolean(name && online && !busy);
-  const action =
-    opening.kind === "missing" ? recipientText.reopen : text.message;
+  const unconfirmed =
+    (opening.kind === "missing" || opening.kind === "checking") &&
+    "recipientId" in opening.target;
+  const action = unconfirmed
+    ? text.check
+    : opening.kind === "missing"
+      ? recipientText.reopen
+      : text.message;
   const progress = {
     creating: recipientText.creating,
-    checking: recipientText.adding,
-    missing: recipientText.refreshFailed,
+    checking: unconfirmed ? text.checking : recipientText.adding,
+    missing:
+      unconfirmed && opening.kind === "missing"
+        ? opening.outcome === "absent"
+          ? text.noConversation
+          : opening.outcome === "unavailable"
+            ? text.checkFailed
+            : text.unconfirmed
+        : recipientText.refreshFailed,
     pick: opening.kind === "pick" ? opening.problem : undefined,
   }[opening.kind];
   return (
@@ -194,11 +242,14 @@ export function ReactionParticipantProfile({
             {action}
           </button>
           {progress && <p role="status">{progress}</p>}
-          {failed && online && (
+          {(failed || retrying) && (
             <button
               type="button"
+              ref={retryButton}
               className="reaction-profile-retry"
-              onClick={() => void observation?.retry(true)}
+              aria-disabled={retrying || !online || undefined}
+              aria-busy={retrying || undefined}
+              onClick={() => void retryProfile()}
             >
               {text.retry}
             </button>

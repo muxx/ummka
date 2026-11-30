@@ -14,20 +14,31 @@ import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { type WorkspaceRead, workspaceFailure } from "./workspace-data.ts";
 
 type Destination = { channelId: string; channelKind: "D" | "G" };
+type Verification = Destination | { recipientId: string };
 type Directory = WorkspaceRead<TeamSidebar>;
 type Room = TeamSidebar["data"]["channels"][number];
 type Opening =
   | { kind: "pick"; problem?: string }
   | { kind: "creating" }
-  | { kind: "checking"; target: Destination; before: Directory }
-  | { kind: "missing"; target: Destination };
+  | { kind: "checking"; target: Verification; before: Directory }
+  | {
+      kind: "missing";
+      target: Verification;
+      outcome?: "absent" | "unavailable";
+    };
 
-function confirmedRoom(directory: Directory, target: Destination) {
+function confirmedRoom(
+  directory: Directory,
+  target: Verification,
+  userId: string,
+) {
   return directory.value?.data.channels.find(
     (room) =>
-      room.id === target.channelId &&
-      room.kind === target.channelKind &&
-      room.deleteAt === 0,
+      room.deleteAt === 0 &&
+      ("recipientId" in target
+        ? room.kind === "D" &&
+          directPartnerId(room.name, userId) === target.recipientId
+        : room.id === target.channelId && room.kind === target.channelKind),
   );
 }
 
@@ -41,6 +52,7 @@ export function useRecipientConversationOpening({
   sessionIssue,
   language,
   regroup = false,
+  checkUnconfirmedDirect = false,
 }: {
   account: Pick<WorkspaceConnection, "openRecipientConversation">;
   userId: string;
@@ -50,6 +62,7 @@ export function useRecipientConversationOpening({
   sessionIssue: (issue: "session" | "unauthorized") => void;
   language: EntryLanguage;
   regroup?: boolean;
+  checkUnconfirmedDirect?: boolean;
 }) {
   const text = startConversationCopy[language];
   const creating = useRef<AbortController | null>(null);
@@ -87,14 +100,25 @@ export function useRecipientConversationOpening({
       return;
     const { target } = opening;
     const room =
-      directory.status === "ready" && confirmedRoom(directory, target);
+      directory.status === "ready" && confirmedRoom(directory, target, userId);
     if (room) navigate(room);
-    else setOpening({ kind: "missing", target });
-  }, [directory, opening]);
+    else
+      setOpening({
+        kind: "missing",
+        target,
+        outcome: directory.status === "ready" ? "absent" : "unavailable",
+      });
+  }, [directory, opening, userId]);
 
-  function check(target: Destination) {
+  function check(target: Verification) {
     setOpening({ kind: "checking", target, before: currentDirectory.current });
     refresh();
+  }
+
+  function uncertain(ids: string[]) {
+    if (checkUnconfirmedDirect && ids.length === 1)
+      setOpening({ kind: "missing", target: { recipientId: ids[0] } });
+    else setOpening({ kind: "pick", problem: text.unknown });
   }
 
   async function open(ids: string[]) {
@@ -106,12 +130,7 @@ export function useRecipientConversationOpening({
     }
     const existing =
       ids.length === 1 &&
-      currentDirectory.current.value?.data.channels.find(
-        (room) =>
-          room.kind === "D" &&
-          room.deleteAt === 0 &&
-          directPartnerId(room.name, userId) === ids[0],
-      );
+      confirmedRoom(currentDirectory.current, { recipientId: ids[0] }, userId);
     if (existing) {
       accepted(existing);
       return;
@@ -126,28 +145,27 @@ export function useRecipientConversationOpening({
       );
       if (controller.signal.aborted) return;
       if (result.kind === "applied") {
-        const room = confirmedRoom(currentDirectory.current, result);
+        const room = confirmedRoom(currentDirectory.current, result, userId);
         if (room) accepted(room);
         else check(result);
       } else if (result.kind === "unauthorized") sessionIssue("unauthorized");
+      else if (result.kind === "unconfirmed") uncertain(ids);
       else {
-        const refusal = result.kind === "refused" && result.refusal.message;
+        const refusal = result.refusal.message;
         setOpening({
           kind: "pick",
           problem: refusal
             ? regroup
               ? text.regroup.refused(refusal)
               : refusal
-            : result.kind === "refused"
-              ? text.createFailed
-              : text.unknown,
+            : text.createFailed,
         });
       }
     } catch (error) {
       if (controller.signal.aborted) return;
       const issue = workspaceFailure(error, "network");
       if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
-      else setOpening({ kind: "pick", problem: text.unknown });
+      else uncertain(ids);
     } finally {
       if (creating.current === controller) creating.current = null;
     }

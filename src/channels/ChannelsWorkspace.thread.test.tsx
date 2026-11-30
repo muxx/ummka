@@ -4628,6 +4628,55 @@ test.each([403, 404])(
   },
 );
 
+test.each([403, 404])(
+  "profile retry remains focused until a confirmed %s transfers focus to the status",
+  async (status) => {
+    const person = channelProfile({
+      id: foreign,
+      username: "known",
+      firstName: "Known person",
+    });
+    const account = mount(true, true, {
+      rootAuthor: foreign,
+      directProfile: person,
+      directoryPermissions: ["add_reaction", "remove_reaction"],
+      reactions: [fixtureReaction(root.id, "heart", foreign)],
+    });
+    const pending = deferred<typeof person>();
+    account.refreshVisiblePerson
+      .mockRejectedValueOnce(
+        new FetchError(new TypeError("fixture connection interrupted")),
+      )
+      .mockReturnValueOnce(pending.promise);
+    fireEvent.keyDown(
+      await screen.findByRole("button", { name: /^Reaction heart/ }),
+      { key: "F10", shiftKey: true },
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Known person @known" }),
+    );
+    const profile = within(screen.getByRole("dialog", { name: "Profile" }));
+    const retry = await profile.findByRole("button", {
+      name: "Retry",
+    });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(profile.getByRole("button", { name: "Retry" })).toBe(retry);
+    expect(document.activeElement).toBe(retry);
+    expect(retry.getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(retry);
+    expect(account.refreshVisiblePerson).toHaveBeenCalledTimes(2);
+    await act(async () =>
+      pending.reject(new ResponseError(new Response(null, { status }))),
+    );
+    expect(profile.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(document.activeElement).toBe(
+      profile.getByRole("heading", { name: "Profile unavailable" }),
+    );
+    expect(profile.queryByText("@known")).toBeNull();
+  },
+);
+
 test("the cold own row keeps the profile empty offline and retiring the account closes the stack", async () => {
   const account = mount(true, false, {
     directoryPermissions: ["add_reaction", "remove_reaction"],
@@ -4768,6 +4817,122 @@ test("the participant card opens a newly confirmed direct conversation with a re
   expect(account.openRecipientConversation).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
 });
+
+test.each(["received", "disconnected", "absent", "cancelled"])(
+  "a lost direct message receipt can only read the exact recipient (%s)",
+  async (outcome) => {
+    const person = channelProfile({
+      id: foreign,
+      username: "chosen-peer",
+      firstName: "Same Reader",
+    });
+    const account = mount(true, true, {
+      rootAuthor: foreign,
+      directProfile: person,
+      directoryPermissions: ["add_reaction", "remove_reaction"],
+      reactions: [fixtureReaction(root.id, "heart", foreign)],
+    });
+    account.refreshVisiblePerson.mockResolvedValue(person);
+    fireEvent.keyDown(
+      await screen.findByRole("button", { name: /^Reaction heart/ }),
+      {
+        key: "F10",
+        shiftKey: true,
+      },
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Same Reader @chosen-peer" }),
+    );
+    const profile = within(screen.getByRole("dialog", { name: "Profile" }));
+    const local = await account.readTeamSidebar();
+    const row = local.data.channels.find(
+      (room: ReturnType<typeof projectTeamSidebar>["channels"][number]) =>
+        room.id === design,
+    );
+    const otherRoom = {
+      ...row,
+      id: "w".repeat(26),
+      kind: "D",
+      displayName: "Same Reader",
+      name: ["n".repeat(26), userId].sort().join("__"),
+    };
+    const exactRoomId = "e".repeat(26);
+    const correctRoom = {
+      ...row,
+      id: exactRoomId,
+      kind: "D",
+      displayName: "Same Reader",
+      name: [userId, foreign].sort().join("__"),
+    };
+    let appliedOnServer = false;
+    account.openRecipientConversation.mockImplementation(async () => {
+      appliedOnServer = outcome !== "absent";
+      if (outcome === "disconnected")
+        throw new FetchError(new TypeError("server response lost"));
+      return { kind: "unconfirmed" };
+    });
+    fireEvent.click(profile.getByRole("button", { name: "Send message" }));
+    const check = await profile.findByRole("button", { name: "Check" });
+    expect(account.openRecipientConversation).toHaveBeenCalledWith(
+      [foreign],
+      expect.any(AbortSignal),
+    );
+    expect(
+      profile.getByText("Couldn’t confirm that the conversation was created."),
+    ).toBeTruthy();
+    expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+    account.refreshTeamSidebar.mockClear();
+    const publish = deferred<void>();
+    if (outcome !== "cancelled") publish.resolve();
+    account.refreshTeamSidebar.mockImplementation(async () => {
+      await publish.promise;
+      account.readTeamSidebar.mockResolvedValue({
+        ...local,
+        data: {
+          ...local.data,
+          channels: [
+            ...local.data.channels,
+            otherRoom,
+            ...(appliedOnServer ? [correctRoom] : []),
+          ],
+        },
+      });
+      return true;
+    });
+    fireEvent.click(check);
+    await waitFor(() =>
+      expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(1),
+    );
+    if (outcome === "absent") {
+      await profile.findByText("The conversation isn’t in the updated list.");
+      expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+      fireEvent.click(profile.getByRole("button", { name: "Check" }));
+      await waitFor(() =>
+        expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(2),
+      );
+      await profile.findByText("The conversation isn’t in the updated list.");
+      expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+    } else if (outcome === "cancelled") {
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(
+        screen.getByRole("dialog", { name: "Reaction participants" }),
+      ).toBeTruthy();
+      await act(async () => publish.resolve());
+      expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+      expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+    } else {
+      await waitFor(() =>
+        expect(account.selectSidebarChannel).toHaveBeenCalledWith(
+          team.id,
+          exactRoomId,
+        ),
+      );
+      expect(account.selectSidebarChannel).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+    }
+    expect(account.openRecipientConversation).toHaveBeenCalledTimes(1);
+  },
+);
 
 test("offline reactions retain the stored count without issuing a request", async () => {
   const account = mount(true, false, {
