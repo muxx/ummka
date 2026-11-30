@@ -33,6 +33,7 @@ function runBrowserTimeline(
       if (args[1] === "am") return "Status: ok";
       if (args[1] === "pidof") return "125";
       assert.equal(args[0], "logcat");
+      assert.ok(args.includes("--pid=125"));
       const [elapsed, log] =
         timeline.shift() ?? assert.fail("checker read past the final poll");
       now = elapsed;
@@ -225,6 +226,125 @@ test("even continuous Android progress has a total time limit", async (t) => {
       [240_000, "UMMKA_WEBVIEW_CHECK browser-checked"],
     ]),
     /timed out after 240000 ms/u,
+  );
+});
+
+const signedCheckpoint = trace("completed recipient-window");
+const browserStart = trace("started browser-workspace-back");
+const viewerReady = "UMMKA_WEBVIEW_CHECK viewer-started";
+
+test("signed account and Browser-to-viewer checks each get a bounded phase in the same process", async (t) => {
+  assert.equal(
+    await runBrowserTimeline(
+      t,
+      [
+        [45_000, trace("completed channel-timeline")],
+        [90_000, trace("completed signed-open-working-drafts")],
+        [122_000, [signedCheckpoint, browserStart].join("\n")],
+        [165_000, trace("completed return-from-quick-switch")],
+        [205_000, trace("completed team-choice-native-back")],
+        [239_162, trace("started own-published-reply")],
+        [244_000, trace("completed own-published-reply")],
+        [270_000, trace("completed seed-offline-registry")],
+        [274_000, viewerReady],
+      ],
+      "viewer-started",
+    ),
+    "125",
+  );
+});
+
+test("a started signed checkpoint cannot rescue a stalled first phase", async (t) => {
+  const started = trace("started recipient-window");
+  await assert.rejects(
+    runBrowserTimeline(
+      t,
+      [
+        [40_000, started],
+        [104_999, started],
+        [105_000, [started, signedCheckpoint, browserStart].join("\n")],
+      ],
+      "viewer-started",
+    ),
+    /timed out after 105000 ms; started browser-workspace-back/u,
+  );
+});
+
+test("replayed signed checkpoint and browser start cannot rescue a stalled second phase", async (t) => {
+  const log = [signedCheckpoint, browserStart].join("\n");
+  await assert.rejects(
+    runBrowserTimeline(
+      t,
+      [
+        [45_000, trace("completed channel-timeline")],
+        [92_000, log],
+        [156_999, log],
+        [157_000, [log, viewerReady].join("\n")],
+      ],
+      "viewer-started",
+    ),
+    /timed out after 157000 ms; started browser-workspace-back/u,
+  );
+});
+
+test("the viewer marker cannot skip the signed checkpoint or unfinished browser checks", async (t) => {
+  await assert.rejects(
+    runBrowserTimeline(t, [[1000, viewerReady]], "viewer-started"),
+    /viewer started before the signed and browser checks completed/u,
+  );
+  await assert.rejects(
+    runBrowserTimeline(
+      t,
+      [[1000, [signedCheckpoint, viewerReady].join("\n")]],
+      "viewer-started",
+    ),
+    /viewer started before the signed and browser checks completed/u,
+  );
+});
+
+test("later log records cannot authorize a viewer result issued too early", async (t) => {
+  const seeded = trace("completed seed-offline-registry");
+  for (const log of [
+    [seeded, signedCheckpoint, viewerReady],
+    [signedCheckpoint, viewerReady, seeded],
+  ]) {
+    await assert.rejects(
+      runBrowserTimeline(t, [[1000, log.join("\n")]], "viewer-started"),
+      /viewer started before the signed and browser checks completed/u,
+    );
+  }
+});
+
+test("continuous progress remains bounded before and after the signed checkpoint", async (t) => {
+  await assert.rejects(
+    runBrowserTimeline(
+      t,
+      [
+        [45_000, trace("completed channel-timeline")],
+        [90_000, trace("completed result-traversal")],
+        [135_000, trace("started recipient-window")],
+        [180_000, signedCheckpoint],
+      ],
+      "viewer-started",
+    ),
+    /timed out after 180000 ms/u,
+  );
+  await assert.rejects(
+    runBrowserTimeline(
+      t,
+      [
+        [45_000, signedCheckpoint],
+        [90_000, browserStart],
+        [135_000, trace("completed team-choice-native-back")],
+        [180_000, trace("completed own-published-reply")],
+        [
+          225_000,
+          [trace("completed seed-offline-registry"), viewerReady].join("\n"),
+        ],
+      ],
+      "viewer-started",
+    ),
+    /timed out after 225000 ms/u,
   );
 });
 
