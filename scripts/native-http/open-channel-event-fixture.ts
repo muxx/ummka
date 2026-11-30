@@ -80,6 +80,7 @@ export function openChannelEventFixture() {
     "name:missing-aurora",
   ];
   let releaseEmoji: (() => void) | undefined;
+  let releaseMissingEmoji: (() => void) | undefined;
   let channelDenied = false;
   let threadReads: { query: string; root: boolean; reply: boolean }[] = [];
   let pendingRootDeletion = false;
@@ -255,10 +256,14 @@ export function openChannelEventFixture() {
         assert.deepEqual(emojiRequests, ["image:aurora_night"]);
       } else if (op === "emoji-first-thread-rendered") {
         await until(
-          () => emojiRequests.includes("name:missing-aurora"),
+          () => Boolean(releaseMissingEmoji),
           "The first visit never checked the unknown emoji name",
         );
         assert.deepEqual([...emojiRequests].sort(), expectedEmojiRequests);
+      } else if (op === "emoji-release-missing") {
+        assert(releaseMissingEmoji, "Missing emoji response was not held");
+        releaseMissingEmoji();
+        releaseMissingEmoji = undefined;
       } else if (op === "reply-diagnostic") {
         assert(detail);
         console.log("Open-channel browser snapshot:", detail);
@@ -490,17 +495,23 @@ export function openChannelEventFixture() {
         assert.equal(req.method, "GET");
         if (path.startsWith("emoji/name/")) {
           const name = path.slice("emoji/name/".length);
-          emojiRequests.push(`name:${name}`);
+          const request = `name:${name}`;
+          const hold =
+            name === "missing-aurora" && !emojiRequests.includes(request);
+          emojiRequests.push(request);
           const identity = [emojiNight, emojiTwo, unrelatedEmoji].find(
             (entry) => entry.name === name,
           );
           if (identity) return send(identity);
-          res.writeHead(404, { "content-type": "application/json" }).end(
-            JSON.stringify({
-              id: "app.emoji.get_by_name.no_result",
-              status_code: 404,
-            }),
-          );
+          const missing = () =>
+            res.writeHead(404, { "content-type": "application/json" }).end(
+              JSON.stringify({
+                id: "app.emoji.get_by_name.no_result",
+                status_code: 404,
+              }),
+            );
+          if (hold) releaseMissingEmoji = missing;
+          else missing();
           return true;
         }
         const identity = [emojiNight, emojiTwo, unrelatedEmoji].find(
