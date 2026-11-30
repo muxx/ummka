@@ -3490,6 +3490,8 @@ export function webviewServers(
           "recipient-picker-ime-back",
           "presence-back",
           "recipient-picker-back",
+          "reaction-profile-back-list",
+          "reaction-profile-back-post",
           "recipient-picker-confirm",
           "recipient-picker-complete",
           "first-team-empty",
@@ -3708,7 +3710,11 @@ export function webviewServers(
       assert(tap && point && directoryImeSteps[directoryImeStep] === step);
       if (!(await press(() => tap(Number(point[1]), Number(point[2]))))) return;
       directoryImeStep++;
-    } else if (step === "recipient-picker-back") {
+    } else if (
+      step === "recipient-picker-back" ||
+      step === "reaction-profile-back-list" ||
+      step === "reaction-profile-back-post"
+    ) {
       assert(pressWorkspaceBack);
       if (!(await press(pressWorkspaceBack))) return;
     } else if (

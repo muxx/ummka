@@ -3109,6 +3109,12 @@ export function ChannelsWorkspace({
       const name = author(id)?.name;
       return name && profile ? { name, username: profile.username } : undefined;
     },
+    profileDestination: {
+      format: settings?.nameFormat ?? "username",
+      directory: directory.state,
+      refresh: directory.retry,
+      choose: (room, origin) => chooseKnownConversation(room.id, origin, room),
+    },
     sessionIssue,
   });
   const ownPublished = useOwnPublishedPost({

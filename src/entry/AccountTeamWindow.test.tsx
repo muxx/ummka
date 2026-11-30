@@ -199,25 +199,33 @@ test("refreshes command catalog once for the chosen team and cancels the precedi
   connection.refreshCommandCatalog.mockReturnValueOnce(oldCatalog.promise);
   render(view());
   await screen.findByRole("button", { name: "Открыта Альфа" });
-  expect(connection.refreshCommandCatalog).toHaveBeenCalledExactlyOnceWith(
-    first.id,
-    expect.any(AbortSignal),
+  await waitFor(() =>
+    expect(connection.refreshCommandCatalog).toHaveBeenCalledExactlyOnceWith(
+      first.id,
+      expect.any(AbortSignal),
+    ),
   );
   const previous = connection.refreshCommandCatalog.mock
     .calls[0][1] as AbortSignal;
+  expect(previous.aborted).toBe(false);
   connection.readJoinedTeams.mockResolvedValue({
     teams,
     selectedTeam: second.id,
   });
   fireEvent.click(screen.getByRole("button", { name: "Бета" }));
   await screen.findByRole("button", { name: "Открыта Бета" });
+  await waitFor(() =>
+    expect(connection.refreshCommandCatalog).toHaveBeenNthCalledWith(
+      2,
+      second.id,
+      expect.any(AbortSignal),
+    ),
+  );
   expect(previous.aborted).toBe(true);
-  expect(
-    connection.refreshCommandCatalog.mock.calls.map(([team]) => team),
-  ).toEqual([first.id, second.id]);
   await act(async () =>
     oldCatalog.reject(new ResponseError(new Response(null, { status: 401 }))),
   );
+  expect(connection.refreshCommandCatalog).toHaveBeenCalledTimes(2);
   expect(connection.signOutOnDevice).not.toHaveBeenCalled();
 });
 

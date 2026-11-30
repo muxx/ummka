@@ -318,3 +318,84 @@ button.post-reaction,
     min-block-size: 44px;
   }
 }
+
+.post-reaction-people[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.post-reaction-people-heading,
+.post-reaction-people-tabs {
+  flex: none;
+}
+.post-reaction-people-rows {
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.post-reaction-people li:has(> button) {
+  padding: 0;
+}
+.post-reaction-people li > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  min-block-size: inherit;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 8px;
+  text-align: start;
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  cursor: pointer;
+}
+.post-reaction-people li > button:focus-visible {
+  outline-offset: -3px;
+}
+@media (hover: hover) {
+  .post-reaction-people li > button:hover {
+    background: var(--row-hover);
+  }
+}
+.reaction-profile-dialog::backdrop {
+  background: #06183966;
+}
+.reaction-profile-dialog .directory-join-close {
+  flex: none;
+  font-size: 1.25rem;
+}
+.reaction-profile-body {
+  display: grid;
+  gap: 14px;
+  min-block-size: 0;
+  padding: 8px var(--dialog-inset) 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.reaction-profile-body > p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+.reaction-profile-message,
+.reaction-profile-retry {
+  min-block-size: 30px;
+  padding: 7px 11px;
+  border: 0;
+  border-radius: 7px;
+  font-size: 0.81rem;
+  font-weight: 650;
+  color: var(--on-accent);
+  background: var(--accent);
+}
+.reaction-profile-message[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.65;
+}
+.reaction-profile-retry {
+  justify-self: start;
+  color: var(--accent);
+  background: transparent;
+}

@@ -35,6 +35,7 @@ export function recipientWindowFixture() {
     display_name: "fixture-author, north, south",
     message: "Original group history",
     postId: "a".repeat(26),
+    reactor: peer,
   };
   const changed = {
     id: "z".repeat(26),
@@ -83,6 +84,11 @@ export function recipientWindowFixture() {
           TeammateNameDisplay: "username",
           FeatureFlagEnableSharedChannelsDMs: "true",
         });
+      }
+      if (path === `users/${peer}`) {
+        assert.equal(req.method, "GET");
+        assert.equal(url.search, "");
+        return send(people[1]);
       }
       if (path === "users") {
         assert.equal(req.method, "GET");
@@ -279,6 +285,7 @@ export function recipientWindowFixture() {
         1,
       );
       assert.equal(visits.filter((path) => path === "users/search").length, 1);
+      assert.equal(visits.filter((path) => path === `users/${peer}`).length, 1);
       assert.ok(
         visits.includes(remoteCheck),
         "Recipient picker did not check the remote recipient",
