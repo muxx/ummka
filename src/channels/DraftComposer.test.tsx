@@ -674,6 +674,7 @@ test("Enter on a quick emoji in a thread reacts to its latest reply and clears o
     readThreadPage: vi
       .fn()
       .mockResolvedValue({ kind: "page", root, replies: [reply], next: null }),
+    lifetime: new AbortController().signal,
     readSavedProfiles: vi
       .fn()
       .mockResolvedValue({ profiles: {}, usernames: {} }),

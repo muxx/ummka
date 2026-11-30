@@ -151,9 +151,12 @@ test("ignores a previous person and previous account after a new selection and r
       ([, signal]) => signal?.aborted,
     ),
   ).toBe(true);
-  expect(
-    authorsFor(old.account).select([first.id, second.id])().get(first.id),
-  ).toBe(first);
+  expect(authorsFor(old.account).select([first.id, second.id])()).toEqual(
+    new Map([
+      [first.id, null],
+      [second.id, null],
+    ]),
+  );
   currentView.close();
 });
 

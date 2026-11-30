@@ -20,7 +20,7 @@ import { authorsFor } from "./warm-author-profiles.ts";
 type ThreadAccount = Parameters<typeof openWithProfiles>[0];
 function openThreadReplyWindow(
   account: Pick<ThreadAccount, "readThreadPage"> &
-    Partial<Pick<ThreadAccount, "readSavedProfiles">>,
+    Partial<Pick<ThreadAccount, "lifetime" | "readSavedProfiles">>,
   ...position: Parameters<typeof openWithProfiles> extends [
     unknown,
     ...infer Args,
@@ -30,6 +30,7 @@ function openThreadReplyWindow(
 ) {
   return openWithProfiles(
     {
+      lifetime: new AbortController().signal,
       readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
       ...account,
     },
@@ -269,6 +270,7 @@ test("publishes replies with only one local batch for the unknown visible author
         hidden,
       ]),
     ),
+    lifetime: new AbortController().signal,
     readSavedProfiles: vi.fn(() => stored.promise),
   };
   const authors = authorsFor(account);
@@ -322,6 +324,7 @@ test("a later profile receipt and a reply deletion stay effective during a held 
   const account = {
     readThreadPage: async () =>
       page([{ ...local("b", 130), userId: diskAuthor }, removed]),
+    lifetime: new AbortController().signal,
     readSavedProfiles: vi.fn(() => stored.promise),
   };
   const reader = openWithProfiles(account, scope);
@@ -357,6 +360,7 @@ test.each(["close", "forbidden"] as const)(
     const account = {
       readThreadPage: async () =>
         page([{ ...local("b", 130), userId: diskAuthor }]),
+      lifetime: new AbortController().signal,
       readSavedProfiles: vi.fn(() => stored.promise),
     };
     const reader = openWithProfiles(account, scope);
@@ -379,6 +383,7 @@ test("keeps accepted replies when local profiles are unavailable and stops on ac
   const degraded = openWithProfiles(
     {
       readThreadPage,
+      lifetime: new AbortController().signal,
       readSavedProfiles: vi
         .fn()
         .mockRejectedValue("history_storage_unavailable"),
@@ -393,6 +398,7 @@ test("keeps accepted replies when local profiles are unavailable and stops on ac
   const retired = openWithProfiles(
     {
       readThreadPage,
+      lifetime: new AbortController().signal,
       readSavedProfiles: vi.fn().mockRejectedValue("session_unavailable"),
     },
     scope,

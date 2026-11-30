@@ -106,6 +106,7 @@ test.each([true, false])(
       readJoinedTeams: async () => ({ teams: [], selectedTeam: null }),
       refreshJoinedTeams: async () => true,
       subscribeToWorkspacePreferences: () => () => {},
+      lifetime: new AbortController().signal,
       readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
       readWorkspaceSettings: async () => ({ preferences: null, server: null }),
       refreshWorkspaceServerPolicy: async () => false,
@@ -148,6 +149,7 @@ test("the empty first choice returns from saved servers to the same account and 
     readJoinedTeams: async () => ({ teams: [], selectedTeam: null }),
     refreshJoinedTeams: async () => true,
     subscribeToWorkspacePreferences: () => () => {},
+    lifetime: new AbortController().signal,
     readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
     readWorkspaceSettings: async () => ({ preferences: null, server: null }),
     refreshWorkspaceServerPolicy: async () => false,
@@ -254,6 +256,7 @@ test.each([true, false])(
       readJoinedTeams: async () => ({ teams: [], selectedTeam: null }),
       refreshJoinedTeams: async () => true,
       subscribeToWorkspacePreferences: () => () => {},
+      lifetime: new AbortController().signal,
       readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
       readWorkspaceSettings: async () => ({ preferences: null, server: null }),
       refreshWorkspaceServerPolicy: async () => false,
@@ -615,6 +618,7 @@ function offlineWorkspace() {
       firstInaccessiblePostTime: 0,
     })),
     refreshChannelHistory: vi.fn(),
+    lifetime: new AbortController().signal,
     readSavedProfiles: vi.fn(
       async (_query: { ids: readonly string[] }): Promise<SavedProfiles> => ({
         profiles: {},

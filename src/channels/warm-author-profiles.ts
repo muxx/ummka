@@ -4,7 +4,7 @@ import { workspaceFailure } from "./workspace-data.ts";
 
 type ProfileReader = Pick<
   Awaited<ReturnType<typeof openAccountRestConnection>>,
-  "readSavedProfiles"
+  "lifetime" | "readSavedProfiles"
 >;
 const accounts = new WeakMap<
   ProfileReader,
@@ -16,6 +16,11 @@ export function authorsFor(connection: ProfileReader) {
   if (!authors) {
     authors = createWarmAuthorProfiles();
     accounts.set(connection, authors);
+    if (connection.lifetime.aborted) authors.close();
+    else
+      connection.lifetime.addEventListener("abort", authors.close, {
+        once: true,
+      });
   }
   return authors;
 }
@@ -129,6 +134,7 @@ export function createWarmAuthorProfiles() {
     isClosed: () => closed,
     knows: (id: string) => rows.has(id),
     pin(owner: object, ids: readonly string[]) {
+      if (closed) return;
       if (ids.length) active.set(owner, new Set(ids));
       else active.delete(owner);
       if (trim()) changed();
@@ -239,9 +245,11 @@ export function createWarmAuthorProfiles() {
       };
     },
     close() {
+      if (closed) return;
       closed = true;
       reads.clear();
       rows.clear();
+      active.clear();
       changed();
     },
   };

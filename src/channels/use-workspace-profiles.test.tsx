@@ -19,6 +19,7 @@ const rows: SavedProfiles = {
 const empty: SavedProfiles = { profiles: {}, usernames: {} };
 function account() {
   return {
+    lifetime: new AbortController().signal,
     readSavedProfiles:
       vi.fn<(q: VisibleProfileQuery) => Promise<SavedProfiles>>(),
     refreshSavedProfiles: vi.fn().mockResolvedValue([]),

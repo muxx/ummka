@@ -36,6 +36,7 @@ export async function checkUnreadThreadWindow(
   });
   assert.ok(own.id && own.createAt && own.createAt > time);
   const account = {
+    lifetime: new AbortController().signal,
     readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
     readThreadPage: (q: ThreadPageRequest, signal?: AbortSignal) =>
       readThreadPage(reader, { ...q, perPage: 1 }, signal),

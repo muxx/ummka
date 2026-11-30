@@ -15,7 +15,7 @@ import { workspaceFailure } from "./workspace-data.ts";
 
 type ProfileConnection = Pick<
   WorkspaceConnection,
-  "readSavedProfiles" | "refreshSavedProfiles"
+  "lifetime" | "readSavedProfiles" | "refreshSavedProfiles"
 >;
 export function useWorkspaceProfiles(
   connection: ProfileConnection,

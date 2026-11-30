@@ -319,6 +319,7 @@ export function fixture({
       ],
     }),
     refreshTeamRoles: vi.fn(),
+    lifetime: new AbortController().signal,
     readSavedProfiles: vi
       .fn()
       .mockResolvedValue({ profiles: {}, usernames: {} }),

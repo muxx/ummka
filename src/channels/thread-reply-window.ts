@@ -33,7 +33,7 @@ import {
 
 type Account = Pick<
   Awaited<ReturnType<typeof openAccountRestConnection>>,
-  "readThreadPage" | "readSavedProfiles"
+  "lifetime" | "readThreadPage" | "readSavedProfiles"
 >;
 type ThreadPage = Awaited<ReturnType<Account["readThreadPage"]>>;
 type Scope = Pick<

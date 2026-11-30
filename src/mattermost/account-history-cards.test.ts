@@ -228,6 +228,7 @@ test.each(["up", "down"] as const)(
     const down = deferred<ReturnType<typeof page>>();
     const window = openThreadReplyWindow(
       {
+        lifetime: new AbortController().signal,
         readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
         readThreadPage: (query) =>
           query.direction === "up" ? up.promise : down.promise,

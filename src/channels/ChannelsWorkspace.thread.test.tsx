@@ -315,6 +315,7 @@ function mount(
       .fn<Connection["searchChannelDirectory"]>()
       .mockResolvedValue([]),
     changeOwnMembership: vi.fn<Connection["changeOwnMembership"]>(),
+    lifetime: new AbortController().signal,
     readSavedProfiles: vi.fn().mockResolvedValue(
       options.directProfile
         ? {
