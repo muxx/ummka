@@ -33,6 +33,11 @@ export type PostReminderTarget =
   | { kind: "target"; postId: string; teamName: string; username?: string }
   | { kind: "unavailable" };
 
+export type StoredPostReminder = {
+  reminderTarget: PostReminderTarget;
+  reminderObservation: string;
+};
+
 /** Project the complete REST dictionary into channel history observations. */
 export function channelPostChanges(
   channelId: string,
@@ -304,6 +309,7 @@ export function mergePostObservation<
     reactions?: readonly Reaction[];
     acknowledgements?: PostAcknowledgements;
     reminderTarget?: PostReminderTarget;
+    reminderObservation?: string;
   },
 >(
   previous: T | null | undefined,
@@ -312,9 +318,33 @@ export function mergePostObservation<
   { allowEqualPriority = false, allowEqualReactions = true } = {},
 ): T {
   if (!previous) return received;
-  if (received.updateAt < previous.updateAt) return previous;
+  const older = received.updateAt < previous.updateAt;
   const newer = received.updateAt > previous.updateAt;
-  const row = newer || equal === "refresh" ? received : previous;
+  const row = newer || (!older && equal === "refresh") ? received : previous;
+  // The committed reminder snapshot can be fresher than the REST post that carried it.
+  const receivedOrder = received.reminderObservation;
+  const previousOrder = previous.reminderObservation;
+  const acceptReminder =
+    received.reminderTarget !== undefined &&
+    (receivedOrder === undefined
+      ? !older && previousOrder === undefined
+      : previousOrder === undefined ||
+        BigInt(receivedOrder) > BigInt(previousOrder));
+  const reminder =
+    row.type === "reminder"
+      ? acceptReminder
+        ? received
+        : previous
+      : undefined;
+  const reminderTarget = reminder?.reminderTarget;
+  const reminderObservation = reminder?.reminderObservation;
+  const sameReminder =
+    row.reminderTarget === reminderTarget &&
+    row.reminderObservation === reminderObservation;
+  if (older)
+    return sameReminder
+      ? previous
+      : { ...previous, reminderTarget, reminderObservation };
   const fromWebhook = newer
     ? (received.fromWebhook ?? previous.fromWebhook)
     : (previous.fromWebhook ?? received.fromWebhook);
@@ -334,17 +364,13 @@ export function mergePostObservation<
       : (previous.reactions ?? received.reactions);
   const acknowledgements =
     received.acknowledgements ?? previous.acknowledgements;
-  const reminderTarget =
-    row.type === "reminder"
-      ? (received.reminderTarget ?? previous.reminderTarget)
-      : undefined;
   return row.fromWebhook === fromWebhook &&
     row.aiAttribution === aiAttribution &&
     row.displayPriority === displayPriority &&
     row.cards === cards &&
     row.reactions === reactions &&
     row.acknowledgements === acknowledgements &&
-    row.reminderTarget === reminderTarget
+    sameReminder
     ? row
     : {
         ...row,
@@ -354,6 +380,7 @@ export function mergePostObservation<
         cards,
         reactions,
         reminderTarget,
+        reminderObservation,
         ...(acknowledgements !== undefined && { acknowledgements }),
       };
 }

@@ -19,6 +19,13 @@ pub struct DeliveredTarget {
     username: Option<String>,
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredPostReminder {
+    pub(super) reminder_target: PostReminderTarget,
+    pub(super) reminder_observation: String,
+}
+
 fn slug_letter(byte: u8) -> bool {
     byte.is_ascii_lowercase() || byte.is_ascii_digit()
 }
@@ -80,22 +87,29 @@ pub(super) fn from_row(
     observation: usize,
     payload: usize,
     reminder_id: &str,
-) -> rusqlite::Result<Option<PostReminderTarget>> {
-    if row.get::<_, Option<i64>>(observation)?.is_none() {
+) -> rusqlite::Result<Option<StoredPostReminder>> {
+    let Some(order) = row.get::<_, Option<i64>>(observation)? else {
         return Ok(None);
-    }
-    let Some(json) = row.get::<_, Option<String>>(payload)? else {
-        return Ok(Some(PostReminderTarget::Unavailable));
     };
-    let invalid =
-        |error| rusqlite::Error::FromSqlConversionFailure(payload, Type::Text, Box::new(error));
-    let target: DeliveredTarget = serde_json::from_str(&json).map_err(invalid)?;
-    if !target.valid(reminder_id) {
-        return Err(invalid(serde::de::Error::custom(
-            "Invalid stored post reminder target",
-        )));
-    }
-    Ok(Some(PostReminderTarget::Target(target)))
+    let reminder_target = match row.get::<_, Option<String>>(payload)? {
+        None => PostReminderTarget::Unavailable,
+        Some(json) => {
+            let invalid = |error| {
+                rusqlite::Error::FromSqlConversionFailure(payload, Type::Text, Box::new(error))
+            };
+            let target: DeliveredTarget = serde_json::from_str(&json).map_err(invalid)?;
+            if !target.valid(reminder_id) {
+                return Err(invalid(serde::de::Error::custom(
+                    "Invalid stored post reminder target",
+                )));
+            }
+            PostReminderTarget::Target(target)
+        }
+    };
+    Ok(Some(StoredPostReminder {
+        reminder_target,
+        reminder_observation: order.to_string(),
+    }))
 }
 
 pub(super) fn store(

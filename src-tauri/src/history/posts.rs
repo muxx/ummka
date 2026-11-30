@@ -1,7 +1,7 @@
 use super::attachments::{self, PostAttachments};
 use super::cards::{self, CardSnapshot, IntegrationCard};
 use super::post_acknowledgements::{self, PostAcknowledgements};
-use super::post_reminders::{self, PostReminderTarget};
+use super::post_reminders::{self, PostReminderTarget, StoredPostReminder};
 use super::reactions::{self, PostReaction, ReactionSnapshot};
 use super::thread_summary::{LAST_OBSERVATION, ThreadSummary};
 use super::{
@@ -51,6 +51,8 @@ pub struct StoredPost {
     pub(super) acknowledgements: Option<PostAcknowledgements>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) reminder_target: Option<PostReminderTarget>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub(super) reminder_observation: Option<String>,
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub(super) reaction_observation: Option<String>,
 }
@@ -200,8 +202,8 @@ pub(crate) enum CachedPostRead {
         changed: bool,
         cards: Option<CardSnapshot>,
         acknowledgements: Option<PostAcknowledgements>,
-        #[serde(rename = "reminderTarget", skip_serializing_if = "Option::is_none")]
-        reminder_target: Option<PostReminderTarget>,
+        #[serde(flatten)]
+        reminder: Option<StoredPostReminder>,
     },
 }
 
@@ -218,7 +220,7 @@ pub enum PageWrite {
         reactions: Vec<Option<ReactionSnapshot>>,
         acknowledgements: Vec<Option<PostAcknowledgements>>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        reminder_targets: Option<Vec<Option<PostReminderTarget>>>,
+        reminders: Option<Vec<Option<StoredPostReminder>>>,
     },
     /// A removal was accepted in this channel since the load began. Retain the caller's cursor.
     Superseded,
@@ -300,10 +302,15 @@ impl StoredPost {
         } else {
             None
         };
-        let reminder_target = if post_type == "reminder" {
-            post_reminders::from_row(row, 25, 26, &id)?
+        let (reminder_target, reminder_observation) = if post_type == "reminder" {
+            post_reminders::from_row(row, 25, 26, &id)?.map_or((None, None), |reminder| {
+                (
+                    Some(reminder.reminder_target),
+                    Some(reminder.reminder_observation),
+                )
+            })
         } else {
-            None
+            (None, None)
         };
         Ok(Self {
             id,
@@ -327,6 +334,7 @@ impl StoredPost {
             reactions,
             acknowledgements: post_acknowledgements::from_row(row, 23, 24)?,
             reminder_target,
+            reminder_observation,
             reaction_observation,
         })
     }
@@ -706,14 +714,14 @@ impl AccountHistory {
                     })
                     .optional()?;
                 Ok(match snapshot {
-                    Some((cards, acknowledgements, reminder_target)) => CachedPostRead::Cached {
+                    Some((cards, acknowledgements, reminder)) => CachedPostRead::Cached {
                         changed: accepted_cards
                             || accepted_acknowledgements
                             || accepted_reminder
                             || count != 0,
                         cards,
                         acknowledgements,
-                        reminder_target,
+                        reminder,
                     },
                     None => CachedPostRead::Unavailable,
                 })
@@ -835,37 +843,30 @@ impl AccountHistory {
                         let mut cards = Vec::with_capacity(changes.len());
                         let mut reactions = Vec::with_capacity(changes.len());
                         let mut acknowledgements = Vec::with_capacity(changes.len());
-                        let mut reminder_targets = Vec::with_capacity(changes.len());
+                        let mut reminders = Vec::with_capacity(changes.len());
                         for change in changes {
                             let (id, channel) = change.identity()?;
-                            let (
-                                card_snapshot,
-                                reaction_rows,
-                                acknowledgement_state,
-                                reminder_target,
-                            ) = read.query_row(params![id, channel], |row| {
-                                Ok((
-                                    cards::snapshot(row)?,
-                                    reactions::from_row(row, 3, id, channel)?
-                                        .map(|rows| ReactionSnapshot::at(rows, projection)),
-                                    post_acknowledgements::from_row(row, 4, 5)?,
-                                    post_reminders::from_row(row, 6, 7, id)?,
-                                ))
-                            })?;
+                            let (card_snapshot, reaction_rows, acknowledgement_state, reminder) =
+                                read.query_row(params![id, channel], |row| {
+                                    Ok((
+                                        cards::snapshot(row)?,
+                                        reactions::from_row(row, 3, id, channel)?
+                                            .map(|rows| ReactionSnapshot::at(rows, projection)),
+                                        post_acknowledgements::from_row(row, 4, 5)?,
+                                        post_reminders::from_row(row, 6, 7, id)?,
+                                    ))
+                                })?;
                             cards.push(card_snapshot);
                             reactions.push(reaction_rows);
                             acknowledgements.push(acknowledgement_state);
-                            reminder_targets.push(reminder_target);
+                            reminders.push(reminder);
                         }
-                        let reminder_targets = reminder_targets
-                            .iter()
-                            .any(Option::is_some)
-                            .then_some(reminder_targets);
+                        let reminders = reminders.iter().any(Option::is_some).then_some(reminders);
                         return Ok(PageWrite::Thread {
                             cards,
                             reactions,
                             acknowledgements,
-                            reminder_targets,
+                            reminders,
                         });
                     }
                     return windows::record(tx, page, &removed);

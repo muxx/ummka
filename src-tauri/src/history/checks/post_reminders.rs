@@ -76,14 +76,17 @@ fn reminder_projects_through_thread_point_and_cold_channel_without_overwriting_n
         ),
     )?;
     assert_eq!(projection(&mut thread, ROOT)?, Some(root_target.clone()));
+    let seeded_order = thread
+        .read_post(ROOT)?
+        .unwrap()
+        .reminder_observation
+        .unwrap();
     put(&mut channel, post(ROOT, 11, None))?;
     assert_eq!(projection(&mut thread, ROOT)?, Some(root_target.clone()));
 
     let delayed = channel.begin_channel_load(CHANNEL)?;
     let fresh = thread.begin_channel_load(CHANNEL)?;
-    let PageWrite::Thread {
-        reminder_targets, ..
-    } = thread.apply_channel_window(
+    let PageWrite::Thread { reminders, .. } = thread.apply_channel_window(
         fresh,
         &window(
             json!({ "kind": "thread", "rootId": ROOT }),
@@ -94,15 +97,29 @@ fn reminder_projects_through_thread_point_and_cold_channel_without_overwriting_n
     else {
         panic!("expected a thread projection");
     };
+    let wire = serde_json::to_value(reminders).unwrap();
+    let removed_order = wire[0]["reminderObservation"].as_str().unwrap();
+    assert!(removed_order.parse::<i64>().unwrap() > seeded_order.parse::<i64>().unwrap());
     assert_eq!(
-        serde_json::to_value(reminder_targets).unwrap(),
-        json!([unavailable, reply_target])
+        wire,
+        json!([
+            { "reminderTarget": unavailable, "reminderObservation": removed_order },
+            { "reminderTarget": reply_target, "reminderObservation": seeded_order },
+        ])
     );
     channel.apply_channel_page(
         delayed,
         &[serde_json::from_value(post(ROOT, 12, Some(&root_target))).unwrap()],
     )?;
     assert_eq!(projection(&mut channel, ROOT)?, Some(unavailable.clone()));
+    assert_eq!(
+        channel
+            .read_post(ROOT)?
+            .unwrap()
+            .reminder_observation
+            .as_deref(),
+        Some(removed_order)
+    );
 
     let point = thread.begin_cached_post_observation(ROOT.into())?;
     let observed = thread.observe_cached_post(
@@ -116,6 +133,10 @@ fn reminder_projects_through_thread_point_and_cold_channel_without_overwriting_n
         observed,
         CachedPostRead::Cached { changed: true, .. }
     ));
+    let observed = serde_json::to_value(observed).unwrap();
+    assert_eq!(observed["reminderTarget"], root_target);
+    let restored_order = observed["reminderObservation"].as_str().unwrap();
+    assert!(restored_order.parse::<i64>().unwrap() > removed_order.parse::<i64>().unwrap());
     put(&mut channel, post(ROOT, 13, Some(&unavailable)))?;
     assert_eq!(projection(&mut channel, ROOT)?, Some(root_target.clone()));
 
@@ -124,12 +145,10 @@ fn reminder_projects_through_thread_point_and_cold_channel_without_overwriting_n
     let mut cold = AccountHistory::open(dir.path(), &identity)?;
     assert_eq!(projection(&mut cold, REPLY)?, Some(reply_target));
     let saved = cold.read_latest_window(CHANNEL, false, 20)?.unwrap();
-    assert!(
-        saved
-            .posts
-            .iter()
-            .any(|post| post.id == ROOT && post.reminder_target.is_some())
-    );
+    let saved = saved.posts.iter().find(|post| post.id == ROOT).unwrap();
+    let saved = serde_json::to_value(saved).unwrap();
+    assert_eq!(saved["reminderTarget"], root_target);
+    assert_eq!(saved["reminderObservation"], restored_order);
 
     assert_eq!(
         AccountHistory::open(dir.path(), &account(BASE, BOB)).err(),
