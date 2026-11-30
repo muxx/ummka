@@ -33,7 +33,10 @@ export function useWorkspaceRead<T, Confirmation>(
   refresh: (signal: AbortSignal) => Promise<Confirmation>,
 ) {
   const [attempt, setAttempt] = useState(0);
-  const request = useMemo(() => ({ scope, online, attempt }), [scope, online, attempt]);
+  const request = useMemo(
+    () => ({ scope, online, attempt }),
+    [scope, online, attempt],
+  );
   const observer = useRef<{
     request: typeof request;
     controller: AbortController;

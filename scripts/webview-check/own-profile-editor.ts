@@ -52,7 +52,8 @@ function checkMobileHeading(surface: ReturnType<typeof within>) {
       width !== 32 ||
       height !== 32 ||
       corners.some(
-        ([x, y]) => document.elementFromPoint(x, y)?.closest("button") !== button,
+        ([x, y]) =>
+          document.elementFromPoint(x, y)?.closest("button") !== button,
       )
     ) {
       throw Error(`Own profile ${name} has no 44px mobile touch target`);

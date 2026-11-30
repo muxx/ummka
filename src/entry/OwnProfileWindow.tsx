@@ -78,7 +78,7 @@ export function OwnProfileWindow({
     ? policyReady && loaded
       ? observation.profile
       : null
-    : observation?.profile ?? null;
+    : (observation?.profile ?? null);
   const pending =
     server.status === "loading" ||
     server.status === "refreshing" ||

@@ -403,112 +403,109 @@ test.each([
   "during signed policy refresh",
   "without a settled offline snapshot",
   "after the cached policy read fails",
-] as const)(
-  "keeps profile writes disabled on reconnect %s",
-  async (point) => {
-    let online = true;
-    const device = vi
-      .spyOn(window.navigator, "onLine", "get")
-      .mockImplementation(() => online);
-    const write = vi.fn().mockReturnValue(new Promise(() => {}));
-    const read = vi
-      .fn()
-      .mockResolvedValueOnce(initial)
-      .mockResolvedValue({
-        ...initial,
-        editability: { ...initial.editability, lastName: "administrator" },
-      });
-    let finishCache!: () => void;
-    let finishRefresh!: () => void;
-    const cache = new Promise<void>((resolve) => {
-      finishCache = resolve;
+] as const)("keeps profile writes disabled on reconnect %s", async (point) => {
+  let online = true;
+  const device = vi
+    .spyOn(window.navigator, "onLine", "get")
+    .mockImplementation(() => online);
+  const write = vi.fn().mockReturnValue(new Promise(() => {}));
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce(initial)
+    .mockResolvedValue({
+      ...initial,
+      editability: { ...initial.editability, lastName: "administrator" },
     });
-    const refresh = new Promise<boolean>((resolve) => {
-      finishRefresh = () => resolve(true);
+  let finishCache!: () => void;
+  let finishRefresh!: () => void;
+  const cache = new Promise<void>((resolve) => {
+    finishCache = resolve;
+  });
+  const refresh = new Promise<boolean>((resolve) => {
+    finishRefresh = () => resolve(true);
+  });
+  let holdCache = false;
+  let failCache = false;
+  const settings = async () => {
+    if (holdCache) await cache;
+    if (failCache) throw "history_storage_unavailable";
+    return { server: null, preferences: null };
+  };
+  const refreshSettings = vi
+    .fn()
+    .mockResolvedValueOnce(true)
+    .mockReturnValue(refresh);
+  const connection = {
+    rid: 1,
+    readWorkspaceSettings: settings,
+    refreshWorkspaceServerPolicy: refreshSettings,
+    subscribeToWorkspacePreferences: () => () => {},
+    readOwnProfileEditability: read,
+    patchOwnProfileFields: write,
+  } as unknown as Connection;
+  const current = {
+    connection,
+    userId: owner,
+    exit: { cleanup: null },
+    sessionIssue: vi.fn(),
+  } as unknown as TeamWorkspace;
+  try {
+    render(<AccountWithLivePolicy current={current} />);
+    await screen.findByText("ready");
+    await open();
+    input("Last name", "Kept after reconnect");
+    holdCache = point === "without a settled offline snapshot";
+    await act(async () => {
+      online = false;
+      window.dispatchEvent(new Event("offline"));
     });
-    let holdCache = false;
-    let failCache = false;
-    const settings = async () => {
-      if (holdCache) await cache;
-      if (failCache) throw "history_storage_unavailable";
-      return { server: null, preferences: null };
-    };
-    const refreshSettings = vi
-      .fn()
-      .mockResolvedValueOnce(true)
-      .mockReturnValue(refresh);
-    const connection = {
-      rid: 1,
-      readWorkspaceSettings: settings,
-      refreshWorkspaceServerPolicy: refreshSettings,
-      subscribeToWorkspacePreferences: () => () => {},
-      readOwnProfileEditability: read,
-      patchOwnProfileFields: write,
-    } as unknown as Connection;
-    const current = {
-      connection,
-      userId: owner,
-      exit: { cleanup: null },
-      sessionIssue: vi.fn(),
-    } as unknown as TeamWorkspace;
-    try {
-      render(<AccountWithLivePolicy current={current} />);
-      await screen.findByText("ready");
-      await open();
-      input("Last name", "Kept after reconnect");
-      holdCache = point === "without a settled offline snapshot";
-      await act(async () => {
-        online = false;
-        window.dispatchEvent(new Event("offline"));
-      });
-      if (!holdCache)
-        expect(screen.getByTestId("actual-policy-state").textContent).toBe(
-          "offline",
-        );
-      expect(textBox("Last name").value).toBe("Kept after reconnect");
-      failCache = point === "after the cached policy read fails";
-      holdCache = !failCache;
-      await act(async () => {
-        online = true;
-        window.dispatchEvent(new Event("online"));
-      });
-      if (point === "during signed policy refresh") {
-        holdCache = false;
-        await act(async () => finishCache());
-        expect(screen.getByTestId("actual-policy-state").textContent).toBe(
-          "refreshing",
-        );
-      }
-      if (failCache)
-        expect(screen.getByTestId("actual-policy-state").textContent).toBe(
-          "storage",
-        );
-      click("Save");
-      expect(write).not.toHaveBeenCalled();
-      expect(read).toHaveBeenCalledOnce();
-      expect(textBox("Last name").value).toBe("Kept after reconnect");
-      holdCache = false;
-      if (failCache) {
-        failCache = false;
-        click("Retry");
-      }
-      await act(async () => {
-        finishCache();
-        finishRefresh();
-      });
-      await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-      expect(refreshSettings).toHaveBeenCalledTimes(2);
-      expect(textBox("Last name").readOnly).toBe(true);
-      expect(textBox("Last name").value).toBe("Kept after reconnect");
-      expect(button("Save").getAttribute("aria-disabled")).toBe("true");
-      input("Position", "New team role");
-      click("Save");
-      expect(write).toHaveBeenCalledExactlyOnceWith(
-        { position: "New team role" },
-        expect.any(AbortSignal),
+    if (!holdCache)
+      expect(screen.getByTestId("actual-policy-state").textContent).toBe(
+        "offline",
       );
-    } finally {
-      device.mockRestore();
+    expect(textBox("Last name").value).toBe("Kept after reconnect");
+    failCache = point === "after the cached policy read fails";
+    holdCache = !failCache;
+    await act(async () => {
+      online = true;
+      window.dispatchEvent(new Event("online"));
+    });
+    if (point === "during signed policy refresh") {
+      holdCache = false;
+      await act(async () => finishCache());
+      expect(screen.getByTestId("actual-policy-state").textContent).toBe(
+        "refreshing",
+      );
     }
-  },
-);
+    if (failCache)
+      expect(screen.getByTestId("actual-policy-state").textContent).toBe(
+        "storage",
+      );
+    click("Save");
+    expect(write).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledOnce();
+    expect(textBox("Last name").value).toBe("Kept after reconnect");
+    holdCache = false;
+    if (failCache) {
+      failCache = false;
+      click("Retry");
+    }
+    await act(async () => {
+      finishCache();
+      finishRefresh();
+    });
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    expect(refreshSettings).toHaveBeenCalledTimes(2);
+    expect(textBox("Last name").readOnly).toBe(true);
+    expect(textBox("Last name").value).toBe("Kept after reconnect");
+    expect(button("Save").getAttribute("aria-disabled")).toBe("true");
+    input("Position", "New team role");
+    click("Save");
+    expect(write).toHaveBeenCalledExactlyOnceWith(
+      { position: "New team role" },
+      expect.any(AbortSignal),
+    );
+  } finally {
+    device.mockRestore();
+  }
+});
