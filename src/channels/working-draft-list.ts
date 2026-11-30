@@ -1,18 +1,22 @@
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
-import type { ComposerFiles } from "./composer-file-workspace.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import {
+  prepareWorkingDraftSelection,
+  type WorkingDraftFiles,
+  type WorkingDraftRow,
+  type WorkingDraftSelection,
+} from "./working-draft-selection.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
 type Account = Pick<
   WorkspaceConnection,
   "lifetime" | "refreshStoredSyncedDrafts" | "subscribeToDraftChanges"
 >;
-type Files = Pick<ComposerFiles, "readWorkingDrafts">;
-type Drafts = Awaited<ReturnType<Files["readWorkingDrafts"]>>;
+type Drafts = Awaited<ReturnType<WorkingDraftFiles["readWorkingDrafts"]>>;
 type Scope = {
   account: Account;
   teamId: string;
-  files: Files;
+  files: WorkingDraftFiles;
   recheckCatalog: () => void;
 };
 type Availability = {
@@ -47,6 +51,11 @@ type OpenList = {
   readFailed: boolean;
   refreshFailed: boolean;
   unsubscribe?: () => void;
+  selection?: {
+    controller: AbortController;
+    channelId: string;
+    listed: boolean;
+  };
 };
 
 type RefreshRequest = {
@@ -54,6 +63,14 @@ type RefreshRequest = {
   controller: AbortController;
   refused?: true;
 };
+
+function hasChannel(catalog: TeamSidebar | null, channelId: string) {
+  return Boolean(
+    catalog?.data.channels.some(
+      ({ id, deleteAt }) => id === channelId && !deleteAt,
+    ),
+  );
+}
 
 /** A Channels window keeps this observation open even when only the badge is visible. */
 export function createWorkingDraftList(
@@ -79,6 +96,7 @@ export function createWorkingDraftList(
   function publish(list: OpenList) {
     if (active !== list) return;
     if (observation?.teams.has(list.scope.teamId)) {
+      list.selection?.controller.abort();
       snapshot = { value: null, status: "forbidden" };
       notify();
       return;
@@ -113,6 +131,7 @@ export function createWorkingDraftList(
     if (active !== list) return;
     active = undefined;
     snapshot = undefined;
+    list.selection?.controller.abort();
     if (request?.list === list) request.controller.abort();
     list.unsubscribe?.();
     notify();
@@ -322,6 +341,18 @@ export function createWorkingDraftList(
       list.availability = availability;
       if (previous.catalog !== availability.catalog) readAgain(list);
       if (previous.confirmedCatalog !== availability.confirmedCatalog) {
+        const { selection } = list;
+        if (
+          selection &&
+          availability.confirmedCatalog !== undefined &&
+          availability.catalog
+        ) {
+          const listed = hasChannel(availability.catalog, selection.channelId);
+          // A D/G draft may be visible through a channel saved with another team.
+          // Only a previously known channel disappearing is a local revocation.
+          if (selection.listed && !listed) selection.controller.abort();
+          selection.listed = listed;
+        }
         updateCatalogTrust(list);
         readAgain(list);
       }
@@ -334,6 +365,8 @@ export function createWorkingDraftList(
         previous.installation !== availability.installation &&
         availability.installation !== undefined
       ) {
+        if (availability.installation === false)
+          list.selection?.controller.abort();
         list.refreshNeeded ??= "workspace";
         if (availability.installation === null) publish(list);
       }
@@ -359,7 +392,11 @@ export function createWorkingDraftList(
       if (joined && !observation.channels.has(channelId)) return;
       if (!joined) observation.channels.set(channelId, catalogOrder);
       if (active?.scope.account !== account) return;
-      if (!joined) publish(active);
+      if (!joined) {
+        if (active.selection?.channelId === channelId)
+          active.selection.controller.abort();
+        publish(active);
+      }
       if (
         joined ||
         active.availability.catalog?.data.channels.some(
@@ -374,6 +411,43 @@ export function createWorkingDraftList(
       recheckAccess(list);
       readAgain(list);
       refreshAgain(list, "signed");
+    },
+    async prepareSelection(
+      account: Account,
+      teamId: string,
+      row: WorkingDraftRow,
+      signal: AbortSignal,
+    ): Promise<WorkingDraftSelection> {
+      const list = selected(account, teamId);
+      if (!list || signal.aborted) return { kind: "cancelled" };
+      list.selection?.controller.abort();
+      if (
+        observation?.teams.has(teamId) ||
+        observation?.channels.has(row.channelId)
+      )
+        return { kind: "unavailable" };
+      const controller = new AbortController();
+      list.selection = {
+        controller,
+        channelId: row.channelId,
+        listed: hasChannel(list.availability.catalog, row.channelId),
+      };
+      return prepareWorkingDraftSelection({
+        files: list.scope.files,
+        teamId,
+        row,
+        signal: AbortSignal.any([signal, controller.signal]),
+        serverEnabled: () => list.availability.installation !== false,
+        failure(error) {
+          const issue = workspaceFailure(error, "storage");
+          if (issue === "session" || issue === "unauthorized") {
+            stop(list);
+            sessionIssue(issue);
+            return { kind: "cancelled" };
+          }
+          return { kind: issue === "forbidden" ? "unavailable" : "failed" };
+        },
+      });
     },
     getSnapshot(account: Account, teamId: string) {
       return selected(account, teamId) ? snapshot : undefined;

@@ -12,6 +12,7 @@ import {
   useWorkingDraftList,
 } from "./use-working-draft-list.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import type { WorkingDraftFiles } from "./working-draft-selection.ts";
 
 afterEach(cleanup);
 
@@ -29,6 +30,8 @@ const catalog = fixtureCatalog(channel, fileChannel);
 type Drafts = Awaited<ReturnType<ComposerFiles["readWorkingDrafts"]>>;
 type Row = Drafts["drafts"][number];
 type State = ReturnType<typeof useWorkingDraftList>["state"];
+type Prepare = ReturnType<typeof useWorkingDraftList>["prepareSelection"];
+type Detail = Awaited<ReturnType<WorkingDraftFiles["readWorkingDraft"]>>;
 
 function row(message: string, editedAt: number, extra: Partial<Row> = {}): Row {
   return {
@@ -93,12 +96,23 @@ function files(value: Drafts) {
   const read = vi
     .fn<ComposerFiles["readWorkingDrafts"]>()
     .mockResolvedValue(value);
-  return { owner: { readWorkingDrafts: read }, read };
+  const address = vi.fn<WorkingDraftFiles["readWorkingDraft"]>();
+  const adopt = vi.fn<WorkingDraftFiles["adoptWorkingServerDraft"]>();
+  return {
+    owner: {
+      readWorkingDrafts: read,
+      readWorkingDraft: address,
+      adoptWorkingServerDraft: adopt,
+    },
+    read,
+    address,
+    adopt,
+  };
 }
 
 type Props = {
   signed: ReturnType<typeof signed>;
-  files: Pick<ComposerFiles, "readWorkingDrafts"> | null;
+  files: WorkingDraftFiles | null;
   teamId: string;
   catalog: TeamSidebar | null;
   confirmedCatalog?: number;
@@ -110,6 +124,7 @@ type Probe = {
   frame: (state: State) => void;
   observeSection: (state: State) => void;
   keepReopen: (reopen: () => void) => void;
+  keepPrepare: (prepare: Prepare) => void;
   keepCatalogOrder: (open: () => number) => void;
   recheckCatalog: () => void;
   apply: NonNullable<
@@ -145,6 +160,10 @@ function Window({ input, probe }: { input: Props; probe: Probe }) {
   useLayoutEffect(
     () => probe.keepReopen(source.reopen),
     [probe, source.reopen],
+  );
+  useLayoutEffect(
+    () => probe.keepPrepare(source.prepareSelection),
+    [probe, source.prepareSelection],
   );
   return input.section ? (
     <Section
@@ -184,12 +203,16 @@ function open(
     section: false,
   };
   let reopen = () => {};
+  let prepare: Prepare = async () => ({ kind: "cancelled" });
   let beginCatalog = () => 0;
   const probe = {
     frame: vi.fn<(state: State) => void>(),
     observeSection: vi.fn<(state: State) => void>(),
     keepReopen(open: () => void) {
       reopen = open;
+    },
+    keepPrepare(select: Prepare) {
+      prepare = select;
     },
     keepCatalogOrder(begin: () => number) {
       beginCatalog = begin;
@@ -205,6 +228,8 @@ function open(
     account,
     storage,
     reopen: () => reopen(),
+    prepare: (row: Row, signal = new AbortController().signal) =>
+      prepare(row, signal),
     beginCatalog: () => beginCatalog(),
     state: () => probe.frame.mock.lastCall?.[0],
     change(next: Partial<Props>) {
@@ -572,4 +597,311 @@ test("passive opening shares the fresh workspace installation policy; an explici
   expect(account.refresh.mock.calls[0]?.[2]?.installation).toBe(false);
   act(reopen);
   expect(account.refresh.mock.calls[1]?.[2]?.installation).toBeUndefined();
+});
+
+function exactDraft(
+  origin: "empty" | "local" | "server",
+  version?: string,
+  rootId: string | null = null,
+): Detail {
+  return {
+    kind: "address",
+    server: { kind: "available" },
+    files: [],
+    draft: {
+      origin,
+      local: { message: origin === "local" ? "Here" : "", revision: "local-1" },
+      serverDraft: version
+        ? {
+            userId: "u".repeat(26),
+            channelId: channel,
+            rootId,
+            message: `Remote ${version}`,
+            createAt: 100,
+            updateAt: 200,
+            fileIds: [],
+          }
+        : null,
+      serverVersion: version ?? null,
+      serverAdoption: version ? { kind: "ready" } : null,
+    },
+  };
+}
+
+test("prepares an offline file-only working copy without refreshing or writing drafts", async () => {
+  const listed = row("", 10, { channelId: fileChannel, fileCount: 1 });
+  const fixture = open(signed(), files(known([listed])));
+  await waitFor(() => expect(fixture.state()?.status).toBe("ready"));
+  fixture.change({ online: false });
+  fixture.account.refresh.mockClear();
+  fixture.storage.address.mockResolvedValue({
+    ...exactDraft("local"),
+    files: [
+      {
+        id: "selected-file",
+        document: {
+          name: "report.pdf",
+          size: "20",
+          mimeType: "application/pdf",
+        },
+        upload: { kind: "selected" },
+      },
+    ],
+  });
+
+  const selection = await fixture.prepare(listed);
+  expect(selection).toMatchObject({
+    kind: "ready",
+    teamId: north,
+    address: { channelId: fileChannel },
+  });
+  expect(fixture.storage.address).toHaveBeenCalledOnce();
+  expect(fixture.storage.adopt).not.toHaveBeenCalled();
+  expect(fixture.account.refresh).not.toHaveBeenCalled();
+});
+
+test("adopts only the confirmed server-only row even when the local revision has blank text", async () => {
+  const candidate = row("", 10, {
+    origin: "empty",
+    serverAlternative: {
+      message: "Remote A",
+      fileCount: 0,
+      editedAt: 200,
+      serverVersion: "A",
+    },
+  });
+  const fixture = open(signed(), files(known([candidate])));
+  await waitFor(() => expect(fixture.state()?.status).toBe("ready"));
+  const fromWindow = exactDraft("empty", "A");
+  fixture.storage.address.mockResolvedValue(fromWindow);
+  fixture.storage.adopt.mockResolvedValue({
+    kind: "adopted",
+    draft: { message: "Remote A", revision: "local-2" },
+  });
+
+  await expect(fixture.prepare(candidate)).resolves.toMatchObject({
+    kind: "ready",
+    address: { channelId: channel },
+  });
+  expect(fixture.storage.adopt).toHaveBeenCalledExactlyOnceWith(
+    { channelId: channel },
+    fromWindow,
+    expect.any(AbortSignal),
+  );
+  fixture.storage.adopt.mockClear();
+
+  const changed = exactDraft("empty", "B");
+  fixture.storage.address.mockResolvedValue(changed);
+  await expect(fixture.prepare(candidate)).resolves.toMatchObject({
+    kind: "changed",
+    detail: changed,
+  });
+  expect(fixture.storage.adopt).not.toHaveBeenCalled();
+});
+
+test("a thread choice rereads changed conditions and keeps both copies until a new explicit choice", async () => {
+  const listed = row("Here", 30, { rootId });
+  const first = exactDraft("local", "A", rootId);
+  const changed = exactDraft("local", "B", rootId);
+  const fixture = open(signed(), files(known([listed])));
+  await waitFor(() => expect(fixture.state()?.status).toBe("ready"));
+  fixture.storage.address
+    .mockResolvedValueOnce(first)
+    .mockResolvedValueOnce(changed);
+  const selection = await fixture.prepare(listed);
+  if (selection.kind !== "choice")
+    throw Error("Expected the exact two sources");
+  expect(selection.detail).toBe(first);
+  const adoption =
+    deferred<
+      Awaited<ReturnType<WorkingDraftFiles["adoptWorkingServerDraft"]>>
+    >();
+  fixture.storage.adopt
+    .mockReturnValueOnce(adoption.promise)
+    .mockResolvedValueOnce({
+      kind: "adopted",
+      draft: { message: "Remote B", revision: "2" },
+    });
+  const firstChoice = selection.select("server");
+  await expect(selection.select("server")).resolves.toEqual({
+    kind: "cancelled",
+  });
+  adoption.resolve({ kind: "conflict" });
+  const retry = await firstChoice;
+  if (retry.kind !== "changed") throw Error("Expected a fresh exact selection");
+  expect(retry.detail).toBe(changed);
+  expect(fixture.storage.adopt).toHaveBeenCalledExactlyOnceWith(
+    { channelId: channel, rootId },
+    first,
+    expect.any(AbortSignal),
+  );
+  expect(fixture.storage.address).toHaveBeenCalledTimes(2);
+  await expect(retry.select("server")).resolves.toMatchObject({
+    kind: "ready",
+    address: { channelId: channel, rootId },
+  });
+  expect(fixture.storage.adopt).toHaveBeenLastCalledWith(
+    { channelId: channel, rootId },
+    changed,
+    expect.any(AbortSignal),
+  );
+});
+
+test.each(["unsupported", "fileLimit", "commandPending"] as const)(
+  "does not attempt a known %s server adoption and lets the existing local copy open",
+  async (reason) => {
+    const listed = row("Here", 10);
+    const detail = exactDraft("local", "A");
+    if (!detail.draft) throw Error("test fixture");
+    detail.draft.serverAdoption = { kind: reason };
+    const fixture = open(signed(), files(known([listed])));
+    await waitFor(() => expect(fixture.state()?.status).toBe("ready"));
+    fixture.storage.address.mockResolvedValue(detail);
+    const choice = await fixture.prepare(listed);
+    if (choice.kind !== "choice") throw Error("Expected the two versions");
+    await expect(choice.select("server")).resolves.toEqual({
+      kind: "unavailable",
+    });
+    expect(fixture.storage.adopt).not.toHaveBeenCalled();
+    await expect(choice.select("local")).resolves.toMatchObject({
+      kind: "ready",
+      address: { channelId: channel },
+    });
+  },
+);
+
+test.each(["row", "team", "account", "screen", "sign out"] as const)(
+  "retiring the selection by %s drops a late result before adopting",
+  async (leave) => {
+    const listed = row("Remote A", 10, {
+      origin: "server",
+      serverVersion: "A",
+    });
+    const fixture = open(signed(), files(known([listed])));
+    await waitFor(() => expect(fixture.state()?.status).toBe("ready"));
+    const held = deferred<Detail>();
+    fixture.storage.address.mockReturnValueOnce(held.promise);
+    const screen = new AbortController();
+    const old = fixture.prepare(listed, screen.signal);
+    expect(fixture.storage.address).toHaveBeenCalledOnce();
+    if (leave === "row") {
+      fixture.storage.address.mockResolvedValueOnce(exactDraft("local"));
+      await expect(
+        fixture.prepare(row("Second", 10, { rootId })),
+      ).resolves.toMatchObject({
+        kind: "ready",
+        address: { channelId: channel, rootId },
+      });
+    } else if (leave === "team") fixture.change({ teamId: south });
+    else if (leave === "account") fixture.change({ signed: signed() });
+    else if (leave === "screen") screen.abort();
+    else act(() => fixture.account.close());
+    held.resolve(exactDraft("server", "A"));
+    await expect(old).resolves.toEqual({ kind: "cancelled" });
+    expect(fixture.storage.adopt).not.toHaveBeenCalled();
+  },
+);
+
+test("a completed adoption from the previous row cannot open over another row", async () => {
+  const remote = row("Remote A", 10, { origin: "server", serverVersion: "A" });
+  const fixture = open(signed(), files(known([remote])));
+  await waitFor(() => expect(fixture.state()?.status).toBe("ready"));
+  const held =
+    deferred<
+      Awaited<ReturnType<WorkingDraftFiles["adoptWorkingServerDraft"]>>
+    >();
+  fixture.storage.address.mockResolvedValueOnce(exactDraft("server", "A"));
+  fixture.storage.adopt.mockReturnValueOnce(held.promise);
+
+  const pending = fixture.prepare(remote);
+  await waitFor(() => expect(fixture.storage.adopt).toHaveBeenCalledOnce());
+  fixture.storage.address.mockResolvedValueOnce(exactDraft("local"));
+  await expect(
+    fixture.prepare(row("Other thread", 10, { rootId })),
+  ).resolves.toMatchObject({
+    kind: "ready",
+    address: { channelId: channel, rootId },
+  });
+  held.resolve({
+    kind: "adopted",
+    draft: { message: "Remote A", revision: "new" },
+  });
+  await expect(pending).resolves.toEqual({ kind: "cancelled" });
+  expect(fixture.storage.adopt).toHaveBeenCalledOnce();
+});
+
+test.each(["local", "server"] as const)(
+  "the freshly confirmed catalog retires a held %s draft after its channel disappears",
+  async (origin) => {
+    const listed = row("Draft", 10, { origin, serverVersion: "A" });
+    const fixture = open(signed(), files(known([listed])));
+    fixture.change({ confirmedCatalog: fixture.beginCatalog() });
+    await waitFor(() => expect(fixture.state()?.status).toBe("ready"));
+    const held = deferred<Detail>();
+    fixture.storage.address.mockReturnValueOnce(held.promise);
+    fixture.storage.adopt.mockResolvedValue({ kind: "conflict" });
+    const selecting = fixture.prepare(listed);
+    expect(fixture.storage.address).toHaveBeenCalledOnce();
+
+    // A normal team refresh confirms that the earlier catalog member is gone.
+    fixture.storage.read.mockResolvedValue(known([]));
+    fixture.change({
+      catalog: fixtureCatalog(fileChannel),
+      confirmedCatalog: fixture.beginCatalog(),
+    });
+    await waitFor(() => expect(fixture.state()?.value?.drafts).toEqual([]));
+    fixture.storage.address.mockResolvedValue({
+      ...exactDraft("empty"),
+      draft: null,
+    });
+    held.resolve(exactDraft(origin, origin === "server" ? "A" : undefined));
+    const answer = await selecting;
+    expect.soft(fixture.storage.adopt).not.toHaveBeenCalled();
+    expect(answer).toEqual({ kind: "cancelled" });
+  },
+);
+
+test("absence from a newly confirmed catalog does not retire a direct draft listed from another team", async () => {
+  const listed = row("Direct draft", 10);
+  const directory = fixtureCatalog(fileChannel);
+  const fixture = open(signed(), files(known([listed])), directory);
+  fixture.change({ confirmedCatalog: fixture.beginCatalog() });
+  await waitFor(() => expect(fixture.state()?.status).toBe("ready"));
+  const held = deferred<Detail>();
+  fixture.storage.address.mockReturnValueOnce(held.promise);
+  const selecting = fixture.prepare(listed);
+  fixture.change({
+    catalog: fixtureCatalog(fileChannel),
+    confirmedCatalog: fixture.beginCatalog(),
+  });
+  held.resolve(exactDraft("local"));
+  await expect(selecting).resolves.toMatchObject({
+    kind: "ready",
+    address: { channelId: channel },
+  });
+});
+
+test("a server clear is not offered as an empty replacement for live local work", async () => {
+  const listed = row("Here", 10, {
+    serverAlternative: {
+      message: "Remote A",
+      fileCount: 0,
+      editedAt: 200,
+      serverVersion: "A",
+    },
+  });
+  const fixture = open(signed(), files(known([listed])));
+  await waitFor(() => expect(fixture.state()?.status).toBe("ready"));
+  const current = exactDraft("local", "B");
+  if (!current.draft?.serverDraft)
+    throw Error("Expected the exact stored server row");
+  current.draft.serverDraft.message = " \t\uFEFF";
+  fixture.storage.address.mockResolvedValue(current);
+
+  const answer = await fixture.prepare(listed);
+  expect(answer).toMatchObject({
+    kind: "changed",
+    detail: { draft: { origin: "local", serverDraft: null } },
+  });
+  expect(fixture.storage.adopt).not.toHaveBeenCalled();
 });

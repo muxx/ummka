@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { waitFor } from "@testing-library/dom";
+import { createComposerFileWorkspace } from "../../src/channels/composer-file-workspace.ts";
 import { createWorkingDraftList } from "../../src/channels/working-draft-list.ts";
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 import { waitForUpload } from "./draft-file-workspace.ts";
@@ -214,17 +215,17 @@ async function checkStoredSnapshot(
     check(
       groupList.drafts.length === countBeforeLocalEdit &&
         duplicateGroup === undefined &&
-        groupRow?.origin === "local" &&
-        groupRow.message === whitespace &&
+        groupRow?.origin === "empty" &&
+        groupRow.message === "" &&
         groupRow.serverAlternative?.message === "Shared group A" &&
-        groupRead.draft?.origin === "local" &&
+        groupRead.draft?.origin === "empty" &&
         groupRead.draft.local.message === whitespace &&
         groupRead.draft.local.revision === blank.draft.revision &&
         groupRead.draft.serverDraft?.message === "Shared group A" &&
         groupLocal.message === whitespace &&
         groupLocal.revision === blank.draft.revision &&
         !legacyList.some((row) => row.channelId === group.channelId),
-      "One working row must carry the meaningful alternative and keep the literal local input",
+      "One working row must show the server source and preserve literal local input in storage",
     );
     const localList = await workspace.readWorkingDrafts(team);
     const reply = localList.drafts.find((row) => row.rootId === rootId);
@@ -403,8 +404,14 @@ async function checkStoredSnapshot(
     const list = createWorkingDraftList((issue) => {
       throw Error(`Working draft listener lost its owner: ${issue}`);
     });
+    const observedWorkspace = workspace;
+    const files = createComposerFileWorkspace(
+      async () => observedWorkspace,
+      () => {},
+      team,
+    );
     const closeList = list.open(
-      { account, teamId: team, files: workspace, recheckCatalog() {} },
+      { account, teamId: team, files, recheckCatalog() {} },
       { online: false, catalog: null },
     );
     let updates = 0;
