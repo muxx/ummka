@@ -21,6 +21,7 @@ import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
 import { accountPresence } from "../mattermost/account-presence.ts";
+import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
 import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
 import { channelPostChange } from "../mattermost/channel-post-records.ts";
@@ -1948,6 +1949,71 @@ test("a mention and the published author show the same literal bot description a
     foreign,
   ]);
 });
+
+test.each(["dismiss", "change RID"] as const)(
+  "a published mention clears a warm card after a confirmed denial, then %s",
+  async (next) => {
+    const bot = channelProfile({
+      id: foreign,
+      username: "release-helper",
+      botDescription: "Build ready\nPublished to staging",
+      isBot: true,
+    });
+    const account = mount(true, true, {
+      contents: { message: "Review @release-helper." },
+      rootAuthor: foreign,
+      directProfile: bot,
+    });
+    const olderRead = deferred<typeof bot>();
+    account.refreshVisiblePerson.mockReturnValueOnce(olderRead.promise);
+    const mention = await screen.findByRole("button", {
+      name: "@release-helper",
+    });
+    const row = mention.closest("article");
+    if (!row) throw Error("Missing published row");
+    fireEvent.click(mention);
+    const dialog = await screen.findByRole("dialog", { name: "Profile" });
+    const card = within(dialog);
+    const message = card.getByRole("button", { name: "Send message" });
+    expect(dialog.querySelector(".profile-card-description")?.textContent).toBe(
+      bot.botDescription,
+    );
+    message.focus();
+
+    const confirmation = accountProfilesFor(account.lifetime).begin([foreign]);
+    act(() => confirmation.publish([foreign], () => undefined, "exact"));
+    confirmation.stop();
+    expect(dialog.isConnected).toBe(true);
+    const unavailable = card.getByRole("heading", {
+      name: "Profile unavailable",
+    });
+    expect(document.activeElement).toBe(unavailable);
+    expect(dialog.querySelector(".profile-card-description")).toBeNull();
+    expect(card.queryByRole("button", { name: "Send message" })).toBeNull();
+    await act(async () => olderRead.resolve(bot));
+    expect(card.getByRole("heading", { name: "Profile unavailable" })).toBe(
+      unavailable,
+    );
+    expect(account.openRecipientConversation).not.toHaveBeenCalled();
+
+    if (next === "dismiss") {
+      const literal = within(row).getByText("@release-helper.", {
+        exact: true,
+      });
+      expect(
+        within(row).queryByRole("button", { name: "@release-helper" }),
+      ).toBeNull();
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(document.activeElement).toBe(literal);
+      act(() => account.setOnline(false));
+      fireEvent.click(literal);
+    } else {
+      act(() => account.setDirectoryScope({ rid: account.rid + 1 }));
+    }
+    expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+    expect(account.refreshVisiblePerson).toHaveBeenCalledOnce();
+  },
+);
 
 test("the self mention uses the existing editor and Back returns to the invoking action", async () => {
   const own = channelProfile({

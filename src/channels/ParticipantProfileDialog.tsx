@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { isMobile } from "../build-platform.ts";
 import { isDialogBackdrop, WindowDialog } from "../controls/WindowDialog.tsx";
@@ -6,6 +6,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import { ReactionParticipantProfile } from "./ReactionParticipantProfile.tsx";
 import type { ReactionProfileDestination } from "./use-published-reactions.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import { authorsFor } from "./warm-author-profiles.ts";
 
 export type ProfileTriggerScope = {
   account: WorkspaceConnection;
@@ -20,24 +21,34 @@ export function useProfileTrigger(
   id: string | undefined,
   scope: ProfileTriggerScope | null,
   locale: EntryLanguage,
-  anchored = false,
+  mentionSource?: RefObject<HTMLElement | null>,
 ) {
   const [opening, setOpening] = useState<{
     account: WorkspaceConnection;
     id: string;
     route: string;
-    origin: HTMLButtonElement;
+    origin: HTMLButtonElement | null;
   }>();
-  const origin =
-    opening?.account === scope?.account &&
-    opening?.id === id &&
-    opening?.route === scope?.route
-      ? opening?.origin
+  const inScope =
+    scope !== null &&
+    !scope.account.lifetime.aborted &&
+    opening?.account === scope.account &&
+    opening.route === scope.route;
+  // Only the already opened mention needs a focus destination after denial.
+  const sourceDenied =
+    inScope &&
+    id === undefined &&
+    mentionSource !== undefined &&
+    authorsFor(opening.account).select([opening.id])().get(opening.id) === null;
+  const active =
+    inScope && (sourceDenied || (opening.id === id && opening.origin !== null))
+      ? opening
       : undefined;
   useLayoutEffect(() => {
-    if (opening && !origin) setOpening(undefined);
-  }, [opening, origin]);
+    if (opening && !active) setOpening(undefined);
+  }, [opening, active]);
   return {
+    sourceDenied,
     open:
       scope && id
         ? (element: HTMLButtonElement) => {
@@ -51,14 +62,16 @@ export function useProfileTrigger(
           }
         : undefined,
     card:
-      origin && scope && id ? (
+      active?.origin && scope ? (
         <ParticipantProfileDialog
-          origin={origin}
-          id={id}
+          origin={active.origin}
+          id={active.id}
           scope={scope}
           locale={locale}
-          anchored={anchored}
-          onClose={() => setOpening(undefined)}
+          mentionSource={mentionSource}
+          onClose={() =>
+            setOpening(sourceDenied ? { ...active, origin: null } : undefined)
+          }
         />
       ) : null,
   };
@@ -105,14 +118,14 @@ function ParticipantProfileDialog({
   id,
   scope,
   locale,
-  anchored,
+  mentionSource,
   onClose,
 }: {
   origin: HTMLButtonElement;
   id: string;
   scope: ProfileTriggerScope;
   locale: EntryLanguage;
-  anchored: boolean;
+  mentionSource?: RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -120,7 +133,7 @@ function ParticipantProfileDialog({
   const restore = useRef(false);
   const pressedBackdrop = useRef(false);
   const register = scope.dialog;
-  const anchor = anchored && !isMobile;
+  const anchor = Boolean(mentionSource) && !isMobile;
   useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
@@ -128,7 +141,12 @@ function ParticipantProfileDialog({
     register(element);
     closeButton.current?.focus({ preventScroll: true });
     const viewport = window.visualViewport;
-    const measure = () => placeCard(element, origin);
+    const currentSource = () =>
+      origin.isConnected ? origin : mentionSource?.current;
+    const measure = () => {
+      const source = currentSource();
+      if (source) placeCard(element, source);
+    };
     const size =
       anchor && typeof ResizeObserver !== "undefined"
         ? new ResizeObserver(measure)
@@ -149,10 +167,9 @@ function ParticipantProfileDialog({
       }
       element.close();
       register(null);
-      if (restore.current && origin.isConnected)
-        origin.focus({ preventScroll: true });
+      if (restore.current) currentSource()?.focus({ preventScroll: true });
     };
-  }, [origin, register, anchor]);
+  }, [origin, register, anchor, mentionSource]);
 
   function dismiss() {
     restore.current = true;

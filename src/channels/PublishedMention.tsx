@@ -1,4 +1,4 @@
-import { createContext, type PointerEvent, useContext } from "react";
+import { createContext, type PointerEvent, useContext, useRef } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import {
@@ -76,37 +76,54 @@ export function PublishedMention({
   const profiles = useContext(PublishedMentionProfiles);
   const interactive = useContext(PublishedMentionActions);
   const mention = resolveMention(node, profiles);
-  if (!mention) return node.text;
-  const { target, literal, punctuation, scope } = mention;
-  return (
-    <>
-      {target.kind === "person" && interactive ? (
+  const person =
+    mention?.target.kind === "person" ? mention.target.profile : undefined;
+  const literalSource = useRef<HTMLSpanElement>(null);
+  const { open, card, sourceDenied } = useProfileTrigger(
+    person?.id,
+    interactive ? profiles : null,
+    locale,
+    literalSource,
+  );
+  let content = sourceDenied ? (
+    <span ref={literalSource} tabIndex={-1}>
+      {node.text}
+    </span>
+  ) : (
+    node.text
+  );
+  if (mention) {
+    const { target, literal, scope } = mention;
+    content =
+      person && open ? (
         <MentionButton
-          key={JSON.stringify([scope.route, target.profile.id])}
-          profile={target.profile}
+          key={JSON.stringify([scope.route, person.id])}
+          profile={person}
           literal={literal}
           scope={scope}
-          locale={locale}
+          onOpen={open}
         />
       ) : (
         <span
+          ref={sourceDenied ? literalSource : undefined}
+          tabIndex={sourceDenied ? -1 : undefined}
           className="published-mention"
           data-kind={target.kind}
-          data-self={
-            (target.kind === "person" && target.profile.id === scope.userId) ||
-            undefined
-          }
+          data-self={person?.id === scope.userId || undefined}
         >
-          {target.kind === "person" ? (
-            <bdi>
-              {mentionDisplayName(target.profile, scope.destination.format)}
-            </bdi>
+          {person ? (
+            <bdi>{mentionDisplayName(person, scope.destination.format)}</bdi>
           ) : (
             literal
           )}
         </span>
-      )}
-      {punctuation}
+      );
+  }
+  return (
+    <>
+      {content}
+      {mention?.punctuation}
+      {card}
     </>
   );
 }
@@ -115,36 +132,32 @@ function MentionButton({
   profile,
   literal,
   scope,
-  locale,
+  onOpen,
 }: {
   profile: ChannelProfile;
   literal: string;
   scope: MentionProfiles;
-  locale: EntryLanguage;
+  onOpen: (element: HTMLButtonElement) => void;
 }) {
-  const { open, card } = useProfileTrigger(profile.id, scope, locale, true);
   const display = mentionDisplayName(profile, scope.destination.format);
   return (
-    <>
-      <button
-        type="button"
-        className="published-mention"
-        data-mention-literal={literal}
-        data-kind="person"
-        data-self={profile.id === scope.userId || undefined}
-        aria-haspopup="dialog"
-        aria-description={literal !== display ? literal : undefined}
-        data-tooltip={literal !== display ? literal : undefined}
-        onPointerDown={updateMentionPress}
-        onPointerUp={updateMentionPress}
-        onPointerCancel={updateMentionPress}
-        onLostPointerCapture={updateMentionPress}
-        onClick={(event) => open?.(event.currentTarget)}
-      >
-        <bdi>{display}</bdi>
-      </button>
-      {card}
-    </>
+    <button
+      type="button"
+      className="published-mention"
+      data-mention-literal={literal}
+      data-kind="person"
+      data-self={profile.id === scope.userId || undefined}
+      aria-haspopup="dialog"
+      aria-description={literal !== display ? literal : undefined}
+      data-tooltip={literal !== display ? literal : undefined}
+      onPointerDown={updateMentionPress}
+      onPointerUp={updateMentionPress}
+      onPointerCancel={updateMentionPress}
+      onLostPointerCapture={updateMentionPress}
+      onClick={(event) => onOpen(event.currentTarget)}
+    >
+      <bdi>{display}</bdi>
+    </button>
   );
 }
 
