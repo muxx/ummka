@@ -1060,17 +1060,23 @@ pub(super) const MIGRATIONS: &[Migration] = &[
             "PRAGMA incremental_vacuum(1)",
             "PRAGMA incremental_vacuum(1)",
         ],
-        objects: &reaction_event_objects!(
-            @drafts COMPOSER_DRAFT_V50, PENDING_POST_V50,
-            PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
-            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER
-        ),
+        objects: ADOPTED_DRAFT_OBJECTS,
+    },
+    // Format 51 adds recurringScheduledPostsEnabled to the strict server policy JSON.
+    Migration {
+        statements: &[],
+        objects: ADOPTED_DRAFT_OBJECTS,
     },
 ];
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();
 const SCHEDULE_OBJECTS: &[&str] =
     &reaction_event_objects!(SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER);
+const ADOPTED_DRAFT_OBJECTS: &[&str] = &reaction_event_objects!(
+    @drafts COMPOSER_DRAFT_V50, PENDING_POST_V50,
+    PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+    SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER
+);
 
 const SCHEDULE_SCOPE: &str = include_str!("migrations/0048_schedule_scope.sql");
 const SCHEDULED_POST: &str = include_str!("migrations/0048_scheduled_post.sql");

@@ -562,7 +562,18 @@ fn check_working_draft_upgrade(version: usize) {
     assert_eq!(reopened.read(&owner, snapshot).unwrap(), before);
     drop(reopened);
 
-    let mut migrated = open(dir.path());
+    // Exercise the draft-format migration without applying later settings formats.
+    let mut database = HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..50]).unwrap();
+    let identity = account();
+    let mut migrated = AccountHistory {
+        owner: database.restore(&identity).unwrap(),
+        database,
+        originals: crate::history::originals::OriginalLocations::new(
+            dir.path(),
+            &dir.path().join("cache"),
+            &identity,
+        ),
+    };
     assert_eq!(migrated.read(snapshot).unwrap(), (50, before.1));
     let settings = serde_json::to_value(migrated.read_workspace_settings().unwrap()).unwrap();
     assert_eq!(settings["server"]["scheduledPostsEnabled"], version == 49);

@@ -171,11 +171,7 @@ export function scheduledPostsFixture(
             user_id,
             create_at,
             scheduled_at: scheduledTime,
-            ...(repeating && {
-              repeat_type: "",
-              repeat_timezone: "",
-              type: "",
-            }),
+            ...(repeating && { type: "" }),
           });
           team = [{ ...receipt, ...body, update_at: scheduledTime - 1 }];
           respond(res, 201, team[0]);

@@ -8,6 +8,21 @@ import {
 } from "../../vendor/mattermost/index.js";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import { mutationFailure } from "./mutation-error.ts";
+import type { ServerPolicy } from "./workspace-preferences.ts";
+
+type RecurrenceChange = { kind: "weekly"; timeZone: string } | { kind: "stop" };
+
+export function weeklyScheduleUnavailableReason(
+  policy: ServerPolicy | null,
+  { hasFiles, type }: { hasFiles: boolean; type?: string },
+) {
+  if (policy?.scheduledPostsEnabled !== true) return "schedulingUnavailable";
+  if (policy.recurringScheduledPostsEnabled !== true)
+    return "recurrenceDisabled";
+  if (hasFiles) return "files";
+  if (type === "burn_on_read") return "burnOnRead";
+  return null;
+}
 
 function validRoot(value: unknown): boolean {
   return value === "" || isMattermostId(value);
@@ -43,8 +58,26 @@ export function accountScheduledPosts(
     signal?: AbortSignal,
   ) => Promise<T>,
   socketId: () => Promise<string | null>,
+  readPolicy: (signal: AbortSignal) => Promise<ServerPolicy | null>,
 ) {
   const api = new ScheduledPostApi(config);
+
+  async function checkWeekly(
+    post: CreateScheduledPostRequest,
+    signal: AbortSignal,
+  ) {
+    // An omitted repeat_type keeps the stored interval and timezone on a reschedule.
+    if (post.repeatType !== "weekly") return;
+    signal.throwIfAborted();
+    const reason = weeklyScheduleUnavailableReason(await readPolicy(signal), {
+      hasFiles: Boolean(post.fileIds?.length),
+      type: post.type,
+    });
+    signal.throwIfAborted();
+    if (reason) return { kind: "recurrenceUnavailable", reason } as const;
+    if (typeof post.repeatTimezone !== "string" || !post.repeatTimezone.trim())
+      throw new TypeError("Missing Mattermost recurring schedule timezone.");
+  }
 
   function confirmed(
     row: ScheduledPost,
@@ -140,8 +173,10 @@ export function accountScheduledPosts(
       post: CreateScheduledPostRequest,
       signal?: AbortSignal,
     ) {
-      return whileOpen((active) => {
+      return whileOpen(async (active) => {
         validateContent(post);
+        const unavailable = await checkWeekly(post, active);
+        if (unavailable) return unavailable;
         return mutate(
           active,
           (connectionId) =>
@@ -155,10 +190,27 @@ export function accountScheduledPosts(
     },
 
     updateScheduledPost(
-      post: UpdateScheduledPostRequest,
-      signal?: AbortSignal,
+      {
+        repeatType: _storedInterval,
+        repeatTimezone: _storedTimeZone,
+        ...content
+      }: UpdateScheduledPostRequest,
+      {
+        recurrence,
+        signal,
+      }: { recurrence?: RecurrenceChange; signal?: AbortSignal } = {},
     ) {
-      return whileOpen((active) => {
+      // With no explicit recurrence change, let Mattermost preserve its current series.
+      const post = !recurrence
+        ? content
+        : recurrence.kind === "weekly"
+          ? {
+              ...content,
+              repeatType: "weekly",
+              repeatTimezone: recurrence.timeZone,
+            }
+          : { ...content, repeatType: "", repeatTimezone: "" };
+      return whileOpen(async (active) => {
         validateContent(post);
         if (
           post.userId !== userId ||
@@ -166,6 +218,8 @@ export function accountScheduledPosts(
           !isMattermostTime(post.createAt, 1)
         )
           throw new TypeError("Invalid Mattermost scheduled post identity.");
+        const unavailable = await checkWeekly(post, active);
+        if (unavailable) return unavailable;
         return mutate(
           active,
           (connectionId) =>

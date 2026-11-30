@@ -664,6 +664,8 @@ export async function openAccountRestConnection(
     userId,
     withAccountLifetime,
     () => invoke<string | null>("read_account_event_connection_id", { rid }),
+    async (signal) =>
+      (await readWhileOpen(readWorkspaceSettings, signal)).server,
   );
   const commandSuggestions = accountCommandSuggestions(
     commands,

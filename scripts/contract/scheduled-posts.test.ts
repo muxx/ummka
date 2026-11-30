@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import type { ServerResponse } from "node:http";
+import { json } from "node:stream/consumers";
 import { test } from "node:test";
 import { accountScheduledPosts } from "../../src/mattermost/account-scheduled-posts.ts";
 import { createRestTransport } from "../../src/mattermost/rest-transport.ts";
 import { readSearchTimezone } from "../../src/mattermost/search-timezone.ts";
+import { workspaceServerPolicy } from "../../src/mattermost/workspace-preferences.ts";
 import { Configuration } from "../../vendor/mattermost/index.js";
 import { scheduledPostsFixture } from "../native-http/scheduled-posts.ts";
 import {
@@ -53,6 +55,7 @@ for (const [version, repeating] of [
       userId,
       (run, signal = new AbortController().signal) => run(signal),
       async () => connectionId,
+      async () => null,
     );
     await checkScheduledPosts(
       {
@@ -97,6 +100,7 @@ test("a create receipt must be a 201 for the signed owner and exact post locatio
     userId,
     async (run, signal = new AbortController().signal) => run(signal),
     async () => null,
+    async () => null,
   );
   for (const [i] of replies.entries()) {
     assert.deepEqual(await account.createScheduledPost(scheduledDraft), {
@@ -137,6 +141,7 @@ test("a signed schedule read aborts the HTTP request with the caller's reason", 
     "u".repeat(26),
     async (run, signal = new AbortController().signal) => run(signal),
     async () => null,
+    async () => null,
   );
   const cancel = new AbortController();
   const reason = new Error("Fixture switched accounts");
@@ -147,4 +152,195 @@ test("a signed schedule read aborts the HTTP request with the caller's reason", 
   cancel.abort(reason);
   assert.equal(await result, reason);
   await closed;
+});
+
+test("signed schedule commands omit preserved recurrence, encode an explicit stop, and reject a disallowed weekly request", async (t) => {
+  const userId = "u".repeat(26);
+  const channelId = "c".repeat(26);
+  const id = "a".repeat(26);
+  const scheduledAt = 1_900_000_000_000;
+  const posts: {
+    method?: string;
+    url?: string;
+    body: Record<string, unknown>;
+  }[] = [];
+  let allowOnServer = true;
+  let persisted = { repeat_type: "", repeat_timezone: "" };
+  const { base } = await listen(t, async (req, res) => {
+    assert.equal(req.headers.authorization, "Bearer scheduled-test");
+    assert.equal(req.headers["connection-id"], "s".repeat(26));
+    const body = (await json(req)) as Record<string, unknown>;
+    posts.push({ method: req.method, url: req.url, body });
+    if (body.repeat_type === "weekly" && !allowOnServer) {
+      res.writeHead(400, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          status_code: 400,
+          id: "app.scheduled_post.recurring_disabled.app_error",
+          message: "Recurring scheduled posts are disabled.",
+        }),
+      );
+      return;
+    }
+    if (Object.hasOwn(body, "repeat_type"))
+      persisted = {
+        repeat_type: String(body.repeat_type),
+        repeat_timezone: String(body.repeat_timezone),
+      };
+    res.writeHead(201, { "content-type": "application/json" }).end(
+      JSON.stringify({
+        ...body,
+        ...persisted,
+        id,
+        user_id: userId,
+        create_at: scheduledAt - 10_000,
+        root_id: body.root_id ?? "",
+      }),
+    );
+  });
+  let allowInstallation: unknown;
+  let scheduledPosts = "true";
+  let license = "true";
+  let settingsReads = 0;
+  const account = accountScheduledPosts(
+    new Configuration({
+      ...createRestTransport(`${base}/chat`, (url, options) => {
+        const headers = new Headers(options?.headers);
+        headers.set("authorization", "Bearer scheduled-test");
+        return fetch(url, { ...options, headers });
+      }),
+    }),
+    userId,
+    (run, signal = new AbortController().signal) => run(signal),
+    async () => "s".repeat(26),
+    async () => {
+      settingsReads++;
+      return workspaceServerPolicy(
+        {
+          ScheduledPosts: scheduledPosts,
+          FeatureFlagRecurringScheduledPosts: allowInstallation,
+        },
+        { IsLicensed: license },
+      );
+    },
+  );
+  const post = { channelId, message: "Original", scheduledAt };
+  const weekly = {
+    ...post,
+    repeatType: "weekly",
+    repeatTimezone: "Europe/Paris",
+  };
+  const expectedCreate = {
+    channel_id: channelId,
+    message: post.message,
+    scheduled_at: scheduledAt,
+  };
+  assert.equal((await account.createScheduledPost(post)).kind, "confirmed");
+  assert.deepEqual(posts.shift(), {
+    method: "POST",
+    url: "/chat/api/v4/posts/schedule",
+    body: expectedCreate,
+  });
+  assert.equal(settingsReads, 0);
+
+  assert.deepEqual(await account.createScheduledPost(weekly), {
+    kind: "recurrenceUnavailable",
+    reason: "recurrenceDisabled",
+  });
+  allowInstallation = "true";
+  license = "false";
+  assert.deepEqual(await account.createScheduledPost(weekly), {
+    kind: "recurrenceUnavailable",
+    reason: "schedulingUnavailable",
+  });
+  license = "true";
+  scheduledPosts = "false";
+  assert.deepEqual(await account.createScheduledPost(weekly), {
+    kind: "recurrenceUnavailable",
+    reason: "schedulingUnavailable",
+  });
+  scheduledPosts = "true";
+  assert.deepEqual(
+    await account.createScheduledPost({ ...weekly, fileIds: ["f".repeat(26)] }),
+    {
+      kind: "recurrenceUnavailable",
+      reason: "files",
+    },
+  );
+  assert.deepEqual(
+    await account.createScheduledPost({ ...weekly, type: "burn_on_read" }),
+    {
+      kind: "recurrenceUnavailable",
+      reason: "burnOnRead",
+    },
+  );
+  assert.equal(posts.length, 0);
+
+  const series = await account.createScheduledPost(weekly);
+  assert.equal(series.kind, "confirmed");
+  assert.deepEqual(posts.shift()?.body, {
+    ...expectedCreate,
+    repeat_type: "weekly",
+    repeat_timezone: "Europe/Paris",
+  });
+  const original = { ...post, id, userId, createAt: scheduledAt - 10_000 };
+  const plainEdit = {
+    ...original,
+    repeatType: weekly.repeatType,
+    repeatTimezone: weekly.repeatTimezone,
+    message: "Revised",
+    scheduledAt: scheduledAt + 10_000,
+  };
+  const expectedEdit = {
+    ...expectedCreate,
+    id,
+    user_id: userId,
+    create_at: original.createAt,
+    message: "Revised",
+    scheduled_at: plainEdit.scheduledAt,
+  };
+  allowInstallation = "false";
+  allowOnServer = false;
+  const moved = await account.updateScheduledPost(plainEdit);
+  assert.equal(moved.kind, "confirmed");
+  if (moved.kind === "confirmed") {
+    assert.equal(moved.post.repeatType, "weekly");
+    assert.equal(moved.post.repeatTimezone, "Europe/Paris");
+  }
+  assert.deepEqual(posts.shift(), {
+    method: "PUT",
+    url: `/chat/api/v4/posts/schedule/${id}`,
+    body: expectedEdit,
+  });
+  assert.equal(
+    (
+      await account.updateScheduledPost(plainEdit, {
+        recurrence: { kind: "stop" },
+      })
+    ).kind,
+    "confirmed",
+  );
+  assert.deepEqual(posts.shift()?.body, {
+    ...expectedEdit,
+    repeat_type: "",
+    repeat_timezone: "",
+  });
+
+  const enable = {
+    recurrence: { kind: "weekly", timeZone: weekly.repeatTimezone },
+  } as const;
+  assert.deepEqual(await account.updateScheduledPost(plainEdit, enable), {
+    kind: "recurrenceUnavailable",
+    reason: "recurrenceDisabled",
+  });
+  assert.equal(posts.length, 0);
+  allowInstallation = "true";
+  const refused = await account.updateScheduledPost(plainEdit, enable);
+  assert.equal(refused.kind, "refused");
+  if (refused.kind === "refused")
+    assert.equal(
+      refused.refusal.code,
+      "app.scheduled_post.recurring_disabled.app_error",
+    );
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].body.repeat_type, "weekly");
 });

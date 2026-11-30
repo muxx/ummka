@@ -2682,6 +2682,7 @@ test("uses the signed account's mobile upload policy on phone and tablet widths 
     lockNameFormat: false,
     userStatusesEnabled: true,
     scheduledPostsEnabled: false,
+    recurringScheduledPostsEnabled: false,
     search: { allTeams: false, files: false, archivedChannels: true },
     sharedChannelDMs: false,
   } as const;
@@ -2809,7 +2810,7 @@ test("uses the signed account's mobile upload policy on phone and tablet widths 
   }
 });
 
-test("refreshes and removes the exact scheduling permission on each signed server", async () => {
+test("refreshes scheduling and weekly permission on each signed server", async () => {
   const sites = [
     { rid: 41, base: "https://north.example.test/mm", user: "a".repeat(26) },
     { rid: 42, base: "https://south.example.test/chat", user: "b".repeat(26) },
@@ -2823,11 +2824,22 @@ test("refreshes and removes the exact scheduling permission on each signed serve
   };
   const snapshots = new Map<
     number,
-    typeof legacy & { scheduledPostsEnabled?: boolean }
+    typeof legacy & {
+      scheduledPostsEnabled?: boolean;
+      recurringScheduledPostsEnabled?: boolean;
+    }
   >();
   const configs = [
-    { ScheduledPosts: "true", IsLicensed: "true" },
-    { ScheduledPosts: "true", IsLicensed: "false" },
+    {
+      ScheduledPosts: "true",
+      IsLicensed: "true",
+      FeatureFlagRecurringScheduledPosts: "true",
+    },
+    {
+      ScheduledPosts: "true",
+      IsLicensed: "false",
+      FeatureFlagRecurringScheduledPosts: undefined,
+    },
   ];
   const pending = new Map<number, ArrayBuffer>();
   const requests: [number, string][] = [];
@@ -2847,7 +2859,11 @@ test("refreshes and removes the exact scheduling permission on each signed serve
         const rid = Number(args.connection);
         const index = sites.findIndex((site) => site.rid === rid);
         const { base } = sites[index];
-        const { ScheduledPosts, IsLicensed } = configs[index];
+        const {
+          ScheduledPosts,
+          IsLicensed,
+          FeatureFlagRecurringScheduledPosts,
+        } = configs[index];
         const configUrl = `${base}/api/v4/config/client?format=old`;
         const licenseUrl = `${base}/api/v4/license/client?format=old`;
         const url = String(args.url);
@@ -2855,7 +2871,9 @@ test("refreshes and removes the exact scheduling permission on each signed serve
         expect([configUrl, licenseUrl]).toContain(url);
         requests.push([rid, url]);
         const body = await Response.json(
-          url === configUrl ? { ScheduledPosts } : { IsLicensed },
+          url === configUrl
+            ? { ScheduledPosts, FeatureFlagRecurringScheduledPosts }
+            : { IsLicensed },
         ).arrayBuffer();
         pending.set(Number(args.exchange), body);
         return { status: 200, headers: [], hasBody: true };
@@ -2896,9 +2914,19 @@ test("refreshes and removes the exact scheduling permission on each signed serve
     expect(
       (await south.readWorkspaceSettings()).server?.scheduledPostsEnabled,
     ).toBe(false);
+    expect(
+      (await north.readWorkspaceSettings()).server
+        ?.recurringScheduledPostsEnabled,
+    ).toBe(true);
+    expect(
+      (await south.readWorkspaceSettings()).server
+        ?.recurringScheduledPostsEnabled,
+    ).toBe(false);
 
     configs[0].ScheduledPosts = "false";
+    configs[0].FeatureFlagRecurringScheduledPosts = "false";
     configs[1].IsLicensed = "true";
+    configs[1].FeatureFlagRecurringScheduledPosts = "true";
     await south.refreshWorkspaceServerPolicy();
     expect(
       (await south.readWorkspaceSettings()).server?.scheduledPostsEnabled,
@@ -2906,9 +2934,17 @@ test("refreshes and removes the exact scheduling permission on each signed serve
     expect(
       (await north.readWorkspaceSettings()).server?.scheduledPostsEnabled,
     ).toBe(true);
+    expect(
+      (await south.readWorkspaceSettings()).server
+        ?.recurringScheduledPostsEnabled,
+    ).toBe(true);
     await north.refreshWorkspaceServerPolicy();
     expect(
       (await north.readWorkspaceSettings()).server?.scheduledPostsEnabled,
+    ).toBe(false);
+    expect(
+      (await north.readWorkspaceSettings()).server
+        ?.recurringScheduledPostsEnabled,
     ).toBe(false);
     for (const { rid, base } of sites) {
       expect(

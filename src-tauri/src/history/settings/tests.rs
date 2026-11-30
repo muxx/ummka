@@ -21,6 +21,7 @@ fn open(path: &Path) -> AccountHistory {
 fn policy() -> ServerPolicy {
     ServerPolicy {
         scheduled_posts_enabled: false,
+        recurring_scheduled_posts_enabled: false,
         user_statuses_enabled: true,
         hide_guest_tags: None,
         dm_recipient_scope: Some(RecipientScope::Team),
@@ -116,11 +117,9 @@ fn scheduling_policy_upgrades_v48_and_preserves_the_database_on_downgrade() {
     let mut old = HistoryDatabase::open_with(root.path(), URL, previous).unwrap();
     let owner = old.restore(&account()).unwrap();
     let mut legacy = serde_json::to_value(policy()).unwrap();
-    legacy
-        .as_object_mut()
-        .unwrap()
-        .remove("scheduledPostsEnabled")
-        .unwrap();
+    let fields = legacy.as_object_mut().unwrap();
+    fields.remove("scheduledPostsEnabled").unwrap();
+    fields.remove("recurringScheduledPostsEnabled").unwrap();
     let legacy = legacy.to_string();
     old.write(&owner, |tx| {
         preferences().publish(tx)?;
@@ -206,6 +205,81 @@ fn scheduling_policy_upgrades_v48_and_preserves_the_database_on_downgrade() {
             })
             .unwrap();
         assert_eq!(draft, "preserved");
+    }
+}
+
+#[test]
+fn v51_keeps_populated_v48_v49_and_v50_drafts_and_requires_a_confirmed_recurrence_flag() {
+    for version in [48, 49, 50] {
+        let root = tempdir().unwrap();
+        let prior = &MIGRATIONS[..version];
+        let mut old = HistoryDatabase::open_with(root.path(), URL, prior).unwrap();
+        let owner = old.restore(&account()).unwrap();
+        let mut baseline = policy();
+        baseline.scheduled_posts_enabled = version >= 49;
+        let mut legacy = serde_json::to_value(&baseline).unwrap();
+        let fields = legacy.as_object_mut().unwrap();
+        fields.remove("recurringScheduledPostsEnabled").unwrap();
+        if version == 48 {
+            fields.remove("scheduledPostsEnabled").unwrap();
+        }
+        let adopted = json!({"files": [], "props": {"fixture": "preserve"}});
+        old.write(&owner, |tx| {
+            tx.execute(
+                "INSERT INTO workspace_settings(owner,server) VALUES(1,?1)",
+                [legacy.to_string()],
+            )?;
+            tx.execute(
+                "INSERT INTO composer_draft(channel_id,root_id,message,revision,edited_at)
+                 VALUES (?1,'','my draft',lower(hex(randomblob(16))),25)",
+                [OTHER],
+            )?;
+            if version == 50 {
+                tx.execute(
+                    "UPDATE composer_draft SET adopted_content=?1",
+                    [adopted.to_string()],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+        let file = root
+            .path()
+            .join("history")
+            .join(crate::history::filename(URL));
+        let mut current = open(root.path());
+        assert_eq!(
+            current.read_workspace_settings().unwrap().server,
+            Some(baseline)
+        );
+        for enabled in [true, false] {
+            let mut confirmed = policy();
+            confirmed.scheduled_posts_enabled = true;
+            confirmed.recurring_scheduled_posts_enabled = enabled;
+            let ticket = current.begin_server_policy_load().unwrap();
+            assert!(current.store_server_policy(ticket, &confirmed).unwrap());
+            drop(current);
+            let preserved = std::fs::read(&file).unwrap();
+            assert!(matches!(
+                HistoryDatabase::open_with(root.path(), URL, prior),
+                Err(HistoryError::UnsupportedSchema)
+            ));
+            assert_eq!(std::fs::read(&file).unwrap(), preserved);
+            current = open(root.path());
+            assert_eq!(
+                current.read_workspace_settings().unwrap().server,
+                Some(confirmed)
+            );
+            let draft = current.read_draft(OTHER, None).unwrap();
+            assert_eq!(draft.message, "my draft");
+            assert_eq!(
+                draft
+                    .adopted
+                    .map(|entry| serde_json::to_value(entry).unwrap()),
+                (version == 50).then(|| adopted.clone())
+            );
+        }
     }
 }
 
