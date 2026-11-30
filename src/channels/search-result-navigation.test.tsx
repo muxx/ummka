@@ -1904,7 +1904,7 @@ test.each([
   "pins use the display name for conversation kind %s",
   async (homeKind, caption) => {
     const peer = "z".repeat(26);
-    const { account } = fixture({
+    const { account, profileReads } = fixture({
       homeKind,
       homeName: [user, peer].join("__"),
     });
@@ -1913,7 +1913,7 @@ test.each([
       profiles: { [peer]: profile },
       usernames: {},
     });
-    account.refreshSavedProfiles.mockImplementation(async ({ ids }) =>
+    profileReads.mockImplementation(async ({ ids }) =>
       ids.includes(peer) ? [profile] : [],
     );
     const name = homeKind === "D" ? "aurora" : "Home";
@@ -1986,7 +1986,7 @@ test.each(["saved", "pins"] as const)(
 );
 
 test("a saved direct message keeps its known location when absent from the sidebar", async () => {
-  const { account } = fixture({ direct: true });
+  const { account, profileReads } = fixture({ direct: true });
   const trigger = await screen.findByRole("button", { name: "Saved messages" });
   const peer = "z".repeat(26);
   const profile = channelProfile({ id: peer, username: "aurora" });
@@ -1994,7 +1994,7 @@ test("a saved direct message keeps its known location when absent from the sideb
     profiles: { [peer]: profile },
     usernames: {},
   });
-  account.refreshSavedProfiles.mockImplementation(async ({ ids }) =>
+  profileReads.mockImplementation(async ({ ids }) =>
     ids.includes(peer) ? [profile] : [],
   );
   fireEvent.click(trigger);
@@ -3130,7 +3130,7 @@ test("mentions paint immediately, resolve a repeated outside channel once and fo
 test.each(["visible", "omitted", "forbidden"] as const)(
   "saved messages label an unlisted direct conversation after its peer profile is %s",
   async (result) => {
-    const { account } = fixture();
+    const { account, profileReads } = fixture();
     const outside = "v".repeat(26),
       peer = "z".repeat(26);
     account.readChannelIdentity.mockResolvedValue({
@@ -3156,7 +3156,7 @@ test.each(["visible", "omitted", "forbidden"] as const)(
         refuse = reject;
       },
     );
-    account.refreshSavedProfiles.mockImplementation(async ({ ids }) =>
+    profileReads.mockImplementation(async ({ ids }) =>
       ids.includes(peer) ? refresh : [],
     );
     account.readSavedPosts.mockResolvedValue({
@@ -3178,7 +3178,7 @@ test.each(["visible", "omitted", "forbidden"] as const)(
     );
     await pane.findByText("aurora · direct message");
     await waitFor(() =>
-      expect(account.refreshSavedProfiles).toHaveBeenCalledWith(
+      expect(profileReads).toHaveBeenCalledWith(
         expect.objectContaining({ ids: expect.arrayContaining([peer]) }),
         expect.any(AbortSignal),
       ),
