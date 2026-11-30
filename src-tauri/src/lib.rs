@@ -27,6 +27,8 @@ pub mod sessions;
 #[cfg(any(target_os = "macos", target_os = "android"))]
 pub use rest_ipc::draft_files;
 mod system_presentation;
+#[cfg(target_os = "macos")]
+mod window_chrome;
 
 use tauri::{App, Builder, Context, Runtime};
 
@@ -44,6 +46,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             })
             .build(),
     );
+    #[cfg(target_os = "macos")]
+    let builder = builder.manage(window_chrome::WindowChrome::default());
     let sessions = sessions::AccountSessions::for_application(context.config().identifier.clone());
     builder
         .plugin(
@@ -54,6 +58,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
         .manage(sessions)
         .manage(channels_links::ChannelsLinks::default())
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "macos")]
+            window_chrome::read_desktop_window_chrome,
             external_post_link::open_external_post_link,
             channels_links::pending_channels_link,
             channels_links::acknowledge_channels_link,
@@ -387,6 +393,10 @@ pub fn run() {
     build(Builder::default(), config)
         .expect("could not start ummka")
         .run(move |app, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(event, tauri::RunEvent::Ready) {
+                window_chrome::install(app).expect("observe the main AppKit window");
+            }
             #[cfg(all(feature = "webview-check", target_os = "macos"))]
             if check_picker
                 && let tauri::RunEvent::ExitRequested {
