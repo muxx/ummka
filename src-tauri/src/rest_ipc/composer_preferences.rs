@@ -7,6 +7,7 @@ use crate::{
     rest::TransportError,
     sessions::AccountSessions,
 };
+use serde::{Serialize, Serializer};
 use std::fs::File;
 use tauri::{Manager, Resource, ResourceId, Runtime, Webview};
 use tokio_util::sync::CancellationToken;
@@ -104,25 +105,49 @@ pub(crate) async fn begin_composer_preference_write<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     change: ComposerPreferenceChange,
-) -> Result<Option<ResourceId>, ExchangeError> {
+) -> Result<Option<ComposerPreferenceWrite>, ExchangeError> {
     let owner = session(&webview, rid)?;
     let file = owner
         .with_history(&webview.state::<AccountSessions>(), move |view| {
-            view.reserve_composer_preference(change)
+            let Some(file) = view.reserve_composer_preference(change)? else {
+                return Ok(None);
+            };
+            // Read while the account/key reservation excludes writers in other processes.
+            let superseded = view.recent_schedule_is_superseded(change)?;
+            Ok(Some((file, superseded)))
         })
         .await?;
-    file.map(|file| {
+    file.map(|(file, superseded)| {
+        if superseded {
+            return Ok(ComposerPreferenceWrite::Superseded);
+        }
         let released = CancellationToken::new();
-        owner.retain_until_retired(
-            ReservedComposerPreference {
-                _file: file,
-                change,
-                released: released.clone(),
-            },
-            released,
-        )
+        owner
+            .retain_until_retired(
+                ReservedComposerPreference {
+                    _file: file,
+                    change,
+                    released: released.clone(),
+                },
+                released,
+            )
+            .map(ComposerPreferenceWrite::Reserved)
     })
     .transpose()
+}
+
+pub(crate) enum ComposerPreferenceWrite {
+    Reserved(ResourceId),
+    Superseded,
+}
+
+impl Serialize for ComposerPreferenceWrite {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Reserved(resource) => resource.serialize(serializer),
+            Self::Superseded => serializer.serialize_str("superseded"),
+        }
+    }
 }
 
 #[tauri::command]

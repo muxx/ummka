@@ -366,13 +366,14 @@ export async function openAccountRestConnection(
     if (retired) throw retired;
     const active = accountSignal(signal);
     active.throwIfAborted();
-    const reservation = await invoke<number | null>(
+    const reservation = await invoke<number | "superseded" | null>(
       "begin_composer_preference_write",
       { rid, change },
     );
     try {
       active.throwIfAborted();
       if (reservation === null) throw new ComposerPreferenceBusyError();
+      if (reservation === "superseded") return reservation;
       const confirmed = await readWhileOpen(() => write(active), active);
       active.throwIfAborted();
       // After handoff, the acknowledged change belongs to this account transaction.
@@ -381,7 +382,7 @@ export async function openAccountRestConnection(
       );
       return confirmed;
     } finally {
-      if (reservation !== null)
+      if (typeof reservation === "number")
         await invoke<void>("end_composer_preference_write", {
           rid,
           reservation,

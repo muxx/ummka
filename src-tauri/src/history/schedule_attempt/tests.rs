@@ -65,6 +65,7 @@ fn source<'a>(revision: Option<&'a str>) -> ScheduleSource<'a> {
         root: Some(THREAD),
         revision,
         scheduled_at: TIME,
+        manual_selected_at: None,
         replace_missing_id: None,
         selected: &[],
         files: &[],
@@ -202,7 +203,10 @@ fn exact_receipt_keeps_a_later_draft_and_clears_only_the_reserved_source() {
         history
             .confirm_schedule_attempt(&receipt(&attempt), |_| true, || Ok(()))
             .unwrap(),
-        ScheduleConfirmation::Confirmed { draft: None }
+        ScheduleConfirmation::Confirmed {
+            draft: None,
+            recent_manual_choice: None,
+        }
     );
     assert_eq!(
         second
@@ -226,6 +230,7 @@ fn exact_receipt_keeps_a_later_draft_and_clears_only_the_reserved_source() {
     );
     let ScheduleConfirmation::Confirmed {
         draft: Some(cleared),
+        recent_manual_choice: None,
     } = history
         .confirm_schedule_attempt(&receipt(&next), |_| true, || Ok(()))
         .unwrap()
@@ -311,7 +316,10 @@ fn exact_receipt_keeps_a_revised_file_selection_and_publishes_the_original_compl
                 || Ok(())
             )
             .unwrap(),
-        ScheduleConfirmation::Confirmed { draft: None }
+        ScheduleConfirmation::Confirmed {
+            draft: None,
+            recent_manual_choice: None,
+        }
     );
     assert_eq!(history.read_draft(CHANNEL, Some(THREAD)).unwrap(), draft);
 }
@@ -556,6 +564,141 @@ fn old_database_migrates_without_writing_a_new_attempt_and_stale_claims_do_not_r
             .unwrap(),
         None
     );
+}
+
+#[test]
+fn manual_selection_survives_reopen_and_only_its_exact_confirmation_returns_it() {
+    let directory = tempdir().unwrap();
+    let mut history = open(directory.path());
+    seed(&mut history);
+    let chosen = TIME - 12_345;
+    for manual_selected_at in [Some(chosen), None] {
+        let prior = history.read_draft(CHANNEL, Some(THREAD)).unwrap();
+        let draft = save(
+            &mut history,
+            CHANNEL,
+            Some(THREAD),
+            prior.revision.as_deref(),
+            "Saved until receipt",
+        );
+        let entry = ready(
+            history
+                .reserve_schedule_attempt(
+                    ScheduleSource {
+                        manual_selected_at,
+                        ..source(draft.revision.as_deref())
+                    },
+                    || Ok(()),
+                )
+                .unwrap(),
+        );
+        drop(history);
+        history = open(directory.path());
+        let verification = history
+            .begin_schedule_verification(TEAM, CHANNEL, Some(THREAD), &entry.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(verification.attempt, entry);
+        assert_eq!(verification.attempt.manual_selected_at, manual_selected_at);
+        let result = history
+            .confirm_schedule_attempt(&receipt(&entry), |_| true, || Ok(()))
+            .unwrap();
+        let ScheduleConfirmation::Confirmed {
+            draft: Some(cleared),
+            recent_manual_choice,
+        } = result
+        else {
+            panic!("expected confirmation and a cleared draft");
+        };
+        assert!(cleared.message.is_empty());
+        assert_eq!(
+            recent_manual_choice,
+            manual_selected_at.map(|updated_at| RecentSchedule::new(TIME, updated_at))
+        );
+        assert_eq!(
+            history
+                .read_schedule_attempt(TEAM, CHANNEL, Some(THREAD))
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            history
+                .confirm_schedule_attempt(&receipt(&entry), |_| true, || Ok(()))
+                .unwrap(),
+            ScheduleConfirmation::Changed
+        );
+    }
+}
+
+#[test]
+fn upgrades_populated_attempts_without_inventing_a_manual_selection() {
+    use crate::history::{
+        filename,
+        schema::{self, Migration},
+    };
+    let revision = "f".repeat(32);
+    let id = "g".repeat(26);
+    for version in [53, 56] {
+        let directory = tempdir().unwrap();
+        let prior = &MIGRATIONS[..version];
+        let mut database = HistoryDatabase::open_with(directory.path(), SITE, prior).unwrap();
+        let owner = database.restore(&account()).unwrap();
+        database.write(&owner, |tx| {
+            tx.execute("INSERT INTO composer_draft(channel_id,root_id,message,revision) VALUES (?1,?2,'Original',?3)", params![CHANNEL, THREAD, revision])?;
+            tx.execute("INSERT INTO schedule_attempt(channel_id,root_id,id,team_id,direct,scheduled_at,draft_revision,selected,file_ids,checked_missing)
+             VALUES (?1,?2,?3,?4,0,?5,?6,'[]','[]',1)", params![CHANNEL, THREAD, id, TEAM, TIME, revision])?;
+            Ok(())
+        }).unwrap();
+        drop(database);
+
+        let mut failing = MIGRATIONS[..56]
+            .iter()
+            .map(|entry| Migration {
+                statements: entry.statements,
+                objects: entry.objects,
+            })
+            .collect::<Vec<_>>();
+        failing.push(Migration {
+            statements: &[
+                "ALTER TABLE schedule_attempt ADD COLUMN manual_selected_at INTEGER",
+                "SELECT missing_migration_target FROM schedule_attempt",
+            ],
+            objects: MIGRATIONS[56].objects,
+        });
+        assert!(matches!(
+            HistoryDatabase::open_with(directory.path(), SITE, &failing),
+            Err(HistoryError::Storage)
+        ));
+        let raw = rusqlite::Connection::open(directory.path().join("history").join(filename(SITE)))
+            .unwrap();
+        assert_eq!(schema::version(&raw).unwrap(), version as i64);
+        assert!(!raw.query_row("SELECT EXISTS (SELECT 1 FROM pragma_table_info('schedule_attempt') WHERE name='manual_selected_at')", [], |row| row.get::<_, bool>(0)).unwrap());
+
+        let mut current = open(directory.path());
+        seed(&mut current);
+        let attempt = current
+            .read_schedule_attempt(TEAM, CHANNEL, Some(THREAD))
+            .unwrap()
+            .unwrap();
+        assert_eq!(attempt.id, id);
+        assert!(attempt.checked_missing);
+        assert_eq!(attempt.scheduled_at, TIME);
+        assert_eq!(attempt.manual_selected_at, None);
+        assert!(matches!(
+            HistoryDatabase::open_with(directory.path(), SITE, prior),
+            Err(HistoryError::UnsupportedSchema)
+        ));
+        assert_eq!(schema::version(&raw).unwrap(), 57);
+        assert!(matches!(
+            current
+                .confirm_schedule_attempt(&receipt(&attempt), |_| true, || Ok(()))
+                .unwrap(),
+            ScheduleConfirmation::Confirmed {
+                draft: Some(_),
+                recent_manual_choice: None
+            }
+        ));
+    }
 }
 
 #[test]

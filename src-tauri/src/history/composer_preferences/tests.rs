@@ -480,6 +480,53 @@ fn recent(choice: RecentSchedule) -> ComposerPreferenceChange {
 }
 
 #[test]
+fn another_owner_view_cannot_overwrite_a_known_newer_handpicked_time() {
+    let dir = tempdir().unwrap();
+    let mut previous_window = open(dir.path());
+    let mut next_window = open(dir.path());
+    let older = recent(PREVIOUS_CHOICE);
+    let newer = recent(LAST_CHOICE);
+    assert!(
+        !previous_window
+            .recent_schedule_is_superseded(older)
+            .unwrap()
+    );
+
+    let writer = next_window
+        .reserve_composer_preference(newer)
+        .unwrap()
+        .unwrap();
+    assert!(
+        previous_window
+            .reserve_composer_preference(older)
+            .unwrap()
+            .is_none()
+    );
+    next_window.store_composer_preference(newer).unwrap();
+    drop(writer);
+
+    let retired_choice = previous_window
+        .reserve_composer_preference(older)
+        .unwrap()
+        .unwrap();
+    assert!(
+        previous_window
+            .recent_schedule_is_superseded(older)
+            .unwrap()
+    );
+    assert!(
+        !previous_window
+            .recent_schedule_is_superseded(newer)
+            .unwrap()
+    );
+    drop(retired_choice);
+    assert_eq!(
+        saved(&mut previous_window)["recentSchedule"],
+        json!(LAST_CHOICE)
+    );
+}
+
+#[test]
 fn the_recent_schedule_uses_the_same_read_order_and_its_own_write_lock() {
     let dir = tempdir().unwrap();
     let mut a = open(dir.path());

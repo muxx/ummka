@@ -76,7 +76,14 @@ pub(crate) struct RecentSchedule {
 }
 
 impl RecentSchedule {
-    fn valid(self) -> bool {
+    pub(super) fn new(scheduled_at: i64, updated_at: i64) -> Self {
+        Self {
+            scheduled_at,
+            updated_at,
+        }
+    }
+
+    pub(super) fn valid(self) -> bool {
         [self.scheduled_at, self.updated_at]
             .into_iter()
             .all(|time| (1..=MAX_TIMESTAMP).contains(&time))
@@ -310,6 +317,23 @@ impl AccountHistory {
         self.write(|tx| {
             let revision = next_revision(tx)?;
             change.store(tx, revision)
+        })
+    }
+
+    pub(crate) fn recent_schedule_is_superseded(
+        &mut self,
+        change: ComposerPreferenceChange,
+    ) -> Result<bool, HistoryError> {
+        let ComposerPreferenceChange::RecentSchedule { choice } = change else {
+            return Ok(false);
+        };
+        self.read(|tx| {
+            Ok(tx
+                .prepare_cached(READ_RECENT_SCHEDULE)?
+                .query_row([], |row| row.get::<_, Option<i64>>(1))
+                .optional()?
+                .flatten()
+                .is_some_and(|current| current > choice.updated_at))
         })
     }
 }

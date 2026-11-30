@@ -5,19 +5,24 @@ import { json } from "node:stream/consumers";
 import {
   attemptLocation,
   nextScheduleMessage,
+  originalManualSelection,
   originalScheduleMessage,
   originalScheduleTime,
+  presetScheduleMessage,
 } from "../webview-check/schedule-attempt.ts";
 
 export function scheduleAttemptFixture(events: EventEmitter, user: string) {
   const { teamId, channelId, rootId } = attemptLocation;
   const createPath = "/team/chat/api/v4/posts/schedule";
   const getPath = `/team/chat/api/v4/posts/scheduled/team/${teamId}`;
+  const preferencePath = "/team/chat/api/v4/users/me/preferences";
   const sequence: string[] = [];
   const posts: Record<string, unknown>[] = [];
   let running = false;
   let finished = false;
   let gets = 0;
+  let preferenceWrites = 0;
+  let preference: object | undefined;
   function reply(res: ServerResponse, rows: object[]) {
     res
       .writeHead(200, { "Content-Type": "application/json" })
@@ -43,29 +48,66 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
       }
     },
     async handle(req: IncomingMessage, res: ServerResponse, url: URL) {
-      if (!running || ![createPath, getPath].includes(url.pathname))
+      if (
+        !running ||
+        ![createPath, getPath, preferencePath].includes(url.pathname)
+      )
         return false;
       assert.equal(
         req.headers.authorization,
         "Bearer fixture-prefixed-session",
       );
       assert.equal(req.headers.cookie, undefined);
-      if (url.pathname === createPath) {
+      if (url.pathname === preferencePath) {
+        assert.equal(url.search, "");
+        if (req.method === "GET") {
+          assert(preference, "No preference to recover");
+          sequence.push("GET preference");
+          res
+            .writeHead(200, { "Content-Type": "application/json" })
+            .end(JSON.stringify([preference]));
+        } else {
+          assert.equal(req.method, "PUT");
+          assert(preferenceWrites < 2, "Unexpected recovered preference PUT");
+          preference = {
+            user_id: user,
+            category: "scheduled_posts",
+            name: "recently_used_custom_time",
+            value: JSON.stringify({
+              timestamp: originalScheduleTime + 60_000 * (preferenceWrites + 1),
+              update_at: originalManualSelection + preferenceWrites,
+            }),
+          };
+          assert.deepEqual(await json(req), [preference]);
+          sequence.push("PUT preference");
+          if (++preferenceWrites === 1) req.socket.destroy();
+          else
+            res
+              .writeHead(200, { "Content-Type": "application/json" })
+              .end('{"status":"OK"}');
+        }
+      } else if (url.pathname === createPath) {
         assert.equal(req.method, "POST");
         assert.equal(url.search, "");
         const draft = (await json(req)) as Record<string, unknown>;
-        const next = posts.length === 1;
-        assert(posts.length < 2, "Unexpected schedule POST");
+        const steps = [
+          [originalScheduleMessage, 0, "first"],
+          [nextScheduleMessage, 60_000, "next"],
+          [presetScheduleMessage, 60_000, "preset"],
+        ] as const;
+        const step = steps[posts.length];
+        assert(step, "Unexpected schedule POST");
+        const [message, offset, name] = step;
         const { id } = draft;
         assert.equal(typeof id, "string");
         assert.match(String(id), /^[a-z0-9]{26}$/u);
-        assert.notEqual(id, posts[0]?.id);
+        assert(!posts.some((post) => post.id === id), "Repeated schedule ID");
         assert.deepEqual(draft, {
           id,
           channel_id: channelId,
           root_id: rootId,
-          scheduled_at: originalScheduleTime + (next ? 60_000 : 0),
-          message: next ? nextScheduleMessage : originalScheduleMessage,
+          scheduled_at: originalScheduleTime + offset,
+          message,
           file_ids: [],
         });
         posts.push({
@@ -74,9 +116,15 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
           create_at: 7200,
           update_at: 7200,
         });
-        sequence.push(next ? "POST replacement" : "POST first");
-        await wait(next ? "next" : "first");
-        req.socket.destroy();
+        sequence.push(`POST ${name}`);
+        if (name === "preset") {
+          res
+            .writeHead(201, { "Content-Type": "application/json" })
+            .end(JSON.stringify(posts.at(-1)));
+        } else {
+          await wait(name);
+          req.socket.destroy();
+        }
       } else {
         assert.equal(req.method, "GET");
         assert.equal(url.search, "?includeDirectChannels=false");
@@ -115,11 +163,15 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
         "GET",
         "GET",
         "GET",
-        "POST replacement",
+        "POST next",
         "GET",
+        "PUT preference",
+        "GET preference",
+        "PUT preference",
+        "POST preset",
       ]);
       console.log(
-        "Signed schedule attempts verified live reservation, empty/late/exact reads, new ID and original draft ownership.",
+        "Signed schedule attempts verified live reservation, exact IDs, manual choice recovery, lost preference acknowledgement and stale-write rejection.",
       );
     },
   };

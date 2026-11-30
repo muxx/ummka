@@ -3509,6 +3509,36 @@ test("fresh composer preferences read only the signed account endpoint and retur
   }
 });
 
+test("a known newer manual choice skips both the preference PUT and native publication", async () => {
+  const basePath = "https://chat.example.test/mm";
+  const userId = "a".repeat(26);
+  const choice = {
+    scheduledAt: 1_900_000_000_000,
+    updatedAt: 1_800_000_000_005,
+  };
+  ipc.mockResolvedValueOnce(18).mockResolvedValueOnce("superseded");
+  const owner = await openAccountRestConnection(basePath, userId);
+  const write = vi.spyOn(PreferencesApi.prototype, "updatePreferencesRaw");
+  try {
+    await expect(owner.rememberRecentManualSchedule(choice)).resolves.toBe(
+      "superseded",
+    );
+    expect(ipc.mock.calls.slice(1)).toEqual([
+      [
+        "begin_composer_preference_write",
+        {
+          rid: 18,
+          change: { kind: "recentSchedule", choice },
+        },
+      ],
+    ]);
+    expect(write).not.toHaveBeenCalled();
+  } finally {
+    write.mockRestore();
+    await owner.close();
+  }
+});
+
 test("a cancelled or mismatched signed composer preferences response cannot publish defaults", async () => {
   const userId = "a".repeat(26);
   const basePath = "https://chat.example.test/mm";

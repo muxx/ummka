@@ -6,8 +6,10 @@ export const attemptLocation = {
   rootId: "y".repeat(26),
 };
 export const originalScheduleTime = 1_940_000_000_000;
+export const originalManualSelection = 1_780_000_000_123;
 export const originalScheduleMessage = "Original draft for the signed schedule";
 export const nextScheduleMessage = "New draft for the signed schedule";
+export const presetScheduleMessage = "Preset at the same deadline";
 
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw Error(message);
@@ -90,7 +92,9 @@ export async function checkScheduleAttempt(
 
     const retained = await second.readScheduleAttempt(location);
     check(
-      retained?.id === id && !retained.checkedMissing,
+      retained?.id === id &&
+        !retained.checkedMissing &&
+        retained.manualSelectedAt === null,
       "Lost attempt on reopening",
     );
     const empty = await secondFiles.verifyScheduleAttempt(location, id);
@@ -109,12 +113,15 @@ export async function checkScheduleAttempt(
       ...selection,
       revision: next.revision,
       scheduledAt: selection.scheduledAt + 60_000,
+      manualSelectedAt: originalManualSelection,
       replaceMissingId: id,
     });
     await waitForRequest("schedule-attempt-next", replacement);
     const nextAttempt = await second.readScheduleAttempt(location);
     check(
-      nextAttempt && nextAttempt.id !== id,
+      nextAttempt &&
+        nextAttempt.id !== id &&
+        nextAttempt.manualSelectedAt === originalManualSelection,
       "Explicit action reused the old ID",
     );
     await observe("schedule-attempt", "late");
@@ -134,18 +141,97 @@ export async function checkScheduleAttempt(
       "Lost replacement ID",
     );
 
-    const verified = await secondFiles.verifyScheduleAttempt(
-      location,
-      nextAttempt.id,
-    );
-    check(
-      verified.kind === "confirmed" &&
-        verified.post.id === nextAttempt.id &&
-        verified.draft?.clearedBySubmission &&
-        (await second.readDraft(location)).message === "" &&
-        (await second.readScheduleAttempt(location)) === null,
-      "Exact receipt did not release its own draft",
-    );
+    await secondFiles.close();
+    await second.close();
+    const restored = await open(base, userId);
+    const restoredFiles = await restored.openDraftFileWorkspace();
+    try {
+      const verified = await restoredFiles.verifyScheduleAttempt(
+        location,
+        nextAttempt.id,
+      );
+      check(
+        verified.kind === "confirmed" &&
+          verified.post.id === nextAttempt.id &&
+          verified.draft?.clearedBySubmission &&
+          verified.recentManualChoice?.scheduledAt ===
+            nextAttempt.scheduledAt &&
+          verified.recentManualChoice.updatedAt === originalManualSelection &&
+          (await restored.readDraft(location)).message === "" &&
+          (await restored.readScheduleAttempt(location)) === null,
+        "Exact receipt did not return the stored choice and release its own draft",
+      );
+      const { recentManualChoice: choice } = verified;
+      let preferenceAcknowledged = false;
+      try {
+        await restored.rememberRecentManualSchedule(choice);
+        preferenceAcknowledged = true;
+      } catch {
+        // The server stores the preference and drops this response.
+      }
+      check(
+        !preferenceAcknowledged,
+        "Lost preference response appeared confirmed",
+      );
+      check(
+        (await restored.readSavedComposerPreferences()).recentSchedule ===
+          undefined,
+        "Unconfirmed preference replaced the local snapshot",
+      );
+      const rechecked = (await restored.refreshComposerPreferences())
+        .recentSchedule;
+      check(
+        rechecked?.scheduledAt === choice.scheduledAt &&
+          rechecked.updatedAt === choice.updatedAt,
+        "The signed preference read lost the confirmed manual selection",
+      );
+
+      const otherWindow = await open(base, userId);
+      try {
+        const newer = {
+          scheduledAt: choice.scheduledAt + 60_000,
+          updatedAt: choice.updatedAt + 1,
+        };
+        check(
+          (await otherWindow.rememberRecentManualSchedule(newer)) ===
+            "confirmed",
+          "Newer manual preference was not acknowledged",
+        );
+        check(
+          (await restored.rememberRecentManualSchedule(choice)) ===
+            "superseded",
+          "Older restored preference could rewrite a newer choice",
+        );
+        const latest = (await restored.readSavedComposerPreferences())
+          .recentSchedule;
+        check(
+          latest?.scheduledAt === newer.scheduledAt &&
+            latest.updatedAt === newer.updatedAt,
+          "Newer manual preference was not shared by two windows",
+        );
+      } finally {
+        await otherWindow.close();
+      }
+
+      const { draft: preset } = await restored.saveDraft({
+        ...location,
+        expectedRevision: verified.draft.revision,
+        message: presetScheduleMessage,
+      });
+      const presetReceipt = await restoredFiles.scheduleDraft({
+        ...selection,
+        revision: preset.revision,
+        scheduledAt: choice.scheduledAt,
+      });
+      check(
+        presetReceipt.kind === "confirmed" &&
+          presetReceipt.recentManualChoice === null &&
+          presetReceipt.draft?.clearedBySubmission,
+        "Preset at the same deadline was treated as a manual choice",
+      );
+    } finally {
+      await Promise.all([restoredFiles.close(), restored.close()]);
+    }
     await observe("schedule-attempt", "finish");
   } finally {
     await Promise.all(
