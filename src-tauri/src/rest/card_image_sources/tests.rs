@@ -131,15 +131,15 @@ async fn check_deletion(cached: bool, removed: &str, expected: Result<(), CardIm
         NativeHttp::from_builder(reqwest::Client::builder().no_proxy().tls_certs_only([]))
     })
     .unwrap();
-    let window = CardImageWindow {
-        connection: &connection,
+    let window = Arc::new(CardImageWindow {
+        connection: Arc::new(connection),
         history: Arc::new(AsyncMutex::new(
             AccountHistory::open(directory.path(), &account).unwrap(),
         )),
         channel_id: CHANNEL.into(),
         post_id: POST.into(),
         active: Mutex::default(),
-    };
+    });
     let observed = window.observe(400).unwrap();
     let before = window.visibility().await.unwrap();
     assert_eq!(before.post_version, cached.then_some(400));
@@ -147,7 +147,13 @@ async fn check_deletion(cached: bool, removed: &str, expected: Result<(), CardIm
     let membership_revision = before.membership_revision.clone();
     // Supply a completed signed read. Both visibility reads use the file-backed store.
     let cards = post_images(&serde_json::to_vec(&wire()).unwrap(), CHANNEL, POST, 400).unwrap();
-    assert!(observed.confirmed.set(Ok((before, cards))).is_ok());
+    let confirmation = std::future::ready(Ok(Arc::new(ConfirmedCardImages {
+        visibility: before,
+        cards,
+    })))
+    .boxed()
+    .shared();
+    assert!(observed.confirmation.set(confirmation).is_ok());
     let place = [CardImagePlace {
         card: 1,
         role: CardImageRole::Image,
