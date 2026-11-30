@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { json as readJson } from "node:stream/consumers";
+import { emojiCatalogPng } from "./emoji-catalog-fixture-data.ts";
 import { eventTextFrame, upgradeEventSocket } from "./event-socket.ts";
 
 const base = "/team/chat/secondary/api/v4/";
@@ -14,7 +15,27 @@ const one = "a".repeat(26),
   two = "z".repeat(26),
   reply = "q".repeat(26);
 const endpoint = `${base}websocket`;
-function row(id: string, message: string, root = "") {
+function emoji(id: string, name: string) {
+  return {
+    id,
+    name,
+    creator_id: peer,
+    create_at: 1,
+    update_at: 1,
+    delete_at: 0,
+  };
+}
+
+const emojiNight = emoji("h".repeat(26), "aurora_night");
+const emojiTwo = emoji("i".repeat(26), "aurora2");
+const unrelatedEmoji = emoji("o".repeat(26), "irrelevant_aurora");
+
+function row(
+  id: string,
+  message: string,
+  root = "",
+  metadata?: { emojis: ReturnType<typeof emoji>[] },
+) {
   return {
     id,
     channel_id: channel,
@@ -28,6 +49,7 @@ function row(id: string, message: string, root = "") {
     edit_at: 0,
     delete_at: 0,
     message,
+    metadata,
   };
 }
 export function openChannelEventFixture() {
@@ -49,7 +71,9 @@ export function openChannelEventFixture() {
   let awaiting = false;
   let cancelled = false;
   let separateLatest = false;
-  let scenario: "crt" | "flat" | "unread" = "crt";
+  let scenario: "crt" | "flat" | "unread" | "emoji" = "crt";
+  const emojiRequests: string[] = [];
+  let releaseEmoji: (() => void) | undefined;
   let channelDenied = false;
   let threadReads: { query: string; root: boolean; reply: boolean }[] = [];
   let pendingRootDeletion = false;
@@ -165,9 +189,14 @@ export function openChannelEventFixture() {
       if (scenario === "flat") console.log("Flat sequence:", op);
       if (scenario === "unread" && op !== "end")
         console.log(`Signed unread fixture: ${op}`);
-      if (op === "begin" || op === "flat" || op === "unread") {
+      if (
+        op === "begin" ||
+        op === "flat" ||
+        op === "unread" ||
+        op === "emoji"
+      ) {
         active = true;
-        collapsed = op === "begin";
+        collapsed = op === "begin" || op === "emoji";
         scenario = op === "begin" ? "crt" : op;
         rows.clear();
         removedAt.clear();
@@ -184,6 +213,29 @@ export function openChannelEventFixture() {
         channelDenied = false;
         threadReads = [];
         pendingRootDeletion = false;
+        if (op === "emoji") {
+          const first = row(
+            one,
+            "Северный отчёт :aurora_night: и :wave:. Повтор :aurora_night:.",
+            "",
+            { emojis: [emojiNight, unrelatedEmoji] },
+          );
+          const second = row(
+            reply,
+            "Ответ :aurora_night: и :aurora2:. Неизвестно :missing-aurora:.",
+            one,
+            { emojis: [emojiNight, emojiTwo] },
+          );
+          rows.set(first.id, first);
+          rows.set(second.id, second);
+        }
+      } else if (op === "emoji-release") {
+        await until(
+          () => Boolean(releaseEmoji),
+          "Visible emoji image was never requested by ID",
+        );
+        releaseEmoji?.();
+        releaseEmoji = undefined;
       } else if (op === "reply-diagnostic") {
         assert(detail);
         console.log("Open-channel browser snapshot:", detail);
@@ -377,6 +429,17 @@ export function openChannelEventFixture() {
           0,
           "A deleted reply draft reached POST /posts",
         );
+        if (scenario === "emoji") {
+          assert.deepEqual([...emojiRequests].sort(), [
+            "image:aurora2",
+            "image:aurora_night",
+            "name:missing-aurora",
+          ]);
+          console.log(
+            "Signed published inline emoji HTTP",
+            JSON.stringify(emojiRequests),
+          );
+        }
         completed.push(scenario);
         console.log("Open channel event fixture verified", completed.at(-1));
       } else if (op === "end") {
@@ -389,7 +452,7 @@ export function openChannelEventFixture() {
       return true;
     },
     verify() {
-      assert.deepEqual(completed, ["crt", "unread", "flat"]);
+      assert.deepEqual(completed, ["crt", "unread", "flat", "emoji"]);
     },
     async handle(req: IncomingMessage, res: ServerResponse, url: URL) {
       if (!active || !url.pathname.startsWith(base)) return false;
@@ -401,6 +464,43 @@ export function openChannelEventFixture() {
         res
           .writeHead(200, { "content-type": "application/json" })
           .end(JSON.stringify(result));
+        return true;
+      }
+      if (scenario === "emoji" && path.startsWith("emoji/")) {
+        assert.equal(req.method, "GET");
+        if (path.startsWith("emoji/name/")) {
+          const name = path.slice("emoji/name/".length);
+          emojiRequests.push(`name:${name}`);
+          const identity = [emojiNight, emojiTwo, unrelatedEmoji].find(
+            (entry) => entry.name === name,
+          );
+          if (identity) return send(identity);
+          res.writeHead(404, { "content-type": "application/json" }).end(
+            JSON.stringify({
+              id: "app.emoji.get_by_name.no_result",
+              status_code: 404,
+            }),
+          );
+          return true;
+        }
+        const identity = [emojiNight, emojiTwo, unrelatedEmoji].find(
+          (entry) => path === `emoji/${entry.id}/image`,
+        );
+        assert(identity, `Unexpected image request ${path}`);
+        emojiRequests.push(`image:${identity.name}`);
+        const image = Buffer.from(emojiCatalogPng.prefix, "base64");
+        res.writeHead(200, {
+          "content-type": "image/png",
+          "content-length": image.length,
+        });
+        if (
+          identity === emojiNight &&
+          emojiRequests.filter((item) => item === "image:aurora_night")
+            .length === 1
+        ) {
+          res.write(image.subarray(0, 8));
+          releaseEmoji = () => res.end(image.subarray(8));
+        } else res.end(image);
         return true;
       }
       if (path === `teams/${team}/commands/autocomplete`) {

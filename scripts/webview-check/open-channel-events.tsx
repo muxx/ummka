@@ -53,7 +53,7 @@ export async function checkOpenChannelEvents(
   await connectInstallation(base);
   try {
     await withVisibleTestWindow(async () => {
-      for (const mode of ["begin", "unread", "flat"]) {
+      for (const mode of ["begin", "unread", "flat", "emoji"]) {
         await control(mode);
         const host = document.createElement("div");
         host.style.cssText =
@@ -138,6 +138,80 @@ export async function checkOpenChannelEvents(
             options,
           );
           await control("ready");
+          if (mode === "emoji") {
+            const source = await waitFor(() => {
+              const row = item("a");
+              if (
+                !row?.textContent?.includes(
+                  "Северный отчёт :aurora_night: и 👋",
+                )
+              )
+                throw Error(
+                  "The history row did not render while its custom emoji was held",
+                );
+              return row;
+            }, options);
+            await control("emoji-release");
+            const assertImages = (owner: HTMLElement, names: string[]) =>
+              waitFor(() => {
+                const images = Array.from(
+                  owner.querySelectorAll<HTMLImageElement>(
+                    ".published-inline-emoji",
+                  ),
+                );
+                if (
+                  images.map((image) => image.alt).join() !== names.join() ||
+                  images.some(
+                    (image) => !image.complete || image.naturalWidth === 0,
+                  )
+                )
+                  throw Error(
+                    `Incorrect published inline images: ${images.map((image) => image.alt)}`,
+                  );
+                for (const image of images) {
+                  const style = getComputedStyle(image);
+                  const font = Number.parseFloat(style.fontSize);
+                  if (
+                    Math.abs(image.getBoundingClientRect().width - 1.2 * font) >
+                      0.1 ||
+                    Math.abs(
+                      Number.parseFloat(style.verticalAlign) + 0.18 * font,
+                    ) > 0.01
+                  )
+                    throw Error("Published emoji geometry");
+                }
+              }, options);
+            await assertImages(source, [":aurora_night:", ":aurora_night:"]);
+            for (let visit = 0; visit < 2; visit++) {
+              openThread(source);
+              const pane = await room.findByRole(
+                "complementary",
+                { name: "Thread" },
+                options,
+              );
+              const row = await waitFor(() => {
+                const reply = pane.querySelector<HTMLElement>(
+                  `[data-post-id='${"q".repeat(26)}']`,
+                );
+                if (
+                  !reply?.textContent?.includes("Неизвестно :missing-aurora:.")
+                )
+                  throw Error(
+                    "Unknown emoji did not stay literal in the thread",
+                  );
+                return reply;
+              }, options);
+              await assertImages(row, [":aurora_night:", ":aurora2:"]);
+              fireEvent.click(
+                within(pane).getByRole("button", { name: "Close thread" }),
+              );
+              await waitFor(() => {
+                if (pane.isConnected) throw Error("Thread did not close");
+              }, options);
+            }
+            await control("complete");
+            continue;
+          }
           if (item("a") || item("z"))
             throw Error("Event fixture should start with an empty channel.");
           if (mode === "unread") {

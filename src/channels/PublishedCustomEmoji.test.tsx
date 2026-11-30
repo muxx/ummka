@@ -1,0 +1,283 @@
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { LocalPost } from "../mattermost/local-history.ts";
+import {
+  PublishedCustomEmoji,
+  PublishedEmojiAccount,
+} from "./PublishedCustomEmoji.tsx";
+import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
+import { TimelinePost } from "./TimelinePost.tsx";
+
+const targets = new Map<Element, IntersectionObserverCallback>();
+const createUrl = vi.fn(() => "blob:emoji");
+const revokeUrl = vi.fn();
+const decode = vi.fn<() => Promise<void>>();
+const time = new Intl.DateTimeFormat("en", { timeZone: "UTC" });
+
+beforeEach(() => {
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        targets.set(target, this.callback);
+      }
+      disconnect() {
+        for (const [target, callback] of targets) {
+          if (this.callback === callback) targets.delete(target);
+        }
+      }
+    },
+  );
+  vi.stubGlobal(
+    "Image",
+    class {
+      decode = decode;
+    },
+  );
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.spyOn(URL, "createObjectURL").mockImplementation(createUrl);
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(revokeUrl);
+  decode.mockResolvedValue(undefined);
+});
+
+afterEach(() => {
+  cleanup();
+  targets.clear();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.resetAllMocks();
+});
+
+function enterView(...texts: string[]) {
+  act(() => {
+    for (const [element, callback] of [...targets]) {
+      if (!texts.includes(element.textContent ?? "")) continue;
+      callback(
+        [{ isIntersecting: true } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+    }
+  });
+}
+
+function account() {
+  const owner = new AbortController();
+  const readId = vi.fn<
+    (name: string, signal?: AbortSignal) => Promise<string | undefined>
+  >(async (name) => {
+    if (name === "missing-aurora" || name === "disabled") return undefined;
+    return `id-${name}`;
+  });
+  const readImage = vi.fn(async (_id: string, _signal?: AbortSignal) => ({
+    kind: "found" as const,
+    image: new Blob(["emoji"], { type: "image/png" }),
+  }));
+  return {
+    owner,
+    lifetime: owner.signal,
+    readPublishedCustomEmojiId: readId,
+    readCustomEmojiImage: readImage,
+  };
+}
+
+function row(message: string, rootId: string | null = null): LocalPost {
+  return {
+    id: rootId ? "reply" : "post",
+    channelId: "channel",
+    rootId,
+    userId: "author",
+    createAt: 1,
+    updateAt: 1,
+    editAt: 0,
+    hashtags: "",
+    isPinned: false,
+    type: "",
+    message,
+    messageSource: message,
+  };
+}
+
+test("resolves only visible custom tokens in the normal published channel and thread bodies", async () => {
+  const signed = account();
+  const href = "https://example.test/image/:aurora2:/";
+  const quotation = `[Ссылка :aurora2:](${href}) · ${href}`;
+  const source = [
+    "Север :aurora_night: и мир:aurora2:мир :wave: :MATTERMOST:",
+    "qa:aurora2:x 2:aurora_night: :aurora2:5 \\:aurora2: &#58;aurora2&#58; `:aurora2:`",
+    quotation,
+    "Неизвестно :missing-aurora:.",
+  ].join("\n\n");
+  const root = row(source);
+  render(
+    <PublishedLinkNavigation value={{ serverUrl: href, open: vi.fn() }}>
+      <PublishedEmojiAccount value={signed}>
+        <TimelinePost
+          post={root}
+          locale="ru"
+          time={time}
+          author={() => ({ name: "Вера" })}
+        />
+        <TimelinePost
+          post={row("Ответ :aurora_night: :hidden:", root.id)}
+          locale="ru"
+          time={time}
+          author={() => ({ name: "Вера" })}
+          inThread
+        />
+      </PublishedEmojiAccount>
+    </PublishedLinkNavigation>,
+  );
+  await screen.findByText(/мир.*👋 :MATTERMOST:/);
+  expect(signed.readPublishedCustomEmojiId).not.toHaveBeenCalled();
+  expect(signed.readCustomEmojiImage).not.toHaveBeenCalled();
+
+  enterView(":aurora_night:", ":aurora2:", ":missing-aurora:");
+  await waitFor(() =>
+    expect(
+      screen.queryAllByRole("img", { name: ":aurora_night:" }),
+    ).toHaveLength(2),
+  );
+  expect(screen.queryAllByRole("img", { name: ":aurora2:" })).toHaveLength(2);
+  expect(
+    screen.getByText("Неизвестно", { exact: false }).textContent,
+  ).toContain(":missing-aurora:");
+  expect(screen.getByText(/qa:aurora2:x/).textContent).toContain(
+    "qa:aurora2:x 2:aurora_night: :aurora2:5 :aurora2: :aurora2:",
+  );
+  const link = screen.getByRole("link", { name: "Ссылка :aurora2:" });
+  expect(link.getAttribute("href")).toBe(href);
+  expect(within(link).getByRole("img").getAttribute("alt")).toBe(":aurora2:");
+  expect(root.messageSource).toBe(source);
+  expect(
+    signed.readPublishedCustomEmojiId.mock.calls.map(([name]) => name).sort(),
+  ).toEqual([
+    "aurora2",
+    "aurora2",
+    "aurora_night",
+    "aurora_night",
+    "missing-aurora",
+  ]);
+  expect(
+    signed.readCustomEmojiImage.mock.calls.map(([id]) => id).sort(),
+  ).toEqual(["id-aurora2", "id-aurora2", "id-aurora_night", "id-aurora_night"]);
+});
+
+test("restores the literal and revokes the URL for an undecodable image or a retired account", async () => {
+  const signed = account();
+  decode.mockRejectedValueOnce(new Error("bad image"));
+  render(
+    <>
+      <PublishedCustomEmoji account={signed} name="broken" literal=":broken:" />
+      <PublishedCustomEmoji account={signed} name="works" literal=":works:" />
+      <PublishedCustomEmoji
+        account={signed}
+        name="disabled"
+        literal=":disabled:"
+      />
+    </>,
+  );
+  enterView(":broken:", ":works:", ":disabled:");
+  expect(await screen.findByRole("img", { name: ":works:" })).toBeTruthy();
+  expect(screen.getByText(":broken:")).toBeTruthy();
+  expect(screen.getByText(":disabled:")).toBeTruthy();
+  expect(signed.readCustomEmojiImage).toHaveBeenCalledTimes(2);
+  expect(revokeUrl).toHaveBeenCalledTimes(1);
+  act(() => signed.owner.abort());
+  expect(screen.getByText(":works:")).toBeTruthy();
+  expect(screen.queryByRole("img", { name: ":works:" })).toBeNull();
+  expect(revokeUrl).toHaveBeenCalledTimes(2);
+});
+
+test("discards the old account's delayed image after the account changes", async () => {
+  const previous = account();
+  const current = account();
+  let finish: (
+    result: Awaited<ReturnType<typeof previous.readCustomEmojiImage>>,
+  ) => void = () => {};
+  previous.readCustomEmojiImage.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const { rerender } = render(
+    <PublishedCustomEmoji
+      account={previous}
+      name="aurora"
+      literal=":aurora:"
+    />,
+  );
+  enterView(":aurora:");
+  await waitFor(() =>
+    expect(previous.readCustomEmojiImage).toHaveBeenCalledOnce(),
+  );
+  rerender(
+    <PublishedCustomEmoji account={current} name="aurora" literal=":aurora:" />,
+  );
+  await act(async () =>
+    finish({ kind: "found", image: new Blob(["old image"]) }),
+  );
+  expect(previous.readCustomEmojiImage.mock.calls[0]?.[1]?.aborted).toBe(true);
+  expect(createUrl).not.toHaveBeenCalled();
+  enterView(":aurora:");
+  expect(await screen.findByRole("img", { name: ":aurora:" })).toBeTruthy();
+  expect(current.readCustomEmojiImage).toHaveBeenCalledOnce();
+  expect(createUrl).toHaveBeenCalledOnce();
+});
+
+test("withholds a prior image when a live edit or owner change returns to the same token", async () => {
+  const original = account();
+  const other = account();
+  createUrl
+    .mockReturnValueOnce("blob:first")
+    .mockReturnValueOnce("blob:second");
+  const post = (signed: typeof original, name: string) => (
+    <PublishedEmojiAccount value={signed}>
+      <TimelinePost
+        post={row(`Text :${name}: and :wave:`)}
+        locale="en"
+        time={time}
+        author={() => ({ name: "Vera" })}
+      />
+    </PublishedEmojiAccount>
+  );
+  const { rerender } = render(post(original, "aurora"));
+  await screen.findByText("and 👋", { exact: false });
+  enterView(":aurora:");
+  expect(await screen.findByRole("img", { name: ":aurora:" })).toBeTruthy();
+
+  rerender(post(original, "different-aurora"));
+  expect(screen.getByText(":different-aurora:")).toBeTruthy();
+  expect(revokeUrl).toHaveBeenCalledWith("blob:first");
+
+  // The renewed occurrence is still waiting for its own intersection and image.
+  rerender(post(original, "aurora"));
+  expect(screen.queryByRole("img", { name: ":aurora:" })).toBeNull();
+  expect(screen.getByText(":aurora:")).toBeTruthy();
+  enterView(":aurora:");
+  expect(
+    (await screen.findByRole("img", { name: ":aurora:" })).getAttribute("src"),
+  ).toBe("blob:second");
+
+  rerender(post(other, "aurora"));
+  expect(screen.getByText(":aurora:")).toBeTruthy();
+  expect(revokeUrl).toHaveBeenCalledWith("blob:second");
+  rerender(post(original, "aurora"));
+  expect(screen.queryByRole("img", { name: ":aurora:" })).toBeNull();
+  expect(screen.getByText(":aurora:")).toBeTruthy();
+  expect(other.readPublishedCustomEmojiId).not.toHaveBeenCalled();
+});

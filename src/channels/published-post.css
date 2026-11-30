@@ -6,6 +6,12 @@
   overflow-wrap: anywhere;
   user-select: text;
 }
+.published-inline-emoji {
+  inline-size: 1.2em;
+  block-size: 1.2em;
+  object-fit: contain;
+  vertical-align: -0.18em;
+}
 .published-post :where(p, h1, h2, h3, h4, h5, h6, blockquote, pre, ol, ul, hr) {
   margin: 0;
 }
