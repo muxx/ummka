@@ -4,6 +4,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { json } from "node:stream/consumers";
 import {
   attemptLocation,
+  delayedAckScheduleMessage,
+  interruptedScheduleMessage,
   nextScheduleMessage,
   originalManualSelection,
   originalScheduleMessage,
@@ -16,6 +18,11 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
   const createPath = "/team/chat/api/v4/posts/schedule";
   const getPath = `/team/chat/api/v4/posts/scheduled/team/${teamId}`;
   const preferencePath = "/team/chat/api/v4/users/me/preferences";
+  const directoryPaths = [
+    "/team/chat/api/v4/users/me/teams",
+    "/team/chat/api/v4/users/me/teams/members",
+  ];
+  const directoryReads = new Map(directoryPaths.map((path) => [path, 0]));
   const sequence: string[] = [];
   const posts: Record<string, unknown>[] = [];
   let running = false;
@@ -54,15 +61,41 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
         assert(running);
         running = false;
         finished = true;
+      } else if (name === "newer") {
+        assert(running && preferenceWrites === 3);
+        preference = recentPreference(7);
+      } else if (name === "remove-preference") {
+        assert(running && preferenceReads === 7);
+        preference = undefined;
+      } else if (name === "remove-after-write") {
+        assert(running && preferenceReads === 10 && preferenceWrites === 4);
+        preference = undefined;
       } else {
-        assert(running && ["first", "empty", "late", "next"].includes(name));
+        assert(
+          running &&
+            [
+              "first",
+              "empty",
+              "late",
+              "next",
+              "reconcile",
+              "held-ack",
+            ].includes(name),
+        );
         events.emit(`release-schedule-attempt-${name}`);
       }
     },
-    async handle(req: IncomingMessage, res: ServerResponse, url: URL) {
+    async handle(
+      req: IncomingMessage,
+      res: ServerResponse,
+      url: URL,
+      directoryResponse: (path: string) => unknown,
+    ) {
       if (
         !running ||
-        ![createPath, getPath, preferencePath].includes(url.pathname)
+        ![createPath, getPath, preferencePath, ...directoryPaths].includes(
+          url.pathname,
+        )
       )
         return false;
       assert.equal(
@@ -70,24 +103,57 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
         "Bearer fixture-prefixed-session",
       );
       assert.equal(req.headers.cookie, undefined);
-      if (url.pathname === preferencePath) {
+      if (directoryReads.has(url.pathname)) {
+        const read = directoryReads.get(url.pathname) ?? 0;
+        directoryReads.set(url.pathname, read + 1);
+        assert.equal(req.method, "GET");
+        assert.equal(url.search, "");
+        const body = directoryResponse(url.pathname);
+        assert(Array.isArray(body));
+        res
+          .writeHead(200, { "Content-Type": "application/json" })
+          .end(JSON.stringify(body));
+      } else if (url.pathname === preferencePath) {
         assert.equal(url.search, "");
         if (req.method === "GET") {
-          if (++preferenceReads === 4) preference = recentPreference(5);
-          assert(preference, "No preference to recover");
-          sequence.push("GET preference");
-          res
-            .writeHead(200, { "Content-Type": "application/json" })
-            .end(JSON.stringify([preference]));
+          ++preferenceReads;
+          if (preferenceReads === 4) {
+            const captured = recentPreference(5);
+            preference = undefined;
+            sequence.push("GET preference check (held)");
+            await wait("reconcile");
+            res
+              .writeHead(200, { "Content-Type": "application/json" })
+              .end(JSON.stringify([captured]));
+          } else {
+            if (preferenceReads === 6) preference = recentPreference(2);
+            if (preferenceReads === 7) preference = recentPreference(5);
+            sequence.push("GET preference");
+            res
+              .writeHead(200, { "Content-Type": "application/json" })
+              .end(JSON.stringify(preference ? [preference] : []));
+            if (preferenceReads === 12)
+              events.emit("schedule-attempt-ack-refresh-received");
+          }
         } else {
           assert.equal(req.method, "PUT");
-          const step = [0, 2, 4][preferenceWrites++];
+          const step = [0, 2, 4, 8][preferenceWrites++];
           assert(step !== undefined, "Unexpected recovered preference PUT");
           const wanted = recentPreference(step);
           assert.deepEqual(await json(req), [wanted]);
           sequence.push(`PUT preference ${step}`);
-          if (step < 4) preference = wanted;
-          req.socket.destroy();
+          if (step === 8) {
+            preference = wanted;
+            await wait("held-ack");
+            res
+              .writeHead(200, { "Content-Type": "application/json" })
+              .end(JSON.stringify({ status: "OK" }));
+          } else {
+            if (step < 4) preference = wanted;
+            req.socket.destroy();
+            if (step === 0)
+              events.emit("schedule-attempt-recovery-put-received");
+          }
         }
       } else if (url.pathname === createPath) {
         assert.equal(req.method, "POST");
@@ -97,6 +163,8 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
           [originalScheduleMessage, "first"],
           [nextScheduleMessage, "next"],
           [presetScheduleMessage, "preset"],
+          [interruptedScheduleMessage, "interrupted"],
+          [delayedAckScheduleMessage, "ack-source"],
         ] as const;
         const step = steps[posts.length];
         assert(step, "Unexpected schedule POST");
@@ -109,7 +177,10 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
           id,
           channel_id: channelId,
           root_id: rootId,
-          scheduled_at: originalScheduleTime,
+          scheduled_at:
+            name === "ack-source"
+              ? originalScheduleTime + 480_000
+              : originalScheduleTime,
           message,
           file_ids: [],
         });
@@ -120,7 +191,11 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
           update_at: 7200,
         });
         sequence.push(`POST ${name}`);
-        if (name === "preset") {
+        if (
+          name === "preset" ||
+          name === "interrupted" ||
+          name === "ack-source"
+        ) {
           res
             .writeHead(201, { "Content-Type": "application/json" })
             .end(JSON.stringify(posts.at(-1)));
@@ -160,6 +235,7 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
     },
     verify() {
       assert(finished, "Missing the signed schedule attempt scenario");
+      assert.deepEqual([...directoryReads.values()], [2, 2]);
       assert.deepEqual(sequence, [
         "POST first",
         "GET",
@@ -168,17 +244,28 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
         "GET",
         "POST next",
         "GET",
+        "GET preference",
         "PUT preference 0",
         "GET preference",
         "PUT preference 2",
         "GET preference",
         "PUT preference 4",
+        "GET preference check (held)",
+        "GET preference",
+        "GET preference",
         "GET preference",
         "GET preference",
         "POST preset",
+        "POST interrupted",
+        "GET preference",
+        "POST ack-source",
+        "GET preference",
+        "PUT preference 8",
+        "GET preference",
+        "GET preference",
       ]);
       console.log(
-        "Signed schedule attempts verified live reservation, exact IDs, manual choice recovery, lost preference acknowledgement and stale-write rejection.",
+        "Signed schedule attempts verified live reservation, exact IDs, manual choice recovery, lost and delayed preference acknowledgements, ordered reconciliation and stale-write rejection.",
       );
     },
   };

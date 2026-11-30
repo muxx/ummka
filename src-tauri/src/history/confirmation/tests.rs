@@ -71,6 +71,7 @@ fn saved(post: DeliveryPost) -> PostChange {
         reactions: None,
         acknowledgements: None,
         reminder_target: None,
+        reminder_observation: None,
         reaction_observation: None,
     }))
 }

@@ -8,7 +8,10 @@ import {
 } from "react";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import type { SavedProfiles } from "../mattermost/native-rest.ts";
-import type { VisibleProfileQuery } from "../mattermost/visible-profiles.ts";
+import {
+  ForbiddenProfileBatch,
+  type VisibleProfileQuery,
+} from "../mattermost/visible-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -67,7 +70,7 @@ export function useWorkspaceProfiles(
     for (const name of seen.names)
       if (!names.has(name)) seen.names.delete(name);
     const read = authors.begin(ids);
-    let attempted = ids;
+    let stage: "storage" | "network" = "storage";
 
     function publishNames(rows: SavedProfiles) {
       // Only SQLite's current, unambiguous lookup can resolve a username.
@@ -96,14 +99,14 @@ export function useWorkspaceProfiles(
         usernames: usernames.filter((name) => !seen.names.has(name)),
       };
       if (!missing.ids.length && !missing.usernames.length) return;
-      attempted = missing.ids;
+      stage = "network";
       const refreshed = await connection.refreshSavedProfiles(missing, signal);
       if (signal.aborted) return;
       const returned = new Map(
         refreshed.map((profile) => [profile.id, profile]),
       );
       read.publish(missing.ids, (id) => returned.get(id), "server", seen);
-      attempted = ids;
+      stage = "storage";
       const rows = await connection.readSavedProfiles(keys);
       if (signal.aborted) return;
       // The SQLite echo may contain older fields. It can still supply a
@@ -121,10 +124,18 @@ export function useWorkspaceProfiles(
     void load()
       .catch((error) => {
         if (signal.aborted) return;
-        const issue = workspaceFailure(error, "network");
-        if (issue === "forbidden")
-          read.publish(attempted, () => undefined, "server");
-        else if (issue === "unauthorized" || issue === "session") {
+        const issue = workspaceFailure(error, stage);
+        if (issue === "forbidden") {
+          // A separate username batch can fail after a completed ID response.
+          const refused =
+            stage === "storage"
+              ? ids
+              : error instanceof ForbiddenProfileBatch
+                ? error.ids
+                : [];
+          if (stage === "network" && !refused.length) return;
+          read.publish(refused, () => undefined, "server");
+        } else if (issue === "unauthorized" || issue === "session") {
           authors.close();
           sessionIssue(issue);
         } else return;

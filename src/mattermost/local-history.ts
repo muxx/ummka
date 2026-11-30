@@ -14,7 +14,10 @@ export type ChannelWindowQuery = ChannelScope &
 
 type Edge = { kind: "end" | "unknown" } | { kind: "more"; postId: string };
 
-export type LocalPost = Omit<Saved, "kind"> & { reactionObservation?: string };
+export type LocalPost = Omit<Saved, "kind"> & {
+  reactionObservation?: string;
+  reminderObservation?: string;
+};
 
 export interface LocalChannelWindow {
   posts: LocalPost[];

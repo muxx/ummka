@@ -92,6 +92,7 @@ type ThreadPost = Post & {
   cardRevision?: CardRevision;
   acknowledgements?: LocalPost["acknowledgements"];
   reminderTarget?: LocalPost["reminderTarget"];
+  reminderObservation?: LocalPost["reminderObservation"];
 };
 
 function visibleRow(
@@ -114,6 +115,7 @@ function visibleRow(
     }),
     ...(post.reminderTarget !== undefined && {
       reminderTarget: post.reminderTarget,
+      reminderObservation: post.reminderObservation,
     }),
     cardRevision: post.cardRevision,
     reactionObservation: post.reactionObservation,

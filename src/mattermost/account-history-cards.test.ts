@@ -142,7 +142,7 @@ test("a late thread result publishes the committed reminder instead of broadcast
       cards: [null],
       reactions: [null],
       acknowledgements: [null],
-      reminderTargets: [accepted],
+      reminders: [{ reminderTarget: accepted, reminderObservation: "22" }],
     });
   vi.spyOn(PostsApi.prototype, "getPostThread").mockResolvedValueOnce({
     order: [rootId],
@@ -159,7 +159,7 @@ test("a late thread result publishes the committed reminder instead of broadcast
     const page = await account.readThreadPage({ ...scope, direction: "down" });
     expect(page).toMatchObject({
       kind: "page",
-      root: { reminderTarget: accepted },
+      root: { reminderTarget: accepted, reminderObservation: "22" },
     });
     expect(changed).toHaveBeenCalledOnce();
     const [change] = changed.mock.calls[0][1];

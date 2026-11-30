@@ -9,7 +9,7 @@ use crate::{
     sessions::AccountSessions,
 };
 use serde::{Serialize, Serializer};
-use std::fs::File;
+use std::{fs::File, sync::OnceLock};
 use tauri::{Manager, Resource, ResourceId, Runtime, Webview};
 use tokio_util::sync::CancellationToken;
 
@@ -29,7 +29,11 @@ impl Drop for ReservedComposerPreference {
 
 enum PreferenceUpdate {
     Regular(ComposerPreferenceChange),
-    Recent(RecentSchedule, RecentScheduleAction),
+    Recent {
+        choice: RecentSchedule,
+        action: RecentScheduleAction,
+        publication: OnceLock<ComposerPreferencesLoad>,
+    },
 }
 
 impl ReservedComposerPreference {
@@ -37,14 +41,47 @@ impl ReservedComposerPreference {
         &self,
         view: &mut AccountHistory,
         observed: Option<RecentSchedule>,
-    ) -> Result<(), HistoryError> {
-        match self.update {
-            PreferenceUpdate::Regular(change) => view.store_composer_preference(change),
-            PreferenceUpdate::Recent(choice, RecentScheduleAction::Write) => {
-                view.settle_recent_schedule(choice, Some(choice))
+        authorize_recovery: bool,
+    ) -> Result<bool, HistoryError> {
+        if authorize_recovery {
+            return match &self.update {
+                PreferenceUpdate::Recent {
+                    choice,
+                    action,
+                    publication,
+                } => {
+                    let Some(dispatch) =
+                        view.authorize_recent_schedule_recovery(*choice, *action, observed)?
+                    else {
+                        return Ok(false);
+                    };
+                    publication
+                        .set(dispatch)
+                        .map_err(|_| HistoryError::InvalidDirectory)?;
+                    Ok(true)
+                }
+                PreferenceUpdate::Regular(_) => Err(HistoryError::InvalidDirectory),
+            };
+        }
+        match &self.update {
+            PreferenceUpdate::Regular(change) => {
+                view.store_composer_preference(*change)?;
+                Ok(false)
             }
-            PreferenceUpdate::Recent(choice, RecentScheduleAction::Check) => {
-                view.settle_recent_schedule(choice, observed)
+            PreferenceUpdate::Recent {
+                choice,
+                action,
+                publication,
+            } => {
+                let load = publication.get().ok_or(HistoryError::InvalidDirectory)?;
+                match action {
+                    RecentScheduleAction::Write | RecentScheduleAction::ReadBeforeWrite => {
+                        view.confirm_recent_schedule_write(*choice, load)
+                    }
+                    RecentScheduleAction::Check => {
+                        view.settle_recent_schedule_check(*choice, load, observed)
+                    }
+                }
             }
         }
     }
@@ -131,12 +168,24 @@ pub(crate) async fn begin_composer_preference_write<R: Runtime>(
                 return Ok(None);
             };
             let update = match change {
-                ComposerPreferenceChange::RecentSchedule { choice } => view
-                    .prepare_recent_schedule(Some(choice))?
-                    .map(|(choice, action)| PreferenceUpdate::Recent(choice, action)),
+                ComposerPreferenceChange::RecentSchedule { choice } => {
+                    if let Some((choice, action)) = view.prepare_recent_schedule(Some(choice))? {
+                        Some(PreferenceUpdate::Recent {
+                            choice,
+                            action,
+                            publication: OnceLock::from(view.begin_composer_preferences_read()?),
+                        })
+                    } else {
+                        None
+                    }
+                }
                 ComposerPreferenceChange::RecoverRecentSchedule => view
                     .prepare_recent_schedule(None)?
-                    .map(|(choice, action)| PreferenceUpdate::Recent(choice, action)),
+                    .map(|(choice, action)| PreferenceUpdate::Recent {
+                        choice,
+                        action,
+                        publication: OnceLock::new(),
+                    }),
                 change => Some(PreferenceUpdate::Regular(change)),
             };
             Ok(Some((file, update)))
@@ -146,8 +195,8 @@ pub(crate) async fn begin_composer_preference_write<R: Runtime>(
         let Some(update) = update else {
             return Ok(ComposerPreferenceWrite::Superseded);
         };
-        let recent = match update {
-            PreferenceUpdate::Recent(choice, action) => Some((choice, action)),
+        let recent = match &update {
+            PreferenceUpdate::Recent { choice, action, .. } => Some((*choice, *action)),
             PreferenceUpdate::Regular(_) => None,
         };
         let released = CancellationToken::new();
@@ -200,7 +249,8 @@ pub(crate) async fn store_composer_preference<R: Runtime>(
     rid: ResourceId,
     reservation: ResourceId,
     observed: Option<RecentSchedule>,
-) -> Result<(), ExchangeError> {
+    authorize_recovery: Option<bool>,
+) -> Result<bool, ExchangeError> {
     let owner = session(&webview, rid)?;
     owner
         .http
@@ -212,7 +262,7 @@ pub(crate) async fn store_composer_preference<R: Runtime>(
         .map_err(|_| ExchangeError::Cancelled)?;
     owner
         .with_history(&webview.state::<AccountSessions>(), move |view| {
-            reserved.store(view, observed)
+            reserved.store(view, observed, authorize_recovery.unwrap_or(false))
         })
         .await
 }

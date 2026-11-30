@@ -10,6 +10,7 @@ import {
   mergePostObservation,
 } from "./channel-post-records.ts";
 import { parseChannelsLink } from "./channels-link.ts";
+import type { LocalPost } from "./local-history.ts";
 
 const channel = "c".repeat(26);
 const root = "r".repeat(26);
@@ -652,5 +653,52 @@ describe("channel post records", () => {
         changes({ [root]: post, [reply]: { ...post, id: reply, ...broken } }),
       ).toThrow(TypeError);
     }
+  });
+});
+
+it("a later publication with an older commit cannot restore a retired reminder", () => {
+  const unavailable: Pick<
+    LocalPost,
+    "type" | "updateAt" | "reminderTarget" | "reminderObservation"
+  > = {
+    type: "reminder",
+    updateAt: 123,
+    reminderTarget: { kind: "unavailable" as const },
+    reminderObservation: "9007199254740993",
+  };
+  const target = {
+    kind: "target" as const,
+    postId: "x".repeat(26),
+    teamName: "north",
+  };
+  const late = {
+    ...unavailable,
+    updateAt: 124,
+    reminderTarget: target,
+    reminderObservation: "9007199254740992",
+  };
+  const preserved = mergePostObservation(unavailable, late, "refresh");
+  expect(preserved).toMatchObject({
+    updateAt: 124,
+    reminderTarget: unavailable.reminderTarget,
+    reminderObservation: unavailable.reminderObservation,
+  });
+  expect(
+    mergePostObservation(
+      preserved,
+      { ...late, reminderObservation: undefined },
+      "refresh",
+    ),
+  ).toEqual(preserved);
+  expect(
+    mergePostObservation(
+      preserved,
+      { ...late, updateAt: 122, reminderObservation: "9007199254740994" },
+      "refresh",
+    ),
+  ).toMatchObject({
+    updateAt: 124,
+    reminderTarget: target,
+    reminderObservation: "9007199254740994",
   });
 });

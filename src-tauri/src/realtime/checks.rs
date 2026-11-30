@@ -126,7 +126,8 @@ pub(crate) async fn wire(client: &NativeHttp, base: &str) -> CheckResult {
                 panic!("expected the next event on the same connection ID");
             };
             assert_eq!(serde_json::to_value(event.channel_post_change(USER)?).unwrap(), serde_json::json!({
-                "kind":"created", "postId":"p".repeat(26), "channelId":"c".repeat(26), "rootId":"r".repeat(26)
+                "kind":"created", "postId":"p".repeat(26), "channelId":"c".repeat(26), "rootId":"r".repeat(26),
+                "audience":{"mentioned":false,"following":false}
             }));
             assert_eq!(after.next_sequence(), 2);
             ready.send(()).unwrap();

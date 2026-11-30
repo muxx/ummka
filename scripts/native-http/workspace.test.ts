@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
+import { request } from "node:https";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { json } from "node:stream/consumers";
 import { test } from "node:test";
 import { accountChannelAudience } from "../../src/mattermost/channel-audience.ts";
 import { parseChannelsLink } from "../../src/mattermost/channels-link.ts";
@@ -20,8 +25,67 @@ import {
   systemDirect,
   systemGroup,
 } from "../webview-check/link-examples.ts";
+import { omittedProfileSample } from "../webview-check/profile-batch-sample.ts";
 import { respondToAccount } from "./account.ts";
+import { startFixture } from "./fixture.ts";
 import { respondToWorkspace } from "./workspace.ts";
+
+test("the signed WebView fixture dispatches the omission and roster profile batches separately", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ummka-fixture-profile-batches-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const fixture = await startFixture(dir);
+  t.after(fixture.close);
+  const base = `https://127.0.0.1:${fixture.webviewPorts[0]}/team/chat/api/v4/users/`;
+  const post = (route: string, keys: string[]) =>
+    new Promise<{ status: number | undefined; body: unknown }>(
+      (resolve, reject) => {
+        const req = request(
+          base + route,
+          {
+            method: "POST",
+            ca: fixture.ca,
+            headers: {
+              authorization: "Bearer fixture-prefixed-session",
+              "content-type": "application/json",
+            },
+          },
+          (res) =>
+            void json(res).then((body) => {
+              resolve({ status: res.statusCode, body });
+            }, reject),
+        );
+        req.once("error", reject);
+        req.end(JSON.stringify(keys));
+      },
+    );
+
+  const { id, username, description, unavailableUsername } =
+    omittedProfileSample;
+  const seed = await post("usernames", [username]);
+  assert.equal(seed.status, 200);
+  assert.deepEqual(seed.body, [
+    {
+      id,
+      username,
+      update_at: 123,
+      is_bot: true,
+      bot_description: description,
+    },
+  ]);
+  assert.deepEqual(await post("ids", [id]), { status: 200, body: [] });
+  assert.deepEqual(await post("usernames", [unavailableUsername]), {
+    status: 503,
+    body: { status_code: 503 },
+  });
+  const peers = ["p".repeat(26), "q".repeat(26)];
+  const roster = await post("ids", peers);
+  assert.equal(roster.status, 200);
+  assert(Array.isArray(roster.body));
+  assert.deepEqual(
+    roster.body.map((profile) => profile.id),
+    [...peers].reverse(),
+  );
+});
 
 test("the compact subscription read belongs to the accepted thread reply", async (t) => {
   const visits: string[] = [];

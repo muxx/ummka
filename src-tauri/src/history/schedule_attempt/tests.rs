@@ -616,6 +616,65 @@ fn a_checked_missing_attempt_with_an_expired_deadline_keeps_its_id_and_draft() {
 }
 
 #[test]
+fn a_late_exact_receipt_cannot_restore_an_earlier_manual_choice_after_deletion() {
+    let dir = tempdir().unwrap();
+    let mut earlier = open(dir.path());
+    let mut later = open(dir.path());
+    seed(&mut earlier);
+    let draft = save(
+        &mut earlier,
+        CHANNEL,
+        Some(THREAD),
+        None,
+        "Waiting for confirmation",
+    );
+    let selected_at = TIME - 12_345;
+    let attempt = ready(
+        earlier
+            .reserve_schedule_attempt(
+                ScheduleSource {
+                    manual_selected_at: Some(selected_at),
+                    ..source(draft.revision.as_deref())
+                },
+                || Ok(()),
+            )
+            .unwrap(),
+    );
+    for observed in [
+        Some(RecentSchedule::new(TIME + 60_000, selected_at + 1)),
+        None,
+    ] {
+        let load = later.begin_composer_preferences_read().unwrap();
+        let preferences = serde_json::from_value(serde_json::json!({
+            "formattingBarHidden": {"post": false, "comment": false, "edit": false},
+            "emojiTone": "default",
+            "recentSchedule": observed,
+        }))
+        .unwrap();
+        later
+            .store_composer_preferences_read(load, &preferences)
+            .unwrap();
+    }
+    drop(later);
+    drop(earlier);
+
+    let mut reopened = open(dir.path());
+    assert!(matches!(
+        reopened.confirm_schedule_attempt(&receipt(&attempt), |_| true, || Ok(())),
+        Ok(ScheduleConfirmation::Confirmed { .. })
+    ));
+    assert!(
+        reopened
+            .read_draft(CHANNEL, Some(THREAD))
+            .unwrap()
+            .message
+            .is_empty()
+    );
+    let saved = serde_json::to_value(reopened.read_composer_preferences().unwrap()).unwrap();
+    assert!(saved.get("recentSchedule").is_none());
+}
+
+#[test]
 fn manual_selection_survives_reopen_and_only_its_exact_confirmation_returns_it() {
     let directory = tempdir().unwrap();
     let mut history = open(directory.path());

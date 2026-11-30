@@ -1133,7 +1133,15 @@ test("a newly created reply sorting before the old tail in the same millisecond 
   const signal = new AbortController().signal;
   await view.refreshEvents(
     false,
-    [{ kind: "created", channelId, postId: last.id, rootId }],
+    [
+      {
+        kind: "created",
+        audience: { mentioned: false, following: false },
+        channelId,
+        postId: last.id,
+        rootId,
+      },
+    ],
     [],
     signal,
   );
@@ -1164,7 +1172,15 @@ test("a superseded live thread read obtains a fresh permit before publishing its
   await view.open();
   await view.refreshEvents(
     false,
-    [{ kind: "created", channelId, postId: reply.id, rootId }],
+    [
+      {
+        kind: "created",
+        audience: { mentioned: false, following: false },
+        channelId,
+        postId: reply.id,
+        rootId,
+      },
+    ],
     [],
     new AbortController().signal,
   );
@@ -1185,7 +1201,15 @@ test("a confirmed root deletion clears the thread and a delayed page cannot rest
   const signal = new AbortController().signal;
   const late = view.refreshEvents(
     false,
-    [{ kind: "created", channelId, postId: local("z", 110).id, rootId }],
+    [
+      {
+        kind: "created",
+        audience: { mentioned: false, following: false },
+        channelId,
+        postId: local("z", 110).id,
+        rootId,
+      },
+    ],
     [],
     signal,
   );
@@ -1278,7 +1302,15 @@ test("a created reply beyond an unloaded edge waits for the user's forward page"
   await view.open();
   await view.refreshEvents(
     false,
-    [{ kind: "created", channelId, postId: last.id, rootId }],
+    [
+      {
+        kind: "created",
+        audience: { mentioned: false, following: false },
+        channelId,
+        postId: last.id,
+        rootId,
+      },
+    ],
     [],
     new AbortController().signal,
   );
@@ -1300,7 +1332,15 @@ test("a newer full thread page disconnected from the prior end leaves a real for
   await view.open();
   await view.refreshEvents(
     false,
-    [{ kind: "created", channelId, postId: far.id, rootId }],
+    [
+      {
+        kind: "created",
+        audience: { mentioned: false, following: false },
+        channelId,
+        postId: far.id,
+        rootId,
+      },
+    ],
     [],
     new AbortController().signal,
   );
@@ -1374,3 +1414,72 @@ test.each([
     );
   },
 );
+
+test("late author labels cannot restore a retired reminder link at the same post revision", async () => {
+  const held = pendingPage<typeof savedProfiles>();
+  const next =
+    pendingPage<Awaited<ReturnType<ThreadAccount["readThreadPage"]>>>();
+  const target = {
+    kind: "target" as const,
+    postId: "x".repeat(26),
+    teamName: "north",
+  };
+  const wentFirst = { ...local("a", 97), userId: diskAuthor };
+  const account = {
+    readThreadPage: vi.fn(async ({ direction }: ThreadPageRequest) =>
+      direction === "up"
+        ? {
+            ...page([wentFirst]),
+            root: {
+              ...root,
+              type: "reminder",
+              reminderTarget: target,
+              reminderObservation: "19",
+            },
+          }
+        : next.promise,
+    ),
+    readSavedProfiles: vi.fn(async ({ ids }: { ids: readonly string[] }) =>
+      ids.includes(diskAuthor) ? held.promise : { profiles: {}, usernames: {} },
+    ),
+  };
+  const reader = openThreadReplyWindow(account, scope, focus);
+  const opening = reader.open();
+  try {
+    await vi.waitFor(() =>
+      expect(
+        account.readSavedProfiles.mock.calls.some(([query]) =>
+          query.ids.includes(diskAuthor),
+        ),
+      ).toBe(true),
+    );
+    next.resolve({
+      ...page([local("z", 101)]),
+      root: {
+        ...root,
+        type: "reminder",
+        reminderTarget: { kind: "unavailable" },
+        reminderObservation: "20",
+      },
+    });
+    await vi.waitFor(() =>
+      expect(reader.getSnapshot().root?.reminderTarget).toEqual({
+        kind: "unavailable",
+      }),
+    );
+    held.resolve(savedProfiles);
+    await opening;
+    expect(reader.getSnapshot().replies.map((post) => post.message)).toEqual([
+      "a",
+      "m",
+      "z",
+    ]);
+    expect(reader.getSnapshot().root).toMatchObject({
+      reminderTarget: { kind: "unavailable" },
+      reminderObservation: "20",
+    });
+  } finally {
+    held.resolve(savedProfiles);
+    reader.close();
+  }
+});

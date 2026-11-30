@@ -44,6 +44,7 @@ fn save(id: &str, channel: &str, root: Option<&str>, version: i64, text: &str) -
         reactions: None,
         acknowledgements: None,
         reminder_target: None,
+        reminder_observation: None,
         reaction_observation: None,
     }))
 }
