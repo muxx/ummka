@@ -1,3 +1,4 @@
+pub mod card_image_sources;
 pub mod mobile_file_policy;
 
 use crate::installation_url::{has_credentials, parse_canonical};
