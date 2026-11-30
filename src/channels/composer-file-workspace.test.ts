@@ -469,3 +469,51 @@ test("closing a team releases its active native workspace and stops polling", as
   expect(native.close).toHaveBeenCalledOnce();
   expect(native.read).toHaveBeenCalledOnce();
 });
+
+test("adoption passes the shown revision and ordered selection on the same native workspace", async () => {
+  const { space, native } = fixture();
+  const signal = new AbortController().signal;
+  const version = "f".repeat(64);
+  const shown: Awaited<ReturnType<Native["readWorkingDraft"]>> = {
+    kind: "address",
+    server: { kind: "available" },
+    draft: {
+      origin: "local",
+      local: { message: "This device", revision: "observed-revision" },
+      serverDraft: {
+        userId: "u".repeat(26),
+        channelId: thread.channelId,
+        rootId: thread.rootId,
+        message: "Another device",
+        fileIds: ["s".repeat(26)],
+        createAt: 100,
+        updateAt: 200,
+      },
+      serverVersion: version,
+      serverAdoption: { kind: "ready" },
+    },
+    files: [selected, { ...ready, id: "another-device-file" }],
+  };
+  native.readWorkingDraft.mockResolvedValue(shown);
+  native.adoptWorkingServerDraft.mockResolvedValue({ kind: "conflict" });
+
+  const read = await space.readWorkingDraft(thread, signal);
+  await expect(
+    space.adoptWorkingServerDraft(thread, read, signal),
+  ).resolves.toEqual({
+    kind: "conflict",
+  });
+  expect(native.readWorkingDraft).toHaveBeenCalledExactlyOnceWith(
+    "t".repeat(26),
+    thread,
+  );
+  expect(native.adoptWorkingServerDraft).toHaveBeenCalledExactlyOnceWith(
+    "t".repeat(26),
+    thread,
+    "observed-revision",
+    version,
+    [selected.id, "another-device-file"],
+  );
+  expect(native.read).not.toHaveBeenCalled();
+  space.close();
+});

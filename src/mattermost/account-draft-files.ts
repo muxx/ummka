@@ -68,6 +68,9 @@ type WorkingDraftRead = {
     local: ComposerDraft;
     serverDraft: SyncedServerDraft | null;
     serverVersion: string | null;
+    serverAdoption: {
+      kind: "ready" | "unsupported" | "fileLimit" | "commandPending";
+    } | null;
   } | null;
   files: DraftFile[];
 };

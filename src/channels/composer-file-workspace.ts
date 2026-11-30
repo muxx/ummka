@@ -401,6 +401,37 @@ export function createComposerFileWorkspace(
       if (closed) throw "cancelled";
       return workspace.readWorkingDrafts(teamId);
     },
+    async readWorkingDraft(place: DraftLocation, signal: AbortSignal) {
+      const workspace = await resource();
+      signal.throwIfAborted();
+      if (closed) throw "cancelled";
+      const snapshot = await workspace.readWorkingDraft(teamId, place);
+      signal.throwIfAborted();
+      if (closed) throw "cancelled";
+      return snapshot;
+    },
+    async adoptWorkingServerDraft(
+      place: DraftLocation,
+      shown: Awaited<ReturnType<Native["readWorkingDraft"]>>,
+      signal: AbortSignal,
+    ) {
+      const draft = shown.draft;
+      if (!draft?.serverVersion || draft.serverAdoption?.kind !== "ready")
+        return { kind: "conflict" } as const;
+      const workspace = await resource();
+      signal.throwIfAborted();
+      if (closed) throw "cancelled";
+      const result = await workspace.adoptWorkingServerDraft(
+        teamId,
+        place,
+        draft.local.revision,
+        draft.serverVersion,
+        shown.files.map(({ id }) => id),
+      );
+      signal.throwIfAborted();
+      if (closed) throw "cancelled";
+      return result;
+    },
     hasDraftFiles(place: DraftLocation) {
       const key = JSON.stringify([place.channelId, place.rootId ?? null]);
       return Boolean(drafts.get(key)?.snapshot().files.length);

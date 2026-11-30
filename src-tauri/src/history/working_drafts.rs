@@ -71,6 +71,34 @@ pub(crate) struct WorkingDraftDetail {
     // With a local or empty origin this is a separate version, never part of the local copy.
     server_draft: Option<ServerDraft>,
     server_version: Option<String>,
+    server_adoption: Option<ServerAdoption>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum ServerAdoption {
+    Ready {
+        #[serde(skip)]
+        content: AdoptedDraftContent,
+    },
+    Unsupported,
+    FileLimit,
+    CommandPending,
+}
+
+impl ServerAdoption {
+    fn prepare(server: &ServerDraft, local: &ComposerDraft, files: &WorkingDraftFiles) -> Self {
+        if local.command_pending {
+            return Self::CommandPending;
+        }
+        let Some(content) = server.adoptable_content() else {
+            return Self::Unsupported;
+        };
+        if files.combined_count(&content.files) > MAX_FILES {
+            return Self::FileLimit;
+        }
+        Self::Ready { content }
+    }
 }
 
 #[derive(Serialize)]
@@ -167,7 +195,7 @@ fn choose(
         server.filter(|row| discarded.is_none_or(|previous| row.fingerprint() != previous));
     let origin = if adopted.is_some_and(|content| !content.files.is_empty())
         || !files.selected_ids.is_empty()
-        || local.is_some_and(|message| !message.is_empty())
+        || local.is_some_and(has_text)
     {
         WorkingDraftOrigin::Local
     } else if local.is_none() && current_server.is_some() {
@@ -273,11 +301,15 @@ pub(crate) fn working_draft(
     let server_version = server_draft
         .as_ref()
         .map(|row| fingerprint_id(&row.fingerprint()));
+    let server_adoption = server_draft
+        .as_ref()
+        .map(|row| ServerAdoption::prepare(row, &local, files));
     Ok(WorkingDraftDetail {
         local,
         origin,
         server_draft,
         server_version,
+        server_adoption,
     })
 }
 
@@ -366,7 +398,6 @@ fn apply_working_draft_change(
                 server_drafts::state(tx, team)?,
             )?;
             if current.local.revision.as_deref() != local_revision
-                || current.local.command_pending
                 || current.server_version.as_deref() != Some(version)
             {
                 return Ok(WorkingDraftWrite::Conflict);
@@ -374,12 +405,11 @@ fn apply_working_draft_change(
             let Some(server) = current.server_draft else {
                 return Ok(WorkingDraftWrite::Conflict);
             };
-            let Some(content) = server.adoptable_content() else {
-                return Ok(WorkingDraftWrite::Unsupported);
+            let content = match current.server_adoption {
+                Some(ServerAdoption::Ready { content }) => content,
+                Some(ServerAdoption::Unsupported) => return Ok(WorkingDraftWrite::Unsupported),
+                _ => return Ok(WorkingDraftWrite::Conflict),
             };
-            if files.combined_count(&content.files) > MAX_FILES {
-                return Ok(WorkingDraftWrite::Conflict);
-            }
             let draft = write_draft(
                 tx,
                 channel,

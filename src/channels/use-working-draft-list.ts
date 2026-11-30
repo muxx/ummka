@@ -7,15 +7,19 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
-import type { ComposerFiles } from "./composer-file-workspace.ts";
 import { ChannelEventTargetContext } from "./use-account-post-observer.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { loadingWorkingDrafts } from "./working-draft-list.ts";
+import type {
+  WorkingDraftFiles,
+  WorkingDraftRow,
+  WorkingDraftSelection,
+} from "./working-draft-selection.ts";
 
 export function useObserveWorkingDrafts(
   account: WorkspaceConnection,
   teamId: string,
-  files: Pick<ComposerFiles, "readWorkingDrafts"> | null,
+  files: WorkingDraftFiles | null,
   {
     online,
     catalog,
@@ -64,5 +68,15 @@ export function useWorkingDraftList(
     () => list?.reopen(account, teamId),
     [account, list, teamId],
   );
-  return { state, reopen };
+  const prepareSelection = useCallback(
+    async (
+      row: WorkingDraftRow,
+      signal: AbortSignal,
+    ): Promise<WorkingDraftSelection> =>
+      list?.prepareSelection(account, teamId, row, signal) ?? {
+        kind: "cancelled",
+      },
+    [account, list, teamId],
+  );
+  return { state, reopen, prepareSelection };
 }

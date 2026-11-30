@@ -202,6 +202,19 @@ export async function checkOpenWorkingDrafts(
       current?.state.value?.drafts[0]?.fileCount === 1,
       "The picked file did not produce a draft",
     );
+    const fileRow = current?.state.value?.drafts[0];
+    check(fileRow, "The workspace did not expose the file-only row");
+    const selection = new AbortController();
+    const fileChoice = await current?.prepareSelection(
+      fileRow,
+      selection.signal,
+    );
+    check(
+      fileChoice?.kind === "ready" &&
+        fileChoice.address.channelId === fileChannel,
+      "A file-only local draft did not prepare its composer",
+    );
+    selection.abort();
     click(
       await within(fileComposer).findByRole(
         "button",
@@ -291,36 +304,72 @@ export async function checkOpenWorkingDrafts(
     await control("retained-start");
     const seeded = await openAccountRestConnection(serverUrl, owner);
     try {
-      const staged = await seeded.openDraftFileWorkspace();
-      try {
-        check(
-          await seeded.refreshStoredSyncedDrafts(team),
-          "No approved retained drafts",
+      current?.reopen();
+      function source(channelId: string, root: string | null) {
+        return current?.state.value?.drafts.find(
+          (row) => row.channelId === channelId && row.rootId === root,
         );
-        for (const location of [
-          { channelId: fileChannel },
-          { channelId: channel, rootId },
-        ]) {
-          const shown = (await staged.readWorkingDraft(team, location)).draft;
-          check(
-            shown?.serverVersion,
-            "Expected a signed retained draft source",
-          );
-          const adopted = await staged.adoptWorkingServerDraft(
-            team,
-            location,
-            shown.local.revision,
-            shown.serverVersion,
-            [],
-          );
-          check(
-            adopted.kind === "adopted",
-            "Could not restore the working copy",
-          );
-        }
-      } finally {
-        await staged.close();
       }
+      await rows(
+        () =>
+          Boolean(
+            source(fileChannel, null)?.serverVersion &&
+              source(channel, rootId)?.serverAlternative?.serverVersion,
+          ),
+        "The existing observer did not expose the two retained source rows",
+      );
+      const one = source(fileChannel, null);
+      const two = source(channel, rootId);
+      check(
+        one && two && current,
+        "The file and reply draft rows must be selectable",
+      );
+      const view = new AbortController();
+      const file = await current.prepareSelection(one, view.signal);
+      check(
+        file.kind === "ready" &&
+          file.address.channelId === fileChannel &&
+          !file.address.rootId,
+        "The remote file-only draft did not prepare its channel editor",
+      );
+      const replyChoice = await current.prepareSelection(two, view.signal);
+      check(replyChoice.kind === "choice", "Expected two exact reply versions");
+      const slot = { channelId: channel, rootId };
+      const localReply = await seeded.readDraft(slot);
+      check(
+        (
+          await seeded.saveDraft({
+            ...slot,
+            expectedRevision: localReply.revision,
+            message: "A second window just edited this reply",
+          })
+        ).kind === "saved",
+        "The second signed window could not change the local revision",
+      );
+      const newer = await replyChoice.select("server");
+      check(
+        newer.kind === "changed" &&
+          newer.detail.draft?.local.message ===
+            "A second window just edited this reply" &&
+          newer.detail.draft?.serverDraft?.message === "Готовлю итоговый отчёт",
+        "The stale selection must preserve both exact reply versions",
+      );
+      const prepared = await newer.select("server");
+      check(
+        prepared.kind === "ready" &&
+          prepared.address.channelId === channel &&
+          prepared.address.rootId === rootId,
+        "The renewed selection did not prepare its original thread",
+      );
+      await rows(
+        () =>
+          source(channel, rootId)?.origin === "local" &&
+          source(channel, rootId)?.message === "Готовлю итоговый отчёт" &&
+          !source(channel, rootId)?.serverAlternative,
+        "Successful adoption did not update the existing working draft observer",
+      );
+      view.abort();
+      await control("retained-prepared");
 
       const channelField = await select("Files");
       const channelEditor = channelField.closest<HTMLElement>(".draft-wrap");

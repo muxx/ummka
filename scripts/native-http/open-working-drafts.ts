@@ -29,6 +29,7 @@ export function openWorkingDraftsFixture(owner: string) {
   let retained = false;
   let retainedPosts = 0;
   let retainedUploads = 0;
+  let retainedReads = 0;
   const ready = "j".repeat(26);
   const unknown = "k".repeat(26);
   const device = "i".repeat(26);
@@ -119,7 +120,8 @@ export function openWorkingDraftsFixture(owner: string) {
       }
       if (path === `users/me/teams/${team}/drafts`) {
         assert.equal(req.method, "GET");
-        if (retained)
+        if (retained) {
+          retainedReads++;
           return respond([
             {
               ...draft("", 100),
@@ -138,6 +140,7 @@ export function openWorkingDraftsFixture(owner: string) {
               },
             },
           ]);
+        }
         assert(!heldDraft, "Overlapping signed draft requests");
         assert(++reads <= 7, "Unexpected repeated draft request");
         if (!access)
@@ -451,6 +454,14 @@ export function openWorkingDraftsFixture(owner: string) {
           retained = true;
           sync = true;
           heldPost = undefined;
+          break;
+        case "retained-prepared":
+          assert.equal(retainedReads, 1);
+          assert.equal(retainedPosts, 0);
+          assert.equal(retainedUploads, 0);
+          console.log(
+            "Working draft selection verified one list refresh and no publication or upload before opening the prepared composers.",
+          );
           break;
         case "retained-first":
           await until(() => Boolean(heldPost));

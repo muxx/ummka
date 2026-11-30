@@ -378,6 +378,7 @@ fn undisplayable_publication_types_remain_untouched_in_the_signed_source() {
     publish(&mut a, load, vec![special, reply]);
     for root in [None, Some(ROOT)] {
         let (detail, _) = address(&mut a, ROOM, root);
+        assert_eq!(detail["serverAdoption"]["kind"], "unsupported");
         assert!(matches!(
             write_working(
                 &mut a,
@@ -392,6 +393,102 @@ fn undisplayable_publication_types_remain_untouched_in_the_signed_source() {
         assert!(a.read_draft(ROOM, root).unwrap().revision.is_none());
         assert!(a.pending_posts(ROOM, root, 0, 10).unwrap().is_empty());
     }
+}
+
+#[test]
+fn whitespace_on_this_device_does_not_create_a_second_selectable_source() {
+    let dir = tempdir().unwrap();
+    let mut window = open(dir.path());
+    seed(&mut window);
+    let local = saved(window.save_draft(ROOM, None, None, " \t\u{feff}").unwrap());
+    let load = begin(&mut window, TEAM);
+    publish(
+        &mut window,
+        load,
+        vec![plain(ROOM, None, 200, "From another device")],
+    );
+
+    let (detail, row) = address(&mut window, ROOM, None);
+    assert_eq!(detail["origin"], "empty");
+    assert_eq!(detail["local"]["message"], local.message);
+    assert_eq!(detail["serverAdoption"]["kind"], "ready");
+    assert_eq!(
+        row.unwrap()["serverAlternative"]["message"],
+        "From another device"
+    );
+    assert!(matches!(
+        write_working(
+            &mut window, TEAM, None, local.revision.as_deref(),
+            WorkingDraftChange::AdoptServer(detail["serverVersion"].as_str().unwrap())
+        ),
+        WorkingDraftWrite::Adopted { draft } if draft.message == "From another device"
+    ));
+}
+
+#[test]
+fn taking_a_draft_does_not_show_its_hidden_direct_channel() {
+    let dir = tempdir().unwrap();
+    let mut window = open(dir.path());
+    seed(&mut window);
+    let partner = "p".repeat(26);
+    window
+        .write(|tx| {
+            let mut participants = [USER, partner.as_str()];
+            participants.sort_unstable();
+            tx.execute(
+                "UPDATE sidebar_channel SET name=?1 WHERE channel_id=?2",
+                params![participants.join("__"), DIRECT],
+            )?;
+            tx.execute(
+                "INSERT INTO conversation_visibility(kind,name,version,shown)
+                 VALUES ('direct',?1,1,0)",
+                [&partner],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let before = window
+        .read_workspace_settings()
+        .unwrap()
+        .conversation_visibility;
+    assert_eq!(before.direct_shown.get(&partner), Some(&false));
+    let load = begin(&mut window, TEAM);
+    publish(
+        &mut window,
+        load,
+        vec![plain(DIRECT, None, 200, "Direct draft")],
+    );
+    let (detail, row) = address(&mut window, DIRECT, None);
+    assert_eq!(row.unwrap()["channelId"], DIRECT);
+    let accepted = window
+        .change_working_draft(
+            WorkingDraftRevision {
+                team: TEAM,
+                channel: DIRECT,
+                root: None,
+                local_revision: None,
+            },
+            &WorkingDraftFiles::default(),
+            WorkingDraftChange::AdoptServer(detail["serverVersion"].as_str().unwrap()),
+            |_| Ok(Some(())),
+        )
+        .unwrap();
+    assert!(
+        matches!(accepted, WorkingDraftWrite::Adopted { draft } if draft.message == "Direct draft")
+    );
+    assert_eq!(
+        window
+            .read_workspace_settings()
+            .unwrap()
+            .conversation_visibility,
+        before
+    );
+    assert!(
+        window
+            .pending_posts(DIRECT, None, 0, 10)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
