@@ -151,6 +151,10 @@ import {
   OwnPublishedPost,
   useOwnPublishedPost,
 } from "./use-own-published-post.ts";
+import {
+  PublishedReactions,
+  usePublishedReactions,
+} from "./use-published-reactions.ts";
 import { useReopenConversation } from "./use-reopen-conversation.ts";
 import { useResultChannelIdentities } from "./use-result-channel-identities.ts";
 import { useSidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
@@ -3080,6 +3084,33 @@ export function ChannelsWorkspace({
     if (id === channel?.id) return channel;
     return id === inboxRoom?.id ? inboxRoom : undefined;
   }
+  const publishedReactions = usePublishedReactions({
+    account: connection,
+    userId,
+    language,
+    route: presentationScope,
+    threadRootId: panePost?.rootId ?? panePost?.id,
+    preferThread: compact || inbox.visible,
+    getAccess(id) {
+      const room = ownPostRoom(id);
+      const limit = policy.server.value?.uniqueReactionLimit;
+      return (
+        room && {
+          online,
+          archived: room.deleteAt !== 0,
+          add: permission(room, "add_reaction"),
+          remove: permission(room, "remove_reaction"),
+          uniqueLimit: limit === undefined ? undefined : BigInt(limit),
+        }
+      );
+    },
+    participant(id) {
+      const profile = profiles.byId.get(id);
+      const name = author(id)?.name;
+      return name && profile ? { name, username: profile.username } : undefined;
+    },
+    sessionIssue,
+  });
   const ownPublished = useOwnPublishedPost({
     route: presentationScope,
     connection,
@@ -5001,7 +5032,16 @@ export function ChannelsWorkspace({
             <ComposerEmojiModal value={setComposerEmoji}>
               <DisplayPreferences value={policy.user?.display}>
                 <OwnPublishedPost value={ownPublished}>
-                  <PostActionScope value={actions}>{content}</PostActionScope>
+                  <PublishedReactions value={publishedReactions}>
+                    <PostActionScope value={actions}>{content}</PostActionScope>
+                    <div role="status">
+                      {publishedReactions.notice && (
+                        <span className="post-action-notice workspace-feedback">
+                          {publishedReactions.notice}
+                        </span>
+                      )}
+                    </div>
+                  </PublishedReactions>
                   <OwnPostDialogs
                     language={language}
                     connection={connection}

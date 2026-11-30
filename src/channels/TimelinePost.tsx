@@ -12,11 +12,13 @@ import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import { PublishedAttachments } from "./PublishedAttachments.tsx";
 import { PublishedPostActions } from "./PublishedPostActions.tsx";
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
+import { PublishedPostReactions } from "./PublishedPostReactions.tsx";
 import { initials } from "./profile-initials.ts";
 import { formatReplyCount } from "./reply-count.ts";
 import { SearchPostHighlight } from "./search-post-highlight.ts";
 import { useTimelinePostTouchLayout } from "./timeline-post-touch.ts";
 import { OwnPublishedPost } from "./use-own-published-post.ts";
+import { PublishedReactions } from "./use-published-reactions.ts";
 import "./grouped-posts.css";
 
 const copy = {
@@ -193,6 +195,7 @@ export function TimelinePost({
   const text = copy[locale];
   const search = useContext(SearchPostHighlight);
   const own = useContext(OwnPublishedPost);
+  const reactionScope = useContext(PublishedReactions);
   const ownText = ownPublishedPostCopy[locale];
   const reading =
     !stored.outgoing && own ? own.readings.get(stored.id) : undefined;
@@ -283,7 +286,9 @@ export function TimelinePost({
       data-local-id={post.localId}
       data-outgoing={post.outgoing ? "" : undefined}
       tabIndex={
-        focusable || post.outgoing || hasAttachments || edit ? -1 : undefined
+        focusable || post.outgoing || hasAttachments || edit || reactionScope
+          ? -1
+          : undefined
       }
     >
       {continuation ? (
@@ -372,6 +377,7 @@ export function TimelinePost({
               )}
               <PublishedPostActions
                 post={post}
+                reactionPost={stored.outgoing ? undefined : stored}
                 author={name}
                 avatar={avatar}
                 language={locale}
@@ -455,6 +461,9 @@ export function TimelinePost({
             authorName={name}
             language={locale}
           />
+        )}
+        {!stored.outgoing && (
+          <PublishedPostReactions post={stored} surface={surface} />
         )}
         {open && summary && showCount && (
           <ReplyCount

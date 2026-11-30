@@ -14,6 +14,7 @@ import {
   type PostReactionAccess,
   postReactionBadges,
   postReactionDecision,
+  resolveStandardReaction,
 } from "./post-reaction-actions.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
@@ -24,6 +25,8 @@ type Account = ComposerEmojiHistoryAccount &
     | "addOwnReaction"
     | "removeOwnReaction"
     | "readCustomEmoji"
+    | "refreshAcknowledgedPostReactions"
+    | "verifySelectedPostReactions"
   >;
 type Context = { account: Account; channelId: string; userId: string };
 type Selection = {
@@ -58,6 +61,7 @@ export async function submitSelectedPostReaction(
 ) {
   const { id, rootId, type } = selection.post;
   const target = { id, channelId, rootId };
+  const address = { channelId, postId: id };
   const access = { ...selection.access };
   const { action, emoji } = selection;
   const choice = typeof emoji === "string" ? undefined : { ...emoji };
@@ -100,16 +104,14 @@ export async function submitSelectedPostReaction(
       const { findStandardEmoji } = await import(
         "../mattermost/standard-emoji.ts"
       );
-      const canonical = findStandardEmoji(choice.name)?.primaryName;
-      if (!canonical) return { kind: "emojiUnavailable", target } as const;
-      const aliases = [...badges.keys()].filter(
-        (name) => findStandardEmoji(name)?.primaryName === canonical,
+      const selected = resolveStandardReaction(
+        badges,
+        choice.name,
+        findStandardEmoji,
       );
-      emojiName =
-        aliases.find((name) => badges.get(name)?.own) ??
-        aliases[0] ??
-        canonical;
-      recent = { kind: "standard", name: canonical };
+      if (!selected) return { kind: "emojiUnavailable", target } as const;
+      emojiName = selected.wire;
+      recent = { kind: "standard", name: selected.canonical };
     }
     const decision = postReactionDecision(badges, emojiName, action, access);
     if (decision !== "add" && decision !== "remove")
@@ -130,6 +132,7 @@ export async function submitSelectedPostReaction(
       if (decision === "remove") {
         await account.removeOwnReaction(id, emojiName, signal);
         signal?.throwIfAborted();
+        account.refreshAcknowledgedPostReactions(address);
         return {
           kind: "applied",
           action: "remove",
@@ -148,6 +151,7 @@ export async function submitSelectedPostReaction(
         throw new TypeError(
           "Mattermost confirmed a different selected reaction.",
         );
+      account.refreshAcknowledgedPostReactions(address);
       if (recent) composerEmojiHistory(account).remember(recent);
       return { kind: "applied", action: "add", target, reaction } as const;
     } catch (error) {
@@ -162,7 +166,10 @@ export async function submitSelectedPostReaction(
         action: decision,
         emojiName,
         async check(checkSignal?: AbortSignal) {
-          const reactions = await readReactions(checkSignal);
+          const reactions = await account.verifySelectedPostReactions(
+            address,
+            checkSignal,
+          );
           const own = reactions.some(
             (row) => row.userId === userId && row.emojiName === emojiName,
           );

@@ -44,16 +44,24 @@ function confirmed(
 }
 function fixture(id = userId) {
   let entries: RecentEmoji[] = [];
+  const readPostReactions = vi
+    .fn<Account["readPostReactions"]>()
+    .mockResolvedValue([]);
   const account = {
-    readPostReactions: vi
-      .fn<Account["readPostReactions"]>()
-      .mockResolvedValue([]),
+    readPostReactions,
     addOwnReaction: vi
       .fn<Account["addOwnReaction"]>()
       .mockImplementation(async (postId, name) => confirmed(postId, name, id)),
     removeOwnReaction: vi
       .fn<Account["removeOwnReaction"]>()
       .mockResolvedValue(),
+    refreshAcknowledgedPostReactions:
+      vi.fn<Account["refreshAcknowledgedPostReactions"]>(),
+    verifySelectedPostReactions: vi
+      .fn<Account["verifySelectedPostReactions"]>()
+      .mockImplementation(({ postId }, signal) =>
+        readPostReactions(postId, signal),
+      ),
     readCustomEmoji: vi.fn<Account["readCustomEmoji"]>().mockResolvedValue({
       kind: "found",
       emoji: {
@@ -137,6 +145,10 @@ test("a delayed receipt stays on the captured post and a second action on the sa
   await history.refresh();
   expect(history.getSnapshot()).toEqual([tone, custom]);
   expect(account.rememberRecentEmoji.mock.calls).toEqual([[custom], [tone]]);
+  expect(account.refreshAcknowledgedPostReactions.mock.calls).toEqual([
+    [{ channelId, postId: root.id }],
+    [{ channelId, postId: reply.id }],
+  ]);
 });
 
 test("palette aliases use an existing exact server name, while a badge keeps its own spelling", async () => {
@@ -262,6 +274,11 @@ test("only a signed Mattermost refusal is final; a lost acknowledgement offers a
     own: true,
     reactions: [existingReaction],
   });
+  expect(account.refreshAcknowledgedPostReactions).not.toHaveBeenCalled();
+  expect(account.verifySelectedPostReactions.mock.calls).toEqual([
+    [{ channelId, postId: reply.id }, undefined],
+    [{ channelId, postId: reply.id }, undefined],
+  ]);
   expect(account.readPostReactions.mock.calls.map(([id]) => id)).toEqual([
     root.id,
     reply.id,
