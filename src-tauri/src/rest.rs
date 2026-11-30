@@ -61,8 +61,15 @@ impl Operation<'_> {
             };
             let matched = match expected {
                 "{user_id}" => actual == "me" || (!self.self_only && is_mattermost_id(actual)),
-                "{other_user_id}" | "{team_id}" | "{channel_id}" | "{post_id}" | "{thread_id}"
-                | "{file_id}" | "{bookmark_id}" | "{emoji_id}" => is_mattermost_id(actual),
+                "{other_user_id}"
+                | "{team_id}"
+                | "{channel_id}"
+                | "{post_id}"
+                | "{thread_id}"
+                | "{file_id}"
+                | "{bookmark_id}"
+                | "{emoji_id}"
+                | "{scheduled_post_id}" => is_mattermost_id(actual),
                 "{name}" | "{team_name}" | "{channel_name}" => {
                     (1..=64).contains(&actual.len())
                         && actual
@@ -1060,6 +1067,76 @@ mod tests {
             *request.body_mut() = Some("{}".into());
             assert!(!operation.accepts_body(&request));
         }
+    }
+
+    #[tokio::test]
+    async fn scheduled_posts_are_only_the_four_signed_installation_routes() {
+        let base = "https://fixture.test/team/chat";
+        let user = "u".repeat(26);
+        let team = "t".repeat(26);
+        let post = "p".repeat(26);
+        let record = format!("/api/v4/posts/schedule/{post}");
+        let list = format!("/api/v4/posts/scheduled/team/{team}?includeDirectChannels=true");
+        let sessions = AccountSessions::default();
+        sessions.activate(base, &user, "test-token").await.unwrap();
+        let anonymous = RestConnection::new(base).unwrap();
+        let signed = RestConnection::new(base)
+            .unwrap()
+            .for_account(&sessions, &user)
+            .await
+            .unwrap();
+        let request = |method, route: &str, json: bool| {
+            let mut request = Request::new(method, Url::parse(&format!("{base}{route}")).unwrap());
+            if json {
+                request
+                    .headers_mut()
+                    .insert(CONTENT_TYPE, "application/json".parse().unwrap());
+                *request.body_mut() = Some("{}".into());
+            }
+            request
+        };
+        use reqwest::Method as M;
+        for (method, route, json) in [
+            (M::GET, list.as_str(), false),
+            (M::POST, "/api/v4/posts/schedule", true),
+            (M::PUT, record.as_str(), true),
+            (M::DELETE, record.as_str(), false),
+        ] {
+            let valid = request(method.clone(), route, json);
+            assert!(signed.check_request(&valid).is_ok());
+            assert_eq!(
+                anonymous.check_request(&valid),
+                Err(TransportError::OperationDenied)
+            );
+            let wrong_body = request(method, route, !json);
+            assert_eq!(
+                signed.check_request(&wrong_body),
+                Err(TransportError::OperationDenied)
+            );
+        }
+
+        for invalid in [
+            request(M::POST, &record, true),
+            request(M::GET, &record, false),
+            request(M::PUT, "/api/v4/posts/schedule/short", true),
+            request(M::GET, "/api/v4/posts/scheduled/team/short", false),
+            request(M::DELETE, &format!("{record}/extra"), false),
+            request(M::PUT, &format!("{record}?unused=true"), true),
+            request(M::GET, &format!("{list}&access_token=untrusted"), false),
+        ] {
+            assert_eq!(
+                signed.check_request(&invalid),
+                Err(TransportError::OperationDenied)
+            );
+        }
+        let foreign = Request::new(
+            M::GET,
+            Url::parse(&format!("https://fixture.test/other{list}")).unwrap(),
+        );
+        assert_eq!(
+            signed.check_request(&foreign),
+            Err(TransportError::OutsideInstallation)
+        );
     }
 
     #[test]

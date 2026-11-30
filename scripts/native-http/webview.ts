@@ -51,6 +51,7 @@ import { collectionFixture } from "./post-collections.ts";
 import { respondToPostContext } from "./post-context.ts";
 import { respondToPostMutation } from "./post-mutations.ts";
 import { recipientWindowFixture } from "./recipient-window.ts";
+import { scheduledPostsFixture } from "./scheduled-posts.ts";
 import { submissionFixture } from "./submit-post.ts";
 import { syncedDraftsFixture } from "./synced-drafts.ts";
 import { threadInboxWindowFixture } from "./thread-inbox-window.ts";
@@ -379,6 +380,12 @@ export function webviewServers(
   const settings = new Map<string, ServerResponse>();
   const entrySettings = new Map<string, ServerResponse>();
   const userId = "Abc01234567890123456789012";
+  const scheduledPosts = scheduledPostsFixture(
+    "/team/chat",
+    userId,
+    "fixture-prefixed-session",
+    true,
+  );
   const syncedDrafts = syncedDraftsFixture(events, userId);
   const draftEvents = ownDraftEventsFixture(userId, "b".repeat(26));
   const channelMutationId = "teamchannelcontract".padEnd(26, "0");
@@ -940,6 +947,7 @@ export function webviewServers(
     }
     const url = new URL(req.url ?? "/", "https://localhost");
     if (await formattingPreferences(req, res, url)) return;
+    if (await scheduledPosts.handle(req, res, url)) return;
     if (await syncedDrafts.handle(req, res, url)) return;
     if (draftEvents.handle(req, res, url)) return;
     const desktopExport =
@@ -4161,6 +4169,7 @@ export function webviewServers(
           "Missing native system-link request " + read,
         );
       windowEvents.verify();
+      scheduledPosts.verify();
       syncedDrafts.verify();
       draftEvents.verify();
       eventWindow.verify();

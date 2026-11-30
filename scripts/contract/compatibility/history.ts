@@ -126,6 +126,7 @@ import { checkRecipientDirectory } from "./recipient-directory.ts";
 import { checkResultTraversal } from "./result-traversal.ts";
 import { checkRoleReads } from "./role-reads.ts";
 import { checkSparseSavedPages } from "./saved-page-access.ts";
+import { checkScheduleRefusals } from "./scheduled-posts.ts";
 import { checkSearchScopePolicy } from "./search-scope.ts";
 import { expectedNavigationPost } from "./search-target.ts";
 import { checkChannelFavorites, checkSidebarReads } from "./sidebar.ts";
@@ -2035,6 +2036,14 @@ await checkPostAttributionPriority(
 );
 
 await checkCommands(session, team.id, channelId, version);
+assert.ok(!reader.roles.split(" ").includes("system_admin"));
+await checkScheduleRefusals(
+  base,
+  token,
+  { token: readerToken, userId: reader.id },
+  { channelId, teamId: team.id },
+  version,
+);
 // A self-join avoids the membership notification produced when somebody adds the reader.
 const mentionRoom = await (
   await create(
