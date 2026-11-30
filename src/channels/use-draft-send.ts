@@ -144,7 +144,11 @@ export function useDraftSend(
         return;
       const route =
         textRevision === undefined
-          ? await context.route(prepared.message, signal, Boolean(submitFiles))
+          ? await context.route(
+              prepared.message,
+              signal,
+              prepared.hasAttachments,
+            )
           : ({ kind: "post" } as const);
       if (!prepared.isCurrent() || signal.aborted) return;
       if (route.kind !== "post") {

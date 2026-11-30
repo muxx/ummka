@@ -288,6 +288,136 @@ export async function checkOpenWorkingDrafts(
       "Disabled sync must keep the local thread draft",
     );
     await control("verify");
+    await control("retained-start");
+    const seeded = await openAccountRestConnection(serverUrl, owner);
+    try {
+      const staged = await seeded.openDraftFileWorkspace();
+      try {
+        check(
+          await seeded.refreshStoredSyncedDrafts(team),
+          "No approved retained drafts",
+        );
+        for (const location of [
+          { channelId: fileChannel },
+          { channelId: channel, rootId },
+        ]) {
+          const shown = (await staged.readWorkingDraft(team, location)).draft;
+          check(
+            shown?.serverVersion,
+            "Expected a signed retained draft source",
+          );
+          const adopted = await staged.adoptWorkingServerDraft(
+            team,
+            location,
+            shown.local.revision,
+            shown.serverVersion,
+            [],
+          );
+          check(
+            adopted.kind === "adopted",
+            "Could not restore the working copy",
+          );
+        }
+      } finally {
+        await staged.close();
+      }
+
+      const channelField = await select("Files");
+      const channelEditor = channelField.closest<HTMLElement>(".draft-wrap");
+      check(channelEditor, "Retained channel draft did not open in its editor");
+      const channelUI = within(channelEditor);
+      await channelUI.findByRole("button", { name: "итоги.xlsx" }, options);
+      check(
+        channelField.value === "",
+        "The selected channel copy is file-only",
+      );
+      const sendFile = channelUI.getByRole<HTMLButtonElement>("button", {
+        name: "Send message",
+      });
+      check(!sendFile.disabled, "A restored file-only draft must be sendable");
+      click(sendFile);
+      await control("retained-first");
+      input(channelField, "New input while the file-only post is in flight");
+      await control("finish");
+      await waitFor(async () => {
+        const [confirmed] = await seeded.readPendingPosts({
+          channelId: fileChannel,
+          limit: 2,
+        });
+        check(
+          confirmed?.confirmedPostId === "p".repeat(26),
+          "The original file-only publication did not settle",
+        );
+        check(
+          (await seeded.readDraft({ channelId: fileChannel })).message ===
+            channelField.value &&
+            channelField.value ===
+              "New input while the file-only post is in flight",
+          "The earlier publication changed new input",
+        );
+      }, options);
+
+      await select("Town Square");
+      const origin = (
+        await ui.findByText("Release rehearsal discussion", {}, options)
+      ).closest("article");
+      check(origin, "Missing root for the adopted reply");
+      click(within(origin).getByRole("button", { name: /^Message actions/ }));
+      click(
+        await within(document.body).findByRole(
+          "button",
+          { name: "Reply in thread" },
+          options,
+        ),
+      );
+      const replyField = await ui.findByRole<HTMLTextAreaElement>(
+        "textbox",
+        { name: "Reply in thread…" },
+        options,
+      );
+      const replyEditor = replyField.closest<HTMLElement>(".draft-wrap");
+      check(
+        replyEditor && replyField.value === "Готовлю итоговый отчёт",
+        "Did not restore the adopted reply",
+      );
+      const replyUI = within(replyEditor);
+      await replyUI.findByText("Details not loaded", {}, options);
+      click(replyUI.getByRole("button", { name: "Remove итоги.xlsx" }));
+      await waitFor(
+        () =>
+          check(
+            !replyUI.queryByRole("button", { name: "Remove итоги.xlsx" }),
+            "Removed retained file returned",
+          ),
+        options,
+      );
+      await invoke<void>("prepare_draft_picker_fixture", { choice: "fast" });
+      click(replyUI.getByRole("button", { name: "Attach a file" }));
+      await replyUI.findByText(/Uploaded/, {}, options);
+      const sendReply = replyUI.getByRole<HTMLButtonElement>("button", {
+        name: "Send message",
+      });
+      check(
+        !sendReply.disabled,
+        "Restored and newly uploaded files must be ready",
+      );
+      if (navigator.userAgent.includes("Android")) click(sendReply);
+      else flushSync(() => fireEvent.keyDown(replyField, { key: "Enter" }));
+      await control("retained-reply");
+      await waitFor(async () => {
+        const [confirmed] = await seeded.readPendingPosts({
+          channelId: channel,
+          rootId,
+          limit: 2,
+        });
+        check(
+          confirmed?.confirmedPostId === "q".repeat(26),
+          "The file reply did not settle",
+        );
+      }, options);
+    } finally {
+      await seeded.close();
+    }
   } finally {
     flushSync(() => root.unmount());
     host.remove();

@@ -24,6 +24,7 @@ export function useComposerFileWorkspace(
     const files = createComposerFileWorkspace(
       () => connection.openDraftFileWorkspace(),
       (place, name, failedFiles) => failed(place, name, failedFiles),
+      teamId,
     );
     setCurrent({ connection, teamId, files });
     return files.close;

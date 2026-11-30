@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
-import { json } from "node:stream/consumers";
+import { arrayBuffer, json } from "node:stream/consumers";
 import { eventTextFrame, upgradeEventSocket } from "./event-socket.ts";
 
 const prefix = "/draft-observation/api/v4/";
@@ -26,6 +26,12 @@ export function openWorkingDraftsFixture(owner: string) {
   let remote: object | undefined;
   let heldDraft: (() => void) | undefined;
   let heldPost: (() => void) | undefined;
+  let retained = false;
+  let retainedPosts = 0;
+  let retainedUploads = 0;
+  const ready = "j".repeat(26);
+  const unknown = "k".repeat(26);
+  const device = "i".repeat(26);
   const turn = new EventTarget();
 
   function post(id: string, message: string, time: number) {
@@ -113,6 +119,25 @@ export function openWorkingDraftsFixture(owner: string) {
       }
       if (path === `users/me/teams/${team}/drafts`) {
         assert.equal(req.method, "GET");
+        if (retained)
+          return respond([
+            {
+              ...draft("", 100),
+              channel_id: fileChannel,
+              file_ids: [ready],
+              metadata: {
+                files: [{ id: ready, name: "итоги.xlsx", size: 348160 }],
+              },
+            },
+            {
+              ...draft("Готовлю итоговый отчёт", 100),
+              root_id: root,
+              file_ids: [ready, unknown],
+              metadata: {
+                files: [{ id: ready, name: "итоги.xlsx", size: 348160 }],
+              },
+            },
+          ]);
         assert(!heldDraft, "Overlapping signed draft requests");
         assert(++reads <= 7, "Unexpected repeated draft request");
         if (!access)
@@ -230,6 +255,33 @@ export function openWorkingDraftsFixture(owner: string) {
       if (path === `posts/${root}` || path === `posts/${marker}`) {
         return respond(posts.find((row) => row.id === path.slice(6)));
       }
+      if (path === "files" && retained) {
+        assert.equal(req.method, "POST");
+        const form = await new Response(await arrayBuffer(req), {
+          headers: { "Content-Type": req.headers["content-type"] ?? "" },
+        }).formData();
+        const file = form.get("files");
+        assert(file instanceof File);
+        assert.equal(form.get("channel_id"), channel);
+        assert.equal(file.name, "bridge-fast.txt");
+        assert.equal(await file.text(), "bridge-fast");
+        assert.equal(++retainedUploads, 1);
+        return respond(
+          {
+            client_ids: [form.get("client_ids")],
+            file_infos: [
+              {
+                id: device,
+                user_id: owner,
+                channel_id: channel,
+                name: file.name,
+                size: file.size,
+              },
+            ],
+          },
+          201,
+        );
+      }
       if (path === "files")
         return respond(
           {
@@ -250,6 +302,43 @@ export function openWorkingDraftsFixture(owner: string) {
           message: string;
           pending_post_id: string;
         };
+        if (retained) {
+          const first = ++retainedPosts === 1;
+          assert(retainedPosts <= 2);
+          assert.match(
+            body.pending_post_id,
+            new RegExp(`^${owner}:[0-9a-f-]{36}$`, "u"),
+          );
+          const expected = first
+            ? { channel_id: fileChannel, message: "", file_ids: [ready] }
+            : {
+                channel_id: channel,
+                root_id: root,
+                message: "Готовлю итоговый отчёт",
+                file_ids: [unknown, device],
+              };
+          assert.deepEqual(body, {
+            ...expected,
+            pending_post_id: body.pending_post_id,
+          });
+          const sent = {
+            ...post(
+              first ? "p".repeat(26) : "q".repeat(26),
+              body.message,
+              earlier + 60 + retainedPosts,
+            ),
+            ...expected,
+            root_id: first ? "" : root,
+            pending_post_id: body.pending_post_id,
+          };
+          if (!first) {
+            turn.dispatchEvent(new Event("change"));
+            return respond(sent, 201);
+          }
+          heldPost = () => respond(sent, 201);
+          turn.dispatchEvent(new Event("change"));
+          return true;
+        }
         assert.equal(body.message, "Local channel draft");
         queued++;
         heldPost = () =>
@@ -355,6 +444,25 @@ export function openWorkingDraftsFixture(owner: string) {
           assert.equal(queued, 1);
           console.log(
             "Open working drafts verified one socket, 7 draft GETs, one queued post, and team access recovery.",
+          );
+          break;
+        case "retained-start":
+          assert.equal(reads, 7);
+          retained = true;
+          sync = true;
+          heldPost = undefined;
+          break;
+        case "retained-first":
+          await until(() => Boolean(heldPost));
+          assert.equal(retainedPosts, 1);
+          assert.equal(retainedUploads, 0);
+          break;
+        case "retained-reply":
+          await until(() => retainedPosts === 2);
+          assert.equal(retainedPosts, 2);
+          assert.equal(retainedUploads, 1);
+          console.log(
+            "Retained draft composers sent exact channel/reply JSON; only one newly selected file uploaded.",
           );
           break;
         default:
