@@ -13,6 +13,7 @@ import {
   checkNativeInstrumentation,
   NativeInstrumentationError,
 } from "./android-instrumentation.ts";
+import { viewerAutomationComponent } from "./android-original-viewer.ts";
 import { checkAndroidPdfService } from "./android-pdf.ts";
 import {
   checkWebviewProcesses,
@@ -268,7 +269,11 @@ export async function checkAndroid(
           join(sdk, "platform-tools/adb"),
           ["-s", `emulator-${reported}`, ...args],
           {
-            timeout: args[0] === "wait-for-device" ? 180_000 : 90_000,
+            timeout:
+              args[0] === "wait-for-device" ||
+              args.at(-1) === viewerAutomationComponent
+                ? 180_000
+                : 90_000,
             maxBuffer: 2 << 20,
           },
         )

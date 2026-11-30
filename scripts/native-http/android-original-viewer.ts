@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
 
 type Adb = (...args: string[]) => Promise<string>;
 const receiver = "io.github.muxx.ummka.viewercheck";
+export const viewerAutomationComponent = `${receiver}/.ViewerAutomation`;
 const label = "Ummka viewer check";
 const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
   JSDOM: new (
@@ -12,19 +14,10 @@ const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
   ) => { window: { document: Document; close(): void } };
 };
 
-const viewerHierarchy = `set -e
-file=$(mktemp /data/local/tmp/ummka-viewer.XXXXXXXX)
-trap 'rm -f "$file"' EXIT
-uiautomator dump "$file" >&2
-cat "$file"`;
-
-export async function readViewerHierarchy(adb: Adb) {
-  // Read the closed file over shell v2. UIAutomator's diagnostics use stderr,
-  // and adb reports a failed writer or reader as a failed command.
-  const xml = (await adb("shell", "-T", viewerHierarchy)).trim();
+export function parseViewerHierarchy(xml: string) {
   assert(
     xml.startsWith("<?xml ") && xml.endsWith("</hierarchy>"),
-    `Android UIAutomator did not emit a complete hierarchy (${Buffer.byteLength(xml)} bytes, tail: ${JSON.stringify(xml.slice(-160))})`,
+    `Android viewer did not emit a complete hierarchy (${Buffer.byteLength(xml)} bytes, tail: ${JSON.stringify(xml.slice(-160))})`,
   );
   const { window } = new JSDOM(xml, { contentType: "text/xml" });
   try {
@@ -32,7 +25,7 @@ export async function readViewerHierarchy(adb: Adb) {
     assert.equal(
       root.tagName,
       "hierarchy",
-      "Expected an Android UIAutomator hierarchy",
+      "Expected an Android viewer hierarchy",
     );
     assert(
       root.querySelector(":scope > node[package]"),
@@ -49,8 +42,115 @@ export async function readViewerHierarchy(adb: Adb) {
   }
 }
 
+type ReadHierarchy = () => Promise<ReturnType<typeof parseViewerHierarchy>>;
+
+async function withViewerAutomation<T>(
+  adb: Adb,
+  signal: AbortSignal,
+  run: (read: ReadHierarchy) => Promise<T>,
+) {
+  const action = `${receiver}.ui.${randomUUID()}`;
+  const command = (name: "ready" | "snapshot" | "stop") =>
+    adb(
+      "shell",
+      "am",
+      "broadcast",
+      "-p",
+      receiver,
+      "-a",
+      action,
+      "--es",
+      "command",
+      name,
+    );
+  const completion = adb(
+    "shell",
+    "am",
+    "instrument",
+    "-w",
+    "-r",
+    "-e",
+    "viewerAction",
+    action,
+    viewerAutomationComponent,
+  ).then(
+    (output) => ({ output }) as const,
+    (error: unknown) => ({ error }) as const,
+  );
+  function output(result: Awaited<typeof completion>) {
+    if ("error" in result) throw result.error;
+    return result.output;
+  }
+  const beforeExit = completion.then((result) => {
+    throw Error(`Viewer instrumentation ended unexpectedly: ${output(result)}`);
+  });
+  const ready = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+  let pid: string | undefined;
+  let samples = 0;
+  try {
+    while (pid === undefined) {
+      ready.throwIfAborted();
+      const reply = await Promise.race([command("ready"), beforeExit]);
+      if (/^Broadcast completed: result=0\r?$/mu.test(reply)) {
+        await delay(50, undefined, { signal: ready });
+        continue;
+      }
+      pid =
+        /^Broadcast completed: result=-1, data="ready:([1-9]\d*)"\r?$/mu.exec(
+          reply,
+        )?.[1];
+      assert(pid, `Viewer instrumentation did not become ready: ${reply}`);
+    }
+    const read: ReadHierarchy = async () => {
+      signal.throwIfAborted();
+      const reply = await Promise.race([command("snapshot"), beforeExit]);
+      const result =
+        /^Broadcast completed: result=-1, data="snapshot:(\d+):([A-Za-z0-9+/]*={0,2})"\r?$/mu.exec(
+          reply,
+        );
+      assert(
+        result && result[1] === pid,
+        "Viewer hierarchy did not come from the active instrumentation",
+      );
+      if (!result[2]) return [];
+      const bytes = Buffer.from(result[2], "base64");
+      assert.equal(
+        bytes.toString("base64"),
+        result[2],
+        "Invalid encoded viewer hierarchy",
+      );
+      const nodes = parseViewerHierarchy(
+        new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+      );
+      samples++;
+      return nodes;
+    };
+    return await run(read);
+  } finally {
+    if (pid !== undefined) {
+      const stop = await command("stop");
+      const result = output(await completion);
+      assert(
+        stop.includes(`Broadcast completed: result=-1, data="stopping:${pid}"`),
+        stop,
+      );
+      assert(
+        result.includes(
+          `INSTRUMENTATION_RESULT: viewerAutomation=finished:${pid}`,
+        ),
+        result,
+      );
+      assert.match(result, /^INSTRUMENTATION_CODE: -1\r?$/mu);
+      console.log(
+        `Android viewer accessibility process ${pid} captured ${samples} complete XML snapshots.`,
+      );
+    }
+  }
+}
+
 async function waitControl(
   adb: Adb,
+  read: ReadHierarchy,
   text: string,
   packages: string[],
   signal: AbortSignal,
@@ -91,7 +191,7 @@ async function waitControl(
       await delay(150, undefined, { signal });
       continue;
     }
-    for (const node of await readViewerHierarchy(adb)) {
+    for (const node of await read()) {
       if (!node.packageName || !packages.includes(node.packageName)) continue;
       if (node.text !== text && node.description !== text) continue;
       const bounds = /^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/u.exec(
@@ -121,10 +221,23 @@ export async function checkAndroidViewerGrant(
   firstPid: string,
 ) {
   const signal = AbortSignal.timeout(180_000);
+  return withViewerAutomation(adb, signal, (read) =>
+    checkViewerGrant(adb, read, signal, app, activity, firstPid),
+  );
+}
+
+async function checkViewerGrant(
+  adb: Adb,
+  read: ReadHierarchy,
+  signal: AbortSignal,
+  app: string,
+  activity: string,
+  firstPid: string,
+) {
   const own = [app];
   const chooser = ["android", "com.android.intentresolver"];
   const button = async (text: string, packages: string[]) => {
-    const point = await waitControl(adb, text, packages, signal, app);
+    const point = await waitControl(adb, read, text, packages, signal, app);
     await adb("shell", "input", "tap", ...point);
   };
   const verify = async (phase: string) =>
@@ -141,12 +254,13 @@ export async function checkAndroidViewerGrant(
       ),
       /data="ummka-viewer-verified"/u,
     );
-  await waitControl(adb, label, chooser, signal, app);
+  await waitControl(adb, read, label, chooser, signal, app);
   await adb("shell", "input", "keyevent", "KEYCODE_BACK");
   await button("Continue after Android Back", own);
   await button(label, chooser);
   await waitControl(
     adb,
+    read,
     "Verified other account original",
     [receiver],
     signal,
@@ -158,7 +272,14 @@ export async function checkAndroidViewerGrant(
   );
   await button("Open the selected account original", own);
   await button(label, chooser);
-  await waitControl(adb, "Verified viewer original", [receiver], signal, app);
+  await waitControl(
+    adb,
+    read,
+    "Verified viewer original",
+    [receiver],
+    signal,
+    app,
+  );
   await verify("live");
   const receiverPid = (await adb("shell", "pidof", "-s", receiver)).trim();
   assert.match(receiverPid, /^\d+$/u);
@@ -220,7 +341,14 @@ export async function checkAndroidViewerGrant(
     await adb("shell", "am", "start", "-W", "-n", activity),
     /Status: ok/u,
   );
-  await waitControl(adb, "Refetch the evicted original", own, signal, app);
+  await waitControl(
+    adb,
+    read,
+    "Refetch the evicted original",
+    own,
+    signal,
+    app,
+  );
   const scope = new URL(uri).pathname.split("/")[2];
   assert(scope && /^[a-f0-9]{64}$/u.test(scope));
   assert.match(
@@ -242,6 +370,7 @@ export async function checkAndroidViewerGrant(
   await button("Refetch the evicted original", own);
   await waitControl(
     adb,
+    read,
     "Open the freshly downloaded original",
     own,
     signal,
@@ -252,6 +381,7 @@ export async function checkAndroidViewerGrant(
   await button(label, chooser);
   await waitControl(
     adb,
+    read,
     "Verified freshly downloaded original",
     [receiver],
     signal,
@@ -262,11 +392,12 @@ export async function checkAndroidViewerGrant(
     await adb("shell", "am", "start", "-W", "-n", activity),
     /Status: ok/u,
   );
-  await waitControl(adb, "Revoke the viewer grant", own, signal, app);
+  await waitControl(adb, read, "Revoke the viewer grant", own, signal, app);
   await verify("live");
   await button("Revoke the viewer grant", own);
   await waitControl(
     adb,
+    read,
     "Confirm original grant was revoked",
     own,
     signal,
@@ -276,6 +407,7 @@ export async function checkAndroidViewerGrant(
   await button("Confirm original grant was revoked", own);
   await waitControl(
     adb,
+    read,
     "Confirm restored account cannot use old grant",
     own,
     signal,
@@ -286,4 +418,5 @@ export async function checkAndroidViewerGrant(
   console.log(
     "A separate Android viewer UID opened the original, lost its grant after sign-out, and retained its already-open file descriptor.",
   );
+  return restarted;
 }
