@@ -3,6 +3,7 @@ use super::{
     Continuity, EventConnectionError, EventCursor, EventSettings, IncomingFrame, ServerEvent,
 };
 use crate::rest::RestConnection;
+use std::future::{Future, poll_fn};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
@@ -70,6 +71,9 @@ pub(crate) trait EventConsumer {
     const PROBE_RESUME: bool = false;
     fn connection_id(&self, _id: Option<&str>) {}
     fn socket(&self, _writer: Option<&TypingSlot>) {}
+    fn suspend_typing(&self) -> Result<(), EventConnectionError> {
+        Ok(())
+    }
     // Projection runs as frames are decoded. Only apply acknowledges their order.
     fn project(
         &self,
@@ -186,8 +190,43 @@ pub(super) async fn consume_groups<C: EventConsumer>(
                     has_identity: false,
                     has_socket: false,
                 };
-                while let Ok(slot) = decoded.reserve().await {
-                    let Some(frame) = reader.next_frame(position.as_ref()).await? else {
+                let mut suspended = false;
+                loop {
+                    let slot = match decoded.try_reserve() {
+                        Ok(slot) => slot,
+                        Err(mpsc::error::TrySendError::Closed(())) => break,
+                        Err(mpsc::error::TrySendError::Full(())) => {
+                            if active.has_socket && !suspended {
+                                consumer.suspend_typing()?;
+                                suspended = true;
+                            }
+                            let Ok(slot) = decoded.reserve().await else {
+                                break;
+                            };
+                            slot
+                        }
+                    };
+                    let next = reader.next_frame(position.as_ref());
+                    let frame = if suspended {
+                        let mut next = std::pin::pin!(next);
+                        poll_fn(|cx| {
+                            let frame = next.as_mut().poll(cx);
+                            if suspended
+                                && frame.is_pending()
+                                && tokio::task::coop::has_budget_remaining()
+                            {
+                                // All available frames have been projected. A new
+                                // typing permit requires a fresh signed count.
+                                consumer.socket(Some(writer_slot));
+                                suspended = false;
+                            }
+                            frame
+                        })
+                        .await?
+                    } else {
+                        next.await?
+                    };
+                    let Some(frame) = frame else {
                         break;
                     };
                     // A lossless resume might have no event or second hello.

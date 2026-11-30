@@ -76,10 +76,12 @@ test("offline cancels application and an earlier generation cannot acknowledge t
     kind: "audience",
     generation: 0,
     socket: "first-physical-socket",
-    change: { channelId: channel },
+    change: { kind: "membership", channelId: channel },
   };
   send(audience);
-  expect(audienceChanged.mock.calls).toEqual([[{ channelId: channel }]]);
+  expect(audienceChanged.mock.calls).toEqual([
+    [{ kind: "membership", channelId: channel }],
+  ]);
   expect(invoke).not.toHaveBeenCalledWith(
     "acknowledge_channel_notice",
     expect.anything(),
@@ -102,9 +104,10 @@ test("offline cancels application and an earlier generation cannot acknowledge t
     ...audience,
     generation: 2,
     socket: "second-physical-socket",
-    change: { channelId: channel, own: "left" },
+    change: { kind: "membership", channelId: channel, own: "left" },
   });
   expect(audienceChanged).toHaveBeenLastCalledWith({
+    kind: "membership",
     channelId: channel,
     own: "left",
   });
@@ -262,14 +265,15 @@ test("ordered subscribers receive the same receipts with or without early audien
       expect(ordinary).toEqual([posts]);
       expect(withAudience).toEqual([posts]);
     });
+    const changes = [
+      { kind: "readingPaused" },
+      { kind: "membership", channelId, own: "left" },
+      { kind: "activeMembersChanged" },
+    ];
     for (const [rid, receive] of receivers)
-      receive({
-        kind: "audience",
-        generation: 0,
-        socket: `${rid}`,
-        change: { channelId, own: "left" },
-      });
-    expect(onAudience.mock.calls).toEqual([[{ channelId, own: "left" }]]);
+      for (const change of changes)
+        receive({ kind: "audience", generation: 0, socket: `${rid}`, change });
+    expect(onAudience.mock.calls).toEqual(changes.map((change) => [change]));
     expect(invoke).not.toHaveBeenCalledWith(
       "acknowledge_channel_notice",
       expect.anything(),
@@ -278,7 +282,7 @@ test("ordered subscribers receive the same receipts with or without early audien
     await Promise.all([...acknowledged.values()].map(({ promise }) => promise));
     expect(ordinary).toEqual([posts]);
     expect(withAudience).toEqual([posts]);
-    expect(onAudience).toHaveBeenCalledTimes(1);
+    expect(onAudience).toHaveBeenCalledTimes(3);
   } finally {
     held.resolve();
     owner.abort();

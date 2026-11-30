@@ -21,12 +21,14 @@ const offline: SectionValue<number> = { status: "offline" };
 function createChannelAudience(account: Account) {
   const readings = new Map<string, Reading>();
   let socket: string | null = null;
+  let readingPaused = false;
   function publish(reading: Reading, value: AudienceValue) {
     reading.value = value;
     for (const notify of reading.listeners) notify();
   }
   function refresh(channelId: string, reading: Reading) {
-    if (reading.request || reading.value.status === "denied") return;
+    if (readingPaused || reading.request || reading.value.status === "denied")
+      return;
     const request = new AbortController();
     reading.request = request;
     const revision = reading.revision;
@@ -120,13 +122,28 @@ function createChannelAudience(account: Account) {
         publish(reading, loading);
       invalidate(channelId);
     },
+    activeMembersChanged() {
+      for (const id of readings.keys()) invalidate(id);
+    },
+    pauseReading() {
+      if (readingPaused) return;
+      readingPaused = true;
+      for (const reading of readings.values()) {
+        reading.confirmed = undefined;
+        reading.request?.abort();
+        reading.request = undefined;
+      }
+    },
     socketChanged(next: string | null) {
       if (socket === next) return;
+      const resumedReading = readingPaused && next !== null;
       socket = next;
+      readingPaused = false;
       for (const [id, reading] of readings) {
         reading.confirmed = undefined;
         if (next !== null) {
-          if (reading.value.status === "denied") publish(reading, loading);
+          if (!resumedReading && reading.value.status === "denied")
+            publish(reading, loading);
           invalidate(id);
         }
       }

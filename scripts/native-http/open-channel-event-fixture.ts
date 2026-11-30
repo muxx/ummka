@@ -19,7 +19,9 @@ const one = "a".repeat(26),
 const typingRoot = "typingroot".padEnd(26, "0"),
   typingReply = "typingreply".padEnd(26, "0"),
   typingArrival = "typingarrival".padEnd(26, "0"),
-  typingHeldArrival = "typingheldarrival".padEnd(26, "0");
+  typingHeldArrival = "typingheldarrival".padEnd(26, "0"),
+  typingBacklogArrival = "typingbacklogarrival".padEnd(26, "0");
+const finalTypingActions = ["", typingRoot, typingRoot, typingRoot, typingRoot];
 const endpoint = `${base}websocket`;
 function emoji(id: string, name: string) {
   return {
@@ -85,6 +87,8 @@ export function openChannelEventFixture() {
     clientTracking: false,
   });
   const typingActions: unknown[] = [];
+  let typingReadsBeforeBacklog = 0;
+  let typingReadsAfterActivation = 0;
   let typingMembers = 2,
     typingConnections = 0,
     typingPings = 0,
@@ -312,27 +316,39 @@ export function openChannelEventFixture() {
         }
       } else if (
         op === "typing-hold-posts" ||
-        op === "typing-hold-join-history"
+        op === "typing-hold-join-history" ||
+        op === "typing-hold-backlog-history"
       ) {
         assert.equal(scenario, "typing");
         const joining = op === "typing-hold-join-history";
+        const backlog = op === "typing-hold-backlog-history";
         assert.deepEqual(
           typingActions,
-          joining ? ["", typingRoot] : [],
+          backlog
+            ? ["", typingRoot, typingRoot]
+            : joining
+              ? ["", typingRoot]
+              : [],
           "unexpected typing before the held history",
         );
         const changed = {
           ...row(
-            joining ? typingHeldArrival : typingArrival,
-            joining
-              ? "History before the membership change"
-              : "History loaded while typing",
+            backlog
+              ? typingBacklogArrival
+              : joining
+                ? typingHeldArrival
+                : typingArrival,
+            backlog
+              ? "History held across a burst"
+              : joining
+                ? "History before the membership change"
+                : "History loaded while typing",
             "",
             undefined,
             channel,
           ),
-          create_at: joining ? 103 : 102,
-          update_at: joining ? 103 : 102,
+          create_at: backlog ? 104 : joining ? 103 : 102,
+          update_at: backlog ? 104 : joining ? 103 : 102,
         };
         rows.set(changed.id, changed);
         awaiting = true;
@@ -391,6 +407,94 @@ export function openChannelEventFixture() {
           "Typing did not resume when the member count fell",
         );
         assert.deepEqual(typingActions, ["", typingRoot, typingRoot]);
+      } else if (op === "typing-backlog") {
+        assert(socket && respond, "The original history receipt must be held");
+        typingReadsBeforeBacklog = typingReads;
+        typingMembers = 3;
+        holdTypingStats = true;
+        const burst = Array.from({ length: 32 }, () =>
+          eventTextFrame(
+            JSON.stringify({
+              event: "status_change",
+              seq: ++seq,
+              data: { user_id: "v".repeat(26), status: "online" },
+              broadcast: {},
+            }),
+          ),
+        );
+        burst.push(
+          eventTextFrame(
+            JSON.stringify({
+              event: "user_added",
+              seq: ++seq,
+              data: { user_id: "v".repeat(26), team_id: team },
+              broadcast: { channel_id: channel },
+            }),
+          ),
+        );
+        frames.push(...burst);
+        socket.write(Buffer.concat(burst));
+      } else if (op === "typing-backlog-release") {
+        assert.deepEqual(typingActions, ["", typingRoot, typingRoot]);
+        assert.equal(typingReads, typingReadsBeforeBacklog);
+        assert(respond, "History must remain held during the burst");
+        respond();
+        respond = undefined;
+        await until(
+          () => Boolean(releaseTypingStats),
+          "No fresh stats after event backlog",
+        );
+        assert.equal(typingReads, typingReadsBeforeBacklog + 1);
+        assert(releaseTypingStats);
+        releaseTypingStats();
+        releaseTypingStats = undefined;
+      } else if (
+        op === "typing-user-active" ||
+        op === "typing-user-rename" ||
+        op === "typing-user-inactive"
+      ) {
+        assert(socket);
+        const deactivated = op === "typing-user-inactive";
+        const rename = op === "typing-user-rename";
+        const before = typingReads;
+        if (deactivated) assert.equal(before, typingReadsAfterActivation);
+        typingMembers = deactivated ? 2 : 3;
+        const updated = eventTextFrame(
+          JSON.stringify({
+            event: "user_updated",
+            seq: ++seq,
+            data: {
+              user: {
+                id: "v".repeat(26),
+                delete_at: deactivated ? 36000 : 0,
+                ...(rename && { nickname: "A new label" }),
+              },
+            },
+            broadcast: { channel_id: "", user_id: "" },
+          }),
+        );
+        frames.push(updated);
+        socket.write(updated);
+        if (!rename) {
+          await until(
+            () => typingReads > before,
+            "Active member did not refresh typing stats",
+          );
+          assert.equal(typingReads, before + 1);
+          if (!deactivated) typingReadsAfterActivation = typingReads;
+        }
+      } else if (op === "typing-active-recovered") {
+        await until(
+          () => typingActions.length >= 4,
+          "No typing after deactivation reduced the count",
+        );
+        assert.equal(typingReads, typingReadsAfterActivation + 1);
+        assert.deepEqual(typingActions, [
+          "",
+          typingRoot,
+          typingRoot,
+          typingRoot,
+        ]);
       } else if (op === "typing-online") {
         await until(
           () => typingConnections === 2 && typingPings === 1 && Boolean(socket),
@@ -398,22 +502,17 @@ export function openChannelEventFixture() {
         );
         assert.deepEqual(
           typingActions,
-          ["", typingRoot, typingRoot],
+          ["", typingRoot, typingRoot, typingRoot],
           "Offline typing was queued",
         );
       } else if (op === "typing-final") {
         await until(
-          () => typingActions.length >= 4,
+          () => typingActions.length >= 5,
           "No typing from a fresh edit after reconnecting",
         );
-        assert.deepEqual(typingActions, [
-          "",
-          typingRoot,
-          typingRoot,
-          typingRoot,
-        ]);
+        assert.deepEqual(typingActions, finalTypingActions);
         assert(
-          typingReads >= 4 && typingReads <= 6,
+          typingReads >= 8 && typingReads <= 10,
           `Unexpected signed statistics reads ${typingReads}`,
         );
         console.log(
@@ -660,12 +759,7 @@ export function openChannelEventFixture() {
           "A deleted reply draft reached POST /posts",
         );
         if (scenario === "typing")
-          assert.deepEqual(typingActions, [
-            "",
-            typingRoot,
-            typingRoot,
-            typingRoot,
-          ]);
+          assert.deepEqual(typingActions, finalTypingActions);
         if (scenario === "emoji") {
           assert.deepEqual([...emojiRequests].sort(), expectedEmojiRequests);
           console.log(

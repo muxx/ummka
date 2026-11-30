@@ -123,7 +123,19 @@ export function useAccountPostObserver(
           apply,
           owner.signal,
           audience.socketChanged,
-          ({ channelId, own }) => audience.membership(channelId, own),
+          (change) => {
+            switch (change.kind) {
+              case "membership":
+                audience.membership(change.channelId, change.own);
+                break;
+              case "activeMembersChanged":
+                audience.activeMembersChanged();
+                break;
+              case "readingPaused":
+                audience.pauseReading();
+                break;
+            }
+          },
         )
         .catch((error) => {
           if (owner.signal.aborted) return;

@@ -76,8 +76,8 @@ test("one signed audience is shared, held values cannot outlive membership or th
   const count = read.mock.calls.length;
   read.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(3);
   await act(async () => {
-    members?.({ channelId: channel });
-    members?.({ channelId: channel });
+    members?.({ kind: "membership", channelId: channel });
+    members?.({ kind: "membership", channelId: channel });
     expect(audience.confirmed(channel)).toBeUndefined();
     expect(audience.confirmed(other)).toBe(2);
   });
@@ -123,7 +123,7 @@ test("self-departure and a retired account suppress late counts while a real den
   const firstSignal = first.read.mock.calls[0][1];
   await act(async () => {
     socket?.("session1");
-    members?.({ own: "left", channelId: channel });
+    members?.({ kind: "membership", own: "left", channelId: channel });
   });
   expect(firstSignal?.aborted).toBe(true);
   expect(result.current.value.status).toBe("denied");
@@ -141,7 +141,9 @@ test("self-departure and a retired account suppress late counts while a real den
   second.read.mockRejectedValueOnce(
     new ResponseError(new Response(null, { status: 403 })),
   );
-  await act(async () => otherMembers?.({ channelId: channel }));
+  await act(async () =>
+    otherMembers?.({ kind: "membership", channelId: channel }),
+  );
   expect(audience.confirmed(channel)).toBeUndefined();
   expect(result.current.value).toEqual({ status: "denied" });
   expect(denied).toHaveBeenCalledTimes(2);
@@ -163,7 +165,7 @@ test("a replacement signed socket rechecks the count after a denied read", async
   read.mockRejectedValueOnce(
     new ResponseError(new Response(null, { status: 403 })),
   );
-  await act(async () => members?.({ channelId: channel }));
+  await act(async () => members?.({ kind: "membership", channelId: channel }));
   expect(result.current.value.status).toBe("denied");
   expect(audience.confirmed(channel)).toBeUndefined();
   const fresh = deferred<number>();
@@ -179,4 +181,64 @@ test("a replacement signed socket rechecks the count after a denied read", async
   await act(async () => fresh.resolve(3));
   expect(audience.confirmed(channel)).toBe(3);
   expect(result.current.value).toEqual({ status: "ready", value: 3 });
+});
+
+test("a saturated event reader drops counts until a fresh permit and checks only mounted audiences", async () => {
+  const { account, read, ready } = signedAccount();
+  const sessionIssue = vi.fn();
+  const audience = liveChannelAudience(account);
+  const { result } = renderHook(() => {
+    useAccountPostObserver(account, sessionIssue);
+    return useLiveChannelAudience(account, channel, true, sessionIssue);
+  });
+  const [, , socket, members] = await ready;
+  await act(async () => socket?.("before-backlog"));
+  expect(audience.confirmed(channel)).toBe(2);
+  const before = read.mock.calls.length;
+  const held = deferred<number>();
+  read.mockReturnValueOnce(held.promise);
+  await act(async () => members?.({ kind: "activeMembersChanged" }));
+  const prior = read.mock.calls.at(-1)?.[1];
+  await act(async () => {
+    members?.({ kind: "readingPaused" });
+    members?.({ kind: "membership", channelId: channel });
+    members?.({ kind: "membership", channelId: other });
+    members?.({ kind: "activeMembersChanged" });
+    held.resolve(2);
+  });
+  expect(prior?.aborted).toBe(true);
+  expect(read).toHaveBeenCalledTimes(before + 1);
+  expect(audience.confirmed(channel)).toBeUndefined();
+  expect(result.current.value).toEqual({ status: "ready", value: 2 });
+  const fresh = deferred<number>();
+  read.mockReturnValueOnce(fresh.promise);
+  await act(async () => socket?.("after-backlog"));
+  expect(read.mock.calls.slice(before).map(([id]) => id)).toEqual([
+    channel,
+    channel,
+  ]);
+  expect(audience.confirmed(channel)).toBeUndefined();
+  await act(async () => fresh.resolve(3));
+  expect(audience.confirmed(channel)).toBe(3);
+});
+
+test("resuming the writer on the same socket keeps a confirmed departure unavailable", async () => {
+  const { account, read, ready } = signedAccount();
+  const sessionIssue = vi.fn();
+  const audience = liveChannelAudience(account);
+  const { result } = renderHook(() => {
+    useAccountPostObserver(account, sessionIssue);
+    return useLiveChannelAudience(account, channel, true, sessionIssue);
+  });
+  const [, , socket, members] = await ready;
+  await act(async () => socket?.("before-backlog"));
+  const before = read.mock.calls.length;
+  await act(async () => {
+    members?.({ kind: "readingPaused" });
+    members?.({ kind: "membership", channelId: channel, own: "left" });
+    socket?.("after-backlog");
+  });
+  expect(result.current.value.status).toBe("denied");
+  expect(audience.confirmed(channel)).toBeUndefined();
+  expect(read).toHaveBeenCalledTimes(before);
 });

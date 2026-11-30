@@ -1,7 +1,7 @@
 use super::{EventConnectionError, ServerEvent, StreamError};
 use crate::rest::is_mattermost_id;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -10,11 +10,20 @@ pub(crate) struct ProfilePictureChange {
     last_picture_update: i64,
 }
 
+pub(crate) struct UpdatedUser<'a> {
+    pub(crate) id: &'a str,
+    fields: &'a Map<String, Value>,
+}
+
+fn malformed() -> EventConnectionError {
+    EventConnectionError::Protocol(StreamError::InvalidFrame)
+}
+
 impl ServerEvent {
-    pub(crate) fn profile_picture_change(
+    pub(crate) fn updated_user(
         &self,
         account_user: &str,
-    ) -> Result<Option<ProfilePictureChange>, EventConnectionError> {
+    ) -> Result<Option<UpdatedUser<'_>>, EventConnectionError> {
         if self.name != "user_updated" {
             return Ok(None);
         }
@@ -35,7 +44,6 @@ impl ServerEvent {
             return Ok(None);
         }
 
-        let malformed = || EventConnectionError::Protocol(StreamError::InvalidFrame);
         let user = self
             .data
             .get("user")
@@ -46,7 +54,26 @@ impl ServerEvent {
             .and_then(Value::as_str)
             .filter(|id| is_mattermost_id(id))
             .ok_or_else(malformed)?;
-        let Some(value) = user.get("last_picture_update") else {
+        Ok(Some(UpdatedUser { id, fields: user }))
+    }
+}
+
+impl UpdatedUser<'_> {
+    pub(crate) fn active(&self) -> Result<Option<bool>, EventConnectionError> {
+        let Some(value) = self.fields.get("delete_at") else {
+            return Ok(None);
+        };
+        let deleted_at = value
+            .as_i64()
+            .filter(|value| (0..(1_i64 << 53)).contains(value))
+            .ok_or_else(malformed)?;
+        Ok(Some(deleted_at == 0))
+    }
+
+    pub(crate) fn picture_change(
+        &self,
+    ) -> Result<Option<ProfilePictureChange>, EventConnectionError> {
+        let Some(value) = self.fields.get("last_picture_update") else {
             return Ok(None);
         };
         let version = value
@@ -54,7 +81,7 @@ impl ServerEvent {
             .filter(|value| value.unsigned_abs() < (1_u64 << 53))
             .ok_or_else(malformed)?;
         Ok((version != 0).then(|| ProfilePictureChange {
-            user_id: id.to_owned(),
+            user_id: self.id.to_owned(),
             last_picture_update: version,
         }))
     }
@@ -76,6 +103,13 @@ mod tests {
         }
     }
 
+    fn picture(event: &ServerEvent) -> Result<Option<ProfilePictureChange>, EventConnectionError> {
+        match event.updated_user(ACCOUNT)? {
+            Some(user) => user.picture_change(),
+            None => Ok(None),
+        }
+    }
+
     #[test]
     fn signed_user_updated_projects_only_the_picture_for_self_and_visible_peers() {
         for (id, recipient, version) in [(PEER, "", 13), (ACCOUNT, ACCOUNT, -14)] {
@@ -83,7 +117,7 @@ mod tests {
                 json!({ "id": id, "last_picture_update": version, "position": "private", "props": {} }),
                 json!({ "user_id": recipient, "channel_id": "", "team_id": "", "omit_users": null }),
             );
-            let changed = event.profile_picture_change(ACCOUNT).unwrap().unwrap();
+            let changed = picture(&event).unwrap().unwrap();
             assert_eq!(
                 serde_json::to_value(changed).unwrap(),
                 json!({"userId":id,"lastPictureUpdate":version})
@@ -97,12 +131,7 @@ mod tests {
             json!({ "user_id": PEER }),
             json!({ "omit_users": { ACCOUNT: true } }),
         ] {
-            assert_eq!(
-                event(Value::Null, broadcast)
-                    .profile_picture_change(ACCOUNT)
-                    .unwrap(),
-                None
-            );
+            assert_eq!(picture(&event(Value::Null, broadcast)).unwrap(), None);
         }
     }
 
@@ -112,12 +141,7 @@ mod tests {
             json!({ "id": PEER }),
             json!({ "id": PEER, "last_picture_update": 0 }),
         ] {
-            assert_eq!(
-                event(user, json!({}))
-                    .profile_picture_change(ACCOUNT)
-                    .unwrap(),
-                None
-            );
+            assert_eq!(picture(&event(user, json!({}))).unwrap(), None);
         }
         for user in [
             json!("user must be an object"),
@@ -126,7 +150,29 @@ mod tests {
             json!({ "id": PEER, "last_picture_update": 1_u64 << 53 }),
         ] {
             assert!(matches!(
-                event(user, json!({})).profile_picture_change(ACCOUNT),
+                picture(&event(user, json!({}))),
+                Err(EventConnectionError::Protocol(StreamError::InvalidFrame))
+            ));
+        }
+    }
+
+    #[test]
+    fn signed_user_updated_reports_current_membership_activity_without_a_picture() {
+        for (fields, status) in [
+            (json!({ "id": PEER, "delete_at": 0 }), Some(true)),
+            (json!({ "id": PEER, "delete_at": 1 }), Some(false)),
+            (json!({ "id": PEER }), None),
+        ] {
+            let event = event(fields, json!({"channel_id":"","user_id":""}));
+            let user = event.updated_user(ACCOUNT).unwrap().unwrap();
+            assert_eq!(user.id, PEER);
+            assert_eq!(user.active().unwrap(), status);
+            assert!(user.picture_change().unwrap().is_none());
+        }
+        for value in [json!(-1), json!("0"), json!(null)] {
+            let event = event(json!({ "id": PEER, "delete_at": value }), json!({}));
+            assert!(matches!(
+                event.updated_user(ACCOUNT).unwrap().unwrap().active(),
                 Err(EventConnectionError::Protocol(StreamError::InvalidFrame))
             ));
         }

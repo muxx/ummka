@@ -1,5 +1,6 @@
 use crate::realtime::{ChannelMembershipEvent, MembershipChange};
 use serde::Serialize;
+use std::collections::VecDeque;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(
@@ -18,11 +19,19 @@ pub(crate) enum OwnChannelMembership {
 }
 
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ChannelAudienceChange {
-    channel_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    own: Option<&'static str>,
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub(crate) enum ChannelAudienceChange {
+    Membership {
+        channel_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        own: Option<&'static str>,
+    },
+    ReadingPaused,
+    ActiveMembersChanged,
 }
 
 impl From<&ChannelMembershipEvent<'_>> for ChannelAudienceChange {
@@ -31,10 +40,37 @@ impl From<&ChannelMembershipEvent<'_>> for ChannelAudienceChange {
             MembershipChange::Joined { .. } => "joined",
             MembershipChange::Left { .. } => "left",
         });
-        Self {
+        Self::Membership {
             channel_id: membership.channel_id.to_owned(),
             own,
         }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ActiveMembers(VecDeque<(String, bool)>);
+
+impl ActiveMembers {
+    pub(super) fn record(&mut self, id: &str, active: bool) -> bool {
+        // The event has a current value, even for an ordinary profile edit.
+        // The first observation may itself be an activation. Keep a bounded
+        // set for repeat updates without sending user details to the window.
+        let previous = self.0.iter().position(|(known, _)| known == id);
+        let changed = if let Some(position) = previous {
+            let (_, before) = self.0.remove(position).expect("known member");
+            before != active
+        } else {
+            if self.0.len() == 128 {
+                self.0.pop_front();
+            }
+            true
+        };
+        self.0.push_back((id.to_owned(), active));
+        changed
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.0.clear();
     }
 }
 
@@ -126,6 +162,7 @@ mod tests {
                 .map(|membership| {
                     let change =
                         serde_json::to_value(ChannelAudienceChange::from(&membership)).unwrap();
+                    assert_eq!(change["kind"], "membership");
                     assert_eq!(change["channelId"], channel);
                     assert!(change.get("userId").is_none());
                     if let Some(own) = own_membership(membership) {
@@ -140,5 +177,28 @@ mod tests {
                 });
             assert_eq!(projected, expected);
         }
+    }
+
+    #[test]
+    fn active_member_updates_keep_transitions_and_coalesce_unchanged_profiles() {
+        let mut members = ActiveMembers::default();
+        let user = "p".repeat(26);
+        assert!(members.record(&user, true));
+        assert!(!members.record(&user, true));
+        assert!(members.record(&user, false));
+        assert!(!members.record(&user, false));
+        assert!(members.record(&user, true));
+        for n in 0..128 {
+            assert!(members.record(&format!("{n:026}"), true));
+        }
+        assert_eq!(members.0.len(), 128);
+        assert!(members.record(&user, true));
+        assert!(!members.record(&user, true));
+        members.clear();
+        assert!(members.record(&user, true));
+        assert_eq!(
+            serde_json::to_value(ChannelAudienceChange::ActiveMembersChanged).unwrap(),
+            json!({"kind":"activeMembersChanged"})
+        );
     }
 }

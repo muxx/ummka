@@ -17,10 +17,10 @@ export type ChannelReactionNotice = {
   addresses: PostReactionAddress[];
 };
 
-type ChannelAudienceChange = {
-  channelId: string;
-  own?: "joined" | "left";
-};
+type ChannelAudienceChange =
+  | { kind: "membership"; channelId: string; own?: "joined" | "left" }
+  | { kind: "readingPaused" }
+  | { kind: "activeMembersChanged" };
 
 export type ChannelEventNotice =
   | ChannelHistoryNotice
@@ -140,7 +140,7 @@ async function observe(
     }
     if (packet.kind === "audience") {
       if (packet.socket !== socket) return;
-      // A membership invalidation cannot wait for an earlier history receipt.
+      // Audience invalidation cannot wait for an earlier history receipt.
       try {
         onAudience?.(packet.change);
       } catch (error) {
