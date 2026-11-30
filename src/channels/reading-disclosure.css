@@ -1,4 +1,4 @@
-.reading-disclosure-action {
+.reading-disclosure-action[data-published-disclosure-action] {
   appearance: none;
   min-block-size: var(--reading-action-height, auto);
   padding: 3px 0;
@@ -34,7 +34,7 @@
   vertical-align: 0;
 }
 @media (pointer: coarse) {
-  .reading-disclosure-action {
+  .reading-disclosure-action[data-published-disclosure-action] {
     min-block-size: 44px;
   }
 }
