@@ -78,7 +78,7 @@ export function EmojiToneControls({
         aria-controls={id}
         aria-describedby={description}
         aria-expanded={false}
-        title={title}
+        data-tooltip={title}
         onClick={() => {
           setCursor(Math.max(0, current));
           open();
@@ -106,7 +106,7 @@ export function EmojiToneControls({
           className="composer-emoji-tone-toggle"
           role="radio"
           aria-label={tones[index][labelIndex]}
-          title={tones[index][labelIndex]}
+          data-tooltip={tones[index][labelIndex]}
           aria-checked={index === current}
           aria-disabled={blocked || undefined}
           data-tone={value}

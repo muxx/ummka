@@ -220,7 +220,7 @@ export function CollectionResultSteps({
               role="status"
               data-failed={failed ? true : undefined}
               data-waiting={progress ? true : undefined}
-              title={steps.partial ? text.partial : undefined}
+              data-tooltip={steps.partial ? text.partial : undefined}
               aria-label={
                 search?.team && !failed && !progress && !notice
                   ? `${text.position(steps.index + 1, steps.count)}${steps.partial ? "+" : ""}, ${saved.sourceTeam(search.team)}`
@@ -238,7 +238,7 @@ export function CollectionResultSteps({
             className="channels-icon-action"
             data-result-step="-1"
             aria-label={prev}
-            title={search && steps.index === 0 ? text.first : prev}
+            data-tooltip={search && steps.index === 0 ? text.first : prev}
             aria-keyshortcuts={`Shift+${shortcut}`}
             disabled={!search && (blocked || steps.index === 0)}
             aria-disabled={
@@ -258,7 +258,7 @@ export function CollectionResultSteps({
             className="channels-icon-action"
             data-result-step="1"
             aria-label={next}
-            title={
+            data-tooltip={
               search && steps.index === steps.count - 1
                 ? steps.partial
                   ? text.more
@@ -301,7 +301,7 @@ export function CollectionResultSteps({
         type="button"
         className="channels-icon-action"
         aria-label={finish}
-        title={finish}
+        data-tooltip={finish}
         onClick={(event) => end(event.currentTarget)}
       >
         <StepIcon path="m6 6 12 12M18 6 6 18" />

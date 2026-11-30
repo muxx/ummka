@@ -112,7 +112,7 @@ export function EmojiCategoryNav({
         <button
           type="button"
           key={id}
-          title={title}
+          data-tooltip={title}
           aria-label={title}
           aria-controls={`${gridId}-group-${id}`}
           aria-current={id === active || undefined}

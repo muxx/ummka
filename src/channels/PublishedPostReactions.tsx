@@ -45,6 +45,10 @@ type Post = Pick<
 >;
 type Source = { post: Post; surface: PostSurface };
 const empty: NonNullable<Post["reactions"]> = [];
+const participantLists = {
+  en: new Intl.ListFormat("en"),
+  ru: new Intl.ListFormat("ru"),
+};
 const unavailableAccess = {
   online: false,
   archived: true,
@@ -235,7 +239,7 @@ function ReactionToolbar({
             aria-disabled={unavailable || undefined}
             aria-busy={blocked?.kind === "pending" || undefined}
             aria-label={`${scope.text[action]} :${name}:`}
-            title={`:${name}:`}
+            data-tooltip={`:${name}:`}
             onClick={(event) => {
               if (unavailable) return;
               const anchor = menuAnchor ?? event.currentTarget;
@@ -265,7 +269,7 @@ function ReactionToolbar({
           aria-expanded={paletteOpen}
           data-reaction-palette-open={paletteOpen || undefined}
           aria-label={scope.text.add}
-          title={scope.text.add}
+          data-tooltip={scope.text.add}
           aria-disabled={Boolean(blocked) || undefined}
           onClick={(event) => {
             if (!blocked) launch(event);
@@ -324,15 +328,25 @@ function Badge({
   const consumed = useRef(false);
   const node = useRef<HTMLButtonElement>(null);
   const current = useRef(scope.isCurrent);
-  const names = (post.reactions ?? empty)
-    .filter((row) => row.emojiName === name)
-    .flatMap((row) => scope.participant(row.userId)?.name ?? []);
+  const names = [
+    ...(own ? [scope.text.you] : []),
+    ...(post.reactions ?? empty)
+      .filter((row) => row.emojiName === name && row.userId !== scope.userId)
+      .flatMap((row) => scope.participant(row.userId)?.name ?? []),
+  ];
   const otherCount = count - names.length;
   const people = [
     ...names,
     ...(otherCount ? [scope.text.others(otherCount)] : []),
   ].join(", ");
   const label = scope.text.reaction(name, count, people);
+  const visibleNames = names.slice(0, 3);
+  const remaining = count - visibleNames.length;
+  const participantHint = !visibleNames.length
+    ? scope.text.participantCount(count)
+    : remaining > 0
+      ? `${visibleNames.join(", ")} ${scope.text.andOthers(remaining)}`
+      : participantLists[scope.language].format(visibleNames);
 
   function clearHold() {
     window.clearTimeout(touch.current?.timer);
@@ -421,7 +435,7 @@ function Badge({
       data-reaction-name={name}
       aria-keyshortcuts="Shift+F10"
       aria-label={label}
-      title={`${people} — :${name}:`}
+      data-tooltip={participantHint}
       aria-pressed={own}
       aria-disabled={blocked || undefined}
       aria-busy={scope.operation(post.id)?.kind === "pending" || undefined}
@@ -446,7 +460,7 @@ function Badge({
       data-own={own || undefined}
       aria-keyshortcuts="Shift+F10"
       aria-label={label}
-      title={`${people} — :${name}:`}
+      data-tooltip={participantHint}
     >
       {inside}
     </span>
@@ -504,7 +518,7 @@ function ReactionDetails({
               type="button"
               id={paletteId}
               className="post-reaction-add"
-              title={scope.text.add}
+              data-tooltip={scope.text.add}
               aria-label={scope.text.add}
               aria-haspopup="dialog"
               aria-expanded={paletteOpen}

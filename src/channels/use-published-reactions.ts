@@ -109,6 +109,8 @@ const publishedReactionText = {
     close: "Close",
     you: "You",
     others: (count: number) => `${count} more`,
+    participantCount: (count: number) => `Participants: ${count}`,
+    andOthers: (count: number) => `and ${count} more`,
     reaction: (name: string, count: number, people: string) =>
       `Reaction ${name}, ${count}${people ? `: ${people}` : ""}`,
   },
@@ -148,6 +150,8 @@ const publishedReactionText = {
     close: "Закрыть",
     you: "Вы",
     others: (count: number) => `ещё ${count}`,
+    participantCount: (count: number) => `Участников: ${count}`,
+    andOthers: (count: number) => `и ещё ${count}`,
     reaction: (name: string, count: number, people: string) =>
       `Реакция ${name}, ${count}${people ? `: ${people}` : ""}`,
   },

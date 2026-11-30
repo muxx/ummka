@@ -766,7 +766,8 @@ export function ComposerEmojiPicker({
             selected.index === index) ||
           undefined
         }
-        title={unavailable}
+        data-tooltip={unavailable}
+        aria-description={unavailable}
         aria-colindex={(index % columns) + 1}
         aria-selected={
           selected?.section === section && selected.index === index
@@ -876,7 +877,7 @@ export function ComposerEmojiPicker({
               <button
                 type="button"
                 aria-label={text.clear}
-                title={text.clear}
+                data-tooltip={text.clear}
                 onClick={() => {
                   searchFor("", true);
                   search.current?.focus({ preventScroll: true });
@@ -1106,7 +1107,10 @@ export function ComposerEmojiPicker({
                 />
               </span>
               <div>
-                <strong title={selected.entry.name}>
+                <strong
+                  data-tooltip={selected.entry.name}
+                  data-tooltip-overflow=""
+                >
                   :{selected.entry.name}:
                 </strong>
                 <small>

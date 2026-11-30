@@ -1,3 +1,4 @@
+import { tooltipText } from "./controls/tooltip-text.test-utils.ts";
 import "./empty-link-inbox.test-utils";
 import {
   act,
@@ -113,7 +114,7 @@ test("submits once, shows only the verified methods and restores the typed addre
   const provider = screen.getByRole("button", { name: "Sign in with GitLab" });
   expect(document.activeElement).toBe(isMobile ? heading : provider);
   expect(screen.getByText(profile.siteName)).toBeTruthy();
-  expect(screen.getByTitle(profile.serverUrl).textContent).toBe(
+  expect(screen.getByText(tooltipText(profile.serverUrl)).textContent).toBe(
     "chat.example.org/Team",
   );
   expect(provider.getAttribute("aria-describedby")).toBe(
@@ -187,7 +188,8 @@ test.each([
       name: "How would you like to sign in?",
     });
     expect(
-      screen.getByTitle(profile.serverUrl).previousElementSibling?.textContent,
+      screen.getByText(tooltipText(profile.serverUrl)).previousElementSibling
+        ?.textContent,
     ).toBe("chat.example.org");
     expect(
       screen

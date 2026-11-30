@@ -135,7 +135,7 @@ export function HeaderMembersButton({
       className="channels-icon-action channel-member-count"
       aria-expanded={expanded}
       aria-label={count === null ? label : `${label} · ${count}`}
-      title={label}
+      data-tooltip={label}
       onClick={onClick}
     >
       <MembersIcon />
@@ -175,7 +175,7 @@ export function ChannelInformationButton({
       ref={control}
       type="button"
       className="channels-icon-action channel-information-trigger"
-      title={labels[language].open}
+      data-tooltip={labels[language].open}
       aria-label={labels[language].open}
       aria-expanded={expanded}
       onClick={onClick}

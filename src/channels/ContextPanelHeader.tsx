@@ -42,7 +42,7 @@ export function ContextPanelHeader({
           data-compact-only={back.compactOnly || undefined}
           type="button"
           aria-label={back.label}
-          title={back.label}
+          data-tooltip={back.label}
           disabled={back.disabled}
           onClick={back.run}
         >
@@ -63,7 +63,8 @@ export function ContextPanelHeader({
           ref={heading}
           tabIndex={heading ? -1 : undefined}
           aria-describedby={subtitle || status ? subtitleId : undefined}
-          title={title}
+          data-tooltip={title}
+          data-tooltip-overflow="span"
         >
           {icon}
           <span>{title}</span>
@@ -77,7 +78,8 @@ export function ContextPanelHeader({
             <p
               className="context-panel-header__subtitle"
               id={subtitleId}
-              title={subtitle}
+              data-tooltip={subtitle}
+              data-tooltip-overflow=""
             >
               {subtitle}
             </p>
@@ -95,7 +97,7 @@ export function ContextPanelHeader({
               className="channels-icon-action context-panel-header__close"
               type="button"
               aria-label={close.label}
-              title={close.label}
+              data-tooltip={close.label}
               disabled={close.disabled}
               onClick={close.run}
             >

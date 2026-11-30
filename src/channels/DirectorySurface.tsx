@@ -70,7 +70,11 @@ export function DirectoryHeading({
           {title}
         </h1>
       </div>
-      <p className="panel-heading__detail" title={teamName}>
+      <p
+        className="panel-heading__detail"
+        data-tooltip={teamName}
+        data-tooltip-overflow=""
+      >
         {teamName}
       </p>
     </div>

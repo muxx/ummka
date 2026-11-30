@@ -130,7 +130,7 @@ export function TimelineDays({
         <div key={key} className="timeline-day-group">
           <div className="timeline-day">
             {iso ? (
-              <time dateTime={iso} title={full}>
+              <time dateTime={iso} aria-description={full} data-tooltip={full}>
                 {label}
               </time>
             ) : (

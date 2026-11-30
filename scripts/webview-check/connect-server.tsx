@@ -7,6 +7,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App.tsx";
 import { isMobile } from "../../src/build-platform.ts";
+import { tooltipText } from "../../src/controls/tooltip-text.test-utils.ts";
 import { sessionText } from "../../src/entry/session-text.ts";
 
 import {
@@ -39,7 +40,7 @@ export async function checkConnectServer(origin: string) {
     if (
       document.activeElement !== (isMobile ? site : provider) ||
       !ui.queryByText("Entry fixture") ||
-      !ui.queryByTitle(`${origin}/entry/team`) ||
+      !ui.queryByText(tooltipText(`${origin}/entry/team`)) ||
       !ui.queryByText("Пароль") ||
       ui.queryByRole("button", { name: "Пароль" })
     )

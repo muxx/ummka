@@ -28,6 +28,7 @@ function RowIcon({
     <svg
       className="sidebar-conversation-row__icon"
       aria-hidden="true"
+      data-tooltip={title}
       width="16"
       height="16"
       viewBox="0 0 24 24"
@@ -37,7 +38,6 @@ function RowIcon({
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      {title && <title>{title}</title>}
       <path d={icons[name]} />
     </svg>
   );
@@ -79,6 +79,8 @@ export function SidebarConversationRow({
       type="button"
       aria-label={name}
       aria-description={row.kind === "P" ? text.privateChannel : undefined}
+      data-tooltip={row.title}
+      data-tooltip-overflow=".sidebar-conversation-row__label"
       aria-current={row.current ? "page" : undefined}
       data-surface={row.current ? "selected-navigation" : undefined}
       data-unread={row.unread || undefined}
@@ -99,9 +101,7 @@ export function SidebarConversationRow({
           name={row.kind === "P" ? "lock" : row.kind === "G" ? "group" : "hash"}
         />
       )}
-      <span className="sidebar-conversation-row__label" title={row.title}>
-        {row.title}
-      </span>
+      <span className="sidebar-conversation-row__label">{row.title}</span>
       {row.muted && <RowIcon name="muted" title={text.muted} />}
       {hasMentions ? (
         <span className="sidebar-conversation-row__count" aria-hidden="true">

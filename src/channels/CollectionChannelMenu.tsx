@@ -101,7 +101,7 @@ export function ChannelQuickActionsButton({
       type="button"
       className="channels-icon-action channel-quick-actions"
       aria-label={label}
-      title={label}
+      data-tooltip={label}
       aria-haspopup="dialog"
       aria-expanded={open}
       onClick={show}
@@ -453,7 +453,8 @@ export function CollectionChannelMenu({
     <span
       className="conversation-heading-description"
       id={`${id}-description`}
-      title={description}
+      data-tooltip={description}
+      data-tooltip-overflow=""
     >
       <bdi>{description}</bdi>
     </span>

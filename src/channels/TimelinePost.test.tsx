@@ -65,8 +65,8 @@ test.each([
       getByText(label, { selector: ".timeline-continuation-time" }),
     );
     expect(clock.getAttribute("datetime")).toBe("2026-11-19T00:00:20.000Z");
-    expect(clock.getAttribute("title")).toBe(
-      `${titleDate.format(reply.createAt)} · ${time.format(reply.createAt)}`,
+    expect(clock.getAttribute("data-tooltip")).toBe(
+      `${titleDate.format(reply.createAt)}, ${time.format(reply.createAt)}`,
     );
   },
 );

@@ -127,7 +127,7 @@ export async function checkOwnPresenceMenu(
   const check = await warning.findByRole("button", { name: "Check" });
   if (
     !warning.getByRole("alert").textContent?.includes("unclear") ||
-    !avatar.title.includes("Out of office")
+    !avatar.dataset.tooltip?.includes("Out of office")
   )
     throw Error(
       "The lost status reply was treated as a refusal or confirmation",

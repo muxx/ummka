@@ -438,7 +438,7 @@ export function ChannelsFrame({
             aria-label={labels.account}
             aria-description={accountDescription}
             aria-describedby={statusLabel ? statusDescription : undefined}
-            title={
+            data-tooltip={
               statusLabel
                 ? `${profileDescription} · ${statusLabel}`
                 : profileDescription
@@ -479,7 +479,7 @@ export function ChannelsFrame({
             onClick={(event) => onTeam(event.currentTarget)}
             aria-label={`${labels.chooseTeam}, ${teamName}`}
             aria-haspopup="dialog"
-            title={teamName}
+            data-tooltip={teamName}
           >
             <TeamSidebarIcon name={teamName} source={teamIcon} />
             <span className="channels-team__name">{teamName}</span>
