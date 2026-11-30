@@ -436,6 +436,45 @@ export async function checkGeneratedRequests(ports: string[]) {
         .length,
       "isolated-profile-store",
     );
+    await fixtureStep("profile-batch-failure-scope", async () => {
+      const id = "erasedprofileid".padEnd(26, "0");
+      const username = "profile-batch-bot";
+      const saved = { ids: [id], usernames: [username] };
+      await accountPrefix.refreshSavedProfiles({
+        ids: [],
+        usernames: [username],
+      });
+      const initial = await accountPrefix.readSavedProfiles(saved);
+      check(
+        initial.profiles[id]?.botDescription ===
+          "Synthetic profile description" && initial.usernames[username] === id,
+        "profile omission fixture must seed both native SQLite lookups",
+      );
+      const failure = await rejected(
+        accountPrefix.refreshSavedProfiles({
+          ids: [id],
+          usernames: ["profile-batch-failed"],
+        }),
+      );
+      check(
+        failure instanceof ResponseError && failure.response.status === 503,
+        "separate username failure after a complete ID response",
+      );
+      const reopened = await openAccountRestConnection(
+        prefixed.basePath,
+        userId,
+      );
+      try {
+        const after = await reopened.readSavedProfiles(saved);
+        check(
+          !Object.hasOwn(after.profiles, id) &&
+            !Object.hasOwn(after.usernames, username),
+          "completed ID omission must persist across account connections after username 503",
+        );
+      } finally {
+        await reopened.close();
+      }
+    });
     check(
       (await rejected(
         invoke("store_channel_profiles", {

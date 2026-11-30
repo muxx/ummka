@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   ResponseError,
@@ -11,6 +12,7 @@ import {
 } from "../mattermost/channel-profiles.ts";
 import { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import { avatarsFor } from "./profile-avatar-store.ts";
+import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
 import { observeVisiblePerson } from "./visible-person-observation.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
 
@@ -84,14 +86,27 @@ function nativeBoundary() {
     if (command === "store_channel_profiles") {
       const scope = reserved.get(load) ?? [];
       reserved.delete(load);
-      accounts.set(rid, [
-        ...existing.filter(({ id }) => !scope.includes(id)),
-        ...profiles,
-      ]);
+      const byId = new Map(existing.map((row) => [row.id, row]));
+      const accepted = profiles.map((profile) => {
+        const prior = byId.get(profile.id);
+        if (profile.updateAt !== null || !prior) {
+          byId.set(profile.id, profile);
+          return profile;
+        }
+        return {
+          ...profile,
+          botDescription: prior.botDescription,
+          isBot: prior.isBot,
+        };
+      });
+      for (const id of scope) {
+        if (!profiles.some((profile) => profile.id === id)) byId.delete(id);
+      }
+      accounts.set(rid, [...byId.values()]);
       const paused = delay;
       delay = undefined;
       await paused?.();
-      return profiles;
+      return accepted;
     }
     if (command === "cancel_channel_profile_load") {
       reserved.delete(load);
@@ -246,6 +261,205 @@ test("a complete ID batch forgets the warm avatar and profile only for its accou
     firstView.close();
     secondView.close();
     await Promise.all([first.close(), second.close()]);
+  }
+});
+
+test("a late partial ID response cannot undo a complete batch clear", async () => {
+  const { open, holdPublication } = nativeBoundary();
+  const account = await open("a");
+  const card = await ready(account);
+  const started = deferred();
+  const finishFull = deferred();
+  const partialCommitted = deferred();
+  const deliverPartial = deferred();
+  const cleared = { ...bot, botDescription: "" };
+  vi.spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+    .mockImplementationOnce(async () => {
+      started.resolve();
+      await finishFull.promise;
+      return wire([cleared]);
+    })
+    .mockResolvedValueOnce(wire([{ id: bot.id, username: bot.username }]));
+  const full = account.refreshSavedProfiles({ ids: [bot.id], usernames: [] });
+  let partial: Promise<ChannelProfile[]> | undefined;
+  try {
+    await started.promise;
+    holdPublication(async () => {
+      partialCommitted.resolve();
+      await deliverPartial.promise;
+    });
+    partial = account.refreshSavedProfiles({ ids: [bot.id], usernames: [] });
+    await partialCommitted.promise;
+    finishFull.resolve();
+    await full;
+    expect(card.getSnapshot().value?.botDescription).toBeUndefined();
+    deliverPartial.resolve();
+    const [older] = await partial;
+    expect(older?.updateAt).toBeNull();
+    expect(older?.botDescription).toBe(bot.botDescription);
+    expect(
+      (await account.readSavedProfiles(requested)).profiles[bot.id]
+        ?.botDescription,
+    ).toBeUndefined();
+    expect(card.getSnapshot().value?.botDescription).toBeUndefined();
+  } finally {
+    deliverPartial.resolve();
+    finishFull.resolve();
+    await Promise.allSettled([full, partial]);
+    card.close();
+    await account.close();
+  }
+});
+
+test.each(["username", "ID"] as const)(
+  "a complete omitted ID persists even if a later %s batch fails",
+  async (kind) => {
+    const { open } = nativeBoundary();
+    const [account, peer] = await Promise.all([open("a"), open("b")]);
+    const [card, peerCard] = await Promise.all([ready(account), ready(peer)]);
+    const idRead = vi
+      .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+      .mockResolvedValueOnce(wire([]));
+    const failure = new ResponseError(new Response(null, { status: 503 }));
+    const nameRead = vi.spyOn(UsersApi.prototype, "getUsersByUsernamesRaw");
+    const ids =
+      kind === "ID"
+        ? [
+            bot.id,
+            ...Array.from({ length: 100 }, (_, i) =>
+              String(i).padStart(26, "x"),
+            ),
+          ]
+        : requested.ids;
+    if (kind === "ID") idRead.mockRejectedValueOnce(failure);
+    else nameRead.mockRejectedValueOnce(failure);
+    try {
+      await expect(
+        account.refreshSavedProfiles({ ...requested, ids }),
+      ).rejects.toBe(failure);
+      expect(idRead).toHaveBeenCalledTimes(kind === "ID" ? 2 : 1);
+      expect(nameRead).toHaveBeenCalledTimes(kind === "ID" ? 0 : 1);
+      expect(await account.readSavedProfiles(requested)).toEqual({
+        profiles: {},
+        usernames: {},
+      });
+      card.close();
+      const reopened = present(account, false);
+      expect(reopened.getSnapshot()).toEqual({
+        status: "forbidden",
+        value: null,
+      });
+      reopened.close();
+      expect(
+        (await peer.readSavedProfiles(requested)).profiles[bot.id],
+      ).toEqual(known);
+      expect(peerCard.getSnapshot().value).toEqual(known);
+    } finally {
+      card.close();
+      peerCard.close();
+      await Promise.all([account.close(), peer.close()]);
+    }
+  },
+);
+
+test("a complete username batch updates the open card by the returned ID", async () => {
+  const { open } = nativeBoundary();
+  const account = await open("a");
+  const card = await ready(account);
+  const names = vi
+    .spyOn(UsersApi.prototype, "getUsersByUsernamesRaw")
+    .mockResolvedValueOnce(wire([{ ...bot, botDescription: "" }]));
+  try {
+    await account.refreshSavedProfiles({ ids: [], usernames: [bot.username] });
+    expect(names).toHaveBeenCalledOnce();
+    expect(
+      (await account.readSavedProfiles(requested)).profiles[bot.id]
+        ?.botDescription,
+    ).toBeUndefined();
+    expect(card.getSnapshot().status).toBe("ready");
+    expect(card.getSnapshot().value?.botDescription).toBeUndefined();
+  } finally {
+    card.close();
+    await account.close();
+  }
+});
+
+test("a late accepted username row cannot republish a newer exact refusal", async () => {
+  const { open, exact, holdPublication } = nativeBoundary();
+  const account = await open("a");
+  const card = await ready(account);
+  const committed = deferred();
+  const deliver = deferred();
+  holdPublication(async () => {
+    committed.resolve();
+    await deliver.promise;
+  });
+  vi.spyOn(UsersApi.prototype, "getUsersByUsernamesRaw").mockResolvedValueOnce(
+    wire([{ ...bot, botDescription: "Older username response" }]),
+  );
+  const earlier = account.refreshSavedProfiles({
+    ids: [],
+    usernames: [bot.username],
+  });
+  try {
+    await committed.promise;
+    exact.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+    await account.refreshVisiblePerson(bot.id);
+    deliver.resolve();
+    await earlier;
+    expect(card.getSnapshot()).toEqual({ status: "forbidden", value: null });
+    expect(await account.readSavedProfiles(requested)).toEqual({
+      profiles: {},
+      usernames: {},
+    });
+  } finally {
+    deliver.resolve();
+    await Promise.allSettled([earlier]);
+    card.close();
+    await account.close();
+  }
+});
+
+test("an unrelated username 403 leaves the successfully read ID in the workspace", async () => {
+  const { open } = nativeBoundary();
+  const account = await open("a");
+  const card = await ready(account);
+  const cleared = { ...bot, botDescription: "" };
+  vi.spyOn(UsersApi.prototype, "getUsersByIdsRaw").mockResolvedValueOnce(
+    wire([cleared]),
+  );
+  const checked = deferred();
+  vi.spyOn(UsersApi.prototype, "getUsersByUsernamesRaw").mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
+  const refresh = account.refreshSavedProfiles;
+  vi.spyOn(account, "refreshSavedProfiles").mockImplementation(
+    async (...args) => {
+      try {
+        return await refresh(...args);
+      } finally {
+        checked.resolve();
+      }
+    },
+  );
+  const query = { ids: [bot.id], usernames: ["other"] };
+  const sessionIssue = vi.fn();
+  const view = renderHook(() =>
+    useWorkspaceProfiles(account, query, true, sessionIssue),
+  );
+  try {
+    await act(async () => checked.promise);
+    expect(card.getSnapshot().status).toBe("ready");
+    expect(view.result.current.profiles[bot.id]?.id).toBe(bot.id);
+    expect(
+      view.result.current.profiles[bot.id]?.botDescription,
+    ).toBeUndefined();
+  } finally {
+    view.unmount();
+    card.close();
+    await account.close();
   }
 });
 

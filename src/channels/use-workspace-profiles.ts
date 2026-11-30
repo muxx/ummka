@@ -8,7 +8,10 @@ import {
 } from "react";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import type { SavedProfiles } from "../mattermost/native-rest.ts";
-import type { VisibleProfileQuery } from "../mattermost/visible-profiles.ts";
+import {
+  ForbiddenProfileBatch,
+  type VisibleProfileQuery,
+} from "../mattermost/visible-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -56,8 +59,9 @@ export function useWorkspaceProfiles(
     const names = new Set(keys.usernames);
     return result.aliases.filter(({ id, username }) => {
       if (!names.has(username)) return false;
-      if (!mentionNames.has(username)) return true;
       const known = result.observed.get(username);
+      if (known === refusedAlias) return false;
+      if (!mentionNames.has(username)) return true;
       return online
         ? result.cycle === cycle && known === id
         : known === id || known === undefined;
@@ -100,8 +104,7 @@ export function useWorkspaceProfiles(
     for (const name of seen.names)
       if (!names.has(name)) seen.names.delete(name);
     const read = authors.begin(ids);
-    let attempted = ids;
-    let attemptedNames: readonly string[] = [];
+    let stage: "storage" | "network" = "storage";
 
     function observation() {
       return {
@@ -122,6 +125,14 @@ export function useWorkspaceProfiles(
       setResult({ ...observation(), aliases });
     }
 
+    function publishObservations() {
+      const signed = observation();
+      setResult((prior) => ({
+        ...signed,
+        aliases: prior?.cycle.connection === connection ? prior.aliases : [],
+      }));
+    }
+
     async function load() {
       const savedIds = savedAuthorsPrepared ? [] : ids;
       if (!savedAuthorsPrepared || usernames.length) {
@@ -140,8 +151,7 @@ export function useWorkspaceProfiles(
         usernames: usernames.filter((name) => !seen.names.has(name)),
       };
       if (!missing.ids.length && !missing.usernames.length) return;
-      attempted = missing.ids;
-      attemptedNames = missing.usernames;
+      stage = "network";
       const refreshed = await connection.refreshSavedProfiles(missing, signal);
       if (signal.aborted) return;
       const returned = new Map(
@@ -161,14 +171,8 @@ export function useWorkspaceProfiles(
         if (seen.observed.size <= 384) break;
         if (!names.has(name)) seen.observed.delete(name);
       }
-      if (missing.usernames.length) {
-        const signed = observation();
-        setResult((prior) => ({
-          ...signed,
-          aliases: prior?.cycle.connection === connection ? prior.aliases : [],
-        }));
-      }
-      attempted = ids;
+      if (missing.usernames.length) publishObservations();
+      stage = "storage";
       const rows = await connection.readSavedProfiles(keys);
       if (signal.aborted) return;
       // The SQLite echo may contain older fields. It can still supply a
@@ -185,11 +189,20 @@ export function useWorkspaceProfiles(
     void load()
       .catch((error) => {
         if (signal.aborted) return;
-        const issue = workspaceFailure(error, "network");
+        const issue = workspaceFailure(error, stage);
         if (issue === "forbidden") {
-          read.publish(attempted, () => undefined, "server");
-          for (const name of attemptedNames)
-            seen.observed.set(name, refusedAlias);
+          if (stage === "network") {
+            // Only the rejected wire batch can affect previously visible data.
+            if (error instanceof ForbiddenProfileBatch) {
+              if (error.ids.length)
+                read.publish(error.ids, () => undefined, "server");
+              for (const name of error.usernames)
+                seen.observed.set(name, refusedAlias);
+              if (error.usernames.length) publishObservations();
+            }
+            return;
+          }
+          read.publish(ids, () => undefined, "server");
         } else if (issue === "unauthorized" || issue === "session") {
           authors.close();
           sessionIssue(issue);

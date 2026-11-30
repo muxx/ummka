@@ -70,6 +70,17 @@ function canReplaceWithSaved(
   );
 }
 
+function eligibleProfiles(ids: readonly string[] | null) {
+  const entries = new Set(ids);
+  if (ids !== null) return entries;
+  // A username request learns its positive IDs on return. Earlier requests
+  // must still lose to overlapping confirmed observations for those IDs.
+  return {
+    has: (id: string) => !entries.has(id),
+    delete: (id: string) => entries.add(id),
+  };
+}
+
 export function createWarmAuthorProfiles() {
   // Null records a server omission or refusal. A saved row cannot replace it.
   const rows = new Map<string, Entry | null>();
@@ -77,8 +88,8 @@ export function createWarmAuthorProfiles() {
   const listeners = new Set<() => void>();
   const reads = new Set<{
     saved: Map<string, boolean>;
-    server: Set<string>;
-    partial: Set<string>;
+    server: ReturnType<typeof eligibleProfiles>;
+    partial: ReturnType<typeof eligibleProfiles>;
   }>();
   const profileObservers = new Set<{
     changed: (id: string, profile: ChannelProfile | null) => void;
@@ -147,11 +158,11 @@ export function createWarmAuthorProfiles() {
     verified(id: string, receipt: object) {
       return rows.get(id)?.verifiedBy.has(receipt) === true;
     },
-    begin(ids: readonly string[]) {
+    begin(ids: readonly string[] | null) {
       const pending = {
-        saved: new Map(ids.map((id) => [id, false])),
-        server: new Set(ids),
-        partial: new Set(ids),
+        saved: new Map(ids?.map((id) => [id, false])),
+        server: eligibleProfiles(ids),
+        partial: eligibleProfiles(ids),
       };
       if (!closed) reads.add(pending);
       return {
@@ -184,12 +195,14 @@ export function createWarmAuthorProfiles() {
                 : candidate?.updateAt === null
                   ? "partial"
                   : "server";
-            // SQLite may have returned a partial result just before an exact
-            // clear or refusal reached it. Do not republish that old projection.
+            // SQLite may have returned this partial result just before a
+            // complete signed observation cleared the description or access.
             if (
               lane === "partial" &&
               (prior === null ||
-                (prior?.source === "exact" && prior.profile.updateAt !== null))
+                (prior &&
+                  prior.source !== "saved" &&
+                  prior.profile.updateAt !== null))
             ) {
               if (receipt && pending.partial.has(id))
                 prior?.verifiedBy.add(receipt);

@@ -685,7 +685,9 @@ export async function openAccountRestConnection(
     fetchProfiles: () => Promise<ChannelProfile[]>,
   ) {
     const ids = "exactId" in scope ? [scope.exactId] : [...new Set(scope.ids)];
-    const publication = accountProfilesFor(accountLifetime.signal).begin(ids);
+    const publication = accountProfilesFor(accountLifetime.signal).begin(
+      ids.length ? ids : null,
+    );
     try {
       return await refreshNavigation(
         signal,
@@ -704,7 +706,7 @@ export async function openAccountRestConnection(
           // A view can close while SQLite commits. The account still owns the
           // result until it retires and closes the common observation store.
           publication.publish(
-            ids,
+            ids.length ? ids : accepted.keys(),
             (id) => accepted.get(id),
             "exactId" in scope ? "exact" : "server",
           );
@@ -1229,8 +1231,8 @@ export async function openAccountRestConnection(
     refreshSavedProfiles(query: VisibleProfileQuery, signal?: AbortSignal) {
       return withAccountLifetime(
         (active) =>
-          refreshAccountProfiles({ ids: query.ids }, active, () =>
-            loadVisibleProfiles(config, query, active),
+          loadVisibleProfiles(config, query, active, (ids, fetchProfiles) =>
+            refreshAccountProfiles({ ids }, active, fetchProfiles),
           ),
         signal,
       );

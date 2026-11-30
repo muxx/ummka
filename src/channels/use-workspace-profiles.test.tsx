@@ -3,7 +3,10 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { SavedProfiles } from "../mattermost/native-rest.ts";
-import type { VisibleProfileQuery } from "../mattermost/visible-profiles.ts";
+import {
+  ForbiddenProfileBatch,
+  type VisibleProfileQuery,
+} from "../mattermost/visible-profiles.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
 
 afterEach(cleanup);
@@ -34,6 +37,51 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
+
+test("a forbidden username batch keeps confirmed aliases and authors and hides the refused name offline", async () => {
+  const connection = account();
+  connection.readSavedProfiles.mockResolvedValue({
+    ...rows,
+    usernames: { member: member.id, author: oldAuthor.id },
+  });
+  connection.refreshSavedProfiles
+    .mockResolvedValueOnce([peer, member])
+    .mockRejectedValueOnce(
+      new ForbiddenProfileBatch(
+        new ResponseError(new Response(null, { status: 403 })),
+        [],
+        ["author"],
+      ),
+    );
+  const view = renderHook(
+    ({ online, mentions }: { online: boolean; mentions: string[] }) =>
+      useWorkspaceProfiles(
+        connection,
+        { ids: [peer.id], usernames: [], mentions },
+        online,
+        sessionIssue,
+      ),
+    { initialProps: { online: true, mentions: ["member"] } },
+  );
+  await waitFor(() =>
+    expect(view.result.current.usernames).toEqual({ member: member.id }),
+  );
+  view.rerender({ online: true, mentions: ["member", "author"] });
+  await waitFor(() =>
+    expect(connection.refreshSavedProfiles).toHaveBeenCalledTimes(2),
+  );
+  expect(view.result.current.usernames).toEqual({ member: member.id });
+  expect(view.result.current.profiles).toEqual({
+    [peer.id]: peer,
+    [member.id]: member,
+  });
+  view.rerender({ online: false, mentions: ["member", "author"] });
+  await waitFor(() =>
+    expect(connection.readSavedProfiles).toHaveBeenCalledTimes(4),
+  );
+  expect(view.result.current.usernames).toEqual({ member: member.id });
+  expect(connection.refreshSavedProfiles).toHaveBeenCalledTimes(2);
+});
 
 test("reconnect drops the previously confirmed mention identity until the current signed lookup validates it", async () => {
   const connection = account();
