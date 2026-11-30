@@ -1,3 +1,4 @@
+import { ResponseError } from "../vendor/mattermost/index.js";
 import { tooltipText } from "./controls/tooltip-text.test-utils.ts";
 import "./empty-link-inbox.test-utils";
 import {
@@ -1577,31 +1578,59 @@ test("offline startup still opens cached history when a concurrent preference re
   expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
 });
 
-test("an already open offline account returns to sign-in when a preference reread loses its session", async () => {
-  const { connection } = offlineWorkspace();
-  render(<App language="en" />);
-  await screen.findByText("Saved in General");
-  expect(connection.readWorkspaceSettings).toHaveBeenCalledOnce();
-  launch.mockResolvedValue({
-    status: "sign_in_required",
-    serverUrl: origin,
-    installations: [origin],
-  });
-  inspect.mockResolvedValue(profile);
-  connection.readWorkspaceSettings.mockRejectedValueOnce("session_unavailable");
-  await act(async () => {
-    for (const [changed] of connection.subscribeToWorkspacePreferences.mock
-      .calls)
+test.each([
+  { reconnect: false, state: "offline" },
+  { reconnect: true, state: "during reconnect" },
+])(
+  "an already open account returns to sign-in when a preference reread loses its session $state",
+  async ({ reconnect }) => {
+    const { connection } = offlineWorkspace();
+    render(<App language="en" />);
+    await screen.findByText("Saved in General");
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledOnce();
+    let refuseRefresh: (() => void) | undefined;
+    if (reconnect) {
+      const response = new Promise<boolean>((_, reject) => {
+        refuseRefresh = () =>
+          reject(new ResponseError(new Response(null, { status: 403 })));
+      });
+      connection.refreshWorkspaceServerPolicy.mockReturnValueOnce(response);
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+      fireEvent(window, new Event("online"));
+      await waitFor(() =>
+        expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce(),
+      );
+    }
+    launch.mockResolvedValue({
+      status: "sign_in_required",
+      serverUrl: origin,
+      installations: [origin],
+    });
+    inspect.mockResolvedValue(profile);
+    connection.readWorkspaceSettings.mockRejectedValueOnce(
+      "session_unavailable",
+    );
+    await act(async () => {
+      const changed =
+        connection.subscribeToWorkspacePreferences.mock.calls.at(-1)?.[0];
+      if (!changed) throw Error("No current preference observer");
       changed();
-  });
+      await Promise.resolve();
+      refuseRefresh?.();
+    });
 
-  await screen.findByRole("heading", { name: "Sign in again" });
-  expect(screen.queryByText("Saved in General")).toBeNull();
-  expect(connection.close).toHaveBeenCalledOnce();
-  expect(openAccountRestConnection).toHaveBeenCalledExactlyOnceWith(
-    origin,
-    user,
-  );
-  expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(2);
-  expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
-});
+    await screen.findByRole("heading", { name: "Sign in again" });
+    expect(screen.queryByText("Saved in General")).toBeNull();
+    expect(connection.close).toHaveBeenCalledOnce();
+    expect(openAccountRestConnection).toHaveBeenCalledExactlyOnceWith(
+      origin,
+      user,
+    );
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(
+      reconnect ? 3 : 2,
+    );
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(
+      reconnect ? 1 : 0,
+    );
+  },
+);

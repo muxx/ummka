@@ -146,10 +146,13 @@ export function useAccountPolicy(
     const { signal } = controller;
     let issued = 0;
     let latestOutcome = 0;
+    let observationStatus: PolicyState["status"] = "loading";
+    let confirmedThrough: number | undefined;
+    let sessionLoss: "session" | "unauthorized" | undefined;
     let accepted: {
       ticket: number;
       value: AccountSettings | null;
-      denial?: PolicyDenial;
+      denial?: "forbidden";
     } = { ticket: 0, value: null };
     function update(patch: Partial<PolicyState>) {
       setResult((previous) => {
@@ -170,36 +173,61 @@ export function useAccountPolicy(
         return { request, state: { ...state, ...patch } };
       });
     }
+    function policyStatus(): PolicyState["status"] {
+      if (sessionLoss) return sessionLoss;
+      if (policyDenied(observationStatus)) return observationStatus;
+      if (accepted.denial) return accepted.denial;
+      // A reread issued after a confirmed write can recover a failed reread.
+      if (
+        observationStatus === "storage" &&
+        confirmedThrough !== undefined &&
+        accepted.ticket > confirmedThrough
+      )
+        return "ready";
+      return observationStatus;
+    }
+    function retireIfNeeded(status: PolicyState["status"]) {
+      if (status !== "session" && status !== "unauthorized") return false;
+      sessionLoss ??= status;
+      update({ value: null, status: sessionLoss, userReadFailed: false });
+      return true;
+    }
     // A storage error can be newer than the most recent usable snapshot.
     function recordRead(
       ticket: number,
       userReadFailed: boolean,
-      patch: { value?: AccountSettings | null; status?: PolicyDenial } = {},
+      patch: { value?: AccountSettings | null } = {},
     ) {
       const latest = ticket >= latestOutcome;
       if (latest) latestOutcome = ticket;
       if (patch.value !== undefined || latest)
         update({
           ...patch,
+          status: policyStatus(),
           ...(latest && { userReadFailed }),
         });
     }
     async function read(fromPreferences = false) {
+      if (signal.aborted || sessionLoss) return null;
       const ticket = ++issued;
       try {
         const value = await account.readWorkspaceSettings();
-        if (signal.aborted) return null;
+        if (signal.aborted || sessionLoss) return null;
         if (ticket < accepted.ticket) return accepted.value;
         accepted = { ticket, value };
         recordRead(ticket, false, { value });
         return value;
       } catch (error) {
-        if (signal.aborted) return null;
-        if (ticket < accepted.ticket) return accepted.value;
+        if (signal.aborted || sessionLoss) return null;
         const failure = workspaceFailure(error, "storage");
-        if (policyDenied(failure)) {
+        if (retireIfNeeded(failure)) {
+          if (!fromPreferences) throw error;
+          return null;
+        }
+        if (ticket < accepted.ticket) return accepted.value;
+        if (failure === "forbidden") {
           accepted = { ticket, value: null, denial: failure };
-          recordRead(ticket, false, { value: null, status: failure });
+          recordRead(ticket, false, { value: null });
         } else recordRead(ticket, failure === "storage");
         if (!fromPreferences) throw error;
         return null;
@@ -212,11 +240,17 @@ export function useAccountPolicy(
       signal,
       online,
       read,
-      refresh: (active) => account.refreshWorkspaceServerPolicy(active),
-      publish: ({ status }) =>
-        update({
-          status: policyDenied(status) ? status : (accepted.denial ?? status),
-        }),
+      refresh: async (active) => {
+        if (
+          !sessionLoss &&
+          (await account.refreshWorkspaceServerPolicy(active))
+        )
+          confirmedThrough = issued;
+      },
+      publish: ({ status }) => {
+        observationStatus = status;
+        if (!retireIfNeeded(status)) update({ status: policyStatus() });
+      },
     });
     return () => {
       controller.abort();

@@ -259,3 +259,90 @@ test("local settings cannot restore a policy after the signed server refuses it"
   expect(result.current.user).toBe(cached.preferences);
   expect(account.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
 });
+
+test.each([true, false])(
+  "a confirmed policy recovers when the newer preference read finishes first: %s",
+  async (newerFirst) => {
+    const account = signedAccount(snapshot("disabled", false));
+    const usable = snapshot("always_on", true, true);
+    const localFailure = deferred<void>();
+    const newest = deferred<SavedWorkspaceSettings>();
+    account.readWorkspaceSettings
+      .mockResolvedValueOnce(snapshot("default_off", false))
+      .mockImplementationOnce(async () => {
+        await localFailure.promise;
+        throw new Error("storage");
+      })
+      .mockReturnValueOnce(newest.promise);
+    const { result } = renderHook(() => useAccountPolicy(account, true));
+    await waitFor(() =>
+      expect(account.readWorkspaceSettings).toHaveBeenCalledTimes(2),
+    );
+    act(account.changed);
+    expect(account.readWorkspaceSettings).toHaveBeenCalledTimes(3);
+    if (newerFirst) {
+      await act(async () => newest.resolve(usable));
+      await act(async () => localFailure.resolve());
+    } else {
+      await act(async () => localFailure.resolve());
+      await act(async () => newest.resolve(usable));
+    }
+    expect(account.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+    expect(result.current.userReadFailed).toBe(false);
+    expect(result.current.user).toBe(usable.preferences);
+    expect(result.current.server).toEqual({
+      value: { ...usable.server, syncedDraftsAllowed: true },
+      status: "ready",
+    });
+  },
+);
+
+test("a snapshot started before server confirmation cannot release a failed reread", async () => {
+  const cached = snapshot("default_off", false);
+  const confirmed = snapshot("always_on", true, true);
+  const account = signedAccount(cached);
+  const stored = deferred<boolean>();
+  const older = deferred<SavedWorkspaceSettings>();
+  account.refreshWorkspaceServerPolicy.mockReturnValueOnce(stored.promise);
+  account.readWorkspaceSettings
+    .mockResolvedValueOnce(cached)
+    .mockReturnValueOnce(older.promise)
+    .mockRejectedValueOnce("history_storage_unavailable")
+    .mockResolvedValueOnce(confirmed);
+  const { result } = renderHook(() => useAccountPolicy(account, true));
+  await waitFor(() =>
+    expect(account.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce(),
+  );
+  act(account.changed);
+  await act(async () => stored.resolve(true));
+  expect(result.current.server.status).toBe("storage");
+  await act(async () => older.resolve(cached));
+  expect(result.current.server.status).toBe("storage");
+  await act(async () => account.changed());
+  expect(result.current.server).toEqual({
+    value: { ...confirmed.server, syncedDraftsAllowed: true },
+    status: "ready",
+  });
+  expect(account.readWorkspaceSettings).toHaveBeenCalledTimes(4);
+  expect(account.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+});
+
+test("a late forbidden server refresh cannot hide a retired session", async () => {
+  const account = signedAccount(snapshot("disabled", true));
+  const response = deferred<void>();
+  account.refreshWorkspaceServerPolicy.mockImplementationOnce(async () => {
+    await response.promise;
+    throw new ResponseError(new Response(null, { status: 403 }));
+  });
+  const { result } = renderHook(() => useAccountPolicy(account, true));
+  await waitFor(() =>
+    expect(account.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce(),
+  );
+  account.readWorkspaceSettings.mockRejectedValueOnce("session_unavailable");
+  await act(async () => {
+    account.changed();
+    await Promise.resolve();
+    response.resolve();
+  });
+  expect(result.current.server).toEqual({ value: null, status: "session" });
+});
