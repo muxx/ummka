@@ -765,11 +765,14 @@ async fn adopted_server_files_and_editor_uploads_share_one_ordered_limit_and_ret
         )
         .unwrap()
     };
-    let detail = read(Some(crate::rest_ipc::server_drafts::DraftAddress {
-        channel_id: CHANNEL.into(),
-        root_id: None,
-    }))
-    .await;
+    let address = || {
+        Some(crate::rest_ipc::server_drafts::DraftAddress {
+            channel_id: CHANNEL.into(),
+            root_id: None,
+        })
+    };
+    let detail = read(address()).await;
+    assert_eq!(detail["draft"]["serverAdoption"]["kind"], "ready");
     let version = detail["draft"]["serverVersion"].as_str().unwrap();
     let adopt = async |selected: Vec<Uuid>| {
         change_working_draft(
@@ -793,6 +796,10 @@ async fn adopted_server_files_and_editor_uploads_share_one_ordered_limit_and_ret
     let distinct = fixture.append_ready("j");
     let awaiting = fixture.append(EntryState::Failed(None, UploadFailure::PolicyUnavailable));
     let excess = fixture.append_ready("k");
+    assert_eq!(
+        read(address()).await["draft"]["serverAdoption"]["kind"],
+        "fileLimit"
+    );
     let remove = |id| {
         remove(
             fixture.view(),
@@ -814,6 +821,10 @@ async fn adopted_server_files_and_editor_uploads_share_one_ordered_limit_and_ret
             .is_none()
     );
     remove(excess).unwrap();
+    assert_eq!(
+        read(address()).await["draft"]["serverAdoption"]["kind"],
+        "ready"
+    );
     let WorkingDraftWrite::Adopted { draft } = adopt(vec![shared, distinct, awaiting]).await else {
         panic!("the overlap and an unresolved file fit the shared limit of ten");
     };
