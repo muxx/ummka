@@ -63,7 +63,11 @@ function fixture() {
     openEdit: vi.fn<Native["openEdit"]>(),
   };
   const background = vi.fn();
-  const space = createComposerFileWorkspace(async () => native, background);
+  const space = createComposerFileWorkspace(
+    async () => native,
+    background,
+    "t".repeat(26),
+  );
   return { space, native, background };
 }
 

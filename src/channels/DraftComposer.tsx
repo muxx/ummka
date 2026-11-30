@@ -23,6 +23,7 @@ import {
   ComposerToolButtons,
   composerLinkLabel,
 } from "./ComposerTools.tsx";
+import { composerAttachments } from "./composer-attachments.ts";
 import { composerEnter } from "./composer-enter.ts";
 import {
   composerFileCopy,
@@ -241,6 +242,8 @@ function DraftField({
     attachments?.subscribe ?? ignoreFileUpdates,
     attachments?.snapshot ?? noFiles,
   );
+  const retained = state.stored.adopted?.files ?? [];
+  const visibleFiles = composerAttachments(retained, files?.files ?? []);
   const checkButton = useRef<HTMLButtonElement>(null);
   const [focusRequest, requestFocus] = useState(afterRetry ? 1 : 0);
   const retryButton = useRef<HTMLButtonElement>(null);
@@ -296,6 +299,7 @@ function DraftField({
   const fileStateId = `${id}-file-state`;
   const holdId = files?.syncFailed ? fileStateId : undefined;
   function submit(amended?: string, textRevision?: string) {
+    if (editor.getSnapshot().changingFiles) return;
     suggestions.dismiss();
     setSendError("");
     const block = fileSendBlock(attachments?.snapshot());
@@ -319,6 +323,7 @@ function DraftField({
         deletedRoot ||
         live.message !== expected ||
         live.submitting ||
+        live.changingFiles ||
         live.conflict ||
         (live.stored.commandPending && live.message === live.stored.message)
       )
@@ -329,18 +334,21 @@ function DraftField({
     editor.edit(message);
     return true;
   }
-  const readyFiles = (files?.files ?? []).flatMap((file) =>
-    file.upload.kind === "ready"
-      ? [
-          {
-            id: file.upload.id,
-            name: draftFileName(file),
-            image: file.document.mimeType?.startsWith("image/"),
-          },
-        ]
-      : [],
+  const readyFiles = visibleFiles.flatMap((file) =>
+    !("upload" in file)
+      ? [{ id: file.id, name: file.name ?? fileCopy.unknownName, image: false }]
+      : file.upload.kind === "ready"
+        ? [
+            {
+              id: file.upload.id,
+              name: draftFileName(file),
+              image: file.document.mimeType?.startsWith("image/"),
+            },
+          ]
+        : [],
   );
-  const toolsDisabled = sending.busy || Boolean(pending) || state.conflict;
+  const toolsDisabled =
+    sending.busy || state.changingFiles || Boolean(pending) || state.conflict;
   const tools = useComposerTools({
     field: fieldRef,
     message: state.message,
@@ -718,7 +726,9 @@ function DraftField({
               !pending &&
               !state.conflict &&
               !sending.busy &&
+              !editor.getSnapshot().changingFiles &&
               !event.currentTarget.value &&
+              !editor.getSnapshot().stored.adopted?.files.length &&
               !attachments?.snapshot().files.length &&
               !attachments?.snapshot().busy &&
               !attachments?.snapshot().syncFailed &&
@@ -787,19 +797,44 @@ function DraftField({
             </button>
           </p>
         )}
-        {!tools.preview && attachments && files && (
+        {!tools.preview && (visibleFiles.length > 0 || files?.notice) && (
           <DraftAttachmentList
             language={language}
             thread={Boolean(editor.location.rootId)}
-            online={online && upload?.kind === "allowed" && !files.denied}
-            disabled={files.busy || Boolean(holdId) || sending.busy}
+            online={online && upload?.kind === "allowed" && !files?.denied}
+            disabled={
+              !attachments ||
+              Boolean(files?.busy) ||
+              state.changingFiles ||
+              Boolean(pending) ||
+              state.conflict ||
+              Boolean(holdId) ||
+              sending.busy
+            }
             holdId={holdId}
-            files={files.files}
-            notice={files.notice}
+            files={visibleFiles}
+            notice={files?.notice ?? null}
             field={fieldRef}
-            remove={attachments.remove}
+            remove={async (file) => {
+              if (!attachments || sending.busy || pending || state.conflict)
+                return false;
+              if ("upload" in file) return attachments.remove(file);
+              const selected = (files?.files ?? []).map(({ id }) => id);
+              const removed = await editor.removeRetainedFile(
+                state.stored.revision,
+                (revision) =>
+                  attachments.removeAdopted(file.id, selected, revision),
+              );
+              if (removed)
+                announceFile(
+                  fileCopy.removed(
+                    fileCopy.quote(file.name ?? fileCopy.unknownName),
+                  ),
+                );
+              return removed;
+            }}
             retry={(file) =>
-              upload?.kind === "allowed"
+              attachments && "upload" in file && upload?.kind === "allowed"
                 ? attachments.retry(file, upload)
                 : Promise.resolve(false)
             }
@@ -828,6 +863,7 @@ function DraftField({
                   aria-disabled={
                     !online ||
                     files?.busy ||
+                    state.changingFiles ||
                     Boolean(holdId) ||
                     sending.busy ||
                     Boolean(pending) ||
@@ -837,6 +873,7 @@ function DraftField({
                     if (
                       !online ||
                       files?.busy ||
+                      editor.getSnapshot().changingFiles ||
                       files?.syncFailed ||
                       sending.busy ||
                       pending
@@ -866,10 +903,11 @@ function DraftField({
               !holdId &&
               (!online ||
                 sending.busy ||
+                state.changingFiles ||
                 Boolean(pending) ||
                 state.conflict ||
                 Boolean(blockedByFiles) ||
-                (!state.message.trim() && !files?.files.length))
+                (!state.message.trim() && !visibleFiles.length))
             }
             onClick={() => submit()}
           >
