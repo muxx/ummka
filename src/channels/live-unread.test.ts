@@ -209,6 +209,27 @@ test("reaching the end retires rows still waiting for their signed address", () 
   expect(unread.getSnapshot().fresh.size).toBe(0);
 });
 
+test("an address cannot restore a read candidate after an older page drops its row", () => {
+  const unread = createLiveUnread();
+  const old = post("old", 10);
+  const own = post("own", 20, "me");
+  const candidate = post("peer", 20);
+  const tail = [old, own, candidate];
+  unread.record([event(own.id)], tail, [old], "me", true, true);
+  expect(unread.getSnapshot().fresh.size).toBe(0);
+  unread.readEnd();
+  unread.record(
+    [event(candidate.id)],
+    tail,
+    [old, post("earlier", 5)],
+    "me",
+    true,
+    false,
+  );
+  expect(unread.getSnapshot().fresh.size).toBe(0);
+  expect(unread.getSnapshot().boundary.size).toBe(0);
+});
+
 test("a latest page cannot make older cached rows eligible without a new address in that part of the page", () => {
   const unread = createLiveUnread();
   const cached = post("cached", 20);

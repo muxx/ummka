@@ -2791,6 +2791,7 @@ export function ChannelsWorkspace({
       )?.id;
       const channelBefore = inbox.visible ? null : timeline.page;
       const threadBefore = activeReader?.getSnapshot();
+      const reconcile = notice.kind === "reconcile";
       const addresses = notice.kind === "posts" ? notice.changes : [];
       const channelChanges = addresses.filter(
         (row) =>
@@ -2821,7 +2822,8 @@ export function ChannelsWorkspace({
       // The same history read that refreshes the open timeline provides the
       // author and timestamp. Only use commits from this delivery attempt.
       const unwatch =
-        channelBefore && channelChanges.some((row) => row.kind === "created")
+        channelBefore &&
+        (reconcile || channelChanges.some((row) => row.kind === "created"))
           ? connection.subscribeToChannelHistory(
               eventChannel,
               (source, rows, latestOrder) => {
@@ -2918,18 +2920,27 @@ export function ChannelsWorkspace({
         unwatch?.();
       }
       signal.throwIfAborted();
-      if (!outcome && channelBefore && channelChanges.length)
+      if (
+        !outcome &&
+        channelBefore &&
+        (channelChanges.length || (reconcile && committed.length))
+      )
         channelUnread.record(
-          channelChanges,
+          reconcile ? "reconcile" : channelChanges,
           committed,
           channelBefore.posts,
           userId,
           channelAway(),
           channelAtEnd,
         );
-      if (!outcome && threadBefore && activeReader && threadChanges.length)
+      if (
+        !outcome &&
+        threadBefore &&
+        activeReader &&
+        (reconcile || threadChanges.length)
+      )
         threadUnread.record(
-          threadChanges,
+          reconcile ? "reconcile" : threadChanges,
           activeReader.getSnapshot().replies,
           threadBefore.replies,
           userId,

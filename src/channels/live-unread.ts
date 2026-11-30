@@ -40,6 +40,7 @@ export function createLiveUnread() {
   function finishReading() {
     atEnd = true;
     endVisits++;
+    for (const id of episodePosts.keys()) observed.add(id);
     episodePosts.clear();
   }
   function readable(id: string, { createAt, rootId }: PostStamp) {
@@ -75,7 +76,7 @@ export function createLiveUnread() {
       });
     },
     record(
-      addresses: readonly ChannelPostChange[],
+      source: readonly ChannelPostChange[] | "reconcile",
       received: readonly Pick<
         LocalPost,
         "id" | "userId" | "createAt" | "rootId"
@@ -85,6 +86,7 @@ export function createLiveUnread() {
       readingAway: boolean,
       latest: boolean,
     ) {
+      const addresses = source === "reconcile" ? [] : source;
       const removed = new Set(
         addresses
           .filter((row) => row.kind === "deleted")
@@ -116,7 +118,10 @@ export function createLiveUnread() {
       const firstAddress = received.findIndex(
         (row) => created.has(row.id) && eligible(row),
       );
-      const hasLatestTail = latest && before.length > 0 && created.size > 0;
+      const hasLatestTail =
+        latest &&
+        before.length > 0 &&
+        (source === "reconcile" || created.size > 0);
       const incoming = new Map<string, PostStamp>();
       const pageIds = new Set(received.map(({ id }) => id));
       for (const [id, stamp] of episodePosts) {
