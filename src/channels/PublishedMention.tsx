@@ -36,6 +36,7 @@ export type MentionProfiles = {
 export const PublishedMentionProfiles = createContext<MentionProfiles | null>(
   null,
 );
+export const PublishedMentionActions = createContext(true);
 
 function resolveMention(node: Mention, scope: MentionProfiles | null) {
   if (!scope || scope.account.lifetime.aborted) return;
@@ -85,12 +86,13 @@ export function PublishedMention({
   locale: EntryLanguage;
 }) {
   const profiles = useContext(PublishedMentionProfiles);
+  const interactive = useContext(PublishedMentionActions);
   const mention = resolveMention(node, profiles);
   if (!mention) return node.text;
   const { target, literal, punctuation, scope } = mention;
   return (
     <>
-      {target.kind === "person" ? (
+      {target.kind === "person" && interactive ? (
         <MentionButton
           key={JSON.stringify([scope.route, target.profile.id])}
           profile={target.profile}
@@ -99,8 +101,21 @@ export function PublishedMention({
           locale={locale}
         />
       ) : (
-        <span className="published-mention" data-kind={target.kind}>
-          {literal}
+        <span
+          className="published-mention"
+          data-kind={target.kind}
+          data-self={
+            (target.kind === "person" && target.profile.id === scope.userId) ||
+            undefined
+          }
+        >
+          {target.kind === "person" ? (
+            <bdi>
+              {mentionDisplayName(target.profile, scope.destination.format)}
+            </bdi>
+          ) : (
+            literal
+          )}
         </span>
       )}
       {punctuation}

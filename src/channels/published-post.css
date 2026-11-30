@@ -160,7 +160,7 @@
   user-select: text;
   text-underline-offset: 0.14em;
 }
-.published-post button.published-mention[data-self] {
+.published-post .published-mention[data-self] {
   font-weight: 600;
 }
 .published-post button.published-mention:is(:hover, :focus-visible) {

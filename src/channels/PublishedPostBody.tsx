@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { isAndroid } from "../build-platform.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import {
@@ -23,6 +24,7 @@ import { PublishedInlineEmoji } from "./PublishedInlineEmoji.tsx";
 import {
   type MentionProfiles,
   PublishedMention,
+  PublishedMentionActions,
   PublishedMentionProfiles,
 } from "./PublishedMention.tsx";
 import {
@@ -228,8 +230,12 @@ function TablePreview({ table, locale, clipText }: TableProps) {
   const origin = useContext(PostReaderOrigin);
   if (!controls || !origin)
     throw new Error("A mobile table requires its workspace and post");
-  const { limit, open } = controls;
+  const { limit, open, table: viewport } = controls;
   const preview = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const target = viewport?.button === opener.current ? viewport : undefined;
+  // A removed post must close its reader, even if the workspace route stays open.
+  useLayoutEffect(() => target?.dismiss, [target]);
   const rows = table.rows.length + 1;
   const columns = useMemo(
     () =>
@@ -266,15 +272,18 @@ function TablePreview({ table, locale, clipText }: TableProps) {
     <div className="post-table post-table-preview" ref={preview}>
       <div className="post-table-preview-grid">
         <PublishedLinkNavigation.Provider value={null}>
-          <TableGrid
-            table={table}
-            locale={locale}
-            limit={limit}
-            clipText={clipText}
-          />
+          <PublishedMentionActions value={false}>
+            <TableGrid
+              table={table}
+              locale={locale}
+              limit={limit}
+              clipText={clipText}
+            />
+          </PublishedMentionActions>
         </PublishedLinkNavigation.Provider>
       </div>
       <button
+        ref={opener}
         className="post-table-open"
         type="button"
         aria-label={tableOpenLabel(locale, rows, columns)}
@@ -286,7 +295,6 @@ function TablePreview({ table, locale, clipText }: TableProps) {
             ...origin,
             button,
             locale,
-            content: <TableGrid table={table} locale={locale} />,
           });
         }}
       >
@@ -304,6 +312,12 @@ function TablePreview({ table, locale, clipText }: TableProps) {
           <path d="M14 5h5v5m0-5-6 6m-3 8H5v-5m0 5 6-6" />
         </svg>
       </button>
+      {/* The expanded cells keep the context of their originating message. */}
+      {target &&
+        createPortal(
+          <TableGrid table={table} locale={locale} />,
+          target.element,
+        )}
     </div>
   );
 }
