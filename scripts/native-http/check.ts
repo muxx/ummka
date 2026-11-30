@@ -81,6 +81,7 @@ try {
           config,
           {
             registerKey: fixture.onMacInputReady,
+            registerFullscreenPointer: fixture.onMacFullscreenPointerReady,
             progress: fixture.webviewProgress,
           },
           { workspaceBackOnly, inboxOnly, externalHandoff: external !== null },

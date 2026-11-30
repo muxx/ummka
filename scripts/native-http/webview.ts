@@ -14,6 +14,10 @@ import {
   systemRoot,
 } from "../webview-check/link-examples.ts";
 import type { KeyDriver } from "../webview-check/macos.ts";
+import {
+  type FullscreenPointer,
+  fullscreenPointerSteps,
+} from "../webview-check/macos-fullscreen.ts";
 import { respondToAccount } from "./account.ts";
 import {
   type AndroidIme,
@@ -306,6 +310,7 @@ export function webviewServers(
   let windowReceivedSocket: Socket | undefined;
   let windowDataProgress = "not started";
   let onMacStep: ((stage: string) => void) | undefined;
+  let macFullscreenPointer: FullscreenPointer | undefined;
   let controlRequests = 0;
   let sendRight: (() => Promise<void>) | undefined;
   let releaseRight: (() => Promise<void>) | undefined;
@@ -3496,6 +3501,24 @@ export function webviewServers(
     const url = new URL(req.url ?? "/", "https://localhost");
     assert.equal(url.pathname, "/api/v4/system/ping");
     const step = url.searchParams.get("step");
+    const pointerStep = fullscreenPointerSteps.find((name) => name === step);
+    if (pointerStep) {
+      try {
+        assert(
+          macFullscreenPointer,
+          "No foreground fullscreen fixture owns pointer input",
+        );
+        await macFullscreenPointer(pointerStep);
+        res.writeHead(204).end();
+      } catch (error) {
+        console.error(
+          `Fullscreen fixture input failed at ${pointerStep}`,
+          error,
+        );
+        res.writeHead(409).end();
+      }
+      return;
+    }
     if (step === "draft-collection-start") {
       assert(!duringDraftCollection);
       draftCollectionRequests = 0;
@@ -4093,6 +4116,17 @@ export function webviewServers(
     servers: [data, control, foreign, cacheRestart.server, pixels.server],
     progress: () =>
       `control=${controlProgress}, window data=${windowDataProgress}, data visits=${visits.length} [${visits.slice(-6).join(", ")}], completed Back steps=${stepIndex}`,
+    onMacFullscreenPointerReady(pointer: FullscreenPointer) {
+      assert(
+        !macFullscreenPointer,
+        "A macOS fixture already owns pointer input",
+      );
+      macFullscreenPointer = pointer;
+      return () => {
+        assert.equal(macFullscreenPointer, pointer);
+        macFullscreenPointer = undefined;
+      };
+    },
     onMacInputReady: ((send, completed?: (stage: string) => void) => {
       assert(!pressWorkspaceBack, "A macOS fixture already owns input");
       const back = () => send("escape");

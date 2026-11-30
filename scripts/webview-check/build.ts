@@ -3,6 +3,7 @@ import { cp, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "vite";
 import appConfig from "../../src-tauri/tauri.conf.json" with { type: "json" };
+import { isGitHubHostedMac } from "./macos.ts";
 
 export async function buildWebviewFixture(
   dir: string,
@@ -12,6 +13,8 @@ export async function buildWebviewFixture(
   workspaceBackOnly = false,
 ) {
   const frontendDist = join(dir, "ui");
+  const fullscreen =
+    platform === "macos" && isGitHubHostedMac(process.platform, process.env);
   await build({
     configFile: false,
     root: "scripts/webview-check",
@@ -22,6 +25,7 @@ export async function buildWebviewFixture(
       "import.meta.env.VITE_UMMKA_CHECK_EXTERNAL_HREF": JSON.stringify(
         externalHref ?? "",
       ),
+      "import.meta.env.UMMKA_PHYSICAL_FULLSCREEN": fullscreen,
       "import.meta.env.UMMKA_INBOX_FOCUS":
         platform === "macos" &&
         process.env.UMMKA_CHECK_MACOS_INBOX_FOCUS === "1",
@@ -98,6 +102,12 @@ export async function buildWebviewFixture(
                 "core:window:allow-show",
                 "core:window:allow-hide",
                 "core:window:allow-set-focus",
+                ...(fullscreen
+                  ? [
+                      "core:window:allow-set-fullscreen",
+                      "core:window:allow-is-fullscreen",
+                    ]
+                  : []),
               ],
             },
           ],

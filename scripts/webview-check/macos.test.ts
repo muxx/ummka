@@ -236,6 +236,39 @@ test("a driver failure closes the control request without recording a completed 
   ]);
 });
 
+test("fullscreen pointer commands belong to the current native fixture", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ummka-mac-pointer-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const fixture = await startFixture(dir);
+  t.after(() => fixture.close());
+  t.mock.method(console, "error", () => {});
+  const reveal = () =>
+    new Promise<number | undefined>((resolve, reject) => {
+      get(
+        {
+          host: "127.0.0.1",
+          port: fixture.webviewPorts[1],
+          ca: fixture.ca,
+          path: "/api/v4/system/ping?step=fullscreen-pointer-reveal",
+          signal: AbortSignal.timeout(2000),
+        },
+        (response) => {
+          response.resume();
+          resolve(response.statusCode);
+        },
+      ).on("error", reject);
+    });
+  assert.equal(await reveal(), 409);
+  const commands: string[] = [];
+  const release = fixture.onMacFullscreenPointerReady(async (step) => {
+    commands.push(step);
+  });
+  assert.equal(await reveal(), 204);
+  release();
+  assert.equal(await reveal(), 409);
+  assert.deepEqual(commands, ["fullscreen-pointer-reveal"]);
+});
+
 test("system link Back uses the current fixture and waits for native key dispatch", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "ummka-link-key-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

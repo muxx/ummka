@@ -17,6 +17,9 @@ import {
 } from "../../src/mattermost/installation-registry.ts";
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 import { createThreadReadCoordination } from "../../src/mattermost/thread-read-coordination.ts";
+import { fixtureStep } from "./fixture-step.ts";
+import { checkFullscreenChrome } from "./fullscreen-chrome.ts";
+import type { FullscreenPointer } from "./macos-fullscreen.ts";
 import { openThreadFromMessageMenu } from "./published-post-actions.ts";
 import { withVisibleTestWindow } from "./visible-window.ts";
 
@@ -287,7 +290,9 @@ export async function checkOpenChannelEvents(
             fireEvent.input(draft, {
               target: { value: "Keep this channel draft" },
             });
-            await checkLiveUnread(host, draft, control);
+            await checkLiveUnread(host, draft, control, (step) =>
+              observe(step, ""),
+            );
             await control("complete");
             continue;
           }
@@ -605,6 +610,7 @@ async function checkLiveUnread(
   host: HTMLElement,
   draft: HTMLTextAreaElement,
   control: (step: string) => Promise<void>,
+  pointer: FullscreenPointer,
 ) {
   const room = within(host);
   const options = { container: host, timeout: 5000, interval: 15 };
@@ -629,6 +635,10 @@ async function checkLiveUnread(
     );
   };
   pane.scrollTop += offset() + 3;
+  if (import.meta.env.UMMKA_PHYSICAL_FULLSCREEN)
+    await fixtureStep("macos-fullscreen-chrome", () =>
+      checkFullscreenChrome(host, offset, pointer),
+    );
   pane.focus();
   const initial = offset();
   if (
