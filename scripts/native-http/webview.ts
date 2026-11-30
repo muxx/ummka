@@ -28,6 +28,7 @@ import {
 } from "./android-webview.ts";
 import { attachmentImages } from "./attachment-images.ts";
 import { cachedFileRestart } from "./cached-file-restart.ts";
+import { cardImageFrames } from "./card-image-frames.ts";
 import { respondToChannelMembers } from "./channel-members.ts";
 import { respondToChannelView } from "./channel-view.ts";
 import { collectionWindowFixture } from "./collection-window.ts";
@@ -893,7 +894,9 @@ export function webviewServers(
   const viewer = originalViewerServer();
   let duringDraftCollection = false;
   let draftCollectionRequests = 0;
+  const cardFrames = cardImageFrames();
   const data = https.createServer(trusted, async (req, res) => {
+    if (await cardFrames(req, res)) return;
     if (duringDraftCollection) draftCollectionRequests++;
     if (await emojiCatalog.respond(req, res)) return;
     if (await ownPresence(req, res)) return;

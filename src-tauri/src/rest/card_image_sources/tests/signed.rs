@@ -86,7 +86,7 @@ async fn connect(
     root: &Path,
     username: &str,
     password: &str,
-) -> TestResult<(RestConnection, AccountSessions, String)> {
+) -> TestResult<(Arc<RestConnection>, AccountSessions, String)> {
     let login: LoginRequest =
         serde_json::from_value(json!({"login_id": username, "password": password}))?;
     let sessions = using(Arc::new(TestVault::with_history(root.to_owned())));
@@ -102,7 +102,7 @@ async fn connect(
     let identity: Value = serde_json::from_slice(&response.bytes().await?)?;
     assert_eq!(identity["roles"], "system_user");
     assert_eq!(identity["id"], user.user_id());
-    Ok((connection, sessions, user.user_id().to_owned()))
+    Ok((Arc::new(connection), sessions, user.user_id().to_owned()))
 }
 
 fn urls(images: &[Option<CardImageSource>]) -> Vec<Option<&str>> {
@@ -123,6 +123,7 @@ async fn cached_versions_and_replaced_observations_stop_before_the_network() -> 
         .for_account(&sessions, user)
         .await?;
     let mut history = connection.open_history(&sessions).await?;
+    let connection = Arc::new(connection);
     let change: PostChange = serde_json::from_value(json!({
         "kind": "save", "id": POST, "channelId": CHANNEL, "userId": user,
         "createAt": 1, "updateAt": 50, "editAt": 0, "type": "",

@@ -7,6 +7,7 @@ use crate::history::{AccountHistory, CardImageVisibility, HistoryError};
 use crate::native_http::{NativeHttp, limited_body};
 use crate::sessions::AccountSessions;
 use reqwest::{Method, Request, StatusCode};
+use serde::Deserialize;
 use serde_json::Value;
 use std::{
     fmt,
@@ -27,7 +28,8 @@ pub use raster::{CardImageRaster, CardImageRasterError};
 const MAX_POST_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub enum CardImageRole {
     AuthorIcon,
     Thumbnail,
@@ -89,6 +91,7 @@ struct SignedCardImages(Vec<Card>);
 pub enum CardImageError {
     InvalidTarget,
     UnexpectedPost,
+    Status(u16),
     Unavailable,
     Superseded,
     Transport(TransportError),
@@ -99,6 +102,7 @@ impl fmt::Display for CardImageError {
         match self {
             Self::InvalidTarget => f.write_str("Invalid card image target"),
             Self::UnexpectedPost => f.write_str("Invalid signed post response"),
+            Self::Status(status) => write!(f, "Unexpected signed post HTTP status {status}"),
             Self::Unavailable => f.write_str("Post unavailable for card image selection"),
             Self::Superseded => f.write_str("Card image observation has changed"),
             Self::Transport(cause) => cause.fmt(f),
@@ -115,8 +119,8 @@ impl From<TransportError> for CardImageError {
 }
 
 /// A native consumer's visible post, tied to one signed connection.
-pub struct CardImageWindow<'a> {
-    connection: &'a RestConnection,
+pub struct CardImageWindow {
+    connection: Arc<RestConnection>,
     history: Arc<AsyncMutex<AccountHistory>>,
     channel_id: String,
     post_id: String,
@@ -124,15 +128,18 @@ pub struct CardImageWindow<'a> {
 }
 
 /// Reuse this observation on redraw. Open a new one when the visible cards change.
-pub struct CardImageObservation<'a> {
-    window: &'a CardImageWindow<'a>,
+pub struct CardImageObservation {
+    window: Arc<CardImageWindow>,
     update_at: i64,
     lifetime: CancellationToken,
     confirmed: OnceCell<Result<(CardImageVisibility, SignedCardImages), CardImageError>>,
 }
 
-impl CardImageWindow<'_> {
-    pub fn observe(&self, update_at: i64) -> Result<CardImageObservation<'_>, CardImageError> {
+impl CardImageWindow {
+    pub fn observe(
+        self: &Arc<Self>,
+        update_at: i64,
+    ) -> Result<CardImageObservation, CardImageError> {
         if !u64::try_from(update_at).is_ok_and(|value| (1..=MAX_SAFE_INTEGER).contains(&value)) {
             return Err(CardImageError::InvalidTarget);
         }
@@ -148,7 +155,7 @@ impl CardImageWindow<'_> {
             previous.cancel();
         }
         Ok(CardImageObservation {
-            window: self,
+            window: self.clone(),
             update_at,
             lifetime,
             confirmed: OnceCell::new(),
@@ -177,7 +184,7 @@ impl CardImageWindow<'_> {
     }
 }
 
-impl CardImageObservation<'_> {
+impl CardImageObservation {
     /// Return sources in requested order using one GET for the entire observation.
     pub async fn select(
         &self,
@@ -257,7 +264,7 @@ impl CardImageObservation<'_> {
     }
 
     async fn confirmed_current(&self) -> Result<&SignedCardImages, CardImageError> {
-        let window = self.window;
+        let window = &self.window;
         let (before, cards) = self
             .confirmed
             .get_or_init(|| async {
@@ -307,7 +314,7 @@ impl SignedCardImages {
     }
 }
 
-impl Drop for CardImageObservation<'_> {
+impl Drop for CardImageObservation {
     fn drop(&mut self) {
         self.lifetime.cancel();
     }
@@ -365,22 +372,22 @@ fn post_images(
 
 impl RestConnection {
     pub async fn card_image_window(
-        &self,
+        self: &Arc<Self>,
         sessions: &AccountSessions,
         channel_id: &str,
         post_id: &str,
-    ) -> Result<CardImageWindow<'_>, CardImageError> {
+    ) -> Result<Arc<CardImageWindow>, CardImageError> {
         if !is_mattermost_id(channel_id) || !is_mattermost_id(post_id) {
             return Err(CardImageError::InvalidTarget);
         }
         let history = self.open_history(sessions).await?;
-        Ok(CardImageWindow {
-            connection: self,
+        Ok(Arc::new(CardImageWindow {
+            connection: self.clone(),
             history: Arc::new(AsyncMutex::new(history)),
             channel_id: channel_id.to_owned(),
             post_id: post_id.to_owned(),
             active: Mutex::default(),
-        })
+        }))
     }
 
     async fn read_signed_card_images(
@@ -413,7 +420,7 @@ impl RestConnection {
                     TransportError::SessionUnavailable,
                 ));
             }
-            _ => return Err(CardImageError::UnexpectedPost),
+            status => return Err(CardImageError::Status(status.as_u16())),
         }
         let bytes = limited_body(&mut response, MAX_POST_BYTES)
             .await

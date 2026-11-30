@@ -1,5 +1,7 @@
 #[cfg(all(feature = "native-http-check", any(test, target_os = "android")))]
 pub(crate) mod attachment_check;
+#[cfg(any(target_os = "macos", target_os = "android"))]
+pub(crate) mod card_image;
 pub(crate) mod command_catalog;
 pub(crate) mod composer_preferences;
 pub(crate) mod delivery;
@@ -253,6 +255,8 @@ pub(crate) fn seed_check_sessions(
     let collections = format!("{root}/collection-window");
     let confirmed = format!("{prefixed}/confirmed");
     let originals = format!("{root}/original-acquisition");
+    let card_frames = format!("{root}/card-frames");
+    let card_frames_peer = format!("{root}/card-frames-peer");
     let originals_peer = format!("{root}/original-acquisition-peer");
     tauri::async_runtime::block_on(async {
         for (base, account, token) in [
@@ -261,6 +265,16 @@ pub(crate) fn seed_check_sessions(
                 export.as_str(),
                 "Abc01234567890123456789012",
                 "fixture-desktop-export",
+            ),
+            (
+                card_frames.as_str(),
+                "Abc01234567890123456789012",
+                "fixture-card-frames",
+            ),
+            (
+                card_frames_peer.as_str(),
+                "bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "fixture-card-frames-peer",
             ),
             (
                 originals.as_str(),
