@@ -50,6 +50,7 @@ const unavailableAccess = {
   archived: true,
   add: "unknown",
   remove: "unknown",
+  uniqueLimit: undefined,
 } as const;
 
 function useReactionScope(post: Post) {
@@ -586,7 +587,9 @@ function ReactionPalette({
     ],
     [post.id, post.reactions, scope.userId],
   );
-  const [custom, setCustom] = useState<readonly EmojiGridEntry[]>([]);
+  const [custom, setCustom] = useState<
+    readonly Extract<EmojiGridEntry, { kind: "custom" }>[]
+  >([]);
   const { customEmojiId } = scope;
   const access = scope.getAccess(post.channelId) ?? unavailableAccess;
   useEffect(() => {
@@ -606,32 +609,50 @@ function ReactionPalette({
       live = false;
     };
   }, [lookup, names, customEmojiId, access.online]);
-  const onPost = [
-    ...names.flatMap<EmojiGridEntry>((name) => {
-      const glyph = lookup?.(name)?.glyph;
-      return glyph ? [{ kind: "standard", name, glyph, aliases: [] }] : [];
-    }),
-    ...custom.filter((entry) => names.includes(entry.name)),
-  ];
+  const searchable = useMemo(
+    () => custom.filter((entry) => names.includes(entry.name)),
+    [custom, names],
+  );
   const badges = postReactionBadges(
     post.id,
     scope.userId,
     post.reactions ?? empty,
   );
   const operation = scope.operation(post.id);
-  const noChange = (entry: EmojiGridEntry, exact: boolean) => {
+  function details(entry: EmojiGridEntry) {
     const target =
-      entry.kind === "standard" && !exact
+      entry.kind === "standard"
         ? resolveStandardReaction(badges, entry.name, lookup)?.wire
         : entry.name;
-    if (!target) return scope.text.unavailable;
+    if (!target) return { own: false, unavailable: scope.text.unavailable };
+    const badge = badges.get(target);
+    const state = {
+      own: badge?.own ?? false,
+      summary: badge?.own
+        ? scope.text.yourReaction
+        : badge
+          ? scope.text.onPostCount(badge.count)
+          : undefined,
+    };
     const result = postReactionDecision(badges, target, "toggle", access);
-    if (result === "add" || result === "remove") return undefined;
-    if (result === "offline") return scope.text.offline;
-    if (result === "limitReached") return scope.text.limit;
-    if (result === "limitUnknown") return scope.text.limitUnknown;
-    return scope.text.permission;
-  };
+    if (result === "add" || result === "remove") return state;
+    const unavailable =
+      result === "offline"
+        ? scope.text.offline
+        : result === "limitReached"
+          ? scope.text.limit
+          : result === "limitUnknown"
+            ? scope.text.limitUnknown
+            : scope.text.permission;
+    return {
+      ...state,
+      unavailable,
+      summary:
+        result === "limitReached"
+          ? scope.text.newReactionBlocked
+          : state.summary,
+    };
+  }
   return (
     <ComposerEmojiPicker
       account={scope.account}
@@ -645,21 +666,20 @@ function ReactionPalette({
       }}
       reaction={{
         title: scope.text.add,
-        onPostTitle: scope.text.onPost,
-        entries: onPost,
+        searchable,
+        limit:
+          access.uniqueLimit !== undefined && badges.size >= access.uniqueLimit
+            ? scope.text.reachedLimit(badges.size, access.uniqueLimit)
+            : undefined,
         busy: operation?.kind === "pending",
         issue: overlay.issue,
         waiting:
           overlay.waiting && operation?.kind === "pending"
             ? scope.text.pending
             : undefined,
-        unavailable: noChange,
-        choose: (entry, exact) =>
-          void scope.submit(
-            { ...overlay, post },
-            exact ? entry.name : entry,
-            overlay.key,
-          ),
+        details,
+        choose: (entry) =>
+          void scope.submit({ ...overlay, post }, entry, overlay.key),
       }}
     />
   );
