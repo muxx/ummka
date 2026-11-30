@@ -39,6 +39,8 @@ pub(crate) async fn list_installations<R: Runtime>(
 pub(crate) async fn read_installation_selection<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<InstallationSelection, RegistryError> {
+    #[cfg(feature = "webview-check")]
+    let _timing = crate::cold_command_timing::measure("registry");
     tauri::async_runtime::spawn_blocking(move || {
         InstallationRegistry::read_selection(&data_directory(&app)?.join(FILE_NAME))
     })

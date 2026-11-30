@@ -16,6 +16,8 @@ pub(crate) async fn read_team_sidebar<R: Runtime>(
     rid: ResourceId,
     team_id: String,
 ) -> Result<Option<SidebarSnapshot>, ExchangeError> {
+    #[cfg(feature = "webview-check")]
+    let _timing = crate::cold_command_timing::measure("sidebar");
     session(&webview, rid)?
         .with_history(&webview.state::<AccountSessions>(), move |db| {
             db.read_sidebar(&team_id)

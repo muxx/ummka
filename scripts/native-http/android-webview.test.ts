@@ -114,6 +114,8 @@ test("reports only encoded cold startup measurements after a successful restore"
       [
         800,
         [
+          "UMMKA_COLD_NATIVE connection 10 12",
+          "UMMKA_COLD_NATIVE unknown 22 extra",
           trace(phases[0]),
           "AndroidRuntime: unrelated log line",
           trace("completed offline-first-wq-w-malformed input"),
@@ -128,7 +130,10 @@ test("reports only encoded cold startup measurements after a successful restore"
     print.mock.calls
       .map(({ arguments: [line] }) => String(line))
       .filter((line) => line.startsWith("UMMKA_")),
-    phases.map((phase) => `UMMKA_WEBVIEW_STEP ${phase}`),
+    [
+      "UMMKA_COLD_NATIVE connection 10 12",
+      ...phases.map((phase) => `UMMKA_WEBVIEW_STEP ${phase}`),
+    ],
   );
 });
 

@@ -475,6 +475,10 @@ export async function launchWebview(
         process.env.UMMKA_OFFLINE_TRACE === "1" &&
         (expected === "registry-removed" || expected === "registry-confirmed")
       ) {
+        for (const [sample] of output.matchAll(
+          /UMMKA_COLD_NATIVE (?:inbox|registry|current|connection|teams|sidebar|policy|history|outbox) [0-9]+ [0-9]+(?=\r?$)/gmu,
+        ))
+          console.log(sample);
         for (const [entry] of output.matchAll(
           /UMMKA_WEBVIEW_STEP completed offline-(?:first|second)-[qwertyuiop]+-[qwertyuiop]+-[a-z-]+(?=\r?$)/gmu,
         ))

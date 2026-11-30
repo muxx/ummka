@@ -6,6 +6,8 @@ mod channels_links;
 mod check_keyboard;
 #[cfg(all(feature = "webview-check", target_os = "macos"))]
 mod check_link_window;
+#[cfg(feature = "webview-check")]
+mod cold_command_timing;
 pub mod credentials;
 #[cfg(any(target_os = "macos", target_os = "android"))]
 pub mod device_document;

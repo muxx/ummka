@@ -1,95 +1,23 @@
-name: Native host
+name: Android offline command timing
 on:
-  pull_request:
   push:
-    branches: [master]
-
+    branches: [diagnostic/android-cold-settings-timing]
 permissions:
   contents: read
-
 jobs:
-  mattermost:
-    concurrency:
-      group: native-host-mattermost-${{ matrix.version }}-${{ github.ref }}
-      cancel-in-progress: true
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        version: ["10.10.1", "12.1.0"]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci --omit=dev --ignore-scripts
-      - run: make check-mattermost-${{ matrix.version }}
-
-  macos:
-    concurrency:
-      group: native-host-macos-${{ github.ref }}
-      cancel-in-progress: true
-    runs-on: macos-26
-    timeout-minutes: 35
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: src-tauri
-          env-vars: DEVELOPER_DIR
-          cache-bin: false
-      - run: npm ci
-      - run: make check-macos
-        env:
-          UMMKA_CHECK_MACOS_OFFLINE: "1"
-          UMMKA_CHECK_EXTERNAL_HANDOFF: "1"
-      - name: Verify and open the unpacked development build twice offline
-        shell: bash
-        run: |
-          install_dir=$(mktemp -d "$RUNNER_TEMP/ummka-install.XXXXXXXX")
-          ditto -x -k artifacts/ummka-macos-arm64.zip "$install_dir"
-          codesign --verify --deep --strict "$install_dir/Ummka.app"
-          registry="$HOME/Library/Application Support/io.github.muxx.ummka.dev/installations.sqlite"
-          test ! -e "$registry"
-          bash scripts/with-macos-offline.sh bash scripts/smoke-macos.sh "$install_dir/Ummka.app"
-          test ! -e "$registry"
-      - name: Upload dependency report
-        if: ${{ !cancelled() && hashFiles('artifacts/trivy.json') != '' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: dependency-report
-          path: artifacts/trivy.json
-          if-no-files-found: error
-      - name: Upload the macOS development build (ad hoc by default)
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: ummka-macos-arm64
-          path: artifacts/ummka-macos-arm64.zip
-          if-no-files-found: error
-
   android:
     concurrency:
       # Every master revision publishes an APK. Other checks follow the newest ref.
       group: native-host-${{ matrix.task }}-${{ github.event_name == 'push' && matrix.task == 'check-android-package' && github.sha || github.ref }}
       cancel-in-progress: true
+    env:
+      UMMKA_OFFLINE_TRACE: "1"
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        task: [check-android-package, check-android-http]
+        task: [check-android-http]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

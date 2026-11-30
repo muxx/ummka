@@ -84,6 +84,8 @@ pub(crate) fn receive<R: Runtime>(_app: &AppHandle<R>, _event: RunEvent) {
 
 #[tauri::command]
 pub(crate) fn pending_channels_link(inbox: State<'_, ChannelsLinks>) -> Option<QueueHead> {
+    #[cfg(feature = "webview-check")]
+    let _timing = crate::cold_command_timing::measure("inbox");
     let state = inbox.0.lock().expect("link inbox poisoned");
     Some(QueueHead {
         delivery: state.links.front()?.clone(),

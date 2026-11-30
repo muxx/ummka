@@ -22,8 +22,12 @@ const commands: Record<string, string> = {
   read_pending_posts: "outbox",
 };
 
-export function startOfflineTrace(observer: number) {
+export async function startOfflineTrace(observer: number) {
   if (!import.meta.env.UMMKA_OFFLINE_TRACE) return;
+  await invoke("trace_webview_check", {
+    step: "native-cold-start",
+    finished: true,
+  });
   const started = performance.now();
   const trace: Trace = {
     observer,
@@ -53,6 +57,10 @@ export async function emitOfflineTrace(
   launch: "first" | "second",
   rows: string[],
 ) {
+  await invoke("trace_webview_check", {
+    step: "native-cold-end",
+    finished: true,
+  });
   for (const row of rows) {
     const encoded = row
       .toLowerCase()

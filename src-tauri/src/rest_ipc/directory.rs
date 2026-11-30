@@ -13,6 +13,8 @@ pub(crate) async fn read_joined_teams<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
 ) -> Result<Option<TeamDirectory>, ExchangeError> {
+    #[cfg(feature = "webview-check")]
+    let _timing = crate::cold_command_timing::measure("teams");
     session(&webview, rid)?
         .with_history(
             &webview.state::<AccountSessions>(),
