@@ -100,8 +100,26 @@ async function checkQuickSwitchIme(
   );
   const query = "Quick Switch fixture";
   flushSync(() => fireEvent.input(field, { target: { value: query } }));
+  const feeds = Array.from(
+    host.querySelectorAll<HTMLElement>(".timeline-frame > .timeline-scroll"),
+  );
   await waitFor(() => {
     const box = field.getBoundingClientRect();
+    // The viewport and dialog can react to the IME before a timeline's
+    // ResizeObserver fits the scroller and restores its reading position.
+    const unfitted = feeds.find((feed) => {
+      const frame = feed.parentElement?.getBoundingClientRect();
+      if (!frame?.width || !frame.height) return false;
+      const bounds = feed.getBoundingClientRect();
+      return (
+        Math.abs(bounds.width - frame.width) > 1 ||
+        Math.abs(bounds.height - frame.height) > 1
+      );
+    });
+    if (unfitted)
+      throw Error(
+        `Quick Switch needs the background ${unfitted.className} fitted after the IME resize`,
+      );
     if (
       viewport.height >= before - 40 ||
       box.top < viewport.offsetTop ||
@@ -187,7 +205,18 @@ async function checkQuickSwitchIme(
         (!expectScroll && Math.abs(results.scrollTop - start) > 1)
       )
         throw Error(
-          `${step} moved a fixed surface or the list past its edge: ${JSON.stringify({ initial, displacement, listBefore: start, listAfter: results.scrollTop })}`,
+          `${step} moved a fixed surface or the list past its edge: ${JSON.stringify(
+            {
+              surfaces: [
+                "window / visualViewport",
+                ...fixed.map((node) => `${node.tagName}.${node.className}`),
+              ],
+              initial,
+              displacement,
+              listBefore: start,
+              listAfter: results.scrollTop,
+            },
+          )}`,
         );
     } finally {
       listeners.abort();
