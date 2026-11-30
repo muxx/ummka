@@ -60,8 +60,8 @@ function createPriority(fields: Fields) {
 // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/post.go#L137-L179
 // https://github.com/mattermost/mattermost/blob/v12.1.0/server/channels/app/post.go#L126-L171
 // PostPriority.PersistentNotifications is an optional *bool in both versions.
-// https://github.com/mattermost/mattermost/blob/v10.10.1/server/public/model/post.go#L166-L171
-// https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/post.go#L221-L226
+// https://github.com/mattermost/mattermost/blob/v10.10.1/server/public/model/post.go#L178-L182
+// https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/post.go#L236-L240
 export function correctCreatePost(
   operation: Fields,
   reference: Fields,
