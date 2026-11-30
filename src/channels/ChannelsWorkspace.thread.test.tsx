@@ -41,6 +41,7 @@ import {
 } from "../mattermost/workspace-preferences.ts";
 import { ChannelsWorkspace } from "./ChannelsWorkspace.tsx";
 import { createChannelBookmarkWrites } from "./channel-bookmark-writes.ts";
+import { emptyNavigationDrafts } from "./navigation-drafts.test-utils.ts";
 import { createScheduledPostList } from "./scheduled-post-list.ts";
 import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
 import {
@@ -349,6 +350,7 @@ function mount(
       .fn<Connection["searchChannelDirectory"]>()
       .mockResolvedValue([]),
     changeOwnMembership: vi.fn<Connection["changeOwnMembership"]>(),
+    ...emptyNavigationDrafts(),
     lifetime: lifetime.signal,
     readSavedProfiles: vi.fn().mockResolvedValue({
       profiles: Object.fromEntries(

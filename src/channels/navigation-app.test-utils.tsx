@@ -18,6 +18,7 @@ import {
   sidebarPreferences,
   workspaceServerPolicy,
 } from "../mattermost/workspace-preferences.ts";
+import { emptyNavigationDrafts } from "./navigation-drafts.test-utils.ts";
 import "./workspace-dom.test-utils.ts";
 
 type Account = Awaited<ReturnType<typeof openAccountRestConnection>>;
@@ -333,6 +334,7 @@ export function fixture({
       ],
     }),
     refreshTeamRoles: vi.fn(),
+    ...emptyNavigationDrafts(),
     lifetime: new AbortController().signal,
     readSavedProfiles: vi
       .fn()
