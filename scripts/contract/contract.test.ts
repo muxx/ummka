@@ -73,7 +73,10 @@ import {
   correctImageProxy,
   imageProxyOperation,
 } from "./image-proxy-correction.ts";
-import { correctMentionGroup } from "./mention-group-correction.ts";
+import {
+  correctGroupSearch,
+  correctMentionGroup,
+} from "./mention-group-correction.ts";
 import { correctNotificationProps } from "./notification-props.ts";
 import { correctNullableList } from "./nullable-list-corrections.ts";
 import { type Fields, object } from "./objects.ts";
@@ -637,6 +640,37 @@ test("group search keeps the same public parameters and result model in both rel
     assert.deepEqual(
       at(op, ["responses", "200", "content", "application/json", "schema"]),
       { type: "array", items: { $ref: "#/components/schemas/Group" } },
+    );
+  }
+  const generated = at(contract, ["paths", ...opPath]);
+  const params = at(generated, ["parameters"]);
+  assert.ok(Array.isArray(params));
+  assert.deepEqual(params.slice(0, -1), baseline.parameters);
+  assert.deepEqual(params.at(-1), {
+    name: "filter_has_member",
+    in: "query",
+    description: "Only return groups with active membership for this user ID.",
+    schema: { type: "string" },
+  });
+  assert.deepEqual(at(generated, ["responses"]), baseline.responses);
+});
+
+test("GetGroups rejects the correction once either pin describes membership filtering", () => {
+  const route = ["/api/v4/groups", "get"];
+  for (const upstream of ["baseline", "reference"]) {
+    const baseline = object(at(read("groups.yaml"), route), "GetGroups");
+    const newer = read("groups-12.1.0.yaml");
+    const changed = upstream === "baseline" ? baseline : at(newer, route);
+    const parameters = at(changed, ["parameters"]);
+    assert.ok(Array.isArray(parameters));
+    parameters.push({
+      name: "filter_has_member",
+      in: "query",
+      schema: { type: "string" },
+    });
+    assert.throws(
+      () => correctGroupSearch(baseline, newer),
+      /Review GetGroups parameters/,
     );
   }
 });
@@ -1459,6 +1493,8 @@ test("retains the catalog operations, security and transitive models", () => {
         source,
         object(at(read("channels-12.1.0.yaml"), key), id),
       );
+    if (id === "GetGroups")
+      expected = correctGroupSearch(source, read("groups-12.1.0.yaml"));
     if (
       source.operationId === "GetGroupsByTeam" ||
       source.operationId === "GetGroupsAssociatedToChannelsByTeam"
@@ -2602,6 +2638,7 @@ const {
   SystemApi,
   TeamsApi,
   FilesApi,
+  GroupsApi,
   FileInfoListToJSON,
   PostsApi,
   PostFromJSON,
@@ -2624,6 +2661,65 @@ const {
   TeamMemberFromJSON,
   TeamMemberToJSON,
 } = await import(pathToFileURL(resolve(work, "compiled/index.js")).href);
+test("generated GetGroups sends membership filtering alongside pagination and reference permission", async () => {
+  const memberId = "r".repeat(26);
+  const rows = [
+    {
+      id: "n".repeat(26),
+      name: "north",
+      delete_at: 0,
+      remote_id: null,
+      allow_reference: true,
+    },
+    {
+      id: "s".repeat(26),
+      name: "south",
+      delete_at: 0,
+      remote_id: null,
+      allow_reference: true,
+    },
+  ];
+  const base = "https://chat.example.test/workspace";
+  const queries: Array<Array<[string, string]>> = [];
+  const api = new GroupsApi(
+    new Configuration({
+      basePath: base,
+      fetchApi: async (input: string, init: RequestInit) => {
+        const url = new URL(input);
+        assert.equal(url.origin + url.pathname, `${base}/api/v4/groups`);
+        assert.equal(init.method, "GET");
+        queries.push([...url.searchParams.entries()].sort());
+        const member = url.searchParams.get("filter_has_member");
+        return Response.json(member === memberId ? rows.slice(0, 1) : rows);
+      },
+    }),
+  );
+  const options = { page: 2, perPage: 7, filterAllowReference: true };
+  const own = await api.getGroups({ ...options, filterHasMember: memberId });
+  const directory = await api.getGroups(options);
+  assert.deepEqual(queries, [
+    [
+      ["filter_allow_reference", "true"],
+      ["filter_has_member", memberId],
+      ["page", "2"],
+      ["per_page", "7"],
+    ],
+    [
+      ["filter_allow_reference", "true"],
+      ["page", "2"],
+      ["per_page", "7"],
+    ],
+  ]);
+  assert.deepEqual(
+    own.map(({ name }: { name: string }) => name),
+    ["north"],
+  );
+  assert.deepEqual(
+    directory.map(({ name }: { name: string }) => name),
+    ["north", "south"],
+  );
+});
+
 test("the generated image proxy preserves a nested URL and a custom base path", async () => {
   const base = "https://chat.example.test/workspace";
   const source =

@@ -4,6 +4,7 @@ import {
   Configuration,
   GroupsApi,
   ResponseError,
+  SystemApi,
 } from "../../../vendor/mattermost/index.js";
 
 export async function checkChannelAudience(
@@ -34,6 +35,10 @@ export async function checkChannelAudience(
     (await groupFailure.json()).id,
     "api.channel.channel_member_counts_by_group.license.error",
   );
+  const license = await new SystemApi(
+    new Configuration({ basePath: base, accessToken: reader.token }),
+  ).getClientLicenseRaw({ format: "old" });
+  assert.equal((await license.raw.json()).IsLicensed, "false");
   for (const [credentials, status, code] of [
     [
       new Configuration({ basePath: base }),
@@ -48,6 +53,13 @@ export async function checkChannelAudience(
   ] as const) {
     const groups = new GroupsApi(credentials);
     for (const request of [
+      () =>
+        groups.getGroups({
+          filterHasMember: reader.id,
+          page: 0,
+          perPage: 60,
+          filterAllowReference: true,
+        }),
       () =>
         groups.getGroups({
           q: "qa",
