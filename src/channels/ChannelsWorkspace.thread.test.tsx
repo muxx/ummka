@@ -4399,11 +4399,20 @@ test("a latest read that checks access after an edit reserves the next posted ad
 });
 
 test.each([
-  { state: "the first reply", existing: [] },
-  { state: "an additional reply", existing: [reply] },
+  { state: "first reply during reconnect", existing: [], ownFirst: false },
+  {
+    state: "additional reply during reconnect",
+    existing: [reply],
+    ownFirst: false,
+  },
+  {
+    state: "same-time peer reply ordered before the reader's first reply",
+    existing: [],
+    ownFirst: true,
+  },
 ])(
-  "thread reconciliation reserves the signed address of $state",
-  async ({ existing }) => {
+  "the signed thread refresh reserves a late address for $state",
+  async ({ existing, ownFirst }) => {
     const { account, openThread, deliver, target } = liveWorkspace();
     const message = "Reading the beginning of a long root. ".repeat(90).trim();
     const loaded = {
@@ -4434,14 +4443,34 @@ test.each([
     pane.scrollTop = 42;
     fireEvent.scroll(pane);
     account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const own = {
+      ...peer,
+      id: "w".repeat(26),
+      userId,
+      message: "Own first reply",
+    };
+    const replies = ownFirst ? [own, peer] : [...existing, peer];
     account.readThreadPage.mockResolvedValue({
       ...loaded,
-      root: { ...loaded.root, replyCount: existing.length + 1 },
-      replies: [...existing, peer],
+      root: { ...loaded.root, replyCount: replies.length },
+      replies,
     });
-    const owner = target();
-    await act(async () => owner.apply({ kind: "reconcile" }, owner.signal));
-    await thread.findByText(peer.message);
+    if (ownFirst) await deliver({ ...liveReply, postId: own.id });
+    else {
+      const owner = target();
+      await act(async () => owner.apply({ kind: "reconcile" }, owner.signal));
+    }
+    const peerRow = (await thread.findByText(peer.message)).closest("article");
+    if (!peerRow) throw Error("Missing peer reply row");
+    if (ownFirst) {
+      const ownRow = (await thread.findByText(own.message)).closest("article");
+      if (!ownRow) throw Error("Missing own first reply row");
+      expect(
+        peerRow.compareDocumentPosition(ownRow) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+    expect(pane.scrollTop).toBe(42);
     expect(
       thread.queryByRole("separator", { name: "Unread replies" }),
     ).toBeNull();
@@ -4452,9 +4481,13 @@ test.each([
       thread.queryByRole("separator", { name: "Unread replies" }),
     ).toBeNull();
     await deliver(liveReply);
-    expect(
-      await thread.findByRole("separator", { name: "Unread replies" }),
-    ).toBeTruthy();
+    const divider = await thread.findByRole("separator", {
+      name: "Unread replies",
+    });
+    expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(
+      peerRow,
+    );
+    expect(pane.scrollTop).toBe(42);
     expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
   },
 );

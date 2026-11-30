@@ -119,8 +119,7 @@ export function createLiveUnread() {
         (row) => created.has(row.id) && eligible(row),
       );
       const hasLatestTail =
-        latest &&
-        (source === "signed-latest" || (before.length > 0 && created.size > 0));
+        latest && (source === "signed-latest" || created.size > 0);
       const incoming = new Map<string, PostStamp>();
       const pageIds = new Set(received.map(({ id }) => id));
       for (const [id, stamp] of episodePosts) {
