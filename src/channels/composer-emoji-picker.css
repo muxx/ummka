@@ -206,6 +206,13 @@
 .composer-emoji-row > [aria-selected="true"] {
   background: var(--accent-tint);
 }
+.composer-emoji-row > [data-own] {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.composer-emoji-row > :where([data-unavailable]) .composer-emoji-face {
+  opacity: 0.4;
+  filter: grayscale(1);
+}
 .composer-emoji-picker:has(input:focus-visible, [role="grid"]:focus-visible)
   .composer-emoji-row
   > [aria-selected="true"] {
@@ -222,6 +229,8 @@
   text-align: start;
 }
 .composer-emoji-row .composer-emoji-face {
+  --emoji-optical-square: calc(22em / 24);
+  --emoji-optical-wide: calc(30em / 24);
   display: grid;
   flex: none;
   place-items: center;
@@ -231,6 +240,8 @@
 :where(.composer-emoji-picker[data-compact])
   .composer-emoji-row
   .composer-emoji-face {
+  --emoji-optical-square: calc(26em / 28);
+  --emoji-optical-wide: calc(36em / 28);
   inline-size: 40px;
   block-size: 28px;
 }
@@ -245,6 +256,33 @@
 .composer-emoji-names > small {
   color: var(--muted);
 }
+.composer-emoji-reaction-meta {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+.composer-emoji-reaction-limit {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0 8px 5px;
+  padding: 6px 8px;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+.composer-emoji-reaction-limit > p {
+  margin: 0;
+}
+.composer-emoji-reaction-limit > svg {
+  flex: none;
+  margin-block-start: 1px;
+  color: var(--error);
+}
 .composer-emoji-image,
 .composer-emoji-image > img {
   display: inline-block;
@@ -254,12 +292,19 @@
   block-size: 1em;
   object-fit: contain;
 }
-.composer-emoji-row .composer-emoji-image,
-.composer-emoji-row .composer-emoji-image > img {
-  display: block;
+.composer-emoji-row .composer-emoji-image {
+  display: grid;
+  place-items: center;
   inline-size: 100%;
   block-size: 100%;
-  object-position: center;
+}
+.composer-emoji-row .composer-emoji-image > img {
+  inline-size: min(
+    calc(var(--emoji-optical-square) * var(--emoji-fit-width, 0)),
+    var(--emoji-optical-wide),
+    var(--emoji-source-limit, 0px)
+  );
+  block-size: auto;
 }
 .composer-emoji-preview {
   display: flex;

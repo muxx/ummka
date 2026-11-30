@@ -119,20 +119,24 @@ const labels = {
 function EmojiFace({
   entry,
   account,
+  tile,
 }: {
   entry: EmojiGridEntry;
   account: ComposerEmojiAccount;
+  tile?: boolean;
 }) {
   if (entry.kind === "standard") return entry.glyph;
-  return <ServerEmojiFace account={account} id={entry.id} />;
+  return <ServerEmojiFace account={account} id={entry.id} tile={tile} />;
 }
 
 export function ServerEmojiFace({
   account,
   id,
+  tile,
 }: {
   account: ComposerEmojiAccount;
   id: string;
+  tile?: boolean;
 }) {
   const face = useRef<HTMLSpanElement>(null);
   const [url, setUrl] = useState<string>();
@@ -162,7 +166,30 @@ export function ServerEmojiFace({
   }, [account, id]);
   return (
     <span className="composer-emoji-image" ref={face}>
-      {url && <img alt="" src={url} />}
+      {url && (
+        <img
+          alt=""
+          key={url}
+          src={url}
+          onLoad={
+            tile
+              ? ({ currentTarget: image }) => {
+                  const { naturalWidth, naturalHeight } = image;
+                  if (!naturalWidth || !naturalHeight) return;
+                  const ratio = naturalWidth / naturalHeight;
+                  image.style.setProperty(
+                    "--emoji-fit-width",
+                    String(Math.min(ratio, Math.sqrt(ratio))),
+                  );
+                  image.style.setProperty(
+                    "--emoji-source-limit",
+                    `${2 * naturalWidth}px`,
+                  );
+                }
+              : undefined
+          }
+        />
+      )}
     </span>
   );
 }
@@ -203,13 +230,17 @@ export function ComposerEmojiPicker({
   close: (choice?: EmojiInsertion) => boolean;
   reaction?: {
     title: string;
-    onPostTitle: string;
-    entries: readonly EmojiGridEntry[];
+    searchable: readonly Extract<EmojiGridEntry, { kind: "custom" }>[];
     busy: boolean;
+    limit?: { title: string; detail: string };
     issue?: string;
     waiting?: string;
-    unavailable(entry: EmojiGridEntry, exact: boolean): string | undefined;
-    choose(entry: EmojiGridEntry, exact: boolean): void;
+    details(entry: EmojiGridEntry): {
+      own: boolean;
+      summary?: string;
+      unavailable?: string;
+    };
+    choose(entry: EmojiGridEntry): void;
   };
 }) {
   const text = labels[language];
@@ -505,15 +536,6 @@ export function ComposerEmojiPicker({
         entries: history,
         tail: history.length === 0,
       },
-      ...(reaction?.entries.length
-        ? [
-            {
-              id: "on-post",
-              title: reaction.onPostTitle,
-              entries: reaction.entries,
-            },
-          ]
-        : []),
       {
         id: "custom",
         title: text.custom,
@@ -522,15 +544,7 @@ export function ComposerEmojiPicker({
       },
       ...standard,
     ];
-  }, [
-    browsingEntries,
-    local,
-    recent,
-    reaction?.entries,
-    reaction?.onPostTitle,
-    text,
-    tone,
-  ]);
+  }, [browsingEntries, local, recent, text, tone]);
 
   const filtered = useMemo<readonly EmojiGridGroup[]>(() => {
     if (!term) return [];
@@ -554,14 +568,20 @@ export function ComposerEmojiPicker({
           });
       }
     }
+    const custom = new Map<string, EmojiGridEntry>(
+      searchEntries.map((entry) => [entry.name, entry]),
+    );
+    for (const entry of reaction?.searchable ?? [])
+      if (entry.name.includes(term) && !custom.has(entry.name))
+        custom.set(entry.name, entry);
     return [
       {
         id: "results",
         title: text.results,
-        entries: [...standard.values(), ...searchEntries],
+        entries: [...standard.values(), ...custom.values()],
       },
     ];
-  }, [local, searchEntries, term, text, tone]);
+  }, [local, reaction?.searchable, searchEntries, term, text, tone]);
 
   const cellSize = view.compact ? 44 : 36;
   const columns = term ? 1 : Math.max(1, Math.floor(view.width / cellSize));
@@ -613,16 +633,16 @@ export function ComposerEmojiPicker({
           layout.sections.find((item) => item.entries.length > 0),
           0,
         ));
+  const selectedReaction = selected && reaction?.details(selected.entry);
 
   function optionId(cell: EmojiCell) {
     return `${id}-${cell.section.id}-${emojiKey(cell.entry)}`;
   }
 
-  function choose({ entry, section }: EmojiCell) {
+  function choose({ entry }: EmojiCell) {
     if (reaction) {
-      const exact = section.id === "on-post";
-      if (!reaction.busy && !reaction.unavailable(entry, exact))
-        reaction.choose(entry, exact);
+      if (!reaction.busy && !reaction.details(entry).unavailable)
+        reaction.choose(entry);
       return;
     }
     const choice: EmojiInsertion =
@@ -749,7 +769,8 @@ export function ComposerEmojiPicker({
     if (!cell) return null;
     const { entry } = cell;
     const key = optionId(cell);
-    const unavailable = reaction?.unavailable(entry, section.id === "on-post");
+    const details = reaction?.details(entry);
+    const unavailable = details?.unavailable;
     return (
       // biome-ignore lint/a11y/useSemanticElements: A virtualized gridcell activates this actual button.
       <button
@@ -759,6 +780,7 @@ export function ComposerEmojiPicker({
         role="gridcell"
         tabIndex={-1}
         aria-label={entry.name}
+        aria-description={unavailable ?? details?.summary}
         aria-disabled={Boolean(reaction?.busy || unavailable) || undefined}
         aria-busy={
           (reaction?.busy &&
@@ -772,6 +794,8 @@ export function ComposerEmojiPicker({
           selected?.section === section && selected.index === index
         }
         data-name={entry.name}
+        data-own={details?.own || undefined}
+        data-unavailable={Boolean(unavailable) || undefined}
         onPointerDown={(event) => {
           endHold();
           held.current = undefined;
@@ -810,7 +834,7 @@ export function ComposerEmojiPicker({
         }}
       >
         <span className="composer-emoji-face" aria-hidden="true">
-          <EmojiFace entry={entry} account={account} />
+          <EmojiFace entry={entry} account={account} tile />
         </span>
         {term && (
           <span className="composer-emoji-names" aria-hidden="true">
@@ -821,6 +845,11 @@ export function ComposerEmojiPicker({
               </small>
             )}
           </span>
+        )}
+        {term && details?.summary && (
+          <small className="composer-emoji-reaction-meta" aria-hidden="true">
+            {details.summary}
+          </small>
         )}
       </button>
     );
@@ -857,6 +886,9 @@ export function ComposerEmojiPicker({
               aria-label={text.search}
               aria-autocomplete="list"
               aria-controls={`${id}-options`}
+              aria-describedby={
+                reaction?.limit ? `${id}-reaction-limit` : undefined
+              }
               aria-expanded="true"
               aria-activedescendant={selected && optionId(selected)}
               aria-haspopup="grid"
@@ -917,6 +949,30 @@ export function ComposerEmojiPicker({
         </>
       }
     >
+      {reaction?.limit && (
+        <div
+          className="composer-emoji-reaction-limit"
+          id={`${id}-reaction-limit`}
+          role="note"
+        >
+          <svg
+            aria-hidden="true"
+            width="15"
+            height="15"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+          >
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 8v4m0 4h.01" />
+          </svg>
+          <p>
+            <strong>{reaction.limit.title}</strong> {reaction.limit.detail}
+          </p>
+        </div>
+      )}
       {!term && (
         <EmojiCategoryNav
           groups={groups}
@@ -1110,10 +1166,8 @@ export function ComposerEmojiPicker({
                   :{selected.entry.name}:
                 </strong>
                 <small>
-                  {reaction?.unavailable(
-                    selected.entry,
-                    selected.section.id === "on-post",
-                  ) ??
+                  {selectedReaction?.unavailable ??
+                    selectedReaction?.summary ??
                     (selected.entry.kind === "standard" &&
                     selected.entry.aliases.length
                       ? selected.entry.aliases

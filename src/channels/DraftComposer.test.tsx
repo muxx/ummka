@@ -519,6 +519,71 @@ test("a stale or unavailable draft does not record a choice, and a history refus
   expect(recent.queryByRole("gridcell", { name: "wave" })).toBeNull();
 });
 
+test("picker artwork fits the loaded image area without resizing its preview", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: false })),
+  );
+  const observed = new Set<() => void>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private readonly update: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        observed.add(() =>
+          this.update(
+            [{ target, isIntersecting: true } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          ),
+        );
+      }
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = () => "blob:wide-picker-art";
+      static revokeObjectURL = () => {};
+    },
+  );
+  const { connection } = storage();
+  const wide = { kind: "custom" as const, name: "wide", id: "e".repeat(26) };
+  connection.readRecentEmoji.mockResolvedValue([wide]);
+  connection.readCustomEmojiImage.mockResolvedValue({
+    kind: "found",
+    image: new Blob(["fixture artwork"]),
+  });
+  render(<DraftComposer {...inputs(connection)} />);
+  await field();
+  fireEvent.click(screen.getByRole("button", { name: "Вставить эмодзи" }));
+  const tile = await screen.findByRole("gridcell", { name: wide.name });
+  const preview = screen
+    .getByText(`:${wide.name}:`)
+    .closest(".composer-emoji-preview");
+  if (!preview) throw Error("Missing separate emoji preview");
+  await waitFor(() => expect(observed.size).toBeGreaterThanOrEqual(2));
+  await act(async () => {
+    for (const publish of observed) publish();
+  });
+  const image = tile.querySelector("img");
+  const previewImage = preview.querySelector("img");
+  if (!image || !previewImage)
+    throw Error("Both image projections should be available");
+  for (const node of [image, previewImage]) {
+    Object.defineProperties(node, {
+      naturalWidth: { value: 96 },
+      naturalHeight: { value: 48 },
+    });
+    fireEvent.load(node);
+  }
+  expect(image.style.getPropertyValue("--emoji-fit-width")).toBe(
+    String(Math.sqrt(2)),
+  );
+  expect(image.style.getPropertyValue("--emoji-source-limit")).toBe("192px");
+  expect(previewImage.style.getPropertyValue("--emoji-fit-width")).toBe("");
+});
+
 test("switching the signed editor revokes the old image even if the new catalog reuses its ID", async () => {
   vi.stubGlobal(
     "matchMedia",
