@@ -38,7 +38,7 @@ test("only new, committed foreign posts join the boundary of the visible visit",
     [a, old, own, post("edited"), post("older", 3), b],
     [old],
     "me",
-    true,
+    "away",
     true,
   );
   expect(unread.getSnapshot()).toEqual({
@@ -50,7 +50,7 @@ test("only new, committed foreign posts join the boundary of the visible visit",
     [a, b],
     [],
     "me",
-    true,
+    "away",
     true,
   );
   expect(unread.getSnapshot()).toEqual({
@@ -58,7 +58,7 @@ test("only new, committed foreign posts join the boundary of the visible visit",
     fresh: new Map([["b", { createAt: 21, rootId: null }]]),
   });
   unread.dismissJump();
-  unread.record([event("b")], [b], [], "me", true, true);
+  unread.record([event("b")], [b], [], "me", "away", true);
   expect(unread.getSnapshot()).toEqual({
     boundary: new Map([["b", { createAt: 21, rootId: null }]]),
     fresh: new Map(),
@@ -68,7 +68,14 @@ test("only new, committed foreign posts join the boundary of the visible visit",
 test("jump keeps the divider until the reader reaches the end and a new episode begins", () => {
   const unread = createLiveUnread();
   const add = (id: string, readingAway = true) => {
-    unread.record([event(id)], [post(id)], [], "me", readingAway, true);
+    unread.record(
+      [event(id)],
+      [post(id)],
+      [],
+      "me",
+      readingAway ? "away" : "following",
+      true,
+    );
   };
   add("a");
   unread.dismissJump();
@@ -103,10 +110,10 @@ test("jump keeps the divider until the reader reaches the end and a new episode 
 
 test("scope limits remove unseen destinations and reaching the end interrupts a pending delivery", () => {
   const unread = createLiveUnread();
-  const pending = unread.afterReading(true);
+  const pending = unread.afterReading();
   unread.readEnd();
-  expect(pending()).toBe(false);
-  const replacement = unread.afterReading(true);
+  expect(pending("away")).toBe("inactive");
+  const replacement = unread.afterReading();
   const a = { ...post("a"), rootId: "thread" };
   const b = post("b", 22);
   unread.record(
@@ -114,7 +121,7 @@ test("scope limits remove unseen destinations and reaching the end interrupts a 
     [a, b],
     [],
     "me",
-    replacement(),
+    replacement("away"),
     true,
   );
   unread.restrict({ kind: "unavailable", postId: "thread" });
@@ -130,7 +137,7 @@ test("an unmounted destination keeps the signed page order for equal timestamps"
     [post("b"), post("a")],
     [],
     "me",
-    true,
+    "away",
     true,
   );
   expect([...unread.getSnapshot().fresh.keys()]).toEqual(["b", "a"]);
@@ -147,10 +154,10 @@ test.each([true, false])(
       [reply, other],
       [],
       "me",
-      true,
+      "away",
       true,
     );
-    unread.record([event("root", "deleted")], [], [], "me", true, true);
+    unread.record([event("root", "deleted")], [], [], "me", "away", true);
     const expected = survivor ? ["neighbor"] : [];
     const { boundary, fresh } = unread.getSnapshot();
     expect([...boundary.keys()]).toEqual(expected);
@@ -171,7 +178,7 @@ test("a reply and its root are ineligible when their packet deletes the root", (
     [post("root", 19), reply, post("neighbor", 21)],
     [],
     "me",
-    true,
+    "away",
     true,
   );
   expect([...unread.getSnapshot().fresh.keys()]).toEqual(["neighbor"]);
@@ -184,13 +191,13 @@ test("distinct signed deliveries remain unread when the first committed latest p
   const second = post("second", 21);
   const third = post("third", 22);
   const burst = [first, second, third];
-  unread.record([event("first")], burst, previous, "me", true, true);
+  unread.record([event("first")], burst, previous, "me", "away", true);
   unread.record(
     [event("second"), event("third")],
     burst,
     burst,
     "me",
-    true,
+    "away",
     true,
   );
   unread.record(
@@ -198,20 +205,34 @@ test("distinct signed deliveries remain unread when the first committed latest p
     [],
     [second, third],
     "me",
-    true,
+    "away",
     true,
   );
   expect([...unread.getSnapshot().fresh.keys()]).toEqual(["second", "third"]);
 });
+
+test.each(["following", "inactive"] as const)(
+  "only a followed signed tail counts as read when the reader is %s",
+  (position) => {
+    const unread = createLiveUnread();
+    const old = post("old", 10);
+    const peer = post("peer", 20);
+    unread.record("signed-latest", [old, peer], [old], "me", position, true);
+    unread.record([event(peer.id)], [peer], [old], "me", "away", false);
+    expect([...unread.getSnapshot().fresh.keys()]).toEqual(
+      position === "following" ? [] : [peer.id],
+    );
+  },
+);
 
 test("reaching the end retires rows still waiting for their signed address", () => {
   const unread = createLiveUnread();
   const first = post("first", 20);
   const later = post("later", 21);
   const tail = [first, later];
-  unread.record([event("first")], tail, [], "me", true, true);
+  unread.record([event("first")], tail, [], "me", "away", true);
   unread.readEnd();
-  unread.record([event("later")], tail, tail, "me", true, true);
+  unread.record([event("later")], tail, tail, "me", "away", true);
   expect([...unread.getSnapshot().boundary.keys()]).toEqual(["first"]);
   expect(unread.getSnapshot().fresh.size).toBe(0);
 });
@@ -222,7 +243,7 @@ test("an address cannot restore a read candidate after an older page drops its r
   const own = post("own", 20, "me");
   const candidate = post("peer", 20);
   const tail = [old, own, candidate];
-  unread.record([event(own.id)], tail, [old], "me", true, true);
+  unread.record([event(own.id)], tail, [old], "me", "away", true);
   expect(unread.getSnapshot().fresh.size).toBe(0);
   unread.readEnd();
   unread.record(
@@ -230,7 +251,7 @@ test("an address cannot restore a read candidate after an older page drops its r
     tail,
     [old, post("earlier", 5)],
     "me",
-    true,
+    "away",
     false,
   );
   expect(unread.getSnapshot().fresh.size).toBe(0);
@@ -243,13 +264,13 @@ test("a latest page cannot make older cached rows eligible without a new address
   const first = post("first", 30);
   const later = post("later", 40);
   const latest = [cached, first, later];
-  unread.record([event("first")], latest, [], "me", true, false);
+  unread.record([event("first")], latest, [], "me", "away", false);
   unread.record(
     [event("cached"), event("later")],
     latest,
     latest,
     "me",
-    true,
+    "away",
     true,
   );
   expect([...unread.getSnapshot().fresh.keys()]).toEqual(["first", "later"]);
@@ -261,16 +282,16 @@ test("a signed address still counts after the confirmed post leaves the latest p
   const pending = post("pending", 101);
   const previous = [first, pending];
   const latest = Array.from({ length: 60 }, (_, i) => post(`new${i}`, 200 + i));
-  unread.record([event(first.id)], previous, [], "me", true, true);
+  unread.record([event(first.id)], previous, [], "me", "away", true);
   unread.record(
     [event(pending.id), ...latest.map(({ id }) => event(id))],
     latest,
     previous,
     "me",
-    true,
+    "away",
     true,
   );
-  unread.record([event(first.id, "deleted")], [], latest, "me", true, true);
+  unread.record([event(first.id, "deleted")], [], latest, "me", "away", true);
   expect([...unread.getSnapshot().fresh.keys()]).toEqual([
     pending.id,
     ...latest.map(({ id }) => id),
@@ -284,17 +305,24 @@ test("equal timestamps keep the confirmed order after one address is delayed acr
   const later = post("later", 101);
   const another = post("another", 102);
   const firstPage = [first, older, later];
-  unread.record([event(first.id)], firstPage, [], "me", true, true);
-  unread.record([event(later.id)], [later], firstPage, "me", true, true);
+  unread.record([event(first.id)], firstPage, [], "me", "away", true);
+  unread.record([event(later.id)], [later], firstPage, "me", "away", true);
   unread.record(
     [event(another.id), event(older.id)],
     [another],
     [later],
     "me",
-    true,
+    "away",
     true,
   );
-  unread.record([event(first.id, "deleted")], [], [another], "me", true, true);
+  unread.record(
+    [event(first.id, "deleted")],
+    [],
+    [another],
+    "me",
+    "away",
+    true,
+  );
   expect([...unread.getSnapshot().fresh.keys()]).toEqual([
     older.id,
     later.id,
@@ -310,7 +338,7 @@ test.each(["deleted", "cutoff", "unavailable", "read", "wrongRoot"] as const)(
     const pending = { ...post("pending", 101), rootId: "root" };
     const next = post("next", 102);
     const previous = [first, pending];
-    unread.record([event(first.id)], previous, [], "me", true, true);
+    unread.record([event(first.id)], previous, [], "me", "away", true);
     if (reason === "cutoff") unread.restrict({ kind: "cutoff", time: 101 });
     if (reason === "unavailable")
       unread.restrict({ kind: "unavailable", postId: pending.rootId });
@@ -327,7 +355,7 @@ test.each(["deleted", "cutoff", "unavailable", "read", "wrongRoot"] as const)(
       [next],
       previous,
       "me",
-      true,
+      "away",
       true,
     );
     expect(unread.getSnapshot().fresh.has(pending.id)).toBe(false);
@@ -346,25 +374,25 @@ test.each([null, "thread"])(
     const cached = { ...post("cached", 5), rootId };
     const latest = [cached, old, own, first, later];
     const address = (id: string) => ({ ...event(id), rootId });
-    unread.record([address(own.id)], latest, [old, own], "me", true, true);
+    unread.record([address(own.id)], latest, [old, own], "me", "away", true);
     expect(unread.getSnapshot().fresh.size).toBe(0);
     unread.record(
       [address(cached.id), address(own.id), address(old.id)],
       latest,
       latest,
       "me",
-      true,
+      "away",
       true,
     );
     expect(unread.getSnapshot().fresh.size).toBe(0);
-    unread.record([address(first.id)], latest, latest, "me", true, true);
+    unread.record([address(first.id)], latest, latest, "me", "away", true);
     expect([...unread.getSnapshot().fresh.keys()]).toEqual([first.id]);
     unread.record(
       [address(later.id), address(first.id)],
       latest,
       latest,
       "me",
-      true,
+      "away",
       true,
     );
     expect([...unread.getSnapshot().fresh.keys()]).toEqual([
@@ -377,20 +405,27 @@ test.each([null, "thread"])(
       latest,
       latest,
       "me",
-      true,
+      "away",
       true,
     );
     expect(unread.getSnapshot().fresh.size).toBe(0);
 
     const openedToEnd = createLiveUnread();
-    openedToEnd.record([address(own.id)], latest, [old, own], "me", true, true);
+    openedToEnd.record(
+      [address(own.id)],
+      latest,
+      [old, own],
+      "me",
+      "away",
+      true,
+    );
     openedToEnd.readEnd();
     openedToEnd.record(
       [address(first.id), address(later.id)],
       latest,
       latest,
       "me",
-      true,
+      "away",
       true,
     );
     expect(openedToEnd.getSnapshot().fresh.size).toBe(0);
@@ -402,14 +437,14 @@ test("the first late address still works after 201 candidates across multiple la
   const old = post("old", 1);
   const confirmed = post("confirmed", 2);
   const own = post("own", 2, "me");
-  unread.record([event(confirmed.id)], [confirmed], [old], "me", true, true);
+  unread.record([event(confirmed.id)], [confirmed], [old], "me", "away", true);
   const candidates = Array.from({ length: 201 }, (_, index) =>
     post(`later${index}`, index + 10),
   );
   let before = [confirmed, own];
   for (let offset = 0; offset < candidates.length; offset += 60) {
     const received = candidates.slice(offset, offset + 60);
-    unread.record([event(own.id)], received, before, "me", true, true);
+    unread.record([event(own.id)], received, before, "me", "away", true);
     before = received;
   }
   unread.record(
@@ -417,7 +452,7 @@ test("the first late address still works after 201 candidates across multiple la
     before,
     before,
     "me",
-    true,
+    "away",
     true,
   );
   expect([...unread.getSnapshot().fresh.keys()]).toEqual([
@@ -437,18 +472,18 @@ test("losing history access clears both the episode and still-unconfirmed candid
     [first, pending],
     [previous],
     "me",
-    true,
+    "away",
     true,
   );
-  const delivering = unread.afterReading(true);
+  const delivering = unread.afterReading();
   unread.denyAccess();
-  expect(delivering()).toBe(false);
+  expect(delivering("away")).toBe("inactive");
   unread.record(
     [event(pending.id)],
     [first, pending],
     [first, pending],
     "me",
-    true,
+    "away",
     true,
   );
   expect(unread.getSnapshot().boundary.size).toBe(0);

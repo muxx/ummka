@@ -4171,7 +4171,13 @@ function liveWorkspace(collapsed = true, second = false, viewer?: string) {
   };
 }
 
-async function unreadWorkspace(focusedTail = false) {
+async function unreadWorkspace({
+  focusedTail,
+  gap = 0,
+}: {
+  focusedTail?: "complete" | "omitted" | "removed";
+  gap?: number;
+} = {}) {
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   const live = liveWorkspace();
   const { account } = live;
@@ -4204,13 +4210,20 @@ async function unreadWorkspace(focusedTail = false) {
     newer: { kind: "end" as const },
     firstInaccessiblePostTime: 0,
   };
+  const between = Array.from({ length: gap }, (_, index) => ({
+    ...initial,
+    id: index.toString(36).padStart(26, "g"),
+    createAt: 200 - index,
+    updateAt: 200 - index,
+    message: `Intervening post ${index}`,
+  }));
   const olderPage = {
     ...page,
-    posts: [initial, past],
+    posts: [...between.slice(-20), initial, past],
     older: { kind: "end" as const },
     newer: { kind: "more" as const, postId: initial.id },
   };
-  const tail = [peer, own, initial];
+  const tail = [peer, own, ...between, initial];
   await waitFor(() =>
     expect(account.readChannelWindow).toHaveBeenCalledTimes(2),
   );
@@ -4226,12 +4239,26 @@ async function unreadWorkspace(focusedTail = false) {
         channelId === general &&
         (kind === "latest" || (focusedTail && kind === "focused"))
       ) {
-        latest = { ...page, posts: tail };
+        const focused = kind === "focused";
+        const published =
+          focused && focusedTail !== "complete" ? [own, initial] : tail;
+        latest = {
+          ...page,
+          posts:
+            focused && focusedTail === "removed"
+              ? tail.filter(({ id }) => id !== peer.id)
+              : tail,
+        };
         account.notifyChannelHistoryChanged(
           channelId,
           signal,
-          tail.map((post) => ({ kind: "save", ...post })),
-          tail.map(({ id }) => id),
+          [
+            ...published.map((post) => ({ kind: "save" as const, ...post })),
+            ...(focused && focusedTail === "removed"
+              ? [{ kind: "remove" as const, id: peer.id, channelId }]
+              : []),
+          ],
+          published.map(({ id }) => id),
         );
       }
       return { kind: "applied" };
@@ -4316,7 +4343,9 @@ test("the open channel reserves reconciled posts until their own signed addresse
 });
 
 test("a visible tail root delivered by a focused reply read awaits its own posted address", async () => {
-  const { account, deliver, pane, peer } = await unreadWorkspace(true);
+  const { account, deliver, pane, peer } = await unreadWorkspace({
+    focusedTail: "complete",
+  });
   await deliver(liveReply);
   expect(account.refreshChannelHistory.mock.calls.map(([q]) => q.kind)).toEqual(
     ["focused"],
@@ -4328,6 +4357,78 @@ test("a visible tail root delivered by a focused reply read awaits its own poste
   const divider = await screen.findByRole("separator", {
     name: "Unread messages",
   });
+  expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(row);
+  expect(pane.scrollTop).toBe(42);
+});
+
+test.each(["omitted", "removed"] as const)(
+  "a short focused read preserves the earlier signed root when $0",
+  async (focusedTail) => {
+    const { account, openThread, deliver, peer, past, finishAndPageBack } =
+      await unreadWorkspace({ focusedTail });
+    await act(async () => account.notifyChannelHistoryChanged(general));
+    await screen.findByRole("button", { name: "Show earlier messages" });
+    await openThread();
+    await finishAndPageBack();
+    await deliver({ ...liveRoot, postId: peer.id }, liveReply);
+    expect(
+      account.refreshChannelHistory.mock.calls.map(([q]) => q.kind),
+    ).toEqual(["latest", "focused"]);
+    expect(screen.getByText(past.message)).toBeTruthy();
+    const jump = screen.queryByRole("button", { name: "New messages" });
+    if (focusedTail === "omitted") expect(jump).toBeTruthy();
+    else expect(jump).toBeNull();
+  },
+);
+
+test("a reconciled post read at the end stays read after paging far enough backwards", async () => {
+  const { account, target, deliver, pane, peer, past, finishAndPageBack } =
+    await unreadWorkspace({ gap: 23 });
+  pane.scrollTop = pane.scrollHeight - pane.clientHeight;
+  fireEvent.scroll(pane);
+  const owner = target();
+  await act(async () => owner.apply({ kind: "reconcile" }, owner.signal));
+  await screen.findByText(peer.message);
+  expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
+  await finishAndPageBack();
+
+  await deliver({ ...liveRoot, postId: peer.id });
+  expect(account.refreshChannelHistory.mock.calls.map(([q]) => q.kind)).toEqual(
+    ["latest", "latest"],
+  );
+  expect(screen.getByText(past.message)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
+});
+
+test("leaving the visible end before a signed tail commits still reserves its late address", async () => {
+  const { account, target, deliver, pane, peer } = await unreadWorkspace();
+  const refresh = account.refreshChannelHistory.getMockImplementation();
+  if (!refresh) throw Error("Missing signed history fixture");
+  const release = deferred<void>();
+  account.refreshChannelHistory.mockImplementationOnce(
+    async (query, signal) => {
+      await release.promise;
+      return refresh(query, signal);
+    },
+  );
+  pane.scrollTop = pane.scrollHeight - pane.clientHeight;
+  fireEvent.scroll(pane);
+  const owner = target();
+  let pending!: Promise<void>;
+  await act(async () => {
+    pending = owner.apply({ kind: "reconcile" }, owner.signal);
+  });
+  expect(account.refreshChannelHistory).toHaveBeenCalledOnce();
+  pane.scrollTop = 42;
+  fireEvent.scroll(pane);
+  await act(async () => {
+    release.resolve();
+    await pending;
+  });
+  const row = (await screen.findByText(peer.message)).closest("article");
+  expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
+  await deliver({ ...liveRoot, postId: peer.id });
+  const divider = screen.getByRole("separator", { name: "Unread messages" });
   expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(row);
   expect(pane.scrollTop).toBe(42);
 });

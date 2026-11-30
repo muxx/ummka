@@ -12,6 +12,7 @@ type Snapshot = {
 const empty: Snapshot = { boundary: new Map(), fresh: new Map() };
 
 export type LiveUnread = ReturnType<typeof createLiveUnread>;
+type ReadingPosition = "away" | "following" | "inactive";
 
 export function createLiveUnread() {
   let state = empty;
@@ -57,9 +58,10 @@ export function createLiveUnread() {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    afterReading(away: boolean) {
+    afterReading() {
       const visit = endVisits;
-      return () => away && visit === endVisits;
+      return (position: ReadingPosition): ReadingPosition =>
+        position === "away" && visit !== endVisits ? "inactive" : position;
     },
     restrict(access: LiveHistoryAccess) {
       if (access.kind === "cutoff") cutoff = Math.max(cutoff, access.time);
@@ -83,9 +85,10 @@ export function createLiveUnread() {
       >[],
       before: readonly Pick<LocalPost, "id" | "createAt">[],
       userId: string,
-      readingAway: boolean,
+      position: ReadingPosition,
       latest: boolean,
     ) {
+      const readingAway = position === "away";
       const addresses = source === "signed-latest" ? [] : source;
       const removed = new Set(
         addresses
@@ -103,6 +106,8 @@ export function createLiveUnread() {
         observed.add(row.id);
         if (latest) knownTail = Math.max(knownTail, row.createAt);
       }
+      if (source === "signed-latest" && latest && position === "following")
+        for (const row of received) observed.add(row.id);
       if (removed.size)
         for (const [id, post] of episodePosts)
           if (wasRemoved(id, post)) episodePosts.delete(id);

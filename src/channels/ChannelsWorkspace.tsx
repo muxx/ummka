@@ -2806,19 +2806,26 @@ export function ChannelsWorkspace({
             (row.kind === "deleted" && row.postId === activeReader.rootId)),
       );
       const channelAtEnd = channelBefore?.newer.kind === "end";
-      const channelAway = channelUnread.afterReading(
-        Boolean(pane?.clientHeight && (!channelAtEnd || !place?.atBottom)),
-      );
+      const channelRead = channelUnread.afterReading();
+      function channelReading() {
+        if (!pane?.clientHeight) return "inactive";
+        const distance = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+        return channelRead(
+          channelAtEnd && distance <= 2 ? "following" : "away",
+        );
+      }
       const threadAtEnd = threadBefore?.down.status === "end";
-      const threadAway = threadUnread.afterReading(
-        Boolean(
-          replies?.clientHeight &&
-            (!threadAtEnd ||
-              replies.scrollHeight - replies.clientHeight - replies.scrollTop >=
-                8),
-        ),
-      );
-      let committed: Extract<ChannelPostChange, { kind: "save" }>[] = [];
+      const threadRead = threadUnread.afterReading();
+      function threadReading(latest: boolean) {
+        if (!replies?.clientHeight) return "inactive";
+        const distance =
+          replies.scrollHeight - replies.clientHeight - replies.scrollTop;
+        return threadRead(latest && distance < 8 ? "following" : "away");
+      }
+      const committed = new Map<
+        string,
+        Extract<ChannelPostChange, { kind: "save" }>
+      >();
       let threadPageCommitted = false;
       // The same history read that refreshes the open timeline provides the
       // author and timestamp. Only use commits from this delivery attempt.
@@ -2826,26 +2833,32 @@ export function ChannelsWorkspace({
         ? connection.subscribeToChannelHistory(
             eventChannel,
             (source, rows, tailOrder) => {
-              if (source !== signal || signal.aborted || !rows || !tailOrder)
-                return;
+              if (source !== signal || signal.aborted || !rows) return;
+              for (const row of rows) {
+                if (row.kind !== "remove") continue;
+                committed.delete(row.id);
+                channelUnread.restrict({ kind: "unavailable", postId: row.id });
+              }
+              if (!tailOrder) return;
               const saved = new Map(
                 rows
                   .filter((row) => row.kind === "save")
                   .map((row) => [row.id, row]),
               );
-              committed = [...tailOrder].reverse().flatMap((id) => {
+              const tail = [...tailOrder].reverse().flatMap((id) => {
                 const row = saved.get(id);
                 return row ? [row] : [];
               });
+              for (const row of tail) committed.set(row.id, row);
               // The tail transaction can reach the reader before the rest of
               // this delivery finishes. Reserve its tail before the reader can
               // reach the end of that page and retire the pending IDs.
               channelUnread.record(
                 "signed-latest",
-                committed,
+                tail,
                 channelBefore.posts,
                 userId,
-                channelAway(),
+                channelReading(),
                 channelAtEnd,
               );
             },
@@ -2870,7 +2883,7 @@ export function ChannelsWorkspace({
                 received,
                 before,
                 userId,
-                threadAway(),
+                threadReading(latest),
                 latest,
               );
             },
@@ -2945,10 +2958,12 @@ export function ChannelsWorkspace({
       if (!outcome && channelBefore && channelChanges.length)
         channelUnread.record(
           channelChanges,
-          committed,
+          [...committed.values()].sort(
+            (first, second) => first.createAt - second.createAt,
+          ),
           channelBefore.posts,
           userId,
-          channelAway(),
+          channelReading(),
           channelAtEnd,
         );
       if (
@@ -2963,7 +2978,7 @@ export function ChannelsWorkspace({
           activeReader.getSnapshot().replies,
           threadBefore.replies,
           userId,
-          threadAway(),
+          threadReading(threadAtEnd),
           threadAtEnd && threadBefore.savedAuthorsPrepared === true,
         );
       if (outcome === "forbidden") {
