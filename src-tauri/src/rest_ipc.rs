@@ -335,6 +335,16 @@ pub(crate) fn seed_check_sessions(
                 "fixture-command-suggestions-peer",
             ),
             (
+                &format!("{root}/schedule-observation"),
+                "Abc01234567890123456789012",
+                "schedule-observation",
+            ),
+            (
+                &format!("{root}/schedule-observation-peer"),
+                "bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "schedule-observation-peer",
+            ),
+            (
                 &format!("{root}/schedule-storage"),
                 "Abc01234567890123456789012",
                 "schedule-storage",
