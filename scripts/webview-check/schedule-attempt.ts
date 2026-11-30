@@ -414,6 +414,46 @@ export async function checkScheduleAttempt(
       await observer.close();
       await sender.close();
     }
+
+    const writer = await open(base, userId);
+    const reader = await open(base, userId);
+    try {
+      const next = {
+        scheduledAt: originalScheduleTime + 540_000,
+        updatedAt: originalManualSelection + 9,
+      };
+      const writing = writer.rememberRecentManualSchedule(next);
+      await waitForRequest(
+        "schedule-attempt-overlapping-put",
+        writing.then((kind) => ({ kind })),
+      );
+      const old = reader.refreshComposerPreferences();
+      await waitForRequest(
+        "schedule-attempt-overlapping-catalog",
+        old.then(() => ({ kind: "read before release" })),
+      );
+      await observe("schedule-attempt", "overlapping-put");
+      check(
+        (await writing) === "confirmed",
+        "The overlapping PUT was not acknowledged",
+      );
+      await observe("schedule-attempt", "overlapping-catalog");
+      await old;
+      const cold = await open(base, userId);
+      try {
+        const snapshot = await cold.readSavedComposerPreferences();
+        check(
+          snapshot.recentSchedule?.updatedAt === next.updatedAt &&
+            snapshot.recentSchedule.scheduledAt === next.scheduledAt,
+          "A GET started during the confirmed PUT erased the choice after reopening",
+        );
+      } finally {
+        await cold.close();
+      }
+    } finally {
+      await reader.close();
+      await writer.close();
+    }
     await observe("schedule-attempt", "finish");
   } finally {
     await Promise.all(

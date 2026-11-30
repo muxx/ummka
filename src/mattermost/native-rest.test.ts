@@ -3567,6 +3567,100 @@ test("a known newer manual choice skips both the preference PUT and native publi
   }
 });
 
+test("a delayed local reservation does not send a choice the other window retired", async () => {
+  const userId = "a".repeat(26);
+  const base = "https://chat.example.test/mm";
+  const choice = {
+    scheduledAt: 1_940_000_000_000,
+    updatedAt: 1_780_000_000_001,
+  };
+  const newer = {
+    scheduledAt: 1_945_000_000_000,
+    updatedAt: 1_780_000_000_002,
+  };
+  const reservation = 31;
+  let reserved!: () => void;
+  let allowWriter!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    reserved = resolve;
+  });
+  const held = new Promise<void>((resolve) => {
+    allowWriter = resolve;
+  });
+  let windowId = 17;
+  const trace: string[] = [];
+  let pending = true;
+  let bound = false;
+  ipc.mockImplementation(async (command, args) => {
+    switch (command) {
+      case "open_rest_connection":
+        return ++windowId;
+      case "begin_composer_preference_write":
+        if ((args as { rid: number }).rid === 19) return null;
+        reserved();
+        await held;
+        return { reservation, choice, action: "write" };
+      case "begin_composer_preferences_read":
+        return 27;
+      case "store_composer_preferences_read":
+        trace.push("catalog");
+        pending = false;
+        return (args as { preferences: unknown }).preferences;
+      case "prepare_rest_request":
+        bound =
+          (args as { composerPreferenceReservation?: number })
+            .composerPreferenceReservation === reservation;
+        return 35;
+      case "send_rest_request":
+        if (bound && !pending) throw "superseded_preference";
+        trace.push("PUT");
+        return {
+          status: 200,
+          headers: [["content-type", "application/json"]],
+          hasBody: true,
+        };
+      case "read_rest_body": {
+        const ack = new TextEncoder().encode('{"status":"OK"}').buffer;
+        if (trace.at(-1) === "body") return new ArrayBuffer(0);
+        trace.push("body");
+        return ack;
+      }
+      case "store_composer_preference":
+        return true;
+    }
+  });
+  const read = vi
+    .spyOn(PreferencesApi.prototype, "getPreferences")
+    .mockResolvedValue([
+      {
+        userId,
+        category: "scheduled_posts",
+        name: "recently_used_custom_time",
+        value: JSON.stringify({
+          timestamp: newer.scheduledAt,
+          update_at: newer.updatedAt,
+        }),
+      },
+    ]);
+  const sending = await openAccountRestConnection(base, userId);
+  const catalog = await openAccountRestConnection(base, userId);
+  try {
+    const operation = sending.rememberRecentManualSchedule(choice);
+    await ready;
+    await expect(catalog.refreshComposerPreferences()).resolves.toMatchObject({
+      recentSchedule: newer,
+    });
+    allowWriter();
+    const result = await operation;
+    expect(trace).toEqual(["catalog"]);
+    expect(result).toBe("superseded");
+  } finally {
+    allowWriter();
+    await Promise.all([sending.close(), catalog.close()]);
+    read.mockRestore();
+  }
+});
+
 test.each([true, false])(
   "an explicit manual preference check uses its observation only when native publication accepts it (%s)",
   async (published) => {

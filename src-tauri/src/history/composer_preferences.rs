@@ -71,8 +71,8 @@ const MAX_TIMESTAMP: i64 = (1 << 53) - 1;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct RecentSchedule {
-    scheduled_at: i64,
-    updated_at: i64,
+    pub(crate) scheduled_at: i64,
+    pub(crate) updated_at: i64,
 }
 
 impl RecentSchedule {
@@ -511,12 +511,10 @@ impl AccountHistory {
             return Err(HistoryError::StaleOwner);
         }
         self.write(|tx| {
-            if pending_recent_schedule(tx)? == Some((choice, UNCERTAIN)) {
-                // The ACK still settles its own local pending entry if a later signed
-                // catalog won. It does not get a fresh revision to overwrite that read.
-                if publish_observed_recent_schedule(tx, Some(choice), dispatch.revision)? {
-                    return Ok(true);
-                }
+            if pending_recent_schedule(tx)? == Some((choice, UNCERTAIN))
+                && !publish_observed_recent_schedule(tx, Some(choice), dispatch.revision)?
+            {
+                // Preserve a newer catalog's accepted value while retiring this exact write.
                 tx.prepare_cached(
                     "UPDATE composer_recent_schedule SET latest_selection_at=?1
                      WHERE owner=1 AND (latest_selection_at IS NULL OR latest_selection_at < ?1)",
@@ -524,8 +522,25 @@ impl AccountHistory {
                 .execute([choice.updated_at])?;
                 retire_recent_schedule(tx, choice)?;
             }
-            Ok(stored_recent_schedule(tx)? == Some(choice))
+            // Catalogs issued before the ACK can carry pre-write values. Fence their
+            // schedule field and let one new signed read settle any overlap.
+            let acknowledged = next_revision(tx)?;
+            tx.prepare_cached(
+                "UPDATE composer_recent_schedule SET write_revision=?1 WHERE owner=1",
+            )?
+            .execute([acknowledged])?;
+            Ok(
+                acknowledged == dispatch.revision + 1
+                    && stored_recent_schedule(tx)? == Some(choice),
+            )
         })
+    }
+
+    pub(crate) fn recent_schedule_write_is_current(
+        &mut self,
+        choice: RecentSchedule,
+    ) -> Result<bool, HistoryError> {
+        self.read(|tx| Ok(pending_recent_schedule(tx)? == Some((choice, UNCERTAIN))))
     }
 
     pub(crate) fn settle_recent_schedule_check(

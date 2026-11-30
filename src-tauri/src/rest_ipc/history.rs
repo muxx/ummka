@@ -562,7 +562,7 @@ mod tests {
             .begin_history_load(&sessions, channel.clone())
             .await
             .unwrap();
-        let exchange = session.prepare().unwrap();
+        let exchange = session.prepare(None).unwrap();
         assert_eq!(session.cancel(load), Err(ExchangeError::UnknownExchange));
         assert!(matches!(
             session.take_history_load(exchange),
