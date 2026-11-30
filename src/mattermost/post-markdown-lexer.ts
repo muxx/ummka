@@ -42,6 +42,17 @@ function alignment(delimiter: string): Tokens.TableCell["align"] {
 }
 
 class PostTokenizer extends Tokenizer {
+  private readonly htmlBlocks: boolean;
+
+  constructor(htmlBlocks: boolean) {
+    super();
+    this.htmlBlocks = htmlBlocks;
+  }
+
+  override html(source: string) {
+    if (this.htmlBlocks) return super.html(source);
+  }
+
   override table(source: string): Tokens.Table | undefined {
     const header = this.rules.other.tableHeader.exec(source);
     if (!header || !this.rules.other.tableDelimiter.test(header[2])) return;
@@ -70,6 +81,9 @@ class PostTokenizer extends Tokenizer {
   }
 }
 
-export function lexPostMarkdown(message: string) {
-  return Lexer.lex(message, { gfm: true, tokenizer: new PostTokenizer() });
+export function lexPostMarkdown(message: string, { htmlBlocks = true } = {}) {
+  return Lexer.lex(message, {
+    gfm: true,
+    tokenizer: new PostTokenizer(htmlBlocks),
+  });
 }

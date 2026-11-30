@@ -60,8 +60,8 @@ class MentionText extends Renderer {
   override link({ tokens, text, autolink }: Tokens.Link) {
     return autolink ? ` ${text} ` : ` ${this.parser.parseInline(tokens)} `;
   }
-  override image({ text }: Tokens.Image) {
-    return ` ${text} `;
+  override image({ tokens }: Tokens.Image) {
+    return ` ${this.parser.parseInline(tokens, this.parser.textRenderer)} `;
   }
   override text(token: Tokens.Text | Tokens.Escape) {
     if (token.type === "escape") return token.text;
@@ -89,7 +89,8 @@ export function hasExplicitGroupMessageMention(
 
   return [post.message, ...integrationCardMentionTexts(post)].some((source) => {
     if (!source) return false;
-    const text = Parser.parse(lexPostMarkdown(source), {
+    // Keep HTML literal while letting Marked recognize Markdown within the block.
+    const text = Parser.parse(lexPostMarkdown(source, { htmlBlocks: false }), {
       renderer: new MentionText(),
     });
     return patterns.some((pattern) => pattern.test(text));
