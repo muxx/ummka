@@ -189,6 +189,7 @@ export async function respondToWorkspace(
     systemLinks = false,
     acceptedThreadReply = false,
     ordinaryReadingThread = false,
+    allowReactions = false,
     directoryQueryPurpose,
     browserToken = systemLinks
       ? "fixture-system-post"
@@ -202,6 +203,7 @@ export async function respondToWorkspace(
     systemLinks?: boolean;
     acceptedThreadReply?: boolean;
     ordinaryReadingThread?: boolean;
+    allowReactions?: boolean;
     directoryQueryPurpose?: string;
     browserToken?: string;
     creation?: { channel?: typeof publicRoom };
@@ -1426,7 +1428,15 @@ export async function respondToWorkspace(
                 ]
               : name === "channel_user" ||
                   (name === "fixture_reader" && restoredPosting)
-                ? ["create_post", "upload_file", "edit_post", "delete_post"]
+                ? [
+                    "create_post",
+                    "upload_file",
+                    "edit_post",
+                    "delete_post",
+                    ...(allowReactions
+                      ? ["add_reaction", "remove_reaction"]
+                      : []),
+                  ]
                 : [],
         })),
         "live-roles",
