@@ -88,6 +88,7 @@ export function publishedMentionTarget(
   { handle }: PublishedMention,
   person: (name: string) => ChannelProfile | undefined,
   group: (name: string) => Group | undefined,
+  unmatched: (name: string) => boolean,
 ) {
   const special = specialHandle(handle.replace(/[._-]+$/u, ""));
   if (special) return { kind: "special", handle: special } as const;
@@ -96,6 +97,7 @@ export function publishedMentionTarget(
     const profile = person(name);
     if (profile?.username === name && !profile.deleteAt)
       return { kind: "person", handle: name, profile } as const;
+    if (!unmatched(name)) return;
   }
   for (const name of candidates) {
     const entry = group(name);

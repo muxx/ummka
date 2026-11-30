@@ -1877,6 +1877,96 @@ test("published mentions batch signed identities before looking up a group and o
   expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
 });
 
+test("a mention reopened in the same live workspace waits for the current username owner", async () => {
+  const first = channelProfile({ id: "v".repeat(26), username: "vera" });
+  const second = channelProfile({
+    id: "w".repeat(26),
+    username: "vera",
+    firstName: "New Vera",
+  });
+  const pending = deferred<ReturnType<typeof channelProfile>[]>();
+  const account = mount(true, true, {
+    contents: { message: "Ask @vera" },
+    additionalProfiles: [first],
+  });
+  account.refreshSavedProfiles.mockImplementation(({ usernames }) => {
+    if (!usernames.includes("vera")) return Promise.resolve([]);
+    const requests = account.refreshSavedProfiles.mock.calls.filter(([query]) =>
+      query.usernames.includes("vera"),
+    );
+    return requests.length === 1 ? Promise.resolve([first]) : pending.promise;
+  });
+  await screen.findByRole("button", { name: "@vera" });
+  fireEvent.click(screen.getByRole("button", { name: "Design" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "@vera" })).toBeNull(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  await waitFor(() =>
+    expect(
+      account.refreshSavedProfiles.mock.calls.filter(([query]) =>
+        query.usernames.includes("vera"),
+      ),
+    ).toHaveLength(2),
+  );
+  expect(screen.queryByRole("button", { name: "@vera" })).toBeNull();
+  expect(screen.getByText("Ask @vera")).toBeTruthy();
+  account.readSavedProfiles.mockResolvedValue({
+    profiles: { [second.id]: second },
+    usernames: { vera: second.id },
+  });
+  account.refreshVisiblePerson.mockResolvedValue(second);
+  await act(async () => pending.resolve([second]));
+  fireEvent.click(await screen.findByRole("button", { name: "@vera" }));
+  await waitFor(() =>
+    expect(account.refreshVisiblePerson).toHaveBeenCalledExactlyOnceWith(
+      second.id,
+      expect.any(AbortSignal),
+    ),
+  );
+});
+
+test("a thread's longer mention does not open the already known shorter owner while checking", async () => {
+  const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
+  const exact = channelProfile({ id: "w".repeat(26), username: "vera-" });
+  const pending = deferred<ReturnType<typeof channelProfile>[]>();
+  const account = mount(true, true, {
+    contents: { message: "Ask @vera" },
+    threadRootText: "Exact @vera-",
+    additionalProfiles: [vera, exact],
+  });
+  account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+    usernames.includes("vera-") ? pending.promise : [vera],
+  );
+  await screen.findByRole("button", { name: "@vera" });
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const thread = await screen.findByRole("complementary", { name: "Thread" });
+  await waitFor(() =>
+    expect(
+      account.refreshSavedProfiles.mock.calls.some(([query]) =>
+        query.usernames.includes("vera-"),
+      ),
+    ).toBe(true),
+  );
+  const rootRow = thread.querySelector(`[data-post-id="${root.id}"]`);
+  if (!(rootRow instanceof HTMLElement)) throw Error("Missing thread root");
+  expect(within(rootRow).queryByRole("button", { name: "@vera" })).toBeNull();
+  expect(rootRow.textContent).toContain("Exact @vera-");
+  account.refreshVisiblePerson.mockResolvedValue(exact);
+  await act(async () => pending.resolve([exact]));
+  fireEvent.click(
+    await within(rootRow).findByRole("button", { name: "@vera-" }),
+  );
+  await waitFor(() =>
+    expect(account.refreshVisiblePerson).toHaveBeenCalledExactlyOnceWith(
+      exact.id,
+      expect.any(AbortSignal),
+    ),
+  );
+});
+
 test.each(["denied", "refused"] as const)(
   "retains plain group text when the published group lookup is %s",
   async (status) => {

@@ -637,14 +637,15 @@ function ThreadContent({
     );
   }
   const sharedGroups = mentionScope?.groupChannel === post.channelId;
+  const unmatched = (name: string) =>
+    mentionScope?.names.has(name)
+      ? mentionScope.unmatched(name)
+      : profiles.unmatchedMentions?.has(name) === true;
   const groupRequests = unclaimedGroupMentions(
     mentions.handles.filter(
       (handle) => !sharedGroups || !mentionScope?.groupsRequested.has(handle),
     ),
-    (name) =>
-      mentionScope?.names.has(name)
-        ? mentionScope.unmatched(name)
-        : profiles.unmatchedMentions?.has(name) === true,
+    unmatched,
   );
   const groups = usePublishedMentionGroups(
     connection,
@@ -653,6 +654,7 @@ function ThreadContent({
   );
   const mentionProfiles = mentionScope && {
     ...mentionScope,
+    unmatched,
     person(name: string) {
       return mentionScope.names.has(name)
         ? mentionScope.person(name)
