@@ -1116,6 +1116,15 @@ pub(super) const MIGRATIONS: &[Migration] = &[
             SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER, COMPOSER_RECENT_SCHEDULE, SCHEDULE_ATTEMPT
         ),
     },
+    Migration {
+        statements: &[
+            "ALTER TABLE schedule_attempt ADD COLUMN manual_selected_at INTEGER CHECK (manual_selected_at BETWEEN 1 AND 9007199254740991)",
+        ],
+        objects: &reaction_event_objects!(
+            @profiles CHANNEL_PROFILE_V56; POSTS_V54; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER, COMPOSER_RECENT_SCHEDULE, SCHEDULE_ATTEMPT_V57
+        ),
+    },
 ];
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();
@@ -1128,6 +1137,7 @@ const ADOPTED_DRAFT_OBJECTS: &[&str] = &reaction_event_objects!(
 );
 
 const SCHEDULE_ATTEMPT: &str = include_str!("migrations/0053_schedule_attempt.sql");
+const SCHEDULE_ATTEMPT_V57: &str = include_str!("migrations/0057_schedule_attempt.sql");
 const SCHEDULE_SCOPE: &str = include_str!("migrations/0048_schedule_scope.sql");
 const SCHEDULED_POST: &str = include_str!("migrations/0048_scheduled_post.sql");
 const SCHEDULED_POST_ORDER: &str =
