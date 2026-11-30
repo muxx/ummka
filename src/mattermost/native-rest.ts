@@ -159,7 +159,7 @@ import {
   readFileAnchor,
   readPostAnchor,
 } from "./message-anchors.ts";
-import { isMattermostId } from "./model-fields.ts";
+import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import {
   readGroupLinkDestination,
   readLinkTeamDestination,
@@ -792,6 +792,32 @@ export async function openAccountRestConnection(
       );
     },
     ...accountPostAcknowledgements(posts, userId, withAccountLifetime),
+    setOwnPostReminder(
+      { postId, targetTime }: { postId: string; targetTime: number },
+      signal?: AbortSignal,
+    ) {
+      return withAccountLifetime(async (active) => {
+        active.throwIfAborted();
+        if (!isMattermostId(postId))
+          throw TypeError("Invalid Mattermost post ID.");
+        if (!isMattermostTime(targetTime, 1))
+          throw TypeError("Invalid Mattermost reminder time.");
+        try {
+          const reply = await posts.setPostReminderRaw(
+            { userId, postId, setPostReminderRequest: { targetTime } },
+            { signal: active },
+          );
+          if (reply.raw.status !== 200) {
+            void reply.raw.body?.cancel().catch(() => {});
+            throw TypeError("Mattermost did not confirm the reminder.");
+          }
+          if ((await reply.value())?.status !== "OK")
+            throw TypeError("Mattermost did not confirm the reminder.");
+        } finally {
+          active.throwIfAborted();
+        }
+      }, signal);
+    },
     ...postReactions,
     refreshLivePostReactions(
       addresses: readonly PostReactionAddress[],
