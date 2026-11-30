@@ -56,8 +56,13 @@ const labels = {
     defaults: "Follows your account settings",
   },
 };
+export function channelInformationTitle(language: EntryLanguage) {
+  return labels[language].title;
+}
+
 type Room = TeamSidebar["data"]["channels"][number];
 type Props = {
+  panelId?: string;
   account: Pick<WorkspaceConnection, "readChannelNotifications">;
   count: ReturnType<typeof useInfoRead<number>>;
   channel: Room;
@@ -185,6 +190,7 @@ export function ChannelInformationButton({
   );
 }
 export function ChannelInformationPanel({
+  panelId,
   account,
   count,
   channel,
@@ -233,6 +239,7 @@ export function ChannelInformationPanel({
   return (
     <aside
       className="channels-thread channel-information channel-context-pane"
+      id={panelId}
       aria-labelledby={id}
     >
       <ContextPanelHeader

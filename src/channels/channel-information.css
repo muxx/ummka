@@ -8,6 +8,7 @@
   background: var(--row-hover);
 }
 .channel-information-body {
+  --message-link: var(--link);
   min-height: 0;
   overflow: auto;
   padding: 0;
@@ -29,6 +30,9 @@
   font-size: 0.86rem;
   line-height: 1.5;
   color: var(--muted);
+}
+.channel-information-body .published-post a:any-link {
+  text-decoration-line: underline;
 }
 @container (width <= 740px) {
   .channels-panes[data-page="details"] > .channel-information.channels-thread {

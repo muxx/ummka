@@ -8,6 +8,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -116,6 +117,8 @@ import {
 import { PostActionScope, usePostActionScope } from "./post-action-scope.ts";
 import { showPostArrival } from "./post-arrival.ts";
 import { newestCollectionItems } from "./post-collection.ts";
+import { publishedPostDocument } from "./published-post-document.ts";
+import { compactPostText } from "./published-post-excerpt.ts";
 import {
   capturePublishedReadingOrigin,
   type PublishedLinkLanding,
@@ -3012,23 +3015,23 @@ export function ChannelsWorkspace({
       currentRoomName ||
       (channel.kind === "D" ? text.conversation.D : text.nav)
     : text.choose;
+  const channelInfoId = useId();
+  const topicSource = channel?.deleteAt === 0 ? channel.header : undefined;
+  const channelTopic = useMemo(() => {
+    if (!topicSource?.trim()) return undefined;
+    const topic = compactPostText(
+      publishedPostDocument({ message: topicSource }),
+    );
+    return topic.text ? topic : undefined;
+  }, [topicSource]);
   let channelDescription = "";
   if (channel) {
     const { kind } = channel;
     if (channel.deleteAt > 0) channelDescription = text.conversation.archived;
-    else {
-      channelDescription = channel.header
-        .split(/\r?\n/u)
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .join(" · ");
-      if (!channelDescription) {
-        if (kind === "D" && directPartnerId(channel.name, userId) === userId)
-          channelDescription = text.conversation.self;
-        else if (kind === "O" || kind === "P" || kind === "D" || kind === "G")
-          channelDescription = text.conversation[kind];
-      }
-    }
+    else if (kind === "D" && directPartnerId(channel.name, userId) === userId)
+      channelDescription = text.conversation.self;
+    else if (kind === "O" || kind === "P" || kind === "D" || kind === "G")
+      channelDescription = text.conversation[kind];
   }
   const roomTitle = roomHeading(channelTitle, channel?.kind);
   const pinsInCurrentRoom = pinsSource === channel?.id;
@@ -3962,6 +3965,12 @@ export function ChannelsWorkspace({
                     headingRef={ref}
                     title={channelTitle}
                     description={channelDescription}
+                    topic={channelTopic}
+                    openedTopic={
+                      infoOpen && infoChannel.stage === "overview"
+                        ? { id: channelInfoId, close: closeInfo }
+                        : undefined
+                    }
                     kind={channel.kind}
                     archived={channel.deleteAt > 0}
                     language={language}
@@ -4154,6 +4163,7 @@ export function ChannelsWorkspace({
             />
           ) : infoOpen && channel ? (
             <ChannelInformationPanel
+              panelId={channelInfoId}
               count={memberCount}
               key={channel.id}
               account={connection}
