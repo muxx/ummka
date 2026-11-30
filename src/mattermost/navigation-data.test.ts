@@ -72,6 +72,7 @@ test("joins active teams by ID in server order, independently from membership or
     preferences: [],
     formattingBarHidden: { post: false, comment: false, edit: false },
     emojiTone: "default",
+    recentSchedule: null,
   });
 });
 

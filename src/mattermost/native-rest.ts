@@ -58,6 +58,11 @@ import {
   canonicalRecentEmoji,
   type RecentEmoji,
 } from "./account-recent-emoji.ts";
+import {
+  isRecentSchedulePreference,
+  type RecentSchedulePreference,
+  updateRecentSchedulePreference,
+} from "./account-recent-schedule.ts";
 import { accountScheduledPosts } from "./account-scheduled-posts.ts";
 import { accountSearch } from "./account-search.ts";
 import { accountSidebarCategories } from "./account-sidebar-categories.ts";
@@ -1400,6 +1405,7 @@ export async function openAccountRestConnection(
                   composerPreferences: {
                     formattingBarHidden: directory.formattingBarHidden,
                     emojiTone: directory.emojiTone,
+                    recentSchedule: directory.recentSchedule,
                   },
                 },
               };
@@ -1580,6 +1586,21 @@ export async function openAccountRestConnection(
       return writeComposerPreference(
         { kind: "emojiTone", tone },
         (active) => updateEmojiTonePreference(config, userId, tone, active),
+        signal,
+      );
+    },
+    // The scheduling caller opts in after a confirmed, manual selection.
+    async rememberRecentManualSchedule(
+      choice: RecentSchedulePreference,
+      signal?: AbortSignal,
+    ) {
+      signal?.throwIfAborted();
+      if (!isRecentSchedulePreference(choice))
+        throw new TypeError("Invalid Mattermost recent schedule preference.");
+      return writeComposerPreference(
+        { kind: "recentSchedule", choice },
+        (active) =>
+          updateRecentSchedulePreference(config, userId, choice, active),
         signal,
       );
     },
