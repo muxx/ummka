@@ -217,8 +217,11 @@ macro_rules! reaction_event_objects {
         reaction_event_objects!(@posts POSTS_V46; $drafts, $pending, $files, $order; $($extra),*)
     };
     (@posts $posts:expr; $drafts:expr, $pending:expr, $files:expr, $order:expr; $($extra:expr),* $(,)?) => {
+        reaction_event_objects!(@profiles CHANNEL_PROFILE_V39; $posts; $drafts, $pending, $files, $order; $($extra),*)
+    };
+    (@profiles $profiles:expr; $posts:expr; $drafts:expr, $pending:expr, $files:expr, $order:expr; $($extra:expr),* $(,)?) => {
         card_objects!(
-            @pending $pending; $posts; JOINED_TEAM_V41; CHANNEL_PROFILE_V39; SIDEBAR_TEAM_V37;
+            @pending $pending; $posts; JOINED_TEAM_V41; $profiles; SIDEBAR_TEAM_V37;
             $drafts,
             $files,
             $order,
@@ -1096,6 +1099,16 @@ pub(super) const MIGRATIONS: &[Migration] = &[
             COMPOSER_RECENT_SCHEDULE, SCHEDULE_ATTEMPT
         ),
     },
+    Migration {
+        statements: &[
+            "ALTER TABLE channel_profile ADD COLUMN time_zone TEXT CHECK (length(time_zone) BETWEEN 1 AND 256)",
+        ],
+        objects: &reaction_event_objects!(
+            @profiles CHANNEL_PROFILE_V55; POSTS_V54; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
+            COMPOSER_RECENT_SCHEDULE, SCHEDULE_ATTEMPT
+        ),
+    },
 ];
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();
@@ -1135,6 +1148,7 @@ const RECENT_EMOJI: &str = include_str!("migrations/0042_recent_emoji.sql");
 const RECENT_EMOJI_IDENTITY: &str = "CREATE UNIQUE INDEX recent_emoji_identity ON recent_emoji(emoji_id IS NOT NULL, coalesce(emoji_id, name))";
 const JOINED_TEAM_V41: &str = include_str!("migrations/0041_joined_team_schema.sql");
 const TEAM_COMMAND_CATALOG: &str = include_str!("migrations/0040_team_command_catalog.sql");
+const CHANNEL_PROFILE_V55: &str = include_str!("migrations/0055_channel_profile_schema.sql");
 const CHANNEL_PROFILE_V39: &str = include_str!("migrations/0039_channel_profile_schema.sql");
 const CONVERSATION_VISIBILITY: &str = include_str!("migrations/0038_conversation_visibility.sql");
 const VISIBILITY_VERSION_INDEX: &str =

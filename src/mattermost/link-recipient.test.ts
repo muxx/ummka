@@ -32,6 +32,7 @@ const row = {
   remote_id: "r".repeat(26),
   props: { RemoteUsername: "alex" },
   delete_at: 2,
+  timezone: { useAutomaticTimezone: "false", manualTimezone: "UTC" },
 };
 const known = channelProfile({ id, username: name });
 const saved = () =>
@@ -67,6 +68,7 @@ test.each([
       username: name,
       remoteUsername: "alex",
       deleteAt: 2,
+      timeZone: "UTC",
     });
     expect(result).not.toHaveProperty("email");
     expect(local).toHaveBeenCalledTimes(target.kind === "username" ? 1 : 0);

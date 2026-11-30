@@ -75,7 +75,7 @@ function strictlyNewer(first: ChannelProfile, second: ChannelProfile) {
   );
 }
 
-function withLatestName(row: ChannelProfile, other: ChannelProfile) {
+function withLatestObservedFields(row: ChannelProfile, other: ChannelProfile) {
   if (
     row.updateAt === null ||
     row.updateAt !== other.updateAt ||
@@ -83,8 +83,8 @@ function withLatestName(row: ChannelProfile, other: ChannelProfile) {
     BigInt(row.nameObservation ?? "0") >= BigInt(other.nameObservation)
   )
     return row;
-  const { firstName, lastName, nameObservation } = other;
-  return { ...row, firstName, lastName, nameObservation };
+  const { firstName, lastName, timeZone, nameObservation } = other;
+  return { ...row, firstName, lastName, timeZone, nameObservation };
 }
 
 function canReplaceWithSaved(
@@ -204,9 +204,12 @@ export function createWarmAuthorProfiles() {
                 !canReplaceWithSaved(prior, candidate, pending.saved.get(id)))
             ) {
               if (prior && candidate && prior.source !== "exact") {
-                // A known same-version name follows the device's dispatch
+                // Same-version observed fields follow the device's dispatch
                 // order even when this particular view has a newer full row.
-                const profile = withLatestName(prior.profile, candidate);
+                const profile = withLatestObservedFields(
+                  prior.profile,
+                  candidate,
+                );
                 if (profile !== prior.profile) {
                   rows.set(id, { ...prior, profile });
                   replaced = true;
@@ -225,7 +228,7 @@ export function createWarmAuthorProfiles() {
                   : {
                       profile:
                         prior && source !== "exact"
-                          ? withLatestName(candidate, prior.profile)
+                          ? withLatestObservedFields(candidate, prior.profile)
                           : candidate,
                       source,
                       verifiedBy,

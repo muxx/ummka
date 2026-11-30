@@ -427,6 +427,7 @@ export async function checkGeneratedRequests(ports: string[]) {
       named.usernames.fixture === userId &&
         picture?.username === "fixture" &&
         picture.lastPictureUpdate === -23 &&
+        picture.timeZone === "Asia/Tokyo" &&
         !Object.hasOwn(named.usernames, "unknown"),
       "stored-profile-by-name",
     );

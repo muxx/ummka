@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { Configuration, ResponseError } from "../../vendor/mattermost/index.js";
+import { createSchedulingCalendar } from "./scheduling-calendar.ts";
 import { loadVisibleProfiles } from "./visible-profiles.ts";
 
 const id = (n: number) => String(n).padStart(26, "a");
@@ -138,4 +139,65 @@ test("cancels during a response without requesting the next batch or returning p
   ).rejects.toBe(reason);
   expect(onAbort).toHaveBeenCalledOnce();
   expect(visits).toHaveLength(1);
+});
+
+test("reads a DM participant's optional zone in the existing batch and transfers the selected instant to the calendar", async () => {
+  const zones = [
+    {
+      useAutomaticTimezone: "true",
+      automaticTimezone: "",
+      manualTimezone: "Europe/London",
+    },
+    {
+      useAutomaticTimezone: "true",
+      automaticTimezone: "Asia/Tokyo",
+      manualTimezone: "Europe/London",
+    },
+    {
+      useAutomaticTimezone: "false",
+      automaticTimezone: "Asia/Tokyo",
+      manualTimezone: "UTC",
+    },
+    { useAutomaticTimezone: "false", manualTimezone: "America/New_York" },
+    { useAutomaticTimezone: "false", manualTimezone: "Mars/Olympus" },
+    { useAutomaticTimezone: "false", manualTimezone: "+02:00" },
+    { useAutomaticTimezone: "false", manualTimezone: 45 },
+    undefined,
+  ];
+  const { config, visits } = fixture(() =>
+    Response.json(zones.map((timezone, n) => ({ ...row(n), timezone }))),
+  );
+  const ids = zones.map((_, n) => id(n));
+  const people = await loadVisibleProfiles(config, { ids, usernames: [] });
+  expect(visits).toEqual([{ path: "/Team/chat/api/v4/users/ids", keys: ids }]);
+  expect(people.map((person) => person.timeZone)).toEqual([
+    undefined,
+    "Asia/Tokyo",
+    "UTC",
+    "America/New_York",
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ]);
+  expect(people[0]).not.toHaveProperty("timeZone");
+
+  const calendar = createSchedulingCalendar("UTC");
+  const selected = Date.parse("2026-07-13T17:00:00Z");
+  expect(calendar.recipientTime(selected, people[0].timeZone)).toBeNull();
+  expect(calendar.recipientTime(selected, people[1].timeZone)).toEqual({
+    value: { year: 2026, month: 7, day: 14, hour: 2, minute: 0 },
+    otherDate: true,
+  });
+  expect(calendar.recipientTime(selected, people[2].timeZone)?.value.hour).toBe(
+    17,
+  );
+  const transition = ["2026-03-08T06:45Z", "2026-03-08T07:00Z"];
+  const wall = transition.map(
+    (at) => calendar.recipientTime(Date.parse(at), people[3].timeZone)?.value,
+  );
+  expect(wall).toEqual([
+    { year: 2026, month: 3, day: 8, hour: 1, minute: 45 },
+    { year: 2026, month: 3, day: 8, hour: 3, minute: 0 },
+  ]);
 });

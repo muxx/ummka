@@ -1,5 +1,6 @@
 import type { User } from "../../vendor/mattermost/index.js";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
+import { visibleProfileTimezone } from "./profile-timezone.ts";
 
 function textField(value: string | undefined) {
   if (value === undefined) return "";
@@ -47,6 +48,7 @@ export function channelProfile(user: User) {
   const names = profileNames(user);
   if (user.isBot !== undefined && typeof user.isBot !== "boolean")
     throw new TypeError("Invalid Mattermost bot flag.");
+  const timeZone = visibleProfileTimezone(user);
   return {
     ...names,
     position: textField(user.position),
@@ -59,6 +61,7 @@ export function channelProfile(user: User) {
     ),
     isBot: user.isBot === true,
     isGuest: textField(user.roles).split(" ").includes("system_guest"),
+    ...(timeZone && { timeZone }),
   };
 }
 

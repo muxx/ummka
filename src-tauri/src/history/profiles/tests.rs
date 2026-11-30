@@ -33,6 +33,7 @@ fn person(index: usize, time: Option<i64>) -> ChannelProfile {
         is_guest: true,
         remote_username: String::new(),
         name_observation: None,
+        time_zone: None,
     }
 }
 fn lookup(ids: &[&str], names: &[&str]) -> ProfileQuery {
@@ -164,7 +165,8 @@ fn names_follow_dispatch_order_per_author_across_two_connections_and_restarts() 
     let root = tempdir().unwrap();
     let mut a = open(root.path());
     let mut b = open(root.path());
-    let author = person(1, Some(100));
+    let mut author = person(1, Some(100));
+    author.time_zone = Some("Asia/Tokyo".into());
     let neighbor = person(2, Some(100));
     let unknown = person(3, None);
     store(&mut a, &[author.clone(), neighbor.clone(), unknown.clone()]).unwrap();
@@ -173,6 +175,7 @@ fn names_follow_dispatch_order_per_author_across_two_connections_and_restarts() 
     let mut hidden = author.clone();
     hidden.first_name.clear();
     hidden.last_name.clear();
+    hidden.time_zone = None;
     hidden.position.clear();
     hidden.username = "discarded-same-revision-change".into();
     let accepted = b.store_profiles(later, vec![hidden]).unwrap().remove(0);
@@ -186,6 +189,7 @@ fn names_follow_dispatch_order_per_author_across_two_connections_and_restarts() 
         .unwrap();
     assert_eq!(published[0].first_name, "");
     assert_eq!(published[0].last_name, "");
+    assert_eq!(published[0].time_zone, None);
     assert_eq!(published[0].name_observation, accepted.name_observation);
     drop((a, b));
 
@@ -197,6 +201,7 @@ fn names_follow_dispatch_order_per_author_across_two_connections_and_restarts() 
     assert_eq!(saved.name_observation, accepted.name_observation);
     assert_eq!(saved.first_name, "");
     assert_eq!(saved.last_name, "");
+    assert_eq!(saved.time_zone, None);
     assert_eq!(saved.username, author.username);
     assert_eq!(saved.position, author.position);
     assert_eq!(
@@ -209,6 +214,7 @@ fn names_follow_dispatch_order_per_author_across_two_connections_and_restarts() 
         .unwrap()
         .remove(0);
     assert_eq!(restored.first_name, author.first_name);
+    assert_eq!(restored.time_zone, author.time_zone);
     let observation = cold.begin_profile_load().unwrap();
     let mut renamed = author.clone();
     renamed.update_at = Some(101);
@@ -236,9 +242,11 @@ fn reports_the_accepted_row_when_an_older_revision_arrives_late() {
     let root = tempdir().unwrap();
     let mut first = open(root.path());
     let mut second = open(root.path());
-    let old = person(1, Some(100));
+    let mut old = person(1, Some(100));
+    old.time_zone = Some("Asia/Tokyo".into());
     let delayed = first.begin_profile_load().unwrap();
     let mut hidden = person(1, Some(101));
+    hidden.time_zone = Some("UTC".into());
     hidden.username = "new-login".into();
     hidden.first_name.clear();
     hidden.last_name.clear();
@@ -269,12 +277,14 @@ fn reports_the_accepted_row_when_an_older_revision_arrives_late() {
     same.first_name = old.first_name.clone();
     same.last_name = old.last_name.clone();
     same.position = "Same revision signed position".into();
+    same.time_zone = None;
     let same_result = first
         .store_profiles(earlier_same, vec![same.clone()])
         .unwrap()
         .remove(0);
     assert_eq!(same_result.first_name, "");
     assert_eq!(same_result.last_name, "");
+    assert_eq!(same_result.time_zone.as_deref(), Some("UTC"));
     assert_eq!(same_result.position, same.position);
     assert_eq!(same_result.name_observation, fresh.name_observation);
 
@@ -475,6 +485,47 @@ fn migrates_populated_format_38_and_preserves_its_profile_and_index() {
     let saved = open(root.path()).read_profiles(&query).unwrap();
     assert_eq!(saved.profiles[ME].first_name, "");
     assert_eq!(saved.profiles[ME].last_name, "");
+}
+
+#[test]
+fn migrates_populated_format_54_without_inventing_a_timezone() {
+    let root = tempdir().unwrap();
+    let previous = &MIGRATIONS[..54];
+    let mut old = HistoryDatabase::open_with(root.path(), URL, previous).unwrap();
+    let owner = old.restore(&account()).unwrap();
+    old.write(&owner, |tx| {
+        tx.execute(
+            "INSERT INTO channel_profile(id,username,first_name,last_name,nickname,position,update_at,is_bot,is_guest,remote_username,name_observation)
+             VALUES(?1,'reader','Known','Recipient','','Role',100,0,0,'',NULL)",
+            [ME],
+        )?;
+        Ok(())
+    }).unwrap();
+    drop(old);
+    let query = lookup(&[ME], &["reader"]);
+    let mut upgraded = open(root.path());
+    assert_eq!(upgraded.owner.generation, owner.generation);
+    let snapshot = upgraded.read_profiles(&query).unwrap();
+    assert_eq!(snapshot.usernames["reader"], ME);
+    let mut profile = snapshot.profiles[ME].clone();
+    assert_eq!(profile.first_name, "Known");
+    assert_eq!(profile.time_zone, None);
+    let legacy_payload = serde_json::to_value(&profile).unwrap();
+    assert!(legacy_payload.get("timeZone").is_none());
+    assert_eq!(
+        serde_json::from_value::<ChannelProfile>(legacy_payload).unwrap(),
+        profile
+    );
+    profile.time_zone = Some("UTC".into());
+    let accepted = store(&mut upgraded, &[profile]).unwrap().remove(0);
+    drop(upgraded);
+    assert!(matches!(
+        HistoryDatabase::open_with(root.path(), URL, previous),
+        Err(HistoryError::UnsupportedSchema)
+    ));
+    let saved = open(root.path()).read_profiles(&query).unwrap();
+    assert_eq!(saved.profiles[ME], accepted);
+    assert_eq!(saved.profiles[ME].time_zone.as_deref(), Some("UTC"));
 }
 
 #[test]

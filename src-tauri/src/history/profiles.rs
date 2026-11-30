@@ -21,6 +21,8 @@ pub struct ChannelProfile {
     pub remote_username: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name_observation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -44,20 +46,22 @@ pub(crate) struct ProfileLoad {
 }
 
 const BY_ID: &str = "SELECT id, username, first_name, last_name, nickname, position, update_at,
-    delete_at, last_picture_update, is_bot, is_guest, remote_username, name_observation FROM channel_profile WHERE id = ?1";
+    delete_at, last_picture_update, is_bot, is_guest, remote_username, name_observation, time_zone
+    FROM channel_profile WHERE id = ?1";
 const BY_NAME: &str = "SELECT id FROM channel_profile WHERE username = ?1 LIMIT 2";
 const UPSERT: &str = "INSERT INTO channel_profile(id, username, first_name, last_name, nickname, position,
-    update_at, delete_at, last_picture_update, is_bot, is_guest, remote_username, name_observation)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+    update_at, delete_at, last_picture_update, is_bot, is_guest, remote_username, name_observation, time_zone)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
     ON CONFLICT(id) DO UPDATE SET username=excluded.username, first_name=excluded.first_name,
     last_name=excluded.last_name, nickname=excluded.nickname, position=excluded.position,
     update_at=excluded.update_at, delete_at=excluded.delete_at, last_picture_update=excluded.last_picture_update,
     is_bot=excluded.is_bot, is_guest=excluded.is_guest, remote_username=excluded.remote_username,
-    name_observation=excluded.name_observation
+    name_observation=excluded.name_observation, time_zone=excluded.time_zone
     WHERE excluded.update_at IS NOT NULL
       AND (channel_profile.update_at IS NULL OR excluded.update_at > channel_profile.update_at)";
-const UPDATE_NAME: &str =
-    "UPDATE channel_profile SET first_name=?3,last_name=?4,name_observation=?5
+// Use the established profile observation order for fields that can change within one server revision.
+const UPDATE_OBSERVED_FIELDS: &str =
+    "UPDATE channel_profile SET first_name=?3,last_name=?4,name_observation=?5,time_zone=?6
     WHERE id=?1 AND update_at=?2 AND (name_observation IS NULL OR name_observation < ?5)";
 
 impl ChannelProfile {
@@ -71,6 +75,10 @@ impl ChannelProfile {
             && self
                 .last_picture_update
                 .is_none_or(|n| n.unsigned_abs() < (1_u64 << 53))
+            && self
+                .time_zone
+                .as_ref()
+                .is_none_or(|zone| (1..=256).contains(&zone.len()))
     }
 
     fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
@@ -90,6 +98,7 @@ impl ChannelProfile {
             name_observation: row
                 .get::<_, Option<i64>>(12)?
                 .map(|order| order.to_string()),
+            time_zone: row.get(13)?,
         })
     }
 }
@@ -122,7 +131,7 @@ impl AccountHistory {
         }
         self.write(|tx| {
             let mut insert = tx.prepare_cached(UPSERT)?;
-            let mut update_name = tx.prepare_cached(UPDATE_NAME)?;
+            let mut update_observed = tx.prepare_cached(UPDATE_OBSERVED_FIELDS)?;
             let mut by_id = tx.prepare_cached(BY_ID)?;
             let mut observed = Vec::with_capacity(rows.len());
             for mut profile in rows {
@@ -141,16 +150,18 @@ impl AccountHistory {
                     profile.is_guest,
                     profile.remote_username,
                     order,
+                    profile.time_zone,
                 ])?;
                 profile.name_observation = None;
                 if let (Some(revision), Some(order)) = (profile.update_at, order) {
                     if inserted != 0
-                        || update_name.execute(params![
+                        || update_observed.execute(params![
                             profile.id,
                             revision,
                             profile.first_name,
                             profile.last_name,
                             order,
+                            profile.time_zone,
                         ])? != 0
                     {
                         profile.name_observation = Some(order.to_string());
@@ -159,6 +170,7 @@ impl AccountHistory {
                         if accepted.update_at == Some(revision) {
                             profile.first_name = accepted.first_name;
                             profile.last_name = accepted.last_name;
+                            profile.time_zone = accepted.time_zone;
                             profile.name_observation = accepted.name_observation;
                         } else {
                             profile = accepted;
