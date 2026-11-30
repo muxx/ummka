@@ -16,7 +16,7 @@ import {
   PaneSizeToggle,
   PaneWidthNotice,
 } from "./PaneWidthControls.tsx";
-import { firstGrapheme } from "./profile-initials.ts";
+import { type TeamIconSource, TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import {
   type OwnPresence,
   type OwnPresenceSource,
@@ -36,6 +36,7 @@ type FrameLabels = {
 type FrameProps = {
   labels: FrameLabels;
   teamName: string;
+  teamIcon?: TeamIconSource;
   accountName: string;
   accountDescription?: string;
   accountPresence?: OwnPresenceSource;
@@ -142,6 +143,7 @@ function ChannelListIcon() {
 export function ChannelsFrame({
   labels,
   teamName,
+  teamIcon,
   accountName,
   accountDescription,
   accountPresence,
@@ -479,9 +481,7 @@ export function ChannelsFrame({
             aria-haspopup="dialog"
             title={teamName}
           >
-            <span className="channels-team__icon" aria-hidden="true">
-              {firstGrapheme(teamName)}
-            </span>
+            <TeamSidebarIcon name={teamName} source={teamIcon} />
             <span className="channels-team__name">{teamName}</span>
             <Chevron direction="down" />
           </button>
