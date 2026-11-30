@@ -28,14 +28,14 @@ pub(crate) struct DraftCollectionEntry {
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 struct CollectionFile {
-    name: String,
+    name: Option<String>,
     size: Option<String>,
 }
 
 impl From<SelectedFileSummary> for CollectionFile {
     fn from(file: SelectedFileSummary) -> Self {
         Self {
-            name: file.name,
+            name: Some(file.name),
             size: file.size.map(|size| size.to_string()),
         }
     }
@@ -153,7 +153,18 @@ fn merge(
         .map(|text| {
             (
                 (text.channel_id, text.root_id),
-                (text.message, text.edited_at, Vec::new()),
+                (
+                    text.message,
+                    text.edited_at,
+                    text.adopted
+                        .into_iter()
+                        .flat_map(|adopted| adopted.files)
+                        .map(|file| CollectionFile {
+                            name: file.name,
+                            size: file.size.map(|size| size.to_string()),
+                        })
+                        .collect::<Vec<_>>(),
+                ),
             )
         })
         .collect();
@@ -162,11 +173,9 @@ fn merge(
             .entry((selected.channel_id, selected.root_id))
             .or_default();
         entry.1 = entry.1.max(Some(selected.edited_at));
-        entry.2 = selected
-            .files
-            .into_iter()
-            .map(CollectionFile::from)
-            .collect();
+        entry
+            .2
+            .extend(selected.files.into_iter().map(CollectionFile::from));
     }
     let mut rows: Vec<_> = by_address
         .into_iter()

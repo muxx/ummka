@@ -42,6 +42,12 @@ export async function deliverAccountPost(
         ...(pending.files.length > 0 && {
           fileIds: pending.files.map((file) => file.id),
         }),
+        ...(pending.publication?.props !== undefined && {
+          props: pending.publication.props,
+        }),
+        ...(pending.publication?.priority !== undefined && {
+          metadata: { priority: pending.publication.priority },
+        }),
       },
     });
   } catch (error) {

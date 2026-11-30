@@ -42,7 +42,7 @@ const RESERVE_RETRY: &str = "INSERT INTO post_attempt(pending_id,attempt,prior_u
     ON CONFLICT(pending_id) DO UPDATE SET attempt=excluded.attempt,prior_uncertain=excluded.prior_uncertain,
         refusal_status=NULL,refusal_code=NULL,refusal_message=NULL";
 const RETRY_POST: &str = "UPDATE pending_post SET message=COALESCE(?2,message) WHERE pending_id=?1
-    RETURNING sequence,pending_id,channel_id,NULLIF(root_id,''),message,created_at,0,NULL,?3,NULL,NULL,NULL,0";
+    RETURNING sequence,pending_id,channel_id,NULLIF(root_id,''),message,created_at,0,NULL,?3,NULL,NULL,NULL,0,publication_fields";
 const DISMISS: &str = "DELETE FROM pending_post WHERE pending_id=?1
     AND COALESCE((SELECT attempt FROM post_attempt WHERE pending_id=?1),1)=?2
     AND NOT EXISTS(SELECT 1 FROM post_confirmation WHERE pending_id=?1)";

@@ -502,7 +502,13 @@ impl AccountHistory {
                         if target.root_id.is_none() {
                             // Even an unsaved editor needs a new revision after this deletion.
                             super::drafts::write_draft(
-                                tx, channel, &target.id, "", None, false, None,
+                                tx,
+                                channel,
+                                &target.id,
+                                super::drafts::DraftWrite {
+                                    content: super::drafts::DraftContentChange::Clear,
+                                    ..super::drafts::DraftWrite::default()
+                                },
                             )?;
                         }
                         Ok(OwnPostWrite::Removed)

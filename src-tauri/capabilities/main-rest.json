@@ -35,6 +35,7 @@
     "allow-read-draft-collection",
     "allow-read-working-drafts",
     "allow-clear-working-server-draft",
+    "allow-change-working-draft",
     "allow-open-draft-file-workspace",
     "allow-open-post-edit-files",
     "allow-close-post-edit-files",

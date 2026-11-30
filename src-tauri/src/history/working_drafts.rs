@@ -2,14 +2,15 @@
 use super::{
     AccountHistory, ComposerDraft, HistoryError,
     drafts::{
-        draft, empty_revision, read_row, root_key, text_drafts, validate_revision,
-        visible_draft_channel, write_draft,
+        AdoptedDraftContent, DraftContentChange, DraftWrite, draft, empty_revision, read_row,
+        root_key, text_drafts, validate_revision, visible_draft_channel, write_draft,
     },
     has_text,
+    pending::{MAX_FILES, PendingPostFile, file_adds_to_draft},
     server_drafts::{self, ServerDraft, ServerDraftState},
 };
 use crate::rest::is_mattermost_id;
-use rusqlite::{OptionalExtension, Transaction};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
 use serde::Serialize;
 use std::{collections::HashMap, fmt::Write};
 
@@ -28,7 +29,7 @@ pub(super) const LIST_SERVER_CONTENT: &str = concat!(
 );
 
 pub(super) const STORED_LOCAL: &str =
-    "SELECT message, revision, cleared_by_submission, command_pending, discarded_server
+    "SELECT message, revision, cleared_by_submission, command_pending, adopted_content, discarded_server
      FROM composer_draft WHERE channel_id=?1 AND root_id=?2";
 
 const PREVIEW_CHARACTERS: usize = 256;
@@ -47,6 +48,8 @@ struct DraftPreview {
     message: String,
     file_count: usize,
     edited_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    server_version: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -70,21 +73,71 @@ pub(crate) struct WorkingDraftDetail {
     server_version: Option<String>,
 }
 
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum WorkingDraftWrite {
+    Adopted { draft: ComposerDraft },
+    Cleared { draft: ComposerDraft },
+    Conflict,
+    Unsupported,
+}
+
+pub(crate) struct WorkingDraftRevision<'a> {
+    pub team: &'a str,
+    pub channel: &'a str,
+    pub root: Option<&'a str>,
+    pub local_revision: Option<&'a str>,
+}
+
+impl WorkingDraftRevision<'_> {
+    fn root_key(&self) -> Result<&str, HistoryError> {
+        let root = root_key(self.channel, self.root)?;
+        if !is_mattermost_id(self.team) {
+            return Err(HistoryError::InvalidDraft);
+        }
+        if let Some(revision) = self.local_revision {
+            validate_revision(revision)?;
+        }
+        Ok(root)
+    }
+}
+
+pub(crate) enum WorkingDraftChange<'a> {
+    AdoptServer(&'a str),
+    DiscardLocal,
+}
+
+fn validate_server_version(version: &str) -> Result<(), HistoryError> {
+    if version.len() != 64
+        || !version
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(HistoryError::InvalidDraft);
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub(crate) struct WorkingDraftFiles {
-    pub count: usize,
     pub edited_at: Option<i64>,
-    // None means at least one selected source has no server ID.
-    pub ready_ids: Option<Vec<String>>,
+    // A source without a successful upload still occupies a slot of its own.
+    pub selected_ids: Vec<Option<String>>,
 }
 
 impl WorkingDraftFiles {
-    fn compare_ids(&self) -> Option<&[String]> {
-        if self.count == 0 {
-            Some(&[])
-        } else {
-            self.ready_ids.as_deref()
-        }
+    fn additions<'a>(
+        &'a self,
+        adopted: &'a [PendingPostFile],
+    ) -> impl Iterator<Item = Option<&'a str>> + 'a {
+        self.selected_ids
+            .iter()
+            .map(Option::as_deref)
+            .filter(move |id| file_adds_to_draft(adopted, *id))
+    }
+
+    fn combined_count(&self, adopted: &[PendingPostFile]) -> usize {
+        adopted.len() + self.additions(adopted).count()
     }
 }
 
@@ -93,6 +146,7 @@ struct ListDraft {
     written: bool,
     local_message: String,
     local_edited_at: Option<i64>,
+    adopted: Option<AdoptedDraftContent>,
     discarded: Option<Vec<u8>>,
     files: WorkingDraftFiles,
     server: Option<ServerDraft>,
@@ -102,24 +156,35 @@ type Address = (String, Option<String>);
 
 fn choose(
     local: Option<&str>,
+    adopted: Option<&AdoptedDraftContent>,
     files: &WorkingDraftFiles,
     discarded: Option<&[u8]>,
     server: Option<&ServerDraft>,
 ) -> (WorkingDraftOrigin, bool) {
     let current_server =
         server.filter(|row| discarded.is_none_or(|previous| row.fingerprint() != previous));
-    let origin = if files.count != 0 || local.is_some_and(|message| !message.is_empty()) {
+    let origin = if adopted.is_some()
+        || !files.selected_ids.is_empty()
+        || local.is_some_and(|message| !message.is_empty())
+    {
         WorkingDraftOrigin::Local
     } else if local.is_none() && current_server.is_some() {
         WorkingDraftOrigin::Server
     } else {
         WorkingDraftOrigin::Empty
     };
+    let adopted_files = adopted.map_or(&[][..], |content| content.files.as_slice());
     let include_server = current_server.is_some_and(|row| {
         origin != WorkingDraftOrigin::Local
-            || !files.compare_ids().is_some_and(|ids| {
-                row.matches_local(local.unwrap_or_default(), ids.iter().map(String::as_str))
-            })
+            || files.selected_ids.iter().any(Option::is_none)
+            || !row.matches_local(
+                local.unwrap_or_default(),
+                adopted_files
+                    .iter()
+                    .map(|file| file.id.as_str())
+                    .chain(files.additions(adopted_files).flatten()),
+                adopted.map(|content| &content.fields),
+            )
     });
     (origin, include_server)
 }
@@ -129,11 +194,15 @@ fn preview(message: &str, count: usize, edited_at: Option<i64>) -> DraftPreview 
         message: message.chars().take(PREVIEW_CHARACTERS).collect(),
         file_count: count,
         edited_at,
+        server_version: None,
     }
 }
 
 fn server_preview(draft: &ServerDraft) -> DraftPreview {
-    preview(&draft.message, draft.file_ids.len(), Some(draft.update_at))
+    DraftPreview {
+        server_version: Some(fingerprint_id(&draft.fingerprint())),
+        ..preview(&draft.message, draft.file_ids.len(), Some(draft.update_at))
+    }
 }
 
 fn fingerprint_id(bytes: &[u8; 32]) -> String {
@@ -172,7 +241,7 @@ pub(crate) fn working_draft(
     let stored = tx
         .prepare_cached(STORED_LOCAL)?
         .query_row([channel, root], |row| {
-            Ok((read_row(row)?, row.get::<_, Option<Vec<u8>>>(4)?))
+            Ok((read_row(row)?, row.get::<_, Option<Vec<u8>>>(5)?))
         })
         .optional()?;
     let server = if server_state == ServerDraftState::Available {
@@ -182,6 +251,9 @@ pub(crate) fn working_draft(
     };
     let (origin, include_server) = choose(
         stored.as_ref().map(|(local, _)| local.message.as_str()),
+        stored
+            .as_ref()
+            .and_then(|(local, _)| local.adopted.as_ref()),
         files,
         stored
             .as_ref()
@@ -207,7 +279,111 @@ pub(crate) fn working_draft(
     })
 }
 
+fn apply_working_draft_change(
+    tx: &Transaction<'_>,
+    choice: &WorkingDraftRevision<'_>,
+    root: &str,
+    files: &WorkingDraftFiles,
+    change: WorkingDraftChange<'_>,
+) -> rusqlite::Result<WorkingDraftWrite> {
+    let WorkingDraftRevision {
+        team,
+        channel,
+        local_revision,
+        ..
+    } = *choice;
+    if !working_address_visible(tx, team, channel)? {
+        return Ok(WorkingDraftWrite::Conflict);
+    }
+    match change {
+        WorkingDraftChange::DiscardLocal => {
+            let current = draft(tx, channel, root)?;
+            if current.revision.as_deref() != local_revision
+                || current.command_pending
+                || (current.message.is_empty()
+                    && current.adopted.is_none()
+                    && files.selected_ids.is_empty())
+            {
+                return Ok(WorkingDraftWrite::Conflict);
+            }
+            let draft = write_draft(
+                tx,
+                channel,
+                root,
+                DraftWrite {
+                    cleared_by_submission: Some(false),
+                    content: DraftContentChange::Clear,
+                    ..DraftWrite::default()
+                },
+            )?;
+            Ok(WorkingDraftWrite::Cleared { draft })
+        }
+        WorkingDraftChange::AdoptServer(version) => {
+            let current = working_draft(
+                tx,
+                team,
+                channel,
+                choice.root,
+                files,
+                server_drafts::state(tx, team)?,
+            )?;
+            if current.local.revision.as_deref() != local_revision
+                || current.local.command_pending
+                || current.server_version.as_deref() != Some(version)
+            {
+                return Ok(WorkingDraftWrite::Conflict);
+            }
+            let Some(server) = current.server_draft else {
+                return Ok(WorkingDraftWrite::Conflict);
+            };
+            let Some(content) = server.adoptable_content() else {
+                return Ok(WorkingDraftWrite::Unsupported);
+            };
+            if files.combined_count(&content.files) > MAX_FILES {
+                return Ok(WorkingDraftWrite::Conflict);
+            }
+            let draft = write_draft(
+                tx,
+                channel,
+                root,
+                DraftWrite {
+                    message: &server.message,
+                    discarded: Some(server.fingerprint()),
+                    content: DraftContentChange::Adopt(&content),
+                    ..DraftWrite::default()
+                },
+            )?;
+            Ok(WorkingDraftWrite::Adopted { draft })
+        }
+    }
+}
+
 impl AccountHistory {
+    pub(crate) fn change_working_draft<G>(
+        &mut self,
+        choice: WorkingDraftRevision<'_>,
+        files: &WorkingDraftFiles,
+        change: WorkingDraftChange<'_>,
+        claim: impl FnOnce(&Transaction<'_>) -> Result<Option<G>, HistoryError>,
+    ) -> Result<WorkingDraftWrite, HistoryError> {
+        let root = choice.root_key()?;
+        if let WorkingDraftChange::AdoptServer(version) = change {
+            validate_server_version(version)?;
+        }
+        let (result, _claim) =
+            self.database
+                .access(&self.owner, TransactionBehavior::Immediate, |tx| {
+                    let guard = claim(tx)?;
+                    let result = if guard.is_some() {
+                        apply_working_draft_change(tx, &choice, root, files, change)?
+                    } else {
+                        WorkingDraftWrite::Conflict
+                    };
+                    Ok((result, guard))
+                })?;
+        Ok(result)
+    }
+
     pub(crate) fn clear_working_server_draft(
         &mut self,
         team: &str,
@@ -216,18 +392,14 @@ impl AccountHistory {
         expected_local_revision: Option<&str>,
         server_version: &str,
     ) -> Result<bool, HistoryError> {
-        let root = root_key(channel, root)?;
-        if !is_mattermost_id(team)
-            || server_version.len() != 64
-            || !server_version
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        {
-            return Err(HistoryError::InvalidDraft);
-        }
-        if let Some(revision) = expected_local_revision {
-            validate_revision(revision)?;
-        }
+        let choice = WorkingDraftRevision {
+            team,
+            channel,
+            root,
+            local_revision: expected_local_revision,
+        };
+        let root = choice.root_key()?;
+        validate_server_version(server_version)?;
         self.write(|tx| {
             if server_drafts::state(tx, team)? != ServerDraftState::Available {
                 return Ok(false);
@@ -240,11 +412,21 @@ impl AccountHistory {
             if current.revision.as_deref() != expected_local_revision
                 || !current.message.is_empty()
                 || current.command_pending
+                || current.adopted.is_some()
                 || fingerprint_id(&fingerprint) != server_version
             {
                 return Ok(false);
             }
-            write_draft(tx, channel, root, "", Some(false), false, Some(fingerprint))?;
+            write_draft(
+                tx,
+                channel,
+                root,
+                DraftWrite {
+                    cleared_by_submission: Some(false),
+                    discarded: Some(fingerprint),
+                    ..DraftWrite::default()
+                },
+            )?;
             Ok(true)
         })
     }
@@ -265,6 +447,7 @@ pub(crate) fn working_drafts(
                     written: true,
                     local_message: text.message,
                     local_edited_at: text.edited_at,
+                    adopted: text.adopted,
                     ..ListDraft::default()
                 },
             )
@@ -290,6 +473,7 @@ pub(crate) fn working_drafts(
         .filter_map(|((channel_id, root_id), draft)| {
             let (origin, include_server) = choose(
                 draft.written.then_some(draft.local_message.as_str()),
+                draft.adopted.as_ref(),
                 &draft.files,
                 draft.discarded.as_deref(),
                 draft.server.as_ref(),
@@ -298,7 +482,12 @@ pub(crate) fn working_drafts(
             let server_has_content = server
                 .as_ref()
                 .is_some_and(|row| has_text(&row.message) || !row.file_ids.is_empty());
-            if !has_text(&draft.local_message) && draft.files.count == 0 && !server_has_content {
+            let adopted_files = draft
+                .adopted
+                .as_ref()
+                .map_or(&[][..], |content| content.files.as_slice());
+            let file_count = draft.files.combined_count(adopted_files);
+            if !has_text(&draft.local_message) && file_count == 0 && !server_has_content {
                 return None;
             }
             let server_alternative = server
@@ -309,7 +498,7 @@ pub(crate) fn working_drafts(
                 WorkingDraftOrigin::Server => server_preview(server.as_ref()?),
                 WorkingDraftOrigin::Local => preview(
                     &draft.local_message,
-                    draft.files.count,
+                    file_count,
                     draft.local_edited_at.max(draft.files.edited_at),
                 ),
                 WorkingDraftOrigin::Empty => preview("", 0, None),

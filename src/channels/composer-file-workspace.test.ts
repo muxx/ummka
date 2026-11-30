@@ -44,6 +44,8 @@ function fixture() {
     readDraftCollection: vi.fn<Native["readDraftCollection"]>(),
     readWorkingDraft: vi.fn<Native["readWorkingDraft"]>(),
     readWorkingDrafts: vi.fn<Native["readWorkingDrafts"]>(),
+    adoptWorkingServerDraft: vi.fn<Native["adoptWorkingServerDraft"]>(),
+    clearWorkingDraft: vi.fn<Native["clearWorkingDraft"]>(),
     choose: vi
       .fn<Native["choose"]>()
       .mockResolvedValue([{ kind: "added", file: selected }]),

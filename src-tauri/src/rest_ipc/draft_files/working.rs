@@ -1,23 +1,149 @@
 use super::{
-    DraftAddress, DraftFilesError, DraftSelection, EntryState, WorkspaceState, account,
+    DraftAddress, DraftFilesError, DraftSelection, EntryState, MAX_FILES, Session, Workspace,
+    WorkspaceState, account,
     bridge::FileSnapshot,
     collection::{read_draft_snapshot, selected},
+    with_workspace,
 };
 use crate::{
     history::{
-        ServerDraftState, draft_membership,
+        AccountHistory, HistoryError, ServerDraftState, draft_membership,
         working_drafts::{
-            WorkingDraftDetail, WorkingDraftFiles, WorkingDraftSummary, working_address_visible,
-            working_draft, working_drafts, working_server_state,
+            WorkingDraftChange, WorkingDraftDetail, WorkingDraftFiles, WorkingDraftRevision,
+            WorkingDraftSummary, WorkingDraftWrite, working_address_visible, working_draft,
+            working_drafts, working_server_state,
         },
     },
     rest::is_mattermost_id,
-    rest_ipc::server_drafts::DraftAddress as ReadAddress,
+    rest_ipc::{exchange::ExchangeError, server_drafts::DraftAddress as ReadAddress},
     sessions::AccountSessions,
 };
 use rusqlite::Transaction;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use tauri::{Manager, ResourceId, Runtime, Webview};
+use uuid::Uuid;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct DraftWriteRequest {
+    team_id: String,
+    address: ReadAddress,
+    expected_local_revision: Option<String>,
+    selected: Vec<Uuid>,
+    change: DraftChange,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum DraftChange {
+    AdoptServer { server_version: String },
+    DiscardLocal,
+}
+
+#[tauri::command]
+pub(crate) async fn change_working_draft<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    workspace: ResourceId,
+    request: DraftWriteRequest,
+) -> Result<WorkingDraftWrite, DraftFilesError> {
+    let account = account(&webview, rid)?;
+    write_in_workspace(
+        &account,
+        &webview.state::<AccountSessions>(),
+        workspace,
+        request,
+    )
+    .await
+}
+
+async fn write_in_workspace(
+    account: &Arc<Session>,
+    sessions: &AccountSessions,
+    workspace: ResourceId,
+    request: DraftWriteRequest,
+) -> Result<WorkingDraftWrite, DraftFilesError> {
+    let address = DraftAddress::new(
+        request.address.channel_id.clone(),
+        request.address.root_id.clone(),
+    )?;
+    if request.selected.len() > MAX_FILES {
+        return Err(DraftFilesError::InvalidDraft);
+    }
+    let connection = account.clone();
+    account
+        .with_history(sessions, move |history| {
+            Ok(with_workspace(&connection, workspace, |owner| {
+                write_owned_draft(history, &connection, owner, &address, request)
+            }))
+        })
+        .await
+        .map_err(DraftFilesError::from)??
+}
+
+pub(super) fn write_owned_draft(
+    history: &mut AccountHistory,
+    connection: &Session,
+    owner: &Workspace,
+    address: &DraftAddress,
+    request: DraftWriteRequest,
+) -> Result<WorkingDraftWrite, DraftFilesError> {
+    // Close can win after the lookup and leave an empty set that matches the request.
+    let mut state = owner.state.lock().unwrap();
+    if owner.lifetime.is_cancelled() {
+        return Err(DraftFilesError::Cancelled);
+    }
+    let selection = state.drafts.get(address);
+    if !selection
+        .into_iter()
+        .flat_map(|selection| selection.entries.iter().map(|entry| entry.id))
+        .eq(request.selected)
+    {
+        return Ok(WorkingDraftWrite::Conflict);
+    }
+    let files = selection.map(file_summary).unwrap_or_default();
+    let change = match &request.change {
+        DraftChange::AdoptServer { server_version } => {
+            WorkingDraftChange::AdoptServer(server_version)
+        }
+        DraftChange::DiscardLocal => WorkingDraftChange::DiscardLocal,
+    };
+    let result = history
+        .change_working_draft(
+            WorkingDraftRevision {
+                team: &request.team_id,
+                channel: &address.channel_id,
+                root: address.root_id.as_deref(),
+                local_revision: request.expected_local_revision.as_deref(),
+            },
+            &files,
+            change,
+            |tx| {
+                let membership = draft_membership(tx, &address.channel_id)?;
+                if selection.is_some_and(|selection| !selection.is_current(&membership)) {
+                    return Ok(None);
+                }
+                connection
+                    .open_resources()
+                    .map(Some)
+                    .map_err(|_| HistoryError::StaleOwner)
+            },
+        )
+        .map_err(ExchangeError::from)
+        .map_err(DraftFilesError::from)?;
+    if matches!(result, WorkingDraftWrite::Cleared { .. })
+        && let Some(selection) = state.drafts.remove(address)
+    {
+        selection.cancel();
+    }
+    Ok(result)
+}
 
 #[derive(Serialize)]
 #[serde(
@@ -39,9 +165,8 @@ pub(crate) enum WorkingDraftRead {
 
 fn file_summary(selection: &DraftSelection) -> WorkingDraftFiles {
     WorkingDraftFiles {
-        count: selection.entries.len(),
         edited_at: Some(selection.edited_at),
-        ready_ids: selection
+        selected_ids: selection
             .entries
             .iter()
             .map(|entry| match &entry.state {

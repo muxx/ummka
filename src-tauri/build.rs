@@ -57,6 +57,7 @@ fn main() {
         "read_draft_collection",
         "read_working_drafts",
         "clear_working_server_draft",
+        "change_working_draft",
         "open_draft_file_workspace",
         "open_post_edit_files",
         "close_post_edit_files",

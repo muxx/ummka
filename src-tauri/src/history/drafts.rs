@@ -1,7 +1,10 @@
-use super::{AccountHistory, HistoryError, server_drafts::matching_fingerprint};
+use super::{
+    AccountHistory, HistoryError, PendingPostFile, pending::PublicationFields,
+    server_drafts::matching_fingerprint,
+};
 use crate::rest::is_mattermost_id;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::HashMap;
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
@@ -13,6 +16,15 @@ pub struct ComposerDraft {
     pub cleared_by_submission: Option<bool>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub command_pending: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adopted: Option<AdoptedDraftContent>,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct AdoptedDraftContent {
+    pub files: Vec<PendingPostFile>,
+    #[serde(flatten)]
+    pub fields: PublicationFields,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -22,6 +34,8 @@ pub struct TextDraftListEntry {
     pub root_id: Option<String>,
     pub message: String,
     pub edited_at: Option<i64>,
+    #[serde(skip)]
+    pub adopted: Option<AdoptedDraftContent>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -40,7 +54,9 @@ pub enum DraftCommandAction {
     Release,
 }
 
-const READ: &str = "SELECT message, revision, cleared_by_submission, command_pending FROM composer_draft WHERE channel_id=?1 AND root_id=?2";
+const READ: &str =
+    "SELECT message, revision, cleared_by_submission, command_pending, adopted_content
+    FROM composer_draft WHERE channel_id=?1 AND root_id=?2";
 macro_rules! visible_draft_channel {
     () => {
         "EXISTS (SELECT 1 FROM joined_team WHERE team_id = ?1)
@@ -69,8 +85,8 @@ macro_rules! visible_draft_channel {
 pub(super) use visible_draft_channel;
 
 const LIST_TEXT_DRAFTS: &str = concat!(
-    "SELECT draft.channel_id, NULLIF(draft.root_id, ''), draft.message, draft.edited_at
-     FROM composer_draft AS draft WHERE draft.message <> '' AND ",
+    "SELECT draft.channel_id, NULLIF(draft.root_id, ''), draft.message, draft.edited_at, draft.adopted_content
+     FROM composer_draft AS draft WHERE (draft.message <> '' OR draft.adopted_content IS NOT NULL) AND ",
     visible_draft_channel!(),
     " ORDER BY draft.edited_at DESC, draft.channel_id, draft.root_id"
 );
@@ -82,16 +98,37 @@ const FILE_DRAFT_CHANNELS: &str = concat!(
        LEFT JOIN channel_membership_change AS membership USING (channel_id)"
 );
 const SAVE: &str =
-    "INSERT INTO composer_draft(channel_id, root_id, message, revision, cleared_by_submission, command_pending, edited_at, discarded_server)
+    "INSERT INTO composer_draft(channel_id, root_id, message, revision, cleared_by_submission, command_pending, edited_at, discarded_server, adopted_content)
     VALUES (?1, ?2, ?3, lower(hex(randomblob(16))), ?4, ?5,
-        CASE WHEN ?3 <> '' THEN CAST(unixepoch('subsec') * 1000 AS INTEGER) END, ?6)
+        CASE WHEN ?3 <> '' OR ?7 IS NOT NULL THEN CAST(unixepoch('subsec') * 1000 AS INTEGER) END, ?6, ?7)
     ON CONFLICT(channel_id, root_id) DO UPDATE SET message=excluded.message,
         revision=excluded.revision, cleared_by_submission=excluded.cleared_by_submission,
         command_pending=excluded.command_pending,
         discarded_server=coalesce(excluded.discarded_server, composer_draft.discarded_server),
-        edited_at=CASE WHEN composer_draft.message=excluded.message
-            THEN composer_draft.edited_at ELSE excluded.edited_at END
-    RETURNING message, revision, cleared_by_submission, command_pending";
+        adopted_content=CASE WHEN ?8 THEN excluded.adopted_content ELSE composer_draft.adopted_content END,
+        edited_at=CASE
+            WHEN NOT ?8 AND composer_draft.message=excluded.message THEN composer_draft.edited_at
+            WHEN NOT ?8 AND composer_draft.adopted_content IS NOT NULL
+                THEN CAST(unixepoch('subsec') * 1000 AS INTEGER)
+            ELSE excluded.edited_at END
+    RETURNING message, revision, cleared_by_submission, command_pending, adopted_content";
+
+pub(super) fn read_json<T: DeserializeOwned>(
+    row: &Row<'_>,
+    index: usize,
+) -> rusqlite::Result<Option<T>> {
+    row.get::<_, Option<String>>(index)?
+        .map(|data| {
+            serde_json::from_str(&data).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    index,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })
+        })
+        .transpose()
+}
 
 pub(super) fn read_row(row: &Row<'_>) -> rusqlite::Result<ComposerDraft> {
     Ok(ComposerDraft {
@@ -99,6 +136,7 @@ pub(super) fn read_row(row: &Row<'_>) -> rusqlite::Result<ComposerDraft> {
         revision: Some(row.get(1)?),
         cleared_by_submission: row.get(2)?,
         command_pending: row.get(3)?,
+        adopted: read_json(row, 4)?,
     })
 }
 
@@ -186,6 +224,7 @@ pub(crate) fn text_drafts(
                 root_id: row.get(1)?,
                 message: row.get(2)?,
                 edited_at: row.get(3)?,
+                adopted: read_json(row, 4)?,
             })
         })?
         .collect()
@@ -210,24 +249,47 @@ pub(super) fn validate_revision(revision: &str) -> Result<(), HistoryError> {
     }
 }
 
+#[derive(Default)]
+pub(super) enum DraftContentChange<'a> {
+    #[default]
+    Keep,
+    Adopt(&'a AdoptedDraftContent),
+    Clear,
+}
+
+#[derive(Default)]
+pub(super) struct DraftWrite<'a> {
+    pub message: &'a str,
+    pub cleared_by_submission: Option<bool>,
+    pub command_pending: bool,
+    pub discarded: Option<[u8; 32]>,
+    pub content: DraftContentChange<'a>,
+}
+
 pub(super) fn write_draft(
     tx: &Transaction<'_>,
     channel: &str,
     root: &str,
-    message: &str,
-    cleared_by_submission: Option<bool>,
-    command_pending: bool,
-    discarded: Option<[u8; 32]>,
+    write: DraftWrite<'_>,
 ) -> rusqlite::Result<ComposerDraft> {
+    let adopted = match write.content {
+        DraftContentChange::Adopt(content) => Some(
+            serde_json::to_string(content)
+                .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?,
+        ),
+        _ => None,
+    };
     tx.query_row(
         SAVE,
         params![
             channel,
             root,
-            message,
-            cleared_by_submission,
-            command_pending,
-            discarded.as_ref().map(|bytes| bytes.as_slice())
+            write.message,
+            write.cleared_by_submission,
+            write.command_pending,
+            write.discarded.as_ref().map(|bytes| bytes.as_slice()),
+            adopted,
+            !matches!(write.content, DraftContentChange::Keep),
         ],
         read_row,
     )
@@ -266,7 +328,7 @@ impl AccountHistory {
         validate_revision(revision)?;
         self.write(|tx| {
             let current = draft(tx, channel, root)?;
-            if current.revision.as_deref() != Some(revision) {
+            if current.revision.as_deref() != Some(revision) || current.adopted.is_some() {
                 return Ok(DraftSave::Conflict(current));
             }
             let (message, cleared, pending) = match action {
@@ -285,12 +347,21 @@ impl AccountHistory {
                 _ => return Ok(DraftSave::Conflict(current)),
             };
             let discarded = if matches!(action, DraftCommandAction::Complete) {
-                matching_fingerprint(tx, channel, root, &current.message, [])?
+                matching_fingerprint(tx, channel, root, &current.message, [], None)?
             } else {
                 None
             };
             Ok(DraftSave::Saved(write_draft(
-                tx, channel, root, message, cleared, pending, discarded,
+                tx,
+                channel,
+                root,
+                DraftWrite {
+                    message,
+                    cleared_by_submission: cleared,
+                    command_pending: pending,
+                    discarded,
+                    ..DraftWrite::default()
+                },
             )?))
         })
     }
@@ -314,9 +385,9 @@ impl AccountHistory {
             }
             if current.revision.is_some() && current.message == message {
                 // This empty revision is the new starting point after rejoining, not a saved edit.
-                if message.is_empty()
-                    && current.revision.as_deref() != expected_revision
-                    && current.revision == empty_revision(tx, channel)?
+                if current.revision.as_deref() != expected_revision
+                    && (current.adopted.is_some()
+                        || (message.is_empty() && current.revision == empty_revision(tx, channel)?))
                 {
                     return Ok(DraftSave::Conflict(current));
                 }
@@ -325,19 +396,23 @@ impl AccountHistory {
             if current.revision.as_deref() != expected_revision {
                 return Ok(DraftSave::Conflict(current));
             }
-            let discarded = if message.is_empty() && !current.message.is_empty() {
-                matching_fingerprint(tx, channel, root, &current.message, [])?
-            } else {
-                None
-            };
+            let discarded =
+                if message.is_empty() && !current.message.is_empty() && current.adopted.is_none() {
+                    matching_fingerprint(tx, channel, root, &current.message, [], None)?
+                } else {
+                    None
+                };
             Ok(DraftSave::Saved(write_draft(
                 tx,
                 channel,
                 root,
-                message,
-                message.is_empty().then_some(false),
-                false,
-                discarded,
+                DraftWrite {
+                    message,
+                    cleared_by_submission: (message.is_empty() && current.adopted.is_none())
+                        .then_some(false),
+                    discarded,
+                    ..DraftWrite::default()
+                },
             )?))
         })
     }
