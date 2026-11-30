@@ -132,3 +132,164 @@ test("remount waits for a cancelled native preparation to release its subscripti
     "close_channel_observer",
   ]);
 });
+
+const ipc = vi.mocked(invoke);
+
+type Notice = Extract<ChannelEventNotice, { kind: "ownPostReminderReceipt" }>;
+const first: Notice = {
+  kind: "ownPostReminderReceipt",
+  receiptId: "a".repeat(26),
+  channelId: "c".repeat(26),
+  postId: "p".repeat(26),
+  teamName: "",
+  targetTime: 1_817_000_123,
+};
+
+function fixture() {
+  const subscriptions = new Map<
+    string,
+    { event: (packet: unknown) => void; close: () => void }
+  >();
+  const acknowledgements: string[] = [];
+  let sequence = 0;
+  ipc.mockImplementation(async (command, args) => {
+    if (command === "prepare_channel_observer") return String(++sequence);
+    const options = args as {
+      observer: string;
+      receipt: string;
+      events: { onmessage: (packet: unknown) => void };
+    };
+    if (command === "run_channel_observer")
+      return new Promise<void>((resolve) =>
+        subscriptions.set(options.observer, {
+          event: options.events.onmessage,
+          close: resolve,
+        }),
+      );
+    if (command === "close_channel_observer") {
+      subscriptions.get(options.observer)?.close();
+      return;
+    }
+    if (command === "acknowledge_channel_notice") {
+      acknowledgements.push(options.receipt);
+      return true;
+    }
+    if (command === "set_channel_observer_active") return;
+    throw Error(`Unexpected IPC command ${command}`);
+  });
+  return {
+    acknowledgements,
+    async send(
+      observer: string,
+      receipt: string,
+      notice: ChannelEventNotice,
+      generation = 0,
+    ) {
+      await vi.waitFor(() => expect(subscriptions.has(observer)).toBe(true));
+      subscriptions.get(observer)?.event({
+        kind: "notice",
+        notice,
+        receipt,
+        generation,
+      });
+    },
+  };
+}
+
+test("abandoned applications can replay while a completed reminder is deduplicated per account", async () => {
+  const native = fixture();
+  const observe = accountChannelEvents(1);
+  const cancelled = new AbortController();
+  let abandonedSignal: AbortSignal | undefined;
+  const applying = observe(async (_, signal) => {
+    abandonedSignal = signal;
+    await new Promise<void>((resolve) =>
+      signal.addEventListener("abort", () => resolve(), { once: true }),
+    );
+  }, cancelled.signal);
+  await native.send("1", "abandoned", first);
+  await vi.waitFor(() => expect(abandonedSignal).toBeDefined());
+  cancelled.abort();
+  await applying;
+  expect(abandonedSignal?.aborted).toBe(true);
+  expect(native.acknowledgements).toEqual([]);
+
+  const replacement = new AbortController();
+  const apply = vi.fn().mockResolvedValue(undefined);
+  const observed = observe(apply, replacement.signal);
+  const second = { ...first, receiptId: "b".repeat(26) };
+  try {
+    await native.send("2", "replayed", first);
+    await vi.waitFor(() =>
+      expect(native.acknowledgements).toEqual(["replayed"]),
+    );
+    await native.send("2", "duplicate", first);
+    await native.send("2", "second", second);
+    await vi.waitFor(() =>
+      expect(native.acknowledgements).toEqual([
+        "replayed",
+        "duplicate",
+        "second",
+      ]),
+    );
+    expect(apply.mock.calls.map(([notice]) => notice)).toEqual([first, second]);
+  } finally {
+    replacement.abort();
+    await observed;
+  }
+
+  const peer = new AbortController();
+  const peerApply = vi.fn().mockResolvedValue(undefined);
+  const peerObserved = accountChannelEvents(2)(peerApply, peer.signal);
+  try {
+    await native.send("3", "peer", first);
+    await vi.waitFor(() => expect(peerApply).toHaveBeenCalledOnce());
+  } finally {
+    peer.abort();
+    await peerObserved;
+  }
+});
+
+test("a reminder packet from a previous foreground generation is discarded", async () => {
+  const native = fixture();
+  const controller = new AbortController();
+  const apply = vi.fn().mockResolvedValue(undefined);
+  let visibility = document.visibilityState;
+  const before = Object.getOwnPropertyDescriptor(document, "visibilityState");
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    get: () => visibility,
+  });
+  const observed = accountChannelEvents(1)(apply, controller.signal);
+  try {
+    await vi.waitFor(() =>
+      expect(ipc).toHaveBeenCalledWith(
+        "run_channel_observer",
+        expect.anything(),
+      ),
+    );
+    visibility = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+    visibility = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(() =>
+      expect(ipc).toHaveBeenCalledWith("set_channel_observer_active", {
+        rid: 1,
+        observer: "1",
+        generation: 2,
+        active: true,
+      }),
+    );
+    await native.send("1", "previous", first);
+    await native.send("1", "current", first, 2);
+    await vi.waitFor(() =>
+      expect(native.acknowledgements).toEqual(["current"]),
+    );
+    expect(apply).toHaveBeenCalledOnce();
+  } finally {
+    controller.abort();
+    await observed;
+    if (before) Object.defineProperty(document, "visibilityState", before);
+    else Reflect.deleteProperty(document, "visibilityState");
+  }
+});

@@ -68,6 +68,7 @@ import { checkCollectionRemoval } from "./post-collections.ts";
 import { checkPostContext } from "./post-context.ts";
 import { checkPostMutations } from "./post-mutations.ts";
 import { checkPostReactions } from "./post-reactions.ts";
+import { checkOwnReminderReceipts } from "./reminder-receipts.ts";
 import { checkResultTraversal } from "./result-traversal.ts";
 import { checkScheduleAttempt } from "./schedule-attempt.ts";
 import { checkScheduledPosts } from "./scheduled-posts.ts";
@@ -1265,6 +1266,9 @@ export async function checkGeneratedRequests(ports: string[]) {
       withVisibleTestWindow(() =>
         checkOwnDraftEvents(origin, userId, "b".repeat(26)),
       ),
+    );
+    await fixtureStep("own-reminder-receipts", () =>
+      withVisibleTestWindow(() => checkOwnReminderReceipts(origin, userId)),
     );
     await fixtureStep("stored-synced-drafts", () =>
       checkStoredSyncedDrafts(`${origin}/synced-drafts`, userId, observed),

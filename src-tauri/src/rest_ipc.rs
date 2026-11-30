@@ -375,6 +375,16 @@ pub(crate) fn seed_check_sessions(
                 "fixture-draft-event-peer",
             ),
             (
+                &format!("{root}/reminder-receipt-window"),
+                "Abc01234567890123456789012",
+                "fixture-reminder-receipt-owner",
+            ),
+            (
+                &format!("{root}/reminder-receipt-peer"),
+                "bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "fixture-reminder-receipt-peer",
+            ),
+            (
                 &format!("{root}/inbox-window"),
                 "ffffffffffffffffffffffffff",
                 "fixture-browser-action",

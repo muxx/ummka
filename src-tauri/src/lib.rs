@@ -17,6 +17,7 @@ mod ipc_test;
 pub mod models;
 mod native_http;
 mod pdf;
+mod post_reminder_target;
 pub mod realtime;
 pub mod registry;
 mod registry_ipc;
