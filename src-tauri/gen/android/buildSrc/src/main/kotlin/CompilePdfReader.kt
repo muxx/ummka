@@ -34,13 +34,7 @@ abstract class CompilePdfReader : DefaultTask() {
         val generated = output.get().asFile
         generated.deleteRecursively()
         for (abi in libDir.listFiles()!!.filter(File::isDirectory)) {
-            val arch = when (abi.name) {
-                "arm64-v8a" -> "aarch64-linux-android"
-                "armeabi-v7a" -> "armv7a-linux-androideabi"
-                "x86" -> "i686-linux-android"
-                "x86_64" -> "x86_64-linux-android"
-                else -> error("Unsupported PDF reader ABI ${abi.name}")
-            }
+            val arch = ndkTarget(abi.name)
             val options = listOf(clang.absolutePath, "-I", rasterHeader.get().asFile.parent, "--target=$arch${minSdk.get()}", "-std=c11", "-D_GNU_SOURCE",
                 "-Wall", "-Wextra", "-Wconversion", "-Werror", "-fPIC", "-O2", "-fstack-protector-strong",
                 "-D_FORTIFY_SOURCE=2", "-fvisibility=hidden", "-I", headers.get().asFile.absolutePath, source.get().asFile.absolutePath)
@@ -54,4 +48,13 @@ abstract class CompilePdfReader : DefaultTask() {
             }
         }
     }
+}
+
+
+internal fun ndkTarget(abi: String): String = when (abi) {
+    "arm64-v8a" -> "aarch64-linux-android"
+    "armeabi-v7a" -> "armv7a-linux-androideabi"
+    "x86" -> "i686-linux-android"
+    "x86_64" -> "x86_64-linux-android"
+    else -> error("Unsupported Android native reader ABI $abi")
 }

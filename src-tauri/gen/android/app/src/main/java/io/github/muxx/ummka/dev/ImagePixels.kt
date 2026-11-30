@@ -17,7 +17,7 @@ import kotlin.math.sqrt
 private const val OUTPUT_PIXELS = 1048576
 private const val SOURCE_PIXELS = 33177600
 private const val CARD_BYTES = 16L * 1024 * 1024
-private val cardTypes = setOf("image/png", "image/jpeg", "image/gif", "image/webp", "image/avif")
+private val cardTypes = setOf("image/png", "image/jpeg", "image/gif", "image/avif")
 private val pngEnd = byteArrayOf(0, 0, 0, 0, 73, 69, 78, 68, -82, 66, 96, -126)
 private val jpegEnd = byteArrayOf(-1, -39)
 

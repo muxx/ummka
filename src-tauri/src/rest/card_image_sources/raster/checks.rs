@@ -57,6 +57,53 @@ fn sizes(frame: &CardImageRaster, source: (u32, u32), output: (u32, u32)) {
     assert_eq!(frame.rgba.len(), (output.0 * output.1 * 4) as usize);
 }
 
+#[cfg(target_os = "android")]
+async fn check_webp_posters(
+    seen: &CardImageObservation<'_>,
+    cancel: &CancellationToken,
+) -> Check<()> {
+    let offset = seen.raster(image(21), 100, 100, cancel).await?.unwrap();
+    sizes(&offset, (48, 24), (48, 24));
+    for (x, y) in [(0, 0), (47, 23), (30, 16)] {
+        pixel(&offset, x, y, [0, 0, 0, 0], 0);
+    }
+    pixel(&offset, 13, 7, [223, 31, 45, 255], 2);
+    pixel(&offset, 29, 15, [10, 221, 70, 180], 2);
+    assert_eq!(offset.rgba[(15 * 48 + 29) * 4 + 3], 180);
+    let scaled = seen.raster(image(21), 24, 12, cancel).await?.unwrap();
+    sizes(&scaled, (48, 24), (24, 12));
+    pixel(&scaled, 5, 3, [0, 0, 0, 0], 0);
+    pixel(&scaled, 7, 4, [223, 31, 45, 255], 2);
+
+    let profile = seen.raster(image(22), 100, 100, cancel).await?.unwrap();
+    sizes(&profile, (16, 8), (16, 8));
+    for (x, y, color) in [
+        (2, 2, [238, 82, 54, 255]),
+        (10, 2, [0, 180, 115, 125]),
+        (2, 6, [0, 77, 226, 165]),
+        (10, 6, [214, 104, 194, 13]),
+    ] {
+        pixel(&profile, x, y, color, 1);
+        assert_eq!(
+            profile.rgba[((y * profile.width + x) * 4 + 3) as usize],
+            color[3]
+        );
+    }
+
+    let large = seen.raster(image(23), 4096, 4096, cancel).await?.unwrap();
+    sizes(&large, (7680, 4320), (1365, 768));
+    pixel(&large, 341, 192, [213, 99, 74, 128], 2);
+    assert_eq!(
+        large.rgba[((192 * large.width + 341) * 4 + 3) as usize],
+        128
+    );
+    let wide = seen.raster(image(24), 4096, 4096, cancel).await?.unwrap();
+    sizes(&wide, (4096, 512), (2896, 362));
+    pixel(&wide, 2000, 40, [36, 168, 212, 96], 2);
+    assert_eq!(wide.rgba[((40 * wide.width + 2000) * 4 + 3) as usize], 96);
+    Ok(())
+}
+
 async fn signed_cards(
     base: &str,
     password: &str,
@@ -155,15 +202,13 @@ async fn signed_cards(
     }
 
     for slot in [4, 5, 6, 7, 20] {
-        let frame = seen.raster(image(slot), 100, 100, &cancel).await;
-        if slot == 7 && legacy_android {
-            assert_eq!(frame, Err(CardImageRasterError::Invalid));
-        } else {
-            let frame = frame?.unwrap();
-            sizes(&frame, (48, 24), (48, 24));
-            pixel(&frame, 4, 4, [223, 31, 45, 255], 4);
-        }
+        let frame = seen.raster(image(slot), 100, 100, &cancel).await?.unwrap();
+        sizes(&frame, (48, 24), (48, 24));
+        pixel(&frame, 4, 4, [223, 31, 45, 255], 4);
     }
+
+    #[cfg(target_os = "android")]
+    check_webp_posters(&seen, &cancel).await?;
 
     // Both attachment representations keep their former frame header.
     const THUMB: &[u8] = include_bytes!(
@@ -302,7 +347,7 @@ async fn signed_cards(
         Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
     };
     let (cancelled, gated) = tokio::join!(
-        seen.raster_with(image(0), (100, 100), &request, fixture_transport, render),
+        seen.raster_with(image(7), (100, 100), &request, fixture_transport, render),
         abort,
     );
     gated?;

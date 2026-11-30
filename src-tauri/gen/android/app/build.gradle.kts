@@ -129,6 +129,23 @@ val prepareVerifier = tasks.register<PreparePdfiumVerifier>("preparePdfiumVerifi
     digest.set(requireNotNull(pdfiumLock.getProperty("verifier.$verifierPlatform")))
     executable.set(layout.buildDirectory.file("pdfium-verifier/$verifierName"))
 }
+val webpSupply = layout.projectDirectory.dir("../../../../vendor/card-webp-android")
+val webpLock = Properties().apply {
+    providers.fileContents(webpSupply.file("release.properties")).asText.get().reader().use { load(it) }
+}
+val webpSource = configurations.detachedConfiguration(
+    dependencies.create("webmproject.libwebp:libwebp:${webpLock.getProperty("libwebp.revision")}@tar.gz")
+).apply { isTransitive = false }
+val skcmsSource = configurations.detachedConfiguration(
+    dependencies.create("skia.skcms:skcms:${webpLock.getProperty("skcms.skiaRevision")}@tar.gz")
+).apply { isTransitive = false }
+val prepareWebp = tasks.register<PrepareCardWebp>("prepareCardWebp") {
+    supply.set(webpSupply)
+    webp.from(webpSource)
+    skcms.from(skcmsSource)
+    sources.set(layout.buildDirectory.dir("generated/card-webp/sources"))
+    assets.set(layout.buildDirectory.dir("generated/card-webp/assets"))
+}
 androidComponents.onVariants { variant ->
     val flavor = variant.productFlavors.single { it.first == "abi" }.second
     val abis = android.productFlavors.getByName(flavor).ndk.abiFilters.sorted()
@@ -158,6 +175,19 @@ androidComponents.onVariants { variant ->
         minSdk.set(variant.minSdk.apiLevel)
     }
     variant.sources.jniLibs!!.addGeneratedSourceDirectory(adapter, CompilePdfReader::output)
+    val webp = tasks.register<CompileCardWebp>("compile${variant.name.replaceFirstChar { it.uppercase() }}CardWebp") {
+        source.set(layout.projectDirectory.dir("src/main/webp"))
+        dependencies.set(prepareWebp.flatMap { it.sources })
+        rasterHeader.set(rootProject.layout.projectDirectory.file("../../native/pdf/Raster.h"))
+        ndk.set(androidComponents.sdkComponents.ndkDirectory)
+        sdkProperties.set(androidComponents.sdkComponents.ndkDirectory.map { it.file("source.properties") })
+        minSdk.set(variant.minSdk.apiLevel)
+        this.abis.set(abis)
+        verifyService.set(httpCheck && variant.buildType == "release")
+        output.set(layout.buildDirectory.dir("generated/card-webp/${variant.name}"))
+    }
+    variant.sources.jniLibs!!.addGeneratedSourceDirectory(webp, CompileCardWebp::output)
+    variant.sources.assets!!.addGeneratedSourceDirectory(prepareWebp, PrepareCardWebp::assets)
 
 }
 

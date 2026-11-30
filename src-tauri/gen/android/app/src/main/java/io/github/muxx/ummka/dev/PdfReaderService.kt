@@ -67,12 +67,18 @@ class PdfReaderService : Service() {
         override fun image(file: ParcelFileDescriptor, width: Int, height: Int, output: ParcelFileDescriptor, card: Boolean): String? =
             try {
                 file.use {
-                    ParcelFileDescriptor.AutoCloseOutputStream(output).buffered().use { sink ->
+                    output.use {
                         if (stopped) throw PdfFailure("closed")
                         // The shared Rust decoder holds its permit until the pipe is drained.
-                        writeImagePixels(file, width, height, sink, card)
-                        // Android 7 FilterOutputStream.close swallows IOException from flush.
-                        sink.flush()
+                        if (card && isCardWebp(file)) {
+                            CardWebp.write(file, width, height, output)
+                        } else {
+                            ParcelFileDescriptor.AutoCloseOutputStream(output).buffered().use { sink ->
+                                writeImagePixels(file, width, height, sink, card)
+                                // Android 7 FilterOutputStream.close swallows IOException from flush.
+                                sink.flush()
+                            }
+                        }
                     }
                 }
                 null
