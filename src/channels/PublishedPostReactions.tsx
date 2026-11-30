@@ -269,7 +269,7 @@ function ReactionToolbar({
           className="post-reaction-palette"
           aria-haspopup="dialog"
           aria-expanded={paletteOpen}
-          data-reaction-palette-open={paletteOpen || undefined}
+          data-post-tools-open={paletteOpen || undefined}
           aria-label={scope.text.add}
           data-tooltip={scope.text.add}
           aria-disabled={Boolean(blocked) || undefined}
@@ -596,7 +596,7 @@ function ReactionDetails({
               aria-label={scope.text.add}
               aria-haspopup="dialog"
               aria-expanded={paletteOpen}
-              data-reaction-palette-open={paletteOpen || undefined}
+              data-post-tools-open={paletteOpen || undefined}
               aria-disabled={Boolean(operation) || undefined}
               onClick={(event) => {
                 if (!operation)

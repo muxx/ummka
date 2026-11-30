@@ -1,6 +1,7 @@
 import {
   type ContextType,
   type KeyboardEvent,
+  type PointerEvent,
   type ReactNode,
   type Ref,
   useContext,
@@ -115,7 +116,7 @@ function AvailableActions({
         aria-haspopup="dialog"
         aria-controls={anchor ? `${id}-menu` : undefined}
         aria-expanded={Boolean(anchor)}
-        data-reaction-palette-open={ownsPalette || undefined}
+        data-post-tools-open={Boolean(anchor) || ownsPalette || undefined}
         aria-label={
           postTime
             ? `${scope.text.actions} · ${author}, ${postTime.label}`
@@ -125,7 +126,10 @@ function AvailableActions({
         onKeyDown={guardButtonActivation}
         onClick={(e) => {
           e.currentTarget.focus({ preventScroll: true });
-          scope.open(e.currentTarget);
+          scope.open(
+            e.currentTarget,
+            e.detail > 0 ? { x: e.clientX, y: e.clientY } : undefined,
+          );
         }}
       >
         <svg
@@ -231,6 +235,40 @@ function SaveButton({
   );
 }
 
+function continuePostMenuHover(
+  row: HTMLElement | null,
+  pointer: Scope["pointer"],
+) {
+  if (
+    !row ||
+    !pointer ||
+    document.documentElement.hasAttribute("data-keyboard-navigation") ||
+    !window.matchMedia("(hover: hover) and (pointer: fine)").matches
+  )
+    return;
+  // WebKit can hit-test the exposed row before it updates :hover on pointer movement.
+  if (!row.contains(document.elementFromPoint(pointer.x, pointer.y))) return;
+  row.setAttribute("data-post-pointer-return", "");
+  const hold = new AbortController();
+  const clear = () => {
+    row.removeAttribute("data-post-pointer-return");
+    hold.abort();
+  };
+  const untilInput = { capture: true, passive: true, signal: hold.signal };
+  for (const type of [
+    "pointermove",
+    "pointerdown",
+    "scroll",
+    "resize",
+    "keydown",
+  ])
+    window.addEventListener(type, clear, untilInput);
+  window.addEventListener("blur", clear, { signal: hold.signal });
+  document.documentElement.addEventListener("pointerleave", clear, {
+    signal: hold.signal,
+  });
+}
+
 function ActionDialog({
   anchor,
   author,
@@ -273,6 +311,7 @@ function ActionDialog({
   const waitingForBookmark = useRef(Boolean(bookmark.detail));
   const [bookmarkAnnouncement, setBookmarkAnnouncement] = useState("");
   const dismissed = useRef(false);
+  const pointer = useRef(scope.pointer);
   const copying = useRef(false);
   const title = useId();
   const { message, cards, attachments } = post;
@@ -312,6 +351,7 @@ function ActionDialog({
     sizeObserver.observe(modal);
     window.addEventListener("resize", position);
     return () => {
+      const wasDismissed = dismissed.current;
       dismissed.current = true;
       sizeObserver.disconnect();
       window.removeEventListener("resize", position);
@@ -319,10 +359,11 @@ function ActionDialog({
         modal.contains(document.activeElement) ||
         document.activeElement === document.body;
       modal.close();
-      if (!ownedFocus) return;
       queueMicrotask(() => {
+        if (!ownsRoute()) return;
+        if (wasDismissed) continuePostMenuHover(row, pointer.current);
         if (
-          !ownsRoute() ||
+          !ownedFocus ||
           (document.activeElement !== document.body &&
             document.activeElement !== anchor)
         )
@@ -359,6 +400,12 @@ function ActionDialog({
     },
     [anchor, close],
   );
+  function rememberPointer(event: PointerEvent<HTMLDialogElement>) {
+    pointer.current =
+      event.pointerType === "mouse"
+        ? { x: event.clientX, y: event.clientY }
+        : undefined;
+  }
   function dismiss() {
     dismissed.current = true;
     close(anchor);
@@ -396,7 +443,9 @@ function ActionDialog({
         event.preventDefault();
         dismiss();
       }}
+      onPointerMove={rememberPointer}
       onPointerDown={(event) => {
+        rememberPointer(event);
         if (event.target !== event.currentTarget || event.button !== 0) return;
         const bounds = event.currentTarget.getBoundingClientRect();
         if (

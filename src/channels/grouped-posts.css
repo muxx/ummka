@@ -159,18 +159,18 @@
     opacity: var(--timeline-tools-opacity, 0);
     pointer-events: var(--timeline-tools-pointer, none);
   }
-  /* The palette owns its source. Otherwise real keyboard focus takes
-     precedence over hover, while pointer focus alone cannot keep the tools. */
-  .timeline-post:has([data-reaction-palette-open]),
-  :root[data-keyboard-navigation]:not(:has([data-reaction-palette-open]))
+  /* An open message menu or palette owns its source. Keyboard focus and the
+     pointer regain ownership as soon as the dialog closes. */
+  .timeline-post:has([data-post-tools-open]),
+  :root[data-keyboard-navigation]:not(:has([data-post-tools-open]))
     .timeline-post:is(:focus-visible, :has(:focus-visible)),
-  :root:not(:has([data-reaction-palette-open])):not(
+  :root:not(:has([data-post-tools-open])):not(
       [data-keyboard-navigation]:has(
         .timeline-post:focus-visible,
         .timeline-post :focus-visible
       )
     )
-    .timeline-post:hover {
+    .timeline-post:is(:hover, [data-post-pointer-return]) {
     --timeline-tools-opacity: 1;
     --timeline-tools-pointer: auto;
   }
