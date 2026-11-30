@@ -1,0 +1,65 @@
+import { expect, test, vi } from "vitest";
+import { channelProfile } from "../mattermost/channel-profiles.ts";
+import * as markdown from "../mattermost/post-markdown-lexer.ts";
+import {
+  publishedMentionTarget,
+  visibleMentionNames,
+} from "./published-mentions.ts";
+import { publishedPostDocument } from "./published-post-document.ts";
+import { publishedPostExcerpt } from "./published-post-excerpt.ts";
+
+test("batches unique usernames from the same document shown by the renderer", () => {
+  const lex = vi.spyOn(markdown, "lexPostMarkdown");
+  try {
+    const root = {
+      message: "**@VERA** `@code`\n\n> - @build. @vera:remote @here",
+    };
+    const reply = {
+      message:
+        "| @vera | [@target](https://example.test) |\n| --- | --- |\n| @aria | x |",
+    };
+    expect(visibleMentionNames([root, reply])).toEqual({
+      usernames: ["aria", "build", "build.", "vera"],
+      handles: ["aria", "build.", "vera"],
+    });
+    expect(publishedPostExcerpt(publishedPostDocument(root))).toBe(
+      "@VERA @code @build. @vera:remote @here",
+    );
+    expect(lex).toHaveBeenCalledTimes(2);
+  } finally {
+    lex.mockRestore();
+  }
+});
+
+test("matches the full confirmed username first and keeps groups and special mentions distinct", () => {
+  const person = channelProfile({ id: "p".repeat(26), username: "vera" });
+  const punctuated = channelProfile({ id: "q".repeat(26), username: "vera-" });
+  const group = { id: "g".repeat(26), handle: "vera-" };
+  const groups = new Map([[group.handle, group]]);
+  const people = new Map([
+    [person.username, person],
+    [punctuated.username, punctuated],
+  ]);
+  const target = (handle: string) =>
+    publishedMentionTarget(
+      { kind: "mention", handle, text: `@${handle}` },
+      (name) => people.get(name),
+      (name) => groups.get(name),
+    );
+  expect(target("vera-.")).toEqual({
+    kind: "person",
+    handle: "vera-",
+    profile: punctuated,
+  });
+  people.delete("vera-");
+  expect(target("vera-.")).toEqual({
+    kind: "person",
+    handle: "vera",
+    profile: person,
+  });
+  expect(target("vera-else")).toBeUndefined();
+  expect(target("vera:remote")).toBeUndefined();
+  expect(target("here_")).toEqual({ kind: "special", handle: "here" });
+  people.set("vera", { ...person, deleteAt: 42 });
+  expect(target("vera-.")).toEqual({ kind: "group", handle: "vera-", group });
+});

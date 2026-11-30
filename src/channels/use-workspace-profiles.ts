@@ -17,17 +17,28 @@ type ProfileConnection = Pick<
   WorkspaceConnection,
   "lifetime" | "readSavedProfiles" | "refreshSavedProfiles"
 >;
+type ProfileQuery = VisibleProfileQuery & { mentions?: readonly string[] };
+const refusedAlias = Symbol("refused alias");
+type AliasObservation = string | null | typeof refusedAlias;
 export function useWorkspaceProfiles(
   connection: ProfileConnection,
-  query: VisibleProfileQuery,
+  query: ProfileQuery,
   online: boolean,
   sessionIssue: (issue: "session" | "unauthorized") => void,
   savedAuthorsPrepared = false,
 ) {
-  const key = JSON.stringify([query.ids, query.usernames]);
-  const keys = useMemo<VisibleProfileQuery>(() => {
-    const [ids, usernames]: [string[], string[]] = JSON.parse(key);
-    return { ids, usernames };
+  const key = JSON.stringify([
+    query.ids,
+    query.usernames,
+    query.mentions ?? [],
+  ]);
+  const { keys, mentionNames } = useMemo(() => {
+    const [ids, usernames, mentions]: [string[], string[], string[]] =
+      JSON.parse(key);
+    return {
+      keys: { ids, usernames: [...new Set([...usernames, ...mentions])] },
+      mentionNames: new Set(mentions),
+    };
   }, [key]);
   const authors = authorsFor(connection);
   const [owner] = useState(() => ({}));
@@ -36,12 +47,18 @@ export function useWorkspaceProfiles(
   const [result, setResult] = useState<{
     connection: ProfileConnection;
     aliases: ChannelProfile[];
+    observed: ReadonlyMap<string, AliasObservation>;
   } | null>(null);
   const aliases = useMemo(() => {
     if (result?.connection !== connection) return [];
     const names = new Set(keys.usernames);
-    return result.aliases.filter(({ username }) => names.has(username));
-  }, [connection, keys, result]);
+    return result.aliases.filter(({ id, username }) => {
+      if (!names.has(username)) return false;
+      if (!mentionNames.has(username)) return true;
+      const known = result.observed.get(username);
+      return known === id || (known === undefined && !online);
+    });
+  }, [connection, keys, result, mentionNames, online]);
   const select = useMemo(
     () => authors.select([...keys.ids, ...aliases.map(({ id }) => id)]),
     [authors, keys, aliases],
@@ -51,15 +68,23 @@ export function useWorkspaceProfiles(
     connection: ProfileConnection;
     online: boolean;
     names: Set<string>;
+    observed: Map<string, AliasObservation>;
   } | null>(null);
   useEffect(() => {
-    if (
-      !checked.current ||
-      checked.current.connection !== connection ||
-      checked.current.online !== online
-    )
-      checked.current = { connection, online, names: new Set<string>() };
-    const seen = checked.current;
+    const previous = checked.current;
+    const seen =
+      previous?.connection === connection && previous.online === online
+        ? previous
+        : {
+            connection,
+            online,
+            names: new Set<string>(),
+            observed:
+              previous?.connection === connection
+                ? previous.observed
+                : new Map<string, AliasObservation>(),
+          };
+    checked.current = seen;
     const controller = new AbortController();
     const { signal } = controller;
     const { ids, usernames } = keys;
@@ -68,6 +93,7 @@ export function useWorkspaceProfiles(
       if (!names.has(name)) seen.names.delete(name);
     const read = authors.begin(ids);
     let attempted = ids;
+    let attemptedNames: readonly string[] = [];
 
     function publishNames(rows: SavedProfiles) {
       // Only SQLite's current, unambiguous lookup can resolve a username.
@@ -75,7 +101,7 @@ export function useWorkspaceProfiles(
         const profile = rows.profiles[rows.usernames[name]];
         return profile?.username === name ? [profile] : [];
       });
-      setResult({ connection, aliases });
+      setResult({ connection, aliases, observed: new Map(seen.observed) });
     }
 
     async function load() {
@@ -97,12 +123,33 @@ export function useWorkspaceProfiles(
       };
       if (!missing.ids.length && !missing.usernames.length) return;
       attempted = missing.ids;
+      attemptedNames = missing.usernames;
       const refreshed = await connection.refreshSavedProfiles(missing, signal);
       if (signal.aborted) return;
       const returned = new Map(
         refreshed.map((profile) => [profile.id, profile]),
       );
       read.publish(missing.ids, (id) => returned.get(id), "server", seen);
+      const returnedNames = new Map(
+        refreshed.map(({ id, username }) => [username, id]),
+      );
+      for (const name of missing.usernames) {
+        seen.observed.delete(name);
+        seen.observed.set(name, returnedNames.get(name) ?? null);
+      }
+      // Retain recent negative confirmations across reopening and network changes.
+      for (const name of seen.observed.keys()) {
+        if (seen.observed.size <= 384) break;
+        if (!names.has(name)) seen.observed.delete(name);
+      }
+      if (missing.usernames.length) {
+        const observed = new Map(seen.observed);
+        setResult((prior) => ({
+          connection,
+          aliases: prior?.connection === connection ? prior.aliases : [],
+          observed,
+        }));
+      }
       attempted = ids;
       const rows = await connection.readSavedProfiles(keys);
       if (signal.aborted) return;
@@ -122,13 +169,19 @@ export function useWorkspaceProfiles(
       .catch((error) => {
         if (signal.aborted) return;
         const issue = workspaceFailure(error, "network");
-        if (issue === "forbidden")
+        if (issue === "forbidden") {
           read.publish(attempted, () => undefined, "server");
-        else if (issue === "unauthorized" || issue === "session") {
+          for (const name of attemptedNames)
+            seen.observed.set(name, refusedAlias);
+        } else if (issue === "unauthorized" || issue === "session") {
           authors.close();
           sessionIssue(issue);
         } else return;
-        setResult(null);
+        setResult({
+          connection,
+          aliases: [],
+          observed: new Map(seen.observed),
+        });
       })
       .finally(read.stop);
     return () => {
@@ -151,6 +204,16 @@ export function useWorkspaceProfiles(
       profiles[profile.id] = profile;
       usernames[profile.username] = profile.id;
     }
-    return { profiles, usernames };
-  }, [keys, aliases, selected]);
+    const unmatchedMentions =
+      online && mentionNames.size && result?.connection === connection
+        ? new Set(
+            [...mentionNames].filter(
+              (name) => result.observed.get(name) === null,
+            ),
+          )
+        : undefined;
+    return unmatchedMentions
+      ? { profiles, usernames, unmatchedMentions }
+      : { profiles, usernames };
+  }, [keys, aliases, selected, online, mentionNames, result, connection]);
 }

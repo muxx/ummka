@@ -94,6 +94,53 @@ test("decodes each complete character reference once, including HTML replacement
   ]);
 });
 
+test("recognizes only authored mentions in the published Markdown text", () => {
+  const mention = (literal: string) => ({
+    kind: "mention",
+    handle: literal.slice(1).toLowerCase(),
+    text: literal,
+  });
+  expect(
+    doc(
+      "(**@Vera**), @ops.queue... @all: @build:remote! " +
+        "mail@example.test admin@host \\@escaped &#64;entity `@code` " +
+        "[@linked](https://example.test/@target)\n\n```\n@block\n```",
+    ),
+  ).toEqual([
+    paragraph(
+      text("("),
+      { kind: "strong", children: [mention("@Vera")] },
+      text("), "),
+      mention("@ops.queue..."),
+      text(" "),
+      mention("@all"),
+      text(": "),
+      mention("@build:remote"),
+      text("! "),
+      {
+        kind: "linkLabel",
+        target: { kind: "mail", href: "mailto:mail@example.test" },
+        children: [text("mail@example.test")],
+      },
+      text(" admin@host @escaped @entity "),
+      { kind: "code", text: "@code" },
+      text(" "),
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: "https://example.test/@target" },
+        children: [text("@linked")],
+      },
+    ),
+    { kind: "codeBlock", language: null, text: "@block" },
+  ]);
+});
+
+test("keeps authored HTML anchor labels and code literal", () => {
+  const message =
+    '<a href="https://example.test">@vera</a> <code>@build</code>';
+  expect(doc(message)).toEqual([paragraph(text(message))]);
+});
+
 test("retains only the outer destination for an image description", () => {
   const message =
     "![a \\* b and \\&copy;](https://example.test/escaped) " +

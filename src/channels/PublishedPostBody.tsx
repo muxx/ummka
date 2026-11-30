@@ -21,6 +21,11 @@ import {
 import { CodeCopy, CodePreview } from "./PublishedCodeReader.tsx";
 import { PublishedInlineEmoji } from "./PublishedInlineEmoji.tsx";
 import {
+  type MentionProfiles,
+  PublishedMention,
+  PublishedMentionProfiles,
+} from "./PublishedMention.tsx";
+import {
   PublishedLinkNavigation,
   PublishedPostLink,
 } from "./PublishedPostLink.tsx";
@@ -124,6 +129,12 @@ function inlineNode(
   switch (node.kind) {
     case "text":
       return bodyText(node.text, clipText);
+    case "mention":
+      return clipText ? (
+        bodyText(node.text, true)
+      ) : (
+        <PublishedMention node={node} locale={locale} />
+      );
     case "emoji":
       return <PublishedInlineEmoji name={node.name} literal={node.text} />;
     case "code":
@@ -577,25 +588,29 @@ export const PublishedPostCards = memo(function PublishedPostCards({
   const images = useVisibleCardImages(host, post, cards);
   return (
     <PostReaderOrigin value={{ authorName, inThread }}>
-      <div className="published-post published-post-cards" ref={host}>
-        {cards.map((card, index) => (
-          <PublishedIntegrationCard
-            // biome-ignore lint/suspicious/noArrayIndexKey: The server orders cards and supplies no identity across edits.
-            key={index}
-            card={card}
-            index={index}
-            count={cards.length}
-            locale={locale}
-            images={images}
-          />
-        ))}
-      </div>
+      <PublishedMentionProfiles value={null}>
+        <div className="published-post published-post-cards" ref={host}>
+          {cards.map((card, index) => (
+            <PublishedIntegrationCard
+              // biome-ignore lint/suspicious/noArrayIndexKey: The server orders cards and supplies no identity across edits.
+              key={index}
+              card={card}
+              index={index}
+              count={cards.length}
+              locale={locale}
+              images={images}
+            />
+          ))}
+        </div>
+      </PublishedMentionProfiles>
     </PostReaderOrigin>
   );
 });
 
 export const PublishedPostBody = memo(function PublishedPostBody({
   message,
+  source,
+  mentionProfiles,
   highlight,
   locale,
   authorName,
@@ -603,11 +618,22 @@ export const PublishedPostBody = memo(function PublishedPostBody({
   inlineBlocks,
 }: {
   message: string;
+  source?: { message: string };
+  mentionProfiles?: MentionProfiles | null;
   highlight?: RegExp | null;
   locale: Locale;
   inlineBlocks?: boolean;
 } & ReaderOrigin) {
-  const document = useMemo(() => publishedPostDocument({ message }), [message]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The post is a cache key shared with mention discovery. Syntax depends only on its text.
+  const document = useMemo(
+    () =>
+      publishedPostDocument(
+        message.includes("@") && source?.message === message
+          ? source
+          : { message },
+      ),
+    [message],
+  );
   const body = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (
@@ -645,11 +671,21 @@ export const PublishedPostBody = memo(function PublishedPostBody({
     };
   }, [document, highlight]);
   if (!document.length) return null;
+  const contents = (
+    <div className="published-post" ref={body}>
+      {blocks(document, locale, { inlineBlocks })}
+    </div>
+  );
+  const profiles = source ? mentionProfiles : null;
   return (
     <PostReaderOrigin value={{ authorName, inThread }}>
-      <div className="published-post" ref={body}>
-        {blocks(document, locale, { inlineBlocks })}
-      </div>
+      {profiles === undefined ? (
+        contents
+      ) : (
+        <PublishedMentionProfiles value={profiles}>
+          {contents}
+        </PublishedMentionProfiles>
+      )}
     </PostReaderOrigin>
   );
 });

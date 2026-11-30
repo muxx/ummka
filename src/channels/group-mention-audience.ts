@@ -8,9 +8,12 @@ import {
 } from "./group-mention-scope.ts";
 
 type GroupContext = { id: string; groupConstrained?: boolean };
-type Policy = Parameters<typeof groupMentionScope>[0] & {
-  confirmNotifications: boolean;
-};
+type GroupPolicy = Parameters<typeof groupMentionScope>[0];
+type Policy = GroupPolicy & { confirmNotifications: boolean };
+type MentionGroups = ReturnType<typeof accountMentionGroups>;
+type ReferencedGroups =
+  | { kind: "ready"; groups: ReturnType<typeof matchGroupMentions> }
+  | { kind: "refresh-channel" | "refresh-team" };
 type Audience =
   | {
       kind: "ready";
@@ -18,17 +21,16 @@ type Audience =
     }
   | { kind: "refresh-channel" | "refresh-team" };
 
-export function readGroupMentionAudience(
-  account: ReturnType<typeof accountMentionGroups>,
+export function readVisibleMentionGroups(
+  account: MentionGroups,
   channel: GroupContext,
   team: GroupContext | null,
   candidates: readonly string[],
-  policy: Policy,
+  policy: GroupPolicy,
   signal?: AbortSignal,
-): Promise<Audience> {
+): Promise<ReferencedGroups> {
   return readDirectory(signal, async (request) => {
-    if (!candidates.length || !policy.confirmNotifications)
-      return { kind: "ready", groups: [] };
+    if (!candidates.length) return { kind: "ready", groups: [] };
     const scope = groupMentionScope(policy, channel, team);
     if (scope === "none") return { kind: "ready", groups: [] };
     if (
@@ -77,18 +79,46 @@ export function readGroupMentionAudience(
           )
         : [],
     ]);
-    const matches = matchGroupMentions(candidates, policy, {
-      scope,
-      directory,
-      associated,
-    });
-    if (!matches.length) return { kind: "ready", groups: [] };
+    return {
+      kind: "ready",
+      groups: matchGroupMentions(candidates, policy, {
+        scope,
+        directory,
+        associated,
+      }),
+    };
+  });
+}
+
+export async function readGroupMentionAudience(
+  account: MentionGroups,
+  channel: GroupContext,
+  team: GroupContext | null,
+  candidates: readonly string[],
+  policy: Policy,
+  signal?: AbortSignal,
+): Promise<Audience> {
+  if (!policy.confirmNotifications) {
+    signal?.throwIfAborted();
+    return { kind: "ready", groups: [] };
+  }
+  const matched = await readVisibleMentionGroups(
+    account,
+    channel,
+    team,
+    candidates,
+    policy,
+    signal,
+  );
+  if (matched.kind !== "ready") return matched;
+  if (!matched.groups.length) return { kind: "ready", groups: [] };
+  return readDirectory(signal, async (request) => {
     const counts = await request(({ signal }) =>
       account.readMentionGroupCounts(channel.id, signal),
     );
     return {
       kind: "ready",
-      groups: matches.map(({ id, handle }) => ({
+      groups: matched.groups.map(({ id, handle }) => ({
         handle,
         ...(counts.get(id) ?? { members: 0, timezones: 0 }),
       })),

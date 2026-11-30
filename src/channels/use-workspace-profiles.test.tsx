@@ -35,6 +35,84 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+test("a renamed user's retained SQLite alias cannot become an interactive mention", async () => {
+  const connection = account();
+  const pending = deferred<(typeof member)[]>();
+  connection.refreshSavedProfiles.mockReturnValue(pending.promise);
+  connection.readSavedProfiles.mockResolvedValue({
+    profiles: { [member.id]: member },
+    usernames: { member: member.id },
+  });
+  const query = { ids: [], usernames: [], mentions: ["member"] };
+  const view = renderHook(
+    (online: boolean) =>
+      useWorkspaceProfiles(connection, query, online, sessionIssue),
+    { initialProps: false },
+  );
+  await waitFor(() =>
+    expect(view.result.current.usernames).toEqual({ member: member.id }),
+  );
+  view.rerender(true);
+  expect(view.result.current.usernames).toEqual({});
+  await waitFor(() =>
+    expect(connection.refreshSavedProfiles).toHaveBeenCalledOnce(),
+  );
+  // The online lookup omits the old name, while SQLite still has that alias.
+  await act(async () => pending.resolve([]));
+  expect(view.result.current.usernames).toEqual({});
+  view.rerender(false);
+  await waitFor(() =>
+    expect(connection.readSavedProfiles).toHaveBeenCalledTimes(4),
+  );
+  expect(view.result.current.usernames).toEqual({});
+
+  const replacement = channelProfile({
+    id: "r".repeat(26),
+    username: "member",
+  });
+  connection.refreshSavedProfiles.mockResolvedValue([replacement]);
+  connection.readSavedProfiles.mockResolvedValue({
+    profiles: { [replacement.id]: replacement },
+    usernames: { member: replacement.id },
+  });
+  view.rerender(true);
+  await waitFor(() =>
+    expect(view.result.current.usernames).toEqual({ member: replacement.id }),
+  );
+});
+
+test("a late signed username result cannot appear under another account", async () => {
+  const first = account();
+  const second = account();
+  const firstRead = deferred<(typeof member)[]>();
+  const secondRead = deferred<(typeof member)[]>();
+  const replacement = { ...member, id: "r".repeat(26) };
+  const query = { ids: [], usernames: [], mentions: ["member"] };
+  first.readSavedProfiles.mockResolvedValue(rows);
+  second.readSavedProfiles.mockResolvedValue({
+    profiles: { [replacement.id]: replacement },
+    usernames: { member: replacement.id },
+  });
+  first.refreshSavedProfiles.mockReturnValue(firstRead.promise);
+  second.refreshSavedProfiles.mockReturnValue(secondRead.promise);
+  const view = renderHook(
+    (connection) => useWorkspaceProfiles(connection, query, true, sessionIssue),
+    { initialProps: first },
+  );
+  await waitFor(() =>
+    expect(first.refreshSavedProfiles).toHaveBeenCalledOnce(),
+  );
+  view.rerender(second);
+  const firstSignal = first.refreshSavedProfiles.mock.calls[0][1];
+  expect(firstSignal.aborted).toBe(true);
+  await act(async () => firstRead.resolve([member]));
+  expect(view.result.current.usernames).toEqual({});
+  await act(async () => secondRead.resolve([replacement]));
+  await waitFor(() =>
+    expect(view.result.current.usernames).toEqual({ member: replacement.id }),
+  );
+});
+
 test("keeps only shared sidebar identities while the next timeline loads and adopts a subsequent removal", async () => {
   const connection = account();
   let publish!: (next: SavedProfiles) => void;

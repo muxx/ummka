@@ -38,6 +38,7 @@ export function compactPostText(
     for (const node of nodes) {
       switch (node.kind) {
         case "text":
+        case "mention":
         case "imageDescription":
           write(node.text, styles);
           break;
