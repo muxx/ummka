@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { Configuration } from "../../vendor/mattermost/index.js";
+import { weeklyScheduleUnavailableReason } from "./account-scheduled-posts.ts";
 import {
   postEditWindow,
   workspaceServerPolicy,
@@ -58,6 +59,7 @@ test("projects display and mention policy from the old config and license endpoi
     lockNameFormat: false,
     userStatusesEnabled: false,
     scheduledPostsEnabled: false,
+    recurringScheduledPostsEnabled: false,
     hideGuestTags: false,
     sharedChannelDMs: true,
     dmRecipientScope: "team",
@@ -102,6 +104,51 @@ test.each([
     expect(fetchApi).toHaveBeenCalledTimes(2);
   },
 );
+
+test.each(["true", "false", undefined, true, null, "TRUE"])(
+  "projects the weekly flag %s from the same signed policy read",
+  async (flag) => {
+    const fetchApi = vi.fn<typeof fetch>(async (url) =>
+      Response.json(
+        String(url).includes("/config/")
+          ? { ScheduledPosts: "true", FeatureFlagRecurringScheduledPosts: flag }
+          : { IsLicensed: "false" },
+      ),
+    );
+    const policy = await loadWorkspaceServerPolicy(
+      new Configuration({ basePath, fetchApi }),
+    );
+    expect(policy.recurringScheduledPostsEnabled).toBe(flag === "true");
+    expect(policy.scheduledPostsEnabled).toBe(false);
+    expect(fetchApi).toHaveBeenCalledTimes(2);
+  },
+);
+
+test("the weekly selector and signed actions use the same current composer restrictions", () => {
+  const allowed = workspaceServerPolicy(
+    { ScheduledPosts: "true", FeatureFlagRecurringScheduledPosts: "true" },
+    { IsLicensed: "true" },
+  );
+  expect(
+    weeklyScheduleUnavailableReason(allowed, { hasFiles: false }),
+  ).toBeNull();
+  // The selector also receives files chosen in the editor before any upload.
+  expect(weeklyScheduleUnavailableReason(allowed, { hasFiles: true })).toBe(
+    "files",
+  );
+  expect(
+    weeklyScheduleUnavailableReason(allowed, {
+      hasFiles: false,
+      type: "burn_on_read",
+    }),
+  ).toBe("burnOnRead");
+  expect(
+    weeklyScheduleUnavailableReason(
+      { ...allowed, recurringScheduledPostsEnabled: false },
+      { hasFiles: false },
+    ),
+  ).toBe("recurrenceDisabled");
+});
 
 test("keeps a missing guest-tag flag unknown and accepts only exact wire booleans", async () => {
   let settings: Record<string, unknown> = {};

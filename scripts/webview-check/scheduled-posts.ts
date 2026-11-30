@@ -97,19 +97,16 @@ export async function checkScheduledPosts(
   );
   if (repeating) {
     // No repeat_type is a reschedule of the existing series. "" stops it.
-    const { repeatType: _type, repeatTimezone: _zone, ...reschedule } = dm;
     const retained = await account.updateScheduledPost({
-      ...reschedule,
+      ...dm,
       scheduledAt: scheduledTime + 9000,
     });
     check(
       retained.kind === "confirmed" && retained.post.repeatType === "weekly",
       "Omission ended the series",
     );
-    const stopped = await account.updateScheduledPost({
-      ...retained.post,
-      repeatType: "",
-      repeatTimezone: "",
+    const stopped = await account.updateScheduledPost(retained.post, {
+      recurrence: { kind: "stop" },
     });
     check(
       stopped.kind === "confirmed" && stopped.post.repeatType === "",

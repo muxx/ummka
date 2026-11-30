@@ -115,6 +115,8 @@ fn deserialize_present_bool<'de, D: Deserializer<'de>>(
 pub struct ServerPolicy {
     #[serde(default)]
     scheduled_posts_enabled: bool,
+    #[serde(default)]
+    recurring_scheduled_posts_enabled: bool,
     #[serde(default = "user_statuses_enabled_by_default")]
     user_statuses_enabled: bool,
     #[serde(

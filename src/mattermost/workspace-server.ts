@@ -86,6 +86,8 @@ export function loadWorkspaceConfiguration(
           policy: {
             ...policy,
             ScheduledPosts: data.ScheduledPosts,
+            FeatureFlagRecurringScheduledPosts:
+              data.FeatureFlagRecurringScheduledPosts,
             EnableFileAttachments:
               typeof data.EnableFileAttachments === "string"
                 ? data.EnableFileAttachments
