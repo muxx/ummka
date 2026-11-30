@@ -381,7 +381,9 @@ export async function launchWebview(
   assert.match(pid, /^\d+$/);
   if (runningPid !== undefined)
     assert.equal(pid, runningPid, "the Android viewer source process changed");
-  const launched = Date.now();
+  // Node subprocess timeouts take whole milliseconds.
+  const elapsedMillis = () => Math.floor(performance.now());
+  const launched = elapsedMillis();
   const idleBudget = 65_000;
   const viewerRun = expected === "viewer-started";
   const tracksProgress = viewerRun || expected === "browser-checked";
@@ -395,7 +397,11 @@ export async function launchWebview(
   const seenStages = new Set<string>();
   let browserStage = "no browser stage reported";
   const progress = () =>
-    [`after ${Date.now() - launched} ms`, browserStage, webviewProgress?.()]
+    [
+      `after ${elapsedMillis() - launched} ms`,
+      browserStage,
+      webviewProgress?.(),
+    ]
       .filter(Boolean)
       .join("; ");
   let output = "";
@@ -404,7 +410,7 @@ export async function launchWebview(
       cause,
     });
   while (true) {
-    const remaining = deadline - Date.now();
+    const remaining = deadline - elapsedMillis();
     if (remaining <= 0) throw timedOut();
     try {
       output = await adb.within(
@@ -420,7 +426,7 @@ export async function launchWebview(
       );
     } catch (error) {
       if (
-        Date.now() >= deadline &&
+        elapsedMillis() >= deadline &&
         error instanceof Error &&
         "killed" in error &&
         error.killed === true &&
@@ -432,7 +438,7 @@ export async function launchWebview(
     }
     // Chromium's native fatal log can precede both the Android exception and our result marker.
     assert.doesNotMatch(output, /FATAL EXCEPTION|\[[^\]\r\n]*\bFATAL:/u);
-    const now = Date.now();
+    const now = elapsedMillis();
     const result = /UMMKA_WEBVIEW_CHECK ([\w-]+)/u.exec(output);
     let latest = browserStage;
     for (const marker of output.matchAll(

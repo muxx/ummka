@@ -34,7 +34,8 @@ function runBrowserTimeline(
   expected = "browser-checked",
 ) {
   let now = 0;
-  t.mock.method(Date, "now", () => now);
+  t.mock.method(performance, "now", () => now);
+  t.mock.method(Date, "now", () => (now < 60_000 ? now : now - 30_000));
   return launchWebview(
     testAdb(async (...args) => {
       if (args[1] === "am") return "Status: ok";
@@ -152,7 +153,7 @@ test("waits through an ordinary Chromium error and accepts the actual marker", a
 
 test("a stalled launch reports the active browser step and fixture request", async (t) => {
   let now = 1_000;
-  t.mock.method(Date, "now", () => now);
+  t.mock.method(performance, "now", () => now);
   let checks = 0;
   async function adb(...args: string[]) {
     if (args[1] === "am") return "Status: ok";
@@ -300,7 +301,11 @@ setTimeout(() => process.exit(44), 5_000);
     );
     const realAdb = createAdb(executable, "emulator-test");
     let now = 0;
-    t.mock.method(Date, "now", () => now);
+    t.mock.method(performance, "now", () => now);
+    // The host adjusts wall time just before the last second of either budget.
+    t.mock.method(Date, "now", () =>
+      now < limit - 1_000 ? now : now - 30_000,
+    );
     const reads = [...timeline];
     let stalledPolls = 0;
     const adb: TimedAdb = Object.assign(
