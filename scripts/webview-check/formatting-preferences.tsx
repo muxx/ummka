@@ -201,17 +201,15 @@ export async function checkDesktopFormattingPreferences(
     const field = await fixtureStep("formatting-open-channel", async () => {
       flushSync(() => view.render(<App language="en" />));
       if (!cold) {
-        const needsTeam = await waitFor(() => {
-          if (ui.queryByRole("heading", { name: "Choose a team" })) return true;
+        const teamChoice = await waitFor(() => {
           if (
             channelField() ||
             ui.queryByRole("button", { name: "Town Square" })
           )
-            return false;
-          throw Error("The registered account did not open its workspace");
+            return null;
+          return ui.getByRole("button", { name: "Browser team" });
         });
-        if (needsTeam)
-          click(await ui.findByRole("button", { name: "Browser team" }));
+        if (teamChoice) click(teamChoice);
         if (!channelField()) click(await townRow());
       }
       return ui.findByRole<HTMLTextAreaElement>("textbox", {
