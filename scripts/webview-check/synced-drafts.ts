@@ -409,15 +409,25 @@ async function checkStoredSnapshot(
     );
     let updates = 0;
     const unsubscribe = account.subscribeToDraftChanges(() => updates++);
+    const observation: DraftObservation = {
+      updates: () => updates,
+      row: (channelId, rootId = null) =>
+        list
+          .getSnapshot(account, team)
+          ?.value?.drafts.find(
+            (entry) => entry.channelId === channelId && entry.rootId === rootId,
+          ),
+      reopen: () => list.reopen(account, team),
+    };
     try {
-      await checkAdoptedWorkingDraft(account, fresh, workspace, team, {
-        updates: () => updates,
-        row: (channelId) =>
-          list
-            .getSnapshot(account, team)
-            ?.value?.drafts.find((entry) => entry.channelId === channelId),
-        reopen: () => list.reopen(account, team),
-      });
+      await checkAdoptedWorkingDraft(
+        account,
+        fresh,
+        workspace,
+        team,
+        observation,
+      );
+      await checkRetainedDraftRemoval(fresh, workspace, team, observation);
     } finally {
       unsubscribe();
       closeList?.();
@@ -435,17 +445,18 @@ type DraftWorkspace = Awaited<ReturnType<Account["openDraftFileWorkspace"]>>;
 type ObservedDraft = Awaited<
   ReturnType<DraftWorkspace["readWorkingDrafts"]>
 >["drafts"][number];
+type DraftObservation = {
+  updates: () => number;
+  row: (channelId: string, rootId?: string | null) => ObservedDraft | undefined;
+  reopen: () => void;
+};
 
 async function checkAdoptedWorkingDraft(
   account: Account,
   other: Account,
   workspace: DraftWorkspace,
   team: string,
-  observation: {
-    updates: () => number;
-    row: (channelId: string) => ObservedDraft | undefined;
-    reopen: () => void;
-  },
+  observation: DraftObservation,
 ) {
   const location = { channelId: "f".repeat(26) };
   const displayed = (await workspace.readWorkingDraft(team, location)).draft;
@@ -671,6 +682,115 @@ async function checkRetainedPublication(account: Account) {
   );
 }
 
+async function checkRetainedDraftRemoval(
+  observer: Account,
+  workspace: DraftWorkspace,
+  team: string,
+  observation: DraftObservation,
+) {
+  const location = { channelId: "c".repeat(26), rootId: "w".repeat(26) };
+  const [unknown, described] = ["j".repeat(26), "i".repeat(26)];
+  const shown = (await workspace.readWorkingDraft(team, location)).draft;
+  check(shown?.serverVersion, "Missing attachment-only reply");
+  const adopted = await workspace.adoptWorkingServerDraft(
+    team,
+    location,
+    shown.local.revision,
+    shown.serverVersion,
+    [],
+  );
+  check(
+    adopted.kind === "adopted" &&
+      adopted.draft.adopted?.files.map(({ id }) => id).join() ===
+        [unknown, described].join(),
+    "Could not adopt the attachment-only reply",
+  );
+  const visible = () => observation.row(location.channelId, location.rootId);
+  await waitFor(() =>
+    check(
+      visible()?.fileCount === 2,
+      "The open list lost the currently adopted files",
+    ),
+  );
+  const before = observation.updates();
+  const updated = await workspace.removeRetainedWorkingDraftFile(
+    team,
+    location,
+    adopted.draft.revision,
+    [],
+    described,
+  );
+  check(
+    updated.kind === "updated" &&
+      updated.files.length === 0 &&
+      updated.draft.adopted?.files.length === 1 &&
+      updated.draft.adopted.files[0]?.id === unknown &&
+      updated.draft.adopted.files[0]?.name === null &&
+      updated.draft.adopted.files[0]?.size === null &&
+      JSON.stringify(updated.draft.adopted.props) ===
+        JSON.stringify({ clean: [0, false, null] }) &&
+      JSON.stringify(await observer.readDraft(location)) ===
+        JSON.stringify(updated.draft),
+    "The same signed operation must persist the remaining ready file and properties",
+  );
+  check(
+    observation.updates() === before + 1,
+    "Retained removal must notify once",
+  );
+  await waitFor(() =>
+    check(
+      visible()?.fileCount === 1,
+      "The open list kept the removed attachment",
+    ),
+  );
+  const stale = await workspace.removeRetainedWorkingDraftFile(
+    team,
+    location,
+    adopted.draft.revision,
+    [],
+    unknown,
+  );
+  check(stale.kind === "conflict", "An older revision removed another file");
+  const bad = await workspace
+    .removeRetainedWorkingDraftFile(
+      team,
+      location,
+      updated.draft.revision,
+      [],
+      "invalid",
+    )
+    .catch((error: unknown) => error);
+  check(
+    bad === "invalid_draft" && observation.updates() === before + 1,
+    "A conflict or invalid change notified the open list",
+  );
+  const empty = await workspace.removeRetainedWorkingDraftFile(
+    team,
+    location,
+    updated.draft.revision,
+    [],
+    unknown,
+  );
+  check(
+    empty.kind === "updated" &&
+      empty.draft.adopted === undefined &&
+      empty.files.length === 0 &&
+      (await observer.readWorkingDraft(team, location)).draft?.origin ===
+        "empty",
+    "Removing the final retained file did not clear the local reply",
+  );
+  check(
+    observation.updates() === before + 2,
+    "Final retained removal must notify once",
+  );
+  await waitFor(() =>
+    check(!visible(), "The open list kept the emptied reply"),
+  );
+  console.log(
+    "Signed retained draft removal notified the open list only after each confirmed update.",
+  );
+}
+
 export async function checkRestoredWorkingDrafts(
   basePath: string,
   userId: string,
@@ -695,9 +815,17 @@ async function checkWorkingDraftRestart(account: Account) {
     channelId,
     rootId: "y".repeat(26),
   });
+  const removed = await account.readWorkingDraft(team, {
+    channelId,
+    rootId: "w".repeat(26),
+  });
   check(
     list.server.kind === "available" &&
       list.drafts.length === 2 &&
+      removed.draft?.origin === "empty" &&
+      removed.draft.local.adopted === undefined &&
+      removed.draft.serverDraft === null &&
+      removed.files.length === 0 &&
       list.drafts.some(
         (row) =>
           row.rootId === rootId &&
