@@ -133,7 +133,7 @@ test("preserves the browse position and selection while a late page arrives duri
     name: "server_emoji_40",
   });
   const end = scroll.querySelector(
-    '[data-category="custom"] .composer-emoji-pagination',
+    '[data-category="custom"] .composer-emoji-edge',
   );
   if (!end) throw Error("Custom catalog boundary not mounted");
   await waitFor(() => expect(intersections.has(end)).toBe(true));
@@ -229,7 +229,7 @@ test("reads account history as recorded and applies the preferred tone without r
       .mockResolvedValue(),
     readCustomEmojiPage: vi
       .fn<ComposerEmojiAccount["readCustomEmojiPage"]>()
-      .mockResolvedValue({ kind: "disabled" }),
+      .mockResolvedValue({ kind: "ready", emoji: [] }),
     searchCustomEmoji: vi
       .fn<ComposerEmojiAccount["searchCustomEmoji"]>()
       .mockResolvedValue({ kind: "ready", emoji: [] }),
@@ -312,7 +312,7 @@ test("tone selection preserves the active glyph, query and draft until native co
       ),
     readCustomEmojiPage: vi
       .fn<ComposerEmojiAccount["readCustomEmojiPage"]>()
-      .mockResolvedValue({ kind: "disabled" }),
+      .mockResolvedValue({ kind: "ready", emoji: [] }),
     searchCustomEmoji: vi
       .fn<ComposerEmojiAccount["searchCustomEmoji"]>()
       .mockImplementation(async (term) => ({

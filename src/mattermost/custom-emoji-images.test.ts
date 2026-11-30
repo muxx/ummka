@@ -95,3 +95,50 @@ test("only successful images are retained and the byte budget releases older ima
   await read("a");
   expect(fetch.mock.calls.map(([id]) => id)).toEqual(["a", "a", "a", "b", "a"]);
 });
+
+test("reuses a displayed image URL and revokes it after eviction or account retirement", async () => {
+  const create = vi
+    .fn()
+    .mockReturnValueOnce("blob:first")
+    .mockReturnValueOnce("blob:second");
+  const revoke = vi.fn();
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = create;
+      static revokeObjectURL = revoke;
+    },
+  );
+  try {
+    const owner = new AbortController();
+    const image = new Blob([new Uint8Array(3 * 1024 * 1024)]);
+    const read = shareCustomEmojiImages(
+      async () => ({ kind: "found", image }),
+      owner.signal,
+    );
+    expect(read.borrow("a")).toBeUndefined();
+    await read("a");
+    const first = read.borrow("a");
+    if (!first) throw Error("The confirmed image was not cached");
+    first.release();
+    const reopened = read.borrow("a");
+    if (!reopened) throw Error("The confirmed image was not reused");
+    expect(reopened.url).toBe(first.url);
+    expect(create).toHaveBeenCalledExactlyOnceWith(image);
+    await read("b");
+    expect(read.borrow("a")).toBeUndefined();
+    expect(revoke).not.toHaveBeenCalled();
+    reopened.release();
+    reopened.release();
+    expect(revoke.mock.calls).toEqual([["blob:first"]]);
+
+    const second = read.borrow("b");
+    expect(second?.url).toBe("blob:second");
+    owner.abort();
+    expect(read.borrow("b")).toBeUndefined();
+    second?.release();
+    expect(revoke.mock.calls).toEqual([["blob:first"], ["blob:second"]]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
