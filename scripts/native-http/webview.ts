@@ -3790,8 +3790,17 @@ export function webviewServers(
       step === "reaction-profile-back-list" ||
       step === "reaction-profile-back-post"
     ) {
-      assert(pressWorkspaceBack);
-      if (!(await press(pressWorkspaceBack))) return;
+      const back = pressWorkspaceBack;
+      assert(back);
+      if (
+        !(await press(async () => {
+          // The cached card is visible while the exact lookup awaits local storage.
+          if (step === "reaction-profile-back-list")
+            await recipientWindow.waitForParticipantRead();
+          await back();
+        }))
+      )
+        return;
     } else if (
       step === "attachment-search-input" ||
       step === "attachment-search-submit"
