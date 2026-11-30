@@ -4899,6 +4899,40 @@ test("a visible archived counter opens the list without making a write", async (
   expect(account.addOwnReaction).not.toHaveBeenCalled();
 });
 
+test("releasing the long press cannot select the person underneath it", async () => {
+  const first = channelProfile({
+    id: foreign,
+    username: "first",
+    firstName: "First name",
+  });
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    directProfile: first,
+    rootAuthor: foreign,
+    reactions: [fixtureReaction(root.id, "heart", foreign)],
+  });
+  const badge = await screen.findByRole("button", { name: /^Reaction heart,/ });
+  const touch = { pointerType: "touch", pointerId: 7, isPrimary: true };
+  fireEvent.pointerDown(badge, touch);
+  const dialog = await screen.findByRole("dialog", {
+    name: "Reaction participants",
+  });
+  fireEvent.pointerUp(badge, touch);
+  const participant = within(dialog).getByRole("button", {
+    name: /First name/,
+  });
+  fireEvent.click(participant, { detail: 1 });
+  expect(dialog.getAttribute("aria-label")).toBe("Reaction participants");
+  expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+  expect(account.addOwnReaction).not.toHaveBeenCalled();
+  expect(account.removeOwnReaction).not.toHaveBeenCalled();
+
+  fireEvent.pointerDown(participant, { ...touch, pointerId: 8 });
+  fireEvent.pointerUp(participant, { ...touch, pointerId: 8 });
+  fireEvent.click(participant, { detail: 1 });
+  expect(await screen.findByRole("dialog", { name: "Profile" })).toBeTruthy();
+});
+
 test("the participant card selects an exact ID, returns to a neighbor, and opens that person's conversation", async () => {
   const neighbor = "n".repeat(26);
   const person = (id: string, username: string) =>

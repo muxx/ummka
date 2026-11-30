@@ -803,6 +803,7 @@ function ReactionPeople({
   const scroll = useRef<HTMLDivElement>(null);
   const profileBack = useRef<HTMLButtonElement>(null);
   const selectedTab = useRef<HTMLButtonElement>(null);
+  const pressedInDialog = useRef(false);
   const returnTo = useRef<{
     id: string;
     name: string | undefined;
@@ -959,6 +960,15 @@ function ReactionPeople({
           : "post-reaction-people"
       }
       aria-label={profile ? scope.text.profile : scope.text.participants}
+      onPointerDownCapture={() => {
+        pressedInDialog.current = true;
+      }}
+      onClickCapture={(event) => {
+        // The touch that opened the list may release over a new control.
+        if (event.detail === 0 || pressedInDialog.current) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
       onCancel={(event) => {
         event.preventDefault();
         back();
