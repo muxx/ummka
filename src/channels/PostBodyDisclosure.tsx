@@ -8,6 +8,10 @@ import {
 } from "react";
 import { isAndroid } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
+import {
+  disclosureControls,
+  useDisclosureTransition,
+} from "./reading-disclosure.ts";
 import { measureTimeline } from "./timeline-viewport.ts";
 import "./post-body-disclosure.css";
 
@@ -17,7 +21,7 @@ const copy = {
 };
 
 function heightLimit() {
-  return isAndroid ? Math.round(window.innerHeight / 2 + 54) : 600;
+  return isAndroid ? Math.round(window.innerHeight / 2 + 54) : 720;
 }
 
 function readingAnchor(viewport: HTMLElement) {
@@ -41,7 +45,7 @@ function readingAnchor(viewport: HTMLElement) {
 }
 
 const clippedControl = "data-post-disclosure-clipped";
-const controls = `[${clippedControl}], a[href], button, input, select, textarea, [tabindex]`;
+const controls = `[${clippedControl}], ${disclosureControls}`;
 
 function focusDisclosureAction(button: HTMLButtonElement | null | undefined) {
   if (!button || button.closest("[inert], [hidden]")) return;
@@ -214,6 +218,13 @@ export function PostBodyDisclosure({
         place.anchor.getBoundingClientRect().top - place.top;
     }
   });
+  const transition = useDisclosureTransition(
+    expanded,
+    viewport,
+    body,
+    clippedControl,
+    setExpanded,
+  );
 
   return (
     <div className="post-body-disclosure" data-published-disclosure="">
@@ -232,23 +243,12 @@ export function PostBodyDisclosure({
       {measured.overflow && (
         <button
           type="button"
-          className="post-body-disclosure-action"
+          className="post-body-disclosure-action reading-disclosure-action"
           ref={button}
           data-published-disclosure-action=""
           aria-controls={id}
           aria-expanded={expanded}
-          onClick={(event) => {
-            event.stopPropagation();
-            const anchor = expanded ? event.currentTarget : viewport.current;
-            const pane = anchor?.closest<HTMLElement>(".timeline-scroll");
-            if (anchor && pane)
-              position.current = {
-                pane,
-                anchor,
-                top: anchor.getBoundingClientRect().top,
-              };
-            setExpanded(!expanded);
-          }}
+          {...transition}
         >
           {expanded ? copy[locale].close : copy[locale].open}
         </button>

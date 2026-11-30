@@ -58,16 +58,20 @@ function checkDisclosure(host: HTMLElement, width: number) {
     throw Error(`Long post disclosure is missing at ${width}px`);
   const measure = (node: Element) => node.getBoundingClientRect().height;
   const near = (a: number, b: number) => Math.abs(a - b) <= 1;
-  const limit = isAndroid ? Math.round(innerHeight / 2 + 54) : 600;
+  // RFC 0569's desktop limit applies even to a 320px-wide reading column.
+  const limit = isAndroid ? Math.round(innerHeight / 2 + 54) : 720;
   const full = measure(content);
+  const folded = measure(viewport);
   if (
     full <= limit ||
-    !near(measure(viewport), limit) ||
+    !near(folded, limit) ||
     action.getAttribute("aria-controls") !== viewport.id ||
     action.getAttribute("aria-expanded") !== "false" ||
     action.textContent !== "Show full message"
   )
-    throw Error(`Wrong initial folded body at ${width}px`);
+    throw Error(
+      `Wrong initial folded body at ${width}px: visible=${folded}, full=${full}, limit=${limit}, innerHeight=${innerHeight}, Android=${isAndroid}`,
+    );
 
   action.scrollIntoView({ block: "nearest" });
   action.focus({ preventScroll: true });

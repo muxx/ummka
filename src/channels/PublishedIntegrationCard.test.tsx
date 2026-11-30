@@ -17,6 +17,7 @@ const locale = "en";
 const authorName = "Bot";
 
 beforeEach(() => {
+  vi.stubGlobal("innerHeight", 1000);
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -136,8 +137,8 @@ test("renders ordered, structured, linked card text from the cached data", async
 });
 
 test("uses the last complete line, exposes buried links, and keeps the post and next card separate", async () => {
-  let line = 183;
-  let height = 235;
+  let line = 343;
+  let height = 395;
   // jsdom has no layout. Size the card body and its two paragraphs.
   const originalRange = document.createRange.bind(document);
   vi.spyOn(document, "createRange").mockImplementation(() => {
@@ -145,17 +146,17 @@ test("uses the last complete line, exposes buried links, and keeps the post and 
     range.getClientRects = () =>
       [
         new DOMRect(10, 100 + line - 20, 40, 20),
-        new DOMRect(10, 287, 40, 20),
+        new DOMRect(10, 447, 40, 20),
       ] as unknown as DOMRectList;
     return range;
   });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {
       if (this.classList.contains("post-body-disclosure-content"))
-        return new DOMRect(10, 100, 300, 650);
+        return new DOMRect(10, 100, 300, 750);
       if (this.classList.contains("published-card-body"))
         return new DOMRect(10, 100, 300, height);
-      if (this.textContent === "Buried") return new DOMRect(10, 314, 40, 20);
+      if (this.textContent === "Buried") return new DOMRect(10, 474, 40, 20);
       return new DOMRect(10, 100, 300, 18);
     },
   );
@@ -195,15 +196,15 @@ test("uses the last complete line, exposes buried links, and keeps the post and 
   const postAction = screen.getByRole("button", { name: "Show full message" });
   const viewport = first.querySelector<HTMLElement>(".published-card-viewport");
   const link = first.querySelector("a");
-  expect(viewport?.style.maxBlockSize).toBe("183px");
+  expect(viewport?.style.maxBlockSize).toBe("343px");
   expect(link?.closest("[inert]")).toBeTruthy();
   expect(first.closest(".post-body-disclosure")).toBeNull();
 
-  line = 169;
+  line = 329;
   act(() => {
     for (const measure of watches) measure();
   });
-  expect(viewport?.style.maxBlockSize).toBe("169px");
+  expect(viewport?.style.maxBlockSize).toBe("329px");
 
   const user = userEvent.setup();
   action.focus();
@@ -218,7 +219,7 @@ test("uses the last complete line, exposes buried links, and keeps the post and 
   await user.click(action);
   expect(link?.closest("[inert]")).toBeTruthy();
 
-  height = 200;
+  height = 360;
   act(() => {
     for (const measure of watches) measure();
   });
@@ -227,13 +228,52 @@ test("uses the last complete line, exposes buried links, and keeps the post and 
 
   link?.focus();
   expect(document.activeElement).toBe(link);
-  height = 235;
+  height = 395;
   act(() => {
     for (const measure of watches) measure();
   });
   expect(document.activeElement).toBe(
     within(first).getByRole("button", { name: "Show full card: First" }),
   );
+});
+
+test("remeasures the Android card after a height-only resize and keeps whole lines", () => {
+  vi.stubGlobal("innerHeight", 400);
+  const originalRange = document.createRange.bind(document);
+  vi.spyOn(document, "createRange").mockImplementation(() => {
+    const range = originalRange();
+    range.getClientRects = () =>
+      [
+        new DOMRect(0, 160, 280, 20),
+        new DOMRect(0, 260, 280, 20),
+        new DOMRect(0, 326, 280, 20),
+      ] as unknown as DOMRectList;
+    return range;
+  });
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      return this.classList.contains("published-card-body")
+        ? new DOMRect(0, 0, 280, 440)
+        : new DOMRect(0, 0, 280, 20);
+    },
+  );
+  const { container } = render(
+    <PublishedPostCards
+      cards={[{ title: "Long report", text: "Report text", fields: [] }]}
+      locale={locale}
+      authorName={authorName}
+    />,
+  );
+  const android = process.env.TAURI_ENV_PLATFORM === "android";
+  const viewport = container.querySelector<HTMLElement>(
+    ".published-card-viewport",
+  );
+  expect(viewport?.style.maxBlockSize).toBe(android ? "180px" : "346px");
+  act(() => {
+    window.innerHeight = 800;
+    window.dispatchEvent(new Event("resize"));
+  });
+  expect(viewport?.style.maxBlockSize).toBe(android ? "280px" : "346px");
 });
 
 test("returns to a repeated link in its card section after an edit and rejects a neighboring match", () => {

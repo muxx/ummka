@@ -1,3 +1,6 @@
+.published-post.published-post-cards {
+  max-inline-size: none;
+}
 .published-post-cards:not(:empty) {
   margin-block-start: 4px;
 }
@@ -12,9 +15,13 @@
   box-sizing: border-box;
   container-type: inline-size;
   margin-block: 4px;
-  max-inline-size: 65ch;
   padding-block: 4px;
   padding-inline-start: 11px;
+}
+.published-post.published-post-cards
+  > .published-integration-card
+  + .published-integration-card {
+  margin-block-start: 8px;
 }
 .published-card-author,
 .published-card-footer {
@@ -54,31 +61,9 @@
   background: linear-gradient(transparent, var(--canvas));
 }
 .published-card-action {
+  --reading-action-height: 28px;
   display: block;
-  appearance: none;
-  min-block-size: 28px;
   margin-block-start: 2px;
-  padding: 3px 0;
-  border: 0;
-  border-radius: 3px;
-  background: transparent;
-  color: var(--accent);
-  font: inherit;
-  font-size: 0.77rem;
-  font-weight: 650;
-  text-align: start;
-  cursor: pointer;
-}
-.published-card-action:hover {
-  text-decoration: underline;
-}
-.published-card-action:focus {
-  --focus-offset: 2px;
-}
-@media (pointer: coarse) {
-  .published-card-action {
-    min-block-size: 44px;
-  }
 }
 .published-card-fields {
   display: grid;

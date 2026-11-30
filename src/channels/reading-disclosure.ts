@@ -1,0 +1,80 @@
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  type RefObject,
+  useLayoutEffect,
+  useRef,
+} from "react";
+import "./reading-disclosure.css";
+
+export const disclosureControls =
+  "a[href], button, input, select, textarea, [tabindex]";
+
+export function useDisclosureTransition(
+  expanded: boolean,
+  viewport: RefObject<HTMLElement | null>,
+  content: RefObject<HTMLElement | null>,
+  clipped: string,
+  setExpanded: (expanded: boolean) => void,
+) {
+  const next = useRef<HTMLElement | undefined>(undefined);
+  const position = useRef<{
+    pane: HTMLElement;
+    anchor: HTMLElement;
+    top: number;
+    expanded: boolean;
+  } | null>(null);
+
+  useLayoutEffect(() => {
+    const place = position.current;
+    if (place?.expanded !== expanded) return;
+    position.current = null;
+    if (place.pane.contains(place.anchor))
+      place.pane.scrollTop +=
+        place.anchor.getBoundingClientRect().top - place.top;
+  }, [expanded]);
+
+  return {
+    onClick(event: MouseEvent<HTMLButtonElement>) {
+      event.stopPropagation();
+      const action = event.currentTarget;
+      const anchor = expanded ? action : (viewport.current ?? action);
+      const pane = action.closest<HTMLElement>(".timeline-scroll");
+      position.current =
+        anchor && pane
+          ? {
+              pane,
+              anchor,
+              top: anchor.getBoundingClientRect().top,
+              expanded: !expanded,
+            }
+          : null;
+      next.current = expanded
+        ? undefined
+        : Array.from(
+            content.current?.querySelectorAll<HTMLElement>(
+              disclosureControls,
+            ) ?? [],
+          ).find(
+            (control) =>
+              control.closest(`[${clipped}]`) &&
+              control.tabIndex >= 0 &&
+              !control.matches(":disabled") &&
+              !control.closest(`[inert]:not([${clipped}]), [hidden]`),
+          );
+      action.focus({ preventScroll: true });
+      setExpanded(!expanded);
+    },
+    onBlur() {
+      next.current = undefined;
+    },
+    onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+      if (event.key !== "Tab" || event.shiftKey) return;
+      const target = next.current;
+      next.current = undefined;
+      if (!target?.isConnected || target.closest("[inert], [hidden]")) return;
+      event.preventDefault();
+      target.focus();
+    },
+  };
+}

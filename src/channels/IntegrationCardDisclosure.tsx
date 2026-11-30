@@ -5,7 +5,12 @@ import {
   useRef,
   useState,
 } from "react";
+import { isAndroid } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
+import {
+  disclosureControls,
+  useDisclosureTransition,
+} from "./reading-disclosure.ts";
 
 const copy = {
   en: {
@@ -21,9 +26,7 @@ const copy = {
     closeCard: "Свернуть карточку",
   },
 };
-const bodyLimit = 200;
 const clipped = "data-card-disclosure-clipped";
-const controls = "a[href], button, input, select, textarea, [tabindex]";
 const textFragment = "data-card-text-fragment";
 const textTail = "data-card-text-tail";
 
@@ -37,14 +40,13 @@ export function CardBodyText({ children }: { children: string }) {
   return <span ref={ref} data-card-text-fragment="" />;
 }
 
-function wholeLines(content: HTMLElement, top: number) {
+function wholeLines(content: HTMLElement, top: number, limit: number) {
   const range = document.createRange();
   range.selectNodeContents(content);
   let height = 0;
   for (const rect of range.getClientRects()) {
     const bottom = rect.bottom - top;
-    if (rect.height > 0 && bottom <= bodyLimit)
-      height = Math.max(height, bottom);
+    if (rect.height > 0 && bottom <= limit) height = Math.max(height, bottom);
   }
   return height;
 }
@@ -94,7 +96,8 @@ function clipContent(content: HTMLElement, cutoff: number) {
     const rect = node.getBoundingClientRect();
     if (
       rect.height > 0 &&
-      (rect.top >= cutoff || (rect.bottom > cutoff && node.matches(controls)))
+      (rect.top >= cutoff ||
+        (rect.bottom > cutoff && node.matches(disclosureControls)))
     ) {
       if (!node.hasAttribute("inert")) {
         node.setAttribute(clipped, node.getAttribute("aria-hidden") ?? "");
@@ -124,12 +127,11 @@ export function IntegrationCardDisclosure({
   locale: EntryLanguage;
 }) {
   const id = useId();
+  const viewport = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const foot = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const focusAfterTrim = useRef(false);
-  const next = useRef<HTMLElement | undefined>(undefined);
-  const scrollAfterTransition = useRef<boolean | undefined>(undefined);
   const [expanded, setExpanded] = useState(false);
   const [height, setHeight] = useState<number>();
   const [footerOverflows, setFooterOverflows] = useState(false);
@@ -149,11 +151,14 @@ export function IntegrationCardDisclosure({
       const bounds = content?.getBoundingClientRect();
       let limited: number | undefined;
       if (content && bounds?.width) {
+        const limit = isAndroid
+          ? Math.max(200, Math.round(window.innerHeight * 0.36))
+          : 360;
         const active = document.activeElement;
         exposeContent(content);
         limited =
-          bounds.height > bodyLimit
-            ? wholeLines(content, bounds.top)
+          bounds.height > limit
+            ? wholeLines(content, bounds.top, limit)
             : undefined;
         if (limited !== undefined && !expanded)
           clipContent(content, bounds.top + limited);
@@ -195,7 +200,11 @@ export function IntegrationCardDisclosure({
     const observer = new ResizeObserver(measure);
     if (content) observer.observe(content);
     if (footerNode) observer.observe(footerNode);
-    return () => observer.disconnect();
+    if (isAndroid && content) window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      if (isAndroid && content) window.removeEventListener("resize", measure);
+    };
   }, [children, footer, expanded]);
 
   useLayoutEffect(() => {
@@ -205,11 +214,13 @@ export function IntegrationCardDisclosure({
     }
   }, [height]);
 
-  useLayoutEffect(() => {
-    if (expanded !== scrollAfterTransition.current) return;
-    scrollAfterTransition.current = undefined;
-    button.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [expanded]);
+  const transition = useDisclosureTransition(
+    expanded,
+    viewport,
+    body,
+    clipped,
+    setExpanded,
+  );
 
   const text = copy[locale];
   return (
@@ -218,6 +229,7 @@ export function IntegrationCardDisclosure({
         <div
           className="published-card-viewport"
           id={`${id}-body`}
+          ref={viewport}
           data-published-card-part="body"
           data-folded={folded || undefined}
           style={folded ? { maxBlockSize: height } : undefined}
@@ -229,7 +241,7 @@ export function IntegrationCardDisclosure({
       )}
       {(height !== undefined || footerOverflows) && (
         <button
-          className="published-card-action"
+          className="published-card-action reading-disclosure-action"
           type="button"
           ref={button}
           data-published-disclosure-action=""
@@ -238,33 +250,7 @@ export function IntegrationCardDisclosure({
           aria-controls={[children && `${id}-body`, footer && `${id}-footer`]
             .filter(Boolean)
             .join(" ")}
-          onClick={(event) => {
-            event.stopPropagation();
-            next.current = expanded
-              ? undefined
-              : Array.from(
-                  body.current?.querySelectorAll<HTMLElement>(controls) ?? [],
-                ).find(
-                  (control) =>
-                    control.closest(`[${clipped}]`) &&
-                    !control.matches(":disabled"),
-                );
-            event.currentTarget.focus({ preventScroll: true });
-            scrollAfterTransition.current = !expanded;
-            setExpanded(!expanded);
-          }}
-          onBlur={() => {
-            next.current = undefined;
-          }}
-          onKeyDown={(event) => {
-            if (event.key !== "Tab" || event.shiftKey) return;
-            const target = next.current;
-            next.current = undefined;
-            if (!target?.isConnected || target.closest("[inert], [hidden]"))
-              return;
-            event.preventDefault();
-            target.focus();
-          }}
+          {...transition}
         >
           {expanded ? text.close : text.open}
         </button>
