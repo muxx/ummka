@@ -239,7 +239,8 @@ export async function checkScheduleAttempt(
         "Preset at the same deadline was treated as a manual choice",
       );
     } finally {
-      await Promise.all([restoredFiles.close(), restored.close()]);
+      await restoredFiles.close();
+      await restored.close();
     }
     await observe("schedule-attempt", "finish");
   } finally {
