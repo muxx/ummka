@@ -223,6 +223,8 @@ export async function checkPublishedCardImages(port: string) {
       ".published-card-viewer[open]",
     );
     expectRed(dialog.querySelector("canvas"), "Thread card 0 viewer");
+    if (dialog.querySelector("footer")?.textContent !== "image/png · Preview")
+      throw Error("Viewer did not show the format of its decoded PNG");
     if (navigator.userAgent.includes("Android")) await nativeBack();
     else flushSync(() => fireEvent.keyDown(dialog, { key: "Escape" }));
     await waitFor(() => {

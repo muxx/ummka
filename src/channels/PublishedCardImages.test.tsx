@@ -24,6 +24,7 @@ const picture = (title: string): IntegrationCard => ({
 const sample = (red: number) => ({
   sourceWidth: 24,
   sourceHeight: 48,
+  format: "image/png" as const,
   width: 1,
   height: 1,
   pixels: new Uint8ClampedArray([red, 0, 0, 128]),

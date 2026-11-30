@@ -148,6 +148,7 @@ const copy = {
     loading: "Loading image",
     unavailable: "Image could not be loaded",
     retry: "Retry",
+    preview: "Preview",
     close: "Close image",
   },
   ru: {
@@ -155,6 +156,7 @@ const copy = {
     loading: "Загружаем изображение",
     unavailable: "Изображение не загрузилось",
     retry: "Повторить",
+    preview: "Предпросмотр",
     close: "Закрыть изображение",
   },
 };
@@ -192,16 +194,21 @@ function CardImageViewer({
   close,
   label,
   locale,
+  format,
+  size,
 }: {
   source: HTMLCanvasElement;
   origin: HTMLButtonElement;
   close: () => void;
   label: string;
   locale: EntryLanguage;
+  format: Frame["format"];
+  size: Size;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const heading = useId();
+  const summary = useId();
   const report = useContext(CardImageConnection)?.modal;
   useLayoutEffect(() => {
     const view = dialog.current;
@@ -236,6 +243,7 @@ function CardImageViewer({
       ref={dialog}
       className="attachment-details published-card-viewer"
       aria-labelledby={heading}
+      aria-describedby={summary}
       onCancel={(event) => {
         event.preventDefault();
         close();
@@ -248,8 +256,16 @@ function CardImageViewer({
         </button>
       </header>
       <div className="published-card-viewer-picture">
-        <canvas ref={canvas} role="img" aria-label={label} />
+        <canvas
+          ref={canvas}
+          role="img"
+          aria-label={label}
+          style={{ aspectRatio: `${size.width} / ${size.height}` }}
+        />
       </div>
+      <footer id={summary} className="published-card-viewer-summary">
+        {format} · {copy[locale].preview}
+      </footer>
     </dialog>,
     document.body,
   );
@@ -258,7 +274,7 @@ function CardImageViewer({
 type ImageState =
   | { kind: "loading"; reservedFailure?: true }
   | { kind: "failure" | "absent" }
-  | { kind: "ready"; read: ReadFrame; size: Size };
+  | { kind: "ready"; read: ReadFrame; size: Size; format: Frame["format"] };
 
 export function PublishedCardImage({
   images,
@@ -318,6 +334,7 @@ export function PublishedCardImage({
           kind: "ready",
           read,
           size: { width: frame.sourceWidth, height: frame.sourceHeight },
+          format: frame.format,
         });
       })
       .catch(() => {
@@ -406,6 +423,8 @@ export function PublishedCardImage({
           close={() => open(undefined)}
           label={label}
           locale={locale}
+          format={state.format}
+          size={state.size}
         />
       )}
     </div>
