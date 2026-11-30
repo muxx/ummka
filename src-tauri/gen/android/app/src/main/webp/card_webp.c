@@ -87,15 +87,10 @@ static bool convert_profile(const WebPDemuxer *source, uint8_t *pixels, CardRect
 }
 
 static bool write_pixels(int output, const uint32_t sizes[4], const uint8_t *pixels, int transform) {
-    uint8_t header[16];
-    for (size_t i = 0; i < 4; ++i) {
-        for (uint32_t j = 0; j < 4; ++j) {
-            header[i * 4 + j] = (uint8_t)(sizes[i] >> (8u * j));
-        }
-    }
-    if (!ummka_write_raster(output, header, sizeof(header))) return false;
     uint32_t width = sizes[2];
     uint32_t height = sizes[3];
+    if (!ummka_write_card_header(output, sizes[0], sizes[1], UMMKA_CARD_WEBP, width, height))
+        return false;
     if (!transform) return ummka_write_raster(output, pixels, (size_t)width * height * 4);
 
     // Keep the native decoder's straight alpha and avoid a second frame allocation.

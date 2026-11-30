@@ -17,7 +17,8 @@ import kotlin.math.sqrt
 private const val OUTPUT_PIXELS = 1048576
 private const val SOURCE_PIXELS = 33177600
 private const val CARD_BYTES = 16L * 1024 * 1024
-private val cardTypes = setOf("image/png", "image/jpeg", "image/gif", "image/avif")
+// Tags match the card raster header. WebP emits its tag in the native decoder.
+private val cardFormats = mapOf("image/png" to 1, "image/jpeg" to 2, "image/gif" to 3, "image/avif" to 5)
 private val pngEnd = byteArrayOf(0, 0, 0, 0, 73, 69, 78, 68, -82, 66, 96, -126)
 private val jpegEnd = byteArrayOf(-1, -39)
 
@@ -92,10 +93,11 @@ internal fun writeImagePixels(file: ParcelFileDescriptor, maxWidth: Int, maxHeig
     val rawHeight = bounds.outHeight
     if (rawWidth <= 0 || rawHeight <= 0) throw PdfFailure("invalid")
     if (rawWidth.toLong() * rawHeight > SOURCE_PIXELS) throw PdfFailure("rasterBounds")
-    if (card) {
-        if (bounds.outMimeType !in cardTypes) throw PdfFailure("invalid")
+    val format = if (card) {
+        cardFormats[bounds.outMimeType] ?: throw PdfFailure("invalid")
     } else {
         checkEnd(file, bounds.outMimeType)
+        null
     }
     val orientation = if (card && bounds.outMimeType == "image/jpeg")
         readImageOrientation(file) else ImageOrientation.NORMAL
@@ -120,8 +122,8 @@ internal fun writeImagePixels(file: ParcelFileDescriptor, maxWidth: Int, maxHeig
         try {
             val frame = orientation.apply(fitted)
             try {
-                val header = ByteBuffer.allocate(if (card) 16 else 8).order(ByteOrder.LITTLE_ENDIAN)
-                if (card) header.putInt(w).putInt(h)
+                val header = ByteBuffer.allocate(if (format != null) 20 else 8).order(ByteOrder.LITTLE_ENDIAN)
+                if (format != null) header.putInt(w).putInt(h).putInt(format)
                 output.write(header.putInt(width).putInt(height).array())
                 writeRgba(frame, output)
             } finally {

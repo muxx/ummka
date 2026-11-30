@@ -212,14 +212,15 @@ fn active_view(
 }
 
 fn encode_frame(frame: CardImageRaster) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(16 + frame.rgba.len());
-    for dimension in [
+    let mut bytes = Vec::with_capacity(20 + frame.rgba.len());
+    for part in [
         frame.source_width,
         frame.source_height,
+        frame.format as u32,
         frame.width,
         frame.height,
     ] {
-        bytes.extend(dimension.to_le_bytes());
+        bytes.extend(part.to_le_bytes());
     }
     bytes.extend(frame.rgba);
     bytes

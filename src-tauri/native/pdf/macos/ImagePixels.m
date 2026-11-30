@@ -4,7 +4,8 @@
 #import <sys/stat.h>
 
 static UmmkaPdfStatus draw_pixels(CGImageRef image, size_t w, size_t h,
-                                  uint32_t source_w, uint32_t source_h, BOOL card, int fd) {
+                                  uint32_t source_w, uint32_t source_h, UmmkaCardImageFormat format,
+                                  BOOL card, int fd) {
     CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     if (!rgb) return UmmkaPdfStorage;
     CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, w * 4, rgb,
@@ -23,11 +24,10 @@ static UmmkaPdfStatus draw_pixels(CGImageRef image, size_t w, size_t h,
             bytes[c] = (uint8_t)MIN(value, 255U);
         }
     }
-    uint32_t header[] = {CFSwapInt32HostToLittle(source_w), CFSwapInt32HostToLittle(source_h),
-                         CFSwapInt32HostToLittle((uint32_t)w), CFSwapInt32HostToLittle((uint32_t)h)};
-    size_t offset = card ? 0 : 2;
-    BOOL ok = ummka_write_raster(fd, (const uint8_t *)(header + offset), sizeof(header) - offset * sizeof(uint32_t))
-           && ummka_write_raster(fd, bytes, w * h * 4);
+    uint32_t header[] = {CFSwapInt32HostToLittle((uint32_t)w), CFSwapInt32HostToLittle((uint32_t)h)};
+    int ok = card ? ummka_write_card_header(fd, source_w, source_h, format, (uint32_t)w, (uint32_t)h)
+                  : ummka_write_raster(fd, (const uint8_t *)header, sizeof(header));
+    ok = ok && ummka_write_raster(fd, bytes, w * h * 4);
     CGContextRelease(ctx);
     return ok ? UmmkaPdfOK : UmmkaPdfStorage;
 }
@@ -35,10 +35,13 @@ static UmmkaPdfStatus draw_pixels(CGImageRef image, size_t w, size_t h,
 static UmmkaPdfStatus read_image(CGImageSourceRef source, int32_t max_w, int32_t max_h, BOOL card, int fd) {
     CFStringRef type = CGImageSourceGetType(source);
     if (!type) return UmmkaPdfInvalid;
-    BOOL accepted = CFEqual(type, CFSTR("public.png")) || CFEqual(type, CFSTR("public.jpeg"));
-    if (!accepted && !(card && [@[@"com.compuserve.gif", @"org.webmproject.webp", @"public.avif"]
-                               containsObject:(__bridge NSString *)type]))
-        return UmmkaPdfInvalid;
+    UmmkaCardImageFormat format;
+    if (CFEqual(type, CFSTR("public.png"))) format = UMMKA_CARD_PNG;
+    else if (CFEqual(type, CFSTR("public.jpeg"))) format = UMMKA_CARD_JPEG;
+    else if (card && CFEqual(type, CFSTR("com.compuserve.gif"))) format = UMMKA_CARD_GIF;
+    else if (card && CFEqual(type, CFSTR("org.webmproject.webp"))) format = UMMKA_CARD_WEBP;
+    else if (card && CFEqual(type, CFSTR("public.avif"))) format = UMMKA_CARD_AVIF;
+    else return UmmkaPdfInvalid;
     NSDictionary *info = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
     double w = [info[(__bridge NSString *)kCGImagePropertyPixelWidth] doubleValue];
     double h = [info[(__bridge NSString *)kCGImagePropertyPixelHeight] doubleValue];
@@ -63,7 +66,7 @@ static UmmkaPdfStatus read_image(CGImageSourceRef source, int32_t max_w, int32_t
     CGImageRef image = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
     if (!image) return UmmkaPdfInvalid;
     UmmkaPdfStatus status = CGImageSourceGetStatusAtIndex(source, 0) == kCGImageStatusComplete
-        ? draw_pixels(image, width, height, (uint32_t)w, (uint32_t)h, card, fd) : UmmkaPdfInvalid;
+        ? draw_pixels(image, width, height, (uint32_t)w, (uint32_t)h, format, card, fd) : UmmkaPdfInvalid;
     CGImageRelease(image);
     return status;
 }

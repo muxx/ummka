@@ -28,6 +28,14 @@ const roles = new Set<CardImageRole>([
   "footerIcon",
 ]);
 
+const cardFormats = [
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+] as const;
+
 // Reopen explicitly after a failed signed post read to begin a new confirmation.
 export async function openCardImageView(
   rid: number,
@@ -99,17 +107,19 @@ export async function openCardImageView(
         },
         (bytes) => {
           if (!bytes.byteLength) return null;
-          const frame = imageFrame(bytes, maxWidth, maxHeight, 8);
-          const header = new DataView(bytes, 0, 8);
+          const frame = imageFrame(bytes, maxWidth, maxHeight, 12);
+          const header = new DataView(bytes, 0, 12);
           const sourceWidth = header.getUint32(0, true);
           const sourceHeight = header.getUint32(4, true);
+          const format = cardFormats[header.getUint32(8, true) - 1];
+          if (!format) throw new TypeError("Unknown card image format");
           if (
             sourceWidth < frame.width ||
             sourceHeight < frame.height ||
             sourceWidth * sourceHeight > 33_177_600
           )
             throw new RangeError("Invalid source image dimensions");
-          return { sourceWidth, sourceHeight, ...frame };
+          return { sourceWidth, sourceHeight, format, ...frame };
         },
         active,
       );

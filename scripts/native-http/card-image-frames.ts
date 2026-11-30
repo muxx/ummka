@@ -13,14 +13,22 @@ const png = readFileSync(
 const jpeg = readFileSync(
   new URL("./fixtures/attachment-images/card-oriented.jpg", import.meta.url),
 );
+const webp = readFileSync(
+  new URL(
+    "../../src-tauri/src/rest/card_image_sources/raster/fixtures/orientation-6.webp",
+    import.meta.url,
+  ),
+);
 // A valid one-pixel, 24-bit BMP outside both card decoder allowlists.
 const bmp = Buffer.from(
   "424d3a0000000000000036000000280000000100000001000000010018000000000004000000000000000000000000000000000000000080ff00",
   "hex",
 );
 const files = new Map([
-  ["a", { type: "image/png", bytes: png }],
+  // The decoder, not the HTTP response MIME, identifies the extensionless PNG.
+  ["a", { type: "image/jpeg", bytes: png }],
   ["b", { type: "image/jpeg", bytes: jpeg }],
+  ["w", { type: "image/webp", bytes: webp }],
   ["u", { type: "image/bmp", bytes: bmp }],
 ]);
 type Hold = {
@@ -153,6 +161,7 @@ export function cardImageFrames() {
               { image_url: image(flip ? "a" : "b") },
               { image_url: image("u") },
               { image_url: image("m") },
+              { image_url: image("w") },
             ],
           },
           metadata: { embeds: [{ type: "message_attachment" }] },

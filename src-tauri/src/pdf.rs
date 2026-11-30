@@ -13,7 +13,7 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{Document, card_image_pixels, image_pixels};
 #[cfg(any(target_os = "macos", target_os = "android"))]
-pub(crate) use raster::CardFrame;
+pub(crate) use raster::{CardFrame, CardImageFormat};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

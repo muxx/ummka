@@ -21,13 +21,13 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function frame(sourceWidth = 32, sourceHeight = 48) {
-  const bytes = new ArrayBuffer(20);
+function frame(sourceWidth = 32, sourceHeight = 48, format = 4) {
+  const bytes = new ArrayBuffer(24);
   const header = new DataView(bytes);
-  [sourceWidth, sourceHeight, 1, 1].forEach((dimension, field) => {
-    header.setUint32(field * 4, dimension, true);
+  [sourceWidth, sourceHeight, format, 1, 1].forEach((part, field) => {
+    header.setUint32(field * 4, part, true);
   });
-  new Uint8Array(bytes, 16).set([50, 21, 72, 128]);
+  new Uint8Array(bytes, 20).set([50, 21, 72, 128]);
   return bytes;
 }
 
@@ -38,7 +38,7 @@ async function account() {
 
 beforeEach(() => ipc.mockReset());
 
-test("the signed frame client sends selected coordinates and returns oriented size and no-copy RGBA", async () => {
+test("the signed frame client sends selected coordinates and returns format, oriented size and no-copy RGBA", async () => {
   const signed = await account();
   const extra = {
     url: "https://example.invalid/image",
@@ -57,6 +57,7 @@ test("the signed frame client sends selected coordinates and returns oriented si
   expect(response).toEqual({
     sourceWidth: 32,
     sourceHeight: 48,
+    format: "image/webp",
     width: 1,
     height: 1,
     pixels: new Uint8ClampedArray([50, 21, 72, 128]),
@@ -95,6 +96,24 @@ test("rejects oversized source dimensions and truncated binary headers", async (
   expect(
     ipc.mock.calls.filter(([name]) => name === "read_card_image_frame"),
   ).toHaveLength(3);
+});
+
+test("rejects an unknown format tag even with valid dimensions and RGBA", async () => {
+  const signed = await account();
+  ipc.mockResolvedValueOnce(9);
+  const view = await signed.openCardImageView(target);
+  ipc
+    .mockResolvedValueOnce(17)
+    .mockResolvedValueOnce(frame(32, 48, 227))
+    .mockResolvedValueOnce(undefined);
+  await expect(view.readFrame(request)).rejects.toThrow(
+    "Unknown card image format",
+  );
+  expect(ipc).toHaveBeenLastCalledWith("cancel_card_image_frame", {
+    rid: 2,
+    view: 9,
+    operation: 17,
+  });
 });
 
 test("retiring the account during open releases the late native view", async () => {

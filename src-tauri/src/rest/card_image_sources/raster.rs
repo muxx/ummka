@@ -2,7 +2,7 @@ use super::{
     CardImageDeliveryError, CardImageError, CardImageObservation, CardImagePlace, NativeHttp,
     TransportError, anonymous_client,
 };
-use crate::pdf::{self, CardFrame, PdfError};
+use crate::pdf::{self, CardFrame, CardImageFormat, PdfError};
 use std::{fmt, fs::File, io::Write, path::Path};
 use tokio_util::sync::CancellationToken;
 
@@ -16,6 +16,7 @@ mod checks;
 pub struct CardImageRaster {
     pub source_width: u32,
     pub source_height: u32,
+    pub(crate) format: CardImageFormat,
     pub width: u32,
     pub height: u32,
     /// Top-to-bottom, packed sRGB with straight alpha.
@@ -27,6 +28,7 @@ impl From<CardFrame> for CardImageRaster {
         Self {
             source_width: frame.source_width,
             source_height: frame.source_height,
+            format: frame.format,
             width: frame.width,
             height: frame.height,
             rgba: frame.rgba,

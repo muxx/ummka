@@ -46,4 +46,21 @@ static inline int ummka_write_raster(int fd, const uint8_t *bytes, size_t length
     }
     return 1;
 }
+
+// Card frames prefix the normal raster with oriented source size and format.
+typedef enum {
+    UMMKA_CARD_PNG = 1, UMMKA_CARD_JPEG, UMMKA_CARD_GIF, UMMKA_CARD_WEBP, UMMKA_CARD_AVIF
+} UmmkaCardImageFormat;
+
+static inline int ummka_write_card_header(int fd, uint32_t source_w, uint32_t source_h,
+                                          UmmkaCardImageFormat format, uint32_t w, uint32_t h) {
+    const uint32_t parts[] = {source_w, source_h, format, w, h};
+    uint8_t header[sizeof(parts)];
+    for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); ++i) {
+        for (uint32_t j = 0; j < 4; ++j) {
+            header[i * 4 + j] = (uint8_t)(parts[i] >> (8u * j));
+        }
+    }
+    return ummka_write_raster(fd, header, sizeof(header));
+}
 #endif
