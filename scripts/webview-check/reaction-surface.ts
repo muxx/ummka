@@ -64,6 +64,8 @@ const chrome = spawn(
     "--no-default-browser-check",
     "--force-color-profile=srgb",
     "--remote-debugging-port=0",
+    // Headless Linux has no physical mouse, but this is the desktop scenario.
+    "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
     `--user-data-dir=${profile}`,
     "about:blank",
   ],
@@ -241,6 +243,13 @@ try {
           theme,
         ),
       `the ${theme} palette`,
+    );
+    assert.ok(
+      await evaluate(
+        () => matchMedia("(hover: hover) and (pointer: fine)").matches,
+        null,
+      ),
+      "The desktop browser fixture requires a hover-capable pointer",
     );
     for (const [surface, label] of [
       [channel, "channel"],
