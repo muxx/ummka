@@ -6,7 +6,9 @@ import {
 import type { ChannelPostChange } from "../mattermost/account-channel-events.ts";
 import {
   channelPostChange,
+  type ChannelPostChange as HistoryChange,
   mergePostObservation,
+  mergePostReminder,
 } from "../mattermost/channel-post-records.ts";
 import type {
   CardRevision,
@@ -506,7 +508,7 @@ export function openThreadReplyWindow(
   async function refreshEvents(
     reconcile: boolean,
     addresses: readonly ChannelPostChange[],
-    changes: readonly ReturnType<typeof channelPostChange>[],
+    changes: readonly HistoryChange[],
     attempt: AbortSignal,
     firstVisible?: string,
   ) {
@@ -523,16 +525,21 @@ export function openThreadReplyWindow(
       if (row.kind === "deleted") deleted.add(row.postId);
     const updated = (row: LocalPost) => {
       const change = changed.get(row.id);
-      return change?.kind === "save" &&
-        change.channelId === channelId &&
-        change.rootId === row.rootId &&
+      if (
+        change?.kind !== "save" ||
+        change.channelId !== channelId ||
+        change.rootId !== row.rootId
+      )
+        return row;
+      const next =
         change.updateAt > row.updateAt
-        ? {
-            ...row,
-            ...change,
-            ...(storedReactions.has(row.id) && { reactions: row.reactions }),
-          }
-        : row;
+          ? {
+              ...row,
+              ...change,
+              ...(storedReactions.has(row.id) && { reactions: row.reactions }),
+            }
+          : row;
+      return mergePostReminder(next, row, change);
     };
     const replies = state.replies
       .filter((row) => !deleted.has(row.id))

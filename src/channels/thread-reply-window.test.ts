@@ -1415,6 +1415,56 @@ test.each([
   },
 );
 
+test("edit receipts order reminder targets independently of the visible root and reply text", async () => {
+  const target = {
+    kind: "target" as const,
+    postId: "x".repeat(26),
+    teamName: "north",
+  };
+  const make = (id: string, parent: string | null) => ({
+    ...local(id, 120),
+    rootId: parent,
+    type: "reminder",
+    reminderTarget: target,
+    reminderObservation: "19",
+  });
+  const rows = [make("r", null), make("p", rootId)];
+  const readThreadPage = vi.fn(async () => ({
+    ...page([rows[1]]),
+    root: wire(rows[0]),
+  }));
+  const reader = openThreadReplyWindow({ readThreadPage }, scope);
+  await reader.open();
+  const addresses = rows.map((row) => ({
+    kind: "edited" as const,
+    channelId,
+    postId: row.id,
+    rootId: row.rootId,
+  }));
+  const signal = new AbortController().signal;
+  const committed = rows.map((row) => ({
+    ...row,
+    kind: "save" as const,
+    message: "same-revision text",
+    reminderTarget: { kind: "unavailable" as const },
+    reminderObservation: "20",
+  }));
+  await reader.refreshEvents(false, addresses, committed, signal);
+  const stale = rows.map((row) => ({ ...row, kind: "save" as const }));
+  await reader.refreshEvents(false, addresses, stale, signal);
+  const snapshot = reader.getSnapshot();
+  for (const [index, post] of [snapshot.root, ...snapshot.replies].entries()) {
+    expect(post).toMatchObject({
+      id: rows[index].id,
+      message: rows[index].message,
+      reminderTarget: { kind: "unavailable" },
+      reminderObservation: "20",
+    });
+  }
+  expect(snapshot.replies).toHaveLength(1);
+  expect(readThreadPage).toHaveBeenCalledTimes(1);
+});
+
 test("late author labels cannot restore a retired reminder link at the same post revision", async () => {
   const held = pendingPage<typeof savedProfiles>();
   const next =
