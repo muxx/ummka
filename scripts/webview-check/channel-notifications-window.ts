@@ -3,7 +3,9 @@ import { flushSync } from "react-dom";
 
 export async function checkChannelNotificationsWindow(
   host: HTMLElement,
-  pressBack: (step: "channel-menu" | "notifications") => Promise<void>,
+  pressBack: (
+    step: "channel-menu" | "notification-sound" | "notifications",
+  ) => Promise<void>,
 ) {
   const ui = within(host);
   const click = (element: HTMLElement) =>
@@ -74,6 +76,35 @@ export async function checkChannelNotificationsWindow(
   const mute = await dialog.findByRole("checkbox", { name: /Mute channel/ });
   if (document.activeElement !== mute)
     throw Error("Notification form did not focus mute");
+  const sound = dialog.getByRole("button", { name: "Sound Starling" });
+  const scroller = sound.closest(".notify-body");
+  if (!(scroller instanceof HTMLElement))
+    throw Error("Notification settings are outside their scroll area");
+  sound.scrollIntoView({ block: "center" });
+  const scroll = scroller.scrollTop;
+  click(sound);
+  const options = await within(document.body).findByRole("listbox", {
+    name: "Sound",
+  });
+  const stored = within(options).getByRole("option", {
+    name: "Starling",
+    description: "This sound is unavailable",
+    selected: true,
+  });
+  if (stored.getAttribute("aria-disabled") !== "true")
+    throw Error("An unavailable saved melody could be selected");
+  await pressBack("notification-sound");
+  await waitFor(() => {
+    if (
+      within(document.body).queryByRole("listbox", { name: "Sound" }) ||
+      document.activeElement !== sound ||
+      scroller.scrollTop !== scroll ||
+      sound.textContent !== "Starling"
+    )
+      throw Error(
+        "Back from the sound options lost the chosen setting, form scroll or focus",
+      );
+  });
   await pressBack("notifications");
   const returned = await ui.findByRole("menuitem", { name: "Notifications" });
   if (document.activeElement !== returned)
@@ -89,10 +120,20 @@ export async function checkChannelNotificationsWindow(
     name: /Nothing/,
   });
   click(nothing);
+  click(reopened.getByRole("button", { name: "Sound Starling" }));
+  const soundChoices = within(
+    await within(document.body).findByRole("listbox", { name: "Sound" }),
+  );
+  click(soundChoices.getByRole("option", { name: "No sound" }));
+  reopened.getByRole("button", { name: "Sound No sound" });
   const save = reopened.getByRole("button", { name: "Save" });
   click(save);
   await reopened.findByRole("alert");
-  if (!nothing.checked || document.activeElement !== save)
+  if (
+    !nothing.checked ||
+    document.activeElement !== save ||
+    !reopened.getByRole("button", { name: "Sound No sound" })
+  )
     throw Error(
       "Server rejection discarded the notification edits or submit focus",
     );
@@ -106,6 +147,7 @@ export async function checkChannelNotificationsWindow(
   const confirmed = within(
     await ui.findByRole("dialog", { name: "Notifications" }),
   );
+  await confirmed.findByRole("button", { name: "Sound No sound" });
   const savedMobile = within(
     await confirmed.findByRole("group", { name: "On mobile" }),
   );

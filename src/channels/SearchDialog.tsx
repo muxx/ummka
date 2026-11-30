@@ -29,6 +29,7 @@ export type SearchInput = {
   scope: JoinedTeam | null;
   kind: SearchKind;
 };
+export type SearchDraft = SearchInput & { removed?: readonly string[] };
 
 function RecentTerms({
   account,
@@ -173,11 +174,13 @@ export function SearchDialog({
   allTeams,
   teams,
   directoryError,
+  directoryKnown,
   files,
   initial,
   language,
   close,
   submit,
+  retainedDraft,
   pending,
   issue,
 }: {
@@ -186,11 +189,13 @@ export function SearchDialog({
   allTeams: boolean;
   teams: readonly JoinedTeam[];
   directoryError: boolean;
+  directoryKnown: boolean;
   files: boolean;
-  initial: SearchInput;
+  initial: SearchDraft;
   language: EntryLanguage;
   close: () => void;
   submit: (query: SearchInput, removed: readonly string[]) => void;
+  retainedDraft?: RefObject<SearchDraft | null>;
   pending: boolean;
   issue: string | null;
 }) {
@@ -200,13 +205,30 @@ export function SearchDialog({
   const title = useId();
   const [terms, setTerms] = useState(initial.terms);
   const [chosenScope, setScope] = useState(initial.scope);
-  const scope = allTeams ? chosenScope : team;
+  const chooseScope = allTeams && directoryKnown && teams.length > 1;
+  const singleScope = !allTeams || (directoryKnown && !chooseScope);
+  const scope = singleScope ? team : chosenScope;
   const [kind, setKind] = useState<SearchKind>(files ? initial.kind : "posts");
   const selected = !allTeams
     ? team
     : scope && teams.find((option) => option.id === scope.id);
-  const [removed, setRemoved] = useState<string[]>([]);
+  const [removed, setRemoved] = useState(initial.removed ?? []);
+  const unavailable = allTeams && directoryKnown && selected === undefined;
   const text = searchCopy[language];
+  useLayoutEffect(() => {
+    if (!singleScope || chosenScope?.id === team.id) return;
+    const changed = changeSearchScope(terms);
+    setScope(team);
+    setTerms(changed.terms);
+    setRemoved(changed.removed);
+  }, [singleScope, chosenScope, team, terms]);
+  useLayoutEffect(() => {
+    if (!retainedDraft) return;
+    retainedDraft.current = { terms, scope, kind, removed };
+    return () => {
+      retainedDraft.current = null;
+    };
+  }, [retainedDraft, terms, scope, kind, removed]);
   useLayoutEffect(() => {
     const modal = dialog.current;
     modal?.showModal();
@@ -270,19 +292,19 @@ export function SearchDialog({
                 ))}
               </fieldset>
             )}
-            {allTeams && (
+            {chooseScope && (
               <SearchScopeSelect
                 teams={teams}
                 team={team}
                 scope={scope}
                 language={language}
                 disabled={pending}
+                focusWhenRemoved={input}
                 change={(next) => {
                   const change = changeSearchScope(terms);
                   setScope(next);
                   setTerms(change.terms);
                   setRemoved(change.removed);
-                  input.current?.focus();
                 }}
               />
             )}
@@ -333,6 +355,14 @@ export function SearchDialog({
             </div>
             {removed.length > 0 && (
               <SearchScopeNote removed={removed} language={language} />
+            )}
+            {unavailable && (
+              <p
+                className="search-scope-note search-scope-note--unavailable"
+                role="status"
+              >
+                {text.teamUnavailableChoose}
+              </p>
             )}
             {issue && <p role="alert">{issue}</p>}
           </form>

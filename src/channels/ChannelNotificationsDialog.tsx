@@ -198,6 +198,7 @@ function NotificationDialog({
                 group={kind === "G"}
                 groupDefaults={state.defaults}
                 collapsed={collapsed}
+                busy={busy}
                 changed={() => {
                   setError(null);
                   redraw();
