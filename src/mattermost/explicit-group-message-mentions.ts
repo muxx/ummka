@@ -1,4 +1,4 @@
-import { Parser, Renderer, type Tokens } from "marked";
+import { Parser, Renderer, TextRenderer, type Tokens } from "marked";
 import type { Post } from "../../vendor/mattermost/index.js";
 import { integrationCardMentionTexts } from "./integration-cards.ts";
 import {
@@ -12,8 +12,16 @@ const channelMentionKeys = new Set(["@all", "@here", "@channel"]);
 const delimiterlessKey =
   /[\u3000-\u303f\u3040-\u309f\u30a0-\u30ff\uff00-\uff9f\u4e00-\u9faf\u3400-\u4dbf\uac00-\ud7a3\u1100-\u11ff\u3130-\u318f\u0400-\u04ff\u0500-\u052f\u2de0-\u2dff\u0e00-\u0e7f]/u;
 
+class MentionImageText extends TextRenderer {
+  override codespan() {
+    return " ";
+  }
+}
+
 /** Projects the shared Markdown tokens into the text searched for notification keys. */
 class MentionText extends Renderer {
+  private readonly imageText = new MentionImageText();
+
   override code() {
     return "\n";
   }
@@ -61,7 +69,8 @@ class MentionText extends Renderer {
     return autolink ? ` ${text} ` : ` ${this.parser.parseInline(tokens)} `;
   }
   override image({ tokens }: Tokens.Image) {
-    return ` ${this.parser.parseInline(tokens, this.parser.textRenderer)} `;
+    this.imageText.parser = this.parser;
+    return ` ${this.parser.parseInline(tokens, this.imageText)} `;
   }
   override text(token: Tokens.Text | Tokens.Escape) {
     if (token.type === "escape") return token.text;

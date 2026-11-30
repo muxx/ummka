@@ -43,6 +43,21 @@ test.each([
     "![status :spark:](https://example.org/chart.png)",
     true,
   ],
+  [
+    "inline code inside image alt",
+    "![Release `@me`](https://example.org/chart.png)",
+    false,
+  ],
+  [
+    "inline code in a nested link label inside image alt",
+    "![Release [`@me`](https://example.org)](https://example.org/chart.png)",
+    false,
+  ],
+  [
+    "visible mention beside inline code inside image alt",
+    "![Release `@other` for @me](https://example.org/chart.png)",
+    true,
+  ],
   ["first name, right case", "Robin", true],
   ["first name, wrong case", "robin", false],
   ["Cyrillic, no delimiters", "снегопад", true],
