@@ -14,6 +14,7 @@ import {
   systemRoot,
 } from "../webview-check/link-examples.ts";
 import type { KeyDriver } from "../webview-check/macos.ts";
+import { omittedProfileSample } from "../webview-check/profile-batch-sample.ts";
 import { respondToAccount } from "./account.ts";
 import {
   type AndroidIme,
@@ -1819,23 +1820,23 @@ export function webviewServers(
       const names = JSON.parse(Buffer.concat(chunks).toString());
       if (Array.isArray(names) && names.length === 1) {
         const [name] = names;
-        if (name === "profile-batch-failed") {
+        if (name === omittedProfileSample.unavailableUsername) {
           visits.push("profile-batch-name-failed");
           res
             .writeHead(503, { "Content-Type": "application/json" })
             .end(JSON.stringify({ status_code: 503 }));
           return;
         }
-        assert.equal(name, "profile-batch-bot");
+        assert.equal(name, omittedProfileSample.username);
         visits.push("profile-batch-name-saved");
         res.writeHead(200, { "Content-Type": "application/json" }).end(
           JSON.stringify([
             {
-              id: "erasedprofileid".padEnd(26, "0"),
+              id: omittedProfileSample.id,
               username: name,
               update_at: 123,
               is_bot: true,
-              bot_description: "Synthetic profile description",
+              bot_description: omittedProfileSample.description,
             },
           ]),
         );
@@ -3187,6 +3188,7 @@ export function webviewServers(
     ) {
       const signed = url.pathname.startsWith("/team/chat/");
       const name = `batch-${req.headers["x-test-case"] ?? (signed ? "signed" : "anonymous")}`;
+      visits.push(name);
       assert.equal(req.method, "POST");
       assert.equal(req.headers.cookie, undefined);
       assert.equal(
@@ -3195,16 +3197,6 @@ export function webviewServers(
       );
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk);
-      if (signed && !url.search && name === "batch-signed") {
-        assert.equal(req.headers["content-type"], "application/json");
-        assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString()), [
-          "erasedprofileid".padEnd(26, "0"),
-        ]);
-        visits.push("profile-batch-id-omitted");
-        res.writeHead(200, { "Content-Type": "application/json" }).end("[]");
-        return;
-      }
-      visits.push(name);
       if (name === "batch-text") {
         assert.equal(url.search, "");
         assert.equal(
