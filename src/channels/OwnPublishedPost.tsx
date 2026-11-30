@@ -12,11 +12,13 @@ import {
 import { createPortal } from "react-dom";
 import { isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { ReceivedFile } from "../mattermost/received-file.ts";
 import { ComposerEmojiPicker } from "./ComposerEmojiPicker.tsx";
 import {
   ComposerFormatRow,
+  ComposerFormattingStatus,
   ComposerPreview,
   ComposerToolButtons,
   composerLinkLabel,
@@ -145,6 +147,7 @@ export function OwnPostInlineEditor({
   form,
   language,
   actions,
+  formattingKey,
   workspace,
   upload,
   readFiles,
@@ -152,6 +155,7 @@ export function OwnPostInlineEditor({
   form: PostForm;
   language: EntryLanguage;
   actions: Actions;
+  formattingKey: FormattingBarContext;
   workspace: ComposerFiles | null;
   upload: Upload;
   readFiles: WorkspaceConnection["readPostFiles"];
@@ -174,6 +178,7 @@ export function OwnPostInlineEditor({
       form={form}
       language={language}
       actions={actions}
+      formattingKey={formattingKey}
       files={copyOnly ? undefined : files}
       upload={upload}
       readFiles={readFiles}
@@ -185,6 +190,7 @@ function OwnPostEditor({
   form,
   language,
   actions,
+  formattingKey,
   files,
   upload,
   readFiles,
@@ -192,6 +198,7 @@ function OwnPostEditor({
   form: PostForm;
   language: EntryLanguage;
   actions: Actions;
+  formattingKey: FormattingBarContext;
   files: EditorFiles;
   upload: Upload;
   readFiles: WorkspaceConnection["readPostFiles"];
@@ -302,6 +309,8 @@ function OwnPostEditor({
     message,
     change: changeMessage,
     emojiAccount: actions.emojiAccount,
+    formattingKey,
+    online: actions.online,
     disabled: locking || hidden,
     readyFiles: !unavailable && previewFiles.length > 0,
     linkLabel: composerLinkLabel(language),
@@ -490,6 +499,11 @@ function OwnPostEditor({
               }
             />
           )}
+          <ComposerFormattingStatus
+            tools={tools}
+            language={language}
+            disabled={locking}
+          />
           <div className="own-post-editor__tools">
             <ComposerToolButtons
               language={language}

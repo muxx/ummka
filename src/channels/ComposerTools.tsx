@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ComposerFormat } from "./composer-format.ts";
+import { formattingNeedsRead } from "./composer-formatting-preferences.ts";
 import { DraftFileIcon } from "./DraftAttachmentList.tsx";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { PublishedPostLink } from "./PublishedPostLink.tsx";
@@ -11,6 +12,24 @@ import "./composer-tools.css";
 const copy = {
   en: {
     format: "Formatting",
+    formattingUnknown: "The formatting preference has not been loaded yet",
+    formattingShown: "Formatting bar shown",
+    formattingHidden: "Formatting bar hidden",
+    checkFormatting: "Check",
+    formattingStatus: {
+      saving: "",
+      slow: "Saving the formatting bar preference…",
+      busy: "The formatting bar is being changed in another app window",
+      offline: "The formatting preference cannot be changed offline",
+      forbidden:
+        "Couldn't save: you don't have permission to change this preference",
+      refused: "The server declined the change to the formatting bar",
+      unauthorized: "Couldn't save: sign in again",
+      unknown: "Couldn't confirm whether the formatting preference was saved",
+      checking: "Checking the formatting bar preference…",
+      unreachable: "Couldn't check: no connection",
+      previous: "The formatting bar preference is unchanged",
+    },
     emoji: "Insert emoji",
     preview: "Preview",
     edit: "Back to text",
@@ -30,6 +49,23 @@ const copy = {
   },
   ru: {
     format: "Форматирование",
+    formattingUnknown: "Настройка панели ещё не прочитана",
+    formattingShown: "Панель форматирования показана",
+    formattingHidden: "Панель форматирования скрыта",
+    checkFormatting: "Проверить",
+    formattingStatus: {
+      saving: "",
+      slow: "Сохраняем вид панели…",
+      busy: "Панель меняют в другом окне приложения",
+      offline: "Без сети настройку форматирования изменить нельзя",
+      forbidden: "Не сохранили: нет прав на эту настройку",
+      refused: "Сервер отклонил изменение панели",
+      unauthorized: "Не сохранили: нужно войти снова",
+      unknown: "Неизвестно, сохранился ли вид панели",
+      checking: "Проверяем вид панели…",
+      unreachable: "Не проверили: нет связи",
+      previous: "Вид панели прежний",
+    },
     emoji: "Вставить эмодзи",
     preview: "Предпросмотр",
     edit: "К тексту",
@@ -139,6 +175,58 @@ export function ComposerFormatRow({ language, tools, disabled }: Props) {
   );
 }
 
+export function ComposerFormattingStatus({ language, tools, disabled }: Props) {
+  const text = copy[language];
+  const attempt = tools.formattingAttempt;
+  const message = attempt ? text.formattingStatus[attempt.kind] : "";
+  const checking = attempt?.kind === "checking";
+  const canCheck = checking || formattingNeedsRead(attempt);
+  const failure =
+    attempt?.kind === "offline" ||
+    attempt?.kind === "forbidden" ||
+    attempt?.kind === "unauthorized" ||
+    attempt?.kind === "refused" ||
+    formattingNeedsRead(attempt);
+  const result = tools.formattingResult;
+  return (
+    <>
+      <span className="draft-announcement" role="status">
+        {tools.formattingAnnouncement && !checking
+          ? message
+          : result
+            ? result.hidden
+              ? text.formattingHidden
+              : text.formattingShown
+            : ""}
+      </span>
+      {tools.formattingUnknown && (
+        <span className="draft-announcement" id={tools.formattingStatusId}>
+          {text.formattingUnknown}
+        </span>
+      )}
+      {message && (
+        <div
+          className="composer-formatting-status"
+          data-error={failure || undefined}
+        >
+          <p id={tools.formattingStatusId}>{message}</p>
+          {canCheck && (
+            <button
+              type="button"
+              aria-describedby={tools.formattingStatusId}
+              aria-busy={checking || undefined}
+              aria-disabled={checking || disabled || undefined}
+              onClick={(event) => tools.verifyFormatting(event.currentTarget)}
+            >
+              {text.checkFormatting}
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 export function ComposerToolButtons({
   language,
   tools,
@@ -155,8 +243,17 @@ export function ComposerToolButtons({
             aria-label={text.format}
             title={text.format}
             aria-expanded={tools.formatting}
+            aria-busy={tools.formattingBusy || undefined}
+            aria-disabled={tools.formattingBlocked || undefined}
+            aria-describedby={
+              tools.formattingUnknown ||
+              (tools.formattingAttempt &&
+                text.formattingStatus[tools.formattingAttempt.kind])
+                ? tools.formattingStatusId
+                : undefined
+            }
             disabled={disabled}
-            onClick={tools.toggleFormatting}
+            onClick={(event) => tools.toggleFormatting(event.currentTarget)}
           >
             <Icon name="format" />
           </button>

@@ -47,6 +47,14 @@ pub struct StoredPost {
     pub(super) reactions: Option<Vec<PostReaction>>,
 }
 
+/// Only invalidation markers are read by the native card source selector.
+pub(crate) struct CardImageVisibility {
+    pub(crate) membership_revision: Option<String>,
+    pub(crate) departed: bool,
+    pub(crate) deletion_revision: i64,
+    pub(crate) post_version: Option<i64>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DisplayPriority {
@@ -633,6 +641,28 @@ impl AccountHistory {
             tx.prepare(READ)?
                 .query_row([id], StoredPost::from_row)
                 .optional()
+        })
+    }
+
+    pub(crate) fn card_image_visibility(
+        &mut self,
+        channel: &str,
+        post: &str,
+    ) -> Result<CardImageVisibility, HistoryError> {
+        self.read(|tx| {
+            let post_version = tx
+                .prepare_cached(
+                    "SELECT max(update_at,coalesce(card_update_at,0)) FROM history_post
+                     WHERE id=?1 AND channel_id=?2",
+                )?
+                .query_row(params![post, channel], |row| row.get(0))
+                .optional()?;
+            Ok(CardImageVisibility {
+                membership_revision: membership_revision(tx, channel)?,
+                departed: super::departure::is_departed(tx, channel)?,
+                deletion_revision: deletion_revision(tx, channel)?,
+                post_version,
+            })
         })
     }
 

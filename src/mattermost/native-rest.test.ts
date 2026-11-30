@@ -1073,6 +1073,7 @@ test("opens a native account by installation and user ID", async () => {
     "readWorkingDrafts",
     "readWorkspaceSettings",
     "recordPostRefusal",
+    "refreshAcknowledgedPostReactions",
     "refreshChannelHistory",
     "refreshCommandCatalog",
     "refreshComposerPreferences",
@@ -1122,6 +1123,7 @@ test("opens a native account by installation and user ID", async () => {
     "updateSidebarCategory",
     "updateSidebarDisplaySetting",
     "upsertSyncedDraft",
+    "verifySelectedPostReactions",
     "viewChannel",
     "withdrawOwnChannelJoinRequest",
   ]);
@@ -2064,6 +2066,63 @@ test("closing an account discards its pending reaction confirmation", async () =
     expect(save).toHaveBeenCalledOnce();
   } finally {
     save.mockRestore();
+  }
+});
+
+test("one signed reaction check returns only the projection committed by native history", async () => {
+  const userId = "a".repeat(26);
+  const channelId = "c".repeat(26);
+  const postId = "p".repeat(26);
+  const address = { postId, channelId };
+  const stale: Reaction = {
+    postId,
+    userId,
+    channelId,
+    emojiName: "wave",
+    createAt: 1,
+    updateAt: 1,
+    deleteAt: 0,
+    remoteId: "",
+  };
+  const winner = { reactions: [], observation: "51" };
+  ipc
+    .mockResolvedValueOnce(41)
+    .mockResolvedValueOnce({ kind: "needed", load: 73 })
+    .mockResolvedValueOnce(winner)
+    .mockResolvedValueOnce({ kind: "needed", load: 74 })
+    .mockResolvedValueOnce(null);
+  const account = await openAccountRestConnection(
+    "https://fixture.test",
+    userId,
+  );
+  const changed = vi.fn();
+  account.subscribeToChannelHistory(channelId, changed);
+  const get = vi
+    .spyOn(ReactionsApi.prototype, "getReactions")
+    .mockResolvedValue([stale]);
+  try {
+    await expect(account.verifySelectedPostReactions(address)).resolves.toEqual(
+      [],
+    );
+    expect(get).toHaveBeenCalledOnce();
+    expect(ipc.mock.calls.slice(1)).toEqual([
+      ["begin_live_reaction_load", { rid: 41, address, exact: true }],
+      ["store_live_reactions", { rid: 41, load: 73, rows: [stale] }],
+    ]);
+    expect(changed).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ aborted: false }),
+      undefined,
+      undefined,
+      undefined,
+      { ...address, ...winner },
+    );
+    await expect(account.verifySelectedPostReactions(address)).rejects.toThrow(
+      "The selected post reactions could not be confirmed.",
+    );
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(changed).toHaveBeenCalledOnce();
+  } finally {
+    get.mockRestore();
   }
 });
 

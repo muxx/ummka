@@ -10,7 +10,12 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { Configuration, ResponseError } from "../../vendor/mattermost/index.js";
+import {
+  Configuration,
+  FetchError,
+  type Reaction,
+  ResponseError,
+} from "../../vendor/mattermost/index.js";
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
@@ -28,6 +33,7 @@ import type {
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
 import { ConfirmedPostHistoryError } from "../mattermost/own-post.ts";
 import { createSavedPostState } from "../mattermost/saved-post-state.ts";
+import { findStandardEmoji } from "../mattermost/standard-emoji.ts";
 import { projectTeamSidebar } from "../mattermost/team-sidebar.ts";
 import {
   sidebarPreferences,
@@ -35,6 +41,7 @@ import {
 } from "../mattermost/workspace-preferences.ts";
 import { ChannelsWorkspace } from "./ChannelsWorkspace.tsx";
 import { createChannelBookmarkWrites } from "./channel-bookmark-writes.ts";
+import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
 import {
   ChannelEventTargetContext,
   type OpenEventTarget,
@@ -142,6 +149,8 @@ function mount(
     viewer?: string;
     coordination?: ReturnType<typeof createThreadReadCoordination>;
     directoryPermissions?: string[];
+    reactions?: Reaction[];
+    quickReactions?: boolean | null;
     editWindowSeconds?: string;
     eventSlot?: { current: OpenEventTarget | null };
   } = {},
@@ -190,6 +199,7 @@ function mount(
       type: options.type ?? root.type,
       ...options.contents,
       rootId: null,
+      reactions: options.reactions?.filter((row) => row.postId === root.id),
       messageSource: null,
       ...(collapsed && {
         threadSummary: {
@@ -213,10 +223,19 @@ function mount(
         ? { ...page, root: secondRoot, replies: [] }
         : {
             ...page,
-            root: { ...root, type: options.type ?? root.type },
+            root: {
+              ...root,
+              type: options.type ?? root.type,
+              reactions: options.reactions?.filter(
+                (row) => row.postId === root.id,
+              ),
+            },
             replies: [
               {
                 ...reply,
+                reactions: options.reactions?.filter(
+                  (row) => row.postId === reply.id,
+                ),
                 message: replyMessage ?? reply.message,
                 fileIds: redactedFileCount ? [] : replyFiles?.fileIds,
                 metadata: replyFiles && {
@@ -331,7 +350,7 @@ function mount(
       .mockResolvedValue(options.directProfile ? [options.directProfile] : []),
     readChannelWindow: vi.fn<Connection["readChannelWindow"]>(
       async ({ channelId }) => ({
-        posts: channelId === general ? rows : [],
+        posts: channelId === general ? [...rows] : [],
         older: { kind: "end" },
         newer: { kind: "end" },
         firstInaccessiblePostTime: 0,
@@ -371,6 +390,15 @@ function mount(
       .mockResolvedValue({ kind: "missing" }),
     applyChannelPostEvents: vi.fn<Connection["applyChannelPostEvents"]>(),
     refreshLivePostReactions: vi.fn<Connection["refreshLivePostReactions"]>(),
+    readPostReactions: vi
+      .fn<Connection["readPostReactions"]>()
+      .mockResolvedValue([]),
+    addOwnReaction: vi.fn<Connection["addOwnReaction"]>(),
+    removeOwnReaction: vi.fn<Connection["removeOwnReaction"]>(),
+    refreshAcknowledgedPostReactions:
+      vi.fn<Connection["refreshAcknowledgedPostReactions"]>(),
+    verifySelectedPostReactions:
+      vi.fn<Connection["verifySelectedPostReactions"]>(),
     readThreadPage,
     setThreadFollowing: vi
       .fn<Connection["setThreadFollowing"]>()
@@ -409,6 +437,24 @@ function mount(
     subscribeToPostActivity: vi.fn(() => () => {}),
   };
   const viewer = options.viewer ?? userId;
+  function reactionPreferences(value?: boolean | null) {
+    const preferences = sidebarPreferences(
+      viewer,
+      typeof value === "boolean"
+        ? [
+            {
+              userId: viewer,
+              category: "display_settings",
+              name: "one_click_reactions_enabled",
+              value: String(value),
+            },
+          ]
+        : [],
+    );
+    return value === null
+      ? { ...preferences, display: undefined }
+      : preferences;
+  }
   const coordination = options.coordination ?? createThreadReadCoordination();
   const workspace: TeamWorkspace = {
     commandCatalog: null,
@@ -466,6 +512,7 @@ function mount(
               options.presenceEnabled ?? Boolean(options.presence),
             ),
             CollapsedThreads: collapsed ? "always_on" : "disabled",
+            UniqueEmojiReactionLimitPerPost: "8",
             PostEditTimeLimit: options.editWindowSeconds,
             TeammateNameDisplay: options.directProfile
               ? "full_name"
@@ -474,7 +521,7 @@ function mount(
           { IsLicensed: options.editWindowSeconds ? "true" : "false" },
         ),
       },
-      user: sidebarPreferences(viewer, []),
+      user: reactionPreferences(options.quickReactions),
       userReadFailed: false,
       reloadUser: vi.fn(),
       retry: vi.fn(),
@@ -497,6 +544,27 @@ function mount(
     saved,
     writeSavedPost,
     unmount: view.unmount,
+    confirmQuickReactions(value?: boolean) {
+      view.rerender(
+        <ChannelsWorkspace
+          language="en"
+          workspace={{
+            ...workspace,
+            policy: { ...workspace.policy, user: reactionPreferences(value) },
+          }}
+        />,
+      );
+    },
+    publishReaction(postId: string, reactions: Reaction[]) {
+      const row = rows.find((row) => row.id === postId);
+      if (row) rows[rows.indexOf(row)] = { ...row, reactions };
+      changes.notifyReaction(new AbortController().signal, {
+        channelId: general,
+        postId,
+        reactions,
+        observation: "1001",
+      });
+    },
     closeConnection: workspace.threadReads.close,
     replaceRid(rid: number) {
       const next = { ...connection, rid } as unknown as Connection;
@@ -4046,6 +4114,351 @@ test.each(["inaccessible", "applied"] as const)(
   },
 );
 
+function fixtureReaction(
+  postId: string,
+  emojiName: string,
+  owner = userId,
+): Reaction {
+  return {
+    postId,
+    emojiName,
+    userId: owner,
+    channelId: general,
+    createAt: 100,
+    updateAt: 100,
+    deleteAt: 0,
+    remoteId: "",
+  };
+}
+
+test("published counters keep exact names and the prior own state during removal", async () => {
+  const eyes = fixtureReaction(root.id, "eyes");
+  const alias = fixtureReaction(root.id, "thumbsup", foreign);
+  const canonical = fixtureReaction(root.id, "+1", foreign);
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [eyes, alias, canonical],
+  });
+  account.readRecentEmoji.mockResolvedValue([
+    { kind: "standard", name: "eyes" },
+  ]);
+  account.readPostReactions.mockResolvedValue([eyes, alias, canonical]);
+  const receipt = deferred<void>();
+  account.removeOwnReaction.mockReturnValue(receipt.promise);
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing channel message");
+  const shown = within(row);
+  const viewport = row.closest(".timeline-scroll");
+  if (!viewport) throw Error("Missing channel viewport");
+  Object.defineProperty(viewport, "clientHeight", { value: 480 });
+  const badge = await shown.findByRole("button", {
+    name: /^Reaction eyes, 1: You/,
+  });
+  await shown.findByRole("button", { name: "Remove reaction :eyes:" });
+  const palette = row.querySelector<HTMLButtonElement>(
+    ".post-reaction-palette",
+  );
+  if (!palette) throw Error("Missing channel palette action");
+  vi.spyOn(palette, "getClientRects").mockReturnValue([
+    new DOMRect(0, 0, 28, 28),
+  ] as unknown as DOMRectList);
+  expect(
+    shown.getByRole("button", { name: /^Reaction thumbsup, 1/ }),
+  ).toBeTruthy();
+  expect(shown.getByRole("button", { name: /^Reaction \+1, 1/ })).toBeTruthy();
+
+  badge.focus();
+  fireEvent.click(badge);
+  await waitFor(() =>
+    expect(account.removeOwnReaction).toHaveBeenCalledTimes(1),
+  );
+  expect(badge.getAttribute("aria-pressed")).toBe("true");
+  expect(badge.getAttribute("aria-busy")).toBe("true");
+  fireEvent.click(badge);
+  expect(account.removeOwnReaction).toHaveBeenCalledTimes(1);
+  await act(async () => receipt.resolve());
+  expect(
+    account.refreshAcknowledgedPostReactions,
+  ).toHaveBeenCalledExactlyOnceWith({ channelId: general, postId: root.id });
+  expect(account.rememberRecentEmoji).not.toHaveBeenCalled();
+
+  await act(async () => account.publishReaction(root.id, [alias, canonical]));
+  await waitFor(() =>
+    expect(shown.queryByRole("button", { name: /^Reaction eyes,/ })).toBeNull(),
+  );
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      row.querySelector(".post-reaction-palette"),
+    ),
+  );
+});
+
+test("one-click actions wait for a known preference in the channel and open thread", async () => {
+  const recorded = fixtureReaction(root.id, "thumbsup");
+  const account = mount(true, true, {
+    quickReactions: null,
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [recorded],
+  });
+  account.readRecentEmoji.mockResolvedValue([{ kind: "standard", name: "+1" }]);
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing ordinary channel message");
+  const shown = within(row);
+
+  fireEvent.click(shown.getByRole("button", { name: /Open thread/ }));
+  const thread = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  const threadRow = (await thread.findByText(root.message)).closest("article");
+  if (!threadRow) throw Error("Missing thread root");
+  const posts = [row, threadRow];
+  await waitFor(() => expect(account.readRecentEmoji).toHaveBeenCalled());
+
+  async function checkControls(enabled: boolean) {
+    for (const post of posts) {
+      const controls = within(post);
+      await controls.findByRole("button", { name: /^Reaction thumbsup, 1/ });
+      expect(post.querySelector(".post-reaction-palette")).toBeTruthy();
+      if (enabled) {
+        const quick = await controls.findByRole("button", {
+          name: "Remove reaction :+1:",
+        });
+        expect(quick.getAttribute("aria-pressed")).toBe("true");
+      } else {
+        expect(post.querySelector(".post-reaction-quick")).toBeNull();
+      }
+    }
+  }
+
+  await checkControls(false);
+  account.confirmQuickReactions(false);
+  await checkControls(false);
+  account.confirmQuickReactions(true);
+  await checkControls(true);
+  account.confirmQuickReactions(false);
+  await checkControls(false);
+  account.confirmQuickReactions();
+  await checkControls(true);
+
+  expect(account.readPostReactions).not.toHaveBeenCalled();
+  expect(account.addOwnReaction).not.toHaveBeenCalled();
+  expect(account.removeOwnReaction).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["+1", "thumbsup"],
+  ["thumbsup", "+1"],
+])(
+  "quick :%s: removes exactly the owned wire name :%s:",
+  async (recentName, wireName) => {
+    const recorded = fixtureReaction(root.id, wireName);
+    const account = mount(true, true, {
+      directoryPermissions: ["add_reaction", "remove_reaction"],
+      reactions: [recorded],
+    });
+    account.readRecentEmoji.mockResolvedValue([
+      { kind: "standard", name: recentName },
+    ]);
+    account.readPostReactions.mockResolvedValue([recorded]);
+    account.removeOwnReaction.mockResolvedValue(undefined);
+    const row = (await screen.findByText(root.message)).closest("article");
+    if (!row) throw Error("Missing original post");
+    const control = await within(row).findByRole("button", {
+      name: `Remove reaction :${recentName}:`,
+    });
+    expect(control.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(control);
+    await waitFor(() =>
+      expect(account.removeOwnReaction).toHaveBeenCalledExactlyOnceWith(
+        root.id,
+        wireName,
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(account.addOwnReaction).not.toHaveBeenCalled();
+  },
+);
+
+test("a cold standard catalog cannot offer an Add shortcut for an owned alias", async () => {
+  const lookup = vi
+    .spyOn(standardEmojiLookup, "useStandardEmojiLookup")
+    .mockReturnValue(undefined);
+  const recorded = fixtureReaction(root.id, "thumbsup");
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [recorded],
+  });
+  account.readRecentEmoji.mockResolvedValue([
+    { kind: "standard", name: "+1" },
+    { kind: "custom", name: "fixture_custom", id: "e".repeat(26) },
+  ]);
+  account.readPostReactions.mockResolvedValue([recorded]);
+  account.removeOwnReaction.mockResolvedValue(undefined);
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing original post");
+  const shown = within(row);
+  await shown.findByRole("button", { name: "Add reaction :fixture_custom:" });
+  expect(shown.queryByRole("button", { name: /reaction :\+1:/ })).toBeNull();
+  expect(
+    shown.getAllByRole("button", { name: "Add reaction" }).length,
+  ).toBeGreaterThan(0);
+  expect(account.readPostReactions).not.toHaveBeenCalled();
+  expect(account.addOwnReaction).not.toHaveBeenCalled();
+
+  lookup.mockReturnValue(findStandardEmoji);
+  account.confirmQuickReactions();
+  const ready = await shown.findByRole("button", {
+    name: "Remove reaction :+1:",
+  });
+  fireEvent.click(ready);
+  await waitFor(() =>
+    expect(account.removeOwnReaction).toHaveBeenCalledExactlyOnceWith(
+      root.id,
+      "thumbsup",
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(account.addOwnReaction).not.toHaveBeenCalled();
+});
+
+test("a lost reply reaction keeps its original thread and retries only the read", async () => {
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    second: true,
+    quickReactions: false,
+    reactions: [fixtureReaction(reply.id, "wave", foreign)],
+  });
+  account.readRecentEmoji.mockResolvedValue([
+    { kind: "standard", name: "tada" },
+  ]);
+  const pending = deferred<Reaction>();
+  account.addOwnReaction.mockReturnValue(pending.promise);
+  const channelOriginal = (await screen.findByText(root.message)).closest(
+    "article",
+  );
+  if (!channelOriginal) throw Error("Missing original root");
+  fireEvent.click(
+    within(channelOriginal).getByRole("button", { name: /Open thread/ }),
+  );
+  const pane = await screen.findByRole("complementary", { name: "Thread" });
+  const thread = within(pane);
+  const field = await thread.findByRole("textbox", {
+    name: "Reply in thread…",
+  });
+  fireEvent.change(field, { target: { value: "parked copy" } });
+  const replyRow = (await thread.findByText(reply.message)).closest("article");
+  if (!replyRow) throw Error("Missing original reply");
+  const wave = within(replyRow).getByRole("button", {
+    name: /^Reaction wave,/,
+  });
+  expect(replyRow.querySelector(".post-reaction-quick")).toBeNull();
+  expect(replyRow.querySelector(".post-reaction-palette")).toBeTruthy();
+  fireEvent.click(wave);
+  await waitFor(() =>
+    expect(account.addOwnReaction).toHaveBeenCalledExactlyOnceWith(
+      reply.id,
+      "wave",
+      expect.any(AbortSignal),
+    ),
+  );
+
+  const elsewhere = (await screen.findByText(secondRoot.message)).closest(
+    "article",
+  );
+  if (!elsewhere) throw Error("Missing other thread");
+  fireEvent.click(
+    within(elsewhere).getByRole("button", { name: "Open thread" }),
+  );
+  await thread.findByText(secondRoot.message);
+  await act(async () =>
+    pending.reject(new FetchError(new TypeError("response dropped"))),
+  );
+  expect(thread.queryByRole("button", { name: "Check" })).toBeNull();
+  fireEvent.click(
+    within(channelOriginal).getByRole("button", { name: /Open thread/ }),
+  );
+  const check = await thread.findByRole("button", {
+    name: "Check",
+  });
+  expect(
+    await thread.findByRole("textbox", { name: "Reply in thread…" }),
+  ).toHaveProperty("value", "parked copy");
+  check.focus();
+  account.verifySelectedPostReactions.mockRejectedValueOnce(
+    new TypeError("lost read"),
+  );
+  fireEvent.click(check);
+  await thread.findByText("Couldn’t check. The reaction is still unconfirmed.");
+  expect(document.activeElement).toBe(check);
+  const now = [
+    fixtureReaction(reply.id, "wave", foreign),
+    fixtureReaction(reply.id, "wave"),
+  ];
+  account.verifySelectedPostReactions.mockImplementationOnce(async () => {
+    account.publishReaction(reply.id, now);
+    return now;
+  });
+  fireEvent.click(check);
+  const confirmed = await thread.findByRole("button", {
+    name: /^Reaction wave, 2:/,
+  });
+  expect(confirmed.getAttribute("aria-pressed")).toBe("true");
+  await waitFor(() => expect(document.activeElement).toBe(confirmed));
+  expect(account.verifySelectedPostReactions).toHaveBeenCalledTimes(2);
+  expect(account.addOwnReaction).toHaveBeenCalledTimes(1);
+  expect(account.rememberRecentEmoji).not.toHaveBeenCalled();
+});
+
+test("a visible archived counter opens the list without making a write", async () => {
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    archived: true,
+    reactions: [
+      fixtureReaction(root.id, "heart"),
+      fixtureReaction(root.id, "heart", foreign),
+      fixtureReaction(root.id, "wave", foreign),
+    ],
+  });
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing archived message");
+  expect(
+    within(row).getByRole("img", { name: /^Reaction heart, 2: You, 1 more/ }),
+  ).toBeTruthy();
+  expect(row.querySelector(".post-reaction-palette")).toBeNull();
+  fireEvent.click(
+    within(row).getByRole("button", { name: /^Message actions/ }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Reaction participants" }),
+  );
+  const people = within(
+    await screen.findByRole("dialog", { name: "Reaction participants" }),
+  );
+  expect(people.getByText("You")).toBeTruthy();
+  fireEvent.click(people.getByRole("tab", { name: ":wave: (1)" }));
+  expect(people.getByText("1 more")).toBeTruthy();
+  expect(people.queryByText("You")).toBeNull();
+  expect(account.readPostReactions).not.toHaveBeenCalled();
+  expect(account.addOwnReaction).not.toHaveBeenCalled();
+});
+
+test("offline reactions retain the stored count without issuing a request", async () => {
+  const account = mount(true, false, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [fixtureReaction(root.id, "heart")],
+  });
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing offline message");
+  const heart = within(row).getByRole("button", { name: /^Reaction heart, 1/ });
+  fireEvent.click(heart);
+  expect(
+    await screen.findByText("Offline. The reaction won’t change."),
+  ).toBeTruthy();
+  expect(heart.getAttribute("aria-pressed")).toBe("true");
+  expect(account.readPostReactions).not.toHaveBeenCalled();
+  expect(account.removeOwnReaction).not.toHaveBeenCalled();
+});
+
 test("reaction notices schedule exact visible rows across both panes and leave the rest for opening", async () => {
   const live = liveWorkspace(true, true);
   await live.openThread();
@@ -5540,8 +5953,7 @@ test("channel, reply and published edit share only accepted emoji insertions", a
     new DOMRect(),
   ] as unknown as DOMRectList);
   changed.setSelectionRange(0, "Selected".length, "backward");
-  fireEvent.click(tools.getByRole("button", { name: "Formatting" }));
-  fireEvent.click(tools.getByRole("button", { name: "Bold" }));
+  fireEvent.keyDown(changed, { key: "b", ctrlKey: true });
   const marked = "**Selected** reply";
   expect(changed.value).toBe(marked);
   fireEvent.click(tools.getByRole("button", { name: "Preview" }));

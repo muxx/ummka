@@ -418,6 +418,8 @@ pub(crate) fn report_check<R: Runtime>(webview: &Webview<R>, url: &tauri::Url) {
             | "system-posts-shown"
             | "formatting-320"
             | "formatting-820"
+            | "formatting-preferences"
+            | "formatting-preferences-cold"
             | "workspace-back"
             | "thread-inbox"
             | "external-handoff"),

@@ -1,0 +1,367 @@
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import type { SavedComposerPreferences } from "../mattermost/saved-composer-preferences.ts";
+import { design, fixture, reply, root } from "./navigation-app.test-utils.tsx";
+
+vi.mock("../mattermost/device-launch.ts", () => ({
+  getDeviceLaunchContext: vi.fn(),
+}));
+vi.mock("../mattermost/installation-registry.ts", () => ({
+  listInstallations: vi.fn(),
+  readInstallationSelection: vi.fn(),
+}));
+vi.mock("../mattermost/native-rest.ts", () => ({
+  getCurrentAccountId: vi.fn(),
+  openAccountRestConnection: vi.fn(),
+}));
+
+const base: SavedComposerPreferences = {
+  formattingBarHidden: { post: false, comment: true, edit: true },
+};
+
+function controls(field: HTMLTextAreaElement) {
+  const editor = field.closest<HTMLElement>(".draft-box, .own-post-editor");
+  if (!editor) throw Error("Missing editor");
+  const ui = within(editor);
+  return { ui, a: () => ui.getByRole("button", { name: "Formatting" }) };
+}
+
+function range(field: HTMLTextAreaElement) {
+  return [field.selectionStart, field.selectionEnd, field.selectionDirection];
+}
+
+test("a late account snapshot leaves the editor and its backward selection intact", async () => {
+  let release!: (value: SavedComposerPreferences) => void;
+  const cache = new Promise<SavedComposerPreferences>((resolve) => {
+    release = resolve;
+  });
+  const { account } = fixture({ readFormatting: () => cache });
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Home…",
+  });
+  const { a } = controls(field);
+  expect(a().getAttribute("aria-disabled")).toBe("true");
+  expect(a().getAttribute("aria-expanded")).toBe("false");
+  const description = a().getAttribute("aria-describedby");
+  expect(description && document.getElementById(description)?.textContent).toBe(
+    "The formatting preference has not been loaded yet",
+  );
+  fireEvent.click(a());
+  expect(account.updateFormattingBarPreference).not.toHaveBeenCalled();
+  field.focus();
+  fireEvent.change(field, { target: { value: "draft with selection" } });
+  field.setSelectionRange(2, 9, "backward");
+  await act(async () => release(base));
+  expect(a().getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("textbox", { name: "Message #Home…" })).toBe(field);
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe("draft with selection");
+  expect(range(field)).toEqual([2, 9, "backward"]);
+  expect(account.refreshComposerPreferences).not.toHaveBeenCalled();
+});
+
+test("a channel editor and its published root edit share post, while a right-pane reply and edit use their own keys", async () => {
+  const { account } = fixture({ readFormatting: async () => base });
+  const settings = await account.readWorkspaceSettings();
+  settings.server = { ...settings.server, postEditLimitSeconds: "-1" };
+  const roles = await account.readSavedTeamRoles();
+  roles.definitions[0].permissions.push("edit_post");
+  account.readChannelWindow.mockImplementation(async (query) => ({
+    posts:
+      query.channelId === design
+        ? [
+            {
+              ...root,
+              threadSummary: {
+                replyCount: 1,
+                participantIds: [root.userId],
+                lastReplyAt: reply.createAt,
+              },
+            },
+          ]
+        : [],
+    newer: { kind: "end" },
+    older: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  }));
+  fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+  const ordinary = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Design…",
+  });
+  const normal = controls(ordinary);
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Root article missing");
+  fireEvent.click(within(row).getByRole("button", { name: /Message actions/ }));
+  fireEvent.click(
+    within(
+      await screen.findByRole("dialog", { name: "Message actions" }),
+    ).getByRole("button", { name: "Edit" }),
+  );
+  const editRoot = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  const editing = controls(editRoot);
+  expect(normal.a().getAttribute("aria-expanded")).toBe("true");
+  expect(editing.a().getAttribute("aria-expanded")).toBe("true");
+  let finish!: (ack: "confirmed") => void;
+  account.updateFormattingBarPreference.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  editRoot.setSelectionRange(3, 6, "backward");
+  fireEvent.click(editing.a());
+  expect(document.activeElement).toBe(editing.a());
+  expect(normal.a().getAttribute("aria-busy")).toBe("true");
+  expect(normal.a().getAttribute("aria-expanded")).toBe("true");
+  expect(editing.a().getAttribute("aria-busy")).toBe("true");
+  fireEvent.click(normal.a());
+  expect(account.updateFormattingBarPreference).toHaveBeenCalledExactlyOnceWith(
+    "post",
+    true,
+    expect.any(AbortSignal),
+  );
+  fireEvent.click(editing.ui.getByRole("button", { name: "Preview" }));
+  const preview = editing.ui.getByRole("region", { name: "Message preview" });
+  await act(async () => finish("confirmed"));
+  expect(document.activeElement).toBe(preview);
+  expect(normal.a().getAttribute("aria-expanded")).toBe("false");
+  fireEvent.keyDown(preview, { key: "Escape" });
+  expect(editing.a().getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(editRoot);
+  expect(range(editRoot)).toEqual([3, 6, "backward"]);
+
+  fireEvent.click(editing.ui.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  const replyField = await pane.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  const replyEditor = controls(replyField);
+  expect(replyEditor.a().getAttribute("aria-expanded")).toBe("false");
+  account.updateFormattingBarPreference.mockResolvedValueOnce("confirmed");
+  fireEvent.click(replyEditor.a());
+  await waitFor(() =>
+    expect(replyEditor.a().getAttribute("aria-expanded")).toBe("true"),
+  );
+  expect(account.updateFormattingBarPreference).toHaveBeenNthCalledWith(
+    2,
+    "comment",
+    false,
+    expect.any(AbortSignal),
+  );
+  const published = (await pane.findByText(reply.message)).closest("article");
+  if (!published) throw Error("Reply article missing");
+  fireEvent.click(
+    within(published).getByRole("button", { name: /Message actions/ }),
+  );
+  fireEvent.click(
+    within(
+      await screen.findByRole("dialog", { name: "Message actions" }),
+    ).getByRole("button", { name: "Edit" }),
+  );
+  const editReply = await pane.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  const inline = controls(editReply);
+  expect(inline.a().getAttribute("aria-expanded")).toBe("false");
+  account.updateFormattingBarPreference.mockRejectedValueOnce(
+    new TypeError("no acknowledgment"),
+  );
+  fireEvent.click(inline.a());
+  const check = await inline.ui.findByRole("button", { name: "Check" });
+  expect(account.updateFormattingBarPreference).toHaveBeenNthCalledWith(
+    3,
+    "edit",
+    false,
+    expect.any(AbortSignal),
+  );
+  expect(inline.a().getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(inline.a());
+  expect(account.updateFormattingBarPreference).toHaveBeenCalledTimes(3);
+  account.refreshComposerPreferences.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 503 })),
+  );
+  fireEvent.click(check);
+  await inline.ui.findByText("Couldn't check: no connection", {
+    selector: "p",
+  });
+  expect(document.activeElement).toBe(check);
+  account.refreshComposerPreferences.mockResolvedValueOnce({
+    formattingBarHidden: { post: true, comment: false, edit: false },
+  });
+  fireEvent.click(check);
+  await waitFor(() =>
+    expect(inline.a().getAttribute("aria-expanded")).toBe("true"),
+  );
+  expect(document.activeElement).toBe(editReply);
+  expect(account.updateFormattingBarPreference).toHaveBeenCalledTimes(3);
+  expect(account.refreshComposerPreferences).toHaveBeenCalledTimes(2);
+});
+
+test("retiring the account withdraws a pending formatting control and ignores its delayed receipt", async () => {
+  const { account, view, publishWorkspacePreferences } = fixture({
+    readFormatting: async () => base,
+  });
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Home…",
+  });
+  const old = controls(field);
+  await waitFor(() =>
+    expect(old.a().getAttribute("aria-expanded")).toBe("true"),
+  );
+  let signal: AbortSignal | undefined;
+  let complete!: (ack: "confirmed") => void;
+  account.updateFormattingBarPreference.mockImplementationOnce(
+    (_key, _hidden, owned) => {
+      signal = owned;
+      return new Promise((resolve) => {
+        complete = resolve;
+      });
+    },
+  );
+  fireEvent.click(old.a());
+  expect(signal?.aborted).toBe(false);
+  view.unmount();
+  expect(signal?.aborted).toBe(true);
+  expect(account.close).toHaveBeenCalledOnce();
+  const localReads = account.readSavedComposerPreferences.mock.calls.length;
+  publishWorkspacePreferences();
+  await act(async () => complete("confirmed"));
+  expect(account.readSavedComposerPreferences).toHaveBeenCalledTimes(
+    localReads,
+  );
+  const { account: newOwner } = fixture({
+    readFormatting: async () => ({
+      formattingBarHidden: { post: false, comment: false, edit: true },
+    }),
+  });
+  const next = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Home…",
+  });
+  expect(next).not.toBe(field);
+  expect(controls(next).a().getAttribute("aria-expanded")).toBe("true");
+  expect(newOwner.updateFormattingBarPreference).not.toHaveBeenCalled();
+});
+
+test.each([false, true])(
+  "an explicit Check preserves a newer directory publication (newest resolves first: %s)",
+  async (newestFirst) => {
+    let holdReads = false;
+    const reads: ((value: SavedComposerPreferences) => void)[] = [];
+    const { account } = fixture({
+      readFormatting: () =>
+        holdReads
+          ? new Promise((resolve) => {
+              reads.push(resolve);
+            })
+          : Promise.resolve(base),
+    });
+    account.readChannelWindow.mockImplementation(async (query) => ({
+      posts:
+        query.channelId === design
+          ? [
+              {
+                ...root,
+                threadSummary: {
+                  replyCount: 1,
+                  participantIds: [root.userId],
+                  lastReplyAt: reply.createAt,
+                },
+              },
+            ]
+          : [],
+      newer: { kind: "end" },
+      older: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    }));
+    fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message #Design…",
+    });
+    const normal = controls(field);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    const replyField = await pane.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply in thread…",
+    });
+    const replyEditor = controls(replyField);
+    account.updateFormattingBarPreference.mockRejectedValueOnce(
+      new TypeError("PUT response lost"),
+    );
+    fireEvent.click(normal.a());
+    const check = await normal.ui.findByRole("button", { name: "Check" });
+    let answer!: (value: SavedComposerPreferences) => void;
+    account.refreshComposerPreferences.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    fireEvent.click(check);
+    account.updateFormattingBarPreference.mockResolvedValueOnce("confirmed");
+    fireEvent.click(replyEditor.a());
+    await waitFor(() =>
+      expect(replyEditor.a().getAttribute("aria-expanded")).toBe("true"),
+    );
+    holdReads = true;
+    await act(async () => {
+      await account.refreshJoinedTeams();
+    });
+    expect(reads).toHaveLength(1);
+    const receipt = {
+      formattingBarHidden: { post: true, comment: true, edit: true },
+    };
+    await act(async () => answer(receipt));
+    expect(reads).toHaveLength(2);
+    // The second account publication starts while the post-ACK cache read is held.
+    await act(async () => {
+      await account.refreshJoinedTeams();
+    });
+    expect(reads).toHaveLength(3);
+    const older = {
+      formattingBarHidden: { post: true, comment: false, edit: true },
+    };
+    const newer = {
+      formattingBarHidden: { post: false, comment: false, edit: true },
+    };
+    if (newestFirst) {
+      await act(async () => reads[2](newer));
+      await act(async () => reads[1](older));
+    } else {
+      await act(async () => reads[1](older));
+      expect(normal.a().getAttribute("aria-expanded")).toBe("false");
+      await act(async () => reads[2](newer));
+    }
+    await act(async () => reads[0](older));
+    expect(normal.a().getAttribute("aria-expanded")).toBe("true");
+    expect(replyEditor.a().getAttribute("aria-expanded")).toBe("true");
+    expect(account.refreshComposerPreferences).toHaveBeenCalledOnce();
+    expect(
+      account.updateFormattingBarPreference.mock.calls.map(([key, hidden]) => [
+        key,
+        hidden,
+      ]),
+    ).toEqual([
+      ["post", true],
+      ["comment", false],
+    ]);
+    expect(account.refreshJoinedTeams).toHaveBeenCalledTimes(3);
+  },
+);

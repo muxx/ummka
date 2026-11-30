@@ -123,6 +123,7 @@ import {
   readConversationRecipient,
 } from "./link-recipient.ts";
 import {
+  type PostReactionAddress,
   queueLiveReactionReads,
   type ReactionSnapshot,
 } from "./live-post-reactions.ts";
@@ -418,45 +419,56 @@ export async function openAccountRestConnection(
     },
   };
   const postReactions = accountPostReactions(config, userId, readWhileOpen);
-  const refreshLivePostReactions = queueLiveReactionReads(
-    async (address, signal) => {
-      const read = await invoke<
-        | { kind: "unavailable" }
-        | { kind: "confirmed"; snapshot: ReactionSnapshot }
-        | { kind: "needed"; load: number }
-      >("begin_live_reaction_load", { rid, address });
-      if (read.kind === "unavailable") return;
-      if (read.kind === "confirmed") {
-        if (!signal.aborted)
-          historyChanges.notifyReaction(signal, {
-            ...address,
-            ...read.snapshot,
-          });
+  async function readAndPublishPostReactions(
+    address: PostReactionAddress,
+    signal: AbortSignal,
+    exact: boolean,
+  ) {
+    signal.throwIfAborted();
+    const read = await invoke<
+      | { kind: "unavailable" }
+      | { kind: "confirmed"; snapshot: ReactionSnapshot }
+      | { kind: "needed"; load: number }
+    >("begin_live_reaction_load", { rid, address, exact });
+    if (read.kind === "unavailable") return;
+    if (read.kind === "confirmed") {
+      if (!signal.aborted)
+        historyChanges.notifyReaction(signal, { ...address, ...read.snapshot });
+      return read.snapshot;
+    }
+    const { load } = read;
+    let rows:
+      | Awaited<ReturnType<typeof postReactions.readPostReactions>>
+      | undefined;
+    try {
+      signal.throwIfAborted();
+      if (navigator.onLine)
+        rows = await postReactions.readPostReactions(address.postId, signal);
+      signal.throwIfAborted();
+    } catch (error) {
+      await historyWriter.cancel(load);
+      throw error;
+    }
+    if (!rows) {
+      await historyWriter.cancel(load);
+      return;
+    }
+    return historyChanges.publishAfterCommit(address.channelId, async () => {
+      if (signal.aborted) {
+        await historyWriter.cancel(load);
         return;
       }
-      const { load } = read;
-      let rows: Awaited<ReturnType<typeof postReactions.readPostReactions>>;
-      try {
-        signal.throwIfAborted();
-        rows = await postReactions.readPostReactions(address.postId, signal);
-        signal.throwIfAborted();
-      } catch (error) {
-        await historyWriter.cancel(load);
-        throw error;
-      }
-      await historyChanges.publishAfterCommit(address.channelId, async () => {
-        if (signal.aborted) {
-          await historyWriter.cancel(load);
-          return;
-        }
-        const snapshot = await invoke<ReactionSnapshot | null>(
-          "store_live_reactions",
-          { rid, load, rows },
-        );
-        if (snapshot && !signal.aborted)
-          historyChanges.notifyReaction(signal, { ...address, ...snapshot });
-      });
-    },
+      const snapshot = await invoke<ReactionSnapshot | null>(
+        "store_live_reactions",
+        { rid, load, rows },
+      );
+      if (snapshot && !signal.aborted)
+        historyChanges.notifyReaction(signal, { ...address, ...snapshot });
+      return snapshot;
+    });
+  }
+  const queueReactionReads = queueLiveReactionReads(
+    readAndPublishPostReactions,
     accountLifetime.signal,
   );
   function historyWithoutReactionSnapshots(
@@ -700,7 +712,33 @@ export async function openAccountRestConnection(
       );
     },
     ...postReactions,
-    refreshLivePostReactions,
+    refreshLivePostReactions(
+      addresses: readonly PostReactionAddress[],
+      scope: AbortSignal,
+    ) {
+      queueReactionReads(addresses, scope);
+    },
+    refreshAcknowledgedPostReactions(address: PostReactionAddress) {
+      queueReactionReads([address], accountLifetime.signal, true);
+    },
+    verifySelectedPostReactions(
+      address: PostReactionAddress,
+      signal?: AbortSignal,
+    ) {
+      return withAccountLifetime(async (active) => {
+        const snapshot = await readAndPublishPostReactions(
+          address,
+          active,
+          true,
+        );
+        active.throwIfAborted();
+        if (!snapshot)
+          throw new Error(
+            "The selected post reactions could not be confirmed.",
+          );
+        return snapshot.reactions;
+      }, signal);
+    },
     ...search,
     openRecentMentions(includeDeletedChannels: boolean, signal?: AbortSignal) {
       return readWhileOpen(

@@ -10,6 +10,7 @@ import {
 } from "react";
 import { isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
 import type { SidebarPreferences } from "../mattermost/workspace-preferences.ts";
 import {
   type ComposerEmojiAccount,
@@ -17,6 +18,7 @@ import {
 } from "./ComposerEmojiPicker.tsx";
 import {
   ComposerFormatRow,
+  ComposerFormattingStatus,
   ComposerPreview,
   ComposerToolButtons,
   composerLinkLabel,
@@ -53,6 +55,7 @@ import "./draft.css";
 export type DraftSelection = [number, number, "forward" | "backward" | "none"];
 
 type FieldProps = {
+  formattingKey?: FormattingBarContext;
   attachments?: ComposerDraftFiles;
   commands?: ComposerCommandSource;
   editLast?: (field: HTMLTextAreaElement) => boolean;
@@ -200,6 +203,7 @@ function DraftField({
     focusWhenReady = true,
     label,
     online = false,
+    formattingKey = editor.location.rootId ? "comment" : "post",
     sendContext,
     conversation,
     keys,
@@ -342,6 +346,8 @@ function DraftField({
     message: state.message,
     change: changeMessage,
     emojiAccount,
+    formattingKey,
+    online,
     disabled: toolsDisabled,
     readyFiles: readyFiles.length > 0,
     linkLabel: composerLinkLabel(language),
@@ -799,6 +805,11 @@ function DraftField({
             }
           />
         )}
+        <ComposerFormattingStatus
+          tools={tools}
+          language={language}
+          disabled={toolsDisabled}
+        />
         <div className="draft-send-row">
           <ComposerToolButtons
             language={language}

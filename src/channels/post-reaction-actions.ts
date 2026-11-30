@@ -25,6 +25,22 @@ export function postReactionBadges(
   return badges;
 }
 
+export function resolveStandardReaction(
+  badges: ReadonlyMap<string, Readonly<Badge>>,
+  name: string,
+  findStandard?: (name: string) => { primaryName: string } | undefined,
+) {
+  const canonical = findStandard?.(name)?.primaryName;
+  if (!canonical || !findStandard) return undefined;
+  let first: string | undefined;
+  for (const [name, badge] of badges) {
+    if (findStandard(name)?.primaryName !== canonical) continue;
+    if (badge.own) return { canonical, wire: name };
+    first ??= name;
+  }
+  return { canonical, wire: first ?? canonical };
+}
+
 export type PostReactionAccess = {
   online: boolean;
   archived: boolean;
