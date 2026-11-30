@@ -25,6 +25,50 @@ function validateGroups(rows: Group[]): (Group & { id: string })[] {
   return rows;
 }
 
+async function readGroupPages(
+  groups: GroupsApi,
+  filter: { q: string } | { filterHasMember: string },
+  signal?: AbortSignal,
+) {
+  const results = new Map<string, Group>();
+  for (let page = 0; ; page++) {
+    signal?.throwIfAborted();
+    const response = await groups
+      .getGroups(
+        { ...filter, page, perPage: pageSize, filterAllowReference: true },
+        { signal },
+      )
+      .catch((error: unknown) => {
+        signal?.throwIfAborted();
+        throw error;
+      });
+    signal?.throwIfAborted();
+    const rows = validateGroups(response);
+    const previous = results.size;
+    for (const row of rows) results.set(row.id, row);
+    if (rows.length < pageSize) return [...results.values()];
+    if (results.size === previous)
+      throw new TypeError("Mattermost group search page did not advance.");
+  }
+}
+
+export async function readOwnMentionGroups(
+  config: Configuration,
+  userId: string,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  if (!isMattermostId(userId))
+    throw new TypeError("Invalid Mattermost account ID.");
+  const rows = await readGroupPages(
+    new GroupsApi(config),
+    { filterHasMember: userId },
+    signal,
+  );
+  return rows.flatMap(({ name, deleteAt, allowReference }) =>
+    deleteAt === 0 && allowReference && name?.trim() ? [name] : [],
+  );
+}
+
 export function accountMentionGroups(
   config: Configuration,
   whileOpen: <T>(read: () => Promise<T>) => Promise<T>,
@@ -35,24 +79,7 @@ export function accountMentionGroups(
     searchMentionGroups(q: string, signal?: AbortSignal) {
       return whileOpen(async () => {
         if (!q) throw new TypeError("Missing group search term.");
-        const results = new Map<string, Group>();
-        for (let page = 0; ; page++) {
-          signal?.throwIfAborted();
-          const rows = validateGroups(
-            await groups.getGroups(
-              { q, page, perPage: pageSize, filterAllowReference: true },
-              { signal },
-            ),
-          );
-          signal?.throwIfAborted();
-          const previous = results.size;
-          for (const row of rows) results.set(row.id, row);
-          if (rows.length < pageSize) return [...results.values()];
-          if (results.size === previous)
-            throw new TypeError(
-              "Mattermost group search page did not advance.",
-            );
-        }
+        return readGroupPages(groups, { q }, signal);
       });
     },
     readAssociatedMentionGroups(

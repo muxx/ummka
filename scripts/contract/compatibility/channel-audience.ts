@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readOwnMentionGroups } from "../../../src/mattermost/mention-group-reads.ts";
 import {
   ChannelsApi,
   Configuration,
@@ -39,42 +40,41 @@ export async function checkChannelAudience(
     new Configuration({ basePath: base, accessToken: reader.token }),
   ).getClientLicenseRaw({ format: "old" });
   assert.equal((await license.raw.json()).IsLicensed, "false");
-  for (const [credentials, status, code] of [
-    [
-      new Configuration({ basePath: base }),
-      401,
-      "api.context.session_expired.app_error",
-    ],
-    [
-      new Configuration({ basePath: base, accessToken: reader.token }),
-      501,
-      "api.license_error",
-    ],
+  for (const [accessToken, status, code] of [
+    [undefined, 401, "api.context.session_expired.app_error"],
+    [reader.token, 501, "api.license_error"],
   ] as const) {
-    const groups = new GroupsApi(credentials);
+    const groups = new GroupsApi(
+      new Configuration({ basePath: base, accessToken }),
+    );
     let membershipReads = 0;
     // The licence gate responds before filtering. Check the URL the SDK is
     // about to send, then let that same request reach the stock server.
-    const membership = groups.withPreMiddleware(async ({ url, init }) => {
-      const request = new URL(url);
-      assert.equal(request.origin + request.pathname, `${base}/api/v4/groups`);
-      assert.equal(init.method, "GET");
-      assert.deepEqual([...request.searchParams].sort(), [
-        ["filter_allow_reference", "true"],
-        ["filter_has_member", reader.id],
-        ["page", "0"],
-        ["per_page", "60"],
-      ]);
-      membershipReads++;
+    const membership = new Configuration({
+      basePath: base,
+      accessToken,
+      middleware: [
+        {
+          async pre({ url, init }) {
+            const request = new URL(url);
+            assert.equal(
+              request.origin + request.pathname,
+              `${base}/api/v4/groups`,
+            );
+            assert.equal(init.method, "GET");
+            assert.deepEqual([...request.searchParams].sort(), [
+              ["filter_allow_reference", "true"],
+              ["filter_has_member", reader.id],
+              ["page", "0"],
+              ["per_page", "60"],
+            ]);
+            membershipReads++;
+          },
+        },
+      ],
     });
     for (const request of [
-      () =>
-        membership.getGroups({
-          filterHasMember: reader.id,
-          page: 0,
-          perPage: 60,
-          filterAllowReference: true,
-        }),
+      () => readOwnMentionGroups(membership, reader.id),
       () =>
         groups.getGroups({
           q: "qa",
