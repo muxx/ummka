@@ -403,7 +403,7 @@ function Badge({
   const inside = (
     <>
       <ReactionFace scope={scope} name={name} badge />
-      {count}
+      <span>{count}</span>
     </>
   );
   return interactive ? (
