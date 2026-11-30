@@ -4441,6 +4441,12 @@ export function ChannelsWorkspace({
           accountName ? undefined : teamChoiceText[language].profilePending
         }
         teamName={teamName}
+        teamIcon={{
+          account: connection,
+          id: team.id,
+          lastTeamIconUpdate: team.lastTeamIconUpdate,
+          online,
+        }}
         channel={
           inbox.visible
             ? { id: "team-threads", title: inboxText.title }
