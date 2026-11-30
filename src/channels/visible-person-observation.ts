@@ -6,7 +6,7 @@ import { type WorkspaceRead, workspaceFailure } from "./workspace-data.ts";
 
 type Account = Pick<
   WorkspaceConnection,
-  "lifetime" | "readSavedProfiles" | "readConversationRecipient"
+  "lifetime" | "readSavedProfiles" | "refreshVisiblePerson"
 >;
 type Snapshot =
   | WorkspaceRead<ChannelProfile>
@@ -67,10 +67,7 @@ export function observeVisiblePerson(
       publish(connected ? "refreshing" : "offline");
       if (!connected || signal.aborted) return;
       stage = "network";
-      const exact = await account.readConversationRecipient(
-        { kind: "user-id", id },
-        signal,
-      );
+      const exact = await account.refreshVisiblePerson(id, signal);
       signal.throwIfAborted();
       if (exact && exact.id !== id)
         throw TypeError("Unexpected Mattermost profile identity.");

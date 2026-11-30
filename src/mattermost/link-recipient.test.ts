@@ -202,6 +202,123 @@ test("closing the signed connection supersedes a late SDK response", async () =>
   expect(anonymous).not.toHaveProperty("readConversationRecipient");
   await anonymous.close();
 });
+
+test("a visible profile reserves its observation before the exact GET and returns the version accepted by SQLite", async () => {
+  const { users, fetchApi } = fixture({
+    ...row,
+    first_name: "Alex",
+    update_at: 10,
+  });
+  const wire = users.getUserRaw.bind(users);
+  const getUser = vi
+    .spyOn(UsersApi.prototype, "getUserRaw")
+    .mockImplementation(wire);
+  const ticket = deferred<number>();
+  const store = deferred<unknown>();
+  vi.mocked(invoke)
+    .mockResolvedValueOnce(12)
+    .mockImplementationOnce(() => ticket.promise)
+    .mockImplementationOnce(() => store.promise);
+  const account = await openAccountRestConnection(basePath, id);
+  const pending = account.refreshVisiblePerson(id);
+  expect(invoke).toHaveBeenLastCalledWith("begin_channel_profile_load", {
+    rid: 12,
+  });
+  expect(getUser).not.toHaveBeenCalled();
+  ticket.resolve(42);
+  await vi.waitFor(() =>
+    expect(invoke).toHaveBeenLastCalledWith("store_channel_profiles", {
+      rid: 12,
+      load: 42,
+      profiles: [
+        expect.objectContaining({ id, firstName: "Alex", updateAt: 10 }),
+      ],
+    }),
+  );
+  const accepted = { ...known, updateAt: 10, nameObservation: "43" };
+  store.resolve([accepted]);
+  await expect(pending).resolves.toBe(accepted);
+  expect(fetchApi).toHaveBeenCalledExactlyOnceWith(
+    `${basePath}/api/v4/users/${id}`,
+    expect.objectContaining({ method: "GET" }),
+  );
+  expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toEqual([
+    "open_rest_connection",
+    "begin_channel_profile_load",
+    "store_channel_profiles",
+  ]);
+});
+
+test.each([403, 404, "wrong identity"] as const)(
+  "an exact visible profile %s discards its observation without storing rows",
+  async (status) => {
+    const { users, fetchApi } = fixture(
+      { ...row, id: "b".repeat(26) },
+      typeof status === "number" ? status : 200,
+    );
+    const wire = users.getUserRaw.bind(users);
+    vi.spyOn(UsersApi.prototype, "getUserRaw").mockImplementation(wire);
+    vi.mocked(invoke).mockResolvedValueOnce(12).mockResolvedValueOnce(42);
+    const account = await openAccountRestConnection(basePath, id);
+    const pending = account.refreshVisiblePerson(id);
+    if (status === "wrong identity")
+      await expect(pending).rejects.toThrow(TypeError);
+    else await expect(pending).resolves.toBeNull();
+    expect(fetchApi).toHaveBeenCalledOnce();
+    expect(vi.mocked(invoke).mock.calls.slice(1)).toEqual([
+      ["begin_channel_profile_load", { rid: 12 }],
+      ["cancel_channel_profile_load", { rid: 12, load: 42 }],
+    ]);
+  },
+);
+
+test.each(["source closure", "account switch", "sign-out"] as const)(
+  "%s before accepting the exact response prevents native profile publication",
+  async (owner) => {
+    const { users } = fixture();
+    const wire = users.getUserRaw.bind(users);
+    const response = deferred<void>();
+    const reached = deferred<AbortSignal | null | undefined>();
+    vi.spyOn(UsersApi.prototype, "getUserRaw").mockImplementation(
+      async (target, options) => {
+        reached.resolve(
+          typeof options === "function" ? undefined : options?.signal,
+        );
+        await response.promise;
+        return wire(target);
+      },
+    );
+    vi.mocked(invoke).mockResolvedValueOnce(12).mockResolvedValueOnce(42);
+    const account = await openAccountRestConnection(basePath, id);
+    const source = new AbortController();
+    const result = account.refreshVisiblePerson(id, source.signal);
+    const active = await reached.promise;
+    if (owner === "sign-out") {
+      vi.mocked(invoke).mockResolvedValueOnce({ status: "signed_out" });
+      await account.signOut();
+    } else if (owner === "account switch") await account.close();
+    else source.abort("source closed");
+    expect(active?.aborted).toBe(true);
+    response.resolve();
+    await expect(result).rejects.toBe(
+      owner === "source closure" ? "source closed" : "cancelled",
+    );
+    expect(vi.mocked(invoke).mock.calls.slice(1)).toEqual([
+      ["begin_channel_profile_load", { rid: 12 }],
+      ...(owner === "source closure"
+        ? []
+        : [
+            [
+              owner === "sign-out"
+                ? "sign_out_account"
+                : "close_rest_connection",
+              { rid: 12 },
+            ],
+          ]),
+      ["cancel_channel_profile_load", { rid: 12, load: 42 }],
+    ]);
+  },
+);
 test("abort while the saved directory is loading does not start the server read", async () => {
   const { users, fetchApi } = fixture();
   const ready = deferred<Awaited<ReturnType<typeof saved>>>();

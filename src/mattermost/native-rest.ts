@@ -621,6 +621,17 @@ export async function openAccountRestConnection(
       invoke<SavedProfiles>("read_saved_profiles", { rid, query }),
     );
   }
+  const profileLoad = {
+    begin: () => invoke<number>("begin_channel_profile_load", { rid }),
+    store: (load: number, profiles: ChannelProfile[]) =>
+      invoke<ChannelProfile[]>("store_channel_profiles", {
+        rid,
+        load,
+        profiles,
+      }),
+    cancel: (load: number) =>
+      invoke<void>("cancel_channel_profile_load", { rid, load }),
+  };
   const { readListForStorage, ...syncedDrafts } = accountSyncedDrafts(
     config,
     userId,
@@ -1063,21 +1074,42 @@ export async function openAccountRestConnection(
         signal,
       );
     },
+    refreshVisiblePerson(id: string, signal?: AbortSignal) {
+      return withAccountLifetime((active) => {
+        if (!isMattermostId(id))
+          throw TypeError("Invalid Mattermost profile ID.");
+        return refreshNavigation(
+          active,
+          profileLoad.begin,
+          () =>
+            readConversationRecipient(
+              new UsersApi(config),
+              { kind: "user-id", id },
+              readSavedProfiles,
+              active,
+            ),
+          async (load, profile) => {
+            if (!profile) {
+              await profileLoad.cancel(load);
+              return null;
+            }
+            const [stored] = await profileLoad.store(load, [profile]);
+            if (stored?.id !== id) throw "invalid_directory";
+            return stored;
+          },
+          profileLoad.cancel,
+        );
+      }, signal);
+    },
     refreshSavedProfiles(query: VisibleProfileQuery, signal?: AbortSignal) {
       return withAccountLifetime(
         (active) =>
           refreshNavigation(
             active,
-            () => invoke<number>("begin_channel_profile_load", { rid }),
+            profileLoad.begin,
             () => loadVisibleProfiles(config, query, active),
-            (load, profiles) =>
-              invoke<ChannelProfile[]>("store_channel_profiles", {
-                rid,
-                load,
-                profiles,
-              }),
-            (load) =>
-              invoke<void>("cancel_channel_profile_load", { rid, load }),
+            profileLoad.store,
+            profileLoad.cancel,
           ),
         signal,
       );
