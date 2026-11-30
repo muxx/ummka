@@ -25,7 +25,7 @@ beforeEach(() => {
       }
     },
   );
-  vi.stubGlobal("innerHeight", 1091);
+  vi.stubGlobal("innerHeight", 1331);
 });
 
 afterEach(() => {
@@ -41,7 +41,7 @@ function resized() {
 }
 
 test("uses the rendered threshold with a strict boundary and remeasures width and content", () => {
-  let rendered = 600;
+  let rendered = 720;
   let width = 640;
   const internalChanges = vi.spyOn(MutationObserver.prototype, "observe");
   const subscriptions = () =>
@@ -61,12 +61,12 @@ test("uses the rendered threshold with a strict boundary and remeasures width an
   );
   expect(screen.queryByRole("button")).toBeNull();
   expect(subscriptions()).toHaveLength(0);
-  rendered = 601;
+  rendered = 721;
   resized();
   const action = screen.getByRole("button", { name: "Show full message" });
   const panel = body.container.querySelector<HTMLElement>(`.${viewportClass}`);
   expect(panel?.id).toBe(action.getAttribute("aria-controls"));
-  expect(panel?.style.maxBlockSize).toBe("600px");
+  expect(panel?.style.maxBlockSize).toBe("720px");
   expect(action.getAttribute("aria-expanded")).toBe("false");
   expect(subscriptions()).toHaveLength(1);
   width = 0;
@@ -100,7 +100,7 @@ test("uses Android window height after rotation and keeps the desktop threshold"
   const action = screen.queryByRole("button", { name: "Показать полностью" });
   expect(Boolean(action)).toBe(android);
   const panel = container.querySelector<HTMLElement>(`.${viewportClass}`);
-  expect(panel?.style.maxBlockSize).toBe(android ? "375px" : "600px");
+  expect(panel?.style.maxBlockSize).toBe(android ? "375px" : "720px");
 });
 
 test("expands by keyboard and preserves the text or the closing button at its reading position", async () => {
@@ -115,13 +115,13 @@ test("expands by keyboard and preserves the text or the closing button at its re
           0,
           (folded ? 100 : 120) - paneOffset,
           500,
-          folded ? 600 : 1000,
+          folded ? 720 : 1000,
         );
       }
       if (this.classList.contains("post-body-disclosure-action"))
         return new DOMRect(
           0,
-          (this.getAttribute("aria-expanded") === "true" ? 1120 : 700) -
+          (this.getAttribute("aria-expanded") === "true" ? 1120 : 820) -
             paneOffset,
           150,
           24,
@@ -148,18 +148,18 @@ test("expands by keyboard and preserves the text or the closing button at its re
   pane.scrollTop = 840;
   await keys.keyboard(" ");
   expect(action.getAttribute("aria-expanded")).toBe("false");
-  expect(pane.scrollTop).toBe(420);
+  expect(pane.scrollTop).toBe(540);
   expect(document.activeElement).toBe(action);
 });
 
 test("removes fully clipped controls from sequential focus and remeasures them without altering authored states", async () => {
-  let below = 680;
+  let below = 780;
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {
       if (this.classList.contains(contentClass))
         return new DOMRect(0, 0, 500, 1000);
       if (this.classList.contains(viewportClass))
-        return new DOMRect(0, 0, 500, 600);
+        return new DOMRect(0, 0, 500, 720);
       return new DOMRect(
         0,
         this.hasAttribute("data-below") ? below : 120,
@@ -212,7 +212,7 @@ test("removes fully clipped controls from sequential focus and remeasures them w
   );
   expect(screen.getByText("Portal action").hasAttribute("inert")).toBe(false);
   rerender(ui(true));
-  below = 550;
+  below = 670;
   resized();
   expect(clipped.hasAttribute("inert")).toBe(false);
   expect(authored.hasAttribute("inert")).toBe(true);
@@ -221,7 +221,7 @@ test("removes fully clipped controls from sequential focus and remeasures them w
   expect(disabled.hasAttribute("inert")).toBe(false);
 
   clipped.focus();
-  below = 680;
+  below = 780;
   resized();
   expect(clipped.hasAttribute("inert")).toBe(true);
   expect(document.activeElement).toBe(disclosure);
@@ -231,10 +231,12 @@ test("removes fully clipped controls from sequential focus and remeasures them w
   expect(authored.hasAttribute("inert")).toBe(true);
   expect(managed.hasAttribute("inert")).toBe(true);
   expect(disabled.hasAttribute("disabled")).toBe(true);
+  await userEvent.tab();
+  expect(document.activeElement).toBe(clipped);
 });
 
 test("keeps the following reading position when a post above the viewport gains a disclosure", () => {
-  let sourceHeight = 600;
+  let sourceHeight = 720;
   vi.stubGlobal("CSS", { escape: (id: string) => id });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {
@@ -245,7 +247,7 @@ test("keeps the following reading position when a post above the viewport gains 
       if (this === pane) return new DOMRect(0, 0, 500, 500);
       if (this.classList.contains(contentClass))
         return new DOMRect(0, -top, 500, sourceHeight);
-      const precedingHeight = 600 + (disclosure ? 24 : 0);
+      const precedingHeight = 720 + (disclosure ? 24 : 0);
       if (this === preceding) return new DOMRect(0, -top, 500, precedingHeight);
       return new DOMRect(0, precedingHeight + 70 - top, 500, 40);
     },
@@ -260,13 +262,13 @@ test("keeps the following reading position when a post above the viewport gains 
   );
   const pane = container.querySelector<HTMLElement>(".timeline-scroll");
   if (!pane) throw Error("Missing timeline");
-  pane.scrollTop = 650;
-  sourceHeight = 601;
+  pane.scrollTop = 770;
+  sourceHeight = 721;
   resized();
   expect(
     screen.getByRole("button", { name: "Show full message" }),
   ).toBeTruthy();
-  expect(pane.scrollTop).toBe(674);
+  expect(pane.scrollTop).toBe(794);
   expect(
     screen.getByText("Current reading position").getBoundingClientRect().top,
   ).toBe(20);
