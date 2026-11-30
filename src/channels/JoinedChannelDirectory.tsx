@@ -8,9 +8,12 @@ import {
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
-import { DirectoryChannelIcon } from "./DirectoryChannelIcon.tsx";
 import { DirectoryPosition } from "./DirectoryPosition.tsx";
-import { DirectorySearch, directoryCopy } from "./DirectorySurface.tsx";
+import {
+  DirectoryChannelRow,
+  DirectorySearch,
+  directoryCopy,
+} from "./DirectorySurface.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { workspaceCopy } from "./workspace-copy.ts";
 import type { WorkspaceRead } from "./workspace-data.ts";
@@ -123,48 +126,25 @@ export function JoinedChannelDirectory({
           {state.value &&
             (matches.length ? (
               <ul aria-labelledby={heading} data-directory-rows>
-                {matches.map(({ channel, title }) => (
-                  <li key={channel.id}>
-                    <button
-                      type="button"
-                      className="directory-channel"
-                      data-directory-id={channel.id}
-                      aria-label={[
-                        title,
-                        channel.kind === "P" ? text.private : text.public,
-                        channel.deleteAt ? text.archived : "",
-                      ]
+                {matches.map(({ channel, title }) => {
+                  const kind = channel.kind === "P" ? "private" : "public";
+                  const meta = channel.deleteAt > 0 ? text.archived : undefined;
+                  return (
+                    <DirectoryChannelRow
+                      key={channel.id}
+                      id={channel.id}
+                      title={title}
+                      name={[title, text[kind], meta]
                         .filter(Boolean)
                         .join(", ")}
-                      aria-describedby={
-                        channel.purpose ? `${heading}-${channel.id}` : undefined
-                      }
+                      purpose={channel.purpose}
+                      fallback={text[kind]}
+                      kind={meta ? "archived" : kind}
+                      meta={meta}
                       onClick={() => choose(channel.id)}
-                    >
-                      <DirectoryChannelIcon
-                        kind={
-                          channel.deleteAt
-                            ? "archived"
-                            : channel.kind === "P"
-                              ? "private"
-                              : "public"
-                        }
-                      />
-                      <span className="directory-channel-info">
-                        <strong>{title}</strong>
-                        <span id={`${heading}-${channel.id}`}>
-                          {channel.purpose ||
-                            (channel.kind === "P" ? text.private : text.public)}
-                        </span>
-                      </span>
-                      {channel.deleteAt > 0 && (
-                        <span className="directory-channel-meta">
-                          {text.archived}
-                        </span>
-                      )}
-                    </button>
-                  </li>
-                ))}
+                    />
+                  );
+                })}
               </ul>
             ) : query ? (
               <PanelState

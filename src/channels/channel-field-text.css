@@ -1,0 +1,8 @@
+.channel-field-text {
+  --message-link: var(--link);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.channel-field-text .published-post a:any-link {
+  text-decoration-line: underline;
+}

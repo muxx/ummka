@@ -4,6 +4,7 @@ import type { LocalPending } from "../mattermost/account-membership.ts";
 import type { readChannelDirectoryPage } from "../mattermost/channel-directory-page.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { availableDirectoryCopy } from "./available-directory-copy.ts";
+import { ChannelFieldText } from "./ChannelFieldText.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { type WorkspaceRead, workspaceFailure } from "./workspace-data.ts";
 
@@ -161,18 +162,6 @@ export function DirectoryJoinDialog({
       sending.current = false;
     }
   }
-  function detail(label: string, value: string | undefined) {
-    if (!value) return "";
-    return `${label}: ${value}${/[.!?…]$/.test(value) ? "" : "."}`;
-  }
-  const description = [
-    text.channel(channel.displayName),
-    detail(text.purpose, channel.purpose),
-    detail(text.topic, channel.header),
-    !confirmed.current && text.before,
-  ]
-    .filter(Boolean)
-    .join(" ");
   const busy = phase === "sending" || phase === "checking";
   return (
     <dialog
@@ -208,7 +197,26 @@ export function DirectoryJoinDialog({
         </button>
       </header>
       <div className="directory-join-body">
-        <p>{description}</p>
+        <div className="directory-join-details">
+          <p>{text.channel(channel.displayName)}</p>
+          {[
+            [text.purpose, channel.purpose],
+            [text.topic, channel.header],
+          ].map(
+            ([label, source]) =>
+              source && (
+                <section key={label}>
+                  <h3>{label}</h3>
+                  <ChannelFieldText
+                    source={source}
+                    locale={language}
+                    channel={channel.displayName}
+                  />
+                </section>
+              ),
+          )}
+          {!confirmed.current && <p>{text.before}</p>}
+        </div>
         {(phase === "sending" || phase === "checking") && (
           <p role="status">
             {phase === "sending"

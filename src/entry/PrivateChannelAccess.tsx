@@ -1,7 +1,16 @@
-import { useId, useLayoutEffect, useRef } from "react";
+import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
+import { ChannelFieldText } from "../channels/ChannelFieldText.tsx";
 import type { namedChannelNavigation } from "../channels/named-channel-navigation.ts";
+import { PanelRetry, PanelState } from "../channels/PanelState.tsx";
+import { PublishedLinkNavigation } from "../channels/PublishedPostLink.tsx";
 import type { OwnPendingRequest } from "../mattermost/account-channel-join-request.ts";
+import { openExternalPostLink } from "../mattermost/external-post-link.ts";
+import {
+  type AccountChannelsLink,
+  routeChannelsLink,
+} from "../mattermost/route-channels-link.ts";
 import type { EntryLanguage } from "./language.ts";
+import type { SystemPostRequest } from "./use-system-permalink.tsx";
 import "./private-channel-access.css";
 
 type Route = ReturnType<typeof namedChannelNavigation>;
@@ -39,6 +48,7 @@ export type AccessPrompt = {
   reason?: string;
   dismissible: boolean;
   close: () => void;
+  handoffPublishedLink?: SystemPostRequest["handoffPublishedLink"];
 };
 const copy = {
   en: {
@@ -76,6 +86,12 @@ const copy = {
     readFailed: "Couldn’t read the request.",
     approving: "Request approved. Checking membership…",
     approvalUnconfirmed: "Access hasn’t been confirmed yet.",
+    linkFailed: "Couldn’t open this link on your device.",
+    retryLink: "Try again",
+    confirmLink: "Open this link?",
+    discardComment: "The comment in this form won’t be saved.",
+    stay: "Stay",
+    openLink: "Open link",
   },
   ru: {
     back: "Назад",
@@ -108,8 +124,16 @@ const copy = {
     readFailed: "Не удалось прочитать заявку.",
     approving: "Заявку одобрили. Проверяем участие…",
     approvalUnconfirmed: "Доступ ещё не подтвердился.",
+    linkFailed: "Не удалось открыть ссылку на устройстве.",
+    retryLink: "Повторить",
+    confirmLink: "Открыть ссылку?",
+    discardComment: "Комментарий в форме не сохранится.",
+    stay: "Остаться",
+    openLink: "Открыть ссылку",
   },
 };
+
+type DescriptionLink = { href: string; origin: HTMLAnchorElement };
 
 export function PrivateChannelAccess({
   prompt,
@@ -124,12 +148,76 @@ export function PrivateChannelAccess({
   const title = useRef<HTMLHeadingElement>(null);
   const primary = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  const links = useContext(PublishedLinkNavigation);
+  const openingLink = useRef<DescriptionLink | null>(null);
+  const [failedLink, setFailedLink] = useState<DescriptionLink | null>(null);
+  const [choice, setChoice] = useState<{
+    link: DescriptionLink;
+    route: AccountChannelsLink;
+  } | null>(null);
+  const keep = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef<HTMLAnchorElement | null>(null);
+  const latestPrompt = useRef(prompt);
+  useLayoutEffect(() => {
+    latestPrompt.current = prompt;
+  }, [prompt]);
   const titleId = useId(),
     statusId = useId(),
+    warningId = useId(),
     countId = useId(),
     fieldLabelId = useId();
   const text = copy[language];
   const { status, pending, draft, answer, close, dismissible } = prompt;
+
+  function followLink(link: DescriptionLink, route: AccountChannelsLink) {
+    const owner = latestPrompt.current;
+    if (!owner.dismissible || !link.origin.isConnected) return;
+    if (owner.handoffPublishedLink) {
+      owner.handoffPublishedLink(link.href, link.origin, route);
+    } else {
+      links?.open(link.href, link.origin);
+    }
+  }
+  function dismiss() {
+    if (!choice) {
+      close();
+      return;
+    }
+    returnFocus.current = choice.link.origin;
+    setChoice(null);
+  }
+  async function openDescriptionLink(link: DescriptionLink) {
+    if (openingLink.current?.origin === link.origin) return;
+    openingLink.current = link;
+    const owner = prompt.handoffPublishedLink;
+    const stillOpen = () =>
+      openingLink.current === link &&
+      latestPrompt.current.handoffPublishedLink === owner &&
+      node.current?.open &&
+      node.current.contains(link.origin);
+    try {
+      const target = await routeChannelsLink(link.href);
+      if (!stillOpen()) return;
+      if (target) {
+        const current = latestPrompt.current;
+        if (!current.dismissible) return;
+        setFailedLink(null);
+        if (current.draft) setChoice({ link, route: target });
+        else followLink(link, target);
+        return;
+      }
+      // Handing an external link to the device does not consume the access prompt.
+      await openExternalPostLink(link.href);
+      if (stillOpen()) {
+        if (failedLink === link) link.origin.focus({ preventScroll: true });
+        setFailedLink(null);
+      }
+    } catch {
+      if (stillOpen()) setFailedLink(link);
+    } finally {
+      if (openingLink.current === link) openingLink.current = null;
+    }
+  }
   const length = Array.from(draft).length;
   const reading = status === "reading" || status === "approving";
   const sending = status === "sending";
@@ -194,6 +282,15 @@ export function PrivateChannelAccess({
     };
   }, []);
   useLayoutEffect(() => {
+    if (choice) {
+      keep.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (returnFocus.current) {
+      returnFocus.current.focus({ preventScroll: true });
+      returnFocus.current = null;
+      return;
+    }
     const target =
       status === "empty"
         ? input.current
@@ -201,17 +298,17 @@ export function PrivateChannelAccess({
           ? title.current
           : primary.current;
     target?.focus({ preventScroll: true });
-  }, [status, reading]);
+  }, [status, reading, choice]);
 
   return (
     <dialog
       ref={node}
       className="private-channel-access"
       aria-labelledby={titleId}
-      aria-describedby={statusId}
+      aria-describedby={choice ? warningId : statusId}
       onCancel={(event) => {
         event.preventDefault();
-        close();
+        dismiss();
       }}
       onKeyDown={(event) => {
         if (
@@ -230,7 +327,7 @@ export function PrivateChannelAccess({
           event.clientY < bounds.top ||
           event.clientY > bounds.bottom
         )
-          close();
+          dismiss();
       }}
     >
       <header>
@@ -239,34 +336,62 @@ export function PrivateChannelAccess({
           type="button"
           aria-label={text.back}
           disabled={!dismissible}
-          onClick={close}
+          onClick={dismiss}
         >
           <svg aria-hidden="true" viewBox="0 0 24 24">
             <path d="M19 12H5m7-7-7 7 7 7" />
           </svg>
         </button>
         <h2 id={titleId} ref={title} tabIndex={-1}>
-          {prompt.step.displayName}
+          {choice ? text.confirmLink : prompt.step.displayName}
         </h2>
         <button
           className="private-access-close"
           type="button"
           aria-label={text.close}
           disabled={!dismissible}
-          onClick={close}
+          onClick={dismiss}
         >
           <svg aria-hidden="true" viewBox="0 0 24 24">
             <path d="m6 6 12 12m0-12L6 18" />
           </svg>
         </button>
       </header>
-      <div className="private-access-content">
+      <div className="private-access-content" hidden={Boolean(choice)}>
         {prompt.previousMembership && (
           <p className="private-access-note">{prompt.previousMembership}</p>
         )}
         <p className="private-access-meta">{text.meta(prompt.step.teamName)}</p>
         {prompt.step.purpose && (
-          <p className="private-access-purpose">{prompt.step.purpose}</p>
+          <PublishedLinkNavigation.Provider
+            value={
+              links && {
+                ...links,
+                open: (href, origin) => {
+                  void openDescriptionLink({ href, origin });
+                },
+              }
+            }
+          >
+            <ChannelFieldText
+              source={prompt.step.purpose}
+              locale={language}
+              channel={prompt.step.displayName}
+            />
+          </PublishedLinkNavigation.Provider>
+        )}
+        {failedLink && (
+          <PanelState
+            variant="error"
+            role="status"
+            quiet
+            message={text.linkFailed}
+            action={
+              <PanelRetry onClick={() => void openDescriptionLink(failedLink)}>
+                {text.retryLink}
+              </PanelRetry>
+            }
+          />
         )}
         {status === "empty" && (
           <p className="private-access-note">{text.note}</p>
@@ -293,7 +418,7 @@ export function PrivateChannelAccess({
           </label>
         )}
       </div>
-      <footer>
+      <footer hidden={Boolean(choice)}>
         <p
           id={statusId}
           role="status"
@@ -351,6 +476,29 @@ export function PrivateChannelAccess({
           )}
         </div>
       </footer>
+      {choice && (
+        <>
+          <div className="private-access-content">
+            <p id={warningId} className="private-access-meta">
+              {text.discardComment}
+            </p>
+          </div>
+          <footer>
+            <div className="private-access-actions">
+              <button type="button" ref={keep} onClick={dismiss}>
+                {text.stay}
+              </button>
+              <button
+                className="private-access-primary"
+                type="button"
+                onClick={() => followLink(choice.link, choice.route)}
+              >
+                {text.openLink}
+              </button>
+            </div>
+          </footer>
+        </>
+      )}
     </dialog>
   );
 }

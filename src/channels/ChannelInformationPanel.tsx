@@ -4,6 +4,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { BookmarkIcon } from "./BookmarkIcon.tsx";
 import { bookmarkCopy } from "./ChannelBookmarksPanel.tsx";
+import { ChannelFieldText } from "./ChannelFieldText.tsx";
 import { FileIcon, filePanelCopy } from "./ChannelFilesPanel.tsx";
 import { ContextPanelGroup, ContextPanelRow } from "./ContextPanelGroup.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
@@ -11,7 +12,6 @@ import { collectionCopy } from "./collection-copy.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
 import { CollectionMark } from "./PostCollectionPane.tsx";
-import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { type SectionValue, useInfoRead } from "./use-info-read.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./channel-information.css";
@@ -269,10 +269,10 @@ export function ChannelInformationPanel({
                 {title === t.name ? (
                   <p>{value}</p>
                 ) : (
-                  <PublishedPostBody
-                    message={value}
+                  <ChannelFieldText
+                    source={value}
                     locale={language}
-                    authorName={name}
+                    channel={name}
                   />
                 )}
               </section>
