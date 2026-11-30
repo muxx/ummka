@@ -1,0 +1,40 @@
+.reading-disclosure-action {
+  appearance: none;
+  min-block-size: var(--reading-action-height, auto);
+  padding: 3px 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.77rem;
+  font-weight: 650;
+  text-align: start;
+  cursor: pointer;
+}
+.reading-disclosure-action:hover {
+  text-decoration: underline;
+}
+.reading-disclosure-action:focus {
+  --focus-offset: 2px;
+}
+.reading-disclosure-action::after {
+  display: inline-block;
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-inline-start: 7px;
+  vertical-align: 0.2em;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.reading-disclosure-action[aria-expanded="true"]::after {
+  transform: rotate(225deg);
+  vertical-align: 0;
+}
+@media (pointer: coarse) {
+  .reading-disclosure-action {
+    min-block-size: 44px;
+  }
+}
