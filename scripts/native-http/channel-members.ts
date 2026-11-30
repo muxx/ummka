@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { omittedProfileSample } from "../webview-check/profile-batch-sample.ts";
 
 export async function respondToChannelMembers(
   request: IncomingMessage,
@@ -36,7 +37,16 @@ export async function respondToChannelMembers(
     assert.equal(request.headers["content-type"], "application/json");
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk);
-    assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString("utf8")), peers);
+    const ids = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (
+      Array.isArray(ids) &&
+      ids.length === 1 &&
+      ids[0] === omittedProfileSample.id
+    ) {
+      response.writeHead(200, { "Content-Type": "application/json" }).end("[]");
+      return "profile-batch-id-omitted";
+    }
+    assert.deepEqual(ids, peers);
     response.writeHead(200, { "Content-Type": "application/json" }).end(
       JSON.stringify([
         { id: peers[1], username: "retired", delete_at: 12 },

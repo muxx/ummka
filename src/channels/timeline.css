@@ -94,13 +94,14 @@
   pointer-events: auto;
 }
 .timeline-post {
-  --timeline-author-avatar: 32px;
+  --post-avatar-width: 32px;
   --timeline-message-gutter: clamp(10px, 2.25%, 22px);
+  --timeline-message-block-padding: 5px;
   position: relative;
   display: grid;
-  grid-template-columns: var(--timeline-author-avatar) minmax(0, 1fr);
+  grid-template-columns: var(--post-avatar-width) minmax(0, 1fr);
   column-gap: 10px;
-  padding: 5px var(--timeline-message-gutter);
+  padding: var(--timeline-message-block-padding) var(--timeline-message-gutter);
 }
 .timeline-post:hover {
   background: var(--message-hover);
@@ -203,10 +204,10 @@
 .timeline-author-profile::before {
   content: "";
   position: absolute;
-  inset-block-start: 5px;
+  inset-block-start: var(--timeline-message-block-padding);
   inset-inline-start: var(--timeline-message-gutter);
-  inline-size: var(--timeline-author-avatar);
-  block-size: var(--timeline-author-avatar);
+  inline-size: var(--post-avatar-width);
+  block-size: var(--post-avatar-width);
 }
 @media (hover: hover) {
   .timeline-author-profile:hover {

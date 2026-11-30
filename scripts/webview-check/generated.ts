@@ -68,6 +68,8 @@ import { checkCollectionRemoval } from "./post-collections.ts";
 import { checkPostContext } from "./post-context.ts";
 import { checkPostMutations } from "./post-mutations.ts";
 import { checkPostReactions } from "./post-reactions.ts";
+import { checkPostReminder } from "./post-reminder.ts";
+import { omittedProfileSample } from "./profile-batch-sample.ts";
 import { checkResultTraversal } from "./result-traversal.ts";
 import { checkScheduleAttempt } from "./schedule-attempt.ts";
 import { checkScheduledPosts } from "./scheduled-posts.ts";
@@ -437,8 +439,8 @@ export async function checkGeneratedRequests(ports: string[]) {
       "isolated-profile-store",
     );
     await fixtureStep("profile-batch-failure-scope", async () => {
-      const id = "erasedprofileid".padEnd(26, "0");
-      const username = "profile-batch-bot";
+      const { id, username, description, unavailableUsername } =
+        omittedProfileSample;
       const saved = { ids: [id], usernames: [username] };
       await accountPrefix.refreshSavedProfiles({
         ids: [],
@@ -446,14 +448,14 @@ export async function checkGeneratedRequests(ports: string[]) {
       });
       const initial = await accountPrefix.readSavedProfiles(saved);
       check(
-        initial.profiles[id]?.botDescription ===
-          "Synthetic profile description" && initial.usernames[username] === id,
+        initial.profiles[id]?.botDescription === description &&
+          initial.usernames[username] === id,
         "profile omission fixture must seed both native SQLite lookups",
       );
       const failure = await rejected(
         accountPrefix.refreshSavedProfiles({
           ids: [id],
-          usernames: ["profile-batch-failed"],
+          usernames: [unavailableUsername],
         }),
       );
       check(
@@ -1260,6 +1262,15 @@ export async function checkGeneratedRequests(ports: string[]) {
       checkStoredPostAcknowledgements(
         accountPrefix,
         () => openAccountRestConnection(accountPrefix.basePath, userId),
+        observed,
+      ),
+    );
+    await fixtureStep("signed-post-reminder", () =>
+      checkPostReminder(
+        accountRoot,
+        accountPrefix,
+        userId,
+        openAccountRestConnection,
         observed,
       ),
     );
