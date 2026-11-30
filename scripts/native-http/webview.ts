@@ -393,7 +393,13 @@ export function webviewServers(
   );
   const storedSchedule = storedScheduleFixture(events, userId);
   const openSchedule = openScheduleFixture(userId);
-  const openWorkingDrafts = openWorkingDraftsFixture(userId);
+  const openWorkingDrafts = openWorkingDraftsFixture(userId, async () => {
+    assert(
+      swipeAndroid && pressWorkspaceBack,
+      "Missing the Android draft Back driver",
+    );
+    await pressWorkspaceBack("Activity");
+  });
   const syncedDrafts = syncedDraftsFixture(events, userId);
   const draftEvents = ownDraftEventsFixture(userId, "b".repeat(26));
   const channelMutationId = "teamchannelcontract".padEnd(26, "0");

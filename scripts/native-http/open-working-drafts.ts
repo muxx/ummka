@@ -14,7 +14,10 @@ const marker = "m".repeat(26);
 const created = "a".repeat(26);
 const earlier = 1_700_000_000_000;
 
-export function openWorkingDraftsFixture(owner: string) {
+export function openWorkingDraftsFixture(
+  owner: string,
+  back: () => Promise<void>,
+) {
   let socket: Duplex | undefined;
   let upgrades = 0;
   let sequence = 0;
@@ -30,6 +33,7 @@ export function openWorkingDraftsFixture(owner: string) {
   let retainedPosts = 0;
   let retainedUploads = 0;
   let retainedReads = 0;
+  let heldReturn: (() => void) | undefined;
   const ready = "j".repeat(26);
   const unknown = "k".repeat(26);
   const device = "i".repeat(26);
@@ -122,24 +126,33 @@ export function openWorkingDraftsFixture(owner: string) {
         assert.equal(req.method, "GET");
         if (retained) {
           retainedReads++;
-          return respond([
-            {
-              ...draft("", 100),
-              channel_id: fileChannel,
-              file_ids: [ready],
-              metadata: {
-                files: [{ id: ready, name: "итоги.xlsx", size: 348160 }],
+          assert(
+            retainedReads <= 2,
+            "Unexpected draft read during editor navigation",
+          );
+          const reply = () =>
+            respond([
+              {
+                ...draft("", 100),
+                channel_id: fileChannel,
+                file_ids: [ready],
+                metadata: {
+                  files: [{ id: ready, name: "итоги.xlsx", size: 348160 }],
+                },
               },
-            },
-            {
-              ...draft("Готовлю итоговый отчёт", 100),
-              root_id: root,
-              file_ids: [ready, unknown],
-              metadata: {
-                files: [{ id: ready, name: "итоги.xlsx", size: 348160 }],
+              {
+                ...draft("Готовлю итоговый отчёт", 100),
+                root_id: root,
+                file_ids: [ready, unknown],
+                metadata: {
+                  files: [{ id: ready, name: "итоги.xlsx", size: 348160 }],
+                },
               },
-            },
-          ]);
+            ]);
+          if (retainedReads === 1) return reply();
+          heldReturn = reply;
+          turn.dispatchEvent(new Event("change"));
+          return true;
         }
         assert(!heldDraft, "Overlapping signed draft requests");
         assert(++reads <= 7, "Unexpected repeated draft request");
@@ -455,12 +468,18 @@ export function openWorkingDraftsFixture(owner: string) {
           sync = true;
           heldPost = undefined;
           break;
+        case "retained-back":
+          await back();
+          break;
         case "retained-prepared":
-          assert.equal(retainedReads, 1);
+          await until(() => Boolean(heldReturn));
+          assert.equal(retainedReads, 2);
+          heldReturn?.();
+          heldReturn = undefined;
           assert.equal(retainedPosts, 0);
           assert.equal(retainedUploads, 0);
           console.log(
-            "Working draft selection verified one list refresh and no publication or upload before opening the prepared composers.",
+            "Working draft navigation restored focus with the return GET held, without publication or upload before opening the prepared composers.",
           );
           break;
         case "retained-first":

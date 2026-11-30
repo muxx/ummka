@@ -123,6 +123,12 @@ export async function checkOpenWorkingDrafts(
     flushSync(() => fireEvent.input(field, { target: { value: message } }));
   const click = (button: HTMLElement) =>
     flushSync(() => fireEvent.click(button));
+  async function openDrafts() {
+    const back = ui.queryByRole("button", { name: "Channels" });
+    if (back) click(back);
+    click(await ui.findByRole("button", { name: /^Drafts/ }, options));
+    return ui.findByRole("region", { name: "Drafts" }, options);
+  }
   async function select(name: string) {
     const back = ui.queryByRole("button", { name: "Channels" });
     if (back) click(back);
@@ -304,7 +310,7 @@ export async function checkOpenWorkingDrafts(
     await control("retained-start");
     const seeded = await openAccountRestConnection(serverUrl, owner);
     try {
-      current?.reopen();
+      let draftList = within(await openDrafts());
       function source(channelId: string, root: string | null) {
         return current?.state.value?.drafts.find(
           (row) => row.channelId === channelId && row.rootId === root,
@@ -318,22 +324,25 @@ export async function checkOpenWorkingDrafts(
           ),
         "The existing observer did not expose the two retained source rows",
       );
-      const one = source(fileChannel, null);
-      const two = source(channel, rootId);
-      check(
-        one && two && current,
-        "The file and reply draft rows must be selectable",
+      const sourceRow = await draftList.findByRole(
+        "button",
+        { name: /Local thread draft/ },
+        options,
       );
-      const view = new AbortController();
-      const file = await current.prepareSelection(one, view.signal);
-      check(
-        file.kind === "ready" &&
-          file.address.channelId === fileChannel &&
-          !file.address.rootId,
-        "The remote file-only draft did not prepare its channel editor",
+      sourceRow.focus();
+      click(sourceRow);
+      const choices = within(
+        await draftList.findByRole(
+          "group",
+          { name: "Two draft versions" },
+          options,
+        ),
       );
-      const replyChoice = await current.prepareSelection(two, view.signal);
-      check(replyChoice.kind === "choice", "Expected two exact reply versions");
+      const remote = await choices.findByRole(
+        "button",
+        { name: "Take from another device" },
+        options,
+      );
       const slot = { channelId: channel, rootId };
       const localReply = await seeded.readDraft(slot);
       check(
@@ -346,20 +355,27 @@ export async function checkOpenWorkingDrafts(
         ).kind === "saved",
         "The second signed window could not change the local revision",
       );
-      const newer = await replyChoice.select("server");
-      check(
-        newer.kind === "changed" &&
-          newer.detail.draft?.local.message ===
-            "A second window just edited this reply" &&
-          newer.detail.draft?.serverDraft?.message === "Готовлю итоговый отчёт",
-        "The stale selection must preserve both exact reply versions",
+      click(remote);
+      await choices.findByText(
+        "The draft changed. Check the latest versions.",
+        {},
+        options,
       );
-      const prepared = await newer.select("server");
+      await choices.findByText(
+        "A second window just edited this reply",
+        {},
+        options,
+      );
+      await choices.findByText("Готовлю итоговый отчёт", {}, options);
+      click(choices.getByRole("button", { name: "Take from another device" }));
+      const preparedReply = await ui.findByRole<HTMLTextAreaElement>(
+        "textbox",
+        { name: "Reply in thread…" },
+        options,
+      );
       check(
-        prepared.kind === "ready" &&
-          prepared.address.channelId === channel &&
-          prepared.address.rootId === rootId,
-        "The renewed selection did not prepare its original thread",
+        preparedReply.value === "Готовлю итоговый отчёт",
+        "Draft list opened the wrong thread",
       );
       await rows(
         () =>
@@ -368,10 +384,40 @@ export async function checkOpenWorkingDrafts(
           !source(channel, rootId)?.serverAlternative,
         "Successful adoption did not update the existing working draft observer",
       );
-      view.abort();
+      const heldReturn = holdNextRead();
+      if (navigator.userAgent.includes("Android"))
+        await control("retained-back");
+      else click(ui.getByRole("button", { name: "Close thread" }));
+      await heldReturn.held;
+      try {
+        draftList = within(
+          await ui.findByRole("region", { name: "Drafts" }, options),
+        );
+        const restored = await draftList.findByRole(
+          "button",
+          { name: /Готовлю итоговый отчёт/ },
+          options,
+        );
+        check(
+          document.activeElement === restored,
+          "Draft return lost its source row focus before the local refresh",
+        );
+      } finally {
+        heldReturn.release();
+      }
       await control("retained-prepared");
-
-      const channelField = await select("Files");
+      click(
+        await draftList.findByRole(
+          "button",
+          { name: /Files.*1 file/ },
+          options,
+        ),
+      );
+      const channelField = await ui.findByRole<HTMLTextAreaElement>(
+        "textbox",
+        { name: "Message #Files…" },
+        options,
+      );
       const channelEditor = channelField.closest<HTMLElement>(".draft-wrap");
       check(channelEditor, "Retained channel draft did not open in its editor");
       const channelUI = within(channelEditor);

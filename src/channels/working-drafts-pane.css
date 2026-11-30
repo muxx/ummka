@@ -1,0 +1,171 @@
+.working-drafts-viewport {
+  height: 100%;
+  min-height: 0;
+}
+
+.working-drafts-viewport > .collection-rows {
+  height: 100%;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.working-drafts-list {
+  display: grid;
+  box-sizing: border-box;
+  width: min(100%, 440px);
+  margin-inline: auto;
+  padding: 36px clamp(14px, 3vw, 36px) 30px;
+  gap: 8px;
+}
+
+.working-draft-row {
+  display: grid;
+  min-width: 0;
+}
+
+.working-draft-row-button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 7px;
+  text-align: start;
+  color: var(--text);
+  background: transparent;
+}
+
+@media (hover: hover) {
+  .working-draft-row-button:hover {
+    background: var(--row-hover);
+  }
+}
+
+.working-draft-row-button > svg {
+  color: var(--muted);
+}
+
+.working-draft-row-button strong {
+  font-size: 0.87rem;
+  font-weight: 620;
+}
+
+.working-draft-row-preview,
+.working-draft-meta,
+.working-draft-file-list {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.working-draft-row-button strong,
+.working-draft-row-preview,
+.working-draft-row-button .working-draft-meta {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.working-draft-row-preview {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.working-draft-options {
+  display: grid;
+  gap: 10px;
+  min-inline-size: 0;
+  margin: 4px 10px 10px;
+  padding: 12px;
+  border: 1px solid var(--divider);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.working-draft-version {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: var(--canvas);
+}
+
+.working-draft-options h2,
+.working-draft-version h3 {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.4;
+}
+
+.working-draft-preview {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.working-draft-preview[data-expanded] {
+  display: block;
+}
+
+.working-draft-file-list {
+  list-style: none;
+  padding: 0;
+}
+
+.working-drafts-viewport .working-draft-file-list li {
+  border: 0;
+}
+
+.channels-frame .working-draft-action {
+  justify-self: start;
+  min-height: 21px;
+  padding: 3px 0;
+  border: 0;
+  text-align: start;
+  color: var(--accent);
+  font-size: 0.77rem;
+  font-weight: 650;
+  background: transparent;
+}
+
+.working-draft-action[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
+}
+
+.working-draft-action:not([aria-disabled]):hover {
+  text-decoration: underline;
+}
+
+.working-draft-row > .working-draft-meta {
+  margin: 4px 10px 0;
+}
+
+@media (max-width: 740px), (pointer: coarse) {
+  .working-drafts-list {
+    padding-inline: 28px;
+  }
+
+  .working-draft-options {
+    margin-inline: 2px;
+  }
+
+  .channels-frame .working-draft-action {
+    justify-self: stretch;
+    min-height: 44px;
+  }
+}
