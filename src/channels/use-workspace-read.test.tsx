@@ -95,6 +95,78 @@ test("a preference write publishes a whole snapshot without restarting an active
   expect(account.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
 });
 
+test("a failed preference read cannot discard the successful refresh snapshot", async () => {
+  const cached = snapshot("disabled", false);
+  const refreshed = snapshot("always_on", true, true);
+  const saved = deferred<SavedWorkspaceSettings>();
+  const account = signedAccount(cached);
+  account.readWorkspaceSettings
+    .mockResolvedValueOnce(cached)
+    .mockReturnValueOnce(saved.promise);
+  const { result } = renderHook(() => useAccountPolicy(account, true));
+  await waitFor(() =>
+    expect(account.readWorkspaceSettings).toHaveBeenCalledTimes(2),
+  );
+  account.readWorkspaceSettings.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 503 })),
+  );
+  act(account.changed);
+  await waitFor(() => expect(result.current.userReadFailed).toBe(true));
+  expect(result.current.server).toMatchObject({
+    status: "refreshing",
+    value: { collapsedThreads: "disabled" },
+  });
+
+  await act(async () => saved.resolve(refreshed));
+  expect(result.current.server).toEqual({
+    status: "ready",
+    value: { ...refreshed.server, syncedDraftsAllowed: true },
+  });
+  expect(result.current.user).toBe(refreshed.preferences);
+  expect(result.current.userReadFailed).toBe(true);
+  expect(account.readWorkspaceSettings).toHaveBeenCalledTimes(3);
+  expect(account.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+});
+
+test("a failed preference read cannot discard the only offline startup snapshot", async () => {
+  const cached = snapshot("default_off", false);
+  const saved = deferred<SavedWorkspaceSettings>();
+  const account = signedAccount(cached);
+  account.readWorkspaceSettings
+    .mockReturnValueOnce(saved.promise)
+    .mockRejectedValueOnce("history_storage_unavailable");
+  const { result } = renderHook(() => useAccountPolicy(account, false));
+  act(account.changed);
+  await waitFor(() => expect(result.current.userReadFailed).toBe(true));
+  await act(async () => saved.resolve(cached));
+  expect(result.current.server.status).toBe("offline");
+  expect(result.current.server.value?.collapsedThreads).toBe("default_off");
+  expect(result.current.user).toBe(cached.preferences);
+  expect(result.current.userReadFailed).toBe(true);
+  expect(account.readWorkspaceSettings).toHaveBeenCalledTimes(2);
+  expect(account.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
+});
+
+test("an older settings read cannot restore a pair after a newer account denial", async () => {
+  const cached = snapshot("default_off", false);
+  const saved = deferred<SavedWorkspaceSettings>();
+  const account = signedAccount(cached);
+  account.readWorkspaceSettings
+    .mockReturnValueOnce(saved.promise)
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+  const { result } = renderHook(() => useAccountPolicy(account, false));
+  await act(async () => account.changed());
+  await act(async () => saved.resolve(cached));
+
+  expect(result.current.server).toEqual({ value: null, status: "forbidden" });
+  expect(result.current.user).toBeNull();
+  expect(result.current.userReadFailed).toBe(false);
+  expect(account.readWorkspaceSettings).toHaveBeenCalledTimes(2);
+  expect(account.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
+});
+
 test("old account data and subscriptions are discarded even when the next account uses the same RID", async () => {
   const held = deferred<SavedWorkspaceSettings>();
   const alpha = signedAccount(snapshot("default_off", false));

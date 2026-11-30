@@ -114,7 +114,8 @@ const initialPolicy: PolicyState = {
   status: "loading",
   userReadFailed: false,
 };
-function policyDenied(status: PolicyState["status"]) {
+type PolicyDenial = "forbidden" | "unauthorized" | "session";
+function policyDenied(status: PolicyState["status"]): status is PolicyDenial {
   return (
     status === "forbidden" || status === "unauthorized" || status === "session"
   );
@@ -144,7 +145,12 @@ export function useAccountPolicy(
     const controller = new AbortController();
     const { signal } = controller;
     let issued = 0;
-    let settled = 0;
+    let latestOutcome = 0;
+    let accepted: {
+      ticket: number;
+      value: AccountSettings | null;
+      denial?: PolicyDenial;
+    } = { ticket: 0, value: null };
     function update(patch: Partial<PolicyState>) {
       setResult((previous) => {
         if (signal.aborted) return previous;
@@ -164,22 +170,37 @@ export function useAccountPolicy(
         return { request, state: { ...state, ...patch } };
       });
     }
+    // A storage error can be newer than the most recent usable snapshot.
+    function recordRead(
+      ticket: number,
+      userReadFailed: boolean,
+      value?: AccountSettings | null,
+    ) {
+      const latest = ticket >= latestOutcome;
+      if (latest) latestOutcome = ticket;
+      if (value !== undefined || latest)
+        update({
+          ...(value !== undefined && { value }),
+          ...(latest && { userReadFailed }),
+        });
+    }
     async function read(fromPreferences = false) {
       const ticket = ++issued;
       try {
         const value = await account.readWorkspaceSettings();
-        if (signal.aborted || ticket < settled) return null;
-        settled = ticket;
-        update({ value, userReadFailed: false });
+        if (signal.aborted) return null;
+        if (ticket < accepted.ticket) return accepted.value;
+        accepted = { ticket, value };
+        recordRead(ticket, false, value);
         return value;
       } catch (error) {
-        if (signal.aborted || ticket < settled) return null;
-        settled = ticket;
+        if (signal.aborted) return null;
+        if (ticket < accepted.ticket) return accepted.value;
         const failure = workspaceFailure(error, "storage");
-        update({
-          ...(policyDenied(failure) && { value: null }),
-          userReadFailed: failure === "storage",
-        });
+        if (policyDenied(failure)) {
+          accepted = { ticket, value: null, denial: failure };
+          recordRead(ticket, false, null);
+        } else recordRead(ticket, failure === "storage");
         if (!fromPreferences) throw error;
         return null;
       }
@@ -192,7 +213,10 @@ export function useAccountPolicy(
       online,
       read,
       refresh: (active) => account.refreshWorkspaceServerPolicy(active),
-      publish: ({ status }) => update({ status }),
+      publish: ({ status }) =>
+        update({
+          status: policyDenied(status) ? status : (accepted.denial ?? status),
+        }),
     });
     return () => {
       controller.abort();

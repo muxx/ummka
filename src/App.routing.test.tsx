@@ -668,7 +668,7 @@ function offlineWorkspace() {
     refreshCommandCatalog: vi.fn().mockResolvedValue(true),
     readStoredCommandCatalog: vi.fn().mockResolvedValue(null),
     refreshJoinedTeams: vi.fn(),
-    subscribeToWorkspacePreferences: vi.fn(() => () => {}),
+    subscribeToWorkspacePreferences: vi.fn((_changed: () => void) => () => {}),
     readSavedComposerPreferences: async () => ({
       formattingBarHidden: { post: null, comment: null, edit: null },
     }),
@@ -1542,3 +1542,37 @@ test.each([
     expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
   },
 );
+
+test("offline startup still opens cached history when a concurrent preference read fails", async () => {
+  const { connection, channelId } = offlineWorkspace();
+  const saved = await connection.readWorkspaceSettings();
+  let release!: (value: typeof saved) => void;
+  const initial = new Promise<typeof saved>((complete) => {
+    release = complete;
+  });
+  connection.readWorkspaceSettings
+    .mockClear()
+    .mockReturnValueOnce(initial)
+    .mockRejectedValueOnce("history_storage_unavailable");
+  render(<App language="en" />);
+  await waitFor(() =>
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledOnce(),
+  );
+  await act(async () => {
+    for (const [changed] of connection.subscribeToWorkspacePreferences.mock
+      .calls)
+      changed();
+  });
+  expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(2);
+  expect(connection.readChannelWindow).not.toHaveBeenCalled();
+  await act(async () => release(saved));
+
+  await screen.findByText("Saved in General");
+  expect(connection.readChannelWindow).toHaveBeenCalledExactlyOnceWith({
+    channelId,
+    collapsedThreads: false,
+    kind: "latest",
+    limit: 60,
+  });
+  expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
+});
