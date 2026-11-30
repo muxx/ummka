@@ -186,7 +186,15 @@ describe("channel post records", () => {
       [removed]: { ...post, id: removed, delete_at: 123 },
     };
     const full = expected.map((change) =>
-      change.kind === "save" ? { ...change, reactions: [] } : change,
+      change.kind === "save"
+        ? {
+            ...change,
+            reactions: [],
+            ...(change.id === root && {
+              acknowledgements: { kind: "notRequested" },
+            }),
+          }
+        : change,
     );
     expect(changes(dictionary)).toEqual(full);
     const before = "e".repeat(26);
@@ -251,6 +259,103 @@ describe("channel post records", () => {
     if (observed === undefined)
       expect(change).not.toHaveProperty("fromWebhook");
     else expect(change).toHaveProperty("fromWebhook", observed);
+  });
+  it("distinguishes a requested acknowledgement list, a confirmed empty list and a disabled request", () => {
+    const userId = "u".repeat(26);
+    const participant = {
+      user_id: userId,
+      post_id: root,
+      channel_id: channel,
+      acknowledged_at: 120,
+    };
+    for (const [requested, rows, observed] of [
+      [
+        true,
+        [participant, { ...participant, acknowledged_at: 125 }],
+        {
+          kind: "requested",
+          participants: [{ userId, acknowledgedAt: 125 }],
+        },
+      ],
+      [true, undefined, { kind: "requested", participants: [] }],
+      [false, [participant], { kind: "notRequested" }],
+    ] as const) {
+      const page = PostListFromJSON({
+        order: [root],
+        posts: {
+          [root]: {
+            ...post,
+            metadata: {
+              priority: { priority: "important", requested_ack: requested },
+              acknowledgements: rows,
+            },
+          },
+          [reply]: { ...post, id: reply, metadata: undefined },
+        },
+      });
+      const [ordered, extra] = channelPostChanges(channel, page);
+      expect(ordered).toMatchObject({
+        displayPriority: "important",
+        acknowledgements: observed,
+      });
+      expect(extra).not.toHaveProperty("acknowledgements");
+    }
+  });
+
+  it.each(["post_id", "channel_id"] as const)(
+    "cannot store a participant belonging to another %s",
+    (foreign) => {
+      const page = PostListFromJSON({
+        order: [root],
+        posts: {
+          [root]: {
+            ...post,
+            metadata: {
+              priority: { requested_ack: true },
+              acknowledgements: [
+                {
+                  user_id: "u".repeat(26),
+                  post_id: root,
+                  channel_id: channel,
+                  acknowledged_at: 120,
+                  [foreign]: "x".repeat(26),
+                },
+              ],
+            },
+          },
+        },
+      });
+      expect(() => channelPostChanges(channel, page)).toThrow(TypeError);
+    },
+  );
+
+  it("keeps a complete acknowledgement observation when focused history merges a partial root", () => {
+    const [observed] = changes({
+      [root]: {
+        ...post,
+        metadata: { priority: { requested_ack: true } },
+      },
+    });
+    const partial = channelPostChange(channel, root, decode(post), {
+      priority: "partial",
+      embeds: "partial",
+    });
+    const [disabled] = changes({ [root]: post });
+    if (
+      observed.kind !== "save" ||
+      partial.kind !== "save" ||
+      disabled.kind !== "save"
+    )
+      throw Error("Unexpected deleted fixture post.");
+    const retained = mergePostObservation(observed, partial, "refresh");
+    expect(retained.acknowledgements).toEqual({
+      kind: "requested",
+      participants: [],
+    });
+    expect(mergePostObservation(retained, disabled, "keep")).toHaveProperty(
+      "acknowledgements",
+      { kind: "notRequested" },
+    );
   });
   it.each([
     [undefined, "standard", undefined],

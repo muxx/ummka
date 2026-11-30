@@ -108,7 +108,10 @@ import {
   applyPostEventHistory,
   type PostEventWrite,
 } from "./channel-post-event-history.ts";
-import { channelPostChange } from "./channel-post-records.ts";
+import {
+  channelPostChange,
+  type PostAcknowledgements,
+} from "./channel-post-records.ts";
 import type { ChannelProfile } from "./channel-profiles.ts";
 import type { ChannelsTarget } from "./channels-link.ts";
 import {
@@ -506,15 +509,22 @@ export async function openAccountRestConnection(
     readAndPublishPostReactions,
     accountLifetime.signal,
   );
-  function historyWithoutReactionSnapshots(
+  function historyChangesForNotice(
     changes: readonly ReturnType<typeof channelPostChange>[],
   ) {
-    // The general notice carries history addresses. Only a committed SQLite
-    // projection is authoritative for reactions.
+    // Readers get the committed SQLite observations even if REST responses crossed.
     return changes.map((change) => {
-      if (change.kind === "remove" || change.reactions === undefined)
+      if (
+        change.kind === "remove" ||
+        (change.reactions === undefined &&
+          change.acknowledgements === undefined)
+      )
         return change;
-      const { reactions: _reactions, ...post } = change;
+      const {
+        reactions: _reactions,
+        acknowledgements: _acknowledgements,
+        ...post
+      } = change;
       return post;
     });
   }
@@ -878,6 +888,7 @@ export async function openAccountRestConnection(
             changes = [page.root, ...page.replies].map((post) =>
               channelPostChange(channelId, post.id, post, {
                 reactionCoverage: "complete",
+                acknowledgementCoverage: "complete",
               }),
             );
           }
@@ -894,6 +905,7 @@ export async function openAccountRestConnection(
               kind: "thread";
               cards: (CardSnapshot | null)[];
               reactions: (ReactionSnapshot | null)[];
+              acknowledgements: (PostAcknowledgements | null)[];
             }
           | { kind: "superseded" }
         >(load, {
@@ -906,7 +918,8 @@ export async function openAccountRestConnection(
         if (stored.kind === "superseded") throw new PostObservationSuperseded();
         if (
           stored.cards.length !== changes.length ||
-          stored.reactions.length !== changes.length
+          stored.reactions.length !== changes.length ||
+          stored.acknowledgements.length !== changes.length
         )
           throw new TypeError("Incomplete cached thread observations.");
         if (!signal?.aborted)
@@ -918,6 +931,7 @@ export async function openAccountRestConnection(
           cards?: readonly IntegrationCard[];
           cardRevision?: CardRevision;
           reactionObservation?: string;
+          acknowledgements?: PostAcknowledgements;
         } => {
           const snapshot = stored.cards[index];
           const reactions = stored.reactions[index];
@@ -925,6 +939,7 @@ export async function openAccountRestConnection(
             ...post,
             reactions: reactions?.reactions,
             reactionObservation: reactions?.observation,
+            acknowledgements: stored.acknowledgements[index] ?? undefined,
             cards: snapshot?.cards,
             cardRevision: snapshot
               ? {
@@ -937,7 +952,7 @@ export async function openAccountRestConnection(
         historyChanges.notify(
           channelId,
           signal,
-          historyWithoutReactionSnapshots(changes),
+          historyChangesForNotice(changes),
           undefined,
           signedReadStartedAt,
         );
@@ -1008,7 +1023,12 @@ export async function openAccountRestConnection(
           | { kind: "uncached" }
           | { kind: "unavailable" }
           | { kind: "superseded" }
-          | { kind: "cached"; changed: boolean; cards: CardSnapshot | null }
+          | {
+              kind: "cached";
+              changed: boolean;
+              cards: CardSnapshot | null;
+              acknowledgements: PostAcknowledgements | null;
+            }
         >("finish_cached_post_observation", {
           rid,
           load,
@@ -1018,6 +1038,7 @@ export async function openAccountRestConnection(
             displayPriority: post.displayPriority,
             aiAttribution: post.aiAttribution,
             cards: post.cards,
+            acknowledgements: post.acknowledgements,
           },
         });
         if (
@@ -1037,7 +1058,11 @@ export async function openAccountRestConnection(
             if (accepted.changed) historyChanges.notify(channelId, signal);
             return {
               ...anchor,
-              post: { ...post, cards: accepted.cards?.cards },
+              post: {
+                ...post,
+                cards: accepted.cards?.cards,
+                acknowledgements: accepted.acknowledgements ?? undefined,
+              },
             };
         }
       }, signal);
@@ -1872,7 +1897,7 @@ export async function openAccountRestConnection(
           historyChanges.notify(
             channelId,
             signal,
-            historyWithoutReactionSnapshots(changes),
+            historyChangesForNotice(changes),
             query.kind === "latest" ? order : undefined,
             signedReadStartedAt,
           ),

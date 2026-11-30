@@ -57,7 +57,11 @@ export async function applyPostEventHistory(
         const post = await api.getPost({ postId: row.postId }, { signal });
         if ((post.rootId || null) !== row.rootId)
           throw new TypeError("Unexpected edited channel thread.");
-        changes.push(channelPostChange(channelId, row.postId, post));
+        changes.push(
+          channelPostChange(channelId, row.postId, post, {
+            acknowledgementCoverage: "complete",
+          }),
+        );
         if (observePosts) observed.push(post);
       } catch (error) {
         // An edit can already have been overtaken by a deletion. Only the

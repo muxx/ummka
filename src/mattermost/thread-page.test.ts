@@ -254,7 +254,22 @@ test("the signed thread stores complete and unknown reactions through the histor
   vi.spyOn(PostsApi.prototype, "getPostThread").mockResolvedValue({
     ...page([rootId, idA, idB]),
     posts: {
-      [rootId]: { ...root, ...baseRow, metadata: { reactions: [reaction] } },
+      [rootId]: {
+        ...root,
+        ...baseRow,
+        metadata: {
+          reactions: [reaction],
+          priority: { requestedAck: true },
+          acknowledgements: [
+            {
+              userId: reactor,
+              channelId,
+              postId: rootId,
+              acknowledgedAt: 1002,
+            },
+          ],
+        },
+      },
       [idA]: { ...first, ...baseRow, hasReactions: true },
       [idB]: { ...last, ...baseRow },
     },
@@ -270,6 +285,11 @@ test("the signed thread stores complete and unknown reactions through the histor
         null,
         { reactions: [], observation: "25" },
       ],
+      acknowledgements: [
+        { kind: "requested", participants: [] },
+        null,
+        { kind: "notRequested" },
+      ],
     });
   const account = await openAccountRestConnection(
     "https://fixture.test",
@@ -278,10 +298,18 @@ test("the signed thread stores complete and unknown reactions through the histor
   const committed = await account.readThreadPage(request);
   expect(committed).toMatchObject({
     kind: "page",
-    root: { reactions: [], reactionObservation: "26" },
+    root: {
+      reactions: [],
+      reactionObservation: "26",
+      acknowledgements: { kind: "requested", participants: [] },
+    },
     replies: [
-      { reactions: undefined },
-      { reactions: [], reactionObservation: "25" },
+      { reactions: undefined, acknowledgements: undefined },
+      {
+        reactions: [],
+        reactionObservation: "25",
+        acknowledgements: { kind: "notRequested" },
+      },
     ],
   });
   expect(invoke).toHaveBeenNthCalledWith(2, "begin_channel_history_load", {

@@ -56,6 +56,7 @@ import { respondToPostMutation } from "./post-mutations.ts";
 import { recipientWindowFixture } from "./recipient-window.ts";
 import { scheduleAttemptFixture } from "./schedule-attempt.ts";
 import { scheduledPostsFixture } from "./scheduled-posts.ts";
+import { storedPostAcknowledgementsFixture } from "./stored-post-acknowledgements.ts";
 import { storedScheduleFixture } from "./stored-schedule.ts";
 import { submissionFixture } from "./submit-post.ts";
 import { syncedDraftsFixture } from "./synced-drafts.ts";
@@ -401,6 +402,11 @@ export function webviewServers(
     userId,
     "fixture-prefixed-session",
     true,
+  );
+  const storedAcknowledgements = storedPostAcknowledgementsFixture(
+    "/team/chat",
+    userId,
+    "fixture-prefixed-session",
   );
   const storedSchedule = storedScheduleFixture(events, userId);
   const scheduleAttempt = scheduleAttemptFixture(events, userId);
@@ -977,6 +983,7 @@ export function webviewServers(
     const url = new URL(req.url ?? "/", "https://localhost");
     if (await formattingPreferences(req, res, url)) return;
     if (await postAcknowledgements.handle(req, res, url)) return;
+    if (storedAcknowledgements.handle(req, res, url)) return;
     if (await scheduleAttempt.handle(req, res, url)) return;
     if (await scheduledPosts.handle(req, res, url)) return;
     if (await storedSchedule.handle(req, res, url)) return;
@@ -3498,6 +3505,7 @@ export function webviewServers(
       return;
     }
     if (
+      (await storedAcknowledgements.control(step)) ||
       (await openSchedule.control(step, url.searchParams.get("case") ?? "")) ||
       (await openWorkingDrafts.control(step)) ||
       (await eventWindow.control(step, url.searchParams.get("case")))
@@ -4225,6 +4233,7 @@ export function webviewServers(
         );
       windowEvents.verify();
       postAcknowledgements.verify();
+      storedAcknowledgements.verify();
       scheduledPosts.verify();
       scheduleAttempt.verify();
       storedSchedule.verify();

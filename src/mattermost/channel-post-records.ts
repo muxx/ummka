@@ -18,6 +18,13 @@ type AiAttribution =
 
 type DisplayPriority = "standard" | "important" | "urgent" | "other";
 
+export type PostAcknowledgements =
+  | { kind: "notRequested" }
+  | {
+      kind: "requested";
+      participants: readonly { userId: string; acknowledgedAt: number }[];
+    };
+
 /** Project the complete REST dictionary into channel history observations. */
 export function channelPostChanges(
   channelId: string,
@@ -39,6 +46,7 @@ export function channelPostChanges(
       collapsedThreads,
       priority: ordered.has(id) ? "full" : "partial",
       reactionCoverage: "complete",
+      acknowledgementCoverage: ordered.has(id) ? "complete" : "partial",
     }),
   );
 }
@@ -52,12 +60,14 @@ export function channelPostChange(
     priority = "full",
     embeds = "complete",
     reactionCoverage = "partial",
+    acknowledgementCoverage = "partial",
     cardObservation,
   }: {
     collapsedThreads?: boolean;
     priority?: "full" | "partial";
     embeds?: EmbedCoverage;
     reactionCoverage?: "complete" | "partial";
+    acknowledgementCoverage?: "complete" | "partial";
     cardObservation?: { cards?: readonly IntegrationCard[] };
   } = {},
 ) {
@@ -114,7 +124,12 @@ export function channelPostChange(
     reactionCoverage === "complete"
       ? historyPostReactions(post, id, channelId)
       : undefined;
+  const acknowledgements =
+    acknowledgementCoverage === "complete"
+      ? readPostAcknowledgements(post, id, channelId)
+      : undefined;
   return {
+    ...(acknowledgements && { acknowledgements }),
     ...(attachments && { attachments }),
     ...(reactions !== undefined && { reactions }),
     ...(cards !== undefined && { cards }),
@@ -135,6 +150,45 @@ export function channelPostChange(
     messageSource: messageSource ?? null,
     hashtags,
     isPinned,
+  };
+}
+
+function readPostAcknowledgements(
+  post: Post,
+  postId: string,
+  channelId: string,
+): PostAcknowledgements {
+  const { priority, acknowledgements } = post.metadata ?? {};
+  const requested = priority?.requestedAck;
+  if (requested === undefined || requested === false)
+    return { kind: "notRequested" };
+  if (
+    requested !== true ||
+    (acknowledgements !== undefined && !Array.isArray(acknowledgements))
+  )
+    throw new TypeError("Invalid Mattermost post acknowledgement metadata.");
+
+  const participants = new Map<string, number>();
+  for (const row of acknowledgements ?? []) {
+    if (
+      row?.postId !== postId ||
+      row.channelId !== channelId ||
+      !isMattermostId(row.userId) ||
+      !isMattermostTime(row.acknowledgedAt, 1)
+    )
+      throw new TypeError(
+        "Invalid Mattermost post acknowledgement participant.",
+      );
+    const previous = participants.get(row.userId);
+    if (previous === undefined || previous < row.acknowledgedAt)
+      participants.set(row.userId, row.acknowledgedAt);
+  }
+  return {
+    kind: "requested",
+    participants: Array.from(participants, ([userId, acknowledgedAt]) => ({
+      userId,
+      acknowledgedAt,
+    })),
   };
 }
 
@@ -187,6 +241,7 @@ export function mergePostObservation<
     aiAttribution?: AiAttribution;
     cards?: readonly IntegrationCard[];
     reactions?: readonly Reaction[];
+    acknowledgements?: PostAcknowledgements;
   },
 >(
   previous: T | null | undefined,
@@ -215,13 +270,24 @@ export function mergePostObservation<
     newer || allowEqualReactions
       ? (received.reactions ?? previous.reactions)
       : (previous.reactions ?? received.reactions);
+  const acknowledgements =
+    received.acknowledgements ?? previous.acknowledgements;
   return row.fromWebhook === fromWebhook &&
     row.aiAttribution === aiAttribution &&
     row.displayPriority === displayPriority &&
     row.cards === cards &&
-    row.reactions === reactions
+    row.reactions === reactions &&
+    row.acknowledgements === acknowledgements
     ? row
-    : { ...row, fromWebhook, aiAttribution, displayPriority, cards, reactions };
+    : {
+        ...row,
+        fromWebhook,
+        aiAttribution,
+        displayPriority,
+        cards,
+        reactions,
+        ...(acknowledgements !== undefined && { acknowledgements }),
+      };
 }
 
 // Flat pages can report zero for a root with replies. Only a collapsed read calls this.

@@ -214,8 +214,11 @@ const SHARED_CHANNEL_OBJECTS: &[&str] =
 
 macro_rules! reaction_event_objects {
     (@drafts $drafts:expr, $pending:expr, $files:expr, $order:expr; $($extra:expr),* $(,)?) => {
+        reaction_event_objects!(@posts POSTS_V46; $drafts, $pending, $files, $order; $($extra),*)
+    };
+    (@posts $posts:expr; $drafts:expr, $pending:expr, $files:expr, $order:expr; $($extra:expr),* $(,)?) => {
         card_objects!(
-            @pending $pending; POSTS_V46; JOINED_TEAM_V41; CHANNEL_PROFILE_V39; SIDEBAR_TEAM_V37;
+            @pending $pending; $posts; JOINED_TEAM_V41; CHANNEL_PROFILE_V39; SIDEBAR_TEAM_V37;
             $drafts,
             $files,
             $order,
@@ -1084,6 +1087,15 @@ pub(super) const MIGRATIONS: &[Migration] = &[
             COMPOSER_RECENT_SCHEDULE, SCHEDULE_ATTEMPT
         ),
     },
+    Migration {
+        statements: &[include_str!("migrations/0054_post_acknowledgements.sql")],
+        objects: &reaction_event_objects!(
+            @posts POSTS_V54; COMPOSER_DRAFT_V50, PENDING_POST_V50,
+            PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
+            COMPOSER_RECENT_SCHEDULE, SCHEDULE_ATTEMPT
+        ),
+    },
 ];
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();
@@ -1107,6 +1119,7 @@ const ADD_PUBLICATION_FIELDS: &str = "ALTER TABLE pending_post ADD COLUMN public
 const PENDING_POST_FILE_V50: &str = include_str!("migrations/0050_pending_post_file.sql");
 const TEXT_DRAFT_ORDER_V50: &str = "CREATE INDEX composer_draft_visible_order ON composer_draft(edited_at DESC, channel_id, root_id) WHERE message <> '' OR adopted_content IS NOT NULL";
 
+const POSTS_V54: &str = include_str!("migrations/0054_posts_schema.sql");
 const POSTS_V46: &str = include_str!("migrations/0046_posts_schema.sql");
 const ADD_REACTION_EVENT_OBSERVATION: &str = "ALTER TABLE history_post ADD COLUMN reaction_event_observation INTEGER CHECK (reaction_event_observation > 0)";
 const POSTS_V44: &str = include_str!("migrations/0044_posts_schema.sql");

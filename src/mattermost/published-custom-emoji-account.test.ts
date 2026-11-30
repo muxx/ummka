@@ -92,6 +92,7 @@ beforeEach(() => {
             kind: "thread",
             cards: page.changes.map(() => null),
             reactions: page.changes.map(() => null),
+            acknowledgements: page.changes.map(() => null),
           }
         : { kind: "applied" };
     }

@@ -6,6 +6,8 @@ mod departure_schema;
 pub(crate) mod migrations;
 mod pending_files;
 #[cfg(test)]
+mod post_acknowledgements;
+#[cfg(test)]
 mod post_observations;
 pub(crate) mod posts;
 #[cfg(test)]

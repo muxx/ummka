@@ -92,6 +92,11 @@ export async function checkPostAttributionPriority(
     assert.equal(byId.get(regular.id)?.displayPriority, "standard");
     assert.equal(byId.get(standard.id)?.displayPriority, "standard");
     assert.deepEqual(byId.get(regular.id)?.aiAttribution, { kind: "none" });
+    for (const id of [important.id, urgent.id, regular.id, standard.id]) {
+      assert.deepEqual(byId.get(id)?.acknowledgements, {
+        kind: "notRequested",
+      });
+    }
 
     const thread = await posts.getPostThread({
       postId: important.id,
