@@ -26,6 +26,7 @@ export interface User {
     position?: string;
     isBot?: boolean;
     remoteId?: string;
+    botDescription?: string;
 }
 export declare function instanceOfUser(value: object): value is User;
 export declare function UserFromJSON(json: any): User;

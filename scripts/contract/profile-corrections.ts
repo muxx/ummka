@@ -9,6 +9,7 @@ export function correctUserProfile(source: Fields): Fields {
     position: { type: "string" },
     is_bot: { type: "boolean" },
     remote_id: { type: "string" },
+    bot_description: { type: "string" },
   };
   if (
     source.type !== "object" ||

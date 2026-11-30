@@ -1688,11 +1688,12 @@ test("both image operations carry an undocumented PNG body and preserve error re
   }
 });
 
-test("both pinned User definitions omit the same three fields returned by the server", () => {
+test("both pinned User definitions omit the same four fields returned by the server", () => {
   const missing = {
     position: { type: "string" },
     is_bot: { type: "boolean" },
     remote_id: { type: "string" },
+    bot_description: { type: "string" },
   };
   for (const version of [definitions, read("definitions-12.1.0.yaml")]) {
     const model = object(

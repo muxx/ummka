@@ -36,6 +36,7 @@ export function UserFromJSONTyped(json, ignoreDiscriminator) {
         'position': json['position'] == null ? undefined : json['position'],
         'isBot': json['is_bot'] == null ? undefined : json['is_bot'],
         'remoteId': json['remote_id'] == null ? undefined : json['remote_id'],
+        'botDescription': json['bot_description'] == null ? undefined : json['bot_description'],
     };
 }
 export function UserToJSON(json) {
@@ -71,5 +72,6 @@ export function UserToJSONTyped(value, ignoreDiscriminator = false) {
         'position': value['position'],
         'is_bot': value['isBot'],
         'remote_id': value['remoteId'],
+        'bot_description': value['botDescription'],
     };
 }
