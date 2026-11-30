@@ -23,6 +23,7 @@ export async function checkThreadWindow(
   for (const collapsedThreads of [true, false]) {
     let requests = 0;
     const account = {
+      lifetime: new AbortController().signal,
       readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
       readThreadPage(query: ThreadPageRequest, signal?: AbortSignal) {
         requests++;

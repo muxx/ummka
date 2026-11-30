@@ -98,6 +98,7 @@ export async function checkPostWebhookOrigin(
   });
   const thread = openThreadReplyWindow(
     {
+      lifetime: new AbortController().signal,
       readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
       readThreadPage: (query, signal) => readThreadPage(posts, query, signal),
     },

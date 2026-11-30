@@ -96,6 +96,7 @@ export async function checkPostAttachments(
   let threadSource: PostedFiles | undefined;
   const window = openThreadReplyWindow(
     {
+      lifetime: new AbortController().signal,
       readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
       readThreadPage: (query, signal) =>
         readThreadPage(

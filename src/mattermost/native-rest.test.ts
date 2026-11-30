@@ -987,6 +987,7 @@ test("opens a native account by installation and user ID", async () => {
     "hasCachedOriginal",
     "isPostSending",
     "isSavedPostPending",
+    "lifetime",
     "markChannelsRead",
     "markFollowedThreadRead",
     "markPostUnread",
@@ -1129,7 +1130,9 @@ test("opens a native account by installation and user ID", async () => {
   ]);
   const changed = vi.fn();
   connection.presence.watch([userId], changed);
+  expect(connection.lifetime.aborted).toBe(false);
   await connection.close();
+  expect(connection.lifetime.aborted).toBe(true);
   expect(changed).toHaveBeenCalledOnce();
   expect(() => connection.presence.watch([userId], changed)).toThrow();
   expect(ipc).toHaveBeenNthCalledWith(2, "close_rest_connection", { rid: 9 });

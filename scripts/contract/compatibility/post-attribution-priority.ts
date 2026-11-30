@@ -122,6 +122,7 @@ export async function checkPostAttributionPriority(
 
     const replies = openThreadReplyWindow(
       {
+        lifetime: new AbortController().signal,
         readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
         readThreadPage: (request, signal) =>
           readThreadPage(posts, request, signal),

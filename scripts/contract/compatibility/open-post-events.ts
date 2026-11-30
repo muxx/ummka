@@ -101,6 +101,7 @@ export function openPostEventFlow(
         assert.equal(rows.get(postId)?.message, text);
         thread = openThreadReplyWindow(
           {
+            lifetime: new AbortController().signal,
             readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
             readThreadPage: (query, active) =>
               readThreadPage(viewer, query, active),

@@ -10,6 +10,9 @@ import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { SavedComposerPreferences } from "../mattermost/saved-composer-preferences.ts";
 import { design, fixture, reply, root } from "./navigation-app.test-utils.tsx";
 
+vi.mock("@tauri-apps/api/app", () => ({
+  onBackButtonPress: vi.fn(async () => ({ unregister: () => {} })),
+}));
 vi.mock("../mattermost/device-launch.ts", () => ({
   getDeviceLaunchContext: vi.fn(),
 }));

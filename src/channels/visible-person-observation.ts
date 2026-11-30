@@ -1,0 +1,124 @@
+import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
+import { isMattermostId } from "../mattermost/model-fields.ts";
+import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import { authorsFor } from "./warm-author-profiles.ts";
+import { type WorkspaceRead, workspaceFailure } from "./workspace-data.ts";
+
+type Account = Pick<
+  WorkspaceConnection,
+  "lifetime" | "readSavedProfiles" | "readConversationRecipient"
+>;
+type Snapshot =
+  | WorkspaceRead<ChannelProfile>
+  | { status: "closed"; value: null };
+
+/** One opened profile. The source signal ends when its presentation changes or loses access. */
+export function observeVisiblePerson(
+  account: Account,
+  id: string,
+  source: AbortSignal,
+  online: boolean,
+) {
+  if (!isMattermostId(id)) throw TypeError("Invalid Mattermost profile ID.");
+  const authors = authorsFor(account);
+  const select = authors.select([id]);
+  const lifetime = new AbortController();
+  const signal = AbortSignal.any([source, account.lifetime, lifetime.signal]);
+  const listeners = new Set<() => void>();
+  let status: Snapshot["status"] = "loading";
+  let state: Snapshot = { status, value: null };
+  let running = false;
+
+  function publish(next = status) {
+    status = next;
+    const known = select().get(id);
+    const visible =
+      next !== "closed" && next !== "unauthorized" && next !== "session";
+    const settled = visible && known === null ? "forbidden" : next;
+    const value = visible && settled !== "forbidden" ? (known ?? null) : null;
+    if (state.status !== settled || state.value !== value) {
+      state =
+        settled === "closed"
+          ? { status: settled, value: null }
+          : { status: settled, value };
+      for (const listener of listeners) listener();
+    }
+  }
+
+  async function retry(connected: boolean) {
+    if (signal.aborted || running) return;
+    running = true;
+    const read = authors.begin([id]);
+    signal.addEventListener("abort", read.stop, { once: true });
+    let stage: "storage" | "network" = "storage";
+    try {
+      if (!authors.knows(id)) {
+        publish("loading");
+        const cached = await account.readSavedProfiles({
+          ids: [id],
+          usernames: [],
+        });
+        signal.throwIfAborted();
+        const known = cached.profiles[id];
+        if (known && known.id !== id)
+          throw TypeError("Unexpected saved profile identity.");
+        read.publish([id], () => known, "saved");
+      }
+      publish(connected ? "refreshing" : "offline");
+      if (!connected || signal.aborted) return;
+      stage = "network";
+      const exact = await account.readConversationRecipient(
+        { kind: "user-id", id },
+        signal,
+      );
+      signal.throwIfAborted();
+      if (exact && exact.id !== id)
+        throw TypeError("Unexpected Mattermost profile identity.");
+      read.publish([id], () => exact ?? undefined, "exact");
+      publish("ready");
+    } catch (error) {
+      if (signal.aborted) return;
+      const failure = workspaceFailure(error, stage);
+      if (failure === "forbidden")
+        read.publish([id], () => undefined, "server");
+      if (failure === "session" || failure === "unauthorized") authors.close();
+      if (!signal.aborted) publish(failure);
+    } finally {
+      signal.removeEventListener("abort", read.stop);
+      read.stop();
+      running = false;
+    }
+  }
+
+  if (signal.aborted || authors.isClosed()) {
+    lifetime.abort();
+    publish("closed");
+  } else {
+    const owner = {};
+    authors.pin(owner, [id]);
+    const unsubscribe = authors.subscribe(() => {
+      if (authors.isClosed()) lifetime.abort();
+      else if (!signal.aborted) publish();
+    });
+    signal.addEventListener(
+      "abort",
+      () => {
+        unsubscribe();
+        authors.pin(owner, []);
+        publish("closed");
+        listeners.clear();
+      },
+      { once: true },
+    );
+    void retry(online);
+  }
+  return {
+    getSnapshot: () => state,
+    subscribe(listener: () => void) {
+      if (!signal.aborted) listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    retry,
+    close: () => lifetime.abort(),
+  };
+}

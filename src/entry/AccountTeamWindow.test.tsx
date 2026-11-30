@@ -52,6 +52,7 @@ function deferred<T>() {
 }
 function fixture(snapshot: JoinedTeams | null) {
   const fake = {
+    lifetime: new AbortController().signal,
     readSavedProfiles: vi
       .fn()
       .mockResolvedValue({ profiles: {}, usernames: {} }),

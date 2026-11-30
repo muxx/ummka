@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { observeVisiblePerson } from "../../../src/channels/visible-person-observation.ts";
 import { channelProfile } from "../../../src/mattermost/channel-profiles.ts";
 import { readConversationRecipient } from "../../../src/mattermost/link-recipient.ts";
+import { loadVisibleProfiles } from "../../../src/mattermost/visible-profiles.ts";
 import {
   Configuration,
   ResponseError,
@@ -15,9 +17,8 @@ export async function checkExactProfileReads(
   version: string,
 ) {
   assert.equal(person.email, "history+lookup?#%42@example.test");
-  const users = new UsersApi(
-    new Configuration({ basePath, accessToken: memberToken }),
-  );
+  const signed = new Configuration({ basePath, accessToken: memberToken });
+  const users = new UsersApi(signed);
   const anonymous = new UsersApi(new Configuration({ basePath }));
   const headers = {
     Authorization: `Bearer ${adminToken}`,
@@ -25,20 +26,25 @@ export async function checkExactProfileReads(
   };
   const config = await fetch(`${basePath}/api/v4/config`, { headers });
   assert.equal(config.status, 200);
-  const original = (await config.json()).PrivacySettings.ShowEmailAddress;
-  assert.equal(typeof original, "boolean");
-  async function showEmail(value: boolean) {
+  const original = (await config.json()).PrivacySettings;
+  const { ShowEmailAddress, ShowFullName } = original;
+  assert.equal(typeof ShowEmailAddress, "boolean");
+  assert.equal(typeof ShowFullName, "boolean");
+  async function setPrivacy(settings: {
+    ShowEmailAddress?: boolean;
+    ShowFullName?: boolean;
+  }) {
     const response = await fetch(`${basePath}/api/v4/config/patch`, {
       method: "PUT",
       headers,
-      body: JSON.stringify({ PrivacySettings: { ShowEmailAddress: value } }),
+      body: JSON.stringify({ PrivacySettings: settings }),
     });
     assert.equal(response.status, 200);
   }
   const status = (expected: number) => (error: unknown) =>
     error instanceof ResponseError && error.response.status === expected;
   try {
-    await showEmail(true);
+    await setPrivacy({ ShowEmailAddress: true });
     const confirmed = channelProfile(
       await users.getUser({ userId: person.id }),
     );
@@ -96,7 +102,7 @@ export async function checkExactProfileReads(
       anonymous.getUserByEmail({ email: person.email }),
       status(401),
     );
-    await showEmail(false);
+    await setPrivacy({ ShowEmailAddress: false });
     assert.equal(await readConversationRecipient(users, byEmail, empty), null);
     assert.deepEqual(
       await readConversationRecipient(users, byName, empty),
@@ -115,13 +121,84 @@ export async function checkExactProfileReads(
     });
     assert.equal(stillVisible.id, person.id);
     assert.ok(!stillVisible.email);
+    await checkVisiblePersonObservation(signed, person.id, version, (enabled) =>
+      setPrivacy({ ShowFullName: enabled }),
+    );
   } finally {
-    await showEmail(original);
+    await setPrivacy({ ShowEmailAddress, ShowFullName });
   }
   console.log(
     `Mattermost ${version} verified exact username and an email containing +?# and literal %42, hidden email, missing profiles and unsigned access.`,
   );
   console.log(
     `Mattermost ${version} verified the signed recipient by ID, known and unknown names, and email.`,
+  );
+}
+
+async function checkVisiblePersonObservation(
+  signed: Configuration,
+  personId: string,
+  version: string,
+  showFullName: (enabled: boolean) => Promise<void>,
+) {
+  await showFullName(true);
+  const ids = [personId];
+  const [profile] = await loadVisibleProfiles(signed, { ids, usernames: [] });
+  assert.equal(profile.id, personId);
+  assert.equal(profile.firstName, "Profile");
+  assert.equal(profile.lastName, "Fixture");
+  const cached = { ...profile, nameObservation: "1" };
+  await showFullName(false);
+  const users = new UsersApi(signed);
+  const login = new AbortController();
+  const source = new AbortController();
+  let exactReads = 0;
+  const account: Parameters<typeof observeVisiblePerson>[0] = {
+    lifetime: login.signal,
+    async readSavedProfiles({ ids }) {
+      return {
+        usernames: {},
+        profiles: ids.includes(personId) ? { [personId]: cached } : {},
+      };
+    },
+    readConversationRecipient(target, signal) {
+      exactReads++;
+      return readConversationRecipient(
+        users,
+        target,
+        this.readSavedProfiles,
+        signal,
+      );
+    },
+  };
+  const open = (id: string) =>
+    observeVisiblePerson(account, id, source.signal, true);
+  function settle(view: ReturnType<typeof open>) {
+    return new Promise<void>((resolve) => {
+      const unsubscribe = view.subscribe(() => {
+        if (["loading", "refreshing"].includes(view.getSnapshot().status))
+          return;
+        unsubscribe();
+        resolve();
+      });
+    });
+  }
+  const visible = open(personId);
+  await settle(visible);
+  assert.equal(visible.getSnapshot().status, "ready");
+  const selected = visible.getSnapshot().value;
+  assert.equal(selected?.id, personId);
+  assert.equal(selected.updateAt, profile.updateAt);
+  assert.equal(selected.firstName, "");
+  assert.equal(selected.lastName, "");
+  const missing = open("z".repeat(26));
+  await settle(missing);
+  assert.deepEqual(missing.getSnapshot(), { status: "forbidden", value: null });
+  assert.equal(exactReads, 2);
+  source.abort();
+  assert.deepEqual(visible.getSnapshot(), { status: "closed", value: null });
+  assert.deepEqual(missing.getSnapshot(), { status: "closed", value: null });
+  console.log(
+    `Mattermost ${version} verified a signed open profile by exact ID, full-name privacy at the same profile version, absent ID and source revocation.`,
   );
 }

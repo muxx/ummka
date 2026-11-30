@@ -4,7 +4,7 @@ import { workspaceFailure } from "./workspace-data.ts";
 
 type ProfileReader = Pick<
   Awaited<ReturnType<typeof openAccountRestConnection>>,
-  "readSavedProfiles"
+  "lifetime" | "readSavedProfiles"
 >;
 const accounts = new WeakMap<
   ProfileReader,
@@ -16,6 +16,11 @@ export function authorsFor(connection: ProfileReader) {
   if (!authors) {
     authors = createWarmAuthorProfiles();
     accounts.set(connection, authors);
+    if (connection.lifetime.aborted) authors.close();
+    else
+      connection.lifetime.addEventListener("abort", authors.close, {
+        once: true,
+      });
   }
   return authors;
 }
@@ -55,7 +60,7 @@ export function prepareSavedAuthors(
 
 // Two 60-post channel pages and two retained 120-reply thread windows.
 const retainedProfiles = 384;
-type Source = "saved" | "server";
+type Source = "saved" | "server" | "exact";
 type Entry = {
   profile: ChannelProfile;
   source: Source;
@@ -87,6 +92,8 @@ function canReplaceWithSaved(
   candidate: ChannelProfile | undefined,
   crossed: boolean | undefined,
 ) {
+  // An exact signed profile also confirms which fields this account can see.
+  if (prior?.source === "exact") return false;
   if (!candidate || !prior) return !crossed;
   if (strictlyNewer(candidate, prior.profile)) return true;
   return (
@@ -127,6 +134,7 @@ export function createWarmAuthorProfiles() {
     isClosed: () => closed,
     knows: (id: string) => rows.has(id),
     pin(owner: object, ids: readonly string[]) {
+      if (closed) return;
       if (ids.length) active.set(owner, new Set(ids));
       else active.delete(owner);
       if (trim()) changed();
@@ -172,6 +180,7 @@ export function createWarmAuthorProfiles() {
           receipt?: object,
         ) {
           if (!reads.has(pending)) return;
+          const lane = source === "saved" ? "saved" : "server";
           const applied = new Map<string, boolean>();
           let replaced = false;
           for (const id of observed) {
@@ -179,11 +188,11 @@ export function createWarmAuthorProfiles() {
             if (source === "saved" && prior === null) continue;
             const candidate = profile(id);
             if (
-              !pending[source].has(id) ||
+              !pending[lane].has(id) ||
               (source === "saved" &&
                 !canReplaceWithSaved(prior, candidate, pending.saved.get(id)))
             ) {
-              if (prior && candidate) {
+              if (prior && candidate && prior.source !== "exact") {
                 // A known same-version name follows the device's dispatch
                 // order even when this particular view has a newer full row.
                 const profile = withLatestName(prior.profile, candidate);
@@ -198,17 +207,20 @@ export function createWarmAuthorProfiles() {
             if (candidate) {
               const verifiedBy = prior?.verifiedBy ?? new WeakSet<object>();
               next =
-                prior && strictlyNewer(prior.profile, candidate)
+                prior &&
+                source !== "exact" &&
+                strictlyNewer(prior.profile, candidate)
                   ? prior
                   : {
-                      profile: prior
-                        ? withLatestName(candidate, prior.profile)
-                        : candidate,
+                      profile:
+                        prior && source !== "exact"
+                          ? withLatestName(candidate, prior.profile)
+                          : candidate,
                       source,
                       verifiedBy,
                     };
               if (receipt) verifiedBy.add(receipt);
-            } else if (source === "server") next = null;
+            } else if (lane === "server") next = null;
             rows.delete(id);
             if (next !== undefined) rows.set(id, next);
             replaced ||= (next?.profile ?? next) !== (prior?.profile ?? prior);
@@ -221,7 +233,7 @@ export function createWarmAuthorProfiles() {
             for (const [id, found] of applied) {
               if (!found) earlier.saved.delete(id);
               else if (earlier.saved.has(id)) earlier.saved.set(id, true);
-              if (source === "server" || !found) earlier.server.delete(id);
+              if (lane === "server" || !found) earlier.server.delete(id);
             }
           }
           const evicted = trim();
@@ -233,9 +245,11 @@ export function createWarmAuthorProfiles() {
       };
     },
     close() {
+      if (closed) return;
       closed = true;
       reads.clear();
       rows.clear();
+      active.clear();
       changed();
     },
   };
