@@ -1,6 +1,7 @@
 import {
   ChannelsApi,
   type Configuration,
+  type GetGroupsRequest,
   type Group,
   GroupsApi,
 } from "../../vendor/mattermost/index.js";
@@ -25,25 +26,34 @@ function validateGroups(rows: Group[]): (Group & { id: string })[] {
   return rows;
 }
 
+async function readGroups(
+  groups: GroupsApi,
+  query: GetGroupsRequest,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  const response = await groups
+    .getGroups({ ...query, filterAllowReference: true }, { signal })
+    .catch((error: unknown) => {
+      signal?.throwIfAborted();
+      throw error;
+    });
+  signal?.throwIfAborted();
+  return validateGroups(response);
+}
+
 async function readGroupPages(
   groups: GroupsApi,
-  filter: { q: string } | { filterHasMember: string },
+  q: string,
   signal?: AbortSignal,
 ) {
   const results = new Map<string, Group>();
   for (let page = 0; ; page++) {
-    signal?.throwIfAborted();
-    const response = await groups
-      .getGroups(
-        { ...filter, page, perPage: pageSize, filterAllowReference: true },
-        { signal },
-      )
-      .catch((error: unknown) => {
-        signal?.throwIfAborted();
-        throw error;
-      });
-    signal?.throwIfAborted();
-    const rows = validateGroups(response);
+    const rows = await readGroups(
+      groups,
+      { q, page, perPage: pageSize },
+      signal,
+    );
     const previous = results.size;
     for (const row of rows) results.set(row.id, row);
     if (rows.length < pageSize) return [...results.values()];
@@ -59,12 +69,14 @@ export async function readOwnMentionGroups(
 ): Promise<string[]> {
   if (!isMattermostId(userId))
     throw new TypeError("Invalid Mattermost account ID.");
-  const rows = await readGroupPages(
+  // Mattermost orders only by display name, so offset pages can miss tied groups.
+  const rows = await readGroups(
     new GroupsApi(config),
-    { filterHasMember: userId },
+    { filterHasMember: userId, page: 0, perPage: 0 },
     signal,
   );
-  return rows.flatMap(({ name, deleteAt, allowReference }) =>
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return [...byId.values()].flatMap(({ name, deleteAt, allowReference }) =>
     deleteAt === 0 && allowReference && name?.trim() ? [name] : [],
   );
 }
@@ -79,7 +91,7 @@ export function accountMentionGroups(
     searchMentionGroups(q: string, signal?: AbortSignal) {
       return whileOpen(async () => {
         if (!q) throw new TypeError("Missing group search term.");
-        return readGroupPages(groups, { q }, signal);
+        return readGroupPages(groups, q, signal);
       });
     },
     readAssociatedMentionGroups(

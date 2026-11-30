@@ -66,7 +66,7 @@ export async function checkChannelAudience(
               ["filter_allow_reference", "true"],
               ["filter_has_member", reader.id],
               ["page", "0"],
-              ["per_page", "60"],
+              ["per_page", "0"],
             ]);
             membershipReads++;
           },

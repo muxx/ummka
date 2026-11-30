@@ -15,6 +15,7 @@ const ridFor = new Map([
 const group = (index: number, name: string | undefined) => ({
   id: String(index).padStart(26, "g"),
   name,
+  display_name: "Same title",
   source: "custom",
   allow_reference: true,
   delete_at: 0,
@@ -35,7 +36,7 @@ type GroupReply = { body: unknown; status?: number };
 
 function installServer(
   reply: (request: GroupRequest) => GroupReply | Promise<GroupReply>,
-  onFirstPageEnd?: () => void,
+  onFirstBodyEnd?: () => void,
 ) {
   const requests: GroupRequest[] = [];
   const bodies = new Map<number, ArrayBuffer>();
@@ -75,7 +76,7 @@ function installServer(
           bodies.delete(id);
           return body;
         }
-        if (id === requests[0]?.exchange) onFirstPageEnd?.();
+        if (id === requests[0]?.exchange) onFirstBodyEnd?.();
         return new ArrayBuffer(0);
       }
       case "cancel_rest_request":
@@ -95,28 +96,37 @@ function sentParameters(requests: readonly GroupRequest[]) {
   ]);
 }
 
-const memberQuery = (userId: string, page: string) => [
+const memberQuery = (userId: string) => [
   ["filter_allow_reference", "true"],
   ["filter_has_member", userId],
-  ["page", page],
-  ["per_page", "60"],
+  ["page", "0"],
+  ["per_page", "0"],
 ];
 
-test("the public signed connection reads both users' complete groups separately", async () => {
+const searchQuery = (q: string, page: string) => [
+  ["filter_allow_reference", "true"],
+  ["page", page],
+  ["per_page", "60"],
+  ["q", q],
+];
+
+test("the signed connection reads every tied membership once per account", async () => {
+  const last = group(304, "north-last");
+  const tail = [
+    { ...group(300, "archived"), delete_at: 1 },
+    { ...group(301, "blocked"), allow_reference: false },
+    group(302, ""),
+    group(303, undefined),
+  ];
   const { requests } = installServer(({ parameters }) => {
-    if (parameters.has("q")) return { body: [group(201, "south")] };
-    if (parameters.get("filter_has_member") === second)
+    if (parameters.has("q") || parameters.get("filter_has_member") === second)
       return { body: [group(201, "south")] };
+    if (parameters.get("per_page") === "0")
+      return { body: [...firstPage, last, ...tail] };
     if (parameters.get("page") === "0") return { body: firstPage };
-    return {
-      body: [
-        { ...group(300, "archived"), delete_at: 1 },
-        { ...group(301, "blocked"), allow_reference: false },
-        group(302, ""),
-        group(303, undefined),
-        group(304, "north-last"),
-      ],
-    };
+    // SQL only orders by displayName. A separate offset query may return
+    // a previous member and skip the last distinct group with that same title.
+    return { body: [firstPage[59], ...tail] };
   });
   const account = await openAccountRestConnection(basePath, first);
   const other = await openAccountRestConnection(basePath, second);
@@ -131,24 +141,15 @@ test("the public signed connection reads both users' complete groups separately"
   ]);
 
   expect(sentParameters(requests)).toEqual([
-    [41, memberQuery(first, "0")],
-    [41, memberQuery(first, "1")],
-    [42, memberQuery(second, "0")],
-    [
-      41,
-      [
-        ["filter_allow_reference", "true"],
-        ["page", "0"],
-        ["per_page", "60"],
-        ["q", "south"],
-      ],
-    ],
+    [41, memberQuery(first)],
+    [42, memberQuery(second)],
+    [41, searchQuery("south", "0")],
   ]);
   await Promise.all([account.close(), other.close()]);
 });
 
 test.each(["repeat", "server error"] as const)(
-  "a %s on a later page prevents a partial result",
+  "an outgoing search with a later %s returns no partial result",
   async (kind) => {
     const { requests } = installServer(({ parameters }) =>
       parameters.get("page") === "0" || kind === "repeat"
@@ -156,7 +157,7 @@ test.each(["repeat", "server error"] as const)(
         : { status: 501, body: { id: "api.license_error" } },
     );
     const account = await openAccountRestConnection(basePath, first);
-    const read = account.readOwnMentionGroups();
+    const read = account.searchMentionGroups("north");
     if (kind === "repeat") {
       await expect(read).rejects.toThrow(
         "Mattermost group search page did not advance.",
@@ -171,59 +172,76 @@ test.each(["repeat", "server error"] as const)(
       });
     }
     expect(sentParameters(requests)).toEqual([
-      [41, memberQuery(first, "0")],
-      [41, memberQuery(first, "1")],
+      [41, searchQuery("north", "0")],
+      [41, searchQuery("north", "1")],
     ]);
     await account.close();
   },
 );
 
-test("aborting at the first page boundary prevents the next GET", async () => {
+test("aborting when the membership response ends discards the result", async () => {
   const abort = new AbortController();
-  const reason = new Error("picker closed");
+  const reason = new Error("settings refresh superseded");
   const { requests } = installServer(
     () => ({ body: firstPage }),
     () => abort.abort(reason),
   );
   const account = await openAccountRestConnection(basePath, first);
   await expect(account.readOwnMentionGroups(abort.signal)).rejects.toBe(reason);
-  expect(sentParameters(requests)).toEqual([[41, memberQuery(first, "0")]]);
+  expect(sentParameters(requests)).toEqual([[41, memberQuery(first)]]);
   await account.close();
 });
 
-test("closing the owner cancels its pending next page and excludes a delayed result", async () => {
-  let release!: () => void;
-  const blocked = new Promise<void>((complete) => {
-    release = complete;
-  });
-  const { requests, bodyReads } = installServer(async ({ rid, parameters }) => {
-    if (rid === 42) return { body: [group(201, "south")] };
-    if (parameters.get("page") === "0") return { body: firstPage };
-    await blocked;
-    return { body: [group(303, "old-account")] };
-  });
+test.each(["caller", "owner"] as const)(
+  "%s cancellation stops the one pending membership request and discards its delayed result",
+  async (kind) => {
+    let release!: () => void;
+    const blocked = new Promise<void>((complete) => {
+      release = complete;
+    });
+    const { requests, bodyReads } = installServer(async ({ rid }) => {
+      if (rid === 42) return { body: [group(201, "south")] };
+      await blocked;
+      return { body: [group(303, "old-account")] };
+    });
+    const account = await openAccountRestConnection(basePath, first);
+    const controller = new AbortController();
+    const reason = new Error("settings refresh superseded");
+    const cancelled = expect(
+      account.readOwnMentionGroups(controller.signal),
+    ).rejects.toBe(kind === "caller" ? reason : "cancelled");
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    if (kind === "caller") controller.abort(reason);
+    else await account.close();
+    await cancelled;
+    if (kind === "caller") await account.close();
+    expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+      connection: 41,
+      exchange: requests[0]?.exchange,
+    });
+    const other = await openAccountRestConnection(basePath, second);
+    release();
+    await expect(other.readOwnMentionGroups()).resolves.toEqual(["south"]);
+    expect(bodyReads).not.toContain(requests[0]?.exchange);
+    await expect(account.readOwnMentionGroups()).rejects.toBe(
+      "unknown_connection",
+    );
+    expect(sentParameters(requests)).toEqual([
+      [41, memberQuery(first)],
+      [42, memberQuery(second)],
+    ]);
+    await other.close();
+  },
+);
+
+test("a malformed membership row invalidates the complete response", async () => {
+  const { requests } = installServer(() => ({
+    body: [group(1, "visible"), { ...group(2, "invalid"), source: null }],
+  }));
   const account = await openAccountRestConnection(basePath, first);
-  const cancelled = expect(account.readOwnMentionGroups()).rejects.toBe(
-    "cancelled",
+  await expect(account.readOwnMentionGroups()).rejects.toThrow(
+    "Invalid Mattermost group directory.",
   );
-  await vi.waitFor(() => expect(requests).toHaveLength(2));
+  expect(sentParameters(requests)).toEqual([[41, memberQuery(first)]]);
   await account.close();
-  await cancelled;
-  expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
-    connection: 41,
-    exchange: requests[1]?.exchange,
-  });
-  const other = await openAccountRestConnection(basePath, second);
-  release();
-  await expect(other.readOwnMentionGroups()).resolves.toEqual(["south"]);
-  expect(bodyReads).not.toContain(requests[1]?.exchange);
-  await expect(account.readOwnMentionGroups()).rejects.toBe(
-    "unknown_connection",
-  );
-  expect(sentParameters(requests)).toEqual([
-    [41, memberQuery(first, "0")],
-    [41, memberQuery(first, "1")],
-    [42, memberQuery(second, "0")],
-  ]);
-  await other.close();
 });
