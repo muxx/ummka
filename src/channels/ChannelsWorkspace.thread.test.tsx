@@ -4264,6 +4264,58 @@ test("one-click actions wait for a known preference in the channel and open thre
   expect(account.removeOwnReaction).not.toHaveBeenCalled();
 });
 
+test("the reaction palette marks only its actual source when both panes show the same post", async ({
+  onTestFinished,
+}) => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [fixtureReaction(root.id, "eyes", foreign)],
+  });
+  const channel = (await screen.findByText(root.message)).closest("article");
+  if (!channel) throw Error("Missing channel root");
+  fireEvent.click(within(channel).getByRole("button", { name: /Open thread/ }));
+  const pane = await screen.findByRole("complementary", { name: "Thread" });
+  const thread = (await within(pane).findByText(root.message)).closest(
+    "article",
+  );
+  if (!thread) throw Error("Missing thread root");
+
+  for (const [row, selector] of [
+    [channel, ".post-reaction-add"],
+    [thread, ".post-reaction-palette"],
+    [thread, ".timeline-post-actions"],
+  ] as const) {
+    const opener = row.querySelector<HTMLButtonElement>(selector);
+    if (!opener) throw Error("Missing reaction picker action");
+    vi.spyOn(opener, "getClientRects").mockReturnValue([
+      new DOMRect(0, 0, 28, 28),
+    ] as unknown as DOMRectList);
+    fireEvent.click(opener);
+    const fromMenu = selector === ".timeline-post-actions";
+    if (fromMenu) {
+      const menu = await screen.findByRole("dialog", {
+        name: "Message actions",
+      });
+      fireEvent.click(
+        within(menu).getByRole("button", { name: "Add reaction" }),
+      );
+    }
+    const palette = await screen.findByRole("dialog", { name: "Add reaction" });
+    expect(opener.getAttribute("aria-expanded")).toBe(String(!fromMenu));
+    expect(
+      Array.from(document.querySelectorAll("[data-reaction-palette-open]")),
+    ).toEqual([opener]);
+    fireEvent(palette, new Event("cancel", { cancelable: true }));
+    await waitFor(() =>
+      expect(document.querySelector("[data-reaction-palette-open]")).toBeNull(),
+    );
+  }
+});
+
 test.each([
   ["+1", "thumbsup"],
   ["thumbsup", "+1"],
