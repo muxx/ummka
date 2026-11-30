@@ -91,10 +91,34 @@ pub struct SidebarLoad {
     id: [u8; 16],
 }
 
-const READ_CHANNELS: &str = "SELECT channel_id, kind, name, display_name, header, purpose, delete_at,
-    last_post_at, last_root_post_at, total_msg_count, total_msg_count_root, last_viewed_at, msg_count,
-    msg_count_root, mention_count, mention_count_root, urgent_mention_count, muted, create_at, roles, shared, group_constrained FROM sidebar_channel
-    WHERE team_id = ?1 ORDER BY position";
+macro_rules! sidebar_channel_columns {
+    () => {
+        "sidebar_channel.channel_id, sidebar_channel.kind, sidebar_channel.name,
+         sidebar_channel.display_name, sidebar_channel.header, sidebar_channel.purpose,
+         sidebar_channel.delete_at, sidebar_channel.last_post_at, sidebar_channel.last_root_post_at,
+         sidebar_channel.total_msg_count, sidebar_channel.total_msg_count_root,
+         sidebar_channel.last_viewed_at, sidebar_channel.msg_count, sidebar_channel.msg_count_root,
+         sidebar_channel.mention_count, sidebar_channel.mention_count_root,
+         sidebar_channel.urgent_mention_count, sidebar_channel.muted, sidebar_channel.create_at,
+         sidebar_channel.roles, sidebar_channel.shared, sidebar_channel.group_constrained"
+    };
+}
+
+const READ_CHANNELS: &str = concat!(
+    "SELECT ",
+    sidebar_channel_columns!(),
+    " FROM sidebar_channel WHERE team_id = ?1 ORDER BY position"
+);
+const WORKING_PERSONAL_CHANNEL: &str = concat!(
+    "SELECT ",
+    sidebar_channel_columns!(),
+    " FROM sidebar_channel
+      JOIN sidebar_team USING (team_id)
+      JOIN joined_team USING (team_id)
+      WHERE sidebar_channel.channel_id = ?2 AND sidebar_channel.kind IN ('D','G')
+        AND sidebar_channel.delete_at = 0 AND sidebar_team.published = 1
+      ORDER BY (team_id = ?1) DESC, team_id LIMIT 1"
+);
 const READ_CATEGORIES: &str =
     "SELECT category_id, kind, display_name, sorting, collapsed, muted FROM sidebar_category
     WHERE team_id = ?1 ORDER BY position";
@@ -107,6 +131,45 @@ const REPLACE_SELECTION: &str = "UPDATE sidebar_team SET
     WHERE team_id = ?1 AND published = 1 AND selection_version = ?2
     AND (?3 IS NULL OR EXISTS(SELECT 1 FROM sidebar_channel
         WHERE team_id = ?1 AND channel_id = ?3 AND delete_at = 0))";
+
+impl SidebarChannel {
+    fn read_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: r.get(0)?,
+            kind: r.get(1)?,
+            name: r.get(2)?,
+            display_name: r.get(3)?,
+            header: r.get(4)?,
+            purpose: r.get(5)?,
+            delete_at: r.get(6)?,
+            last_post_at: r.get(7)?,
+            last_root_post_at: r.get(8)?,
+            total_msg_count: r.get(9)?,
+            total_msg_count_root: r.get(10)?,
+            last_viewed_at: r.get(11)?,
+            msg_count: r.get(12)?,
+            msg_count_root: r.get(13)?,
+            mention_count: r.get(14)?,
+            mention_count_root: r.get(15)?,
+            urgent_mention_count: r.get(16)?,
+            muted: r.get(17)?,
+            create_at: r.get(18)?,
+            roles: r.get(19)?,
+            shared: r.get(20)?,
+            group_constrained: r.get(21)?,
+        })
+    }
+
+    pub(crate) fn read_working_personal(
+        tx: &Transaction<'_>,
+        team: &str,
+        channel: &str,
+    ) -> rusqlite::Result<Option<Self>> {
+        tx.prepare_cached(WORKING_PERSONAL_CHANNEL)?
+            .query_row([team, channel], Self::read_row)
+            .optional()
+    }
+}
 
 impl SidebarData {
     fn valid(&self) -> bool {
@@ -145,32 +208,7 @@ impl SidebarData {
     fn read(tx: &Transaction<'_>, team: &str) -> rusqlite::Result<Self> {
         let channels = tx
             .prepare_cached(READ_CHANNELS)?
-            .query_map([team], |r| {
-                Ok(SidebarChannel {
-                    id: r.get(0)?,
-                    kind: r.get(1)?,
-                    name: r.get(2)?,
-                    display_name: r.get(3)?,
-                    header: r.get(4)?,
-                    purpose: r.get(5)?,
-                    delete_at: r.get(6)?,
-                    last_post_at: r.get(7)?,
-                    last_root_post_at: r.get(8)?,
-                    total_msg_count: r.get(9)?,
-                    total_msg_count_root: r.get(10)?,
-                    last_viewed_at: r.get(11)?,
-                    msg_count: r.get(12)?,
-                    msg_count_root: r.get(13)?,
-                    mention_count: r.get(14)?,
-                    mention_count_root: r.get(15)?,
-                    urgent_mention_count: r.get(16)?,
-                    muted: r.get(17)?,
-                    create_at: r.get(18)?,
-                    roles: r.get(19)?,
-                    shared: r.get(20)?,
-                    group_constrained: r.get(21)?,
-                })
-            })?
+            .query_map([team], SidebarChannel::read_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut categories = tx
             .prepare_cached(READ_CATEGORIES)?

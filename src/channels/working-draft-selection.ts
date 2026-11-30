@@ -15,6 +15,7 @@ export type WorkingDraftSelection =
       kind: "ready";
       teamId: string;
       address: DraftLocation;
+      personalChannel?: Detail["personalChannel"];
       signal: AbortSignal;
     }
   | {
@@ -70,10 +71,18 @@ export async function prepareWorkingDraftSelection({
     } satisfies Detail;
   }
 
-  const ready = (): WorkingDraftSelection =>
+  const ready = (exact: Detail): WorkingDraftSelection =>
     signal.aborted
       ? { kind: "cancelled" }
-      : { kind: "ready", teamId, address, signal };
+      : {
+          kind: "ready",
+          teamId,
+          address,
+          ...(exact.personalChannel && {
+            personalChannel: exact.personalChannel,
+          }),
+          signal,
+        };
   const failed = (error: unknown): WorkingDraftSelection =>
     signal.aborted ? { kind: "cancelled" } : failure(error);
 
@@ -87,7 +96,7 @@ export async function prepareWorkingDraftSelection({
           signal,
         );
         signal.throwIfAborted();
-        if (result.kind === "adopted") return ready();
+        if (result.kind === "adopted") return ready(shown);
       }
       return offer("changed", await read());
     } catch (error) {
@@ -121,7 +130,7 @@ export async function prepareWorkingDraftSelection({
           const current = await read();
           return current.draft?.origin === "local" &&
             current.server.kind !== "forbidden"
-            ? ready()
+            ? ready(current)
             : offer("changed", current);
         } catch (error) {
           return failed(error);
@@ -138,7 +147,7 @@ export async function prepareWorkingDraftSelection({
       return { kind: "unavailable" };
     if (draft.origin === "local") {
       if (draft.serverDraft) return offer("choice", detail);
-      return row.serverAlternative ? offer("changed", detail) : ready();
+      return row.serverAlternative ? offer("changed", detail) : ready(detail);
     }
     if (draft.serverDraft) {
       const listedVersion =
