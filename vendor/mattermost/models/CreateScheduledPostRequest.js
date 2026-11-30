@@ -15,6 +15,7 @@ export function CreateScheduledPostRequestFromJSONTyped(json, ignoreDiscriminato
         return json;
     }
     return {
+        'id': json['id'] == null ? undefined : json['id'],
         'channelId': json['channel_id'],
         'rootId': json['root_id'] == null ? undefined : json['root_id'],
         'message': json['message'],
@@ -36,6 +37,7 @@ export function CreateScheduledPostRequestToJSONTyped(value, ignoreDiscriminator
         return value;
     }
     return {
+        'id': value['id'],
         'channel_id': value['channelId'],
         'root_id': value['rootId'],
         'message': value['message'],
