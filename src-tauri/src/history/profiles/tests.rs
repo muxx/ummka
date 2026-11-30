@@ -888,3 +888,76 @@ fn indexed_reads_cover_the_visible_subset_at_workspace_sizes() {
     })
     .unwrap();
 }
+
+#[test]
+fn complete_id_batch_hides_only_missing_ids_and_keeps_late_results_from_restoring_them() {
+    let root = tempdir().unwrap();
+    let mut db = open(root.path());
+    let mut other_window = open(root.path());
+    let mut hidden_bot = person(1, Some(10));
+    hidden_bot.is_bot = true;
+    hidden_bot.bot_description = Some("Hidden bot".into());
+    let peer = person(2, Some(10));
+    let unrelated_name_match = person(3, Some(10));
+    store(
+        &mut db,
+        &[
+            hidden_bot.clone(),
+            peer.clone(),
+            unrelated_name_match.clone(),
+        ],
+    )
+    .unwrap();
+    let earlier = other_window.begin_profile_load().unwrap();
+    let batch = db.begin_profile_load().unwrap();
+    let requested = [hidden_bot.id.clone(), peer.id.clone()];
+    let present = db
+        .store_profile_batch(batch, vec![peer.clone()], &requested)
+        .unwrap();
+    assert_eq!(
+        present.iter().map(|p| &p.id).collect::<Vec<_>>(),
+        vec![&peer.id]
+    );
+    let mut delayed = hidden_bot.clone();
+    delayed.update_at = Some(30);
+    assert!(
+        other_window
+            .store_profiles(earlier, vec![delayed])
+            .unwrap()
+            .is_empty()
+    );
+    let query = lookup(
+        &[&hidden_bot.id, &peer.id, &unrelated_name_match.id],
+        &[&hidden_bot.username, &unrelated_name_match.username],
+    );
+    let result = open(root.path()).read_profiles(&query).unwrap();
+    assert!(!result.profiles.contains_key(&hidden_bot.id));
+    assert!(!result.usernames.contains_key(&hidden_bot.username));
+    assert_eq!(result.profiles.len(), 2);
+    assert_eq!(
+        result.usernames[&unrelated_name_match.username],
+        unrelated_name_match.id
+    );
+}
+
+#[test]
+fn an_older_batch_omission_returns_the_newer_confirmed_profile() {
+    let root = tempdir().unwrap();
+    let mut db = open(root.path());
+    let mut exact_window = open(root.path());
+    let bot = person(1, Some(10));
+    let omitted = db.begin_profile_load().unwrap();
+    let accepted = store(&mut exact_window, std::slice::from_ref(&bot)).unwrap();
+    assert_eq!(
+        db.store_profile_batch(omitted, vec![], std::slice::from_ref(&bot.id))
+            .unwrap(),
+        accepted
+    );
+    assert_eq!(
+        open(root.path())
+            .read_profiles(&lookup(&[&bot.id], &[]))
+            .unwrap()
+            .profiles[&bot.id],
+        accepted[0]
+    );
+}

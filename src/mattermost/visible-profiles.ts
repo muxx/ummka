@@ -31,10 +31,15 @@ export async function loadVisibleProfiles(
       signal?.throwIfAborted();
       const batch = keys.slice(index, index + batchSize);
       const request = { requestBody: batch };
-      const rows =
+      const response =
         kind === "id"
-          ? await users.getUsersByIds(request, { signal })
-          : await users.getUsersByUsernames(request, { signal });
+          ? await users.getUsersByIdsRaw(request, { signal })
+          : await users.getUsersByUsernamesRaw(request, { signal });
+      if (response.raw.status !== 200) {
+        void response.raw.body?.cancel().catch(() => {});
+        throw TypeError("Incomplete Mattermost profile batch.");
+      }
+      const rows = await response.value();
       signal?.throwIfAborted();
       const expected = new Set(batch);
       const received = new Set<string>();

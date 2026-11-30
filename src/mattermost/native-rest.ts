@@ -667,11 +667,8 @@ export async function openAccountRestConnection(
     );
   }
   const profileLoad = {
-    begin: (exactId?: string) =>
-      invoke<number>(
-        "begin_channel_profile_load",
-        exactId === undefined ? { rid } : { rid, exactId },
-      ),
+    begin: (scope: { exactId: string } | { ids: readonly string[] }) =>
+      invoke<number>("begin_channel_profile_load", { rid, ...scope }),
     store: (load: number, profiles: ChannelProfile[]) =>
       invoke<ChannelProfile[]>("store_channel_profiles", {
         rid,
@@ -681,6 +678,36 @@ export async function openAccountRestConnection(
     cancel: (load: number) =>
       invoke<void>("cancel_channel_profile_load", { rid, load }),
   };
+  function readAccountRecipient(
+    target: ConversationRecipientTarget,
+    signal?: AbortSignal,
+  ) {
+    return withAccountLifetime(
+      (active) =>
+        readConversationRecipient(
+          new UsersApi(config),
+          target,
+          readSavedProfiles,
+          active,
+          (id, read) =>
+            refreshNavigation(
+              active,
+              () => profileLoad.begin({ exactId: id }),
+              read,
+              async (load, profile): Promise<ChannelProfile | null> => {
+                const [stored] = await profileLoad.store(
+                  load,
+                  profile ? [profile] : [],
+                );
+                if (stored && stored.id !== id) throw "invalid_directory";
+                return stored ?? null;
+              },
+              profileLoad.cancel,
+            ),
+        ),
+      signal,
+    );
+  }
   const { readListForStorage, ...syncedDrafts } = accountSyncedDrafts(
     config,
     userId,
@@ -1160,56 +1187,16 @@ export async function openAccountRestConnection(
       }, signal);
     },
     readSavedProfiles,
-    readConversationRecipient(
-      target: ConversationRecipientTarget,
-      signal?: AbortSignal,
-    ) {
-      return withAccountLifetime(
-        (active) =>
-          readConversationRecipient(
-            new UsersApi(config),
-            target,
-            readSavedProfiles,
-            active,
-          ),
-        signal,
-      );
-    },
-    refreshVisiblePerson(
-      id: string,
-      signal?: AbortSignal,
-    ): Promise<ChannelProfile | null> {
-      return withAccountLifetime((active) => {
-        if (!isMattermostId(id))
-          throw TypeError("Invalid Mattermost profile ID.");
-        return refreshNavigation(
-          active,
-          () => profileLoad.begin(id),
-          () =>
-            readConversationRecipient(
-              new UsersApi(config),
-              { kind: "user-id", id },
-              readSavedProfiles,
-              active,
-            ),
-          async (load, profile) => {
-            const [stored] = await profileLoad.store(
-              load,
-              profile ? [profile] : [],
-            );
-            if (stored && stored.id !== id) throw "invalid_directory";
-            return stored ?? null;
-          },
-          profileLoad.cancel,
-        );
-      }, signal);
+    readConversationRecipient: readAccountRecipient,
+    refreshVisiblePerson(id: string, signal?: AbortSignal) {
+      return readAccountRecipient({ kind: "user-id", id }, signal);
     },
     refreshSavedProfiles(query: VisibleProfileQuery, signal?: AbortSignal) {
       return withAccountLifetime(
         (active) =>
           refreshNavigation(
             active,
-            profileLoad.begin,
+            () => profileLoad.begin({ ids: query.ids }),
             () => loadVisibleProfiles(config, query, active),
             profileLoad.store,
             profileLoad.cancel,

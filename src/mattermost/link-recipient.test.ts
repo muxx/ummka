@@ -401,6 +401,10 @@ test.each(["close", "abort"] as const)(
           return 123;
         case "read_saved_profiles":
           return saved();
+        case "begin_channel_profile_load":
+          return 42;
+        case "cancel_channel_profile_load":
+          return;
         case "close_rest_connection":
           closed = true;
           return;
@@ -431,8 +435,45 @@ test.each(["close", "abort"] as const)(
     expect(ipc.mock.calls.map(([command]) => command)).toEqual([
       "open_rest_connection",
       "read_saved_profiles",
+      "begin_channel_profile_load",
       ...(action === "close" ? ["close_rest_connection"] : []),
+      "cancel_channel_profile_load",
     ]);
     if (action === "abort") await account.close();
+  },
+);
+
+test.each(["user-id", "username"] as const)(
+  "a direct-conversation link resolved by %s durably records the exact refusal",
+  async (kind) => {
+    const { users, fetchApi } = fixture({}, 403);
+    const wire = users.getUserRaw.bind(users);
+    vi.spyOn(UsersApi.prototype, "getUserRaw").mockImplementation(wire);
+    const native = vi.mocked(invoke);
+    native.mockResolvedValueOnce(12);
+    if (kind === "username") native.mockResolvedValueOnce(await saved());
+    native.mockResolvedValueOnce(42).mockResolvedValueOnce([]);
+    const account = await openAccountRestConnection(basePath, id);
+    await expect(
+      account.readConversationRecipient(
+        kind === "user-id" ? { kind, id } : { kind, name },
+      ),
+    ).resolves.toBeNull();
+    expect(fetchApi).toHaveBeenCalledExactlyOnceWith(
+      `${basePath}/api/v4/users/${id}`,
+      expect.objectContaining({ method: "GET" }),
+    );
+    expect(native.mock.calls.slice(1)).toEqual([
+      ...(kind === "username"
+        ? [
+            [
+              "read_saved_profiles",
+              { rid: 12, query: { ids: [], usernames: [name] } },
+            ],
+          ]
+        : []),
+      ["begin_channel_profile_load", { rid: 12, exactId: id }],
+      ["store_channel_profiles", { rid: 12, load: 42, profiles: [] }],
+    ]);
   },
 );

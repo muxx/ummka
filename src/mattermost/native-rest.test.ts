@@ -996,9 +996,12 @@ test("a late peer timezone from a retired account cannot reach another account's
     publish = resolve;
   });
   const read = vi
-    .spyOn(UsersApi.prototype, "getUsersByIds")
-    .mockReturnValueOnce(held)
-    .mockResolvedValueOnce([calendarProfile("UTC")]);
+    .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+    .mockResolvedValueOnce({ raw: new Response(), value: () => held })
+    .mockResolvedValueOnce({
+      raw: new Response(),
+      value: async () => [calendarProfile("UTC")],
+    });
   ipc.mockResolvedValueOnce(41).mockResolvedValueOnce(51);
   const first = await openAccountRestConnection(base, firstUser);
   const query = { ids: [peer], usernames: [] };
@@ -3599,6 +3602,29 @@ test("the signed composer reader rejects an abort during native publication even
       expect.anything(),
     );
     expect(read).toHaveBeenCalledOnce();
+  } finally {
+    read.mockRestore();
+  }
+});
+
+test("publishes a complete profile batch against the requested ID scope, independently of username hints", async () => {
+  const id = "a".repeat(26);
+  const query = { ids: [id], usernames: ["requested-name"] };
+  ipc
+    .mockResolvedValueOnce(9)
+    .mockResolvedValueOnce(33)
+    .mockResolvedValueOnce([]);
+  const read = vi.spyOn(profiles, "loadVisibleProfiles").mockResolvedValue([]);
+  try {
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "u".repeat(26),
+    );
+    await expect(account.refreshSavedProfiles(query)).resolves.toEqual([]);
+    expect(ipc.mock.calls.slice(1)).toEqual([
+      ["begin_channel_profile_load", { rid: 9, ids: [id] }],
+      ["store_channel_profiles", { rid: 9, load: 33, profiles: [] }],
+    ]);
   } finally {
     read.mockRestore();
   }

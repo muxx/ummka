@@ -1,6 +1,6 @@
 use super::{AccountHistory, HistoryError, HistoryOwner, posts::reserve_observation};
 use crate::rest::is_mattermost_id;
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
@@ -114,6 +114,21 @@ impl ChannelProfile {
     }
 }
 
+fn deny_observation(
+    tx: &Transaction<'_>,
+    id: &str,
+    order: i64,
+) -> rusqlite::Result<Option<ChannelProfile>> {
+    let granted: i64 = tx.query_row(DENY, params![id, order], |row| row.get(0))?;
+    if granted > order {
+        return tx
+            .query_row(BY_ID, [id], ChannelProfile::from_row)
+            .optional();
+    }
+    tx.execute("DELETE FROM channel_profile WHERE id = ?1", [id])?;
+    Ok(None)
+}
+
 impl AccountHistory {
     pub(crate) fn begin_profile_load(&mut self) -> Result<ProfileLoad, HistoryError> {
         let owner = self.owner.clone();
@@ -136,16 +151,7 @@ impl AccountHistory {
         if !is_mattermost_id(id) {
             return Err(HistoryError::InvalidDirectory);
         }
-        self.write(|tx| {
-            let granted: i64 = tx.query_row(DENY, params![id, load.order], |row| row.get(0))?;
-            if granted > load.order {
-                return tx
-                    .query_row(BY_ID, [id], ChannelProfile::from_row)
-                    .optional();
-            }
-            tx.execute("DELETE FROM channel_profile WHERE id = ?1", [id])?;
-            Ok(None)
-        })
+        self.write(|tx| deny_observation(tx, id, load.order))
     }
 
     pub(crate) fn store_profiles(
@@ -153,8 +159,20 @@ impl AccountHistory {
         load: ProfileLoad,
         rows: Vec<ChannelProfile>,
     ) -> Result<Vec<ChannelProfile>, HistoryError> {
+        self.store_profile_batch(load, rows, &[])
+    }
+
+    pub(crate) fn store_profile_batch(
+        &mut self,
+        load: ProfileLoad,
+        rows: Vec<ChannelProfile>,
+        requested_ids: &[String],
+    ) -> Result<Vec<ChannelProfile>, HistoryError> {
         if self.owner != load.owner {
             return Err(HistoryError::StaleOwner);
+        }
+        if !requested_ids.iter().all(|id| is_mattermost_id(id)) {
+            return Err(HistoryError::InvalidDirectory);
         }
         let mut seen = HashSet::with_capacity(rows.len());
         if !rows
@@ -163,6 +181,10 @@ impl AccountHistory {
         {
             return Err(HistoryError::InvalidDirectory);
         }
+        let missing: HashSet<_> = requested_ids
+            .iter()
+            .filter(|id| !seen.contains(id.as_str()))
+            .collect();
         self.write(|tx| {
             let mut insert = tx.prepare_cached(UPSERT)?;
             let mut update_observed = tx.prepare_cached(UPDATE_OBSERVED_FIELDS)?;
@@ -242,6 +264,13 @@ impl AccountHistory {
                     }
                 }
                 observed.push(profile);
+            }
+            // The complete unfiltered ID query withholds rows this account
+            // cannot see. Name lookup omissions have no such ID guarantee.
+            for id in missing {
+                if let Some(current) = deny_observation(tx, id, load.order)? {
+                    observed.push(current);
+                }
             }
             Ok(observed)
         })
