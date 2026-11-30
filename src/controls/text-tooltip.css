@@ -7,7 +7,7 @@
   width: max-content;
 }
 
-.text-tooltip[data-tooltip-trigger="keyboard"] {
+.text-tooltip[data-tooltip-pass-through] {
   pointer-events: none;
 }
 

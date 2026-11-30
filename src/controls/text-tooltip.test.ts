@@ -5,9 +5,7 @@ let stop: () => void;
 let tip: HTMLElement;
 let content: HTMLElement;
 
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(360);
+function installTooltip() {
   stop = observeTextTooltips(window);
   const element = document.querySelector<HTMLElement>(".text-tooltip");
   if (!element) throw new Error("Text tooltip was not installed");
@@ -23,6 +21,12 @@ beforeEach(() => {
       (parseFloat(tip.style.paddingTop) || 0) +
       (parseFloat(tip.style.paddingBottom) || 0),
   );
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(360);
+  installTooltip();
 });
 
 afterEach(() => {
@@ -101,15 +105,24 @@ test("keyboard focus opens a tooltip immediately during the mouse hover delay", 
   expect(tip.textContent).toBe("Close");
 });
 
-test("a keyboard hint leaves hit testing until the mouse enters its bounds", () => {
+test("mouse scrolling a keyboard hint does not take a subsequent touch on a hybrid device", () => {
+  stop();
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(any-pointer: coarse)",
+  }));
+  installTooltip();
   const trigger = button("A long list of participants");
-  vi.spyOn(tip, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(100, 100, 200, 40),
-  );
+  const covered = button("Covered");
+  const bounds = new DOMRect(100, 100, 200, 40);
+  vi.spyOn(tip, "getBoundingClientRect").mockReturnValue(bounds);
+  vi.spyOn(content, "getBoundingClientRect").mockReturnValue(bounds);
+  vi.spyOn(content, "clientHeight", "get").mockReturnValue(40);
+  vi.spyOn(content, "scrollHeight", "get").mockReturnValue(280);
   document.documentElement.setAttribute("data-keyboard-navigation", "");
   trigger.focus();
   expect(tip.hidden).toBe(false);
   expect(tip.dataset.tooltipTrigger).toBe("keyboard");
+  expect(tip.hasAttribute("data-tooltip-pass-through")).toBe(true);
   pointer(document.body, "pointerover");
   vi.advanceTimersByTime(150);
   expect(tip.hidden).toBe(false);
@@ -117,11 +130,35 @@ test("a keyboard hint leaves hit testing until the mouse enters its bounds", () 
     clientX: 110,
     clientY: 120,
   });
-  expect(tip.dataset.tooltipTrigger).toBe("mouse");
-  pointer(content, "pointerdown");
+  const wheel = new WheelEvent("wheel", {
+    clientX: 110,
+    clientY: 120,
+    deltaY: 20,
+    bubbles: true,
+    cancelable: true,
+  });
+  covered.dispatchEvent(wheel);
+  expect(wheel.defaultPrevented).toBe(true);
+  expect(content.scrollTop).toBe(20);
+  const clicked = vi.fn();
+  covered.addEventListener("click", clicked);
+  pointer(covered, "pointerdown", undefined, "mouse", {
+    clientX: 110,
+    clientY: 120,
+  });
+  covered.dispatchEvent(
+    new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }),
+  );
+  expect(clicked).not.toHaveBeenCalled();
   expect(tip.hidden).toBe(false);
-  pointer(content, "pointerdown", undefined, "touch");
+  expect(document.activeElement).toBe(trigger);
+  pointer(covered, "pointerdown", undefined, "touch", {
+    clientX: 110,
+    clientY: 120,
+  });
   expect(tip.hidden).toBe(true);
+  covered.click();
+  expect(clicked).toHaveBeenCalledOnce();
 });
 
 test("shows only the innermost clipped source, clamps to viewport edges, and closes on scroll", () => {
@@ -219,6 +256,10 @@ test("keeps tall content reachable in a short window without moving source focus
   );
   vi.spyOn(content, "clientHeight", "get").mockReturnValue(162);
   vi.spyOn(content, "scrollHeight", "get").mockReturnValue(500);
+  vi.spyOn(content, "clientWidth", "get").mockReturnValue(185);
+  vi.spyOn(content, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(32, 190, 200, 162),
+  );
   const trigger = button("A long list of participants");
   document.documentElement.setAttribute("data-keyboard-navigation", "");
   trigger.focus();
@@ -230,10 +271,21 @@ test("keeps tall content reachable in a short window without moving source focus
   const press = new MouseEvent("mousedown", {
     bubbles: true,
     cancelable: true,
+    clientX: 140,
   });
   content.dispatchEvent(press);
   expect(press.defaultPrevented).toBe(true);
   expect(document.activeElement).toBe(trigger);
+  const gutter = new MouseEvent("mousedown", {
+    bubbles: true,
+    cancelable: true,
+    clientX: 224,
+  });
+  content.dispatchEvent(gutter);
+  expect(gutter.defaultPrevented).toBe(false);
+  content.focus();
+  expect(document.activeElement).toBe(trigger);
+  expect(tip.hidden).toBe(false);
   for (const [key, top] of [
     ["PageDown", 162],
     ["PageUp", 0],
