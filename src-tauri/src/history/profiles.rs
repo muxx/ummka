@@ -183,6 +183,14 @@ impl AccountHistory {
                             profile = accepted;
                         }
                     }
+                } else if inserted == 0 {
+                    // Partial rows still carry their live identity, but cannot replace
+                    // a confirmed bot description with an older or absent field.
+                    let accepted = by_id.query_row([&profile.id], ChannelProfile::from_row)?;
+                    profile.bot_description = accepted.bot_description;
+                    if profile.bot_description.is_some() {
+                        profile.is_bot = accepted.is_bot;
+                    }
                 }
                 observed.push(profile);
             }

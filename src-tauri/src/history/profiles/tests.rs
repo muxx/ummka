@@ -539,13 +539,17 @@ fn bot_description_follows_full_observations_and_survives_reopening() {
     let text = "Сборка и проверка\n**Запуск** на следующей строке.";
     bot.bot_description = Some(text.to_owned());
     let query = lookup(&[&bot.id], &[&bot.username]);
-    store(&mut a, std::slice::from_ref(&bot)).unwrap();
+    let confirmed = store(&mut a, std::slice::from_ref(&bot)).unwrap().remove(0);
     let partial = ChannelProfile {
         update_at: None,
+        is_bot: false,
         bot_description: None,
         ..bot.clone()
     };
-    store(&mut b, &[partial]).unwrap();
+    let published = store(&mut b, &[partial]).unwrap().remove(0);
+    assert_eq!(published.update_at, None);
+    assert_eq!(published.bot_description, confirmed.bot_description);
+    assert!(published.is_bot);
     assert_eq!(
         b.read_profiles(&query).unwrap().profiles[&bot.id]
             .bot_description
@@ -569,6 +573,12 @@ fn bot_description_follows_full_observations_and_survives_reopening() {
         .remove(0);
     assert_eq!(delayed, accepted);
     assert_eq!(accepted.bot_description, None);
+    let partial = ChannelProfile {
+        update_at: None,
+        ..bot.clone()
+    };
+    let partial = store(&mut a, &[partial]).unwrap().remove(0);
+    assert_eq!(partial.bot_description, None);
     assert_eq!(a.read_profiles(&query).unwrap().profiles[&bot.id], accepted);
     let restored = store(&mut a, std::slice::from_ref(&bot)).unwrap().remove(0);
     drop((a, b));
