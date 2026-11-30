@@ -6,13 +6,15 @@ use super::{
 use crate::history::{AccountHistory, CardImageVisibility, HistoryError};
 use crate::native_http::{NativeHttp, limited_body};
 use crate::sessions::AccountSessions;
+use futures_util::future::{BoxFuture, FutureExt, Shared};
 use reqwest::{Method, Request, StatusCode};
+use serde::Deserialize;
 use serde_json::Value;
 use std::{
     fmt,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
-use tokio::sync::{Mutex as AsyncMutex, OnceCell};
+use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
 
 #[cfg(any(target_os = "macos", target_os = "android"))]
@@ -27,7 +29,8 @@ pub use raster::{CardImageRaster, CardImageRasterError};
 const MAX_POST_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub enum CardImageRole {
     AuthorIcon,
     Thumbnail,
@@ -89,6 +92,7 @@ struct SignedCardImages(Vec<Card>);
 pub enum CardImageError {
     InvalidTarget,
     UnexpectedPost,
+    Status(u16),
     Unavailable,
     Superseded,
     Transport(TransportError),
@@ -99,6 +103,7 @@ impl fmt::Display for CardImageError {
         match self {
             Self::InvalidTarget => f.write_str("Invalid card image target"),
             Self::UnexpectedPost => f.write_str("Invalid signed post response"),
+            Self::Status(status) => write!(f, "Unexpected signed post HTTP status {status}"),
             Self::Unavailable => f.write_str("Post unavailable for card image selection"),
             Self::Superseded => f.write_str("Card image observation has changed"),
             Self::Transport(cause) => cause.fmt(f),
@@ -115,8 +120,8 @@ impl From<TransportError> for CardImageError {
 }
 
 /// A native consumer's visible post, tied to one signed connection.
-pub struct CardImageWindow<'a> {
-    connection: &'a RestConnection,
+pub struct CardImageWindow {
+    connection: Arc<RestConnection>,
     history: Arc<AsyncMutex<AccountHistory>>,
     channel_id: String,
     post_id: String,
@@ -124,15 +129,26 @@ pub struct CardImageWindow<'a> {
 }
 
 /// Reuse this observation on redraw. Open a new one when the visible cards change.
-pub struct CardImageObservation<'a> {
-    window: &'a CardImageWindow<'a>,
+pub struct CardImageObservation {
+    window: Arc<CardImageWindow>,
     update_at: i64,
     lifetime: CancellationToken,
-    confirmed: OnceCell<Result<(CardImageVisibility, SignedCardImages), CardImageError>>,
+    confirmation: OnceLock<PendingConfirmation>,
 }
 
-impl CardImageWindow<'_> {
-    pub fn observe(&self, update_at: i64) -> Result<CardImageObservation<'_>, CardImageError> {
+struct ConfirmedCardImages {
+    visibility: CardImageVisibility,
+    cards: SignedCardImages,
+}
+
+type PendingConfirmation =
+    Shared<BoxFuture<'static, Result<Arc<ConfirmedCardImages>, CardImageError>>>;
+
+impl CardImageWindow {
+    pub fn observe(
+        self: &Arc<Self>,
+        update_at: i64,
+    ) -> Result<CardImageObservation, CardImageError> {
         if !u64::try_from(update_at).is_ok_and(|value| (1..=MAX_SAFE_INTEGER).contains(&value)) {
             return Err(CardImageError::InvalidTarget);
         }
@@ -148,10 +164,10 @@ impl CardImageWindow<'_> {
             previous.cancel();
         }
         Ok(CardImageObservation {
-            window: self,
+            window: self.clone(),
             update_at,
             lifetime,
-            confirmed: OnceCell::new(),
+            confirmation: OnceLock::new(),
         })
     }
 
@@ -160,6 +176,24 @@ impl CardImageWindow<'_> {
         if let Some((_, lifetime)) = self.active.lock().unwrap().take() {
             lifetime.cancel();
         }
+    }
+
+    fn inactive(&self) -> CardImageError {
+        if self.connection.owner.is_cancelled() {
+            TransportError::SessionUnavailable.into()
+        } else {
+            CardImageError::Superseded
+        }
+    }
+
+    async fn confirm(&self, update_at: i64) -> Result<Arc<ConfirmedCardImages>, CardImageError> {
+        let visibility = self.visibility().await?;
+        check_version(&visibility, update_at)?;
+        let cards = self
+            .connection
+            .read_signed_card_images(&self.channel_id, &self.post_id, update_at)
+            .await?;
+        Ok(Arc::new(ConfirmedCardImages { visibility, cards }))
     }
 
     async fn visibility(&self) -> Result<CardImageVisibility, CardImageError> {
@@ -177,7 +211,7 @@ impl CardImageWindow<'_> {
     }
 }
 
-impl CardImageObservation<'_> {
+impl CardImageObservation {
     /// Return sources in requested order using one GET for the entire observation.
     pub async fn select(
         &self,
@@ -188,10 +222,10 @@ impl CardImageObservation<'_> {
         }
         tokio::select! {
             biased;
-            _ = self.lifetime.cancelled() => Err(self.inactive()),
+            _ = self.lifetime.cancelled() => Err(self.window.inactive()),
             result = self.confirmed_current() => {
-                let cards = result?;
-                Ok(places.iter().map(|place| cards.at(*place).cloned()).collect())
+                let confirmed = result?;
+                Ok(places.iter().map(|place| confirmed.cards.at(*place).cloned()).collect())
             },
         }
     }
@@ -212,7 +246,8 @@ impl CardImageObservation<'_> {
         anonymous: impl FnOnce() -> Result<NativeHttp, TransportError>,
     ) -> Result<Option<Vec<u8>>, CardImageDeliveryError> {
         self.while_observed(cancel, CardImageDeliveryError::Cancelled, async {
-            let Some(source) = self.confirmed_current().await?.at(place) else {
+            let confirmed = self.confirmed_current().await?;
+            let Some(source) = confirmed.cards.at(place) else {
                 return Ok(None);
             };
             let result = self
@@ -234,11 +269,11 @@ impl CardImageObservation<'_> {
     ) -> Result<T, E> {
         tokio::select! {
             biased;
-            _ = self.lifetime.cancelled() => Err(self.inactive().into()),
+            _ = self.lifetime.cancelled() => Err(self.window.inactive().into()),
             _ = cancel.cancelled() => Err(cancelled),
             result = work => {
                 if self.lifetime.is_cancelled() {
-                    return Err(self.inactive().into());
+                    return Err(self.window.inactive().into());
                 }
                 if cancel.is_cancelled() {
                     return Err(cancelled);
@@ -248,32 +283,33 @@ impl CardImageObservation<'_> {
         }
     }
 
-    fn inactive(&self) -> CardImageError {
-        if self.window.connection.owner.is_cancelled() {
-            TransportError::SessionUnavailable.into()
-        } else {
-            CardImageError::Superseded
-        }
-    }
-
-    async fn confirmed_current(&self) -> Result<&SignedCardImages, CardImageError> {
-        let window = self.window;
-        let (before, cards) = self
-            .confirmed
-            .get_or_init(|| async {
-                let visibility = window.visibility().await?;
-                self.check_version(&visibility)?;
-                let cards = window
-                    .connection
-                    .read_signed_card_images(&window.channel_id, &window.post_id, self.update_at)
-                    .await?;
-                Ok((visibility, cards))
+    async fn confirmed_current(&self) -> Result<Arc<ConfirmedCardImages>, CardImageError> {
+        let confirmed = self
+            .confirmation
+            .get_or_init(|| {
+                // The observation owns its signed GET even when its first role stops waiting.
+                let window = self.window.clone();
+                let lifetime = self.lifetime.clone();
+                let update_at = self.update_at;
+                let task = tauri::async_runtime::spawn(async move {
+                    tokio::select! {
+                        biased;
+                        _ = lifetime.cancelled() => Err(window.inactive()),
+                        result = window.confirm(update_at) => result,
+                    }
+                });
+                async move {
+                    task.await
+                        .map_err(|_| TransportError::OperationInterrupted)?
+                }
+                .boxed()
+                .shared()
             })
-            .await
-            .as_ref()
-            .map_err(Clone::clone)?;
-        let current = window.visibility().await?;
-        self.check_version(&current)?;
+            .clone()
+            .await?;
+        let before = &confirmed.visibility;
+        let current = self.window.visibility().await?;
+        check_version(&current, self.update_at)?;
         if (before.post_version.is_some() && current.post_version.is_none())
             || (current.departed && !before.departed)
         {
@@ -287,18 +323,18 @@ impl CardImageObservation<'_> {
         {
             return Err(CardImageError::Superseded);
         }
-        Ok(cards)
+        Ok(confirmed)
     }
+}
 
-    fn check_version(&self, visibility: &CardImageVisibility) -> Result<(), CardImageError> {
-        if visibility
-            .post_version
-            .is_some_and(|current| current > self.update_at)
-        {
-            return Err(CardImageError::Superseded);
-        }
-        Ok(())
+fn check_version(visibility: &CardImageVisibility, update_at: i64) -> Result<(), CardImageError> {
+    if visibility
+        .post_version
+        .is_some_and(|current| current > update_at)
+    {
+        return Err(CardImageError::Superseded);
     }
+    Ok(())
 }
 
 impl SignedCardImages {
@@ -307,7 +343,7 @@ impl SignedCardImages {
     }
 }
 
-impl Drop for CardImageObservation<'_> {
+impl Drop for CardImageObservation {
     fn drop(&mut self) {
         self.lifetime.cancel();
     }
@@ -365,22 +401,22 @@ fn post_images(
 
 impl RestConnection {
     pub async fn card_image_window(
-        &self,
+        self: &Arc<Self>,
         sessions: &AccountSessions,
         channel_id: &str,
         post_id: &str,
-    ) -> Result<CardImageWindow<'_>, CardImageError> {
+    ) -> Result<Arc<CardImageWindow>, CardImageError> {
         if !is_mattermost_id(channel_id) || !is_mattermost_id(post_id) {
             return Err(CardImageError::InvalidTarget);
         }
         let history = self.open_history(sessions).await?;
-        Ok(CardImageWindow {
-            connection: self,
+        Ok(Arc::new(CardImageWindow {
+            connection: self.clone(),
             history: Arc::new(AsyncMutex::new(history)),
             channel_id: channel_id.to_owned(),
             post_id: post_id.to_owned(),
             active: Mutex::default(),
-        })
+        }))
     }
 
     async fn read_signed_card_images(
@@ -413,7 +449,7 @@ impl RestConnection {
                     TransportError::SessionUnavailable,
                 ));
             }
-            _ => return Err(CardImageError::UnexpectedPost),
+            status => return Err(CardImageError::Status(status.as_u16())),
         }
         let bytes = limited_body(&mut response, MAX_POST_BYTES)
             .await

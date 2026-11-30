@@ -64,6 +64,7 @@ import {
   readAttachmentImage,
 } from "./attachment-image.ts";
 import { openCachedPdf } from "./cached-pdf.ts";
+import { type CardImageTarget, openCardImageView } from "./card-image-frame.ts";
 import { accountChannelAudience } from "./channel-audience.ts";
 import { readChannelBookmarks } from "./channel-bookmarks.ts";
 import {
@@ -1731,6 +1732,12 @@ export async function openAccountRestConnection(
     readAttachmentImage(request: AttachmentImageRequest, signal?: AbortSignal) {
       return withAccountLifetime(
         (active) => readAttachmentImage(rid, request, active),
+        signal,
+      );
+    },
+    openCardImageView(target: CardImageTarget, signal?: AbortSignal) {
+      return withAccountLifetime(
+        (active) => openCardImageView(rid, target, active),
         signal,
       );
     },

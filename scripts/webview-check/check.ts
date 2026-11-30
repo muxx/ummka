@@ -7,6 +7,7 @@ import { resumeAndroidOriginalViewer } from "./android-original-viewer.ts";
 import { checkAppearance } from "./appearance.ts";
 import { checkAttachmentWidth } from "./attachment-width.tsx";
 import { checkBrowserAction } from "./browser-action.ts";
+import { checkCardImageFrames } from "./card-image-frames.ts";
 import { checkChannelTimeline } from "./channel-timeline.tsx";
 import { checkChannelsFrame } from "./channels-frame.tsx";
 import { checkClipboardPolicy } from "./clipboard-policy.ts";
@@ -184,6 +185,9 @@ async function checkResources() {
     await androidFixtureStep("attachment-width", checkAttachmentWidth);
     await androidFixtureStep("clipboard-policy", () =>
       checkClipboardPolicy(ports[1]),
+    );
+    await fixtureStep("card-image-frames", () =>
+      checkCardImageFrames(ports[0]),
     );
     await checkGeneratedRequests(ports);
     await fixtureStep("recipient-window", () =>

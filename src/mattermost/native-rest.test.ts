@@ -1001,6 +1001,7 @@ test("opens a native account by installation and user ID", async () => {
     "observeChannelEvents",
     "observeOriginal",
     "openCachedPdf",
+    "openCardImageView",
     "openDraftFileWorkspace",
     ...(process.env.TAURI_ENV_PLATFORM === "android"
       ? ["openOriginalInViewer"]
