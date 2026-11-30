@@ -198,6 +198,9 @@ export function openThreadReplyWindow(
   const priorityByPost = new Map<string, number>();
   const reactionsByPost = new Map<string, number>();
   const storedReactions = new Map<string, bigint>();
+  for (const row of [state.root, ...state.replies])
+    if (row?.reactionObservation !== undefined)
+      storedReactions.set(row.id, BigInt(row.reactionObservation));
   const cardsByPost = new Map(retained?.cardRevisions);
   const deleted = new Set<string>();
   let cutoff = 0;
@@ -362,7 +365,7 @@ export function openThreadReplyWindow(
         (row.updateAt === prior.updateAt && allowEqualReactions))
     )
       reactionsByPost.set(row.id, stamp);
-    const merged = mergePostObservation(prior, row, equal, {
+    const merged = mergePostObservation<LocalPost>(prior, row, equal, {
       allowEqualPriority,
       allowEqualReactions,
     });
@@ -389,9 +392,17 @@ export function openThreadReplyWindow(
           cardRevision.dispatch > previousRevision.dispatch));
     if (accepted) cardsByPost.set(row.id, cardRevision);
     const cards = accepted ? row.cards : prior?.cards;
-    return merged.cards === cards && merged.reactions === reactions
+    const acceptedReactionObservation = storedReactions.get(row.id)?.toString();
+    return merged.cards === cards &&
+      merged.reactions === reactions &&
+      merged.reactionObservation === acceptedReactionObservation
       ? merged
-      : { ...merged, cards, reactions };
+      : {
+          ...merged,
+          cards,
+          reactions,
+          reactionObservation: acceptedReactionObservation,
+        };
   }
   async function read(direction: Direction, quietly: boolean) {
     try {
@@ -660,7 +671,7 @@ export function openThreadReplyWindow(
       const order = BigInt(observation);
       if (order <= (storedReactions.get(postId) ?? 0n)) return;
       storedReactions.set(postId, order);
-      const updated = { ...row, reactions };
+      const updated = { ...row, reactions, reactionObservation: observation };
       publish(
         row === state.root
           ? { ...state, root: updated }
@@ -720,9 +731,15 @@ export function openThreadReplyWindow(
         return;
       const previous = state.root;
       const update = storedReactions.has(root.id)
-        ? { ...root, reactions: previous?.reactions }
+        ? {
+            ...root,
+            reactions: previous?.reactions,
+            reactionObservation: previous?.reactionObservation,
+          }
         : root;
       const projected = mergePostObservation(previous, update, "refresh");
+      if (projected.reactionObservation !== undefined)
+        storedReactions.set(root.id, BigInt(projected.reactionObservation));
       if (projected !== previous) publish({ ...state, root: projected });
     },
     retain(place?: {

@@ -209,6 +209,7 @@ test("a committed reaction revision survives a late higher-version page, another
     .mockReturnValueOnce(late.promise);
   const reader = openThreadReplyWindow({ readThreadPage }, scope);
   await reader.open();
+  expect(reader.getSnapshot().root?.reactionObservation).toBe("17");
   const pending = reader.refreshEvents(
     true,
     [],
@@ -238,13 +239,20 @@ test("a committed reaction revision survives a late higher-version page, another
   expect(reader.getSnapshot().root).toMatchObject({
     updateAt: 400,
     reactions: [reaction],
+    reactionObservation: "19",
   });
   const current = reader.getSnapshot().root;
   if (!current) throw Error("Missing committed thread root");
-  reader.confirmRoot({ ...current, updateAt: 401, reactions: [] });
+  reader.confirmRoot({
+    ...current,
+    updateAt: 401,
+    reactions: [],
+    reactionObservation: "18",
+  });
   expect(reader.getSnapshot().root).toMatchObject({
     updateAt: 401,
     reactions: [reaction],
+    reactionObservation: "19",
   });
   reader.applyReactionSnapshot({
     channelId,
@@ -252,7 +260,30 @@ test("a committed reaction revision survives a late higher-version page, another
     reactions: [],
     observation: "20",
   });
-  expect(reader.getSnapshot().root?.reactions).toEqual([]);
+  expect(reader.getSnapshot().root).toMatchObject({
+    reactions: [],
+    reactionObservation: "20",
+  });
+  const retained = reader.retain();
+  if (!retained) throw Error("Missing retained thread snapshot");
+  const restored = openThreadReplyWindow(
+    { readThreadPage },
+    scope,
+    undefined,
+    undefined,
+    retained,
+  );
+  restored.applyReactionSnapshot({
+    channelId,
+    postId: rootId,
+    reactions: [reaction],
+    observation: "19",
+  });
+  expect(restored.getSnapshot().root).toMatchObject({
+    reactions: [],
+    reactionObservation: "20",
+  });
+  expect(readThreadPage).toHaveBeenCalledTimes(2);
 });
 
 test("publishes replies with only one local batch for the unknown visible authors", async () => {

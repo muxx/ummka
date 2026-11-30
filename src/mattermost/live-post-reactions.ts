@@ -8,7 +8,12 @@ export type ReactionSnapshot = {
 export type ReactionPublication = PostReactionAddress & ReactionSnapshot;
 
 type Job = {
-  next?: { address: PostReactionAddress; scope: AbortSignal; exact: boolean };
+  next?: {
+    address: PostReactionAddress;
+    scope: AbortSignal;
+    exact: boolean;
+    settled: ((published: boolean) => void)[];
+  };
 };
 
 // Merge adjacent WebSocket deliveries, including groups split by their receipt.
@@ -38,15 +43,20 @@ export function queueLiveReactionReads(
         )
           return;
         const signal = AbortSignal.any([lifetime, next.scope]);
-        await read(next.address, signal, next.exact);
+        return Boolean(await read(next.address, signal, next.exact));
       })()
         .catch(() => {
           // A failed confirmation leaves the durable marker for the next
           // event or ordinary signed history read.
         })
-        .finally(() => {
+        .then((published) => {
+          for (const resolve of next?.settled ?? [])
+            resolve(published === true);
           if (job.next && !lifetime.aborted) start(key, job);
-          else jobs.delete(key);
+          else {
+            for (const resolve of job.next?.settled ?? []) resolve(false);
+            jobs.delete(key);
+          }
         });
     }, mergeWindowMs);
   }
@@ -55,12 +65,18 @@ export function queueLiveReactionReads(
     addresses: readonly PostReactionAddress[],
     scope: AbortSignal,
     exact = false,
+    settled?: (published: boolean) => void,
   ) => {
-    if (scope.aborted || lifetime.aborted) return;
+    if (scope.aborted || lifetime.aborted) {
+      settled?.(false);
+      return;
+    }
     for (const address of addresses) {
       const key = address.channelId + address.postId;
-      const next = { address, scope, exact };
       const queued = jobs.get(key);
+      const callbacks = queued?.next?.settled ?? [];
+      if (settled) callbacks.push(settled);
+      const next = { address, scope, exact, settled: callbacks };
       if (queued) {
         if (exact || !queued.next?.exact) queued.next = next;
       } else {

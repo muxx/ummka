@@ -1,3 +1,4 @@
+import type { ReactionPublication } from "../mattermost/live-post-reactions.ts";
 import type {
   LiveHistoryAccess,
   LocalChannelWindow,
@@ -315,7 +316,46 @@ export function createTimelineReader(
     }
   }
 
+  function preserveReactions(post: LocalPost, previous?: LocalPost) {
+    if (
+      !previous?.reactionObservation ||
+      BigInt(post.reactionObservation ?? "0") >=
+        BigInt(previous.reactionObservation)
+    )
+      return post;
+    return {
+      ...post,
+      reactionObservation: previous.reactionObservation,
+      reactions: previous.reactions,
+    };
+  }
+
   function publish(next: Snapshot) {
+    // A page read dispatched before a durable reaction update can arrive later.
+    if (next.page && state.page && next.page !== state.page) {
+      const previous = new Map(state.page.posts.map((post) => [post.id, post]));
+      const incoming = next.page.posts;
+      const posts = incoming.map((post) =>
+        preserveReactions(post, previous.get(post.id)),
+      );
+      if (posts.some((post, index) => post !== incoming[index]))
+        next = { ...next, page: { ...next.page, posts } };
+    }
+    const nextReply = next.focus?.focusedReply;
+    const reply = state.focus?.focusedReply;
+    if (
+      next.focus &&
+      nextReply &&
+      nextReply !== reply &&
+      nextReply.id === reply?.id
+    )
+      next = {
+        ...next,
+        focus: {
+          ...next.focus,
+          focusedReply: preserveReactions(nextReply, reply),
+        },
+      };
     const exclusions = unavailable.size || removedWhileHidden.size;
     if (next.page && (confirmedCutoff || exclusions)) {
       const page = restrictedPage(
@@ -353,6 +393,39 @@ export function createTimelineReader(
     }
     state = { ...next, edges };
     for (const listener of listeners) listener();
+  }
+
+  function applyReactions(reaction: ReactionPublication) {
+    function update(post: LocalPost) {
+      if (
+        post.id !== reaction.postId ||
+        post.channelId !== reaction.channelId ||
+        BigInt(reaction.observation) <= BigInt(post.reactionObservation ?? "0")
+      )
+        return post;
+      return {
+        ...post,
+        reactions: [...reaction.reactions],
+        reactionObservation: reaction.observation,
+      };
+    }
+    const { page, focus } = state;
+    const reply = focus?.focusedReply;
+    const updatedReply = reply && update(reply);
+    const posts = page?.posts.map(update);
+    if (
+      updatedReply === reply &&
+      !posts?.some((post, index) => post !== page?.posts[index])
+    )
+      return;
+    publish({
+      ...state,
+      page: page && posts ? { ...page, posts } : page,
+      focus:
+        focus && updatedReply
+          ? { ...focus, focusedReply: updatedReply }
+          : focus,
+    });
   }
 
   function clearPage(status: Status, cutoff = 0) {
@@ -609,29 +682,36 @@ export function createTimelineReader(
     viewport,
     watchChanges() {
       if (!channelId || !eligible || collapsedThreads === null) return;
-      return account.subscribeToChannelHistory(channelId, (source, posts) => {
-        if (source && pending?.signal === source) return;
-        // The phone keeps the timeline mounted underneath the thread. A fresh
-        // reading position needs visible geometry, but SQLite has already
-        // removed these rows and they must not appear when Back reveals it.
-        if (!pane?.clientHeight && state.page && posts) {
-          const before = removedWhileHidden.size;
-          const reply = state.focus?.focusedReply;
-          for (const change of posts)
-            if (
-              change.kind === "remove" &&
-              (state.page.posts.some(
-                (post) => post.id === change.id || post.rootId === change.id,
-              ) ||
-                reply?.id === change.id ||
-                reply?.rootId === change.id)
-            )
-              removedWhileHidden.add(change.id);
-          if (removedWhileHidden.size !== before) publish(state);
-        }
-        changed = true;
-        void readChanges();
-      });
+      return account.subscribeToChannelHistory(
+        channelId,
+        (source, posts, _order, _dispatch, reaction) => {
+          if (source && pending?.signal === source) return;
+          if (reaction) {
+            applyReactions(reaction);
+            return;
+          }
+          // The phone keeps the timeline mounted underneath the thread. A fresh
+          // reading position needs visible geometry, but SQLite has already
+          // removed these rows and they must not appear when Back reveals it.
+          if (!pane?.clientHeight && state.page && posts) {
+            const before = removedWhileHidden.size;
+            const reply = state.focus?.focusedReply;
+            for (const change of posts)
+              if (
+                change.kind === "remove" &&
+                (state.page.posts.some(
+                  (post) => post.id === change.id || post.rootId === change.id,
+                ) ||
+                  reply?.id === change.id ||
+                  reply?.rootId === change.id)
+              )
+                removedWhileHidden.add(change.id);
+            if (removedWhileHidden.size !== before) publish(state);
+          }
+          changed = true;
+          void readChanges();
+        },
+      );
     },
     getSnapshot: () => state,
     subscribe(listener: () => void) {

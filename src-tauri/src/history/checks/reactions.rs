@@ -509,6 +509,13 @@ fn exact_reactions_commit_without_socket_and_fence_previous_window_reads()
         seed,
         &window(latest.clone(), &[ROOT], &[post(ROOT, 10, Some(json!([])))]),
     )?;
+    let original = first.read_latest_window(CHANNEL, false, 10)?.unwrap();
+    let original_order: i64 = original.posts[0]
+        .reaction_observation
+        .as_deref()
+        .unwrap()
+        .parse()
+        .unwrap();
     let older_page = first.begin_channel_load(CHANNEL)?;
     let ReactionRead::Needed { load: older } =
         first.begin_live_reaction_load(address.clone(), true)?
@@ -529,6 +536,19 @@ fn exact_reactions_commit_without_socket_and_fence_previous_window_reads()
     let newer = second
         .store_live_reactions(later, serde_json::from_value(current.clone()).unwrap())?
         .expect("the latest window has committed the exact projection");
+    let committed = serde_json::to_value(&newer).unwrap();
+    let cache = first.read_latest_window(CHANNEL, false, 10)?.unwrap();
+    let public = serde_json::to_value(&cache.posts[0]).unwrap();
+    assert_eq!(public["reactionObservation"], committed["observation"]);
+    assert!(
+        public["reactionObservation"]
+            .as_str()
+            .unwrap()
+            .parse::<i64>()
+            .unwrap()
+            > original_order
+    );
+    assert_eq!(public["reactions"], current);
     assert_eq!(
         first.store_live_reactions(held, serde_json::from_value(stale.clone()).unwrap())?,
         Some(newer)

@@ -45,6 +45,8 @@ pub struct StoredPost {
     pub(super) cards: Option<Vec<IntegrationCard>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) reactions: Option<Vec<PostReaction>>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub(super) reaction_observation: Option<String>,
 }
 
 /// Only invalidation markers are read by the native card source selector.
@@ -215,7 +217,8 @@ pub(super) const READ: &str =
      "SELECT p.id, p.channel_id, p.user_id, p.root_id, p.create_at, p.update_at, p.edit_at,
               p.type, p.message, p.message_source, p.hashtags, p.is_pinned,
               s.reply_count, s.last_reply_at, s.participant_ids, a.payload, p.from_webhook,
-              p.display_priority, p.ai_source, p.ai_has_username, p.cards, p.reactions
+              p.display_priority, p.ai_source, p.ai_has_username, p.cards, p.reactions,
+              CAST((SELECT priority FROM history_post_observation WHERE owner=1) AS TEXT)
        FROM history_post p LEFT JOIN history_thread_summary s ON s.post_id=p.id AND p.root_id IS NULL
        LEFT JOIN history_post_attachment a ON a.post_id=p.id
        WHERE p.id=?1";
@@ -272,6 +275,11 @@ impl StoredPost {
         let id: String = row.get(0)?;
         let channel_id: String = row.get(1)?;
         let reactions = reactions::from_row(row, 21, &id, &channel_id)?;
+        let reaction_observation = if reactions.is_some() {
+            row.get(22)?
+        } else {
+            None
+        };
         Ok(Self {
             id,
             channel_id,
@@ -292,6 +300,7 @@ impl StoredPost {
             attachments: PostAttachments::from_row(row)?,
             cards: cards::from_row(row, 20)?,
             reactions,
+            reaction_observation,
         })
     }
 }

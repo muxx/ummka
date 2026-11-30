@@ -69,6 +69,7 @@ fn saved(post: DeliveryPost) -> PostChange {
         attachments: None,
         cards: None,
         reactions: None,
+        reaction_observation: None,
     }))
 }
 fn apply(view: &mut AccountHistory, change: PostChange) {

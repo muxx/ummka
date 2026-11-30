@@ -37,6 +37,25 @@ type Selection = {
   access: PostReactionAccess;
 };
 
+export function checkSelectedReaction(
+  context: Pick<Context, "account" | "userId">,
+  target: { channelId: string; id: string },
+  emojiName: string,
+  signal?: AbortSignal,
+) {
+  return context.account
+    .verifySelectedPostReactions(
+      { channelId: target.channelId, postId: target.id },
+      signal,
+    )
+    .then((reactions) => ({
+      reactions,
+      own: reactions.some(
+        (row) => row.userId === context.userId && row.emojiName === emojiName,
+      ),
+    }));
+}
+
 const pendingByAccount = new WeakMap<Account, Set<string>>();
 
 async function findRecentChoice(
@@ -58,6 +77,7 @@ export async function submitSelectedPostReaction(
   { account, channelId, userId }: Context,
   selection: Selection,
   signal?: AbortSignal,
+  onReconciled?: (published: boolean) => void,
 ) {
   const { id, rootId, type } = selection.post;
   const target = { id, channelId, rootId };
@@ -97,6 +117,12 @@ export async function submitSelectedPostReaction(
     return rows;
   }
 
+  function refresh() {
+    if (onReconciled)
+      account.refreshAcknowledgedPostReactions(address, onReconciled);
+    else account.refreshAcknowledgedPostReactions(address);
+  }
+
   try {
     const badges = postReactionBadges(id, userId, await readReactions(signal));
     let recent = choice;
@@ -132,7 +158,7 @@ export async function submitSelectedPostReaction(
       if (decision === "remove") {
         await account.removeOwnReaction(id, emojiName, signal);
         signal?.throwIfAborted();
-        account.refreshAcknowledgedPostReactions(address);
+        refresh();
         return {
           kind: "applied",
           action: "remove",
@@ -151,7 +177,7 @@ export async function submitSelectedPostReaction(
         throw new TypeError(
           "Mattermost confirmed a different selected reaction.",
         );
-      account.refreshAcknowledgedPostReactions(address);
+      refresh();
       if (recent) composerEmojiHistory(account).remember(recent);
       return { kind: "applied", action: "add", target, reaction } as const;
     } catch (error) {
@@ -165,15 +191,13 @@ export async function submitSelectedPostReaction(
         target,
         action: decision,
         emojiName,
-        async check(checkSignal?: AbortSignal) {
-          const reactions = await account.verifySelectedPostReactions(
-            address,
+        check(checkSignal?: AbortSignal) {
+          return checkSelectedReaction(
+            { account, userId },
+            target,
+            emojiName,
             checkSignal,
           );
-          const own = reactions.some(
-            (row) => row.userId === userId && row.emojiName === emojiName,
-          );
-          return { reactions, own };
         },
       } as const;
     }

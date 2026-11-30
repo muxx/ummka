@@ -778,8 +778,11 @@ export async function openAccountRestConnection(
     ) {
       queueReactionReads(addresses, scope);
     },
-    refreshAcknowledgedPostReactions(address: PostReactionAddress) {
-      queueReactionReads([address], accountLifetime.signal, true);
+    refreshAcknowledgedPostReactions(
+      address: PostReactionAddress,
+      settled?: (published: boolean) => void,
+    ) {
+      queueReactionReads([address], accountLifetime.signal, true, settled);
     },
     verifySelectedPostReactions(
       address: PostReactionAddress,
