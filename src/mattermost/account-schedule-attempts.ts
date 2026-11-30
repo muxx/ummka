@@ -31,6 +31,11 @@ type Confirmation =
   | { kind: "confirmed"; draft: ComposerDraft | null }
   | { kind: "changed" };
 
+type Verification = {
+  attempt: ScheduleAttempt;
+  mayRecordMissing: boolean;
+};
+
 type RestSchedule = Pick<
   ReturnType<typeof accountScheduledPosts>,
   "createScheduledPost" | "readScheduledPosts"
@@ -171,10 +176,19 @@ export function accountScheduleAttempts(
         ) {
           return whileOpen(async (active) => {
             active.throwIfAborted();
-            const attempt = await readAttempt(location);
+            const address = target(location);
+            const check = await invoke<Verification | null>(
+              "begin_schedule_verification",
+              {
+                rid,
+                teamId: location.teamId,
+                address,
+                id: expectedId,
+              },
+            );
             active.throwIfAborted();
-            if (!attempt || attempt.id !== expectedId)
-              return { kind: "changed" } as const;
+            if (!check) return { kind: "changed" } as const;
+            const { attempt, mayRecordMissing } = check;
             const groups = await scheduled.readScheduledPosts(
               attempt.includeDirectChannels ? location.teamId : attempt.teamId,
               attempt.includeDirectChannels,
@@ -197,8 +211,9 @@ export function accountScheduleAttempts(
               {
                 rid,
                 teamId: location.teamId,
-                address: target(location),
+                address,
                 id: expectedId,
+                mayRecordMissing,
               },
             );
             return missing

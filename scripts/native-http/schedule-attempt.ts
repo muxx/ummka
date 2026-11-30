@@ -38,7 +38,7 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
         running = false;
         finished = true;
       } else {
-        assert(running && ["first", "late", "next"].includes(name));
+        assert(running && ["first", "empty", "late", "next"].includes(name));
         events.emit(`release-schedule-attempt-${name}`);
       }
     },
@@ -87,13 +87,17 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
             reply(res, []);
             break;
           case 2:
-            reply(res, [{ ...posts[0], id: "f".repeat(26) }]);
+            await wait("empty");
+            reply(res, []);
             break;
           case 3:
+            reply(res, [{ ...posts[0], id: "f".repeat(26) }]);
+            break;
+          case 4:
             await wait("late");
             reply(res, [posts[0]]);
             break;
-          case 4:
+          case 5:
             assert(posts[1]);
             reply(res, posts);
             break;
@@ -107,6 +111,7 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
       assert(finished, "Missing the signed schedule attempt scenario");
       assert.deepEqual(sequence, [
         "POST first",
+        "GET",
         "GET",
         "GET",
         "GET",

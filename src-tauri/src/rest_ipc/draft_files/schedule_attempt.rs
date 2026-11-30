@@ -4,7 +4,7 @@ use crate::{
         HistoryError, draft_membership,
         schedule_attempt::{
             ScheduleAttempt, ScheduleConfirmation, ScheduleReceipt, ScheduleReservation,
-            ScheduleSource,
+            ScheduleSource, ScheduleVerification,
         },
     },
     rest_ipc::{exchange::ExchangeError, server_drafts::DraftAddress as ReadAddress},
@@ -176,12 +176,34 @@ pub(crate) fn release_schedule_dispatch<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn begin_schedule_verification<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    team_id: String,
+    address: ReadAddress,
+    id: String,
+) -> Result<Option<ScheduleVerification>, DraftFilesError> {
+    account(&webview, rid)?
+        .with_history(&webview.state::<AccountSessions>(), move |history| {
+            history.begin_schedule_verification(
+                &team_id,
+                &address.channel_id,
+                address.root_id.as_deref(),
+                &id,
+            )
+        })
+        .await
+        .map_err(DraftFilesError::from)
+}
+
+#[tauri::command]
 pub(crate) async fn record_schedule_attempt_missing<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     team_id: String,
     address: ReadAddress,
     id: String,
+    may_record_missing: bool,
 ) -> Result<Option<ScheduleAttempt>, DraftFilesError> {
     let account = account(&webview, rid)?;
     let connection = account.clone();
@@ -192,6 +214,7 @@ pub(crate) async fn record_schedule_attempt_missing<R: Runtime>(
                 &address.channel_id,
                 address.root_id.as_deref(),
                 &id,
+                may_record_missing,
                 || {
                     connection
                         .open_resources()

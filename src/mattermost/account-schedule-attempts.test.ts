@@ -30,6 +30,7 @@ const attempt: ScheduleAttempt = {
   checkedMissing: false,
 };
 const checked = { ...attempt, checkedMissing: true };
+const verification = { attempt, mayRecordMissing: true };
 const prepared = {
   kind: "ready",
   attempt,
@@ -105,9 +106,9 @@ test("reads an unknown receipt using its original ID and never sends a second PO
     .mockResolvedValueOnce(undefined)
     .mockResolvedValueOnce(attempt)
     .mockResolvedValueOnce({ kind: "existing", attempt })
-    .mockResolvedValueOnce(attempt)
+    .mockResolvedValueOnce(verification)
     .mockResolvedValueOnce(checked)
-    .mockResolvedValueOnce(attempt)
+    .mockResolvedValueOnce(verification)
     .mockResolvedValueOnce({
       kind: "confirmed",
       draft: { message: "", revision: "bb".repeat(16) },
@@ -235,7 +236,10 @@ test("a personal attempt uses the current visible team for the signed global dir
   const currentTeam = "m".repeat(26);
   const location = { ...selection.location, teamId: currentTeam };
   ipc
-    .mockResolvedValueOnce({ ...attempt, includeDirectChannels: true })
+    .mockResolvedValueOnce({
+      ...verification,
+      attempt: { ...attempt, includeDirectChannels: true },
+    })
     .mockResolvedValueOnce({ kind: "confirmed", draft: null });
   http.mockResolvedValueOnce(
     Response.json({
@@ -267,8 +271,8 @@ test("an explicit new time sends a new ID after the signed empty read and ignore
   const mark = vi.fn();
   ipc.mockImplementation(async (command, args) => {
     switch (command) {
-      case "read_schedule_attempt":
-        return attempt;
+      case "begin_schedule_verification":
+        return verification;
       case "record_schedule_attempt_missing":
         mark(args);
         return checked;
@@ -299,6 +303,7 @@ test("an explicit new time sends a new ID after the signed empty read and ignore
     teamId: team,
     address: { channelId: channel, rootId: thread },
     id: identifier,
+    mayRecordMissing: true,
   });
   expect(http).toHaveBeenCalledOnce();
   const previous = window.verifyScheduleAttempt(selection.location, identifier);

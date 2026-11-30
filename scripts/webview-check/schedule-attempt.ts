@@ -24,6 +24,16 @@ export async function checkScheduleAttempt(
   const firstFiles = await first.openDraftFileWorkspace();
   const secondFiles = await second.openDraftFileWorkspace();
   const location = attemptLocation;
+  function waitForRequest(name: string, operation: Promise<{ kind: string }>) {
+    return Promise.race([
+      observe("received", name),
+      operation.then((result) => {
+        throw Error(
+          `Signed schedule request ${name} finished early: ${result.kind}`,
+        );
+      }),
+    ]);
+  }
   try {
     const start = await first.readDraft(location);
     const { draft: original } = await first.saveDraft({
@@ -39,7 +49,7 @@ export async function checkScheduleAttempt(
     };
     await observe("schedule-attempt", "start");
     const pending = firstFiles.scheduleDraft(selection);
-    await observe("received", "schedule-attempt-first");
+    await waitForRequest("schedule-attempt-first", pending);
     const id = (await second.readScheduleAttempt(location))?.id;
     check(id, "No committed ID before first POST");
     const whileSending = await secondFiles.verifyScheduleAttempt(location, id);
@@ -59,6 +69,8 @@ export async function checkScheduleAttempt(
         "A different deadline invented a second POST while the first was live",
       );
     }
+    const startedWhileSending = secondFiles.verifyScheduleAttempt(location, id);
+    await waitForRequest("schedule-attempt-empty", startedWhileSending);
     await observe("schedule-attempt", "first");
     const lost = await pending;
     check(
@@ -67,6 +79,14 @@ export async function checkScheduleAttempt(
     );
     await firstFiles.close();
     await first.close();
+
+    await observe("schedule-attempt", "empty");
+    const delayedEmpty = await startedWhileSending;
+    check(
+      delayedEmpty.kind === "unconfirmed" &&
+        !delayedEmpty.attempt.checkedMissing,
+      "An empty read started during the first POST was treated as a fresh check",
+    );
 
     const retained = await second.readScheduleAttempt(location);
     check(
@@ -79,7 +99,7 @@ export async function checkScheduleAttempt(
       "Similar row was accepted or could not explicitly choose a new time",
     );
     const late = secondFiles.verifyScheduleAttempt(location, id);
-    await observe("received", "schedule-attempt-late");
+    await waitForRequest("schedule-attempt-late", late);
     const { draft: next } = await second.saveDraft({
       ...location,
       expectedRevision: original.revision,
@@ -91,7 +111,7 @@ export async function checkScheduleAttempt(
       scheduledAt: selection.scheduledAt + 60_000,
       replaceMissingId: id,
     });
-    await observe("received", "schedule-attempt-next");
+    await waitForRequest("schedule-attempt-next", replacement);
     const nextAttempt = await second.readScheduleAttempt(location);
     check(
       nextAttempt && nextAttempt.id !== id,

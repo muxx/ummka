@@ -101,6 +101,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::draft_files::schedule_attempt::read_schedule_attempt,
             rest_ipc::draft_files::schedule_attempt::reserve_schedule_attempt,
             rest_ipc::draft_files::schedule_attempt::release_schedule_dispatch,
+            rest_ipc::draft_files::schedule_attempt::begin_schedule_verification,
             rest_ipc::draft_files::schedule_attempt::record_schedule_attempt_missing,
             rest_ipc::draft_files::schedule_attempt::confirm_schedule_attempt,
             rest_ipc::draft_files::schedule_attempt::refuse_schedule_attempt,

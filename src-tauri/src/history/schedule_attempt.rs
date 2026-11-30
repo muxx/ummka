@@ -29,6 +29,13 @@ pub(crate) struct ScheduleAttempt {
     pub checked_missing: bool,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ScheduleVerification {
+    pub attempt: ScheduleAttempt,
+    pub may_record_missing: bool,
+}
+
 struct StoredAttempt {
     attempt: ScheduleAttempt,
     revision: Option<String>,
@@ -291,12 +298,39 @@ impl AccountHistory {
         Ok(reservation)
     }
 
+    pub(crate) fn begin_schedule_verification(
+        &mut self,
+        team: &str,
+        channel: &str,
+        root: Option<&str>,
+        id: &str,
+    ) -> Result<Option<ScheduleVerification>, HistoryError> {
+        let Some(attempt) = self
+            .read_schedule_attempt(team, channel, root)?
+            .filter(|attempt| attempt.id == id)
+        else {
+            return Ok(None);
+        };
+        let may_record_missing = schedule_dispatch(
+            &self.database.directory,
+            &self.owner.account,
+            channel,
+            root.unwrap_or_default(),
+        )?
+        .is_some();
+        Ok(Some(ScheduleVerification {
+            attempt,
+            may_record_missing,
+        }))
+    }
+
     pub(crate) fn record_schedule_attempt_missing<G>(
         &mut self,
         team: &str,
         channel: &str,
         root: Option<&str>,
         id: &str,
+        may_record_missing: bool,
         claim: impl FnOnce() -> Result<G, HistoryError>,
     ) -> Result<Option<ScheduleAttempt>, HistoryError> {
         let root = drafts::root_key(channel, root)?;
@@ -319,7 +353,7 @@ impl AccountHistory {
                     if attempt.id != id {
                         return Ok((None, claim, None));
                     }
-                    let dispatch = if attempt.checked_missing {
+                    let dispatch = if attempt.checked_missing || !may_record_missing {
                         None
                     } else {
                         schedule_dispatch(&history, account, channel, root)?

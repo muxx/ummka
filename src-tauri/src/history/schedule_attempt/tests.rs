@@ -348,9 +348,22 @@ mod processes {
             .map(Result::unwrap)
             .find_map(|line| line.strip_prefix("Held schedule: ").map(str::to_owned))
             .expect("the first process reserved and committed but has not sent");
-        let mark_empty = |history: &mut AccountHistory| {
+        let begin = |history: &mut AccountHistory| {
             history
-                .record_schedule_attempt_missing(TEAM, CHANNEL, Some(THREAD), &id, || Ok(()))
+                .begin_schedule_verification(TEAM, CHANNEL, Some(THREAD), &id)
+                .unwrap()
+                .unwrap()
+        };
+        let mark_empty = |history: &mut AccountHistory, verification: ScheduleVerification| {
+            history
+                .record_schedule_attempt_missing(
+                    TEAM,
+                    CHANNEL,
+                    Some(THREAD),
+                    &verification.attempt.id,
+                    verification.may_record_missing,
+                    || Ok(()),
+                )
                 .unwrap()
                 .unwrap()
         };
@@ -359,7 +372,10 @@ mod processes {
             replace_missing_id: Some(&id),
             ..source(draft.revision.as_deref())
         };
-        let first = mark_empty(&mut parent);
+        let before_release = begin(&mut parent);
+        assert!(!before_release.may_record_missing);
+        let live_check = begin(&mut parent);
+        let first = mark_empty(&mut parent, live_check);
         assert!(!first.checked_missing);
         assert_eq!(first.id, id);
         for time in [TIME + 60_000, TIME + 120_000] {
@@ -372,7 +388,10 @@ mod processes {
 
         child.kill().unwrap();
         assert!(!child.wait().unwrap().success());
-        assert!(mark_empty(&mut parent).checked_missing);
+        assert!(!mark_empty(&mut parent, before_release).checked_missing);
+        let fresh = begin(&mut parent);
+        assert!(fresh.may_record_missing);
+        assert!(mark_empty(&mut parent, fresh).checked_missing);
         assert!(matches!(
             parent.reserve_schedule_attempt(replace(TIME), || Ok(())).unwrap(),
             ScheduleReservation::Existing { attempt } if attempt.id == id

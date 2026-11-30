@@ -145,6 +145,7 @@ export function webviewServers(
     "schedule-old-team",
     "schedule-cancelled",
     "schedule-attempt-first",
+    "schedule-attempt-empty",
     "schedule-attempt-late",
     "schedule-attempt-next",
     "synced-draft-user-abort",
