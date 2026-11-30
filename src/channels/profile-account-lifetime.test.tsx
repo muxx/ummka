@@ -20,6 +20,9 @@ import { observeVisiblePerson } from "./visible-person-observation.ts";
 vi.mock("../mattermost/device-launch.ts", () => ({
   getDeviceLaunchContext: vi.fn(),
 }));
+vi.mock("@tauri-apps/api/app", () => ({
+  onBackButtonPress: vi.fn(async () => ({ unregister: () => {} })),
+}));
 vi.mock("../mattermost/native-rest.ts", async (actual) => ({
   ...(await actual<typeof import("../mattermost/native-rest.ts")>()),
   openAccountRestConnection: vi.fn(),
