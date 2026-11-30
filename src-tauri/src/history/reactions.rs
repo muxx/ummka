@@ -188,6 +188,9 @@ const CONFIRMED: &str = "SELECT reactions FROM history_post WHERE id=?1 AND chan
 const DIRTY: &str =
     "SELECT reaction_event_observation FROM history_post WHERE id=?1 AND channel_id=?2
        AND reaction_event_observation > coalesce(reaction_observation,0)";
+const EXISTS: &str = "SELECT 1 FROM history_post WHERE id=?1 AND channel_id=?2";
+const INVALIDATE: &str =
+    "UPDATE history_post SET reaction_event_observation=?3 WHERE id=?1 AND channel_id=?2";
 
 fn dirty_event(
     tx: &Transaction<'_>,
@@ -204,61 +207,81 @@ impl AccountHistory {
         &mut self,
         changes: Vec<PostReactionAddress>,
     ) -> Result<Vec<PostReactionAddress>, HistoryError> {
-        self.database.access(&self.owner, TransactionBehavior::Immediate, |tx| {
-            let mut existing = tx.prepare_cached(
-                "SELECT 1 FROM history_post WHERE id=?1 AND channel_id=?2",
-            )?;
-            let mut marked = Vec::new();
-            let mut seen = HashSet::new();
-            for address in changes {
-                if !seen.insert(address.clone()) || departure::is_departed(tx, &address.channel_id)? {
-                    continue;
+        self.database
+            .access(&self.owner, TransactionBehavior::Immediate, |tx| {
+                let mut existing = tx.prepare_cached(EXISTS)?;
+                let mut marked = Vec::new();
+                let mut seen = HashSet::new();
+                for address in changes {
+                    if !seen.insert(address.clone())
+                        || departure::is_departed(tx, &address.channel_id)?
+                    {
+                        continue;
+                    }
+                    if existing.exists(params![address.post_id, address.channel_id])? {
+                        marked.push(address);
+                    }
                 }
-                if existing.exists(params![address.post_id, address.channel_id])? {
-                    marked.push(address);
+                if !marked.is_empty() {
+                    let order = reserve_observation(tx)?;
+                    let mut write = tx.prepare_cached(INVALIDATE)?;
+                    for address in &marked {
+                        write.execute(params![address.post_id, address.channel_id, order])?;
+                    }
                 }
-            }
-            if !marked.is_empty() {
-                let order = reserve_observation(tx)?;
-                let mut write = tx.prepare_cached(
-                    "UPDATE history_post SET reaction_event_observation=?3 WHERE id=?1 AND channel_id=?2",
-                )?;
-                for address in &marked {
-                    write.execute(params![address.post_id, address.channel_id, order])?;
-                }
-            }
-            Ok(marked)
-        })
+                Ok(marked)
+            })
     }
 
     pub(crate) fn begin_live_reaction_load(
         &mut self,
         address: PostReactionAddress,
+        exact: bool,
     ) -> Result<ReactionRead<ReactionLoad>, HistoryError> {
         if !is_mattermost_id(&address.post_id) || !is_mattermost_id(&address.channel_id) {
             return Err(HistoryError::InvalidPost);
         }
-        self.database
-            .access(&self.owner, TransactionBehavior::Deferred, |tx| {
-                if departure::is_departed(tx, &address.channel_id)? {
+        let transaction = if exact {
+            TransactionBehavior::Immediate
+        } else {
+            TransactionBehavior::Deferred
+        };
+        self.database.access(&self.owner, transaction, |tx| {
+            if departure::is_departed(tx, &address.channel_id)? {
+                return Ok(ReactionRead::Unavailable);
+            }
+            let event = if exact {
+                let ids = params![address.post_id, address.channel_id];
+                if !tx.prepare_cached(EXISTS)?.exists(ids)? {
                     return Ok(ReactionRead::Unavailable);
                 }
-                let Some(event) = dirty_event(tx, &address.post_id, &address.channel_id)? else {
-                    return Ok(
-                        match read_confirmed(tx, &address.post_id, &address.channel_id)? {
-                            Some(snapshot) => ReactionRead::Confirmed { snapshot },
-                            None => ReactionRead::Unavailable,
-                        },
-                    );
-                };
-                Ok(ReactionRead::Needed {
-                    load: ReactionLoad {
-                        owner: self.owner.clone(),
-                        address,
-                        event,
+                // A pending event read may predate the confirmed action.
+                let event = reserve_observation(tx)?;
+                tx.prepare_cached(INVALIDATE)?.execute(params![
+                    address.post_id,
+                    address.channel_id,
+                    event
+                ])?;
+                Some(event)
+            } else {
+                dirty_event(tx, &address.post_id, &address.channel_id)?
+            };
+            let Some(event) = event else {
+                return Ok(
+                    match read_confirmed(tx, &address.post_id, &address.channel_id)? {
+                        Some(snapshot) => ReactionRead::Confirmed { snapshot },
+                        None => ReactionRead::Unavailable,
                     },
-                })
+                );
+            };
+            Ok(ReactionRead::Needed {
+                load: ReactionLoad {
+                    owner: self.owner.clone(),
+                    address,
+                    event,
+                },
             })
+        })
     }
 
     pub(crate) fn store_live_reactions(
