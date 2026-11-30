@@ -244,6 +244,10 @@ export function webviewServers(
     },
     async () => {
       assert(androidIme, "The workspace needs the native keyboard driver");
+      await androidIme.docked();
+    },
+    async () => {
+      assert(androidIme, "The workspace needs the native keyboard driver");
       await androidIme.inspect();
     },
   );
