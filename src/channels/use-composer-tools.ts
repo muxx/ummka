@@ -1,10 +1,14 @@
 import {
   type KeyboardEvent,
   type RefObject,
+  useContext,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
+import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
 import type { ComposerEmojiHistoryAccount } from "./composer-emoji-history.ts";
 import {
@@ -12,6 +16,14 @@ import {
   type ComposerSelection,
   formatComposerSelection,
 } from "./composer-format.ts";
+import {
+  ComposerFormattingPreferences,
+  formattingIsBusy,
+  formattingNeedsRead,
+  unknownFormatting,
+} from "./composer-formatting-preferences.ts";
+
+const noFormattingSubscription = () => () => {};
 
 function readSelection(field: HTMLTextAreaElement): ComposerSelection {
   return [field.selectionStart, field.selectionEnd, field.selectionDirection];
@@ -24,6 +36,8 @@ export function useComposerTools({
   message,
   change,
   emojiAccount,
+  formattingKey,
+  online,
   disabled,
   readyFiles,
   linkLabel,
@@ -33,12 +47,25 @@ export function useComposerTools({
   message: string;
   change: (message: string, expected?: string) => boolean;
   emojiAccount: ComposerEmojiHistoryAccount;
+  formattingKey: FormattingBarContext;
+  online: boolean;
   disabled: boolean;
   readyFiles: boolean;
   linkLabel: string;
   submit: () => void;
 }) {
-  const [formatting, setFormatting] = useState(false);
+  const preferences = useContext(ComposerFormattingPreferences);
+  const snapshot = useSyncExternalStore(
+    preferences?.subscribe ?? noFormattingSubscription,
+    () => preferences?.snapshot(formattingKey) ?? unknownFormatting,
+  );
+  const [source] = useState(() => Symbol());
+  const formattingStatusId = useId();
+  const formattingBusy = formattingIsBusy(snapshot.attempt);
+  const formattingBlocked =
+    snapshot.hidden === null ||
+    formattingBusy ||
+    formattingNeedsRead(snapshot.attempt);
   const [preview, setPreview] = useState(false);
   const [emoji, setEmoji] = useState<{
     anchor: HTMLButtonElement;
@@ -84,11 +111,29 @@ export function useComposerTools({
     }
     focus.current = null;
   });
-  function toggleFormatting() {
-    if (disabled || preview) return;
+  function toggleFormatting(button: HTMLButtonElement) {
+    if (disabled || preview || formattingBlocked) return;
     remember();
-    setFormatting((open) => !open);
-    focusField();
+    button.focus({ preventScroll: true });
+    void preferences?.toggle(formattingKey, source, online);
+  }
+  function verifyFormatting(button: HTMLButtonElement) {
+    if (disabled || !formattingNeedsRead(snapshot.attempt)) return;
+    const input = field.current;
+    const shownPreview = previewRef.current;
+    button.focus({ preventScroll: true });
+    void preferences?.verify(formattingKey, source, online, () => {
+      if (document.activeElement !== button || !button.isConnected) return;
+      if (shownPreview?.isConnected) {
+        shownPreview.focus({ preventScroll: true });
+      } else if (
+        input?.isConnected &&
+        field.current === input &&
+        !input.hidden
+      ) {
+        input.focus({ preventScroll: true });
+      }
+    });
   }
   function togglePreview() {
     if (!preview && (disabled || !canPreview)) return;
@@ -197,7 +242,16 @@ export function useComposerTools({
     }
   }
   return {
-    formatting: formatting && !preview,
+    formatting: snapshot.hidden === false && !preview,
+    formattingUnknown: snapshot.hidden === null,
+    formattingAttempt: snapshot.attempt,
+    formattingStatusId,
+    formattingResult:
+      snapshot.announcement?.source === source ? snapshot.announcement : null,
+    formattingAnnouncement: snapshot.attempt?.source === source,
+    formattingBusy,
+    formattingBlocked,
+    verifyFormatting,
     preview,
     previewRef,
     canPreview,

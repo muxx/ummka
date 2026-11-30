@@ -19,6 +19,10 @@ import { projectTeamSidebar } from "../mattermost/team-sidebar.ts";
 import type { ComposerEmojiAccount } from "./ComposerEmojiPicker.tsx";
 import { channelDraftActions } from "./channel-draft-actions.ts";
 import { createComposerFileWorkspace } from "./composer-file-workspace.ts";
+import {
+  ComposerFormattingPreferences,
+  observeComposerFormatting,
+} from "./composer-formatting-preferences.ts";
 import { DraftComposer } from "./DraftComposer.tsx";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
 import type { ComposerCommandSource } from "./use-composer-command-suggestions.tsx";
@@ -131,7 +135,20 @@ const field = () =>
 test("format and preview return the source selection without saving or submitting on a view toggle", async () => {
   const { connection, rows } = storage();
   rows.set("A/", { message: "🎉 первая\nвторая", revision: "1" });
-  render(<DraftComposer {...inputs(connection)} />);
+  connection.readSavedComposerPreferences.mockResolvedValue({
+    formattingBarHidden: { post: true, comment: null, edit: null },
+  });
+  const update = vi.fn().mockResolvedValue("confirmed");
+  const preferences = observeComposerFormatting({
+    ...connection,
+    subscribeToWorkspacePreferences: () => () => {},
+    updateFormattingBarPreference: update,
+  });
+  render(
+    <ComposerFormattingPreferences value={preferences}>
+      <DraftComposer {...inputs(connection)} online />
+    </ComposerFormattingPreferences>,
+  );
   const message = await field();
   message.focus();
   message.setSelectionRange(0, 2, "backward");
@@ -144,7 +161,9 @@ test("format and preview return the source selection without saving or submittin
   ]).toEqual([2, 4, "backward"]);
   fireEvent.click(screen.getByRole("button", { name: "Форматирование" }));
   message.setSelectionRange(8, message.value.length, "forward");
-  fireEvent.click(screen.getByRole("button", { name: "Нумерованный список" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Нумерованный список" }),
+  );
   expect(message.value).toBe("1. **🎉** первая\n2. вторая");
   message.setSelectionRange(
     message.value.length - "вторая".length,
@@ -171,6 +190,12 @@ test("format and preview return the source selection without saving or submittin
   expect(message.value).toBe(marked);
   expect(rows.get("A/")).toBe(draft);
   expect(connection.submitDraft).not.toHaveBeenCalled();
+  expect(update).toHaveBeenCalledExactlyOnceWith(
+    "post",
+    false,
+    expect.any(AbortSignal),
+  );
+  preferences.close();
 });
 
 test("preview shows only ready files without transferring or submitting any attachment", async () => {

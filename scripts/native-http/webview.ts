@@ -34,6 +34,7 @@ import { collectionWindowFixture } from "./collection-window.ts";
 import { composerFilePickerFixture } from "./composer-file-picker.ts";
 import { customEmojiCatalogFixture } from "./custom-emoji-catalog.ts";
 import { draftWorkspaceFixture } from "./draft-workspace.ts";
+import { formattingPreferencesFixture } from "./formatting-preferences.ts";
 import { respondToGroupAssociations } from "./group-associations.ts";
 import { respondToGroupAudience } from "./group-audience.ts";
 import { respondToHistory } from "./history.ts";
@@ -889,6 +890,7 @@ export function webviewServers(
     "/original-restart/api/v4/config/client?format=old";
   let originalNetworkAvailable = true;
   const ownPresence = ownPresenceFixture(userId);
+  const formattingPreferences = formattingPreferencesFixture();
   const emojiCatalog = customEmojiCatalogFixture();
   const originalAcquisition = originalAcquisitionServer();
   const viewer = originalViewerServer();
@@ -923,6 +925,7 @@ export function webviewServers(
       return;
     }
     const url = new URL(req.url ?? "/", "https://localhost");
+    if (await formattingPreferences(req, res, url)) return;
     if (await syncedDrafts.handle(req, res, url)) return;
     if (draftEvents.handle(req, res, url)) return;
     const desktopExport =

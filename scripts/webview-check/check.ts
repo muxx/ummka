@@ -15,6 +15,7 @@ import { checkDestinationConsent } from "./destination-consent.tsx";
 import { checkEntryWindow } from "./entry-window.tsx";
 import { beginExchanges, finishExchangesAfterReload } from "./exchanges.ts";
 import { androidFixtureStep, fixtureStep } from "./fixture-step.ts";
+import { checkDesktopFormattingPreferences } from "./formatting-preferences.tsx";
 import { checkDesktopFormatting, checkGeneratedRequests } from "./generated.ts";
 import { checkNotificationSoundAssets } from "./notification-sounds.ts";
 import { checkPaletteSurfaces } from "./palette.ts";
@@ -104,6 +105,17 @@ async function checkResources() {
     await checkDesktopFormatting(
       scenario === "formatting-320" ? 320 : 820,
       ports[1],
+    );
+    location.replace(`/ipc-result.html?${scenario}`);
+    return;
+  }
+  if (
+    scenario === "formatting-preferences" ||
+    scenario === "formatting-preferences-cold"
+  ) {
+    await checkDesktopFormattingPreferences(
+      ports[0],
+      scenario === "formatting-preferences-cold",
     );
     location.replace(`/ipc-result.html?${scenario}`);
     return;

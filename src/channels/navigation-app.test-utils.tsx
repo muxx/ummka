@@ -85,6 +85,7 @@ export function fixture({
   homeName = "Home",
   initialTeam = winter,
   preferences = sidebarPreferences(user, []),
+  readFormatting,
   launch,
 }: {
   collapsed?: boolean;
@@ -98,6 +99,7 @@ export function fixture({
   homeName?: string;
   initialTeam?: string | null;
   preferences?: ReturnType<typeof sidebarPreferences>;
+  readFormatting?: Account["readSavedComposerPreferences"];
   launch?: typeof getDeviceLaunchContext;
 } = {}) {
   const serverUrl = "https://example.test";
@@ -243,6 +245,17 @@ export function fixture({
       publishWorkspacePreferences();
       return true;
     }),
+    readSavedComposerPreferences: vi.fn<
+      Account["readSavedComposerPreferences"]
+    >(
+      readFormatting ??
+        (async () => ({
+          formattingBarHidden: { post: null, comment: null, edit: null },
+        })),
+    ),
+    refreshComposerPreferences: vi.fn<Account["refreshComposerPreferences"]>(),
+    updateFormattingBarPreference:
+      vi.fn<Account["updateFormattingBarPreference"]>(),
     subscribeToWorkspacePreferences: vi.fn((listener: () => void) => {
       workspacePreferenceListeners.add(listener);
       return () => {

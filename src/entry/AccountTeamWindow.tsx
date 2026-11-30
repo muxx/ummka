@@ -13,6 +13,10 @@ import {
   type ChannelBookmarkWrites,
   createChannelBookmarkWrites,
 } from "../channels/channel-bookmark-writes.ts";
+import {
+  ComposerFormattingPreferences,
+  observeComposerFormatting,
+} from "../channels/composer-formatting-preferences.ts";
 import { directConversationNavigation } from "../channels/direct-conversation-navigation.ts";
 import { groupConversationNavigation } from "../channels/group-conversation-navigation.ts";
 import { inspectConversationTarget } from "../channels/inspect-conversation-target.ts";
@@ -196,6 +200,9 @@ function AccountWindow({
   const [needsTeam, setNeedsTeam] = useState<SystemPostRequest | null>(null);
   const picker = systemPost !== undefined && needsTeam === systemPost;
   const connection = useRef<Connection | null>(null);
+  const formatting = useRef<ReturnType<
+    typeof observeComposerFormatting
+  > | null>(null);
   const [bookmarkWrites] = useState(createChannelBookmarkWrites);
   const readScope = useRef<AccountThreadReads | null>(null);
   const exiting = useRef<"working" | "cleanup" | null>(null);
@@ -267,7 +274,12 @@ function AccountWindow({
     const { signal } = controller;
     let acquired: Connection | null = null;
     let initial: JoinedTeams | null | undefined;
+    function stopFormatting() {
+      formatting.current?.close();
+      formatting.current = null;
+    }
     function withdraw() {
+      stopFormatting();
       bookmarkWrites.abort();
       readScope.current?.close();
       readScope.current = null;
@@ -311,6 +323,7 @@ function AccountWindow({
           return;
         }
         connection.current = acquired;
+        formatting.current = observeComposerFormatting(acquired);
         readScope.current = threadReads.bind(serverUrl, userId, acquired);
         initial = await read(acquired);
       } catch (error) {
@@ -422,6 +435,7 @@ function AccountWindow({
       window.removeEventListener("online", reconnect);
       invalidation.current = null;
       controller.abort();
+      stopFormatting();
       bookmarkWrites.abort();
       readScope.current?.close();
       readScope.current = null;
@@ -819,35 +833,37 @@ function AccountWindow({
   if (selected && connection.current && readScope.current && !picker) {
     return (
       <ChannelEventTargetContext.Provider value={events}>
-        {children({
-          serverUrl,
-          userId,
-          team: selected,
-          connection: connection.current,
-          commandCatalog:
-            catalog?.owner === connection.current &&
-            catalog.teamId === selected.id
-              ? catalog.rows
-              : null,
-          bookmarkWrites,
-          threadReads: readScope.current,
-          online,
-          policy,
-          sessionIssue,
-          exit: { cleanup, run: runExit },
-          directoryNotice: notice,
-          directoryCode,
-          teamChoice: {
-            teams: orderJoinedTeams(teams, language),
-            select: (team) =>
-              choose(team, {
-                kind: "workspace",
-                onAccepted: captureTeamChange(team.id),
-              }),
-          },
-          messages,
-          systemPost,
-        })}
+        <ComposerFormattingPreferences value={formatting.current}>
+          {children({
+            serverUrl,
+            userId,
+            team: selected,
+            connection: connection.current,
+            commandCatalog:
+              catalog?.owner === connection.current &&
+              catalog.teamId === selected.id
+                ? catalog.rows
+                : null,
+            bookmarkWrites,
+            threadReads: readScope.current,
+            online,
+            policy,
+            sessionIssue,
+            exit: { cleanup, run: runExit },
+            directoryNotice: notice,
+            directoryCode,
+            teamChoice: {
+              teams: orderJoinedTeams(teams, language),
+              select: (team) =>
+                choose(team, {
+                  kind: "workspace",
+                  onAccepted: captureTeamChange(team.id),
+                }),
+            },
+            messages,
+            systemPost,
+          })}
+        </ComposerFormattingPreferences>
         {messageDialog}
       </ChannelEventTargetContext.Provider>
     );

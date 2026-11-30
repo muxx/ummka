@@ -675,6 +675,7 @@ function ThreadContent({
           addressed={row.id === post.id}
           focusable
           inThread
+          threadInbox={Boolean(inboxWindow)}
           locale={locale}
           time={time.clock}
           menuDate={time}
@@ -725,6 +726,7 @@ function ThreadContent({
               <TimelinePost
                 post={ownRoot.post}
                 inThread
+                threadInbox={Boolean(inboxWindow)}
                 locale={locale}
                 time={time.clock}
                 menuDate={time}
@@ -748,6 +750,7 @@ function ThreadContent({
             <TimelinePost
               post={root}
               inThread
+              threadInbox={Boolean(inboxWindow)}
               locale={locale}
               time={time.clock}
               menuDate={time}

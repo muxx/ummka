@@ -106,6 +106,9 @@ test.each([true, false])(
       readJoinedTeams: async () => ({ teams: [], selectedTeam: null }),
       refreshJoinedTeams: async () => true,
       subscribeToWorkspacePreferences: () => () => {},
+      readSavedComposerPreferences: async () => ({
+        formattingBarHidden: { post: null, comment: null, edit: null },
+      }),
       readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
       readWorkspaceSettings: async () => ({ preferences: null, server: null }),
       refreshWorkspaceServerPolicy: async () => false,
@@ -148,6 +151,9 @@ test("the empty first choice returns from saved servers to the same account and 
     readJoinedTeams: async () => ({ teams: [], selectedTeam: null }),
     refreshJoinedTeams: async () => true,
     subscribeToWorkspacePreferences: () => () => {},
+    readSavedComposerPreferences: async () => ({
+      formattingBarHidden: { post: null, comment: null, edit: null },
+    }),
     readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
     readWorkspaceSettings: async () => ({ preferences: null, server: null }),
     refreshWorkspaceServerPolicy: async () => false,
@@ -254,6 +260,9 @@ test.each([true, false])(
       readJoinedTeams: async () => ({ teams: [], selectedTeam: null }),
       refreshJoinedTeams: async () => true,
       subscribeToWorkspacePreferences: () => () => {},
+      readSavedComposerPreferences: async () => ({
+        formattingBarHidden: { post: null, comment: null, edit: null },
+      }),
       readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
       readWorkspaceSettings: async () => ({ preferences: null, server: null }),
       refreshWorkspaceServerPolicy: async () => false,
@@ -644,6 +653,9 @@ function offlineWorkspace() {
     readStoredCommandCatalog: vi.fn().mockResolvedValue(null),
     refreshJoinedTeams: vi.fn(),
     subscribeToWorkspacePreferences: vi.fn(() => () => {}),
+    readSavedComposerPreferences: async () => ({
+      formattingBarHidden: { post: null, comment: null, edit: null },
+    }),
     close: vi.fn().mockResolvedValue(undefined),
   };
   vi.mocked(openAccountRestConnection).mockResolvedValue(
