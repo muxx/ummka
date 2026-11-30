@@ -8279,7 +8279,6 @@ test.skipIf(!isAndroid && !usesMacOSOverlay)(
     };
     const account = mount(true, true, {
       directDesign: true,
-      directProfile: channelProfile({ id: foreign, username: "hidden-peer" }),
       workingDrafts: {
         readWorkingDrafts: async () => ({
           kind: "list",
@@ -8302,6 +8301,18 @@ test.skipIf(!isAndroid && !usesMacOSOverlay)(
         adoptWorkingServerDraft: vi.fn(),
       },
     });
+    const peer = channelProfile({ id: foreign, username: "hidden-peer" });
+    account.readSavedProfiles.mockImplementation(async ({ ids }) =>
+      ids.includes(foreign)
+        ? {
+            profiles: { [foreign]: peer },
+            usernames: { "hidden-peer": foreign },
+          }
+        : { profiles: {}, usernames: {} },
+    );
+    account.refreshSavedProfiles.mockImplementation(async ({ ids }) =>
+      ids.includes(foreign) ? [peer] : [],
+    );
     account.readDraft.mockImplementation(async ({ channelId }) => ({
       message: channelId === design ? direct.message : "",
       revision: "d1",
@@ -8316,8 +8327,17 @@ test.skipIf(!isAndroid && !usesMacOSOverlay)(
     const draftsEntry = await screen.findByRole("button", { name: /^Drafts/ });
     await waitFor(() => expect(draftsEntry.textContent).toBe("Drafts1"));
     fireEvent.click(draftsEntry);
+    expect(
+      account.refreshSavedProfiles.mock.calls.some(([query]) =>
+        query.ids.includes(foreign),
+      ),
+    ).toBe(false);
     fireEvent.click(
-      await screen.findByRole("button", { name: /Private draft/ }),
+      await screen.findByRole("button", { name: /hidden-peer.*Private draft/ }),
+    );
+    expect(account.refreshSavedProfiles).toHaveBeenCalledWith(
+      expect.objectContaining({ ids: expect.arrayContaining([foreign]) }),
+      expect.any(AbortSignal),
     );
     const opened = await screen.findByDisplayValue("Private draft");
     expect(opened.tagName).toBe("TEXTAREA");

@@ -1118,13 +1118,19 @@ export function ChannelsWorkspace({
     online,
     sessionIssue,
   );
+  const visibleDraftRows = draftVisible
+    ? workingDraftsView.state.value?.drafts
+    : undefined;
   const profileQuery = useMemo(() => {
+    const visibleRooms = new Set(resultChannelIds);
+    for (const row of visibleDraftRows ?? []) visibleRooms.add(row.channelId);
+    if (draftAddress) visibleRooms.add(draftAddress.channelId);
     const query = workspaceProfileQuery(
       userId,
       current,
       settings,
       timeline.page,
-      resultChannelIds,
+      visibleRooms,
     );
     const ids = new Set(query.ids);
     if (inbox.visible) {
@@ -1162,6 +1168,8 @@ export function ChannelsWorkspace({
     resultItems,
     missingRooms,
     extraRooms,
+    visibleDraftRows,
+    draftAddress,
   ]);
   const saved = useWorkspaceProfiles(
     connection,
