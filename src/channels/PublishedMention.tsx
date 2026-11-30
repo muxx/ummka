@@ -111,13 +111,13 @@ export function PublishedMention({
   const rememberSource = useCallback((element: HTMLElement | null) => {
     source.current = element;
   }, []);
-  const { open, card, sourceDenied } = useProfileTrigger(
+  const { open, card, sourceDenied, retainSource } = useProfileTrigger(
     person?.id,
-    interactive && profiles?.online ? profiles : null,
+    interactive ? profiles : null,
     locale,
-    { text: node.text, element: source },
+    { key: node.text, element: source, anchored: true },
   );
-  let content = sourceDenied ? (
+  let content = retainSource ? (
     <span ref={rememberSource} tabIndex={-1}>
       {node.text}
     </span>
@@ -141,6 +141,8 @@ export function PublishedMention({
           className="published-mention"
           data-kind={target.kind}
           data-self={person?.id === scope.userId || undefined}
+          ref={retainSource ? rememberSource : undefined}
+          tabIndex={retainSource ? -1 : undefined}
         >
           {person ? (
             <MentionLabel

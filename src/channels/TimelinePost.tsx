@@ -1,4 +1,10 @@
-import { type ReactNode, useContext, useMemo } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useContext,
+  useMemo,
+  useRef,
+} from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
@@ -254,10 +260,20 @@ export function TimelinePost({
       : stored;
   const person = author(post.userId);
   const workspaceProfiles = useContext(PublishedMentionProfiles);
-  const { open: openProfile, card: authorCard } = useProfileTrigger(
+  const postElement = useRef<HTMLElement>(null);
+  const authorElement = useRef<HTMLElement>(null);
+  const rememberAuthor = useCallback((element: HTMLElement | null) => {
+    authorElement.current = element;
+  }, []);
+  const {
+    open: openProfile,
+    card: authorCard,
+    retainSource,
+  } = useProfileTrigger(
     !continuation && !post.outgoing ? person?.profile?.id : undefined,
     mentionProfiles === undefined ? workspaceProfiles : mentionProfiles,
     locale,
+    { key: post.userId, element: authorElement, fallback: postElement },
   );
   if (reading?.kind === "removed") return null;
   if (reading?.kind === "deleted" || reading?.kind === "unavailable") {
@@ -309,6 +325,7 @@ export function TimelinePost({
   return (
     <article
       className="timeline-post"
+      ref={postElement}
       data-post-id={post.id}
       data-post-version={
         !post.outgoing && post.cards?.length ? post.updateAt : undefined
@@ -343,6 +360,8 @@ export function TimelinePost({
       <div className="timeline-post-body">
         <header>
           <strong
+            ref={retainSource && !continuation ? rememberAuthor : undefined}
+            tabIndex={retainSource && !continuation ? -1 : undefined}
             className={
               continuation ? "timeline-continuation-author" : undefined
             }
@@ -352,6 +371,7 @@ export function TimelinePost({
                 type="button"
                 className="timeline-author-profile"
                 aria-haspopup="dialog"
+                ref={rememberAuthor}
                 onClick={(event) => openProfile(event.currentTarget)}
               >
                 {name}

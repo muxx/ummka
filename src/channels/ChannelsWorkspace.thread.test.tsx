@@ -387,6 +387,7 @@ function mount(
     refreshSavedProfiles: profileRefresh.read,
     refreshVisiblePerson: vi.fn<Connection["refreshVisiblePerson"]>(),
     readOwnProfileEditability: vi.fn<Connection["readOwnProfileEditability"]>(),
+    patchOwnProfileFields: vi.fn<Connection["patchOwnProfileFields"]>(),
     searchMentionGroups: vi.fn<Connection["searchMentionGroups"]>(async (q) =>
       (options.mentionGroups ?? [])
         .filter((name) => name.includes(q))
@@ -2015,6 +2016,94 @@ test.each(["dismiss", "change RID"] as const)(
   },
 );
 
+test("a denied author card stays open and Escape focuses the anonymous author", async () => {
+  const author = channelProfile({
+    id: foreign,
+    username: "warm-author",
+    firstName: "Visible Author",
+    position: "Confirmed author description",
+    updateAt: 100,
+  });
+  const account = mount(true, true, {
+    rootAuthor: foreign,
+    directProfile: author,
+  });
+  const held = deferred<typeof author>();
+  account.refreshVisiblePerson.mockReturnValueOnce(held.promise);
+  const source = await screen.findByRole("button", { name: "Visible Author" });
+  const row = source.closest("article");
+  if (!row) throw Error("Missing author row");
+  fireEvent.click(source);
+  const dialog = await screen.findByRole("dialog", { name: "Profile" });
+  const card = within(dialog);
+  await card.findByText(author.position);
+  card.getByRole("button", { name: "Send message" }).focus();
+  const denied = accountProfilesFor(account.lifetime).begin([author.id]);
+  act(() => denied.publish([author.id], () => undefined, "exact"));
+  denied.stop();
+  expect(dialog.isConnected).toBe(true);
+  const unavailable = card.getByRole("heading", {
+    name: "Profile unavailable",
+  });
+  expect(document.activeElement).toBe(unavailable);
+  expect(card.queryByText(author.position)).toBeNull();
+  expect(card.queryByRole("button", { name: "Send message" })).toBeNull();
+  await act(async () => held.resolve(author));
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(document.activeElement).toBe(within(row).getByText("Unknown user"));
+  expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+});
+
+test("a denied visit remains open when its confirmed account uses a different username", async () => {
+  const person = channelProfile({
+    id: foreign,
+    username: "release-helper",
+    position: "Original profile",
+    updateAt: 100,
+  });
+  const account = mount(true, true, {
+    rootAuthor: foreign,
+    contents: { message: "Review @release-helper." },
+    directProfile: person,
+  });
+  const held = deferred<typeof person>();
+  account.refreshVisiblePerson.mockReturnValueOnce(held.promise);
+  const source = await screen.findByRole("button", { name: "@release-helper" });
+  const row = source.closest("article");
+  if (!row) throw Error("Missing published mention row");
+  fireEvent.click(source);
+  const dialog = await screen.findByRole("dialog", { name: "Profile" });
+  const card = within(dialog);
+  card.getByRole("button", { name: "Send message" }).focus();
+  const authors = accountProfilesFor(account.lifetime);
+  const denied = authors.begin([person.id]);
+  act(() => denied.publish([person.id], () => undefined, "exact"));
+  denied.stop();
+  const unavailable = await card.findByRole("heading", {
+    name: "Profile unavailable",
+  });
+  const confirmed = authors.begin([person.id]);
+  act(() =>
+    confirmed.publish(
+      [person.id],
+      () => ({ ...person, username: "pipeline-builder", updateAt: 200 }),
+      "exact",
+    ),
+  );
+  confirmed.stop();
+  expect(dialog.isConnected).toBe(true);
+  expect(document.activeElement).toBe(unavailable);
+  expect(card.queryByRole("button", { name: "Send message" })).toBeNull();
+  await act(async () => held.resolve(person));
+  fireEvent.keyDown(window, { key: "Escape" });
+  const literal = within(row).getByText("@release-helper.", { exact: true });
+  expect(document.activeElement).toBe(literal);
+  expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+  expect(
+    within(row).queryByRole("button", { name: "@release-helper" }),
+  ).toBeNull();
+});
+
 test("denying a confirmed mention cannot open a shorter username", async () => {
   const exact = channelProfile({
     id: foreign,
@@ -2112,6 +2201,100 @@ test("the self mention uses the existing editor and Back returns to the invoking
   expect(document.activeElement).toBe(mention);
   expect(account.openRecipientConversation).not.toHaveBeenCalled();
 });
+
+test.each(["write", "check"] as const)(
+  "a self-mention's confirmed %s replaces the old fields before returning from the editor",
+  async (confirmation) => {
+    const own = channelProfile({
+      id: userId,
+      username: "reader",
+      firstName: "Morgan",
+      updateAt: 100,
+    });
+    const account = mount(true, true, {
+      contents: { message: "A note from @reader." },
+      directProfile: own,
+    });
+    const held = deferred<typeof own>();
+    account.refreshVisiblePerson.mockReturnValueOnce(held.promise);
+    const editable = {
+      id: own.id,
+      updateAt: 100,
+      authService: null,
+      username: own.username,
+      values: {
+        firstName: own.firstName,
+        lastName: "",
+        nickname: "",
+        position: "",
+      },
+      editability: {
+        firstName: "editable",
+        lastName: "editable",
+        nickname: "editable",
+        position: "editable",
+      },
+    } as const;
+    account.readOwnProfileEditability
+      .mockResolvedValueOnce(editable)
+      .mockResolvedValue({
+        ...editable,
+        updateAt: 200,
+        values: { ...editable.values, firstName: "Taylor" },
+      });
+    if (confirmation === "check")
+      account.patchOwnProfileFields.mockRejectedValueOnce(
+        new TypeError("Lost the write reply"),
+      );
+    else
+      account.patchOwnProfileFields.mockResolvedValue({
+        ...own,
+        firstName: "Taylor",
+        updateAt: 200,
+      });
+    fireEvent.click(await screen.findByRole("button", { name: /Morgan/u }));
+    const card = within(await screen.findByRole("dialog", { name: "Profile" }));
+    const edit = card.getByRole("button", { name: "Edit profile" });
+    await card.findByRole("heading", { name: "Morgan" });
+    fireEvent.click(edit);
+    const editor = within(
+      await screen.findByRole("dialog", { name: "Edit profile" }),
+    );
+    const first = editor.getByRole("textbox", { name: "First name" });
+    await waitFor(() => expect(first).toHaveProperty("value", "Morgan"));
+    fireEvent.change(first, { target: { value: "Taylor" } });
+    await act(async () =>
+      fireEvent.click(editor.getByRole("button", { name: "Save" })),
+    );
+    if (confirmation === "check")
+      await act(async () =>
+        fireEvent.click(await editor.findByRole("button", { name: "Check" })),
+      );
+    expect(screen.queryByRole("dialog", { name: "Edit profile" })).toBeNull();
+    expect(card.getByRole("heading", { name: "Taylor" })).toBeTruthy();
+    expect(document.activeElement).toBe(edit);
+    await act(async () => held.resolve(own));
+    expect(card.getByRole("heading", { name: "Taylor" })).toBeTruthy();
+    const newer = accountProfilesFor(account.lifetime).begin([own.id]);
+    act(() =>
+      newer.publish(
+        [own.id],
+        () => ({ ...own, firstName: "Casey", updateAt: 300 }),
+        "exact",
+      ),
+    );
+    newer.stop();
+    expect(card.getByRole("heading", { name: "Casey" })).toBeTruthy();
+    expect(account.refreshVisiblePerson).toHaveBeenCalledOnce();
+    expect(account.readOwnProfileEditability).toHaveBeenCalledTimes(
+      confirmation === "check" ? 2 : 1,
+    );
+    expect(account.patchOwnProfileFields).toHaveBeenCalledExactlyOnceWith(
+      { firstName: "Taylor" },
+      expect.any(AbortSignal),
+    );
+  },
+);
 
 test.each([false, true])(
   "a denied mention keeps only its existing card unavailable with a held send=%s",

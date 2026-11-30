@@ -7,7 +7,7 @@ import {
   type ChannelPermission,
   loadSystemPermission,
 } from "./channel-permissions.ts";
-import { isMattermostId } from "./model-fields.ts";
+import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 
 type Field = keyof PatchUserRequest;
 type Decision =
@@ -169,6 +169,7 @@ export async function prepareOwnProfileEditability(
     return (current: OwnProfilePolicy | undefined) => ({
       id: userId,
       username: username?.trim() ? username : null,
+      ...(isMattermostTime(own.updateAt, 1) && { updateAt: own.updateAt }),
       authService: auth,
       values,
       editability: fieldValues((field) =>

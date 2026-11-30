@@ -17,41 +17,49 @@ export type ProfileTriggerScope = {
   dialog: (element: HTMLDialogElement | null) => void;
 };
 
+type ProfileTriggerSource = {
+  key: string;
+  element: RefObject<HTMLElement | null>;
+  fallback?: RefObject<HTMLElement | null>;
+  anchored?: boolean;
+};
+
 export function useProfileTrigger(
   id: string | undefined,
   scope: ProfileTriggerScope | null,
   locale: EntryLanguage,
-  mentionSource?: { text: string; element: RefObject<HTMLElement | null> },
+  source?: ProfileTriggerSource,
 ) {
   const [opening, setOpening] = useState<{
     account: WorkspaceConnection;
     id: string;
     route: string;
     origin: HTMLButtonElement | null;
-    mentionText?: string;
+    key: string;
   }>();
+  const key = source?.key ?? id;
   const inScope =
     scope !== null &&
     !scope.account.lifetime.aborted &&
     opening?.account === scope.account &&
     opening.route === scope.route &&
-    opening.mentionText === mentionSource?.text;
-  // Only the already opened mention needs a focus destination after denial.
+    opening.key === key;
   const sourceDenied =
     inScope &&
-    mentionSource !== undefined &&
     authorsFor(opening.account).select([opening.id])().get(opening.id) === null;
-  const active =
-    inScope && (sourceDenied || (opening.id === id && opening.origin !== null))
-      ? opening
-      : undefined;
+  const canOpen =
+    scope && id && !sourceDenied && (!source?.anchored || scope.online);
+  const retainSource = inScope && !canOpen;
+  // The confirmed profile can vanish from its trigger before the dialog closes.
+  const active = inScope && opening.origin ? opening : undefined;
   useLayoutEffect(() => {
-    if (opening && !active) setOpening(undefined);
-  }, [opening, active]);
+    if (opening && !active && !retainSource) setOpening(undefined);
+  }, [opening, active, retainSource]);
   return {
     sourceDenied,
+    retainSource,
     open:
-      scope && id && !sourceDenied
+      canOpen && key
         ? (element: HTMLButtonElement) => {
             if (!scope.account.lifetime.aborted)
               setOpening({
@@ -59,7 +67,7 @@ export function useProfileTrigger(
                 id,
                 origin: element,
                 route: scope.route,
-                mentionText: mentionSource?.text,
+                key,
               });
           }
         : undefined,
@@ -70,9 +78,9 @@ export function useProfileTrigger(
           id={active.id}
           scope={scope}
           locale={locale}
-          mentionSource={mentionSource?.element}
+          source={source}
           onClose={() =>
-            setOpening(sourceDenied ? { ...active, origin: null } : undefined)
+            setOpening(retainSource ? { ...active, origin: null } : undefined)
           }
         />
       ) : null,
@@ -125,14 +133,14 @@ function ParticipantProfileDialog({
   id,
   scope,
   locale,
-  mentionSource,
+  source,
   onClose,
 }: {
   origin: HTMLButtonElement;
   id: string;
   scope: ProfileTriggerScope;
   locale: EntryLanguage;
-  mentionSource?: RefObject<HTMLElement | null>;
+  source?: ProfileTriggerSource;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -140,43 +148,62 @@ function ParticipantProfileDialog({
   const restore = useRef(false);
   const pressedBackdrop = useRef(false);
   const register = scope.dialog;
-  const anchor = Boolean(mentionSource) && !isMobile;
+  const sourceRef = source?.element;
+  const fallback = source?.fallback;
+  const trackAnchor = source?.anchored === true && !isMobile;
+  const [wide, setWide] = useState(() => window.innerWidth > 740);
+  const anchor = trackAnchor && wide;
   useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
     element.showModal();
     register(element);
     closeButton.current?.focus({ preventScroll: true });
-    const viewport = window.visualViewport;
-    const currentSource = () =>
-      origin.isConnected ? origin : mentionSource?.current;
-    const measure = () => {
-      const source = currentSource();
-      if (source) placeCard(element, source);
-    };
-    const size =
-      anchor && typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(measure)
-        : undefined;
-    if (anchor) {
-      measure();
-      size?.observe(element);
-      window.addEventListener("resize", measure);
-      viewport?.addEventListener("resize", measure);
-      viewport?.addEventListener("scroll", measure);
-    }
     return () => {
-      size?.disconnect();
-      if (anchor) {
-        window.removeEventListener("resize", measure);
-        viewport?.removeEventListener("resize", measure);
-        viewport?.removeEventListener("scroll", measure);
-      }
       element.close();
       register(null);
-      if (restore.current) currentSource()?.focus({ preventScroll: true });
+      if (restore.current) {
+        const target = origin.isConnected
+          ? origin
+          : (sourceRef?.current ?? fallback?.current);
+        target?.focus({ preventScroll: true });
+      }
     };
-  }, [origin, register, anchor, mentionSource]);
+  }, [origin, register, sourceRef, fallback]);
+  useLayoutEffect(() => {
+    if (!trackAnchor) return;
+    function resize() {
+      setWide(window.innerWidth > 740);
+    }
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, [trackAnchor]);
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    if (!element || !anchor) return;
+    const viewport = window.visualViewport;
+    const measure = () => {
+      const target = sourceRef?.current ?? origin;
+      if (target.isConnected) placeCard(element, target);
+    };
+    const size =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(measure)
+        : undefined;
+    measure();
+    size?.observe(element);
+    window.addEventListener("resize", measure);
+    viewport?.addEventListener("resize", measure);
+    viewport?.addEventListener("scroll", measure);
+    return () => {
+      size?.disconnect();
+      window.removeEventListener("resize", measure);
+      viewport?.removeEventListener("resize", measure);
+      viewport?.removeEventListener("scroll", measure);
+      for (const property of ["width", "left", "top", "bottom", "max-height"])
+        element.style.removeProperty(property);
+    };
+  }, [origin, anchor, sourceRef]);
 
   function dismiss() {
     restore.current = true;
