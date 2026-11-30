@@ -1,5 +1,16 @@
 import { Lexer, Tokenizer, type Tokens } from "marked";
 
+// WebApp 12 applies ASCII word boundaries to each Markdown text token.
+const emojiShortcodePattern = /(?<!\w):([\w+-]+):(?!\w)/gu;
+
+export function postEmojiShortcodes(source: string) {
+  return source.matchAll(emojiShortcodePattern);
+}
+
+export function withoutPostEmojiShortcodes(source: string) {
+  return source.replace(emojiShortcodePattern, "");
+}
+
 // Mattermost preserves authored cells beyond the header. Marked's default table
 // tokenizer discards those cells before exposing tokens to the application.
 function cells(row: string) {

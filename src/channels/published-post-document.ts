@@ -1,6 +1,9 @@
 import { decodeHTMLStrict } from "entities/decode";
 import type { MarkedToken, Token, Tokens } from "marked";
-import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
+import {
+  lexPostMarkdown,
+  postEmojiShortcodes,
+} from "../mattermost/post-markdown-lexer.ts";
 
 import { publishedLinkTarget } from "./published-link-target.ts";
 
@@ -36,9 +39,6 @@ export type PublishedBlock =
       items: { checked: boolean | null; blocks: PublishedBlock[] }[];
     };
 
-// WebApp 12 applies ASCII word boundaries to each Markdown text token.
-const publishedEmojiPattern = /(?<!\w):([\w+-]+):(?!\w)/gu;
-
 const emphasisKinds = {
   strong: "strong",
   em: "emphasis",
@@ -69,9 +69,7 @@ function appendAuthoredText(nodes: PublishedInline[], source: string) {
     }
   };
   let start = 0;
-  for (const { 0: text, 1: name, index } of source.matchAll(
-    publishedEmojiPattern,
-  )) {
+  for (const { 0: text, 1: name, index } of postEmojiShortcodes(source)) {
     append(source.slice(start, index));
     nodes.push({ kind: "emoji", name, text });
     start = index + text.length;

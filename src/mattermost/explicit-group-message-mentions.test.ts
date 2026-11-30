@@ -1,0 +1,142 @@
+import { expect, test } from "vitest";
+import { hasExplicitGroupMessageMention } from "./explicit-group-message-mentions.ts";
+
+const keys = ["@me", "@all", "снег", "spark", "@aurora"]
+  .map((key) => ({ key, caseSensitive: false }))
+  .concat({ key: "Robin", caseSensitive: true });
+
+// The same body inputs were executed against the WebApp notification rule and
+// its pinned Marked on both supported tags. Adjacent shortcodes follow 12.1.0.
+test.each([
+  ["ordinary text", "meeting", false],
+  ["literal handle", "@Me hello", true],
+  ["handle prefix", "@meteor", false],
+  ["handle then hyphen", "@me-later", true],
+  ["handle then underscore and letter", "@me_next", false],
+  ["handle then closing underscore", "@me__ ", true],
+  ["in inline code", "`@me`", false],
+  ["in fenced code", "```\n@me\n```", false],
+  ["link label", "[@me](https://example.org)", true],
+  ["only link destination", "[read](https://example.org/@me)", false],
+  ["image alt", "![hello @me](https://example.org/test.png)", true],
+  ["image URL", "![test](https://example.org/@me)", false],
+  ["first name, right case", "Robin", true],
+  ["first name, wrong case", "robin", false],
+  ["Cyrillic, no delimiters", "снегопад", true],
+  ["emoji shortcode", ":spark:", false],
+  ["formatted text", "**spark**", true],
+  ["group reference", "@aurora", true],
+  ["channel default", "@all", true],
+  ["adjacent shortcode", "x :spark:y", true],
+  ["escaped shortcode displayed as text", String.raw`\:spark:`, true],
+  ["visible autolink", "<https://example.org/@me>", true],
+  ["encoded handle", "&#64;me", false],
+  ["name outside the recipient's groups", "@other-group", false],
+  ["quoted handle", "> @me", true],
+  ["handle in a task list", "- [x] @me", true],
+  ["handle in additional table cell", "| A |\n| --- |\n| x | @me |", true],
+  ["code in a table cell", "| A |\n| --- |\n| `@me` |", false],
+])("matches the visible body for %s", (_label, message, expected) => {
+  expect(
+    hasExplicitGroupMessageMention({ message, props: {} }, keys, false),
+  ).toBe(expected);
+});
+
+test("the effective mass-mention rule filters only channel-wide keys", () => {
+  expect(
+    hasExplicitGroupMessageMention({ message: "@ALL", props: {} }, keys, true),
+  ).toBe(false);
+  expect(
+    hasExplicitGroupMessageMention(
+      { message: "@all and @aurora", props: {} },
+      keys,
+      true,
+    ),
+  ).toBe(true);
+  expect(
+    hasExplicitGroupMessageMention({ message: "@me", props: {} }, [], false),
+  ).toBe(false);
+});
+
+test.each([
+  [{ pretext: "@me" }, true],
+  [{ title: "@me" }, true],
+  [{ text: "**@me**" }, true],
+  [{ fields: [{ title: "@me", value: "something" }] }, true],
+  [{ fields: [{ value: "@me" }] }, true],
+  [{ footer: "@me" }, true],
+  [{ fallback: "@me" }, false],
+  [{ author_name: "@me" }, false],
+  [{ fields: [{ value: "`@me`" }] }, false],
+  [
+    {
+      text: "[read](https://example.org/@me)",
+      image_url: "https://example.org/@me/spark.png",
+      actions: [
+        { name: "@me", integration: { url: "https://example.org/@me" } },
+      ],
+    },
+    false,
+  ],
+])(
+  "selects only authored integration-card notification text",
+  (card, expected) => {
+    const post = { message: "", props: { attachments: [card] } };
+    expect(hasExplicitGroupMessageMention(post, keys, false)).toBe(expected);
+  },
+);
+
+test("uses the authored field type even if numeric values can be displayed", () => {
+  const receiving = [{ key: "123" }];
+  const post = (value: string | number) => ({
+    message: "",
+    props: { attachments: [{ fields: [{ value }] }] },
+  });
+  expect(hasExplicitGroupMessageMention(post(123), receiving, false)).toBe(
+    false,
+  );
+  expect(hasExplicitGroupMessageMention(post("123"), receiving, false)).toBe(
+    true,
+  );
+});
+
+test("an unfinished code block in the body cannot consume a standalone card field", () => {
+  expect(
+    hasExplicitGroupMessageMention(
+      {
+        message: "```\n@me only in code",
+        props: { attachments: [{ fields: [{ value: "Separate @me field" }] }] },
+      },
+      keys,
+      false,
+    ),
+  ).toBe(true);
+  expect(
+    hasExplicitGroupMessageMention(
+      { message: "```\n@me only in code", props: { attachments: [] } },
+      keys,
+      false,
+    ),
+  ).toBe(false);
+});
+
+test("preserves text around malformed card entries and treats mention keys literally", () => {
+  const post = {
+    message: "Read the counters",
+    props: {
+      attachments: [
+        null,
+        17,
+        { fields: [null, { value: ["@me"] }] },
+        { title: "Build +aa" },
+      ],
+    },
+  };
+  expect(hasExplicitGroupMessageMention(post, keys, false)).toBe(false);
+  expect(hasExplicitGroupMessageMention(post, [{ key: "+aa" }], false)).toBe(
+    true,
+  );
+  expect(hasExplicitGroupMessageMention(post, [{ key: ".*" }], false)).toBe(
+    false,
+  );
+});

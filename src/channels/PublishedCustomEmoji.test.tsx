@@ -7,6 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { hasExplicitGroupMessageMention } from "../mattermost/explicit-group-message-mentions.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import {
   PublishedCustomEmoji,
@@ -174,6 +175,36 @@ test("resolves only visible custom tokens in the normal published channel and th
   expect(
     signed.readCustomEmojiImage.mock.calls.map(([id]) => id).sort(),
   ).toEqual(["id-aurora2", "id-aurora2", "id-aurora_night", "id-aurora_night"]);
+});
+
+test("the group notification rule agrees with a rendered shortcode and its literal adjacent spelling", async () => {
+  const signed = account();
+  const standalone = row(":spark:");
+  const adjacent = row("x :spark:y", standalone.id);
+  const keys = [{ key: "spark" }];
+  expect(hasExplicitGroupMessageMention(standalone, keys, false)).toBe(false);
+  expect(hasExplicitGroupMessageMention(adjacent, keys, false)).toBe(true);
+  expect(signed.readPublishedCustomEmojiId).not.toHaveBeenCalled();
+  const author = () => ({ name: "Vera" });
+  render(
+    <PublishedEmojiAccount value={signed}>
+      <TimelinePost post={standalone} locale="en" time={time} author={author} />
+      <TimelinePost
+        post={adjacent}
+        locale="en"
+        time={time}
+        author={author}
+        inThread
+      />
+    </PublishedEmojiAccount>,
+  );
+  expect(await screen.findByText("x :spark:y")).toBeTruthy();
+  await waitFor(() => expect(targets.size).toBe(1));
+  enterView(":spark:");
+  expect(await screen.findByRole("img", { name: ":spark:" })).toBeTruthy();
+  expect(signed.readPublishedCustomEmojiId).toHaveBeenCalledTimes(1);
+  expect(signed.readPublishedCustomEmojiId.mock.calls[0][0]).toBe("spark");
+  expect(adjacent.messageSource).toBe("x :spark:y");
 });
 
 test("restores the literal and revokes the URL for an undecodable image or a retired account", async () => {
