@@ -10,6 +10,7 @@ import { type PostList } from '../models/PostList.js';
 import { type PostListWithSearchMatches } from '../models/PostListWithSearchMatches.js';
 import { type SearchPostsInAllTeamsRequest } from '../models/SearchPostsInAllTeamsRequest.js';
 import { type SearchPostsRequest } from '../models/SearchPostsRequest.js';
+import { type SetPostReminderRequest } from '../models/SetPostReminderRequest.js';
 import { type SetPostUnreadRequest } from '../models/SetPostUnreadRequest.js';
 import { type StatusOK } from '../models/StatusOK.js';
 export interface CreatePostOperationRequest {
@@ -86,6 +87,11 @@ export interface SearchPostsOperationRequest {
 export interface SearchPostsInAllTeamsOperationRequest {
     searchPostsInAllTeamsRequest: SearchPostsInAllTeamsRequest;
 }
+export interface SetPostReminderOperationRequest {
+    userId: string;
+    postId: string;
+    setPostReminderRequest: SetPostReminderRequest;
+}
 export interface SetPostUnreadOperationRequest {
     userId: string;
     postId: string;
@@ -140,6 +146,9 @@ export declare class PostsApi extends runtime.BaseAPI {
     searchPostsInAllTeamsRequestOpts(requestParameters: SearchPostsInAllTeamsOperationRequest): Promise<runtime.RequestOpts>;
     searchPostsInAllTeamsRaw(requestParameters: SearchPostsInAllTeamsOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<PostListWithSearchMatches>>;
     searchPostsInAllTeams(requestParameters: SearchPostsInAllTeamsOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<PostListWithSearchMatches>;
+    setPostReminderRequestOpts(requestParameters: SetPostReminderOperationRequest): Promise<runtime.RequestOpts>;
+    setPostReminderRaw(requestParameters: SetPostReminderOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<StatusOK>>;
+    setPostReminder(requestParameters: SetPostReminderOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<StatusOK>;
     setPostUnreadRequestOpts(requestParameters: SetPostUnreadOperationRequest): Promise<runtime.RequestOpts>;
     setPostUnreadRaw(requestParameters: SetPostUnreadOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<ChannelUnreadAt>>;
     setPostUnread(requestParameters: SetPostUnreadOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<ChannelUnreadAt>;

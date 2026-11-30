@@ -379,3 +379,42 @@ test("CreatePost sends exact persistent notification booleans and ordinary bodie
   expected.push({ channel_id: channelId, message: "Ordinary body" });
   assert.deepEqual(received, expected);
 });
+
+test("SetPostReminder sends one signed POST with the selected Unix seconds and preserves refusal", async (t) => {
+  const userId = "u".repeat(26);
+  const postId = "p".repeat(26);
+  const targetTime = 4_102_444_800;
+  const refusal = { id: "api.context.permissions.app_error", status_code: 403 };
+  const received: string[] = [];
+  const { base } = await listen(t, async (req, res) => {
+    assert.equal(req.method, "POST");
+    assert.equal(req.headers.authorization, "Bearer synthetic-session");
+    assert.equal(req.headers["content-type"], "application/json");
+    assert.deepEqual(await json(req), { target_time: targetTime });
+    assert.ok(req.url);
+    received.push(req.url);
+    const denied = req.url.startsWith("/team/chat/");
+    res
+      .writeHead(denied ? 403 : 200, { "Content-Type": "application/json" })
+      .end(JSON.stringify(denied ? refusal : { status: "OK" }));
+  });
+  const request = { userId, postId, setPostReminderRequest: { targetTime } };
+  const posts = (prefix: string) =>
+    new PostsApi(
+      new Configuration({
+        ...createRestTransport(base + prefix, fetch),
+        accessToken: "synthetic-session",
+      }),
+    );
+  const response = await posts("").setPostReminderRaw(request);
+  assert.equal(response.raw.status, 200);
+  assert.deepEqual(await response.value(), { status: "OK" });
+  const failure: unknown = await posts("/team/chat")
+    .setPostReminder(request)
+    .catch((error: unknown) => error);
+  assert.ok(failure instanceof ResponseError);
+  assert.equal(failure.response.status, 403);
+  assert.deepEqual(await failure.response.json(), refusal);
+  const path = `/api/v4/users/${userId}/posts/${postId}/reminder`;
+  assert.deepEqual(received, [path, `/team/chat${path}`]);
+});

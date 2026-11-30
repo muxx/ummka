@@ -143,6 +143,16 @@ attachments satisfies FileInfo[] | null;
 attachments satisfies FileInfo[];
 // @ts-expect-error A post ID is required even when includeDeleted is absent.
 attachmentPosts.getFileInfosForPost({});
+const reminderIds = { userId: "signed-user", postId: "a-post" };
+(await attachmentPosts.setPostReminder({ ...reminderIds, setPostReminderRequest: { targetTime: 1793000000 } })).status satisfies string | undefined;
+// @ts-expect-error The time must be numeric in the JSON body.
+attachmentPosts.setPostReminder({ ...reminderIds, setPostReminderRequest: { targetTime: "1793000000" } });
+// @ts-expect-error The operation requires the time in its body.
+attachmentPosts.setPostReminder({ ...reminderIds, setPostReminderRequest: {} });
+// @ts-expect-error The signed user's exact ID is required.
+attachmentPosts.setPostReminder({ postId: "a-post", setPostReminderRequest: { targetTime: 1793000000 } });
+// @ts-expect-error The post's exact ID is required.
+attachmentPosts.setPostReminder({ userId: "signed-user", setPostReminderRequest: { targetTime: 1793000000 } });
 declare const users: UsersApi;
 const autocomplete = await users.autocompleteUsers({ inTeam: "team", inChannel: "room", name: "", limit: 25 });
 autocomplete.users satisfies User[];
