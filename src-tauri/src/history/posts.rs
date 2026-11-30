@@ -1,5 +1,6 @@
 use super::attachments::{self, PostAttachments};
 use super::cards::{self, CardSnapshot, IntegrationCard};
+use super::post_acknowledgements::{self, PostAcknowledgements};
 use super::reactions::{self, PostReaction, ReactionSnapshot};
 use super::thread_summary::{LAST_OBSERVATION, ThreadSummary};
 use super::{
@@ -45,6 +46,8 @@ pub struct StoredPost {
     pub(super) cards: Option<Vec<IntegrationCard>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) reactions: Option<Vec<PostReaction>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) acknowledgements: Option<PostAcknowledgements>,
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub(super) reaction_observation: Option<String>,
 }
@@ -180,6 +183,7 @@ pub(crate) struct PostObservation {
     pub display_priority: Option<DisplayPriority>,
     pub ai_attribution: Option<AiAttribution>,
     pub(super) cards: Option<Vec<IntegrationCard>>,
+    pub(super) acknowledgements: Option<PostAcknowledgements>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -191,6 +195,7 @@ pub(crate) enum CachedPostRead {
     Cached {
         changed: bool,
         cards: Option<CardSnapshot>,
+        acknowledgements: Option<PostAcknowledgements>,
     },
 }
 
@@ -205,6 +210,7 @@ pub enum PageWrite {
     Thread {
         cards: Vec<Option<CardSnapshot>>,
         reactions: Vec<Option<ReactionSnapshot>>,
+        acknowledgements: Vec<Option<PostAcknowledgements>>,
     },
     /// A removal was accepted in this channel since the load began. Retain the caller's cursor.
     Superseded,
@@ -218,7 +224,8 @@ pub(super) const READ: &str =
               p.type, p.message, p.message_source, p.hashtags, p.is_pinned,
               s.reply_count, s.last_reply_at, s.participant_ids, a.payload, p.from_webhook,
               p.display_priority, p.ai_source, p.ai_has_username, p.cards, p.reactions,
-              CAST((SELECT priority FROM history_post_observation WHERE owner=1) AS TEXT)
+              CAST((SELECT priority FROM history_post_observation WHERE owner=1) AS TEXT),
+              p.acknowledgement_observation, p.acknowledgements
        FROM history_post p LEFT JOIN history_thread_summary s ON s.post_id=p.id AND p.root_id IS NULL
        LEFT JOIN history_post_attachment a ON a.post_id=p.id
        WHERE p.id=?1";
@@ -300,6 +307,7 @@ impl StoredPost {
             attachments: PostAttachments::from_row(row)?,
             cards: cards::from_row(row, 20)?,
             reactions,
+            acknowledgements: post_acknowledgements::from_row(row, 23, 24)?,
             reaction_observation,
         })
     }
@@ -637,11 +645,37 @@ impl AccountHistory {
                 } else {
                     false
                 };
-                let mut read = tx.prepare_cached(cards::READ)?;
-                Ok(match cards::read(&mut read, &ticket.post_id, channel_id)? {
-                    Some(cards) => CachedPostRead::Cached {
-                        changed: accepted_cards || count != 0,
+                let accepted_acknowledgements =
+                    if let Some(acknowledgements) = &observation.acknowledgements {
+                        post_acknowledgements::store(
+                            tx,
+                            &ticket.post_id,
+                            channel_id,
+                            observation.update_at,
+                            ticket.observation_order,
+                            acknowledgements,
+                        )?
+                    } else {
+                        false
+                    };
+                let snapshot = tx
+                    .prepare_cached(
+                        "SELECT cards,card_update_at,card_observation,
+                                acknowledgement_observation,acknowledgements
+                           FROM history_post WHERE id=?1 AND channel_id=?2",
+                    )?
+                    .query_row(params![ticket.post_id, channel_id], |row| {
+                        Ok((
+                            cards::snapshot(row)?,
+                            post_acknowledgements::from_row(row, 3, 4)?,
+                        ))
+                    })
+                    .optional()?;
+                Ok(match snapshot {
+                    Some((cards, acknowledgements)) => CachedPostRead::Cached {
+                        changed: accepted_cards || accepted_acknowledgements || count != 0,
                         cards,
+                        acknowledgements,
                     },
                     None => CachedPostRead::Unavailable,
                 })
@@ -755,25 +789,33 @@ impl AccountHistory {
                     if matches!(page.source, WindowSource::Thread { .. }) {
                         let projection = reactions::projection(tx)?;
                         let mut read = tx.prepare_cached(
-                            "SELECT cards,card_update_at,card_observation,reactions
+                            "SELECT cards,card_update_at,card_observation,reactions,
+                                    acknowledgement_observation,acknowledgements
                                FROM history_post WHERE id=?1 AND channel_id=?2",
                         )?;
-                        let (cards, reactions) = changes
-                            .iter()
-                            .map(|change| {
-                                let (id, channel) = change.identity()?;
-                                read.query_row(params![id, channel], |row| {
-                                    let cards = cards::snapshot(row)?;
-                                    let reactions = reactions::from_row(row, 3, id, channel)?
-                                        .map(|rows| ReactionSnapshot::at(rows, projection));
-                                    Ok((cards, reactions))
-                                })
-                                .map_err(HistoryError::from)
-                            })
-                            .collect::<Result<Vec<_>, _>>()?
-                            .into_iter()
-                            .unzip();
-                        return Ok(PageWrite::Thread { cards, reactions });
+                        let mut cards = Vec::with_capacity(changes.len());
+                        let mut reactions = Vec::with_capacity(changes.len());
+                        let mut acknowledgements = Vec::with_capacity(changes.len());
+                        for change in changes {
+                            let (id, channel) = change.identity()?;
+                            let (card_snapshot, reaction_rows, acknowledgement_state) = read
+                                .query_row(params![id, channel], |row| {
+                                    Ok((
+                                        cards::snapshot(row)?,
+                                        reactions::from_row(row, 3, id, channel)?
+                                            .map(|rows| ReactionSnapshot::at(rows, projection)),
+                                        post_acknowledgements::from_row(row, 4, 5)?,
+                                    ))
+                                })?;
+                            cards.push(card_snapshot);
+                            reactions.push(reaction_rows);
+                            acknowledgements.push(acknowledgement_state);
+                        }
+                        return Ok(PageWrite::Thread {
+                            cards,
+                            reactions,
+                            acknowledgements,
+                        });
                     }
                     return windows::record(tx, page, &removed);
                 }
@@ -898,6 +940,16 @@ fn write_changes(
                         p.update_at,
                         load.observation_order,
                         &payload,
+                    )?;
+                }
+                if let Some(acknowledgements) = &p.acknowledgements {
+                    post_acknowledgements::store(
+                        tx,
+                        id,
+                        channel,
+                        p.update_at,
+                        load.observation_order,
+                        acknowledgements,
                     )?;
                 }
                 attachments::store(tx, p, load.observed_attachments)?;

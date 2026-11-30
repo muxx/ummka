@@ -90,6 +90,7 @@ type ThreadPost = Post & {
   reactionObservation?: string;
   cards?: readonly IntegrationCard[];
   cardRevision?: CardRevision;
+  acknowledgements?: LocalPost["acknowledgements"];
 };
 
 function visibleRow(
@@ -107,6 +108,9 @@ function visibleRow(
   return {
     ...row,
     ...(post.reactions !== undefined && { reactions: post.reactions }),
+    ...(post.acknowledgements !== undefined && {
+      acknowledgements: post.acknowledgements,
+    }),
     cardRevision: post.cardRevision,
     reactionObservation: post.reactionObservation,
   };
