@@ -18,3 +18,18 @@
          {{/isArray}}
          {{/isDateTimeType}}
          {{/isDateType}}
+--- a/apis.mustache
++++ b/apis.mustache
+@@ -467,7 +467,12 @@
+         {{^isResponseFile}}
+         {{#returnTypeIsPrimitive}}
+         {{#isMap}}
++        {{#vendorExtensions.x-array-map-response-model}}
++        return new runtime.JSONApiResponse(response, json => Object.fromEntries(Object.keys(json).map(key => [key, json[key].map({{vendorExtensions.x-array-map-response-model}}FromJSON)])));
++        {{/vendorExtensions.x-array-map-response-model}}
++        {{^vendorExtensions.x-array-map-response-model}}
+         return new runtime.JSONApiResponse<any>(response);
++        {{/vendorExtensions.x-array-map-response-model}}
+         {{/isMap}}
+         {{#isArray}}
+         return new runtime.JSONApiResponse<any>(response);

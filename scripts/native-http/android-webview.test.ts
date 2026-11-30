@@ -337,9 +337,11 @@ for (const scenario of [
   });
 }
 
-test("channel edit waits for a docked keyboard beyond IME service visibility", async () => {
+test("channel edit can wait for the docked keyboard without tapping the focused field again", async () => {
   let ime!: AndroidIme;
   const frames = [
+    "InsetsSource id=3 type=ime frame=[0,2400][1080,2400] visibleFrame=[0,2400][1080,2400] visible=true flags=",
+    "InsetsSource id=3 type=ime frame=[0,1500][1080,2400] visibleFrame=[0,1500][1080,2400] visible=true flags=",
     "InsetsSource id=3 type=ime frame=[0,2400][1080,2400] visibleFrame=[0,2400][1080,2400] visible=true flags=",
     "InsetsSource id=3 type=ime frame=[0,1500][1080,2400] visibleFrame=[0,1500][1080,2400] visible=true flags=",
   ];
@@ -361,6 +363,7 @@ test("channel edit waits for a docked keyboard beyond IME service visibility", a
     }
     assert.equal(args[0], "logcat");
     await ime.show(200, 330, "docked");
+    await ime.docked();
     return "UMMKA_WEBVIEW_CHECK browser-checked";
   };
   await launchWebview(
@@ -659,6 +662,9 @@ test("the new document receives its control response only after the keyboard eve
         },
         async back() {
           assert.fail("The reload check does not use keyboard Back");
+        },
+        async docked() {
+          assert.fail("The reload check does not wait for a docked keyboard");
         },
         async inspect() {
           assert.fail("The reload check does not inspect the keyboard");
