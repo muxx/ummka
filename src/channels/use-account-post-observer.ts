@@ -4,12 +4,14 @@ import {
   useCallback,
   useEffect,
   useRef,
+  useState,
 } from "react";
 import type {
   ChannelEventNotice,
   ChannelHistoryNotice,
   ChannelReactionNotice,
 } from "../mattermost/account-channel-events.ts";
+import { createScheduledPostList } from "./scheduled-post-list.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
@@ -23,6 +25,7 @@ export type OpenEventTarget = {
 export const ChannelEventTargetContext = createContext<{
   active: RefObject<OpenEventTarget | null>;
   retry: () => void;
+  scheduledPosts: ReturnType<typeof createScheduledPostList>;
 } | null>(null);
 
 export function useAccountPostObserver(
@@ -30,12 +33,24 @@ export function useAccountPostObserver(
   sessionIssue: (issue: "session" | "unauthorized") => void,
 ) {
   const active = useRef<OpenEventTarget | null>(null);
+  const [scheduledPosts] = useState(() =>
+    createScheduledPostList(sessionIssue),
+  );
   const resume = useRef<(() => void) | null>(null);
   const retry = useCallback(() => resume.current?.(), []);
   useEffect(() => {
     if (!account) return;
     const owner = new AbortController();
+    const current = account;
     async function apply(notice: ChannelEventNotice, delivery: AbortSignal) {
+      owner.signal.throwIfAborted();
+      delivery.throwIfAborted();
+      // Scheduling reads never gate the receipts for the shared subscription.
+      if (
+        notice.kind === "ownScheduledPostChange" ||
+        notice.kind === "reconcile"
+      )
+        scheduledPosts.invalidate(current);
       if (
         notice.kind !== "posts" &&
         notice.kind !== "reconcile" &&
@@ -59,7 +74,6 @@ export function useAccountPostObserver(
         }
       }
     }
-    const current = account;
     function start() {
       resume.current = null;
       void current.observeChannelEvents(apply, owner.signal).catch((error) => {
@@ -77,6 +91,6 @@ export function useAccountPostObserver(
       resume.current = null;
       owner.abort();
     };
-  }, [account, sessionIssue, retry]);
-  return { active, retry };
+  }, [account, sessionIssue, retry, scheduledPosts]);
+  return { active, retry, scheduledPosts };
 }

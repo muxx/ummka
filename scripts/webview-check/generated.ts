@@ -55,6 +55,7 @@ import { checkUnavailableHistoryServer } from "./local-history.ts";
 import { checkMentionPeople } from "./mention-people.ts";
 import { checkObservedPresence } from "./observed-presence.ts";
 import { checkOpenChannelEvents } from "./open-channel-events.tsx";
+import { checkOpenSchedule } from "./open-schedule.tsx";
 import { checkOpenTimelineCommits } from "./open-timeline-commits.tsx";
 import { checkOriginalAcquisition } from "./original-acquisition.ts";
 import { checkOwnDraftEvents } from "./own-draft-events.ts";
@@ -1215,6 +1216,9 @@ export async function checkGeneratedRequests(ports: string[]) {
       await checkStoredSchedule(origin, userId, observed);
       await checkRetainedSchedule(origin, userId);
     });
+    await fixtureStep("signed-open-schedule", () =>
+      withVisibleTestWindow(() => checkOpenSchedule(origin, userId, observed)),
+    );
     await fixtureStep("signed-synced-drafts", () =>
       withVisibleTestWindow(() =>
         checkSyncedDrafts(`${origin}/synced-drafts`, userId, observed),
