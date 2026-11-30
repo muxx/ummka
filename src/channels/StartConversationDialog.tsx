@@ -9,7 +9,6 @@ import {
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   type ChannelProfile,
-  directPartnerId,
   type NameFormat,
   teammateName,
 } from "../mattermost/channel-profiles.ts";
@@ -18,25 +17,15 @@ import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { initials } from "./profile-initials.ts";
 import { startConversationCopy } from "./start-conversation-copy.ts";
 import { useConversationRecipientPages } from "./use-conversation-recipient-pages.ts";
+import { useRecipientConversationOpening } from "./use-recipient-conversation-opening.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { type WorkspaceRead, workspaceFailure } from "./workspace-data.ts";
 import "./start-conversation.css";
 
-type Destination = { channelId: string; channelKind: "D" | "G" };
 type Room = TeamSidebar["data"]["channels"][number];
 type Roster =
   | { kind: "loading" | "retrying" | "incomplete" | "denied" }
   | { kind: "ready"; profiles: ChannelProfile[] };
-type Opening =
-  | { kind: "pick"; problem?: string }
-  | { kind: "creating" }
-  | {
-      kind: "checking";
-      target: Destination;
-      before: WorkspaceRead<TeamSidebar>;
-    }
-  | { kind: "missing"; target: Destination };
-
 export function StartConversationDialog({
   account,
   origin,
@@ -81,17 +70,25 @@ export function StartConversationDialog({
   const retry = useRef<HTMLButtonElement>(null);
   const retryRoster = useRef<HTMLButtonElement>(null);
   const primary = useRef<HTMLButtonElement>(null);
-  const creating = useRef<AbortController | null>(null);
   const closed = useRef(false);
-  const currentDirectory = useRef(directory);
   const [rawTerm, setRawTerm] = useState("");
   const [selected, setSelected] = useState(
     () => new Map<string, ChannelProfile>(),
   );
   const [pinned, setPinned] = useState<string[]>([]);
-  const [opening, setOpening] = useState<Opening>({ kind: "pick" });
   const [roster, setRoster] = useState<Roster>({ kind: "loading" });
   const [rosterAttempt, setRosterAttempt] = useState(0);
+  const recipient = useRecipientConversationOpening({
+    account,
+    userId,
+    directory,
+    refresh,
+    choose: close,
+    sessionIssue,
+    language,
+    regroup: Boolean(origin),
+  });
+  const { opening, stop } = recipient;
   const rosterReady = !origin || roster.kind === "ready";
   const rosterDenied = Boolean(origin && roster.kind === "denied");
   const rosterStatus = rosterReady
@@ -191,16 +188,11 @@ export function StartConversationDialog({
     focusSearch();
     return () => {
       closed.current = true;
-      creating.current?.abort();
       viewport?.removeEventListener("resize", measure);
       viewport?.removeEventListener("scroll", measure);
       modal?.close();
     };
   }, []);
-
-  useLayoutEffect(() => {
-    currentDirectory.current = directory;
-  }, [directory]);
 
   useLayoutEffect(() => {
     if (!originId) return;
@@ -223,32 +215,11 @@ export function StartConversationDialog({
   function close(room?: Room) {
     if (closed.current) return;
     closed.current = true;
-    creating.current?.abort();
+    stop();
     dialog.current?.close();
     if (room) choose(room);
     else dismiss();
   }
-  const navigate = useEffectEvent(close);
-  useEffect(() => {
-    if (
-      opening.kind !== "checking" ||
-      opening.before === directory ||
-      directory.status === "loading" ||
-      directory.status === "refreshing"
-    )
-      return;
-    const { target } = opening;
-    const room =
-      directory.status === "ready" && confirmedRoom(directory, target);
-    if (room) navigate(room);
-    else setOpening({ kind: "missing", target });
-  }, [directory, opening]);
-
-  function check(target: Destination) {
-    setOpening({ kind: "checking", target, before: currentDirectory.current });
-    refresh();
-  }
-
   function allowed(id: string, selection = selected) {
     return (
       !blocked &&
@@ -261,7 +232,7 @@ export function StartConversationDialog({
   }
   function toggle(person: ChannelProfile) {
     if (!allowed(person.id)) return;
-    setOpening({ kind: "pick" });
+    recipient.reset();
     setSelected((selection) => {
       if (!allowed(person.id, selection)) return selection;
       const next = new Map(selection);
@@ -269,65 +240,13 @@ export function StartConversationDialog({
       return next;
     });
   }
-  async function open() {
-    if (closed.current || creating.current || (!canSubmit && !rosterDenied))
-      return;
+  function open() {
+    if (closed.current || (!canSubmit && !rosterDenied)) return;
     if (rosterDenied || sameGroup) {
       close();
       return;
     }
-    if (opening.kind === "missing") {
-      check(opening.target);
-      return;
-    }
-    const ids = Array.from(selected.keys());
-    const existing =
-      ids.length === 1 &&
-      directory.value?.data.channels.find(
-        (room) =>
-          room.kind === "D" &&
-          room.deleteAt === 0 &&
-          directPartnerId(room.name, userId) === ids[0],
-      );
-    if (existing) {
-      close(existing);
-      return;
-    }
-    const controller = new AbortController();
-    creating.current = controller;
-    setOpening({ kind: "creating" });
-    try {
-      const result = await account.openRecipientConversation(
-        ids,
-        controller.signal,
-      );
-      if (controller.signal.aborted) return;
-      if (result.kind === "applied") {
-        const room = confirmedRoom(currentDirectory.current, result);
-        if (room) close(room);
-        else check(result);
-      } else if (result.kind === "unauthorized") sessionIssue("unauthorized");
-      else {
-        const refusal = result.kind === "refused" && result.refusal.message;
-        setOpening({
-          kind: "pick",
-          problem: refusal
-            ? origin
-              ? text.regroup.refused(refusal)
-              : refusal
-            : result.kind === "refused"
-              ? text.createFailed
-              : text.unknown,
-        });
-      }
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      const issue = workspaceFailure(error, "network");
-      if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
-      else setOpening({ kind: "pick", problem: text.unknown });
-    } finally {
-      if (creating.current === controller) creating.current = null;
-    }
+    void recipient.open(Array.from(selected.keys()));
   }
 
   const people = new Map<string, ChannelProfile>();
@@ -614,21 +533,9 @@ export function StartConversationDialog({
   );
 }
 
-function confirmedRoom(
-  directory: WorkspaceRead<TeamSidebar>,
-  target: Destination,
-) {
-  return directory.value?.data.channels.find(
-    (room) =>
-      room.id === target.channelId &&
-      room.kind === target.channelKind &&
-      room.deleteAt === 0,
-  );
-}
-
 type Copy = (typeof startConversationCopy)[EntryLanguage];
 function selectionNotice(
-  opening: Opening,
+  opening: ReturnType<typeof useRecipientConversationOpening>["opening"],
   count: number,
   self: boolean,
   text: Copy,

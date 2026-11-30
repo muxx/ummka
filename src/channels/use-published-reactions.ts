@@ -8,13 +8,15 @@ import {
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
+import type { NameFormat } from "../mattermost/channel-profiles.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { composerEmojiHistory } from "./composer-emoji-history.ts";
 import type { PostReactionAccess } from "./post-reaction-actions.ts";
 import { submitSelectedPostReaction } from "./submit-selected-post-reaction.ts";
 import type { PostSurface } from "./use-own-published-post.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
-import { workspaceFailure } from "./workspace-data.ts";
+import { type WorkspaceRead, workspaceFailure } from "./workspace-data.ts";
 
 type Result = Awaited<ReturnType<typeof submitSelectedPostReaction>>;
 type Unconfirmed = Extract<Result, { kind: "unconfirmed" }>;
@@ -26,6 +28,17 @@ type Source = {
   post: Post;
   surface: PostSurface;
   anchor: HTMLElement;
+};
+
+export type ReactionProfileDestination = {
+  format: NameFormat;
+  directory: WorkspaceRead<TeamSidebar>;
+  refresh: () => void;
+  choose: (
+    room: TeamSidebar["data"]["channels"][number],
+    origin: HTMLElement | null,
+  ) => void;
+  sessionIssue: (issue: "session" | "unauthorized") => void;
 };
 
 type Operation =
@@ -91,6 +104,8 @@ const publishedReactionText = {
     checkRefused: "The server refused to check the reaction.",
     found: "Reaction confirmed.",
     missing: "The requested reaction change isn’t present.",
+    profile: "Profile",
+    back: "Back",
     close: "Close",
     you: "You",
     others: (count: number) => `${count} more`,
@@ -128,6 +143,8 @@ const publishedReactionText = {
     checkRefused: "Не проверили: сервер отказал",
     found: "Состояние реакции подтверждено",
     missing: "Запрошенное изменение реакции не найдено",
+    profile: "Профиль",
+    back: "Назад",
     close: "Закрыть",
     you: "Вы",
     others: (count: number) => `ещё ${count}`,
@@ -149,6 +166,7 @@ export function usePublishedReactions({
   preferThread,
   getAccess,
   participant,
+  profileDestination,
   sessionIssue,
 }: {
   account: WorkspaceConnection;
@@ -159,6 +177,7 @@ export function usePublishedReactions({
   preferThread: boolean;
   getAccess(channelId: string): PostReactionAccess | undefined;
   participant(userId: string): { name: string; username: string } | undefined;
+  profileDestination: Omit<ReactionProfileDestination, "sessionIssue">;
   sessionIssue(issue: "session" | "unauthorized"): void;
 }) {
   const presentation = useMemo(() => ({ route, account }), [route, account]);
@@ -416,6 +435,7 @@ export function usePublishedReactions({
     text,
     account,
     getAccess,
+    profileDestination: { ...profileDestination, sessionIssue },
     operation: (postId: string) => operations.get(postId),
     statusSurface(post: Post) {
       const operation = operations.get(post.id);
@@ -432,7 +452,12 @@ export function usePublishedReactions({
         : person && { ...person, initial: person.name };
     },
     notice: notice?.presentation === presentation ? notice.text : "",
-    overlay: overlay?.presentation === presentation ? overlay : null,
+    overlay:
+      overlay?.presentation === presentation &&
+      !account.lifetime.aborted &&
+      getAccess(overlay.post.channelId)
+        ? overlay
+        : null,
     isCurrent,
     open,
     dismiss,

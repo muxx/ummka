@@ -154,7 +154,62 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
     openChannelNavigation(host, "Channels");
     await ui.findByRole("button", { name: "fixture-author" });
     await verifyGroup();
+    await verifyParticipantBack();
     await press("recipient-picker-complete");
+
+    async function verifyParticipantBack() {
+      openChannelNavigation(host, "Channels");
+      click(await ui.findByRole("button", { name: "north, south" }));
+      const origin = (await ui.findByText("Original group history")).closest(
+        "article",
+      );
+      if (!origin) throw Error("Missing original reaction source");
+      const field = await ui.findByRole<HTMLTextAreaElement>("textbox", {
+        name: /^Message .*north, south/,
+      });
+      const previousReply = field.value;
+      const opener = within(origin).getByRole("button", {
+        name: /^Message actions/,
+      });
+      click(opener);
+      click(
+        await within(document.body).findByRole("button", {
+          name: "Reaction participants",
+        }),
+      );
+      const roster = await within(document.body).findByRole("dialog", {
+        name: "Reaction participants",
+      });
+      const person = await within(roster).findByRole("button", {
+        name: "north @north",
+      });
+      click(person);
+      const card = await within(document.body).findByRole("dialog", {
+        name: "Profile",
+      });
+      await within(card).findByText("@north", { exact: true });
+      await press("reaction-profile-back-list");
+      await waitFor(() => {
+        if (
+          roster.getAttribute("aria-label") !== "Reaction participants" ||
+          document.activeElement?.getAttribute("aria-label") !== "north @north"
+        )
+          throw Error(
+            "Back did not restore the exact participant in the same reaction list",
+          );
+      });
+      await press("reaction-profile-back-post");
+      await waitFor(() => {
+        if (
+          roster.isConnected ||
+          document.activeElement !== opener ||
+          field.value !== previousReply
+        )
+          throw Error(
+            "Back did not restore the published message and its draft",
+          );
+      });
+    }
 
     async function verifyGroup() {
       async function visitSource() {

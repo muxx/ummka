@@ -9,7 +9,10 @@
   block-size: 54px;
   margin: 0;
   border-radius: 13px;
+  background: var(--accent-tint);
+  color: var(--accent);
   font-size: 1.5rem;
+  font-weight: 680;
 }
 .profile-card-avatar[data-empty] {
   border: 1px solid var(--strong-divider);
@@ -22,5 +25,6 @@
 .profile-card-identity p {
   margin: 0;
   color: var(--muted);
-  font-size: 0.86rem;
+  font-size: 0.84rem;
+  line-height: 1.48;
 }

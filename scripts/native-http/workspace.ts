@@ -38,6 +38,7 @@ type FixtureGroup = {
   message: string;
   postId: string;
   shown?: boolean;
+  reactor?: string;
 };
 
 const townRoom = {
@@ -902,9 +903,37 @@ export async function respondToWorkspace(
         },
         "system-empty-group",
       );
+    const { id, postId, message, reactor } = groupPosts;
+    const page = postList(id, member, message, postId);
+    const post = page.posts[postId];
     return json(
-      postList(groupPosts.id, member, groupPosts.message, groupPosts.postId),
-      `live-posts-${groupPosts.id}`,
+      reactor
+        ? {
+            ...page,
+            posts: {
+              ...page.posts,
+              [postId]: {
+                ...post,
+                metadata: {
+                  ...post.metadata,
+                  reactions: [
+                    {
+                      post_id: postId,
+                      channel_id: id,
+                      user_id: reactor,
+                      emoji_name: "heart",
+                      create_at: 560,
+                      update_at: 560,
+                      delete_at: 0,
+                      remote_id: "",
+                    },
+                  ],
+                },
+              },
+            },
+          }
+        : page,
+      `live-posts-${id}`,
     );
   }
   if (countRoom) {

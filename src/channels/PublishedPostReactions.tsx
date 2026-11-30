@@ -5,6 +5,7 @@ import {
   type PointerEvent,
   useContext,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -28,6 +29,7 @@ import {
   resolveStandardReaction,
 } from "./post-reaction-actions.ts";
 import { firstGrapheme } from "./profile-initials.ts";
+import { ReactionParticipantProfile } from "./ReactionParticipantProfile.tsx";
 import { useStandardEmojiLookup } from "./standard-emoji-lookup.ts";
 import type { PostSurface } from "./use-own-published-post.ts";
 import { PublishedReactions } from "./use-published-reactions.ts";
@@ -536,7 +538,7 @@ function ReactionDetails({
       {overlay?.kind === "palette" && (
         <ReactionPalette scope={scope} post={post} overlay={overlay} />
       )}
-      {overlay?.kind === "participants" && badges.size > 0 && (
+      {overlay?.kind === "participants" && (
         <ReactionPeople scope={scope} post={post} overlay={overlay} />
       )}
     </>
@@ -655,6 +657,17 @@ function ReactionPeople({
   const key = useId();
   const register = useContext(ComposerEmojiModal);
   const [selected, setSelected] = useState(overlay.name);
+  const [profile, setProfile] = useState<string>();
+  const scroll = useRef<HTMLDivElement>(null);
+  const profileBack = useRef<HTMLButtonElement>(null);
+  const selectedTab = useRef<HTMLButtonElement>(null);
+  const returnTo = useRef<{
+    id: string;
+    name: string | undefined;
+    index: number;
+    scroll: number;
+  }>(undefined);
+  const sourcePane = useRef<HTMLElement | null>(null);
   const badges = postReactionBadges(
     post.id,
     scope.userId,
@@ -674,38 +687,112 @@ function ReactionPeople({
       (a, b) => Number(b.id === scope.userId) - Number(a.id === scope.userId),
     );
   const { anchor } = overlay;
-  useLayoutEffect(() => {
+  const { account, dismiss } = scope;
+  function findSource() {
+    const article = sourcePane.current?.querySelector<HTMLElement>(
+      `article[data-post-id="${CSS.escape(post.id)}"]`,
+    );
+    const reaction = anchor.dataset.reactionName;
+    const control = reaction
+      ? article?.querySelector<HTMLElement>(
+          `button[data-reaction-name="${CSS.escape(reaction)}"]`,
+        )
+      : undefined;
+    return (
+      (anchor.isConnected && anchor.tabIndex >= 0 ? anchor : undefined) ??
+      control ??
+      article?.querySelector<HTMLElement>(".timeline-post-actions") ??
+      article
+    );
+  }
+  const close = (restore = true) => {
+    dialog.current?.close();
+    dismiss(overlay.key);
+    if (!restore || !scope.isCurrent()) return;
+    const target = findSource();
+    if (target?.isConnected) target.focus({ preventScroll: true });
+  };
+  const revoke = useEffectEvent(() => close(false));
+  const release = useEffectEvent(() => dismiss(overlay.key));
+  const reflow = useEffectEvent(() => {
     const element = dialog.current;
     if (!element) return;
-    function reflow() {
-      if (!element) return;
-      if (window.innerWidth <= 740) {
-        element.style.removeProperty("left");
-        element.style.removeProperty("top");
-        return;
-      }
-      const bounds = anchor.getBoundingClientRect();
-      const width = element.offsetWidth;
-      const height = element.offsetHeight;
-      const above = bounds.top > height + 16;
-      element.style.left = `${Math.max(8, Math.min(bounds.left, window.innerWidth - width - 8))}px`;
-      element.style.top = `${Math.max(8, Math.min(above ? bounds.top - height - 6 : bounds.bottom + 6, window.innerHeight - height - 8))}px`;
+    if (profile || window.innerWidth <= 740) {
+      element.style.removeProperty("left");
+      element.style.removeProperty("top");
+      return;
     }
+    const bounds = (
+      anchor.isConnected ? anchor : (findSource() ?? anchor)
+    ).getBoundingClientRect();
+    const width = element.offsetWidth;
+    const height = element.offsetHeight;
+    const above = bounds.top > height + 16;
+    element.style.left = `${Math.max(8, Math.min(bounds.left, window.innerWidth - width - 8))}px`;
+    element.style.top = `${Math.max(8, Math.min(above ? bounds.top - height - 6 : bounds.bottom + 6, window.innerHeight - height - 8))}px`;
+  });
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    if (!element || account.lifetime.aborted) return;
+    sourcePane.current = anchor.closest<HTMLElement>(
+      ".timeline-scroll, .thread-feed",
+    );
     if (anchor instanceof HTMLButtonElement)
       anchor.focus({ preventScroll: true });
     register?.(element);
     element.showModal();
-    reflow();
     window.addEventListener("resize", reflow);
-    element
-      .querySelector<HTMLElement>('[aria-selected="true"]')
-      ?.focus({ preventScroll: true });
+    account.lifetime.addEventListener("abort", revoke, { once: true });
     return () => {
       element.close();
       register?.(null);
       window.removeEventListener("resize", reflow);
+      account.lifetime.removeEventListener("abort", revoke);
+      queueMicrotask(() => {
+        if (!element.isConnected) release();
+      });
     };
-  }, [anchor, register]);
+  }, [account, anchor, register]);
+  const restoreRoster = useEffectEvent(() => {
+    const visit = returnTo.current;
+    returnTo.current = undefined;
+    if (visit && name === visit.name) {
+      const rows = Array.from(
+        dialog.current?.querySelectorAll<HTMLButtonElement>("[data-reactor]") ??
+          [],
+      );
+      const target =
+        rows.find((row) => row.dataset.reactor === visit.id) ??
+        rows[Math.min(visit.index, rows.length - 1)] ??
+        selectedTab.current;
+      if (scroll.current) scroll.current.scrollTop = visit.scroll;
+      target?.focus({ preventScroll: true });
+    } else selectedTab.current?.focus({ preventScroll: true });
+  });
+  useLayoutEffect(() => {
+    reflow();
+    if (profile) profileBack.current?.focus({ preventScroll: true });
+    else restoreRoster();
+  }, [profile]);
+  const emptyRoster = !profile && names.length === 0;
+  const dismissEmpty = useEffectEvent(() => close());
+  useLayoutEffect(() => {
+    if (emptyRoster) dismissEmpty();
+  }, [emptyRoster]);
+
+  function back() {
+    if (!profile || !names.length) close();
+    else setProfile(undefined);
+  }
+  function showProfile(id: string, index: number) {
+    returnTo.current = {
+      id,
+      index,
+      name,
+      scroll: scroll.current?.scrollTop ?? 0,
+    };
+    setProfile(id);
+  }
   function select(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const next = {
       ArrowRight: (index + 1) % names.length,
@@ -720,86 +807,163 @@ function ReactionPeople({
       ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
       [next]?.focus({ preventScroll: true });
   }
-  const close = () => scope.dismiss(overlay.key);
   return createPortal(
     <dialog
       ref={dialog}
-      className="post-reaction-people"
-      aria-label={scope.text.participants}
+      className={
+        profile
+          ? "directory-join-dialog reaction-profile-dialog"
+          : "post-reaction-people"
+      }
+      aria-label={profile ? scope.text.profile : scope.text.participants}
       onCancel={(event) => {
         event.preventDefault();
-        close();
+        back();
       }}
     >
-      <div className="post-reaction-people-heading">
-        <h2>{scope.text.participants}</h2>
-        <button type="button" aria-label={scope.text.close} onClick={close}>
-          ×
-        </button>
-      </div>
-      <div
-        className="post-reaction-people-tabs"
-        role="tablist"
-        aria-label={scope.text.emojiTabs}
-      >
-        {[...badges].map(([emoji, badge], index) => (
+      <header className={profile ? undefined : "post-reaction-people-heading"}>
+        {profile && (
           <button
             type="button"
-            key={emoji}
-            role="tab"
-            id={`${key}-${index}`}
-            aria-controls={key}
-            aria-selected={emoji === name}
-            tabIndex={emoji === name ? 0 : -1}
-            data-own={badge.own || undefined}
-            aria-label={`:${emoji}: (${badge.count})`}
-            onKeyDown={(event) => select(event, index)}
-            onClick={() => setSelected(emoji)}
+            ref={profileBack}
+            className="directory-join-close"
+            aria-label={scope.text.back}
+            onClick={back}
           >
-            <ReactionFace scope={scope} name={emoji} />
-            <b>{badge.count}</b>
+            <svg
+              aria-hidden="true"
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M19 12H5m7-7-7 7 7 7" />
+            </svg>
           </button>
-        ))}
-      </div>
-      <div
-        role="tabpanel"
-        id={key}
-        aria-labelledby={`${key}-${names.indexOf(name)}`}
-      >
-        <p className="post-reaction-current-name">:{name}:</p>
-        <ul>
-          {known.map(({ id, name, username, initial }) => (
-            <li key={id}>
-              <span className="timeline-avatar" aria-hidden="true">
-                {firstGrapheme(initial ?? name)}
-              </span>
-              <span>
-                <strong>{name}</strong>
-                {username && <small>@{username}</small>}
-              </span>
-            </li>
-          ))}
-          {rows.length > known.length && (
-            <li>
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 24 24"
-                width="30"
-                height="24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-              >
-                <path d="M5 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0m-2 14v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M16 3a4 4 0 0 1 0 8m5 10v-2a4 4 0 0 0-3-4" />
-              </svg>
-              <span>
-                <strong>{scope.text.others(rows.length - known.length)}</strong>
-                <small>{scope.text.unknownProfiles}</small>
-              </span>
-            </li>
+        )}
+        <h2>{profile ? scope.text.profile : scope.text.participants}</h2>
+        <button
+          type="button"
+          className={profile ? "directory-join-close" : undefined}
+          aria-label={scope.text.close}
+          onClick={() => close()}
+        >
+          {profile ? (
+            <svg
+              aria-hidden="true"
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+            >
+              <path d="m6 6 12 12M18 6 6 18" />
+            </svg>
+          ) : (
+            "×"
           )}
-        </ul>
-      </div>
+        </button>
+      </header>
+      {profile ? (
+        <ReactionParticipantProfile
+          key={profile}
+          account={scope.account}
+          userId={scope.userId}
+          language={scope.language}
+          id={profile}
+          online={scope.getAccess(post.channelId)?.online === true}
+          destination={{
+            ...scope.profileDestination,
+            choose: (room) => scope.profileDestination.choose(room, anchor),
+          }}
+          dismiss={() => close(false)}
+          revoke={() => close(false)}
+        />
+      ) : (
+        <>
+          <div
+            className="post-reaction-people-tabs"
+            role="tablist"
+            aria-label={scope.text.emojiTabs}
+          >
+            {[...badges].map(([emoji, badge], index) => (
+              <button
+                type="button"
+                key={emoji}
+                role="tab"
+                id={`${key}-${index}`}
+                aria-controls={key}
+                aria-selected={emoji === name}
+                tabIndex={emoji === name ? 0 : -1}
+                ref={emoji === name ? selectedTab : undefined}
+                data-own={badge.own || undefined}
+                aria-label={`:${emoji}: (${badge.count})`}
+                onKeyDown={(event) => select(event, index)}
+                onClick={() => setSelected(emoji)}
+              >
+                <ReactionFace scope={scope} name={emoji} />
+                <b>{badge.count}</b>
+              </button>
+            ))}
+          </div>
+          <div
+            role="tabpanel"
+            className="post-reaction-people-rows"
+            ref={scroll}
+            id={key}
+            aria-labelledby={`${key}-${names.indexOf(name)}`}
+          >
+            <p className="post-reaction-current-name">:{name}:</p>
+            <ul>
+              {known.map(({ id, name, username, initial }, index) => (
+                <li key={id}>
+                  <button
+                    type="button"
+                    data-reactor={id}
+                    aria-label={username ? `${name} @${username}` : name}
+                    onClick={() => showProfile(id, index)}
+                  >
+                    <span className="timeline-avatar" aria-hidden="true">
+                      {firstGrapheme(initial ?? name)}
+                    </span>
+                    <span>
+                      <strong>{name}</strong>
+                      {username && <small>@{username}</small>}
+                    </span>
+                  </button>
+                </li>
+              ))}
+              {rows.length > known.length && (
+                <li>
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    width="30"
+                    height="24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                  >
+                    <path d="M5 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0m-2 14v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M16 3a4 4 0 0 1 0 8m5 10v-2a4 4 0 0 0-3-4" />
+                  </svg>
+                  <span>
+                    <strong>
+                      {scope.text.others(rows.length - known.length)}
+                    </strong>
+                    <small>{scope.text.unknownProfiles}</small>
+                  </span>
+                </li>
+              )}
+            </ul>
+          </div>
+        </>
+      )}
     </dialog>,
     document.body,
   );
