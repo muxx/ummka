@@ -24,6 +24,8 @@ pub(crate) mod viewer_file;
 #[serde(rename_all = "lowercase")]
 enum BodyKind {
     Json,
+    #[serde(rename = "ownProfilePatch")]
+    OwnProfilePatch,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
@@ -94,8 +96,28 @@ impl Operation<'_> {
         match self.body {
             None => request.body().is_none(),
             Some(BodyKind::Json) => request.body().is_some() && has_json_content_type(request),
+            Some(BodyKind::OwnProfilePatch) => {
+                has_json_content_type(request)
+                    && request
+                        .body()
+                        .and_then(reqwest::Body::as_bytes)
+                        .is_some_and(valid_own_profile_patch)
+            }
         }
     }
+}
+
+fn valid_own_profile_patch(bytes: &[u8]) -> bool {
+    let Ok(serde_json::Value::Object(fields)) = serde_json::from_slice(bytes) else {
+        return false;
+    };
+    !fields.is_empty()
+        && fields.iter().all(|(name, value)| {
+            matches!(
+                name.as_str(),
+                "first_name" | "last_name" | "nickname" | "position"
+            ) && value.is_string()
+        })
 }
 
 // Built-in categories use {kind}_{userID}_{teamID}. Custom categories use a regular ID.
@@ -635,6 +657,81 @@ mod tests {
             assert!(!team_operation.allows(&get, &team_route(bad)), "{bad}");
             assert!(!operation.allows(&get, &route(bad, "room_1")), "{bad}");
             assert!(!operation.allows(&get, &route("team-a", bad)), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn own_profile_patch_requires_the_signed_me_route_and_four_string_fields() {
+        let base = "https://fixture.test/team/chat";
+        let user = "u".repeat(26);
+        let sessions = AccountSessions::default();
+        sessions.activate(base, &user, "test-token").await.unwrap();
+        let signed = RestConnection::new(base)
+            .unwrap()
+            .for_account(&sessions, &user)
+            .await
+            .unwrap();
+        let anonymous = RestConnection::new(base).unwrap();
+        let request = |method, path: &str, content_type: &str, body: Option<&str>| {
+            let mut request = Request::new(method, Url::parse(&format!("{base}{path}")).unwrap());
+            request
+                .headers_mut()
+                .insert(CONTENT_TYPE, content_type.parse().unwrap());
+            *request.body_mut() = body.map(|body| reqwest::Body::from(body.to_owned()));
+            request
+        };
+        let path = "/api/v4/users/me/patch";
+        let json = "application/json";
+        let patch = r#"{"first_name":"","last_name":"Example","nickname":"Заря","position":""}"#;
+        for body in [r#"{"position":"Engineer"}"#, patch] {
+            let allowed = request(reqwest::Method::PUT, path, json, Some(body));
+            assert!(signed.check_request(&allowed).is_ok());
+            assert_eq!(
+                anonymous.check_request(&allowed),
+                Err(TransportError::OperationDenied)
+            );
+        }
+        for body in [
+            None,
+            Some("{}"),
+            Some("[]"),
+            Some("null"),
+            Some(r#"{"nickname":null}"#),
+            Some(r#"{"position":true}"#),
+            Some(r#"{"last_name":123}"#),
+            Some(r#"{"first_name":[]}"#),
+            Some(r#"{"email":"other@fixture.test","position":"Engineer"}"#),
+            Some(r#"{"username":"other"}"#),
+            Some(r#"{"roles":"system_admin"}"#),
+            Some(r#"{"notify_props":{}}"#),
+            Some(r#"{"position":"Engineer"} trailing"#),
+        ] {
+            assert_eq!(
+                signed.check_request(&request(reqwest::Method::PUT, path, json, body)),
+                Err(TransportError::OperationDenied)
+            );
+        }
+        for denied in [
+            request(reqwest::Method::PUT, path, "text/plain", Some(patch)),
+            request(reqwest::Method::PATCH, path, json, Some(patch)),
+            request(reqwest::Method::PUT, &format!("{path}?"), json, Some(patch)),
+            request(
+                reqwest::Method::PUT,
+                &format!("/api/v4/users/{user}/patch"),
+                json,
+                Some(patch),
+            ),
+            request(
+                reqwest::Method::PUT,
+                "/api/v4/users/%6de/patch",
+                json,
+                Some(patch),
+            ),
+        ] {
+            assert_eq!(
+                signed.check_request(&denied),
+                Err(TransportError::OperationDenied)
+            );
         }
     }
 

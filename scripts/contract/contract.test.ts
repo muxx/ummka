@@ -87,6 +87,7 @@ import {
 } from "./post-mutation-corrections.ts";
 import {
   correctDmCapability,
+  correctOwnProfilePatch,
   correctProfileImage,
   correctProfileTimezone,
   correctUserProfile,
@@ -1383,6 +1384,12 @@ test("retains the catalog operations, security and transitive models", () => {
     if (source.operationId === "GetSidebarCategoriesForTeamForUser")
       expected = correctSidebarResponse(source);
     const id = String(source.operationId);
+    if (id === "PatchUser")
+      expected = correctOwnProfilePatch(
+        source,
+        read("users-12.1.0.yaml"),
+        path,
+      );
     if (id === "GetPreferencesByCategoryByName") {
       assert.deepEqual(source, at(read("preferences-12.1.0.yaml"), key));
       const responses = object(source.responses, id);
@@ -3832,6 +3839,58 @@ test("channel create and patch retain their shared fields, required inputs and r
       );
     }
   }
+});
+
+test("own profile patch is self-scoped, preserves four explicit strings and documents conflict", () => {
+  const path = "/api/v4/users/{user_id}/patch";
+  const schema = ["requestBody", "content", "application/json", "schema"];
+  const response = ["content", "application/json", "schema", "$ref"];
+  for (const source of [read("users.yaml"), read("users-12.1.0.yaml")]) {
+    const op = object(at(source, [path, "put"]), path);
+    assert.equal(op.operationId, "PatchUser");
+    assert.equal(
+      at(op, ["responses", "200", ...response]),
+      "#/components/schemas/User",
+    );
+    assert.equal(Object.hasOwn(object(op.responses, path), "409"), false);
+  }
+  const op = at(contract, ["paths", path, "put"]);
+  const properties = ["first_name", "last_name", "nickname", "position"];
+  assert.deepEqual(
+    at(op, [...schema, "properties"]),
+    Object.fromEntries(properties.map((field) => [field, { type: "string" }])),
+  );
+  assert.equal(at(op, [...schema, "minProperties"]), 1);
+  assert.equal(at(op, [...schema, "additionalProperties"]), false);
+  assert.equal(at(op, ["requestBody", "required"]), true);
+  const parameters = at(op, ["parameters"]) as Fields[];
+  assert.deepEqual(
+    parameters.map((parameter) => [
+      parameter.name,
+      parameter.in,
+      parameter.required,
+      at(parameter, ["schema", "enum"]),
+    ]),
+    [["user_id", "path", true, ["me"]]],
+  );
+  assert.equal(
+    at(op, ["responses", "409", ...response]),
+    "#/components/schemas/AppError",
+  );
+  assert.deepEqual(
+    catalog.filter(({ id }) => id === "PatchUser"),
+    [
+      {
+        file: "users.yaml",
+        method: "PUT",
+        path,
+        id: "PatchUser",
+        body: "ownProfilePatch",
+        selfOnly: true,
+        noQuery: true,
+      },
+    ],
+  );
 });
 
 test("channel archive and restore use only their channel ID and an empty body", () => {

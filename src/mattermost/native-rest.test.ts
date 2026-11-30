@@ -1002,6 +1002,7 @@ test("opens a native account by installation and user ID", async () => {
     "openDraftFileWorkspace",
     "openRecentMentions",
     "openRecipientConversation",
+    "patchOwnProfileFields",
     "patchTeamChannel",
     "presence",
     "readAccountDirectory",

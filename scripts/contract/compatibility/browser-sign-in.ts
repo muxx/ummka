@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { Configuration, UsersApi } from "../../../vendor/mattermost/index.js";
+import { checkProviderOwnProfileFields } from "./own-profile-fields.ts";
 
 const callback = "io.github.muxx.ummka.auth://callback";
 
@@ -159,14 +160,15 @@ async function verifyReturnedAccount(
     "unexpected callback installation",
   );
   const headers = { Authorization: `Bearer ${session}` };
-  const api = new UsersApi(
-    new Configuration({ basePath: base, accessToken: session }),
-  );
+  const config = new Configuration({ basePath: base, accessToken: session });
+  const api = new UsersApi(config);
   try {
     const me = await api.getUser({ userId: "me" });
     assert.equal(me.email, email);
-    if (id === undefined) assert.equal(me.authService, "gitlab");
-    else assert.equal(me.id, id);
+    if (id === undefined) {
+      assert.equal(me.authService, "gitlab");
+      await checkProviderOwnProfileFields(config, me, version);
+    } else assert.equal(me.id, id);
   } finally {
     const logout = await fetch(`${base}/api/v4/users/logout`, {
       method: "POST",
