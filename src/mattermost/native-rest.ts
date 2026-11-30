@@ -433,6 +433,46 @@ export async function openAccountRestConnection(
     );
   }
 
+  function refreshPreferenceCatalog(
+    active: AbortSignal,
+    reserve?: () => Promise<void>,
+    observe?: (preference: RecentSchedulePreference | null) => void,
+  ) {
+    return refreshNavigation(
+      active,
+      () => invoke<number>("begin_composer_preferences_read", { rid }),
+      async () => {
+        if (reserve) await reserve();
+        const preferences = await readComposerPreferences(active);
+        observe?.(preferences.recentSchedule);
+        return preferences;
+      },
+      (load, preferences) =>
+        invoke<SavedComposerPreferences>("store_composer_preferences_read", {
+          rid,
+          load,
+          preferences,
+        }),
+      (load) => invoke<void>("cancel_composer_preferences_read", { rid, load }),
+    );
+  }
+  async function confirmRecentScheduleWrite(
+    reservation: number,
+    active: AbortSignal,
+  ) {
+    const agrees = await readWhileOpen(
+      () => invoke<boolean>("store_composer_preference", { rid, reservation }),
+      active,
+    );
+    if (!agrees) {
+      // A newer catalog went ahead of the ACK. Read the current value without recovery.
+      await refreshPreferenceCatalog(active).catch(() =>
+        active.throwIfAborted(),
+      );
+      active.throwIfAborted();
+    }
+  }
+
   function synchronizeRecentSchedule(
     wanted: RecentSchedulePreference,
     signal?: AbortSignal,
@@ -443,38 +483,35 @@ export async function openAccountRestConnection(
         if (typeof lease === "number" || lease.action === "readBeforeWrite")
           throw new TypeError("Unexpected recent schedule lease");
         const { reservation, choice, action } = lease;
-        let preferences:
-          | Awaited<ReturnType<typeof readComposerPreferences>>
-          | undefined;
-        if (action === "write")
+        if (action === "write") {
           await readWhileOpen(
             () =>
               updateRecentSchedulePreference(config, userId, choice, active),
             active,
           );
-        else
-          preferences = await readWhileOpen(
-            () => readComposerPreferences(active),
-            active,
-          );
-        active.throwIfAborted();
-        const published = await readWhileOpen(() =>
-          invoke<boolean>("store_composer_preference", {
-            rid,
-            reservation,
-            ...(action === "check" && {
-              observed: preferences?.recentSchedule ?? null,
-            }),
-          }),
+          await confirmRecentScheduleWrite(reservation, active);
+          return "confirmed";
+        }
+        const preferences = await readWhileOpen(
+          () => readComposerPreferences(active),
+          active,
         );
-        const observed = published ? preferences?.recentSchedule : undefined;
+        const published = await readWhileOpen(
+          () =>
+            invoke<boolean>("store_composer_preference", {
+              rid,
+              reservation,
+              observed: preferences.recentSchedule,
+            }),
+          active,
+        );
+        const observed = published ? preferences.recentSchedule : undefined;
         const superseded =
           choice.updatedAt > wanted.updatedAt ||
           Boolean(observed && observed.updatedAt > choice.updatedAt);
         const confirmed =
-          action === "write" ||
-          (observed?.updatedAt === choice.updatedAt &&
-            observed?.scheduledAt === choice.scheduledAt);
+          observed?.updatedAt === choice.updatedAt &&
+          observed?.scheduledAt === choice.scheduledAt;
         return superseded
           ? "superseded"
           : confirmed
@@ -510,10 +547,7 @@ export async function openAccountRestConnection(
           () => updateRecentSchedulePreference(config, userId, choice, active),
           active,
         );
-        await readWhileOpen(
-          () => invoke<void>("store_composer_preference", { rid, reservation }),
-          active,
-        );
+        await confirmRecentScheduleWrite(reservation, active);
       })()
         .finally(() => releaseComposerPreference(reservation))
         .catch(() => undefined);
@@ -1819,27 +1853,7 @@ export async function openAccountRestConnection(
           refreshWithRecentScheduleRecovery(
             active,
             (reserve, observe) =>
-              refreshNavigation(
-                active,
-                () =>
-                  invoke<number>("begin_composer_preferences_read", { rid }),
-                async () => {
-                  await reserve();
-                  const preferences = await readComposerPreferences(active);
-                  observe(preferences.recentSchedule);
-                  return preferences;
-                },
-                (load, preferences) =>
-                  invoke<SavedComposerPreferences>(
-                    "store_composer_preferences_read",
-                    { rid, load, preferences },
-                  ),
-                (load) =>
-                  invoke<void>("cancel_composer_preferences_read", {
-                    rid,
-                    load,
-                  }),
-              ),
+              refreshPreferenceCatalog(active, reserve, observe),
             () => true,
           ),
         signal,

@@ -514,9 +514,12 @@ fn another_owner_view_cannot_overwrite_a_known_newer_handpicked_time() {
             .unwrap(),
         Some((LAST_CHOICE, RecentScheduleAction::Write))
     );
-    next_window
-        .confirm_recent_schedule_write(LAST_CHOICE)
-        .unwrap();
+    let dispatch = next_window.begin_composer_preferences_read().unwrap();
+    assert!(
+        next_window
+            .confirm_recent_schedule_write(LAST_CHOICE, &dispatch)
+            .unwrap()
+    );
     drop(writer);
 
     let retired_choice = previous_window
@@ -777,6 +780,7 @@ fn a_missing_server_preference_keeps_the_choice_until_its_owner_signs_out() {
         original.prepare_recent_schedule(Some(LAST_CHOICE)).unwrap(),
         Some((LAST_CHOICE, RecentScheduleAction::Write))
     );
+    let dispatch = original.begin_composer_preferences_read().unwrap();
     check_recent(&mut original, LAST_CHOICE, None);
     assert_eq!(original.prepare_recent_schedule(None).unwrap(), None);
     assert_eq!(saved(&mut original)["recentSchedule"], json!(LAST_CHOICE));
@@ -787,7 +791,7 @@ fn a_missing_server_preference_keeps_the_choice_until_its_owner_signs_out() {
     assert_eq!(replacement.read(pending_recent_schedule).unwrap(), None);
     assert!(saved(&mut replacement).get("recentSchedule").is_none());
     assert_eq!(
-        original.confirm_recent_schedule_write(LAST_CHOICE),
+        original.confirm_recent_schedule_write(LAST_CHOICE, &dispatch),
         Err(HistoryError::StaleOwner)
     );
     drop(lease);
@@ -915,13 +919,64 @@ fn an_obsolete_signed_read_does_not_retire_the_pending_choice() {
     let published = owner.store_composer_preferences_read(older, &late).unwrap();
     assert_eq!(published.recent_schedule, Some(PREVIOUS_CHOICE));
     assert!(
-        !owner
+        owner
             .authorize_recent_schedule_recovery(choice, action, late.recent_schedule)
             .unwrap()
+            .is_none()
     );
     assert_eq!(
         owner.read(pending_recent_schedule).unwrap(),
         Some((PREVIOUS_CHOICE, UNSENT))
+    );
+}
+
+#[test]
+fn a_delayed_recovery_write_acknowledgement_does_not_restore_a_removed_choice() {
+    let dir = tempdir().unwrap();
+    let mut previous = open(dir.path());
+    previous
+        .write(|tx| stage_recent_schedule(tx, LAST_CHOICE))
+        .unwrap();
+    drop(previous);
+    let mut sending = open(dir.path());
+    let mut catalog = open(dir.path());
+    let _reservation = sending
+        .reserve_composer_preference(ComposerPreferenceChange::RecoverRecentSchedule)
+        .unwrap()
+        .unwrap();
+    let (choice, action) = sending.prepare_recent_schedule(None).unwrap().unwrap();
+    assert_eq!(action, RecentScheduleAction::ReadBeforeWrite);
+    let profile = standalone([false; 3], json!("default"));
+    let before = sending.begin_composer_preferences_read().unwrap();
+    sending
+        .store_composer_preferences_read(before, &profile)
+        .unwrap();
+    let dispatch = sending
+        .authorize_recent_schedule_recovery(choice, action, None)
+        .unwrap()
+        .unwrap();
+
+    // Mattermost applied the PUT. A subsequent deletion is observed in the other window.
+    let newer = catalog.begin_composer_preferences_read().unwrap();
+    catalog
+        .store_composer_preferences_read(newer, &profile)
+        .unwrap();
+    assert_eq!(
+        catalog.read(pending_recent_schedule).unwrap(),
+        Some((choice, UNCERTAIN))
+    );
+    assert!(
+        !sending
+            .confirm_recent_schedule_write(choice, &dispatch)
+            .unwrap()
+    );
+    drop((sending, catalog));
+    let mut reopened = open(dir.path());
+    assert!(saved(&mut reopened).get("recentSchedule").is_none());
+    assert_eq!(reopened.read(pending_recent_schedule).unwrap(), None);
+    assert_eq!(
+        reopened.prepare_recent_schedule(Some(choice)).unwrap(),
+        None
     );
 }
 
@@ -953,11 +1008,13 @@ fn cold_recovery_uses_the_signed_catalog_before_authorizing_one_put() {
         reopened
             .authorize_recent_schedule_recovery(choice, action, None)
             .unwrap()
+            .is_some()
     );
     assert!(
-        !reopened
+        reopened
             .authorize_recent_schedule_recovery(choice, action, None)
             .unwrap()
+            .is_none()
     );
     assert_eq!(
         reopened.read(pending_recent_schedule).unwrap(),
@@ -970,9 +1027,10 @@ fn cold_recovery_uses_the_signed_catalog_before_authorizing_one_put() {
         .store_composer_preferences_read(load, &standalone([false; 3], json!("default")))
         .unwrap();
     assert!(
-        !reopened
+        reopened
             .authorize_recent_schedule_recovery(choice, action, None)
             .unwrap()
+            .is_none()
     );
     assert_eq!(reopened.prepare_recent_schedule(None).unwrap(), None);
     assert_eq!(saved(&mut reopened)["recentSchedule"], json!(LAST_CHOICE));
@@ -994,9 +1052,10 @@ fn a_newer_handpicked_time_staged_during_the_read_keeps_its_own_reservation() {
         .store_composer_preferences_read(load, &standalone([false; 3], json!("default")))
         .unwrap();
     assert!(
-        !owner
+        owner
             .authorize_recent_schedule_recovery(choice, action, None)
             .unwrap()
+            .is_none()
     );
     assert_eq!(
         owner.read(pending_recent_schedule).unwrap(),

@@ -464,16 +464,16 @@ impl AccountHistory {
         choice: RecentSchedule,
         action: RecentScheduleAction,
         observed: Option<RecentSchedule>,
-    ) -> Result<bool, HistoryError> {
+    ) -> Result<Option<ComposerPreferencesLoad>, HistoryError> {
         if observed.is_some_and(|value| !value.valid()) {
             return Err(HistoryError::InvalidDirectory);
         }
-        self.write(|tx| {
+        let revision = self.write(|tx| {
             let Some((pending, phase)) = pending_recent_schedule(tx)? else {
-                return Ok(false);
+                return Ok(None);
             };
             if pending != choice {
-                return Ok(false);
+                return Ok(None);
             }
             // A newer catalog revision can win publication while this signed observation
             // is still decisive evidence against sending the older choice.
@@ -482,31 +482,49 @@ impl AccountHistory {
                 .flatten()
                 .any(|value| value == choice || value.updated_at > choice.updated_at)
             {
-                return Ok(false);
+                return Ok(None);
             }
             match (phase, action) {
                 (UNSENT, RecentScheduleAction::ReadBeforeWrite) => {
                     set_recent_schedule_phase(tx, choice, UNCERTAIN)?;
-                    Ok(true)
+                    Ok(Some(next_revision(tx)?))
                 }
                 (UNCERTAIN, RecentScheduleAction::Check) => {
                     set_recent_schedule_phase(tx, choice, CHECKED_OLDER)?;
-                    Ok(false)
+                    Ok(None)
                 }
-                _ => Ok(false),
+                _ => Ok(None),
             }
-        })
+        })?;
+        Ok(revision.map(|revision| ComposerPreferencesLoad {
+            owner: self.owner.clone(),
+            revision,
+        }))
     }
 
     pub(crate) fn confirm_recent_schedule_write(
         &mut self,
         choice: RecentSchedule,
-    ) -> Result<(), HistoryError> {
+        dispatch: &ComposerPreferencesLoad,
+    ) -> Result<bool, HistoryError> {
+        if dispatch.owner != self.owner {
+            return Err(HistoryError::StaleOwner);
+        }
         self.write(|tx| {
             if pending_recent_schedule(tx)? == Some((choice, UNCERTAIN)) {
-                publish_observed_recent_schedule(tx, Some(choice), next_revision(tx)?)?;
+                // The ACK still settles its own local pending entry if a later signed
+                // catalog won. It does not get a fresh revision to overwrite that read.
+                if publish_observed_recent_schedule(tx, Some(choice), dispatch.revision)? {
+                    return Ok(true);
+                }
+                tx.prepare_cached(
+                    "UPDATE composer_recent_schedule SET latest_selection_at=?1
+                     WHERE owner=1 AND (latest_selection_at IS NULL OR latest_selection_at < ?1)",
+                )?
+                .execute([choice.updated_at])?;
+                retire_recent_schedule(tx, choice)?;
             }
-            Ok(())
+            Ok(stored_recent_schedule(tx)? == Some(choice))
         })
     }
 

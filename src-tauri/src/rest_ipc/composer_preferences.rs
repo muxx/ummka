@@ -9,7 +9,7 @@ use crate::{
     sessions::AccountSessions,
 };
 use serde::{Serialize, Serializer};
-use std::fs::File;
+use std::{fs::File, sync::OnceLock};
 use tauri::{Manager, Resource, ResourceId, Runtime, Webview};
 use tokio_util::sync::CancellationToken;
 
@@ -32,7 +32,7 @@ enum PreferenceUpdate {
     Recent {
         choice: RecentSchedule,
         action: RecentScheduleAction,
-        check_load: Option<ComposerPreferencesLoad>,
+        publication: OnceLock<ComposerPreferencesLoad>,
     },
 }
 
@@ -45,29 +45,45 @@ impl ReservedComposerPreference {
     ) -> Result<bool, HistoryError> {
         if authorize_recovery {
             return match &self.update {
-                PreferenceUpdate::Recent { choice, action, .. } => {
-                    view.authorize_recent_schedule_recovery(*choice, *action, observed)
+                PreferenceUpdate::Recent {
+                    choice,
+                    action,
+                    publication,
+                } => {
+                    let Some(dispatch) =
+                        view.authorize_recent_schedule_recovery(*choice, *action, observed)?
+                    else {
+                        return Ok(false);
+                    };
+                    publication
+                        .set(dispatch)
+                        .map_err(|_| HistoryError::InvalidDirectory)?;
+                    Ok(true)
                 }
                 PreferenceUpdate::Regular(_) => Err(HistoryError::InvalidDirectory),
             };
         }
         match &self.update {
-            PreferenceUpdate::Regular(change) => view.store_composer_preference(*change),
-            PreferenceUpdate::Recent {
-                choice,
-                action: RecentScheduleAction::Write | RecentScheduleAction::ReadBeforeWrite,
-                ..
-            } => view.confirm_recent_schedule_write(*choice),
-            PreferenceUpdate::Recent {
-                choice,
-                action: RecentScheduleAction::Check,
-                check_load,
-            } => {
-                let load = check_load.as_ref().ok_or(HistoryError::InvalidDirectory)?;
-                return view.settle_recent_schedule_check(*choice, load, observed);
+            PreferenceUpdate::Regular(change) => {
+                view.store_composer_preference(*change)?;
+                Ok(false)
             }
-        }?;
-        Ok(false)
+            PreferenceUpdate::Recent {
+                choice,
+                action,
+                publication,
+            } => {
+                let load = publication.get().ok_or(HistoryError::InvalidDirectory)?;
+                match action {
+                    RecentScheduleAction::Write | RecentScheduleAction::ReadBeforeWrite => {
+                        view.confirm_recent_schedule_write(*choice, load)
+                    }
+                    RecentScheduleAction::Check => {
+                        view.settle_recent_schedule_check(*choice, load, observed)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -154,13 +170,10 @@ pub(crate) async fn begin_composer_preference_write<R: Runtime>(
             let update = match change {
                 ComposerPreferenceChange::RecentSchedule { choice } => {
                     if let Some((choice, action)) = view.prepare_recent_schedule(Some(choice))? {
-                        let check_load = (action == RecentScheduleAction::Check)
-                            .then(|| view.begin_composer_preferences_read())
-                            .transpose()?;
                         Some(PreferenceUpdate::Recent {
                             choice,
                             action,
-                            check_load,
+                            publication: OnceLock::from(view.begin_composer_preferences_read()?),
                         })
                     } else {
                         None
@@ -171,7 +184,7 @@ pub(crate) async fn begin_composer_preference_write<R: Runtime>(
                     .map(|(choice, action)| PreferenceUpdate::Recent {
                         choice,
                         action,
-                        check_load: None,
+                        publication: OnceLock::new(),
                     }),
                 change => Some(PreferenceUpdate::Regular(change)),
             };

@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { json } from "node:stream/consumers";
 import {
   attemptLocation,
+  delayedAckScheduleMessage,
   interruptedScheduleMessage,
   nextScheduleMessage,
   originalManualSelection,
@@ -66,10 +67,20 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
       } else if (name === "remove-preference") {
         assert(running && preferenceReads === 7);
         preference = undefined;
+      } else if (name === "remove-after-write") {
+        assert(running && preferenceReads === 10 && preferenceWrites === 4);
+        preference = undefined;
       } else {
         assert(
           running &&
-            ["first", "empty", "late", "next", "reconcile"].includes(name),
+            [
+              "first",
+              "empty",
+              "late",
+              "next",
+              "reconcile",
+              "held-ack",
+            ].includes(name),
         );
         events.emit(`release-schedule-attempt-${name}`);
       }
@@ -121,17 +132,28 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
             res
               .writeHead(200, { "Content-Type": "application/json" })
               .end(JSON.stringify(preference ? [preference] : []));
+            if (preferenceReads === 12)
+              events.emit("schedule-attempt-ack-refresh-received");
           }
         } else {
           assert.equal(req.method, "PUT");
-          const step = [0, 2, 4][preferenceWrites++];
+          const step = [0, 2, 4, 8][preferenceWrites++];
           assert(step !== undefined, "Unexpected recovered preference PUT");
           const wanted = recentPreference(step);
           assert.deepEqual(await json(req), [wanted]);
           sequence.push(`PUT preference ${step}`);
-          if (step < 4) preference = wanted;
-          req.socket.destroy();
-          if (step === 0) events.emit("schedule-attempt-recovery-put-received");
+          if (step === 8) {
+            preference = wanted;
+            await wait("held-ack");
+            res
+              .writeHead(200, { "Content-Type": "application/json" })
+              .end(JSON.stringify({ status: "OK" }));
+          } else {
+            if (step < 4) preference = wanted;
+            req.socket.destroy();
+            if (step === 0)
+              events.emit("schedule-attempt-recovery-put-received");
+          }
         }
       } else if (url.pathname === createPath) {
         assert.equal(req.method, "POST");
@@ -142,6 +164,7 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
           [nextScheduleMessage, "next"],
           [presetScheduleMessage, "preset"],
           [interruptedScheduleMessage, "interrupted"],
+          [delayedAckScheduleMessage, "ack-source"],
         ] as const;
         const step = steps[posts.length];
         assert(step, "Unexpected schedule POST");
@@ -154,7 +177,10 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
           id,
           channel_id: channelId,
           root_id: rootId,
-          scheduled_at: originalScheduleTime,
+          scheduled_at:
+            name === "ack-source"
+              ? originalScheduleTime + 480_000
+              : originalScheduleTime,
           message,
           file_ids: [],
         });
@@ -165,7 +191,11 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
           update_at: 7200,
         });
         sequence.push(`POST ${name}`);
-        if (name === "preset" || name === "interrupted") {
+        if (
+          name === "preset" ||
+          name === "interrupted" ||
+          name === "ack-source"
+        ) {
           res
             .writeHead(201, { "Content-Type": "application/json" })
             .end(JSON.stringify(posts.at(-1)));
@@ -228,9 +258,14 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
         "POST preset",
         "POST interrupted",
         "GET preference",
+        "POST ack-source",
+        "GET preference",
+        "PUT preference 8",
+        "GET preference",
+        "GET preference",
       ]);
       console.log(
-        "Signed schedule attempts verified live reservation, exact IDs, manual choice recovery, lost preference acknowledgement, ordered reconciliation and stale-write rejection.",
+        "Signed schedule attempts verified live reservation, exact IDs, manual choice recovery, lost and delayed preference acknowledgements, ordered reconciliation and stale-write rejection.",
       );
     },
   };

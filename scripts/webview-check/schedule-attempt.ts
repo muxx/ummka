@@ -12,6 +12,8 @@ export const nextScheduleMessage = "New draft for the signed schedule";
 export const presetScheduleMessage = "Preset at the same deadline";
 export const interruptedScheduleMessage =
   "Handpicked deadline before reconnect";
+export const delayedAckScheduleMessage =
+  "Handpicked deadline whose acknowledgement is held";
 
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw Error(message);
@@ -356,8 +358,61 @@ export async function checkScheduleAttempt(
           current.scheduledAt === originalScheduleTime + 420_000,
         "Cold recovery overwrote a newer preference from another device",
       );
+      const files = await reconnected.openDraftFileWorkspace();
+      try {
+        const initial = await reconnected.readDraft(location);
+        const { draft } = await reconnected.saveDraft({
+          ...location,
+          expectedRevision: initial.revision,
+          message: delayedAckScheduleMessage,
+        });
+        const staged = await files.scheduleDraft({
+          location,
+          revision: draft.revision,
+          selected: [],
+          scheduledAt: originalScheduleTime + 480_000,
+          manualSelectedAt: originalManualSelection + 8,
+        });
+        check(
+          staged.kind === "confirmed" &&
+            staged.recentManualChoice?.updatedAt ===
+              originalManualSelection + 8,
+          "The newest confirmed choice was not staged before its recovery PUT",
+        );
+      } finally {
+        await files.close();
+      }
     } finally {
       await reconnected.close();
+    }
+    const sender = await open(base, userId);
+    const observer = await open(base, userId);
+    try {
+      const held = observe("received", "schedule-attempt-held-ack");
+      await sender.refreshComposerPreferences();
+      await held;
+      await observe("schedule-attempt", "remove-after-write");
+      check(
+        (await observer.refreshComposerPreferences()).recentSchedule
+          ?.updatedAt ===
+          originalManualSelection + 8,
+        "The written value stopped being pending before the held receipt arrived",
+      );
+      const reconciled = observe("received", "schedule-attempt-ack-refresh");
+      await observe("schedule-attempt", "held-ack");
+      await reconciled;
+      const reopened = await open(base, userId);
+      try {
+        check(
+          !(await reopened.readSavedComposerPreferences()).recentSchedule,
+          "A delayed PUT acknowledgement revived the removed preference after reopening",
+        );
+      } finally {
+        await reopened.close();
+      }
+    } finally {
+      await observer.close();
+      await sender.close();
     }
     await observe("schedule-attempt", "finish");
   } finally {

@@ -154,6 +154,8 @@ export function webviewServers(
     "schedule-attempt-next",
     "schedule-attempt-recovery-put",
     "schedule-attempt-reconcile",
+    "schedule-attempt-held-ack",
+    "schedule-attempt-ack-refresh",
     "synced-draft-user-abort",
     "synced-draft-owner-close",
     "synced-draft-storage-race",

@@ -3733,78 +3733,109 @@ test.each(["composer", "directory"] as const)(
   },
 );
 
-test("the signed catalog returns while an authorized recovery PUT is pending and still survives its failure", async () => {
-  const userId = "a".repeat(26);
-  const choice = {
-    scheduledAt: 1_940_000_000_000,
-    updatedAt: 1_780_000_000_001,
-  };
-  const order: string[] = [];
-  ipc.mockImplementation(async (command, args) => {
-    switch (command) {
-      case "open_rest_connection":
-        return 18;
-      case "begin_composer_preferences_read":
-        return 27;
-      case "begin_composer_preference_write":
-        order.push("reserve");
-        return { reservation: 31, choice, action: "readBeforeWrite" };
-      case "store_composer_preferences_read":
-        order.push("publish");
-        return (args as { preferences: unknown }).preferences;
-      case "store_composer_preference":
-        expect(args).toEqual({
-          rid: 18,
-          reservation: 31,
-          authorizeRecovery: true,
-          observed: null,
+test.each(["lost", "accepted", "overtaken"] as const)(
+  "the signed catalog returns while a recovery PUT is pending (%s response)",
+  async (outcome) => {
+    const userId = "a".repeat(26);
+    const choice = {
+      scheduledAt: 1_940_000_000_000,
+      updatedAt: 1_780_000_000_001,
+    };
+    const order: string[] = [];
+    ipc.mockImplementation(async (command, args) => {
+      switch (command) {
+        case "open_rest_connection":
+          return 18;
+        case "begin_composer_preferences_read":
+          return 27;
+        case "begin_composer_preference_write":
+          order.push("reserve");
+          return { reservation: 31, choice, action: "readBeforeWrite" };
+        case "store_composer_preferences_read":
+          order.push("publish");
+          return (args as { preferences: unknown }).preferences;
+        case "store_composer_preference":
+          if (!(args as { authorizeRecovery?: boolean }).authorizeRecovery) {
+            expect(args).toEqual({ rid: 18, reservation: 31 });
+            order.push("ACK");
+            return outcome === "accepted";
+          }
+          expect(args).toEqual({
+            rid: 18,
+            reservation: 31,
+            authorizeRecovery: true,
+            observed: null,
+          });
+          order.push("authorize");
+          return true;
+        case "end_composer_preference_write":
+          order.push("release");
+          break;
+      }
+    });
+    let acceptPut!: (
+      receipt: Awaited<ReturnType<PreferencesApi["updatePreferencesRaw"]>>,
+    ) => void;
+    let rejectPut!: (error: Error) => void;
+    const read = vi
+      .spyOn(PreferencesApi.prototype, "getPreferences")
+      .mockImplementation(async () => {
+        order.push("GET");
+        return [
+          { userId, category: "emoji", name: "emoji_skintone", value: "1F3FB" },
+        ];
+      });
+    const put = vi
+      .spyOn(PreferencesApi.prototype, "updatePreferencesRaw")
+      .mockImplementation(
+        () =>
+          new Promise((resolve, reject) => {
+            order.push("PUT");
+            acceptPut = resolve;
+            rejectPut = reject;
+          }),
+      );
+    const owner = await openAccountRestConnection(
+      "https://chat.example.test/mm",
+      userId,
+    );
+    try {
+      await expect(owner.refreshComposerPreferences()).resolves.toMatchObject({
+        emojiTone: "1F3FB",
+      });
+      await vi.waitFor(() =>
+        expect(order).toEqual([
+          "reserve",
+          "GET",
+          "publish",
+          "authorize",
+          "PUT",
+        ]),
+      );
+      if (outcome === "lost")
+        rejectPut(new TypeError("Lost scheduling preference response"));
+      else
+        acceptPut({
+          raw: Response.json({ status: "OK" }),
+          value: async () => ({ status: "OK" }),
         });
-        order.push("authorize");
-        return true;
-      case "end_composer_preference_write":
-        order.push("release");
-        break;
+      await vi.waitFor(() => expect(order.at(-1)).toBe("release"));
+      expect(order.slice(5)).toEqual(
+        outcome === "lost"
+          ? ["release"]
+          : outcome === "accepted"
+            ? ["ACK", "release"]
+            : ["ACK", "GET", "publish", "release"],
+      );
+      expect(put).toHaveBeenCalledOnce();
+      expect(read).toHaveBeenCalledTimes(outcome === "overtaken" ? 2 : 1);
+    } finally {
+      await owner.close();
+      put.mockRestore();
+      read.mockRestore();
     }
-  });
-  let rejectPut!: (error: Error) => void;
-  const read = vi
-    .spyOn(PreferencesApi.prototype, "getPreferences")
-    .mockImplementation(async () => {
-      order.push("GET");
-      return [
-        { userId, category: "emoji", name: "emoji_skintone", value: "1F3FB" },
-      ];
-    });
-  const put = vi
-    .spyOn(PreferencesApi.prototype, "updatePreferencesRaw")
-    .mockImplementation(
-      () =>
-        new Promise((_resolve, reject) => {
-          order.push("PUT");
-          rejectPut = reject;
-        }),
-    );
-  const owner = await openAccountRestConnection(
-    "https://chat.example.test/mm",
-    userId,
-  );
-  try {
-    await expect(owner.refreshComposerPreferences()).resolves.toMatchObject({
-      emojiTone: "1F3FB",
-    });
-    await vi.waitFor(() =>
-      expect(order).toEqual(["reserve", "GET", "publish", "authorize", "PUT"]),
-    );
-    rejectPut(new TypeError("Lost scheduling preference response"));
-    await vi.waitFor(() => expect(order.at(-1)).toBe("release"));
-    expect(put).toHaveBeenCalledOnce();
-    expect(read).toHaveBeenCalledOnce();
-  } finally {
-    await owner.close();
-    put.mockRestore();
-    read.mockRestore();
-  }
-});
+  },
+);
 
 test("a cancelled or mismatched signed composer preferences response cannot publish defaults", async () => {
   const userId = "a".repeat(26);
