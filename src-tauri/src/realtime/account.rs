@@ -1,15 +1,76 @@
+use super::connection::{EventWriter, FIRST_ACTION_SEQUENCE};
 use super::{
     Continuity, EventConnectionError, EventCursor, EventSettings, IncomingFrame, ServerEvent,
 };
 use crate::rest::RestConnection;
 use futures_util::FutureExt;
+use std::sync::{Arc, Mutex};
+use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
+
+struct TypingRequest {
+    channel_id: String,
+    root_id: Option<String>,
+    generation: CancellationToken,
+    sent: oneshot::Sender<()>,
+}
+
+/// Only a writer currently waiting for input offers a slot. A closing socket
+/// drops its pending offer and any unfinished acknowledgement.
+#[derive(Clone, Default)]
+pub(crate) struct TypingSlot(Arc<Mutex<Option<oneshot::Sender<TypingRequest>>>>);
+
+impl TypingSlot {
+    pub(crate) fn offer(
+        &self,
+        channel_id: String,
+        root_id: Option<String>,
+        generation: CancellationToken,
+    ) -> Option<oneshot::Receiver<()>> {
+        let write = self.0.lock().unwrap().take()?;
+        let (sent, completed) = oneshot::channel();
+        write
+            .send(TypingRequest {
+                channel_id,
+                root_id,
+                generation,
+                sent,
+            })
+            .ok()?;
+        Some(completed)
+    }
+
+    async fn write(
+        &self,
+        mut writer: EventWriter,
+        probe_resume: bool,
+    ) -> Result<(), EventConnectionError> {
+        if probe_resume {
+            writer.send_ping().await?;
+        }
+        loop {
+            let (offer, receive) = oneshot::channel();
+            *self.0.lock().unwrap() = Some(offer);
+            let request = receive
+                .await
+                .map_err(|_| EventConnectionError::ConsumerUnavailable)?;
+            if request.generation.is_cancelled() {
+                continue;
+            }
+            writer
+                .send_typing(&request.channel_id, request.root_id.as_deref())
+                .await?;
+            let _ = request.sent.send(());
+        }
+    }
+}
 
 pub(crate) trait EventConsumer {
     type Item;
     const LIMIT: usize;
     const PROBE_RESUME: bool = false;
     fn connection_id(&self, _id: Option<&str>) {}
-    fn socket(&self, _connected: bool) {}
+    fn socket(&self, _writer: Option<&TypingSlot>) {}
     fn project(
         &self,
         event: ServerEvent,
@@ -52,7 +113,7 @@ impl<C: EventConsumer> Drop for ActiveConsumer<'_, C> {
             self.consumer.connection_id(None);
         }
         if self.has_socket {
-            self.consumer.socket(false);
+            self.consumer.socket(None);
         }
     }
 }
@@ -103,86 +164,92 @@ pub(super) async fn consume_groups<C: EventConsumer>(
     consumer: &mut C,
 ) -> Result<(), EventConnectionError> {
     let start = applied.clone();
+    let probe_resume = C::PROBE_RESUME && start.is_some();
     account
         .with_event_reader(settings, start.as_ref(), |mut reader| async move {
             attempt.opened = true;
-            // The quiet end of the retained queue has no new hello. An HTTP 101
-            // is also accepted before the installation has validated the login.
-            let probe = if C::PROBE_RESUME && start.is_some() {
-                Some(reader.send_ping().await?)
-            } else {
-                None
-            };
-            let mut active = ActiveConsumer {
-                consumer,
-                has_identity: false,
-                has_socket: false,
-            };
-            while let Some(mut frame) = reader.next_frame(applied.as_ref()).await? {
-                let mut projected = Vec::new();
-                let mut through = None;
-                let mut read_error = None;
-                for index in 1..=C::LIMIT {
-                    if !active.has_socket
-                        && (matches!(frame, IncomingFrame::Event { .. })
-                            || probe.is_some_and(|seq| frame.confirms_ping(seq)))
-                    {
-                        active.has_socket = true;
-                        active.consumer.socket(true);
-                    }
-                    if let IncomingFrame::Event {
-                        event,
-                        continuity,
-                        after,
-                    } = frame
-                    {
-                        let hello = event.name == "hello";
-                        if hello || !active.has_identity {
-                            active.consumer.connection_id(Some(after.connection_id()));
-                            active.has_identity = true;
+            let writer = reader.take_writer();
+            let typing = TypingSlot::default();
+            let events = async {
+                let mut active = ActiveConsumer {
+                    consumer,
+                    has_identity: false,
+                    has_socket: false,
+                };
+                while let Some(mut frame) = reader.next_frame(applied.as_ref()).await? {
+                    let mut projected = Vec::new();
+                    let mut through = None;
+                    let mut read_error = None;
+                    for index in 1..=C::LIMIT {
+                        // A lossless resume can have no event or second hello.
+                        // An HTTP 101 alone doesn't prove Mattermost accepted the login.
+                        if !active.has_socket
+                            && (matches!(frame, IncomingFrame::Event { .. })
+                                || (probe_resume && frame.confirms_ping(FIRST_ACTION_SEQUENCE)))
+                        {
+                            active.has_socket = true;
+                            active.consumer.socket(Some(&typing));
                         }
-                        match active.consumer.project(event, continuity) {
-                            Ok(Some(item)) => projected.push(item),
-                            Ok(None) => {}
-                            Err(error) => {
-                                read_error = Some(error);
+                        if let IncomingFrame::Event {
+                            event,
+                            continuity,
+                            after,
+                        } = frame
+                        {
+                            let hello = event.name == "hello";
+                            if hello || !active.has_identity {
+                                active.consumer.connection_id(Some(after.connection_id()));
+                                active.has_identity = true;
+                            }
+                            match active.consumer.project(event, continuity) {
+                                Ok(Some(item)) => projected.push(item),
+                                Ok(None) => {}
+                                Err(error) => {
+                                    read_error = Some(error);
+                                    break;
+                                }
+                            }
+                            through = Some(after);
+                            if hello {
                                 break;
                             }
                         }
-                        through = Some(after);
-                        if hello {
+                        if index == C::LIMIT {
                             break;
                         }
-                    }
-                    if index == C::LIMIT {
-                        break;
-                    }
-                    // Never wait for a second frame. Decode against the tentative position,
-                    // but advertise it to the server only after the consumer has committed.
-                    let tentative = through.as_ref().or(applied.as_ref());
-                    match reader.next_frame(tentative).now_or_never() {
-                        Some(Ok(Some(next))) => frame = next,
-                        Some(Err(error)) => {
-                            read_error = Some(error);
-                            break;
+                        // Never wait for a second frame. Decode against the tentative position,
+                        // but advertise it to the server only after the consumer has committed.
+                        let tentative = through.as_ref().or(applied.as_ref());
+                        match reader.next_frame(tentative).now_or_never() {
+                            Some(Ok(Some(next))) => frame = next,
+                            Some(Err(error)) => {
+                                read_error = Some(error);
+                                break;
+                            }
+                            _ => break,
                         }
-                        _ => break,
                     }
-                }
-                if let Some(through) = through {
-                    if !projected.is_empty()
-                        && let Err(error) = active.consumer.apply(projected).await
-                    {
-                        attempt.consumer_failed = true;
+                    if let Some(through) = through {
+                        if !projected.is_empty()
+                            && let Err(error) = active.consumer.apply(projected).await
+                        {
+                            attempt.consumer_failed = true;
+                            return Err(error);
+                        }
+                        *applied = Some(through);
+                    }
+                    if let Some(error) = read_error {
                         return Err(error);
                     }
-                    *applied = Some(through);
                 }
-                if let Some(error) = read_error {
-                    return Err(error);
-                }
+                Ok(())
+            };
+            tokio::pin!(events);
+            tokio::select! {
+                biased;
+                result = &mut events => result,
+                _ = typing.write(writer, probe_resume) => events.await,
             }
-            Ok(())
         })
         .await
 }

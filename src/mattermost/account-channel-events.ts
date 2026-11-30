@@ -171,8 +171,9 @@ async function observe(
 
 /** One subscription per signed window. A remount waits for its cancelled predecessor to close. */
 export function accountChannelEvents(rid: number) {
+  let activeSocket: string | null = null;
   let current: { signal: AbortSignal; done: Promise<void> } | undefined;
-  return function observeChannelEvents(
+  function observeChannelEvents(
     apply: Apply,
     signal: AbortSignal,
     onSocket?: (socket: string | null) => void,
@@ -188,11 +189,24 @@ export function accountChannelEvents(rid: number) {
         // Its failure was delivered to the previous subscriber.
         await previous.done.catch(() => undefined);
       }
-      await observe(rid, apply, signal, onSocket);
+      await observe(rid, apply, signal, (socket) => {
+        activeSocket = socket;
+        onSocket?.(socket);
+      });
     })().finally(() => {
       if (current?.done === done) current = undefined;
     });
     current = { signal, done };
     return done;
-  };
+  }
+  function sendTyping(channelId: string, rootId?: string) {
+    if (!activeSocket || !available()) return Promise.resolve(false);
+    return invoke<boolean>("send_channel_typing", {
+      rid,
+      socket: activeSocket,
+      channelId,
+      rootId: rootId ?? null,
+    });
+  }
+  return { observeChannelEvents, sendTyping };
 }

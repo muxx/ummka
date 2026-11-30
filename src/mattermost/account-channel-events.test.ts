@@ -43,6 +43,7 @@ test("offline cancels application and an earlier generation cannot acknowledge t
     }
     if (command === "close_channel_observer") stopped.resolve();
     if (command === "acknowledge_channel_notice") applied.resolve();
+    if (command === "send_channel_typing") return true;
   });
   const owner = new AbortController();
   const attempts: AbortSignal[] = [];
@@ -53,7 +54,7 @@ test("offline cancels application and an earlier generation cannot acknowledge t
       await released.promise;
     }
   };
-  const observe = accountChannelEvents(7);
+  const { observeChannelEvents: observe, sendTyping } = accountChannelEvents(7);
   const socketChanged = vi.fn();
   const done = observe(apply, owner.signal, socketChanged);
   const send = await received.promise;
@@ -63,16 +64,23 @@ test("offline cancels application and an earlier generation cannot acknowledge t
     generation: 0,
     notice: { kind: "reconcile" },
   };
+  const channel = "a".repeat(26),
+    root = "b".repeat(26);
+  expect(await sendTyping(channel)).toBe(false);
   send({ kind: "socket", generation: 0, socket: "first-physical-socket" });
+  expect(await sendTyping(channel)).toBe(true);
   send(packet);
   await started.promise;
   online.mockReturnValue(false);
   window.dispatchEvent(new Event("offline"));
+  expect(await sendTyping(channel, root)).toBe(false);
   expect(attempts[0].aborted).toBe(true);
   online.mockReturnValue(true);
   window.dispatchEvent(new Event("online"));
   send({ kind: "socket", generation: 0, socket: "late-old-socket" });
+  expect(await sendTyping(channel, root)).toBe(false);
   send({ kind: "socket", generation: 2, socket: "second-physical-socket" });
+  expect(await sendTyping(channel, root)).toBe(true);
   send(packet);
   send({ ...packet, receipt: "new", generation: 2 });
   send({ kind: "cancel", receipt: "old" });
@@ -98,6 +106,31 @@ test("offline cancels application and an earlier generation cannot acknowledge t
     ["second-physical-socket"],
     [null],
   ]);
+  expect(await sendTyping(channel, root)).toBe(false);
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([cmd]) => cmd === "send_channel_typing"),
+  ).toEqual([
+    [
+      "send_channel_typing",
+      {
+        rid: 7,
+        socket: "first-physical-socket",
+        channelId: channel,
+        rootId: null,
+      },
+    ],
+    [
+      "send_channel_typing",
+      {
+        rid: 7,
+        socket: "second-physical-socket",
+        channelId: channel,
+        rootId: root,
+      },
+    ],
+  ]);
   expect(invoke).toHaveBeenCalledWith("close_channel_observer", {
     rid: 7,
     observer: "observer",
@@ -120,7 +153,7 @@ test("remount waits for a cancelled native preparation to release its subscripti
   });
   const first = new AbortController(),
     second = new AbortController();
-  const observe = accountChannelEvents(8);
+  const { observeChannelEvents: observe } = accountChannelEvents(8);
   const a = observe(async () => undefined, first.signal);
   first.abort();
   const b = observe(async () => undefined, second.signal);

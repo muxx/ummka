@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App.tsx";
 import { ChannelsWorkspace } from "../../src/channels/ChannelsWorkspace.tsx";
+import { liveChannelAudience } from "../../src/channels/live-channel-audience.ts";
 import {
   AccountTeamWindow,
   type TeamWorkspace,
@@ -20,7 +21,7 @@ import { createThreadReadCoordination } from "../../src/mattermost/thread-read-c
 import { openThreadFromMessageMenu } from "./published-post-actions.ts";
 import { withVisibleTestWindow } from "./visible-window.ts";
 
-function EmojiEventWorkspace({
+function ObservedEventWorkspace({
   workspace,
   reportConnection,
 }: {
@@ -75,7 +76,7 @@ export async function checkOpenChannelEvents(
   await connectInstallation(base);
   try {
     await withVisibleTestWindow(async () => {
-      for (const mode of ["begin", "unread", "flat", "emoji"]) {
+      for (const mode of ["begin", "unread", "flat", "emoji", "typing"]) {
         await control(mode);
         const host = document.createElement("div");
         host.style.cssText =
@@ -153,26 +154,26 @@ export async function checkOpenChannelEvents(
           }
         }
         try {
-          let emojiConnection: TeamWorkspace["connection"] | undefined;
-          const reportConnection = (
-            connection?: TeamWorkspace["connection"],
-          ) => {
-            emojiConnection = connection;
+          let connection: TeamWorkspace["connection"] | undefined;
+          const reportConnection = (next?: TeamWorkspace["connection"]) => {
+            connection = next;
           };
           flushSync(() =>
             root.render(
-              mode === "emoji" ? (
+              mode === "emoji" || mode === "typing" ? (
                 <AccountTeamWindow
                   serverUrl={base}
                   userId={"b".repeat(26)}
                   language="en"
                   threadReads={createThreadReadCoordination()}
                   onSessionEnded={() => {
-                    throw Error("Emoji fixture account unexpectedly ended");
+                    throw Error(
+                      "Live workspace fixture account unexpectedly ended",
+                    );
                   }}
                 >
                   {(workspace) => (
-                    <EmojiEventWorkspace
+                    <ObservedEventWorkspace
                       key={JSON.stringify([
                         workspace.connection.rid,
                         workspace.team.id,
@@ -193,6 +194,30 @@ export async function checkOpenChannelEvents(
             options,
           );
           await control("ready");
+          if (mode === "typing") {
+            if (!connection)
+              throw Error("The live editor did not open its signed account");
+            await checkComposerTyping(connection, draft, control, async () => {
+              await room.findByText("History loaded while typing", {}, options);
+              const first = await room.findByText(
+                "Channel with live typing",
+                {},
+                options,
+              );
+              const row = first.closest<HTMLElement>("article");
+              if (!row)
+                throw Error("Expected the root in the visible conversation");
+              openThread(row);
+              const pane = await room.findByRole(
+                "complementary",
+                { name: "Thread" },
+                options,
+              );
+              return replyField(pane, "typing");
+            });
+            await control("complete");
+            continue;
+          }
           if (mode === "emoji") {
             await control("emoji-content");
             const source = await waitFor(() => {
@@ -261,11 +286,11 @@ export async function checkOpenChannelEvents(
               await assertImages(row, [":aurora_night:", ":aurora2:"]);
               if (visit === 0) {
                 await control("emoji-first-thread-rendered");
-                if (!emojiConnection) throw Error("Missing signed emoji owner");
+                if (!connection) throw Error("Missing signed emoji owner");
                 // Join the lookup started by the visible row before releasing
                 // its signed 404. A request arrival cannot prove it is cached.
                 const [id] = await Promise.all([
-                  emojiConnection.readPublishedCustomEmojiId("missing-aurora"),
+                  connection.readPublishedCustomEmojiId("missing-aurora"),
                   control("emoji-release-missing"),
                 ]);
                 if (id !== undefined)
@@ -598,6 +623,111 @@ export async function checkOpenChannelEvents(
   } finally {
     await forgetInstallation(base);
     if (previous.selected) await selectInstallation(previous.selected);
+  }
+}
+
+async function checkComposerTyping(
+  account: TeamWorkspace["connection"],
+  draft: HTMLTextAreaElement,
+  control: (step: string) => Promise<void>,
+  openThread: () => Promise<HTMLTextAreaElement>,
+) {
+  const audience = liveChannelAudience(account);
+  const channelId = "c".repeat(26);
+  const audienceIs = (count: number | undefined, phase: string) =>
+    waitFor(
+      () => {
+        if (audience.confirmed(channelId) !== count)
+          throw Error(
+            `Expected live audience ${count} ${phase}, received ${audience.confirmed(channelId)}; enabled=${account.composerTyping.enabled()}; visible=${document.visibilityState}`,
+          );
+      },
+      {
+        timeout: 5000,
+        onTimeout: (error) => new Error(error.message.split("\n")[0]),
+      },
+    );
+  const edit = (field: HTMLTextAreaElement, value: string) => {
+    if (!field.isConnected || field.readOnly)
+      throw Error("The normal composer is not editable");
+    fireEvent.input(field, { target: { value } });
+    if (field.value !== value)
+      throw Error("The editor did not accept the text");
+  };
+  const online = Object.getOwnPropertyDescriptor(navigator, "onLine");
+  const clock = Object.getOwnPropertyDescriptor(performance, "now");
+  let time = performance.now();
+  Object.defineProperty(performance, "now", {
+    configurable: true,
+    value: () => time,
+  });
+  const advance = () => {
+    time += 4000;
+  };
+  function setOnline(value: boolean) {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value });
+    window.dispatchEvent(new Event(value ? "online" : "offline"));
+  }
+  try {
+    await audienceIs(2, "before first edit");
+    await control("typing-hold-posts");
+    edit(draft, "An ordinary channel edit");
+    await control("typing-main");
+    const reply = await openThread();
+    edit(reply, "Throttled across editors");
+    advance();
+    edit(reply, "An ordinary reply edit");
+    await control("typing-thread");
+    advance();
+    await control("typing-join");
+    await audienceIs(undefined, "during stats refresh");
+    edit(reply, "New draft while stats arrive");
+    await control("typing-release");
+    await audienceIs(3, "at the limit");
+    edit(reply, "More users than allowed");
+    await control("typing-leave");
+    await audienceIs(2, "after peer left");
+    edit(reply, "Typing enabled for this audience again");
+    await control("typing-recovered");
+    advance();
+    setOnline(false);
+    await control("paused");
+    edit(reply, "An offline edit");
+    setOnline(true);
+    await control("typing-online");
+    await audienceIs(2, "after reconnect");
+    await waitFor(
+      () => {
+        if (
+          !account.composerTyping.enabled() ||
+          document.visibilityState !== "visible"
+        )
+          throw Error(
+            "The reconnected editor has no visible, confirmed typing policy",
+          );
+      },
+      { timeout: 5000 },
+    );
+    if (String(reply.value) !== "An offline edit")
+      throw Error("Reconnect changed the reply draft");
+    advance();
+    edit(reply, "A fresh online edit");
+    await control("typing-final");
+    await control("typing-disable");
+    if (
+      !(await account.refreshWorkspaceServerPolicy()) ||
+      account.composerTyping.enabled()
+    )
+      throw Error(
+        "The signed workspace did not apply the disabled typing policy",
+      );
+    advance();
+    edit(reply, "Editing with typing disabled");
+  } finally {
+    if (online) Object.defineProperty(navigator, "onLine", online);
+    else Reflect.deleteProperty(navigator, "onLine");
+    if (clock) Object.defineProperty(performance, "now", clock);
+    else Reflect.deleteProperty(performance, "now");
   }
 }
 

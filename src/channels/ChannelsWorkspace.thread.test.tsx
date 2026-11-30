@@ -41,6 +41,7 @@ import {
 } from "../mattermost/workspace-preferences.ts";
 import { ChannelsWorkspace } from "./ChannelsWorkspace.tsx";
 import { createChannelBookmarkWrites } from "./channel-bookmark-writes.ts";
+import { liveChannelAudience } from "./live-channel-audience.ts";
 import { emptyNavigationDrafts } from "./navigation-drafts.test-utils.ts";
 import { createScheduledPostList } from "./scheduled-post-list.ts";
 import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
@@ -164,6 +165,7 @@ function mount(
     quickReactions?: boolean | null;
     editWindowSeconds?: string;
     eventSlot?: { current: OpenEventTarget | null };
+    typing?: boolean;
     workingDrafts?: Pick<
       DraftFileOwner,
       "readWorkingDrafts" | "readWorkingDraft" | "adoptWorkingServerDraft"
@@ -322,6 +324,15 @@ function mount(
       matches: null,
     })),
     rid: 1,
+    composerTyping: {
+      enabled: () => options.typing === true,
+      signal: vi
+        .fn<Connection["composerTyping"]["signal"]>()
+        .mockResolvedValue(),
+    },
+    readChannelMemberCount: vi
+      .fn<Connection["readChannelMemberCount"]>()
+      .mockResolvedValue(2),
     readFollowedThreadTotals: vi
       .fn<Connection["readFollowedThreadTotals"]>()
       .mockResolvedValue({
@@ -571,6 +582,8 @@ function mount(
     },
   };
   const content = <ChannelsWorkspace workspace={workspace} language="en" />;
+  if (options.typing)
+    liveChannelAudience(workspace.connection).socketChanged("fixture");
   const view = render(
     options.eventSlot || options.workingDrafts ? (
       <ChannelEventTargetContext.Provider
@@ -2688,6 +2701,57 @@ function unreadInbox(account: ReturnType<typeof mount>, direct = false) {
   }));
   return source;
 }
+
+test("only changed nonblank input signals typing at the address of the visible editor", async () => {
+  const account = mount(true, true, { typing: true });
+  const outsider = unreadInbox(account);
+  const send = account.composerTyping.signal;
+  const channelField = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #General…",
+  });
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.change(channelField, { target: { value: "  " } });
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.change(channelField, { target: { value: "Channel draft" } });
+  fireEvent.change(channelField, { target: { value: "Channel draft" } });
+  expect(send.mock.calls).toEqual([[{ channelId: general }, 2]]);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const replyField = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  expect(account.readChannelMemberCount.mock.calls.map(([id]) => id)).toEqual([
+    general,
+  ]);
+  fireEvent.change(replyField, { target: { value: "In the same channel" } });
+  expect(send).toHaveBeenLastCalledWith(
+    { channelId: general, rootId: root.id },
+    2,
+  );
+  handleEscape();
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Review this build/ }),
+  );
+  const independent = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  await waitFor(() =>
+    expect(
+      account.readChannelMemberCount.mock.calls.map(([id]) => id),
+    ).toContain(design),
+  );
+  expect(send).toHaveBeenCalledTimes(2);
+  fireEvent.change(independent, { target: { value: "In the other channel" } });
+  expect(send).toHaveBeenLastCalledWith(
+    { channelId: design, rootId: outsider.id },
+    2,
+  );
+  expect(
+    account.readChannelMemberCount.mock.calls.filter(([id]) => id === design),
+  ).toHaveLength(1);
+});
 
 test("an unconfirmed view can be checked explicitly without another write", async () => {
   const account = mount(true);

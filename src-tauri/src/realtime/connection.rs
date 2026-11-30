@@ -2,7 +2,10 @@
 
 use super::{EventCursor, IncomingFrame, StreamError, read_frame};
 use crate::{installation_url::has_credentials, native_http::NativeHttp, sessions::SessionToken};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{
+    SinkExt, StreamExt,
+    stream::{SplitSink, SplitStream},
+};
 use reqwest::{Method, Request, StatusCode, Url};
 use reqwest_websocket::{Message, Upgrade, WebSocket};
 
@@ -96,9 +99,16 @@ impl EventSettings<'_> {
 
 /// The consumer supplies its last applied cursor. Reading cannot acknowledge a frame.
 pub struct EventReader {
-    socket: Option<WebSocket>,
+    socket: Option<SplitStream<WebSocket>>,
+    writer: Option<EventWriter>,
+}
+
+pub(super) struct EventWriter {
+    socket: SplitSink<WebSocket, Message>,
     last_request: i64,
 }
+
+pub(super) const FIRST_ACTION_SEQUENCE: i64 = 1;
 
 impl EventReader {
     pub(crate) async fn open(
@@ -120,19 +130,69 @@ impl EventReader {
             .into_websocket()
             .await
             .map_err(|_| EventConnectionError::Network)?;
+        let (writer, reader) = socket.split();
         Ok(Self {
-            socket: Some(socket),
-            last_request: 0,
+            socket: Some(reader),
+            writer: Some(EventWriter {
+                socket: writer,
+                last_request: FIRST_ACTION_SEQUENCE - 1,
+            }),
         })
     }
 
     /// Send an application ping on this socket. Its reply does not advance the event cursor.
     pub async fn send_ping(&mut self) -> Result<i64, EventConnectionError> {
-        self.send_action(|seq| serde_json::json!({"seq": seq, "action": "ping"}))
-            .await
+        self.send(async |writer| writer.send_ping().await).await
     }
 
     pub async fn send_typing(
+        &mut self,
+        channel_id: &str,
+        root_id: Option<&str>,
+    ) -> Result<i64, EventConnectionError> {
+        self.send(async |writer| writer.send_typing(channel_id, root_id).await)
+            .await
+    }
+
+    async fn send(
+        &mut self,
+        action: impl AsyncFnOnce(&mut EventWriter) -> Result<i64, EventConnectionError>,
+    ) -> Result<i64, EventConnectionError> {
+        let writer = self.writer.as_mut().ok_or(EventConnectionError::Network)?;
+        let result = action(writer).await;
+        if result == Err(EventConnectionError::Network) {
+            self.socket = None;
+            self.writer = None;
+        }
+        result
+    }
+
+    pub(super) fn take_writer(&mut self) -> EventWriter {
+        self.writer.take().expect("new socket owns one writer")
+    }
+
+    pub async fn next_frame(
+        &mut self,
+        applied: Option<&EventCursor>,
+    ) -> Result<Option<IncomingFrame>, EventConnectionError> {
+        let Some(socket) = self.socket.as_mut() else {
+            return Ok(None);
+        };
+        let result = read_next(socket, applied).await;
+        if !matches!(result, Ok(Some(_))) {
+            self.socket = None;
+            self.writer = None;
+        }
+        result
+    }
+}
+
+impl EventWriter {
+    pub(super) async fn send_ping(&mut self) -> Result<i64, EventConnectionError> {
+        self.send_action(|seq| serde_json::json!({"seq": seq, "action": "ping"}))
+            .await
+    }
+    pub(super) async fn send_typing(
         &mut self,
         channel_id: &str,
         root_id: Option<&str>,
@@ -155,7 +215,6 @@ impl EventReader {
         &mut self,
         message: impl FnOnce(i64) -> serde_json::Value,
     ) -> Result<i64, EventConnectionError> {
-        let socket = self.socket.as_mut().ok_or(EventConnectionError::Network)?;
         let seq = self
             .last_request
             .checked_add(1)
@@ -164,34 +223,16 @@ impl EventReader {
             ))?;
         // A cancelled write may already have put bytes on the wire. Its number is spent.
         self.last_request = seq;
-        if socket
+        self.socket
             .send(Message::Text(message(seq).to_string()))
             .await
-            .is_err()
-        {
-            self.socket = None;
-            return Err(EventConnectionError::Network);
-        }
+            .map_err(|_| EventConnectionError::Network)?;
         Ok(seq)
-    }
-
-    pub async fn next_frame(
-        &mut self,
-        applied: Option<&EventCursor>,
-    ) -> Result<Option<IncomingFrame>, EventConnectionError> {
-        let Some(socket) = self.socket.as_mut() else {
-            return Ok(None);
-        };
-        let result = read_next(socket, applied).await;
-        if !matches!(result, Ok(Some(_))) {
-            self.socket = None;
-        }
-        result
     }
 }
 
 async fn read_next(
-    socket: &mut WebSocket,
+    socket: &mut SplitStream<WebSocket>,
     applied: Option<&EventCursor>,
 ) -> Result<Option<IncomingFrame>, EventConnectionError> {
     loop {

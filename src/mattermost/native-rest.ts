@@ -114,6 +114,7 @@ import {
 } from "./channel-post-records.ts";
 import type { ChannelProfile } from "./channel-profiles.ts";
 import type { ChannelsTarget } from "./channels-link.ts";
+import { composerTyping } from "./composer-typing.ts";
 import {
   type KnownChannelName,
   resolveConversationIdentifier,
@@ -532,6 +533,8 @@ export async function openAccountRestConnection(
   let liveFileUpload: ServerPolicy["fileUpload"];
   let liveSyncedDrafts: ServerPolicy["syncedDraftsAllowed"];
   let liveOwnProfilePolicy: OwnProfilePolicy | undefined;
+  let liveTyping: ChannelTypingPolicy | null = null;
+  const channelEvents = accountChannelEvents(rid);
   function retainedOwnPostCommit(
     load: number,
     change: Extract<ReturnType<typeof channelPostChange>, { kind: "remove" }>,
@@ -730,7 +733,14 @@ export async function openAccountRestConnection(
         signal,
       );
     },
-    observeChannelEvents: accountChannelEvents(rid),
+    observeChannelEvents: channelEvents.observeChannelEvents,
+    composerTyping: {
+      enabled: () => !retired && liveTyping?.enabled === true,
+      signal: composerTyping(
+        () => (retired ? null : liveTyping),
+        channelEvents.sendTyping,
+      ),
+    },
     ...syncedDrafts,
     ...scheduledPosts,
     readScheduleAttempt: scheduleAttempts.readScheduleAttempt,
@@ -1714,6 +1724,7 @@ export async function openAccountRestConnection(
       const read = Symbol();
       latestPolicyRead = read;
       liveOwnProfilePolicy = undefined;
+      liveTyping = null;
       const published = await readWhileOpen(
         () =>
           refreshNavigation(
@@ -1765,6 +1776,8 @@ export async function openAccountRestConnection(
         liveFileUpload = published.fileUpload;
         liveSyncedDrafts = published.syncedDraftsAllowed;
         liveOwnProfilePolicy = published.ownProfilePolicy;
+        liveTyping =
+          published.route === "sameInstallation" ? published.typing : null;
         onEventRoute?.(published.route, published.typing);
       }
       return true;

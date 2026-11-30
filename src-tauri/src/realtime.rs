@@ -1,7 +1,7 @@
 //! Decode a Mattermost message against the last event applied by this account.
 
 mod account;
-pub(crate) use account::EventConsumer;
+pub(crate) use account::{EventConsumer, TypingSlot};
 mod activity;
 pub(crate) use activity::run_groups;
 pub use activity::{EventActivity, EventAvailability};

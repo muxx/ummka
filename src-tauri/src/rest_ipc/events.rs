@@ -2,7 +2,7 @@ use super::{Session, exchange::ExchangeError, session};
 use crate::realtime::{
     ChannelPostChange, Continuity, EventActivity, EventAvailability, EventConnectionError,
     EventRoute, EventSettings, OwnDraftChange, OwnScheduledPostChange, PostReactionAddress,
-    ProfilePictureChange,
+    ProfilePictureChange, TypingSlot,
 };
 use crate::sessions::{Account, AccountSessions};
 use serde::Serialize;
@@ -11,6 +11,7 @@ mod membership;
 use membership::{OwnChannelMembership, project_membership};
 use tauri::{Manager, ResourceId, Runtime, Webview, ipc::Channel};
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 #[derive(Serialize)]
@@ -58,7 +59,19 @@ struct Listener {
     receiver: Option<EventAvailability>,
     pending: Option<Receipt>,
     connection_id: Option<String>,
-    socket: Option<String>,
+    output: Option<EventOutput>,
+}
+
+struct EventOutput {
+    socket: String,
+    typing: TypingSlot,
+    generation: CancellationToken,
+}
+
+impl Drop for EventOutput {
+    fn drop(&mut self) {
+        self.generation.cancel();
+    }
 }
 
 struct Receipt {
@@ -72,7 +85,7 @@ impl Listener {
         self.switch.set_active(active);
         if !active {
             self.connection_id = None;
-            self.socket = None;
+            self.output = None;
             if let Some(receipt) = &mut self.pending {
                 receipt.valid = false;
             }
@@ -125,7 +138,7 @@ pub(crate) fn prepare_channel_observer<R: Runtime>(
         receiver: Some(receiver),
         pending: None,
         connection_id: None,
-        socket: None,
+        output: None,
     });
     Ok(id)
 }
@@ -148,6 +161,45 @@ pub(crate) fn read_account_event_connection_id<R: Runtime>(
         .listener
         .as_ref()
         .and_then(|listener| listener.connection_id.clone()))
+}
+
+#[tauri::command]
+pub(crate) async fn send_channel_typing<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    socket: String,
+    channel_id: String,
+    root_id: Option<String>,
+) -> Result<bool, ExchangeError> {
+    if !crate::rest::is_mattermost_id(&channel_id)
+        || root_id
+            .as_deref()
+            .is_some_and(|id| !crate::rest::is_mattermost_id(id))
+    {
+        return Ok(false);
+    }
+    let owner = session(&webview, rid)?;
+    let accepted = {
+        let _open = owner.open_resources()?;
+        let state = owner.events.lock().unwrap();
+        let Some(output) = state
+            .listener
+            .as_ref()
+            .and_then(|listener| listener.output.as_ref())
+        else {
+            return Ok(false);
+        };
+        if output.socket != socket {
+            return Ok(false);
+        }
+        output
+            .typing
+            .offer(channel_id, root_id, output.generation.clone())
+    };
+    Ok(match accepted {
+        Some(sent) => sent.await.is_ok(),
+        None => false,
+    })
 }
 
 #[tauri::command]
@@ -316,18 +368,23 @@ impl crate::realtime::EventConsumer for WindowSink {
                 .map(str::to_owned);
         }
     }
-    fn socket(&self, connected: bool) {
+    fn socket(&self, typing: Option<&TypingSlot>) {
         let packet = {
             let mut window = self.owner.events.lock().unwrap();
             let allowed = window.allowed;
             let Some(listener) = window.current(&self.observer) else {
                 return;
             };
-            listener.socket =
-                (connected && allowed && listener.foreground).then(|| Uuid::new_v4().to_string());
+            listener.output = typing
+                .filter(|_| allowed && listener.foreground)
+                .map(|typing| EventOutput {
+                    socket: Uuid::new_v4().to_string(),
+                    typing: typing.clone(),
+                    generation: CancellationToken::new(),
+                });
             EventPacket::Socket {
                 generation: listener.generation,
-                socket: listener.socket.clone(),
+                socket: listener.output.as_ref().map(|output| output.socket.clone()),
             }
         };
         let _ = self.events.send(packet);
