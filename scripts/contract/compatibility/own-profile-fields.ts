@@ -40,6 +40,8 @@ async function checkOwnership(
   const name = externalNames ? "provider" : "editable";
   assert.deepEqual(project(policy), {
     id: original.id,
+    username: original.username,
+    authService: externalNames ? "gitlab" : "",
     values: fields(original),
     editability: {
       firstName: name,

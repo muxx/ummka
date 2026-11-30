@@ -15,6 +15,7 @@ import { checkComposerTools } from "./composer-tools.ts";
 import { fixtureStep } from "./fixture-step.ts";
 import { systemReply, systemRoot } from "./link-examples.ts";
 import { checkOwnPresenceMenu } from "./own-presence-menu.ts";
+import { checkOwnProfileEditor } from "./own-profile-editor.ts";
 import {
   verifyAttachmentReturn,
   verifySearchAttachment,
@@ -709,6 +710,9 @@ export async function checkDesktopBack(port: string, server: string) {
   );
   await fixtureStep("browser-set-own-presence", () =>
     withVisibleTestWindow(() => checkOwnPresenceMenu(host, channel, port)),
+  );
+  await fixtureStep("browser-own-profile-editor", () =>
+    withVisibleTestWindow(() => checkOwnProfileEditor(host, channel, port)),
   );
   const opener = within(town).getByRole("button", { name: "Message actions" });
   await fixtureStep("open-desktop-thread", () =>

@@ -1,0 +1,116 @@
+.directory-join-dialog.own-profile-dialog {
+  width: min(560px, calc(100vw - 24px));
+}
+.directory-join-dialog.own-profile-dialog::backdrop {
+  background: #06183966;
+}
+.own-profile-dialog .own-profile-heading {
+  flex: 1;
+  min-width: 0;
+}
+.own-profile-heading small {
+  color: var(--muted);
+  display: block;
+  font-size: 0.84rem;
+  line-height: 1.48;
+}
+.own-profile-dialog .own-profile-back {
+  flex: none;
+}
+.own-profile-dialog .modal-form[hidden] {
+  display: none;
+}
+.own-profile-fields .own-profile-field label {
+  gap: 6px;
+  line-height: normal;
+}
+.own-profile-fields .own-profile-field input {
+  line-height: normal;
+  padding: 9px 10px;
+  scroll-margin-block: 8px;
+}
+.own-profile-fields .create-channel-hint {
+  font-size: 0.84rem;
+  line-height: 1.48;
+}
+.own-profile-names {
+  border: 0;
+  margin: 0;
+  min-inline-size: 0;
+  padding: 0;
+}
+.own-profile-names-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+.own-profile-names > legend {
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.own-profile-names-grid > p {
+  grid-column: 1 / -1;
+}
+.own-profile-field {
+  min-width: 0;
+}
+.own-profile-field input[readonly] {
+  background: var(--surface);
+}
+.own-profile-field input[aria-invalid="true"] {
+  border-color: var(--error);
+}
+.own-profile-field .create-channel-error,
+.own-profile-footer :is(.create-channel-error, .create-channel-status) {
+  font-size: 0.83rem;
+  line-height: 1.35;
+}
+.directory-join-dialog.own-profile-dialog .own-profile-footer {
+  align-items: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px var(--dialog-inset) 16px;
+}
+.own-profile-footer > p {
+  flex: none;
+  margin: 0;
+}
+.own-profile-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.own-profile-footer .own-profile-actions {
+  padding-block-start: 6px;
+}
+.own-profile-actions button[aria-disabled="true"] {
+  opacity: 0.65;
+  cursor: default;
+}
+.directory-join-dialog .own-profile-discard button:last-child {
+  background: var(--error);
+  color: var(--canvas);
+}
+.own-profile-card-body {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 12px var(--dialog-inset) 16px;
+}
+.own-profile-card-body > .own-profile-saved:empty {
+  display: none;
+}
+@media (max-width: 740px) {
+  .own-profile-names-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .own-profile-fields .own-profile-field input,
+  .own-profile-card-body > button {
+    min-height: 44px;
+  }
+}

@@ -26,6 +26,7 @@ import { fixtureStep } from "./fixture-step.ts";
 import { systemReply, systemRoot } from "./link-examples.ts";
 import { checkModalScroll } from "./modal-scroll.ts";
 import { checkOwnPresenceMenu } from "./own-presence-menu.ts";
+import { checkOwnProfileEditor } from "./own-profile-editor.ts";
 import { checkOwnPublishedReply } from "./own-published-post.ts";
 import { checkPendingCommandActions } from "./pending-command-actions.ts";
 import { verifySearchAttachment } from "./published-attachments.ts";
@@ -355,6 +356,9 @@ async function checkBrowserWorkspace(
   );
   await fixtureStep("browser-set-own-presence", () =>
     checkOwnPresenceMenu(host, townDraft, controlPort),
+  );
+  await fixtureStep("browser-own-profile-editor", () =>
+    checkOwnProfileEditor(host, townDraft, controlPort),
   );
   const town = ui.getByText("Town fixture message").closest("article");
   if (!town) throw Error("Town post is outside its timeline row");
