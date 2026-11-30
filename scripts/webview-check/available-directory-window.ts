@@ -134,7 +134,26 @@ async function checkDirectoryForAccount(
     const details = within(dialog);
     details.getByText("Upcoming releases", { exact: false });
     details.getByText("Release announcements", { exact: false });
-    if (!isAndroid) details.getByRole("button", { name: "Cancel" }).focus();
+    if (isAndroid) {
+      const body = details.getByRole("region", { name: "Join channel?" });
+      const action = details.getByRole("button", { name: "Join" });
+      const bounds = dialog.getBoundingClientRect();
+      const button = action.getBoundingClientRect();
+      if (
+        dialog.dataset.presentation !== "task" ||
+        document.activeElement !== body ||
+        Math.abs(bounds.bottom - innerHeight) > 1 ||
+        button.height < 44 ||
+        body.getBoundingClientRect().bottom > button.top
+      )
+        throw Error(
+          `Join did not use the Android task sheet (dialog=${bounds.toJSON().bottom}, window=${innerHeight}, action=${button.height}, focus=${document.activeElement?.className})`,
+        );
+    } else {
+      if (dialog.dataset.presentation)
+        throw Error("Desktop Join received a mobile presentation");
+      details.getByRole("button", { name: "Cancel" }).focus();
+    }
   }
   function restored() {
     return waitFor(() => {

@@ -14,6 +14,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { isMobile } from "../build-platform.ts";
+import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
@@ -291,7 +292,7 @@ function ActionDialog({
     modal.showModal();
     function position() {
       if (!modal) return;
-      if (window.innerWidth <= 740) {
+      if (prefersActionSheet()) {
         modal.style.removeProperty("left");
         modal.style.removeProperty("top");
         return;
@@ -386,7 +387,8 @@ function ActionDialog({
     scope.notify(anchor, message);
   }
   return (
-    <dialog
+    <WindowDialog
+      presentation="actions"
       ref={dialog}
       id={`${anchor.id}-menu`}
       className="post-actions-dialog"
@@ -551,7 +553,7 @@ function ActionDialog({
       <span className="post-action-announcement" role="status">
         {bookmarkAnnouncement}
       </span>
-    </dialog>
+    </WindowDialog>
   );
 }
 

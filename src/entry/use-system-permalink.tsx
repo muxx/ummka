@@ -10,6 +10,7 @@ import type { ConversationLinkScope } from "../channels/named-channel-navigation
 import type { BookmarkLinkTarget } from "../channels/PublishedPostLink.tsx";
 import type { MembershipReceipt } from "../channels/post-navigation.ts";
 import type { PublishedReadingProposal } from "../channels/published-reading-history.ts";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { ChannelsTarget } from "../mattermost/channels-link.ts";
 import { openExternalPostLink } from "../mattermost/external-post-link.ts";
 import {
@@ -161,7 +162,8 @@ function TableLinkNotice({
     return () => dialog.close();
   }, []);
   return (
-    <dialog
+    <WindowDialog
+      presentation="alert"
       ref={ref}
       className="system-post-notice"
       aria-label={label}
@@ -171,7 +173,7 @@ function TableLinkNotice({
       }}
     >
       {children}
-    </dialog>
+    </WindowDialog>
   );
 }
 

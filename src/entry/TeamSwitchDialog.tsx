@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Chevron } from "../channels/ChannelsFrame";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { JoinedTeam } from "../mattermost/joined-teams";
 import type { TeamWorkspace } from "./AccountTeamWindow";
 import type { EntryLanguage } from "./language";
@@ -58,7 +59,8 @@ export function TeamSwitchDialog({
   };
 
   return (
-    <dialog
+    <WindowDialog
+      presentation="screen"
       ref={dialog}
       className="team-switch-dialog modal-layout"
       aria-labelledby={title}
@@ -162,7 +164,7 @@ export function TeamSwitchDialog({
           })}
         </ul>
       </div>
-    </dialog>
+    </WindowDialog>
   );
 }
 

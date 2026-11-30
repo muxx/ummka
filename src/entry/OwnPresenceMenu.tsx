@@ -14,6 +14,7 @@ import {
   type OwnPresenceSource,
 } from "../channels/use-own-presence.ts";
 import { workspaceCopy } from "../channels/workspace-copy.ts";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import { WindowSelect } from "../controls/WindowSelect.tsx";
 import { directoryProblem } from "../mattermost/account-directory-error.ts";
 import type { OwnPresenceChoice } from "../mattermost/account-presence.ts";
@@ -296,7 +297,8 @@ export function OwnPresenceMenu({
       <p role="alert">{text.failed}</p>
     ) : null;
   return (
-    <dialog
+    <WindowDialog
+      presentation={step === "confirm" ? "alert" : "actions"}
       ref={dialog}
       className="workspace-presence-menu modal-layout"
       data-step={step}
@@ -418,7 +420,7 @@ export function OwnPresenceMenu({
         plan && renderConfirmation(plan)
       )}
       {step === "list" && feedback}
-    </dialog>
+    </WindowDialog>
   );
 
   function renderConfirmation({ choice, state }: Confirmation) {

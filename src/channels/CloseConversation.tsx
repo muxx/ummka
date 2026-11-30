@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef } from "react";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { closeConversationCopy } from "./close-conversation-copy.ts";
 import { SidebarActionIcon } from "./SidebarActionMenu.tsx";
@@ -60,7 +61,8 @@ export function CloseConversationPrompt({
     run();
   }
   return (
-    <dialog
+    <WindowDialog
+      presentation="alert"
       ref={dialog}
       className="directory-join-dialog create-channel-dialog archive-channel-dialog close-conversation-confirmation"
       aria-labelledby={id}
@@ -132,6 +134,6 @@ export function CloseConversationPrompt({
           </button>
         </footer>
       </form>
-    </dialog>
+    </WindowDialog>
   );
 }

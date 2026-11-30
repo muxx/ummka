@@ -3,6 +3,7 @@ import { ChannelFieldText } from "../channels/ChannelFieldText.tsx";
 import type { namedChannelNavigation } from "../channels/named-channel-navigation.ts";
 import { PanelRetry, PanelState } from "../channels/PanelState.tsx";
 import { PublishedLinkNavigation } from "../channels/PublishedPostLink.tsx";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { OwnPendingRequest } from "../mattermost/account-channel-join-request.ts";
 import { openExternalPostLink } from "../mattermost/external-post-link.ts";
 import {
@@ -301,7 +302,8 @@ export function PrivateChannelAccess({
   }, [status, reading, choice]);
 
   return (
-    <dialog
+    <WindowDialog
+      presentation="screen"
       ref={node}
       className="private-channel-access"
       aria-labelledby={titleId}
@@ -500,6 +502,6 @@ export function PrivateChannelAccess({
           </footer>
         </>
       )}
-    </dialog>
+    </WindowDialog>
   );
 }

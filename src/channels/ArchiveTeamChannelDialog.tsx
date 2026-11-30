@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { archiveTeamChannelCopy } from "./archive-team-channel-copy.ts";
@@ -157,7 +158,8 @@ export function ArchiveTeamChannelDialog({
           : text.offline;
 
   return (
-    <dialog
+    <WindowDialog
+      presentation="alert"
       className="directory-join-dialog create-channel-dialog archive-channel-dialog"
       ref={dialog}
       aria-labelledby={id}
@@ -220,6 +222,6 @@ export function ArchiveTeamChannelDialog({
           </button>
         </footer>
       </form>
-    </dialog>
+    </WindowDialog>
   );
 }

@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { isChannelAddress } from "./channel-address.ts";
@@ -192,7 +193,8 @@ export function EditTeamChannelDialog({
     }
   }
   return (
-    <dialog
+    <WindowDialog
+      presentation="screen"
       className="directory-join-dialog create-channel-dialog"
       ref={dialog}
       aria-labelledby={id}
@@ -329,6 +331,6 @@ export function EditTeamChannelDialog({
           </button>
         </footer>
       </form>
-    </dialog>
+    </WindowDialog>
   );
 }

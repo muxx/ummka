@@ -1,4 +1,6 @@
 import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { isMobile } from "../build-platform.ts";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
 import { sidebarCategoryCopy } from "./sidebar-category-copy.ts";
@@ -63,6 +65,7 @@ export function SidebarActionMenu({
   const lastFocused = useRef<HTMLElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
+  const mobileSheet = compact && isMobile;
   function close() {
     dialog.current?.close();
     dismiss();
@@ -92,7 +95,7 @@ export function SidebarActionMenu({
     const box = dialog.current;
     if (!box) return;
     const position = () => {
-      if (compact) {
+      if (mobileSheet) {
         box.style.removeProperty("left");
         box.style.removeProperty("top");
         return;
@@ -125,7 +128,7 @@ export function SidebarActionMenu({
       window.removeEventListener("resize", position);
       window.visualViewport?.removeEventListener("resize", position);
     };
-  }, [anchor, compact]);
+  }, [anchor, mobileSheet]);
   useLayoutEffect(() => {
     const box = dialog.current;
     const previous = lastFocused.current;
@@ -141,7 +144,8 @@ export function SidebarActionMenu({
       });
   });
   return (
-    <dialog
+    <WindowDialog
+      presentation="actions"
       ref={dialog}
       id={id}
       aria-label={title}
@@ -234,6 +238,6 @@ export function SidebarActionMenu({
         </button>
       </header>
       <div className="collection-channel-actions">{children}</div>
-    </dialog>
+    </WindowDialog>
   );
 }

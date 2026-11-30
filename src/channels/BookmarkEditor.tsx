@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { BookmarkIcon } from "./BookmarkIcon.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -239,8 +240,8 @@ export function BookmarkEditor({
     }
   }
   return createPortal(
-    // biome-ignore lint/a11y/useKeyWithClickEvents: Escape uses the native dialog cancel event.
-    <dialog
+    <WindowDialog
+      presentation="screen"
       ref={dialog}
       className="directory-join-dialog bookmark-editor modal-layout"
       aria-labelledby={id}
@@ -345,7 +346,7 @@ export function BookmarkEditor({
           </button>
         </footer>
       </form>
-    </dialog>,
+    </WindowDialog>,
     document.body,
   );
 }

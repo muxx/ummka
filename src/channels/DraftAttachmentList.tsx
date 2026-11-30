@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { DraftAttachment } from "./composer-attachments.ts";
 import {
@@ -266,7 +267,8 @@ function DraftFileDetails({
     /\.([a-z0-9]{1,8})$/i.exec(name)?.[1]?.toUpperCase() ??
     selected?.document.mimeType;
   return (
-    <dialog
+    <WindowDialog
+      presentation="screen"
       className="attachment-details modal-layout draft-file-details"
       ref={dialog}
       aria-labelledby={heading}
@@ -307,7 +309,7 @@ function DraftFileDetails({
           )}
         </dl>
       </section>
-    </dialog>
+    </WindowDialog>
   );
 }
 

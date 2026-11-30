@@ -302,22 +302,14 @@
   .direct-message-category__item {
     min-height: 44px;
   }
-  .recipient-picker {
+  .recipient-picker[data-presentation="screen"] {
     --recipient-padding: 14px;
-    inset: var(--recipient-viewport-top, 0px) 0 auto;
-    width: 100%;
-    max-width: 100%;
-    height: var(--recipient-viewport-height, 100dvh);
-    max-height: var(--recipient-viewport-height, 100dvh);
-    margin: 0;
-    border: 0;
-    border-radius: 0;
   }
   .recipient-picker__header .channels-icon-action {
     width: 44px;
     height: 44px;
   }
-  .recipient-picker__header .recipient-picker__close {
+  .recipient-picker[data-presentation="screen"] .recipient-picker__close {
     display: none;
   }
   .recipient-picker__avatar {

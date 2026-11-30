@@ -1,4 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { isMobile } from "../build-platform.ts";
+import { PromptDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPending } from "../mattermost/account-membership.ts";
 import type { readChannelDirectoryPage } from "../mattermost/channel-directory-page.ts";
@@ -39,6 +41,7 @@ export function DirectoryJoinDialog({
   const id = useId(),
     dialog = useRef<HTMLDialogElement>(null);
   const primary = useRef<HTMLButtonElement>(null);
+  const content = useRef<HTMLElement>(null);
   const [phase, setPhase] = useState<
     | "confirm"
     | "sending"
@@ -61,7 +64,9 @@ export function DirectoryJoinDialog({
     lifetime.current = controller;
     const modal = dialog.current;
     modal?.showModal();
-    primary.current?.focus({ preventScroll: true });
+    (isMobile ? content.current : primary.current)?.focus({
+      preventScroll: true,
+    });
     return () => {
       controller.abort();
       modal?.close();
@@ -164,17 +169,12 @@ export function DirectoryJoinDialog({
   }
   const busy = phase === "sending" || phase === "checking";
   return (
-    <dialog
+    <PromptDialog
       ref={dialog}
       className="directory-join-dialog"
       aria-labelledby={id}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (phase !== "sending") close();
-      }}
-    >
-      <header>
-        <h2 id={id}>{text.confirm}</h2>
+      heading={<h2 id={id}>{text.confirm}</h2>}
+      close={
         <button
           type="button"
           className="directory-join-close"
@@ -195,8 +195,39 @@ export function DirectoryJoinDialog({
             <path d="m6 6 12 12M18 6 6 18" />
           </svg>
         </button>
-      </header>
-      <div className="directory-join-body">
+      }
+      cancel={
+        <button type="button" disabled={phase === "sending"} onClick={close}>
+          {phase === "refused" ? text.close : text.cancel}
+        </button>
+      }
+      action={
+        phase === "unknown" || phase === "notPublished" ? (
+          <button type="button" disabled={!online} onClick={check}>
+            {text.read}
+          </button>
+        ) : phase !== "refused" ? (
+          <button
+            type="button"
+            ref={primary}
+            disabled={(!online && phase !== "localPending") || busy}
+            onClick={() => void join()}
+          >
+            {phase === "localPending" ? text.finish : text.join}
+          </button>
+        ) : undefined
+      }
+      onCancel={(event) => {
+        event.preventDefault();
+        if (phase !== "sending") close();
+      }}
+    >
+      <section
+        ref={content}
+        className="directory-join-body modal-scroll"
+        aria-labelledby={id}
+        tabIndex={isMobile ? 0 : undefined}
+      >
         <div className="directory-join-details">
           <p>{text.channel(channel.displayName)}</p>
           {[
@@ -233,28 +264,7 @@ export function DirectoryJoinDialog({
         {phase === "notPublished" && <p role="status">{text.awaiting}</p>}
         {phase === "unknown" && <p role="alert">{text.unknown}</p>}
         {phase === "absent" && <p role="status">{text.absent}</p>}
-      </div>
-      <footer>
-        <button type="button" disabled={phase === "sending"} onClick={close}>
-          {phase === "refused" ? text.close : text.cancel}
-        </button>
-        {phase === "unknown" || phase === "notPublished" ? (
-          <button type="button" disabled={!online} onClick={check}>
-            {text.read}
-          </button>
-        ) : (
-          phase !== "refused" && (
-            <button
-              type="button"
-              ref={primary}
-              disabled={(!online && phase !== "localPending") || busy}
-              onClick={() => void join()}
-            >
-              {phase === "localPending" ? text.finish : text.join}
-            </button>
-          )
-        )}
-      </footer>
-    </dialog>
+      </section>
+    </PromptDialog>
   );
 }

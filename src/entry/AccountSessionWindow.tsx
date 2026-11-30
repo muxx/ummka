@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { OwnPresence } from "../channels/use-own-presence.ts";
 import { workspaceCopy } from "../channels/workspace-copy";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import type { TeamWorkspace } from "./AccountTeamWindow";
 import type { EntryLanguage } from "./language";
@@ -173,7 +174,8 @@ export function AccountSessionWindow({
       />
     );
   return (
-    <dialog
+    <WindowDialog
+      presentation={isMenu ? "actions" : "alert"}
       ref={dialog}
       className={`${isMenu ? "workspace-account-menu" : "account-exit-window"} modal-layout`}
       aria-labelledby={titleId}
@@ -319,6 +321,6 @@ export function AccountSessionWindow({
           </>
         )}
       </footer>
-    </dialog>
+    </WindowDialog>
   );
 }

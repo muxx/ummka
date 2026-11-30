@@ -1,4 +1,5 @@
 import { type RefObject, useId, useLayoutEffect, useRef } from "react";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { archiveTeamChannelCopy } from "./archive-team-channel-copy.ts";
 import { BookmarkIcon } from "./BookmarkIcon.tsx";
@@ -555,8 +556,8 @@ export function CollectionChannelMenu({
       </h1>
       {!compact && topicLine}
       {open && compact ? (
-        // biome-ignore lint/a11y/useKeyWithClickEvents: The backdrop uses the completed tap. Escape and the close button dismiss from the keyboard.
-        <dialog
+        <WindowDialog
+          presentation="actions"
           ref={sheet}
           id={`${id}-sheet`}
           className="collection-channel-sheet modal-layout"
@@ -581,7 +582,7 @@ export function CollectionChannelMenu({
         >
           {menuHeader}
           {quick ? quickActions : menu}
-        </dialog>
+        </WindowDialog>
       ) : open ? (
         <div ref={popover} className="collection-channel-popover">
           {menuHeader}

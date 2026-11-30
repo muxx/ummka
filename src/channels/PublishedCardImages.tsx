@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
@@ -239,7 +240,8 @@ function CardImageViewer({
   }, [source, origin, report]);
 
   return createPortal(
-    <dialog
+    <WindowDialog
+      presentation="screen"
       ref={dialog}
       className="attachment-details published-card-viewer"
       aria-labelledby={heading}
@@ -266,7 +268,7 @@ function CardImageViewer({
       <footer id={summary} className="published-card-viewer-summary">
         {format} · {copy[locale].preview}
       </footer>
-    </dialog>,
+    </WindowDialog>,
     document.body,
   );
 }

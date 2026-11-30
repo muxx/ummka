@@ -3,6 +3,7 @@ import { ProfileCardIdentity } from "../channels/ProfileCard.tsx";
 import type { OwnPresence } from "../channels/use-own-presence.ts";
 import { workspaceCopy } from "../channels/workspace-copy.ts";
 import { workspaceFailure } from "../channels/workspace-data.ts";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import type { TeamWorkspace } from "./AccountTeamWindow.tsx";
 import type { EntryLanguage } from "./language.ts";
@@ -161,7 +162,8 @@ export function OwnProfileWindow({
   const note =
     !name && online ? (pending ? copy.loading : copy.failedLoad) : undefined;
   return (
-    <dialog
+    <WindowDialog
+      presentation="task"
       ref={dialog}
       className="directory-join-dialog own-profile-dialog modal-layout"
       aria-labelledby={title}
@@ -207,6 +209,6 @@ export function OwnProfileWindow({
           {confirmed ? copy.saved : ""}
         </p>
       </div>
-    </dialog>
+    </WindowDialog>
   );
 }

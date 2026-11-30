@@ -10,6 +10,16 @@ import { afterEach, expect, test, vi } from "vitest";
 import { EmojiPaletteDialog } from "./EmojiPaletteDialog.tsx";
 import "./workspace-dom.test-utils.ts";
 
+const platform = vi.hoisted(() => ({ mobile: false }));
+vi.mock("../build-platform.ts", () => ({
+  get isMobile() {
+    return platform.mobile;
+  },
+  get isAndroid() {
+    return platform.mobile;
+  },
+}));
+
 afterEach(cleanup);
 
 function Scene({
@@ -38,7 +48,13 @@ function Scene({
   );
 }
 
-function environment(compact: boolean, width: number, height: number) {
+function environment(
+  compact: boolean,
+  width: number,
+  height: number,
+  mobile = compact,
+) {
+  platform.mobile = mobile;
   const viewport = Object.assign(new EventTarget(), {
     width,
     height,
@@ -46,10 +62,7 @@ function environment(compact: boolean, width: number, height: number) {
     offsetTop: 0,
   });
   vi.stubGlobal("visualViewport", viewport);
-  vi.stubGlobal(
-    "matchMedia",
-    vi.fn(() => ({ matches: compact })),
-  );
+  vi.stubGlobal("innerWidth", width);
   return viewport;
 }
 
@@ -90,6 +103,23 @@ test("uses the available side in a short desktop window without covering its sou
   expect(picker.hasAttribute("data-short")).toBe(true);
   expect([picker.style.top, picker.style.height]).toEqual(["8px", "130px"]);
   expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+});
+
+test("keeps the picker anchored on compact desktop and regular iPad", () => {
+  for (const [compact, width, mobile] of [
+    [true, 390, false],
+    [false, 834, true],
+  ] as const) {
+    environment(compact, width, 720, mobile);
+    const anchor = document.createElement("button");
+    anchor.getBoundingClientRect = () => new DOMRect(120, 560, 32, 32);
+    const view = render(<Scene anchor={anchor} keyboard close={vi.fn()} />);
+    const picker = screen.getByRole("dialog", { name: "Insert emoji" });
+    expect(picker.hasAttribute("data-compact")).toBe(false);
+    expect(picker.style.width).toBe("348px");
+    expect(picker.style.left).toBe(compact ? "34px" : "120px");
+    view.unmount();
+  }
 });
 
 test("opens the phone sheet without focusing search and follows the visual viewport", () => {

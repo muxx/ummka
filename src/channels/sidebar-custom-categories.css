@@ -121,14 +121,6 @@
 }
 
 @media (max-width: 740px) {
-  .sidebar-action-menu {
-    inset: 0;
-    margin: auto;
-    height: max-content;
-    max-height: 82dvh;
-    width: calc(100vw - 24px);
-  }
-
   .sidebar-category-editor .directory-join-close {
     position: relative;
   }

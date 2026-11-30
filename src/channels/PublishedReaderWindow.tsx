@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { isAndroid } from "../build-platform.ts";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import { observeClipboardAllowed } from "../device/clipboard-policy.ts";
 import { Chevron } from "./ChannelsFrame.tsx";
 import { restorePostBodyFocus } from "./PostBodyDisclosure.tsx";
@@ -232,7 +233,8 @@ export function PublishedReaderDialog({
       : text.thread
     : roomTitle || text.channel;
   return (
-    <dialog
+    <WindowDialog
+      presentation="screen"
       ref={dialog}
       className={`post-reader-screen ${className}`}
       aria-labelledby={heading}
@@ -285,6 +287,6 @@ export function PublishedReaderDialog({
       >
         {children}
       </section>
-    </dialog>
+    </WindowDialog>
   );
 }

@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { ChannelNotificationFields } from "./ChannelNotificationFields.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
@@ -159,7 +160,8 @@ function NotificationDialog({
     }
   }
   return (
-    <dialog
+    <WindowDialog
+      presentation="screen"
       className="channel-notifications-dialog modal-layout"
       data-from-info={fromInfo || undefined}
       ref={dialog}
@@ -244,6 +246,6 @@ function NotificationDialog({
           </div>
         </footer>
       </form>
-    </dialog>
+    </WindowDialog>
   );
 }

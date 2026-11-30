@@ -1,6 +1,5 @@
 import {
   createContext,
-  type MouseEvent,
   type ReactNode,
   type RefObject,
   useContext,
@@ -8,6 +7,10 @@ import {
   useRef,
 } from "react";
 import { createPortal } from "react-dom";
+import {
+  isDialogBackdrop,
+  prefersActionSheet,
+} from "../controls/WindowDialog.tsx";
 import "./composer-emoji-picker.css";
 
 export const ComposerEmojiModal = createContext<
@@ -20,7 +23,7 @@ function place(modal: HTMLDialogElement, anchor: HTMLElement) {
   const top = viewport?.offsetTop ?? 0;
   const width = viewport?.width ?? window.innerWidth;
   const height = viewport?.height ?? window.innerHeight;
-  const compact = window.matchMedia("(max-width: 740px)").matches;
+  const compact = prefersActionSheet();
   modal.toggleAttribute("data-compact", compact);
 
   if (compact) {
@@ -52,18 +55,6 @@ function place(modal: HTMLDialogElement, anchor: HTMLElement) {
   modal.style.height = `${paneHeight}px`;
   modal.style.left = `${Math.max(left + margin, Math.min(x, right - paneWidth - margin))}px`;
   modal.style.top = `${Math.max(top + margin, Math.min(y, bottom - paneHeight - margin))}px`;
-}
-
-function onBackdrop(event: MouseEvent<HTMLDialogElement>) {
-  if (event.target !== event.currentTarget) return false;
-  const { left, right, top, bottom } =
-    event.currentTarget.getBoundingClientRect();
-  return (
-    event.clientX < left ||
-    event.clientX > right ||
-    event.clientY < top ||
-    event.clientY > bottom
-  );
 }
 
 export function EmojiPaletteDialog({
@@ -145,13 +136,13 @@ export function EmojiPaletteDialog({
         }
       }}
       onPointerDown={(event) => {
-        beganOutside.current = onBackdrop(event);
+        beganOutside.current = isDialogBackdrop(event);
       }}
       onPointerCancel={() => {
         beganOutside.current = false;
       }}
       onClick={(event) => {
-        const dismiss = beganOutside.current && onBackdrop(event);
+        const dismiss = beganOutside.current && isDialogBackdrop(event);
         beganOutside.current = false;
         if (dismiss) close();
       }}
