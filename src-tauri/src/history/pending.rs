@@ -163,6 +163,47 @@ pub(super) fn file_adds_to_draft(adopted: &[PendingPostFile], id: Option<&str>) 
     id.is_none_or(|id| !adopted.iter().any(|file| file.id == id))
 }
 
+pub(super) fn selected_post_files(
+    files: &[UploadedFile],
+) -> Result<Vec<PendingPostFile>, HistoryError> {
+    if files.len() > MAX_FILES {
+        return Err(HistoryError::InvalidPost);
+    }
+    let mut seen = HashSet::with_capacity(files.len());
+    files
+        .iter()
+        .map(|file| {
+            if !is_mattermost_id(&file.id) || !seen.insert(file.id.as_str()) {
+                return Err(HistoryError::InvalidPost);
+            }
+            Ok(PendingPostFile {
+                id: file.id.clone(),
+                name: Some(file.name.clone()),
+                size: Some(i64::try_from(file.size).map_err(|_| HistoryError::InvalidPost)?),
+            })
+        })
+        .collect()
+}
+
+pub(super) fn combine_post_files(
+    mut retained: Vec<PendingPostFile>,
+    mut selected: Vec<PendingPostFile>,
+) -> Result<Vec<PendingPostFile>, HistoryError> {
+    selected.retain(|file| file_adds_to_draft(&retained, Some(&file.id)));
+    retained.extend(selected);
+    if retained.len() > MAX_FILES
+        || retained
+            .iter()
+            .map(|file| file.id.as_str())
+            .collect::<HashSet<_>>()
+            .len()
+            != retained.len()
+    {
+        return Err(HistoryError::InvalidPost);
+    }
+    Ok(retained)
+}
+
 /// Text-only posts use the official editor's JavaScript String.trim() semantics.
 pub(crate) fn has_text(message: &str) -> bool {
     message
@@ -207,23 +248,7 @@ impl AccountHistory {
         if let Some(revision) = revision {
             drafts::validate_revision(revision)?;
         }
-        if files.len() > MAX_FILES {
-            return Err(HistoryError::InvalidPost);
-        }
-        let mut seen = HashSet::with_capacity(files.len());
-        let mut files = files
-            .iter()
-            .map(|file| {
-                if !is_mattermost_id(&file.id) || !seen.insert(file.id.as_str()) {
-                    return Err(HistoryError::InvalidPost);
-                }
-                Ok(PendingPostFile {
-                    id: file.id.clone(),
-                    name: Some(file.name.clone()),
-                    size: Some(i64::try_from(file.size).map_err(|_| HistoryError::InvalidPost)?),
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let files = selected_post_files(files)?;
         let user_id = self.owner.account.user_id().to_owned();
         let generation = self.owner.generation;
         let (staged, _claim) =
@@ -249,22 +274,11 @@ impl AccountHistory {
                     {
                         return Ok((StagePost::NotStaged { draft }, claim));
                     }
-                    let (mut combined, publication) = match draft.adopted {
+                    let (retained, publication) = match draft.adopted {
                         Some(content) => (content.files, Some(content.fields)),
                         None => (Vec::new(), None),
                     };
-                    files.retain(|file| file_adds_to_draft(&combined, Some(&file.id)));
-                    combined.extend(files);
-                    if combined.len() > MAX_FILES
-                        || combined
-                            .iter()
-                            .map(|file| file.id.as_str())
-                            .collect::<HashSet<_>>()
-                            .len()
-                            != combined.len()
-                    {
-                        return Err(HistoryError::InvalidPost);
-                    }
+                    let combined = combine_post_files(retained, files)?;
                     let fields = publication
                         .as_ref()
                         .map(serde_json::to_string)

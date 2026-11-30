@@ -58,6 +58,7 @@ pub(crate) use posts::{
 };
 pub use posts::{ChannelPostLoad, PageWrite, PostChange, StoredPost};
 mod schedule;
+pub(crate) mod schedule_attempt;
 mod schema;
 pub(crate) use schedule::{ScheduleLoad, ScheduleSnapshot};
 mod server_drafts;
