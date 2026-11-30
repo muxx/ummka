@@ -2821,25 +2821,35 @@ export function ChannelsWorkspace({
       let committed: Extract<ChannelPostChange, { kind: "save" }>[] = [];
       // The same history read that refreshes the open timeline provides the
       // author and timestamp. Only use commits from this delivery attempt.
-      const unwatch =
-        channelBefore &&
-        (reconcile || channelChanges.some((row) => row.kind === "created"))
-          ? connection.subscribeToChannelHistory(
-              eventChannel,
-              (source, rows, latestOrder) => {
-                if (source !== signal || !rows || !latestOrder) return;
-                const saved = new Map(
-                  rows
-                    .filter((row) => row.kind === "save")
-                    .map((row) => [row.id, row]),
-                );
-                committed = [...latestOrder].reverse().flatMap((id) => {
-                  const row = saved.get(id);
-                  return row ? [row] : [];
-                });
-              },
-            )
-          : undefined;
+      const unwatch = channelBefore
+        ? connection.subscribeToChannelHistory(
+            eventChannel,
+            (source, rows, latestOrder) => {
+              if (source !== signal || signal.aborted || !rows || !latestOrder)
+                return;
+              const saved = new Map(
+                rows
+                  .filter((row) => row.kind === "save")
+                  .map((row) => [row.id, row]),
+              );
+              committed = [...latestOrder].reverse().flatMap((id) => {
+                const row = saved.get(id);
+                return row ? [row] : [];
+              });
+              // The latest transaction can reach the reader before the rest of
+              // this delivery finishes. Reserve its tail before the reader can
+              // reach the end of that page and retire the pending IDs.
+              channelUnread.record(
+                "signed-latest",
+                committed,
+                channelBefore.posts,
+                userId,
+                channelAway(),
+                channelAtEnd,
+              );
+            },
+          )
+        : undefined;
       let outcome: Awaited<ReturnType<typeof applyOpenChannelEvents>>;
       try {
         outcome = await applyOpenChannelEvents(
@@ -2920,13 +2930,9 @@ export function ChannelsWorkspace({
         unwatch?.();
       }
       signal.throwIfAborted();
-      if (
-        !outcome &&
-        channelBefore &&
-        (channelChanges.length || (reconcile && committed.length))
-      )
+      if (!outcome && channelBefore && channelChanges.length)
         channelUnread.record(
-          reconcile ? "reconcile" : channelChanges,
+          channelChanges,
           committed,
           channelBefore.posts,
           userId,
@@ -2940,12 +2946,12 @@ export function ChannelsWorkspace({
         (reconcile || threadChanges.length)
       )
         threadUnread.record(
-          reconcile ? "reconcile" : threadChanges,
+          reconcile ? "signed-latest" : threadChanges,
           activeReader.getSnapshot().replies,
           threadBefore.replies,
           userId,
           threadAway(),
-          threadAtEnd,
+          threadAtEnd && threadBefore.savedAuthorsPrepared === true,
         );
       if (outcome === "forbidden") {
         channelUnread.denyAccess();

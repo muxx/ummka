@@ -76,7 +76,7 @@ export function createLiveUnread() {
       });
     },
     record(
-      source: readonly ChannelPostChange[] | "reconcile",
+      source: readonly ChannelPostChange[] | "signed-latest",
       received: readonly Pick<
         LocalPost,
         "id" | "userId" | "createAt" | "rootId"
@@ -86,7 +86,7 @@ export function createLiveUnread() {
       readingAway: boolean,
       latest: boolean,
     ) {
-      const addresses = source === "reconcile" ? [] : source;
+      const addresses = source === "signed-latest" ? [] : source;
       const removed = new Set(
         addresses
           .filter((row) => row.kind === "deleted")
@@ -120,8 +120,7 @@ export function createLiveUnread() {
       );
       const hasLatestTail =
         latest &&
-        before.length > 0 &&
-        (source === "reconcile" || created.size > 0);
+        (source === "signed-latest" || (before.length > 0 && created.size > 0));
       const incoming = new Map<string, PostStamp>();
       const pageIds = new Set(received.map(({ id }) => id));
       for (const [id, stamp] of episodePosts) {
