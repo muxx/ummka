@@ -13,6 +13,10 @@ const delimiterlessKey =
   /[\u3000-\u303f\u3040-\u309f\u30a0-\u30ff\uff00-\uff9f\u4e00-\u9faf\u3400-\u4dbf\uac00-\ud7a3\u1100-\u11ff\u3130-\u318f\u0400-\u04ff\u0500-\u052f\u2de0-\u2dff\u0e00-\u0e7f]/u;
 
 class MentionImageText extends TextRenderer {
+  override text(token: Tokens.Text | Tokens.Escape | Tokens.Tag) {
+    return token.type === "text" ? token.raw : token.text;
+  }
+
   override codespan() {
     return " ";
   }

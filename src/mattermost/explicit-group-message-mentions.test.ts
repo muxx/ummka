@@ -27,6 +27,10 @@ test.each([
   ["fenced code inside literal HTML", "<div>\n```\n@me\n```\n</div>", false],
   ["explicit text inside literal HTML", "<div>\nRead this @me\n</div>", true],
   ["image alt", "![hello @me](https://example.org/test.png)", true],
+  ["encoded handle in image alt", "![&#64;me](image.png)", false],
+  ["encoded key in image alt", "![&#x73;park](image.png)", false],
+  ["encoded link label in image alt", "![p [&#64;me](u)](image.png)", false],
+  ["literal handle beside an entity in image alt", "![&#64;you @me](i)", true],
   ["image URL", "![test](https://example.org/@me)", false],
   [
     "link destination inside image alt",
