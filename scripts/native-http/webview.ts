@@ -903,6 +903,13 @@ export function webviewServers(
   let draftCollectionRequests = 0;
   const cardFrames = cardImageFrames();
   const data = https.createServer(trusted, async (req, res) => {
+    if (
+      androidIme &&
+      req.url?.startsWith("/browser-action-check/api/v4/teams/") &&
+      req.url.endsWith("/channels/autocomplete?name=release")
+    ) {
+      console.log("Android Directory search arrived at the fixture server.");
+    }
     if (await cardFrames(req, res)) return;
     if (duringDraftCollection) draftCollectionRequests++;
     if (await emojiCatalog.respond(req, res)) return;
