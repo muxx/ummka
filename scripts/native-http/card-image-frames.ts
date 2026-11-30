@@ -48,7 +48,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-export function cardImageFrames() {
+export function cardImageFrames(back: () => Promise<void>) {
   const routes = new Map(
     ["card-frames", "card-frames-peer"].map((name) => [
       name,
@@ -85,6 +85,12 @@ export function cardImageFrames() {
     if (collection === "system" && id === "ping") {
       const action = url.searchParams.get("action");
       const slot = url.searchParams.get("slot") ?? "";
+      if (action === "viewer-back") {
+        assert.equal(name, "card-frames-peer");
+        await back();
+        res.writeHead(204).end();
+        return true;
+      }
       if (action === "edit") state.version++;
       if (action === "arm" || action === "arm-failing-post") {
         assert((slot === "post" || files.has(slot)) && !state.holds.has(slot));
@@ -153,11 +159,28 @@ export function cardImageFrames() {
         json({
           id,
           channel_id: target.channelId,
+          user_id: cardFrameOwner,
+          root_id: "",
+          create_at: 40,
           delete_at: 0,
+          edit_at: 0,
           update_at: state.version,
+          type: "",
+          message: "Release image report",
+          hashtags: "",
+          is_pinned: false,
           props: {
             attachments: [
-              { image_url: image(flip ? "b" : "a"), thumb_url: image("b") },
+              {
+                image_url: image(flip ? "b" : "a"),
+                thumb_url: image("b"),
+                ...(name === "card-frames-peer" && {
+                  author_icon: image("a"),
+                  footer_icon: image("a"),
+                  author_name: "Release fixture",
+                  footer: "Fixture read",
+                }),
+              },
               { image_url: image(flip ? "a" : "b") },
               { image_url: image("u") },
               { image_url: image("m") },

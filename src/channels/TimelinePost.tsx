@@ -450,6 +450,7 @@ export function TimelinePost({
           post.cards && (
             <PublishedPostCards
               cards={post.cards}
+              post={post}
               locale={locale}
               authorName={name}
               inThread={inThread}

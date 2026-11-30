@@ -100,6 +100,7 @@ import {
   AttachmentWindow,
   useAttachmentWindow,
 } from "./PublishedAttachments.tsx";
+import { CardImageConnection } from "./PublishedCardImages.tsx";
 import { PublishedCodeReader } from "./PublishedCodeReader.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import {
@@ -3054,6 +3055,11 @@ export function ChannelsWorkspace({
     displayedTitle,
     browser.position ? position?.resultFile : undefined,
   );
+  const [cardViewer, setCardViewer] = useState<HTMLDialogElement | null>(null);
+  const cardImages = useMemo(
+    () => ({ connection, modal: setCardViewer }),
+    [connection],
+  );
   const reader = usePublishedReaderWindow(
     presentationScope,
     inbox.visible || channel ? displayedTitle : (selectedLabel ?? ""),
@@ -3226,6 +3232,7 @@ export function ChannelsWorkspace({
     Boolean(customCategories.editor) ||
     workspace.messages.dialogOpen ||
     Boolean(attachments.selected) ||
+    cardViewer !== null ||
     Boolean(reader.opening) ||
     Boolean(actions.anchor) ||
     composerEmoji !== null ||
@@ -4302,6 +4309,7 @@ export function ChannelsWorkspace({
                       !online ||
                       workspace.messages.dialogOpen ||
                       Boolean(attachments.selected) ||
+                      cardViewer !== null ||
                       Boolean(reader.opening) ||
                       Boolean(actions.anchor)
                     }
@@ -4352,6 +4360,7 @@ export function ChannelsWorkspace({
                         !online ||
                         workspace.messages.dialogOpen ||
                         Boolean(attachments.selected) ||
+                        cardViewer !== null ||
                         Boolean(reader.opening) ||
                         Boolean(actions.anchor)
                       }
@@ -5040,7 +5049,11 @@ export function ChannelsWorkspace({
               <DisplayPreferences value={policy.user?.display}>
                 <OwnPublishedPost value={ownPublished}>
                   <PublishedReactions value={publishedReactions}>
-                    <PostActionScope value={actions}>{content}</PostActionScope>
+                    <CardImageConnection value={cardImages}>
+                      <PostActionScope value={actions}>
+                        {content}
+                      </PostActionScope>
+                    </CardImageConnection>
                     <div role="status">
                       {publishedReactions.notice && (
                         <span className="post-action-notice workspace-feedback">

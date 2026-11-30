@@ -20,6 +20,7 @@ import { checkDesktopFormattingPreferences } from "./formatting-preferences.tsx"
 import { checkDesktopFormatting, checkGeneratedRequests } from "./generated.ts";
 import { checkNotificationSoundAssets } from "./notification-sounds.ts";
 import { checkPaletteSurfaces } from "./palette.ts";
+import { checkPublishedCardImages } from "./published-card-images.tsx";
 import { checkRecipientWindow } from "./recipient-window.tsx";
 import {
   checkSystemPostWindowRestore,
@@ -188,6 +189,9 @@ async function checkResources() {
     );
     await fixtureStep("card-image-frames", () =>
       checkCardImageFrames(ports[0]),
+    );
+    await fixtureStep("published-card-images", () =>
+      checkPublishedCardImages(ports[0]),
     );
     await checkGeneratedRequests(ports);
     await fixtureStep("recipient-window", () =>
