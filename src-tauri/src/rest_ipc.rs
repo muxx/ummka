@@ -360,6 +360,11 @@ pub(crate) fn seed_check_sessions(
                 "fixture-synced-drafts",
             ),
             (
+                &format!("{root}/draft-observation"),
+                "Abc01234567890123456789012",
+                "draft-observation",
+            ),
+            (
                 &format!("{root}/draft-event-window"),
                 "Abc01234567890123456789012",
                 "fixture-draft-event-owner",

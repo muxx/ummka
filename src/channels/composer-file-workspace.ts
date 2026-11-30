@@ -49,6 +49,7 @@ export function createComposerFileWorkspace(
     name: string,
     files: DraftFile[],
   ) => void,
+  teamId: string,
 ) {
   let native: Promise<Native> | undefined;
   let closed = false;
@@ -330,6 +331,38 @@ export function createComposerFileWorkspace(
       removeRetained(fileId: string) {
         return change((workspace) => workspace.remove(fileId));
       },
+      async removeAdopted(
+        fileId: string,
+        selected: readonly string[],
+        expectedRevision: string | null,
+      ): ReturnType<Native["removeRetainedWorkingDraftFile"]> {
+        if (edit || closed || retired || view.busy || view.syncFailed)
+          return { kind: "conflict" };
+        revision++;
+        publish({ busy: true, notice: null });
+        try {
+          const workspace = await resource();
+          if (closed || retired) throw "cancelled";
+          const result = await workspace.removeRetainedWorkingDraftFile(
+            teamId,
+            place,
+            expectedRevision,
+            selected,
+            fileId,
+          );
+          if (closed || retired) throw "cancelled";
+          if (result.kind === "updated") {
+            apply({ files: result.files, channelDenial: null });
+          } else await read();
+          return result;
+        } catch (error) {
+          if (!closed && !retired && error !== "cancelled") await read();
+          throw error;
+        } finally {
+          publish({ busy: false });
+        }
+      },
+
       close() {
         if (retired) return;
         retired = true;
@@ -363,6 +396,11 @@ export function createComposerFileWorkspace(
   }
 
   return {
+    async readWorkingDrafts(teamId: string) {
+      const workspace = await resource();
+      if (closed) throw "cancelled";
+      return workspace.readWorkingDrafts(teamId);
+    },
     hasDraftFiles(place: DraftLocation) {
       const key = JSON.stringify([place.channelId, place.rootId ?? null]);
       return Boolean(drafts.get(key)?.snapshot().files.length);

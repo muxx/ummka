@@ -41,6 +41,7 @@ import {
 } from "../mattermost/workspace-preferences.ts";
 import { ChannelsWorkspace } from "./ChannelsWorkspace.tsx";
 import { createChannelBookmarkWrites } from "./channel-bookmark-writes.ts";
+import { emptyNavigationDrafts } from "./navigation-drafts.test-utils.ts";
 import { createScheduledPostList } from "./scheduled-post-list.ts";
 import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
 import {
@@ -48,6 +49,7 @@ import {
   type OpenEventTarget,
 } from "./use-account-post-observer.ts";
 import * as workspaceSearch from "./use-workspace-search.tsx";
+import { createWorkingDraftList } from "./working-draft-list.ts";
 import "./workspace-dom.test-utils.ts";
 
 let androidBack: (() => void) | undefined;
@@ -153,6 +155,7 @@ function mount(
     viewer?: string;
     coordination?: ReturnType<typeof createThreadReadCoordination>;
     directoryPermissions?: string[];
+    reactionLimit?: string;
     reactions?: Reaction[];
     quickReactions?: boolean | null;
     editWindowSeconds?: string;
@@ -348,6 +351,7 @@ function mount(
       .fn<Connection["searchChannelDirectory"]>()
       .mockResolvedValue([]),
     changeOwnMembership: vi.fn<Connection["changeOwnMembership"]>(),
+    ...emptyNavigationDrafts(),
     lifetime: lifetime.signal,
     readSavedProfiles: vi.fn().mockResolvedValue({
       profiles: Object.fromEntries(
@@ -393,6 +397,9 @@ function mount(
     rememberRecentEmoji: vi
       .fn<Connection["rememberRecentEmoji"]>()
       .mockResolvedValue(),
+    readCustomEmoji: vi
+      .fn<Connection["readCustomEmoji"]>()
+      .mockResolvedValue({ kind: "missing" }),
     readCustomEmojiPage: vi
       .fn<Connection["readCustomEmojiPage"]>()
       .mockResolvedValue({ kind: "ready", emoji: [] }),
@@ -527,7 +534,7 @@ function mount(
               options.presenceEnabled ?? Boolean(options.presence),
             ),
             CollapsedThreads: collapsed ? "always_on" : "disabled",
-            UniqueEmojiReactionLimitPerPost: "8",
+            UniqueEmojiReactionLimitPerPost: options.reactionLimit ?? "8",
             PostEditTimeLimit: options.editWindowSeconds,
             TeammateNameDisplay: options.directProfile
               ? "full_name"
@@ -550,6 +557,7 @@ function mount(
           active: options.eventSlot,
           retry: vi.fn(),
           scheduledPosts: createScheduledPostList(vi.fn()),
+          workingDrafts: createWorkingDraftList(vi.fn()),
         }}
       >
         {content}
@@ -4235,6 +4243,104 @@ test("a sole optimistic removal moves focus to an available action and keeps exa
   );
 });
 
+test("the message picker keeps common groups and at-limit existing choices", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: false })),
+  );
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const mine = fixtureReaction(root.id, "thumbsup");
+  const peer = fixtureReaction(root.id, "qa_unlisted", foreign);
+  const added = fixtureReaction(root.id, peer.emojiName);
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactionLimit: "2",
+    reactions: [mine, peer],
+  });
+  account.readPostReactions.mockResolvedValue([mine, peer]);
+  account.readCustomEmoji.mockImplementation(async (name) =>
+    name === peer.emojiName
+      ? {
+          kind: "found",
+          emoji: {
+            id: "e".repeat(26),
+            name,
+            creatorId: foreign,
+            createAt: 1,
+            updateAt: 1,
+            deleteAt: 0,
+          },
+        }
+      : { kind: "missing" },
+  );
+  account.addOwnReaction.mockResolvedValue(added);
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing message");
+  const opener = row.querySelector<HTMLButtonElement>(".post-reaction-palette");
+  if (!opener) throw Error("Missing reaction palette action");
+  const open = () => {
+    fireEvent.click(opener);
+    return within(screen.getByRole("dialog", { name: "Add reaction" }));
+  };
+  const palette = open();
+  expect(palette.queryByRole("button", { name: "On this message" })).toBeNull();
+  expect(
+    palette.queryByRole("rowgroup", { name: "On this message" }),
+  ).toBeNull();
+  expect(palette.getByText("Emoji you use will appear here.")).toBeTruthy();
+  expect(
+    palette
+      .getAllByRole("rowgroup")
+      .slice(0, 2)
+      .map((group) => group.getAttribute("aria-label")),
+  ).toEqual(["Recent", "Custom"]);
+  const search = palette.getByRole("combobox");
+  expect(palette.getByRole("note").id).toBe(
+    search.getAttribute("aria-describedby"),
+  );
+  fireEvent.change(search, { target: { value: "eyes" } });
+  const newName = await palette.findByRole("gridcell", { name: "eyes" });
+  expect(newName.getAttribute("aria-disabled")).toBe("true");
+  expect(newName.getAttribute("aria-description")).toMatch(/reaction limit/);
+  fireEvent.click(newName);
+  expect(account.addOwnReaction).not.toHaveBeenCalled();
+
+  fireEvent.change(search, { target: { value: "+1" } });
+  const selected = await palette.findByRole("gridcell", { name: "+1" });
+  expect(selected.hasAttribute("data-own")).toBe(true);
+  expect(selected.getAttribute("aria-disabled")).toBeNull();
+  // The exact server name remains visible in the post and canonical selection does not create a second name.
+  expect(
+    within(row).getByRole("button", { name: /Reaction thumbsup, 1/ }),
+  ).toBeTruthy();
+
+  fireEvent.change(search, { target: { value: peer.emojiName } });
+  const existing = await palette.findByRole("gridcell", {
+    name: peer.emojiName,
+  });
+  expect(existing.getAttribute("aria-disabled")).toBeNull();
+  expect(existing.getAttribute("aria-description")).toBe("On message · 1");
+  fireEvent.click(existing);
+  await waitFor(() =>
+    expect(account.addOwnReaction).toHaveBeenCalledExactlyOnceWith(
+      root.id,
+      peer.emojiName,
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(account.searchCustomEmoji).toHaveBeenCalledWith(
+    peer.emojiName,
+    expect.any(AbortSignal),
+  );
+  expect(account.removeOwnReaction).not.toHaveBeenCalled();
+});
+
 test("one-click actions wait for a known preference in the channel and open thread", async () => {
   const recorded = fixtureReaction(root.id, "thumbsup");
   const account = mount(true, true, {
@@ -4285,6 +4391,58 @@ test("one-click actions wait for a known preference in the channel and open thre
   expect(account.readPostReactions).not.toHaveBeenCalled();
   expect(account.addOwnReaction).not.toHaveBeenCalled();
   expect(account.removeOwnReaction).not.toHaveBeenCalled();
+});
+
+test("the reaction palette marks only its actual source when both panes show the same post", async ({
+  onTestFinished,
+}) => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [fixtureReaction(root.id, "eyes", foreign)],
+  });
+  const channel = (await screen.findByText(root.message)).closest("article");
+  if (!channel) throw Error("Missing channel root");
+  fireEvent.click(within(channel).getByRole("button", { name: /Open thread/ }));
+  const pane = await screen.findByRole("complementary", { name: "Thread" });
+  const thread = (await within(pane).findByText(root.message)).closest(
+    "article",
+  );
+  if (!thread) throw Error("Missing thread root");
+
+  for (const [row, selector] of [
+    [channel, ".post-reaction-add"],
+    [thread, ".post-reaction-palette"],
+    [thread, ".timeline-post-actions"],
+  ] as const) {
+    const opener = row.querySelector<HTMLButtonElement>(selector);
+    if (!opener) throw Error("Missing reaction picker action");
+    vi.spyOn(opener, "getClientRects").mockReturnValue([
+      new DOMRect(0, 0, 28, 28),
+    ] as unknown as DOMRectList);
+    fireEvent.click(opener);
+    const fromMenu = selector === ".timeline-post-actions";
+    if (fromMenu) {
+      const menu = await screen.findByRole("dialog", {
+        name: "Message actions",
+      });
+      fireEvent.click(
+        within(menu).getByRole("button", { name: "Add reaction" }),
+      );
+    }
+    const palette = await screen.findByRole("dialog", { name: "Add reaction" });
+    expect(opener.getAttribute("aria-expanded")).toBe(String(!fromMenu));
+    expect(
+      Array.from(document.querySelectorAll("[data-reaction-palette-open]")),
+    ).toEqual([opener]);
+    fireEvent(palette, new Event("cancel", { cancelable: true }));
+    await waitFor(() =>
+      expect(document.querySelector("[data-reaction-palette-open]")).toBeNull(),
+    );
+  }
 });
 
 test.each([

@@ -13,9 +13,9 @@
   gap: 4px;
   min-block-size: 24px;
   padding: 1px 7px;
-  border: 1px solid var(--divider);
+  border: 1px solid transparent;
   border-radius: 12px;
-  background: var(--row-hover);
+  background: var(--surface);
   color: var(--text);
   user-select: none;
   -webkit-touch-callout: none;
@@ -35,6 +35,59 @@ button.post-reaction,
 .post-reaction:is([aria-pressed="true"], [data-own]) {
   border-color: var(--accent);
   background: var(--accent-tint);
+  color: var(--accent);
+}
+
+@media (hover: hover) {
+  button.post-reaction:not(
+    [aria-pressed="true"],
+    [aria-disabled="true"]
+  ):hover {
+    background: var(--row-hover);
+  }
+
+  button.post-reaction[aria-pressed="true"]:not([aria-disabled="true"]):hover {
+    background: color-mix(in srgb, var(--accent) 13%, var(--accent-tint));
+  }
+}
+
+button.post-reaction:not([aria-disabled="true"]):active {
+  background: color-mix(in srgb, var(--text) 10%, var(--surface));
+}
+
+button.post-reaction[aria-pressed="true"]:not([aria-disabled="true"]):active {
+  background: color-mix(in srgb, var(--accent) 22%, var(--accent-tint));
+}
+
+button.post-reaction:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .post-reaction,
+  button.post-reaction:not([aria-pressed="true"], [aria-disabled="true"]):is(
+    :hover,
+    :active
+  ) {
+    forced-color-adjust: none;
+    background: ButtonFace;
+    color: ButtonText;
+  }
+
+  .post-reaction:is([aria-pressed="true"], [data-own]),
+  button.post-reaction[aria-pressed="true"]:not([aria-disabled="true"]):is(
+    :hover,
+    :active
+  ) {
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  button.post-reaction:focus-visible {
+    outline-color: Highlight;
+  }
 }
 
 .post-reaction[aria-disabled="true"]:not([aria-busy="true"]),
@@ -61,10 +114,6 @@ button.post-reaction,
   inline-size: 20px;
   block-size: 18px;
   object-fit: contain;
-}
-
-.post-reaction:has(> .post-reaction-face[data-face="standard"]) {
-  column-gap: 0;
 }
 
 .post-reaction .post-reaction-face[data-face="pending"],
@@ -137,10 +186,15 @@ button.post-reaction,
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .timeline-post:not(:hover, :focus-within)
-    :is(.post-reaction-toolbar, .post-reaction-add) {
-    opacity: 0;
-    pointer-events: none;
+  .timeline-post .post-reaction-add {
+    opacity: var(--timeline-tools-opacity, 0);
+    pointer-events: var(--timeline-tools-pointer, none);
+  }
+}
+
+@media (min-width: 741px) and (hover: hover) and (pointer: fine) {
+  .post-actions-dialog .post-reaction-menu-tools {
+    display: none;
   }
 }
 

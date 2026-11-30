@@ -120,17 +120,24 @@ export function accountSyncedDrafts(
     }, signal);
   }
 
-  async function access(signal: AbortSignal) {
+  async function access(signal: AbortSignal, installation?: boolean) {
     signal.throwIfAborted();
-    const { AllowSyncedDrafts } = await readStringFields(
-      system.getClientConfigRaw({ format: "old" }, { signal }),
-      ["AllowSyncedDrafts"],
-    );
-    signal.throwIfAborted();
-    if (AllowSyncedDrafts === undefined || AllowSyncedDrafts === "false")
+    if (installation === undefined) {
+      const { AllowSyncedDrafts } = await readStringFields(
+        system.getClientConfigRaw({ format: "old" }, { signal }),
+        ["AllowSyncedDrafts"],
+      );
+      signal.throwIfAborted();
+      if (
+        AllowSyncedDrafts !== undefined &&
+        AllowSyncedDrafts !== "false" &&
+        AllowSyncedDrafts !== "true"
+      )
+        throw new TypeError("Invalid Mattermost synced drafts flag.");
+      installation = AllowSyncedDrafts === "true";
+    }
+    if (!installation)
       return { kind: "disabled", scope: "installation" } as const;
-    if (AllowSyncedDrafts !== "true")
-      throw new TypeError("Invalid Mattermost synced drafts flag.");
 
     const preferences = await readOwnPreferences(config, userId, { signal });
     signal.throwIfAborted();
@@ -168,11 +175,12 @@ export function accountSyncedDrafts(
     teamId: string,
     signal?: AbortSignal,
     listFailure?: (error: unknown) => Promise<T>,
+    installation?: boolean,
   ) {
     return duringAccount(async (active) => {
       if (!isMattermostId(teamId))
         throw new TypeError("Invalid Mattermost draft team.");
-      const allowed = await access(active);
+      const allowed = await access(active, installation);
       if (allowed.kind === "disabled") return allowed;
       try {
         const rows = await value(
@@ -198,8 +206,11 @@ export function accountSyncedDrafts(
   return {
     readSyncedDrafts: (teamId: string, signal?: AbortSignal) =>
       readList(teamId, signal),
-    readListForStorage: (teamId: string, signal?: AbortSignal) =>
-      readList(teamId, signal, confirmedListFailure),
+    readListForStorage: (
+      teamId: string,
+      signal?: AbortSignal,
+      installation?: boolean,
+    ) => readList(teamId, signal, confirmedListFailure, installation),
     upsertSyncedDraft(
       target: DraftLocation,
       content: DraftContent,

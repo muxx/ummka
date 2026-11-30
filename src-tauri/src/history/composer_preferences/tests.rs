@@ -465,3 +465,237 @@ fn a_0044_owner_keeps_its_versions_and_discards_cancelled_or_retired_tickets() {
         .unwrap();
     assert_eq!(saved(&mut next)["emojiTone"], "default");
 }
+
+const LAST_CHOICE: RecentSchedule = RecentSchedule {
+    scheduled_at: 1_793_514_600_000,
+    updated_at: 1_793_448_000_000,
+};
+const PREVIOUS_CHOICE: RecentSchedule = RecentSchedule {
+    scheduled_at: 1_793_511_000_000,
+    updated_at: 1_793_440_000_000,
+};
+
+fn recent(choice: RecentSchedule) -> ComposerPreferenceChange {
+    ComposerPreferenceChange::RecentSchedule { choice }
+}
+
+#[test]
+fn the_recent_schedule_uses_the_same_read_order_and_its_own_write_lock() {
+    let dir = tempdir().unwrap();
+    let mut a = open(dir.path());
+    let mut b = open(dir.path());
+    let mut standalone_response = standalone([false, true, false], json!("1F3FB"));
+    standalone_response.recent_schedule = Some(PREVIOUS_CHOICE);
+    let mut directory_response = observed([true, false, true], json!("1F3FF"));
+    directory_response
+        .composer_preferences
+        .as_mut()
+        .unwrap()
+        .recent_schedule = Some(PREVIOUS_CHOICE);
+    let directory = a.begin_team_directory_load().unwrap();
+    let standalone_load = a.begin_composer_preferences_read().unwrap();
+    let write = b
+        .reserve_composer_preference(recent(LAST_CHOICE))
+        .unwrap()
+        .unwrap();
+    assert!(
+        a.reserve_composer_preference(recent(PREVIOUS_CHOICE))
+            .unwrap()
+            .is_none()
+    );
+    let tone = a
+        .reserve_composer_preference(set_tone(EmojiTone::Dark))
+        .unwrap()
+        .unwrap();
+    b.store_composer_preference(recent(LAST_CHOICE)).unwrap();
+    drop(write);
+    drop(tone);
+    assert!(
+        a.store_team_directory(directory, &[], Some(&directory_response))
+            .unwrap()
+    );
+    let delayed = a
+        .store_composer_preferences_read(standalone_load, &standalone_response)
+        .unwrap();
+    assert_eq!(delayed.recent_schedule, Some(LAST_CHOICE));
+    assert_eq!(
+        delayed.emoji_tone,
+        Some(ObservedTone::Known(EmojiTone::Light))
+    );
+    assert_eq!(delayed.formatting_bar_hidden.comment, Some(true));
+
+    let stale = a.begin_composer_preferences_read().unwrap();
+    let current = b.begin_composer_preferences_read().unwrap();
+    let missing = standalone([false, false, true], json!("1F3FD"));
+    assert_eq!(
+        b.store_composer_preferences_read(current, &missing)
+            .unwrap()
+            .recent_schedule,
+        None
+    );
+    let after_stale = a
+        .store_composer_preferences_read(stale, &standalone_response)
+        .unwrap();
+    assert_eq!(after_stale.recent_schedule, None);
+    assert_eq!(
+        after_stale.emoji_tone,
+        Some(ObservedTone::Known(EmojiTone::Medium))
+    );
+    assert_eq!(after_stale.formatting_bar_hidden.edit, Some(true));
+}
+
+#[test]
+fn the_recent_schedule_is_available_cold_and_cascades_only_with_its_owner() {
+    let dir = tempdir().unwrap();
+    let mut a = open(dir.path());
+    let peer = Account::new("https://chat.example.test/other", PEER).unwrap();
+    let mut b = AccountHistory::open(dir.path(), &peer).unwrap();
+    a.store_composer_preference(recent(LAST_CHOICE)).unwrap();
+    b.store_composer_preference(recent(PREVIOUS_CHOICE))
+        .unwrap();
+    drop(a);
+    drop(b);
+    let mut a = open(dir.path());
+    let mut b = AccountHistory::open(dir.path(), &peer).unwrap();
+    assert_eq!(saved(&mut a)["recentSchedule"], json!(LAST_CHOICE));
+    assert_eq!(saved(&mut b)["recentSchedule"], json!(PREVIOUS_CHOICE));
+
+    let wrong = RecentSchedule {
+        updated_at: 0,
+        ..LAST_CHOICE
+    };
+    assert!(matches!(
+        a.reserve_composer_preference(recent(wrong)),
+        Err(HistoryError::InvalidDirectory)
+    ));
+    a.write(|tx| {
+        tx.execute_batch(
+            "CREATE TEMP TRIGGER refuse_recent_schedule BEFORE UPDATE ON composer_recent_schedule
+         BEGIN SELECT RAISE(ABORT, 'fixture refuses storage'); END",
+        )
+    })
+    .unwrap();
+    assert_eq!(
+        a.store_composer_preference(recent(PREVIOUS_CHOICE)),
+        Err(HistoryError::Storage)
+    );
+    assert_eq!(saved(&mut a)["recentSchedule"], json!(LAST_CHOICE));
+    let delayed = a.begin_composer_preferences_read().unwrap();
+    HistoryDatabase::purge_account(dir.path(), &account()).unwrap();
+    assert_eq!(
+        a.store_composer_preferences_read(delayed, &standalone([false; 3], Value::Null)),
+        Err(HistoryError::StaleOwner)
+    );
+    let db = HistoryDatabase::open_with(dir.path(), INSTALLATION, MIGRATIONS).unwrap();
+    let count = db
+        .connection
+        .query_row("SELECT count(*) FROM composer_recent_schedule", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap();
+    assert_eq!(count, 0);
+    assert_eq!(saved(&mut b)["recentSchedule"], json!(PREVIOUS_CHOICE));
+}
+
+#[test]
+fn populated_v50_and_v51_upgrade_recent_schedule_atomically_and_use_one_owner_key() {
+    use crate::history::{filename, schema};
+
+    const CREATE: &str = include_str!("../migrations/0052_composer_recent_schedule.sql");
+
+    for version in [50, 51] {
+        let dir = tempdir().unwrap();
+        let previous = &MIGRATIONS[..version];
+        let mut db = HistoryDatabase::open_with(dir.path(), INSTALLATION, previous).unwrap();
+        let owner = db.restore(&account()).unwrap();
+        db.write(&owner, |tx| {
+            tx.execute_batch(
+                "INSERT INTO composer_preference(preference,value,write_revision) VALUES (1,1,75),(2,0,74),(3,1,73),(4,5,72);
+                 INSERT INTO composer_preference_clock(owner,revision) VALUES (1,76);",
+            )
+        })
+        .unwrap();
+
+        let version52 = &MIGRATIONS[51];
+        let failing = MIGRATIONS[..51]
+            .iter()
+            .map(|row| Migration {
+                statements: row.statements,
+                objects: row.objects,
+            })
+            .chain([Migration {
+                statements: &[CREATE, "INSERT INTO missing_table VALUES (1)"],
+                objects: version52.objects,
+            }])
+            .collect::<Vec<_>>();
+        assert_eq!(
+            HistoryDatabase::open_with(dir.path(), INSTALLATION, &failing).err(),
+            Some(HistoryError::Storage)
+        );
+        assert_eq!(
+            db.read(&owner, |tx| {
+                let state: (i64, i64, i64) = tx.query_row(
+                    "SELECT (SELECT count(*) FROM composer_preference),
+                        (SELECT revision FROM composer_preference_clock),
+                        (SELECT count(*) FROM sqlite_schema WHERE name='composer_recent_schedule')",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )?;
+                Ok((schema::version(tx)?, state))
+            })
+            .unwrap(),
+            (i64::try_from(version).unwrap(), (4, 76, 0))
+        );
+
+        let mut current = open(dir.path());
+        assert_eq!(
+            saved(&mut current),
+            json!({"formattingBarHidden": hidden([Some(true),Some(false),Some(true)]), "emojiTone": "1F3FF"})
+        );
+        current
+            .store_composer_preference(recent(LAST_CHOICE))
+            .unwrap();
+        current
+            .read(|tx| {
+                assert_eq!(schema::version(tx)?, 52);
+                let plan: String = tx.query_row(
+                    &format!("EXPLAIN QUERY PLAN {READ_RECENT_SCHEDULE}"),
+                    [],
+                    |row| row.get(3),
+                )?;
+                assert!(
+                    plan.contains("SEARCH composer_recent_schedule USING INTEGER PRIMARY KEY"),
+                    "{plan}"
+                );
+                assert_eq!(
+                    tx.query_row(
+                        "SELECT write_revision FROM composer_recent_schedule",
+                        [],
+                        |row| row.get::<_, i64>(0)
+                    )?,
+                    77
+                );
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            db.read(&owner, |_| Ok(())),
+            Err(HistoryError::UnsupportedSchema)
+        );
+        drop(db);
+        drop(current);
+
+        let database = dir.path().join("history").join(filename(INSTALLATION));
+        let bytes = std::fs::read(&database).unwrap();
+        for prior in [50, 51] {
+            assert_eq!(
+                HistoryDatabase::open_with(dir.path(), INSTALLATION, &MIGRATIONS[..prior]).err(),
+                Some(HistoryError::UnsupportedSchema)
+            );
+            assert_eq!(std::fs::read(&database).unwrap(), bytes);
+        }
+        let restored = saved(&mut open(dir.path()));
+        assert_eq!(restored["recentSchedule"], json!(LAST_CHOICE));
+        assert_eq!(restored["emojiTone"], "1F3FF");
+    }
+}

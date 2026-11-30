@@ -85,9 +85,13 @@ type WorkingDraftList = {
 type DraftWrite =
   | { kind: "adopted" | "cleared"; draft: ComposerDraft }
   | { kind: "conflict" | "unsupported" };
+type RetainedDraftFileRemoval =
+  | { kind: "updated"; draft: ComposerDraft; files: DraftFile[] }
+  | { kind: "conflict" };
 type DraftChange =
   | { kind: "adoptServer"; serverVersion: string }
-  | { kind: "discardLocal" };
+  | { kind: "discardLocal" }
+  | { kind: "removeRetainedFile"; fileId: string };
 
 export function readDraftCollection(
   rid: number,
@@ -160,6 +164,7 @@ function uploadPolicy(policy: UploadPolicy): UploadPolicy {
 export async function openDraftFileWorkspace(
   rid: number,
   whileOpen: <T>(operation: () => Promise<T>) => Promise<T>,
+  draftChanged: () => void,
 ) {
   const workspace = await whileOpen(() =>
     invoke<number>("open_draft_file_workspace", { rid }),
@@ -167,14 +172,16 @@ export async function openDraftFileWorkspace(
   function request<T>(command: string, args?: Record<string, unknown>) {
     return whileOpen(() => invoke<T>(command, { ...args, rid, workspace }));
   }
-  function changeWorkingDraft(
+  async function changeWorkingDraft<
+    Result extends DraftWrite | RetainedDraftFileRemoval,
+  >(
     teamId: string,
     draft: DraftLocation,
     expectedLocalRevision: string | null,
     selected: readonly string[],
     change: DraftChange,
   ) {
-    return request<DraftWrite>("change_working_draft", {
+    const result = await request<Result>("change_working_draft", {
       request: {
         teamId,
         address: address(draft),
@@ -183,6 +190,13 @@ export async function openDraftFileWorkspace(
         change,
       },
     });
+    if (
+      result.kind === "adopted" ||
+      result.kind === "cleared" ||
+      result.kind === "updated"
+    )
+      draftChanged();
+    return result;
   }
   const files = {
     choose(draft: FileAddress, policy: UploadPolicy) {
@@ -236,7 +250,7 @@ export async function openDraftFileWorkspace(
       serverVersion: string,
       selected: readonly string[],
     ) {
-      return changeWorkingDraft(
+      return changeWorkingDraft<DraftWrite>(
         teamId,
         draft,
         expectedLocalRevision,
@@ -253,7 +267,7 @@ export async function openDraftFileWorkspace(
       expectedLocalRevision: string | null,
       selected: readonly string[],
     ) {
-      return changeWorkingDraft(
+      return changeWorkingDraft<DraftWrite>(
         teamId,
         draft,
         expectedLocalRevision,
@@ -261,6 +275,21 @@ export async function openDraftFileWorkspace(
         {
           kind: "discardLocal",
         },
+      );
+    },
+    removeRetainedWorkingDraftFile(
+      teamId: string,
+      draft: DraftLocation,
+      expectedLocalRevision: string | null,
+      selected: readonly string[],
+      fileId: string,
+    ) {
+      return changeWorkingDraft<RetainedDraftFileRemoval>(
+        teamId,
+        draft,
+        expectedLocalRevision,
+        selected,
+        { kind: "removeRetainedFile", fileId },
       );
     },
     choose: (draft: DraftLocation, policy: UploadPolicy) =>

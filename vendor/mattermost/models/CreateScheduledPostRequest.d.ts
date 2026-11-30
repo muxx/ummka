@@ -1,4 +1,5 @@
 export interface CreateScheduledPostRequest {
+    id?: string;
     channelId: string;
     rootId?: string;
     message: string;

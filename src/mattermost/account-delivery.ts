@@ -61,6 +61,7 @@ export function accountDelivery(
   posts: PostsApi,
   userId: string,
   activity: ReturnType<typeof createPostActivity>,
+  draftChanged: () => void,
 ) {
   const local = {
     readDraft({ channelId, rootId }: DraftLocation) {
@@ -72,7 +73,7 @@ export function accountDelivery(
         }),
       );
     },
-    saveDraft({
+    async saveDraft({
       channelId,
       rootId,
       expectedRevision,
@@ -81,7 +82,7 @@ export function accountDelivery(
       expectedRevision: string | null;
       message: string;
     }) {
-      return whileOpen(() =>
+      const result = await whileOpen(() =>
         invoke<DraftSave>("save_composer_draft", {
           rid,
           channelId,
@@ -90,12 +91,14 @@ export function accountDelivery(
           message,
         }),
       );
+      if (result.kind === "saved") draftChanged();
+      return result;
     },
-    transitionDraftCommand(
+    async transitionDraftCommand(
       { channelId, rootId, revision }: DraftLocation & { revision: string },
       action: "start" | "restart" | "complete" | "release",
     ) {
-      return whileOpen(() =>
+      const result = await whileOpen(() =>
         invoke<DraftSave>("transition_draft_command", {
           rid,
           channelId,
@@ -104,6 +107,8 @@ export function accountDelivery(
           action,
         }),
       );
+      if (action === "complete" && result.kind === "saved") draftChanged();
+      return result;
     },
     stagePost({
       channelId,
@@ -200,6 +205,7 @@ export function accountDelivery(
       return whileOpen(async () => ({ kind: "offline" }) as const);
     const result = await stage();
     if (result.kind === "notStaged") return result;
+    draftChanged();
     return {
       kind: "sending",
       post: result.post,

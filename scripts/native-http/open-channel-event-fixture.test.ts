@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, connect } from "node:net";
 import { test } from "node:test";
 import { openChannelEventFixture } from "./open-channel-event-fixture.ts";
 
@@ -44,4 +44,112 @@ test("keeps the signed root deletion ahead of an overlapping thread read in the 
   await step("root-deletion-observed");
   assert.equal((await read(exact)).status, 404);
   assert.equal((await read(`posts/${reply}`)).status, 404);
+});
+
+test("the signed emoji fixture waits for CRT even when the new config trails the inherited flat read", async (t) => {
+  const fixture = openChannelEventFixture();
+  let policyHeld = false;
+  let arrived!: () => void;
+  let release!: () => void;
+  const requestWaiting = new Promise<void>((resolve) => {
+    arrived = resolve;
+  });
+  const policyResponse = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (policyHeld && url.pathname.endsWith("/config/client")) {
+      arrived();
+      await policyResponse;
+    }
+    if (!(await fixture.handle(req, res, url))) res.writeHead(500).end();
+  });
+  server.on("upgrade", (req, socket) => {
+    if (!fixture.upgrade(req, socket)) socket.destroy();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const port = (server.address() as AddressInfo).port;
+  const path = "/team/chat/secondary/api/v4";
+  const authorization = "Bearer fixture-second-session";
+  const fetchSigned = (request: string) =>
+    fetch(`http://127.0.0.1:${port}${path}${request}`, {
+      headers: { Authorization: authorization },
+    });
+  const read = async (request: string) => {
+    const response = await fetchSigned(request);
+    assert.equal(response.status, 200);
+    return await response.json();
+  };
+  const history = `/channels/${"c".repeat(26)}/posts`;
+  const step = (name: string) => fixture.control(`event-window-${name}`);
+  let socket: ReturnType<typeof connect> | undefined;
+  t.after(() => {
+    release();
+    socket?.destroy();
+    server.closeAllConnections();
+    return new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  await step("flat");
+  assert.equal((await read("/config/client")).CollapsedThreads, "disabled");
+  await step("emoji");
+  policyHeld = true;
+  const config = read("/config/client");
+  await requestWaiting;
+  // A cached flat view can request both the root and reply before CRT is read.
+  assert.deepEqual(
+    (await read(`${history}?collapsedThreads=false`)).order,
+    [],
+    "Startup with the inherited flat view must not expose the emoji reply",
+  );
+  release();
+  assert.equal((await config).CollapsedThreads, "always_on");
+  assert.deepEqual((await read(`${history}?collapsedThreads=true`)).order, []);
+  await assert.rejects(step("emoji-content"), /must be ready/);
+
+  socket = connect(port, "127.0.0.1");
+  await once(socket, "connect");
+  socket.write(
+    [
+      `GET ${path}/websocket HTTP/1.1`,
+      `Host: localhost:${port}`,
+      `Authorization: ${authorization}`,
+      "Connection: Upgrade",
+      "Upgrade: websocket",
+      "Sec-WebSocket-Version: 13",
+      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+      "",
+      "",
+    ].join("\r\n"),
+  );
+  const [upgrade] = await once(socket, "data");
+  assert.match(upgrade.toString(), /^HTTP\/1\.1 101/u);
+  await step("ready");
+  await step("emoji-content");
+  const root = "a".repeat(26);
+  const reply = "q".repeat(26);
+  assert.deepEqual((await read(`${history}?collapsedThreads=true`)).order, [
+    root,
+  ]);
+  const thread = await read(`/posts/${root}/thread`);
+  assert.deepEqual(thread.order, [root, reply]);
+  assert.match(thread.posts[reply].message, /:aurora2:/u);
+
+  const night = fetchSigned(`/emoji/${"h".repeat(26)}/image`);
+  await step("emoji-release");
+  assert.equal((await night).status, 200);
+  await step("emoji-root-rendered");
+  assert.equal(
+    (await fetchSigned(`/emoji/${"i".repeat(26)}/image`)).status,
+    200,
+  );
+  const missing = fetchSigned("/emoji/name/missing-aurora");
+  await step("emoji-first-thread-rendered");
+  await step("emoji-release-missing");
+  const response = await missing;
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).id, "app.emoji.get_by_name.no_result");
+  await step("complete");
 });

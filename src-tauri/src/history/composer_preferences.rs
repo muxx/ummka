@@ -3,7 +3,7 @@ use super::{
     file_reservation::{directory, private_file, try_exclusive},
     hex,
 };
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -65,6 +65,23 @@ pub(crate) enum FormattingContext {
 }
 
 const EMOJI_TONE: i64 = 4;
+const RECENT_SCHEDULE: i64 = 5;
+const MAX_TIMESTAMP: i64 = (1 << 53) - 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct RecentSchedule {
+    scheduled_at: i64,
+    updated_at: i64,
+}
+
+impl RecentSchedule {
+    fn valid(self) -> bool {
+        [self.scheduled_at, self.updated_at]
+            .into_iter()
+            .all(|time| (1..=MAX_TIMESTAMP).contains(&time))
+    }
+}
 
 #[derive(Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -79,6 +96,7 @@ struct FormattingBarHidden<T> {
 pub(crate) struct ObservedComposerPreferences {
     formatting_bar_hidden: FormattingBarHidden<bool>,
     emoji_tone: ObservedTone,
+    recent_schedule: Option<RecentSchedule>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
@@ -87,6 +105,8 @@ pub(crate) struct SavedComposerPreferences {
     formatting_bar_hidden: FormattingBarHidden<Option<bool>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     emoji_tone: Option<ObservedTone>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recent_schedule: Option<RecentSchedule>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -99,14 +119,31 @@ pub(crate) enum ComposerPreferenceChange {
     EmojiTone {
         tone: EmojiTone,
     },
+    RecentSchedule {
+        choice: RecentSchedule,
+    },
 }
 
 impl ComposerPreferenceChange {
-    fn row(self) -> (i64, i64) {
+    fn key(self) -> i64 {
         match self {
-            Self::FormattingBar { context, hidden } => (context as i64, i64::from(hidden)),
-            Self::EmojiTone { tone } => (EMOJI_TONE, tone as i64),
+            Self::FormattingBar { context, .. } => context as i64,
+            Self::EmojiTone { .. } => EMOJI_TONE,
+            Self::RecentSchedule { .. } => RECENT_SCHEDULE,
         }
+    }
+
+    fn store(self, tx: &Transaction<'_>, revision: i64) -> rusqlite::Result<()> {
+        let value = match self {
+            Self::FormattingBar { hidden, .. } => i64::from(hidden),
+            Self::EmojiTone { tone } => tone as i64,
+            Self::RecentSchedule { choice } => {
+                return publish_recent_schedule(tx, Some(choice), revision);
+            }
+        };
+        tx.prepare_cached(STORE)?
+            .execute(params![self.key(), value, revision])?;
+        Ok(())
     }
 }
 
@@ -121,13 +158,35 @@ const PUBLISH: &str = "INSERT INTO composer_preference(preference, value, write_
     ON CONFLICT(preference) DO UPDATE SET value = excluded.value, write_revision = excluded.write_revision
     WHERE composer_preference.write_revision < excluded.write_revision";
 
+const READ_RECENT_SCHEDULE: &str =
+    "SELECT scheduled_at, updated_at FROM composer_recent_schedule WHERE owner=1";
+const PUT_RECENT_SCHEDULE: &str =
+    "INSERT INTO composer_recent_schedule (owner, scheduled_at, updated_at, write_revision)
+     VALUES (1, ?1, ?2, ?3)
+     ON CONFLICT(owner) DO UPDATE SET scheduled_at=excluded.scheduled_at,
+       updated_at=excluded.updated_at, write_revision=excluded.write_revision
+     WHERE composer_recent_schedule.write_revision < excluded.write_revision";
+
+fn publish_recent_schedule(
+    tx: &Transaction<'_>,
+    choice: Option<RecentSchedule>,
+    revision: i64,
+) -> rusqlite::Result<()> {
+    tx.prepare_cached(PUT_RECENT_SCHEDULE)?.execute(params![
+        choice.map(|value| value.scheduled_at),
+        choice.map(|value| value.updated_at),
+        revision,
+    ])?;
+    Ok(())
+}
+
 pub(crate) struct ComposerPreferencesLoad {
     owner: HistoryOwner,
     revision: i64,
 }
 
 pub(super) fn next_revision(tx: &Transaction<'_>) -> rusqlite::Result<i64> {
-    // Four existing rows are enough to start above the preserved revisions on upgrade.
+    // The scalar rows predate the clock. New preference rows always have a clock.
     tx.query_row(NEXT_REVISION, [], |row| row.get(0))
 }
 
@@ -144,7 +203,11 @@ impl ObservedComposerPreferences {
         for (key, value) in values {
             put.execute(params![key, value, revision])?;
         }
-        Ok(())
+        publish_recent_schedule(
+            tx,
+            self.recent_schedule.filter(|value| value.valid()),
+            revision,
+        )
     }
 }
 
@@ -162,6 +225,20 @@ fn read_preferences(tx: &Transaction<'_>) -> rusqlite::Result<SavedComposerPrefe
             _ => return Err(rusqlite::Error::IntegralValueOutOfRange(0, key)),
         }
     }
+    data.recent_schedule = tx
+        .prepare_cached(READ_RECENT_SCHEDULE)?
+        .query_row([], |row| {
+            let at: Option<i64> = row.get(0)?;
+            let updated: Option<i64> = row.get(1)?;
+            Ok(at
+                .zip(updated)
+                .map(|(scheduled_at, updated_at)| RecentSchedule {
+                    scheduled_at,
+                    updated_at,
+                }))
+        })
+        .optional()?
+        .flatten();
     Ok(data)
 }
 
@@ -201,6 +278,10 @@ impl AccountHistory {
         change: ComposerPreferenceChange,
     ) -> Result<Option<File>, HistoryError> {
         self.read(|_| Ok(()))?;
+        if matches!(change, ComposerPreferenceChange::RecentSchedule { choice } if !choice.valid())
+        {
+            return Err(HistoryError::InvalidDirectory);
+        }
         let root = self.database.directory.join("composer-preference-writers");
         directory(&root).map_err(|_| HistoryError::Storage)?;
         let mut identity = Sha256::new();
@@ -211,7 +292,7 @@ impl AccountHistory {
             identity.update(part.as_bytes());
             identity.update([0]);
         }
-        identity.update(change.row().0.to_le_bytes());
+        identity.update(change.key().to_le_bytes());
         // Keep a stable inode for this account and key across processes and logins.
         let file = private_file()
             .create(true)
@@ -226,12 +307,9 @@ impl AccountHistory {
         &mut self,
         change: ComposerPreferenceChange,
     ) -> Result<(), HistoryError> {
-        let (key, value) = change.row();
         self.write(|tx| {
             let revision = next_revision(tx)?;
-            tx.prepare_cached(STORE)?
-                .execute(params![key, value, revision])?;
-            Ok(())
+            change.store(tx, revision)
         })
     }
 }
