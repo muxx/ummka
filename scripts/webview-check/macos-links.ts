@@ -165,6 +165,7 @@ export async function checkMacSystemLinks(
     await exec("/usr/bin/open", [
       ...background,
       "-n",
+      "-F",
       "-a",
       bundle,
       "--stdout",
