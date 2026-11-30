@@ -2806,21 +2806,17 @@ export function ChannelsWorkspace({
             (row.kind === "deleted" && row.postId === activeReader.rootId)),
       );
       const channelAtEnd = channelBefore?.newer.kind === "end";
-      const channelRead = channelUnread.afterReading();
       function channelReading() {
         if (!pane?.clientHeight) return "inactive";
         const distance = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
-        return channelRead(
-          channelAtEnd && distance <= 2 ? "following" : "away",
-        );
+        return channelAtEnd && distance <= 2 ? "following" : "away";
       }
       const threadAtEnd = threadBefore?.down.status === "end";
-      const threadRead = threadUnread.afterReading();
       function threadReading(latest: boolean) {
         if (!replies?.clientHeight) return "inactive";
         const distance =
           replies.scrollHeight - replies.clientHeight - replies.scrollTop;
-        return threadRead(latest && distance < 8 ? "following" : "away");
+        return latest && distance < 8 ? "following" : "away";
       }
       const committed = new Map<
         string,
@@ -2834,18 +2830,17 @@ export function ChannelsWorkspace({
             eventChannel,
             (source, rows, tailOrder) => {
               if (source !== signal || signal.aborted || !rows) return;
-              for (const row of rows) {
-                if (row.kind !== "remove") continue;
-                committed.delete(row.id);
-                channelUnread.restrict({ kind: "unavailable", postId: row.id });
-              }
-              if (!tailOrder) return;
+              const removed = rows.flatMap((row) =>
+                row.kind === "remove" ? [row.id] : [],
+              );
+              for (const id of removed) committed.delete(id);
+              if (!tailOrder && !removed.length) return;
               const saved = new Map(
                 rows
                   .filter((row) => row.kind === "save")
                   .map((row) => [row.id, row]),
               );
-              const tail = [...tailOrder].reverse().flatMap((id) => {
+              const tail = [...(tailOrder ?? [])].reverse().flatMap((id) => {
                 const row = saved.get(id);
                 return row ? [row] : [];
               });
@@ -2854,12 +2849,12 @@ export function ChannelsWorkspace({
               // this delivery finishes. Reserve its tail before the reader can
               // reach the end of that page and retire the pending IDs.
               channelUnread.record(
-                "signed-latest",
+                { kind: "signed-page", removed },
                 tail,
                 channelBefore.posts,
                 userId,
                 channelReading(),
-                channelAtEnd,
+                channelAtEnd && tailOrder !== undefined,
               );
             },
           )
@@ -2876,10 +2871,10 @@ export function ChannelsWorkspace({
             firstVisibleReply,
             thread: activeReader,
             threadOnly: inbox.visible,
-            onThreadPage(before, received, latest) {
+            onThreadPage(before, received, latest, removed) {
               threadPageCommitted = true;
               threadUnread.record(
-                reconcile ? "signed-latest" : threadChanges,
+                reconcile ? { kind: "signed-page", removed } : threadChanges,
                 received,
                 before,
                 userId,

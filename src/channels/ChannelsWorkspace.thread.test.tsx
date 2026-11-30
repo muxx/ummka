@@ -4400,38 +4400,45 @@ test("a reconciled post read at the end stays read after paging far enough backw
   expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
 });
 
-test("leaving the visible end before a signed tail commits still reserves its late address", async () => {
-  const { account, target, deliver, pane, peer } = await unreadWorkspace();
-  const refresh = account.refreshChannelHistory.getMockImplementation();
-  if (!refresh) throw Error("Missing signed history fixture");
-  const release = deferred<void>();
-  account.refreshChannelHistory.mockImplementationOnce(
-    async (query, signal) => {
-      await release.promise;
-      return refresh(query, signal);
-    },
-  );
-  pane.scrollTop = pane.scrollHeight - pane.clientHeight;
-  fireEvent.scroll(pane);
-  const owner = target();
-  let pending!: Promise<void>;
-  await act(async () => {
-    pending = owner.apply({ kind: "reconcile" }, owner.signal);
-  });
-  expect(account.refreshChannelHistory).toHaveBeenCalledOnce();
-  pane.scrollTop = 42;
-  fireEvent.scroll(pane);
-  await act(async () => {
-    release.resolve();
-    await pending;
-  });
-  const row = (await screen.findByText(peer.message)).closest("article");
-  expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
-  await deliver({ ...liveRoot, postId: peer.id });
-  const divider = screen.getByRole("separator", { name: "Unread messages" });
-  expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(row);
-  expect(pane.scrollTop).toBe(42);
-});
+test.each(["before", "during"] as const)(
+  "visiting the old end %s a held signed read still preserves a post that has yet to commit",
+  async (visit) => {
+    const { account, target, deliver, pane, peer } = await unreadWorkspace();
+    const refresh = account.refreshChannelHistory.getMockImplementation();
+    if (!refresh) throw Error("Missing signed history fixture");
+    const release = deferred<void>();
+    account.refreshChannelHistory.mockImplementationOnce(
+      async (query, signal) => {
+        await release.promise;
+        return refresh(query, signal);
+      },
+    );
+    function readOldEnd() {
+      pane.scrollTop = pane.scrollHeight - pane.clientHeight;
+      fireEvent.scroll(pane);
+    }
+    if (visit === "before") readOldEnd();
+    const owner = target();
+    let pending!: Promise<void>;
+    await act(async () => {
+      pending = owner.apply({ kind: "reconcile" }, owner.signal);
+    });
+    expect(account.refreshChannelHistory).toHaveBeenCalledOnce();
+    if (visit === "during") readOldEnd();
+    pane.scrollTop = 42;
+    fireEvent.scroll(pane);
+    await act(async () => {
+      release.resolve();
+      await pending;
+    });
+    const row = (await screen.findByText(peer.message)).closest("article");
+    expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
+    await deliver({ ...liveRoot, postId: peer.id });
+    const divider = screen.getByRole("separator", { name: "Unread messages" });
+    expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(row);
+    expect(pane.scrollTop).toBe(42);
+  },
+);
 
 test("a delayed posted event stays read after using the ordinary earlier page control", async () => {
   const { account, deliver, peer, own, past, finishAndPageBack } =
@@ -4674,6 +4681,48 @@ test("reconnect during the initial reply read reserves only the later reply", as
   });
   expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(row);
   expect(pane.scrollTop).toBe(42);
+});
+
+test("a reconciled reply omitted from the next covered range cannot announce itself later", async () => {
+  const { account, openThread, deliver, target } = liveWorkspace();
+  const original = { ...reply, userId: foreign };
+  const peer = {
+    ...original,
+    id: liveReply.postId,
+    createAt: 300,
+    updateAt: 300,
+    message: "A reply omitted from the next reconciliation",
+  };
+  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  account.readThreadPage.mockResolvedValue({ ...page, replies: [original] });
+  const thread = within(await openThread());
+  await thread.findByText(original.message);
+  const pane = thread.getByRole("region", { name: "Replies" });
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 800 },
+  });
+  pane.scrollTop = 42;
+  fireEvent.scroll(pane);
+  const reconnect = async () => {
+    const owner = target();
+    await act(async () => owner.apply({ kind: "reconcile" }, owner.signal));
+  };
+  account.readThreadPage.mockResolvedValueOnce({
+    ...page,
+    replies: [original, peer],
+  });
+  await reconnect();
+  await thread.findByText(peer.message);
+  expect(thread.queryByText("New reply below.")).toBeNull();
+  await reconnect();
+  expect(thread.queryByText(peer.message)).toBeNull();
+  await deliver(liveReply);
+  expect(thread.queryByText(peer.message)).toBeNull();
+  expect(
+    thread.queryByRole("separator", { name: "Unread replies" }),
+  ).toBeNull();
+  expect(thread.queryByText("New reply below.")).toBeNull();
 });
 
 test("a first confirmed reply count preserves the visible reply at the top of the thread", async () => {

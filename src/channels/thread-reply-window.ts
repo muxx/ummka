@@ -40,6 +40,7 @@ export type ReplyPageObserver = (
   before: readonly LocalPost[],
   received: readonly LocalPost[],
   latest: boolean,
+  removed: readonly string[],
 ) => void;
 type Scope = Pick<
   ThreadPageRequest,
@@ -629,6 +630,7 @@ export function openThreadReplyWindow(
       return;
     }
     const merged = new Map(state.replies.map((row) => [row.id, row]));
+    const removed: string[] = [];
     if (reconcile) {
       const returned = new Set(received.map((row) => row.id));
       for (const row of prior) {
@@ -639,6 +641,7 @@ export function openThreadReplyWindow(
         ) {
           merged.delete(row.id);
           seen.delete(row.id);
+          removed.push(row.id);
         }
       }
     }
@@ -655,7 +658,7 @@ export function openThreadReplyWindow(
     if (extendsEnd)
       cursors.down = reconcile ? (page.next ?? undefined) : undefined;
     if (!reconcile && !prior.length) cursors.up = page.next ?? undefined;
-    onPage?.(prior, received, wasLatest && extendsEnd);
+    onPage?.(prior, received, wasLatest && extendsEnd, removed);
     publish({
       ...state,
       savedAuthorsPrepared: true,

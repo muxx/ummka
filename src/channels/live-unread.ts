@@ -13,11 +13,11 @@ const empty: Snapshot = { boundary: new Map(), fresh: new Map() };
 
 export type LiveUnread = ReturnType<typeof createLiveUnread>;
 type ReadingPosition = "away" | "following" | "inactive";
+type SignedPage = { kind: "signed-page"; removed?: readonly string[] };
 
 export function createLiveUnread() {
   let state = empty;
   let atEnd = true;
-  let endVisits = 0;
   let knownTail = 0;
   const observed = new Set<string>();
   // Keep the confirmed page order, including posts still awaiting an address.
@@ -40,7 +40,6 @@ export function createLiveUnread() {
   }
   function finishReading() {
     atEnd = true;
-    endVisits++;
     for (const id of episodePosts.keys()) observed.add(id);
     episodePosts.clear();
   }
@@ -58,11 +57,6 @@ export function createLiveUnread() {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    afterReading() {
-      const visit = endVisits;
-      return (position: ReadingPosition): ReadingPosition =>
-        position === "away" && visit !== endVisits ? "inactive" : position;
-    },
     restrict(access: LiveHistoryAccess) {
       if (access.kind === "cutoff") cutoff = Math.max(cutoff, access.time);
       else unavailable.add(access.postId);
@@ -78,7 +72,7 @@ export function createLiveUnread() {
       });
     },
     record(
-      source: readonly ChannelPostChange[] | "signed-latest",
+      source: readonly ChannelPostChange[] | SignedPage,
       received: readonly Pick<
         LocalPost,
         "id" | "userId" | "createAt" | "rootId"
@@ -89,12 +83,12 @@ export function createLiveUnread() {
       latest: boolean,
     ) {
       const readingAway = position === "away";
-      const addresses = source === "signed-latest" ? [] : source;
-      const removed = new Set(
-        addresses
-          .filter((row) => row.kind === "deleted")
-          .map((row) => row.postId),
-      );
+      const signed = "kind" in source;
+      const addresses = signed ? [] : source;
+      const removed = new Set(signed ? source.removed : undefined);
+      for (const row of addresses)
+        if (row.kind === "deleted") removed.add(row.postId);
+      for (const id of removed) observed.add(id);
       const wasRemoved = (id: string, { rootId }: PostStamp) =>
         removed.has(id) || (rootId !== null && removed.has(rootId));
       const created = new Map(
@@ -106,11 +100,17 @@ export function createLiveUnread() {
         observed.add(row.id);
         if (latest) knownTail = Math.max(knownTail, row.createAt);
       }
-      if (source === "signed-latest" && latest && position === "following")
+      if (signed && latest && position === "following") {
         for (const row of received) observed.add(row.id);
+        finishReading();
+        dismissJump();
+      }
       if (removed.size)
-        for (const [id, post] of episodePosts)
-          if (wasRemoved(id, post)) episodePosts.delete(id);
+        for (const [id, post] of episodePosts) {
+          if (!wasRemoved(id, post)) continue;
+          episodePosts.delete(id);
+          observed.add(id);
+        }
       const awaitingAddress = (id: string) =>
         episodePosts.has(id) && !state.boundary.has(id);
       type Received = (typeof received)[number];
@@ -123,8 +123,7 @@ export function createLiveUnread() {
       const firstAddress = received.findIndex(
         (row) => created.has(row.id) && eligible(row),
       );
-      const hasLatestTail =
-        latest && (source === "signed-latest" || created.size > 0);
+      const hasLatestTail = latest && (signed || created.size > 0);
       const incoming = new Map<string, PostStamp>();
       const pageIds = new Set(received.map(({ id }) => id));
       for (const [id, stamp] of episodePosts) {

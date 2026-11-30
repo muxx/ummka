@@ -108,22 +108,11 @@ test("jump keeps the divider until the reader reaches the end and a new episode 
   });
 });
 
-test("scope limits remove unseen destinations and reaching the end interrupts a pending delivery", () => {
+test("scope limits remove unseen destinations", () => {
   const unread = createLiveUnread();
-  const pending = unread.afterReading();
-  unread.readEnd();
-  expect(pending("away")).toBe("inactive");
-  const replacement = unread.afterReading();
   const a = { ...post("a"), rootId: "thread" };
   const b = post("b", 22);
-  unread.record(
-    [event("a"), event("b")],
-    [a, b],
-    [],
-    "me",
-    replacement("away"),
-    true,
-  );
+  unread.record([event("a"), event("b")], [a, b], [], "me", "away", true);
   unread.restrict({ kind: "unavailable", postId: "thread" });
   expect([...unread.getSnapshot().fresh.keys()]).toEqual(["b"]);
   unread.restrict({ kind: "cutoff", time: 22 });
@@ -217,7 +206,14 @@ test.each(["following", "inactive"] as const)(
     const unread = createLiveUnread();
     const old = post("old", 10);
     const peer = post("peer", 20);
-    unread.record("signed-latest", [old, peer], [old], "me", position, true);
+    unread.record(
+      { kind: "signed-page" },
+      [old, peer],
+      [old],
+      "me",
+      position,
+      true,
+    );
     unread.record([event(peer.id)], [peer], [old], "me", "away", false);
     expect([...unread.getSnapshot().fresh.keys()]).toEqual(
       position === "following" ? [] : [peer.id],
@@ -475,9 +471,7 @@ test("losing history access clears both the episode and still-unconfirmed candid
     "away",
     true,
   );
-  const delivering = unread.afterReading();
   unread.denyAccess();
-  expect(delivering("away")).toBe("inactive");
   unread.record(
     [event(pending.id)],
     [first, pending],
@@ -489,3 +483,100 @@ test("losing history access clears both the episode and still-unconfirmed candid
   expect(unread.getSnapshot().boundary.size).toBe(0);
   expect(unread.getSnapshot().fresh.size).toBe(0);
 });
+
+test.each([
+  {
+    name: "old end before commit, then reading above",
+    readBefore: true,
+    position: "away",
+    pending: ["peer", "survivor"],
+  },
+  {
+    name: "old end and following the committed tail",
+    readBefore: true,
+    position: "following",
+    pending: [],
+  },
+  {
+    name: "new end after commit, then earlier page",
+    readAfter: true,
+    position: "away",
+    pending: [],
+  },
+  {
+    name: "signed next tail is followed after reserving the first",
+    followNext: true,
+    position: "away",
+    pending: [],
+  },
+  {
+    name: "invisible pane at commit, then reading an older page",
+    position: "inactive",
+    pending: ["peer"],
+  },
+  {
+    name: "omission in covered range, unrelated candidate remains",
+    position: "away",
+    drop: "peer",
+    pending: ["survivor"],
+  },
+  {
+    name: "reconciliation omits a root, its candidate reply is retired",
+    position: "away",
+    drop: "root",
+    pending: ["survivor"],
+  },
+  {
+    name: "deletion in posted packet wins over the same signed address",
+    position: "away",
+    deleteInPacket: true,
+    pending: ["survivor"],
+  },
+] as const)(
+  "keeps precisely the expected unread candidates for $name",
+  (scenario) => {
+    const unread = createLiveUnread();
+    const previous = [post("old", 10)];
+    const peer = { ...post("peer", 20), rootId: "root" };
+    const survivor = post("survivor", 20);
+    const initial = [...previous, peer, survivor];
+    if ("readBefore" in scenario) unread.readEnd();
+    unread.record(
+      { kind: "signed-page" },
+      initial,
+      previous,
+      "me",
+      scenario.position,
+      true,
+    );
+    expect(unread.getSnapshot().fresh.size).toBe(0);
+    if ("readAfter" in scenario) unread.readEnd();
+    if ("followNext" in scenario)
+      unread.record(
+        { kind: "signed-page" },
+        initial,
+        initial,
+        "me",
+        "following",
+        true,
+      );
+    if (scenario.drop)
+      unread.record(
+        { kind: "signed-page", removed: [scenario.drop] },
+        [survivor],
+        initial,
+        "me",
+        "away",
+        false,
+      );
+    const match = [
+      { ...event(peer.id), rootId: peer.rootId },
+      event(survivor.id),
+      ...("deleteInPacket" in scenario ? [event(peer.id, "deleted")] : []),
+    ];
+    const delivered =
+      scenario.drop || "deleteInPacket" in scenario ? [survivor] : [peer];
+    unread.record(match, delivered, previous, "me", "away", false);
+    expect([...unread.getSnapshot().fresh.keys()]).toEqual(scenario.pending);
+  },
+);
