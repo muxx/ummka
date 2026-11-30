@@ -86,10 +86,38 @@ pub(super) fn receive_image(
 }
 
 #[cfg(any(target_os = "macos", target_os = "android"))]
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CardImageFormat {
+    Png = 1,
+    Jpeg = 2,
+    Gif = 3,
+    Webp = 4,
+    Avif = 5,
+}
+
+#[cfg(any(target_os = "macos", target_os = "android"))]
+impl TryFrom<i32> for CardImageFormat {
+    type Error = PdfError;
+
+    fn try_from(tag: i32) -> Result<Self, Self::Error> {
+        match tag {
+            1 => Ok(Self::Png),
+            2 => Ok(Self::Jpeg),
+            3 => Ok(Self::Gif),
+            4 => Ok(Self::Webp),
+            5 => Ok(Self::Avif),
+            _ => Err(PdfError::Invalid),
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "android"))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct CardFrame {
     pub(crate) source_width: u32,
     pub(crate) source_height: u32,
+    pub(crate) format: CardImageFormat,
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) rgba: Vec<u8>,
@@ -102,11 +130,11 @@ pub(super) fn receive_card_image(
     render: impl FnOnce(std::os::fd::BorrowedFd<'_>) -> Result<(), PdfError>,
 ) -> Result<CardFrame, PdfError> {
     transfer(render, move |reader| {
-        let mut header = [0; 16];
+        let mut header = [0; 20];
         reader
             .read_exact(&mut header)
             .map_err(|_| PdfError::Storage)?;
-        let [source_width, source_height, width, height] = std::array::from_fn(|index| {
+        let [source_width, source_height, format, width, height] = std::array::from_fn(|index| {
             let start = index * 4;
             i32::from_le_bytes(header[start..start + 4].try_into().unwrap())
         });
@@ -121,6 +149,7 @@ pub(super) fn receive_card_image(
         Ok(CardFrame {
             source_width: source_width as u32,
             source_height: source_height as u32,
+            format: CardImageFormat::try_from(format)?,
             width: width as u32,
             height: height as u32,
             rgba: read_exact_body(reader, vec![0; 4 * pixels as usize], 0)?,
@@ -238,24 +267,30 @@ mod tests {
     }
 
     #[test]
-    fn card_frame_validates_oriented_source_and_fitted_pixels() {
-        let read = |sizes: [i32; 4], body: &[u8]| {
+    fn card_frame_validates_format_oriented_source_and_fitted_pixels() {
+        let read = |header: [i32; 5], body: &[u8]| {
             receive_card_image(4096, 1024, |fd| {
                 let mut output = File::from(fd.try_clone_to_owned().unwrap());
-                for dimension in sizes {
-                    output.write_all(&dimension.to_le_bytes()).unwrap();
+                for part in header {
+                    output.write_all(&part.to_le_bytes()).unwrap();
                 }
                 output.write_all(body).map_err(|_| PdfError::Storage)
             })
         };
-        let frame = read([24, 48, 1, 2], &[3; 8]).unwrap();
+        let frame = read([24, 48, 4, 1, 2], &[3; 8]).unwrap();
         assert_eq!((frame.source_width, frame.source_height), (24, 48));
+        assert_eq!(frame.format, CardImageFormat::Webp);
         assert_eq!((frame.width, frame.height), (1, 2));
         assert_eq!(frame.rgba, [3; 8]);
-        for invalid in [[24, 48, 2, 49], [8192, 8192, 1, 1], [4096, 512, 4096, 512]] {
+        for invalid in [
+            [24, 48, 4, 2, 49],
+            [8192, 8192, 4, 1, 1],
+            [4096, 512, 4, 4096, 512],
+        ] {
             assert_eq!(read(invalid, &[]), Err(PdfError::RasterBounds));
         }
-        assert_eq!(read([24, 48, 1, 2], &[3; 7]), Err(PdfError::Storage));
-        assert_eq!(read([24, 48, 1, 2], &[3; 9]), Err(PdfError::Invalid));
+        assert_eq!(read([24, 48, 42, 1, 2], &[3; 8]), Err(PdfError::Invalid));
+        assert_eq!(read([24, 48, 4, 1, 2], &[3; 7]), Err(PdfError::Storage));
+        assert_eq!(read([24, 48, 4, 1, 2], &[3; 9]), Err(PdfError::Invalid));
     }
 }

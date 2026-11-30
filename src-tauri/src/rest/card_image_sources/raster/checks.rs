@@ -99,6 +99,7 @@ async fn check_webp_orientations(directory: &Path, cancel: &CancellationToken) -
             .await
             .map_err(CardImageRasterError::from)?;
         sizes(&bitmap, source, source);
+        assert_eq!(bitmap.format, CardImageFormat::Webp);
         let points = [
             (source.0 / 4, source.1 / 4),
             (source.0 * 3 / 4, source.1 / 4),
@@ -224,10 +225,13 @@ async fn signed_cards(
     let second = seen.raster(image(1), 100, 100, &cancel).await?.unwrap();
     sizes(&first, (4, 3), (4, 3));
     sizes(&second, (1, 1), (1, 1));
+    assert_eq!(first.format, CardImageFormat::Png);
+    assert_eq!(second.format, CardImageFormat::Png);
     assert_ne!(first.rgba, second.rgba);
 
     let alpha = seen.raster(image(10), 100, 100, &cancel).await?.unwrap();
     sizes(&alpha, (48, 24), (48, 24));
+    assert_eq!(alpha.format, CardImageFormat::Png);
     pixel(&alpha, 4, 4, [223, 31, 45, 255], 1);
     pixel(&alpha, 39, 4, [10, 221, 70, 180], 2);
     let small = seen.raster(image(10), 9, 32, &cancel).await?.unwrap();
@@ -238,6 +242,7 @@ async fn signed_cards(
         .map_err(|error| format!("horizontal JPEG: {error}"))?
         .unwrap();
     sizes(&jpeg, (48, 24), (48, 24));
+    assert_eq!(jpeg.format, CardImageFormat::Jpeg);
     pixel(&jpeg, 4, 4, [223, 31, 45, 255], 3);
 
     let a = [200, 20, 40, 255];
@@ -277,9 +282,16 @@ async fn signed_cards(
         }
     }
 
-    for slot in [4, 5, 6, 7, 20] {
+    for (slot, format) in [
+        (4, CardImageFormat::Gif),
+        (5, CardImageFormat::Gif),
+        (6, CardImageFormat::Webp),
+        (7, CardImageFormat::Webp),
+        (20, CardImageFormat::Png),
+    ] {
         let frame = seen.raster(image(slot), 100, 100, &cancel).await?.unwrap();
         sizes(&frame, (48, 24), (48, 24));
+        assert_eq!(frame.format, format);
         pixel(&frame, 4, 4, [223, 31, 45, 255], 4);
     }
 
@@ -357,6 +369,7 @@ async fn signed_cards(
         Ok(Some(frame)) => {
             assert!(!legacy_android, "unexpected new AVIF support at API 24");
             sizes(&frame, (48, 24), (48, 24));
+            assert_eq!(frame.format, CardImageFormat::Avif);
             pixel(&frame, 4, 4, [223, 31, 45, 255], 4);
             "RGBA"
         }

@@ -77,7 +77,8 @@ function sample(
 
 function checkPng(frame: Frame | null) {
   check(
-    frame?.sourceWidth === 4 &&
+    frame?.format === "image/png" &&
+      frame.sourceWidth === 4 &&
       frame.sourceHeight === 2 &&
       frame.width === 4 &&
       frame.height === 2,
@@ -90,7 +91,8 @@ function checkPng(frame: Frame | null) {
 
 function checkJpeg(frame: Frame | null, width = 24, height = 48) {
   check(
-    frame?.sourceWidth === 24 &&
+    frame?.format === "image/jpeg" &&
+      frame.sourceWidth === 24 &&
       frame.sourceHeight === 48 &&
       frame.width === width &&
       frame.height === height,
@@ -212,6 +214,16 @@ export async function checkCardImageFrames(port: string) {
     checkJpeg(await b.readFrame({ ...initial, card: 1 }));
     await rejected(a.readFrame({ ...initial, card: 2 }), "unsupported");
     await rejected(a.readFrame({ ...initial, card: 3 }), "unexpectedStatus");
+    const webp = await a.readFrame({ ...initial, card: 4 });
+    check(
+      webp?.format === "image/webp" &&
+        webp.sourceWidth === 24 &&
+        webp.sourceHeight === 48 &&
+        webp.width === 24 &&
+        webp.height === 48,
+      "Wrong format or EXIF bounds for the signed WebP",
+    );
+    sample(webp, 6, 12, [14, 38, 220, 255], 2);
     checkJpeg(await a.readFrame({ ...initial, card: 1 }));
     check(
       (await command(account)).posts === 3,
@@ -332,6 +344,7 @@ export async function checkCardImageFrames(port: string) {
         before.files.a === 5 &&
         before.files.b === 8 &&
         before.files.u === 1 &&
+        before.files.w === 1 &&
         before.files.m === 1,
       `Wrong exact post/image totals: ${JSON.stringify(before)}`,
     );
