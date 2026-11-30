@@ -85,6 +85,7 @@ export function loadWorkspaceConfiguration(
           ownProfileConfig: response.raw.status === 200 ? data : undefined,
           policy: {
             ...policy,
+            ScheduledPosts: data.ScheduledPosts,
             EnableFileAttachments:
               typeof data.EnableFileAttachments === "string"
                 ? data.EnableFileAttachments

@@ -135,6 +135,9 @@ macro_rules! directory_objects {
         directory_objects!(@profiles CHANNEL_PROFILE; $sidebar_team; $posts, $deletions; $joined_teams, $sidebar_channel, $composer_draft $(, $extra)*)
     };
     (@profiles $profiles:expr; $sidebar_team:expr; $posts:expr, $deletions:expr; $joined_teams:expr, $sidebar_channel:expr, $composer_draft:expr $(, $extra:expr)* $(,)?) => {
+        directory_objects!(@pending PENDING_POST; $profiles; $sidebar_team; $posts, $deletions; $joined_teams, $sidebar_channel, $composer_draft $(, $extra)*)
+    };
+    (@pending $pending:expr; $profiles:expr; $sidebar_team:expr; $posts:expr, $deletions:expr; $joined_teams:expr, $sidebar_channel:expr, $composer_draft:expr $(, $extra:expr)* $(,)?) => {
         [
             CREATE_OWNER,
             $posts,
@@ -161,7 +164,7 @@ macro_rules! directory_objects {
             PROFILE_BY_USERNAME,
             WORKSPACE_SETTINGS,
             $composer_draft,
-            PENDING_POST,
+            $pending,
             PENDING_BY_CONVERSATION,
             POST_CONFIRMATION,
             POST_ATTEMPT_V14,
@@ -185,8 +188,11 @@ macro_rules! card_objects {
         card_objects!(@posts POSTS_V31; $joined_teams; $profiles; $sidebar_team; $drafts $(, $extra)*)
     };
     (@posts $posts:expr; $joined_teams:expr; $profiles:expr; $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
+        card_objects!(@pending PENDING_POST; $posts; $joined_teams; $profiles; $sidebar_team; $drafts $(, $extra)*)
+    };
+    (@pending $pending:expr; $posts:expr; $joined_teams:expr; $profiles:expr; $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
         directory_objects!(
-            @profiles $profiles; $sidebar_team; $posts, DELETIONS_V31;
+            @pending $pending; $profiles; $sidebar_team; $posts, DELETIONS_V31;
             $joined_teams,
             SIDEBAR_CHANNEL_V19,
             $drafts,
@@ -207,12 +213,12 @@ const SHARED_CHANNEL_OBJECTS: &[&str] =
     &directory_objects!(JOINED_TEAMS_V13, SIDEBAR_CHANNEL_V16, COMPOSER_DRAFT_V12);
 
 macro_rules! reaction_event_objects {
-    ($($extra:expr),* $(,)?) => {
+    (@drafts $drafts:expr, $pending:expr, $files:expr, $order:expr; $($extra:expr),* $(,)?) => {
         card_objects!(
-            @posts POSTS_V46; JOINED_TEAM_V41; CHANNEL_PROFILE_V39; SIDEBAR_TEAM_V37;
-            COMPOSER_DRAFT_V36,
-            PENDING_POST_FILE,
-            TEXT_DRAFT_ORDER,
+            @pending $pending; POSTS_V46; JOINED_TEAM_V41; CHANNEL_PROFILE_V39; SIDEBAR_TEAM_V37;
+            $drafts,
+            $files,
+            $order,
             ACTIVE_DIRECT_BY_CHANNEL,
             SERVER_DRAFT,
             SERVER_DRAFT_TEAM,
@@ -226,6 +232,14 @@ macro_rules! reaction_event_objects {
             COMPOSER_PREFERENCE,
             COMPOSER_PREFERENCE_CLOCK
             $(, $extra)*
+        )
+    };
+    ($($extra:expr),* $(,)?) => {
+        reaction_event_objects!(
+            @drafts COMPOSER_DRAFT_V36, PENDING_POST,
+            PENDING_POST_FILE,
+            TEXT_DRAFT_ORDER;
+            $($extra),*
         )
     };
 }
@@ -1023,16 +1037,51 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         statements: &[SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER],
-        objects: &reaction_event_objects!(SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER),
+        objects: SCHEDULE_OBJECTS,
+    },
+    // Format 49 adds scheduledPostsEnabled to the strict server policy JSON.
+    Migration {
+        statements: &[],
+        objects: SCHEDULE_OBJECTS,
+    },
+    Migration {
+        statements: &[
+            ADD_ADOPTED_CONTENT,
+            ADD_PUBLICATION_FIELDS,
+            "ALTER TABLE pending_post_file RENAME TO previous_pending_post_file",
+            PENDING_POST_FILE_V50,
+            "INSERT INTO pending_post_file (pending_id,position,file_id,name,size)
+             SELECT pending_id,position,file_id,name,size FROM previous_pending_post_file",
+            "DROP TABLE previous_pending_post_file",
+            "DROP INDEX composer_draft_visible_order",
+            TEXT_DRAFT_ORDER_V50,
+            // The old file table had a primary and a unique index root.
+            // Keep both spare pages out of a freshly opened or signed-out database.
+            "PRAGMA incremental_vacuum(1)",
+            "PRAGMA incremental_vacuum(1)",
+        ],
+        objects: &reaction_event_objects!(
+            @drafts COMPOSER_DRAFT_V50, PENDING_POST_V50,
+            PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER
+        ),
     },
 ];
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();
+const SCHEDULE_OBJECTS: &[&str] =
+    &reaction_event_objects!(SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER);
 
 const SCHEDULE_SCOPE: &str = include_str!("migrations/0048_schedule_scope.sql");
 const SCHEDULED_POST: &str = include_str!("migrations/0048_scheduled_post.sql");
 const SCHEDULED_POST_ORDER: &str =
     "CREATE INDEX scheduled_post_order ON scheduled_post(scope, scheduled_at, created_at, id)";
+const COMPOSER_DRAFT_V50: &str = include_str!("migrations/0050_composer_draft.sql");
+const ADD_ADOPTED_CONTENT: &str = "ALTER TABLE composer_draft ADD COLUMN adopted_content TEXT CHECK (adopted_content IS NULL OR json_type(adopted_content) = 'object')";
+const PENDING_POST_V50: &str = include_str!("migrations/0050_pending_post.sql");
+const ADD_PUBLICATION_FIELDS: &str = "ALTER TABLE pending_post ADD COLUMN publication_fields TEXT CHECK (publication_fields IS NULL OR json_type(publication_fields) = 'object')";
+const PENDING_POST_FILE_V50: &str = include_str!("migrations/0050_pending_post_file.sql");
+const TEXT_DRAFT_ORDER_V50: &str = "CREATE INDEX composer_draft_visible_order ON composer_draft(edited_at DESC, channel_id, root_id) WHERE message <> '' OR adopted_content IS NOT NULL";
 
 const POSTS_V46: &str = include_str!("migrations/0046_posts_schema.sql");
 const ADD_REACTION_EVENT_OBSERVATION: &str = "ALTER TABLE history_post ADD COLUMN reaction_event_observation INTEGER CHECK (reaction_event_observation > 0)";

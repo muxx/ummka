@@ -111,6 +111,7 @@ import {
   checkPostMutations,
   checkPreviouslyAcceptedPost,
 } from "./post-mutations.ts";
+import { checkPublishedPostPriority } from "./post-priority-create.ts";
 import { checkPostSearch } from "./post-search.ts";
 import { checkPostWebhookOrigin } from "./post-webhook-origin.ts";
 import { checkPresencePolicy } from "./presence-policy.ts";
@@ -2035,6 +2036,33 @@ await checkPostAttributionPriority(
   version,
 );
 
+const priorityChannel = await (
+  await create(
+    "channels",
+    {
+      team_id: team.id,
+      name: "priority-publish",
+      display_name: "Priority publish",
+      type: "P",
+    },
+    token,
+  )
+).json();
+for (const member of [reader, observer])
+  await create(
+    `channels/${priorityChannel.id}/members`,
+    { user_id: member.id },
+    token,
+  );
+await checkPublishedPostPriority(
+  base,
+  token,
+  readerToken,
+  priorityChannel.id,
+  { id: observer.id, username: observer.username },
+  [user.id, reader.id, observer.id],
+  version,
+);
 await checkCommands(session, team.id, channelId, version);
 assert.ok(!reader.roles.split(" ").includes("system_admin"));
 await checkScheduleRefusals(

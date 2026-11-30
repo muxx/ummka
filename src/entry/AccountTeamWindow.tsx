@@ -228,10 +228,18 @@ function AccountWindow({
     );
     return result;
   }, []);
-  const events = useAccountPostObserver(
-    directory?.selectedTeam && !picker ? connection.current : null,
-    sessionIssue,
-  );
+  const selectedTeamId = directory?.selectedTeam;
+  const eventAccount = selectedTeamId && !picker ? connection.current : null;
+  const events = useAccountPostObserver(eventAccount, sessionIssue);
+  const { scheduledPosts } = events;
+  const schedulingEnabled = policy.server.value?.scheduledPostsEnabled === true;
+  useLayoutEffect(() => {
+    scheduledPosts.retainForSelection(
+      schedulingEnabled && eventAccount && selectedTeamId
+        ? { account: eventAccount, teamId: selectedTeamId }
+        : null,
+    );
+  }, [scheduledPosts, schedulingEnabled, eventAccount, selectedTeamId]);
   const selection = useRef(false);
   const readVersion = useRef(0);
   const retryRemoval = useRef<(() => void) | null>(null);

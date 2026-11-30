@@ -296,13 +296,13 @@ async fn ordering(
         [
             PendingPostFile {
                 id: "s".repeat(26),
-                name: "slow.txt".into(),
-                size: 4,
+                name: Some("slow.txt".into()),
+                size: Some(4),
             },
             PendingPostFile {
                 id: "f".repeat(26),
-                name: "renamed.txt".into(),
-                size: 20,
+                name: Some("renamed.txt".into()),
+                size: Some(20),
             },
         ]
     );
@@ -338,11 +338,11 @@ async fn ordering(
     let mut reopened = account.http.open_history(sessions).await?;
     assert_eq!(
         reopened.pending_posts(&channel.channel_id, None, 0, 10)?,
-        [post]
+        [*post]
     );
     assert_eq!(
         reopened.pending_posts(&left.channel_id, left.root_id.as_deref(), 0, 10)?,
-        [reply]
+        [*reply]
     );
     assert!(
         reopened

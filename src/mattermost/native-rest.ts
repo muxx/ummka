@@ -25,7 +25,11 @@ import {
   readCustomEmojiPage,
   searchCustomEmoji,
 } from "./account-custom-emoji.ts";
-import { accountDelivery } from "./account-delivery.ts";
+import {
+  accountDelivery,
+  type PublicationFields,
+  type StoredPostFile,
+} from "./account-delivery.ts";
 import { atDirectoryStep } from "./account-directory-error.ts";
 import {
   clearWorkingServerDraft,
@@ -271,6 +275,7 @@ export type ComposerDraft = {
   clearedBySubmission?: boolean;
   /** The server may already have received the command from this revision. */
   commandPending?: true;
+  adopted?: PublicationFields & { files: StoredPostFile[] };
 };
 export type DraftSave = { kind: "saved" | "conflict"; draft: ComposerDraft };
 

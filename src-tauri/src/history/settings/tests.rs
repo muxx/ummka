@@ -20,6 +20,7 @@ fn open(path: &Path) -> AccountHistory {
 }
 fn policy() -> ServerPolicy {
     ServerPolicy {
+        scheduled_posts_enabled: false,
         user_statuses_enabled: true,
         hide_guest_tags: None,
         dm_recipient_scope: Some(RecipientScope::Team),
@@ -106,6 +107,106 @@ fn legacy_presence_policy_is_enabled_and_a_saved_disable_survives_reopening() {
         db.read_workspace_settings().unwrap().server.unwrap(),
         initial
     );
+}
+
+#[test]
+fn scheduling_policy_upgrades_v48_and_preserves_the_database_on_downgrade() {
+    let root = tempdir().unwrap();
+    let previous = &MIGRATIONS[..48];
+    let mut old = HistoryDatabase::open_with(root.path(), URL, previous).unwrap();
+    let owner = old.restore(&account()).unwrap();
+    let mut legacy = serde_json::to_value(policy()).unwrap();
+    legacy
+        .as_object_mut()
+        .unwrap()
+        .remove("scheduledPostsEnabled")
+        .unwrap();
+    let legacy = legacy.to_string();
+    old.write(&owner, |tx| {
+        preferences().publish(tx)?;
+        tx.execute(
+            "UPDATE workspace_settings SET server=?1 WHERE owner=1",
+            [&legacy],
+        )?;
+        tx.execute(
+            "INSERT INTO composer_draft(channel_id,root_id,message,revision)
+             VALUES(?1,'','preserved',lower(hex(randomblob(16))))",
+            [OTHER],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    let open_v49 = || {
+        let migrations = MIGRATIONS
+            .get(..49)
+            .expect("Scheduling policy requires the version 49 marker");
+        let mut database = HistoryDatabase::open_with(root.path(), URL, migrations).unwrap();
+        let owner = database.restore(&account()).unwrap();
+        AccountHistory {
+            database,
+            owner,
+            originals: crate::history::originals::OriginalLocations::new(
+                root.path(),
+                &root.path().join("cache"),
+                &account(),
+            ),
+        }
+    };
+    let mut db = open_v49();
+    let initial = db.read_workspace_settings().unwrap();
+    assert_eq!(initial.preferences, Some(preferences()));
+    assert_eq!(initial.server, Some(policy()));
+    let migrated = db
+        .read(|tx| {
+            let saved = tx.query_row("SELECT server FROM workspace_settings", [], |row| {
+                row.get::<_, String>(0)
+            })?;
+            Ok((crate::history::schema::version(tx)?, saved))
+        })
+        .unwrap();
+    assert_eq!(migrated, (49, legacy));
+    assert_eq!(
+        old.write(&owner, |tx| tx
+            .execute("DELETE FROM workspace_settings", [])),
+        Err(HistoryError::UnsupportedSchema)
+    );
+    drop(old);
+
+    let file = root
+        .path()
+        .join("history")
+        .join(crate::history::filename(URL));
+    for enabled in [true, false] {
+        let mut confirmed = policy();
+        confirmed.scheduled_posts_enabled = enabled;
+        let load = db.begin_server_policy_load().unwrap();
+        assert!(db.store_server_policy(load, &confirmed).unwrap());
+        drop(db);
+
+        let before = std::fs::read(&file).unwrap();
+        assert_eq!(
+            HistoryDatabase::open_with(root.path(), URL, previous).err(),
+            Some(HistoryError::UnsupportedSchema)
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+
+        db = open_v49();
+        let reopened = db.read_workspace_settings().unwrap();
+        assert_eq!(reopened.preferences, Some(preferences()));
+        assert_eq!(reopened.server, Some(confirmed));
+        // This fixture deliberately stays on v49. Read the field available there.
+        let draft = db
+            .read(|tx| {
+                tx.query_row(
+                    "SELECT message FROM composer_draft WHERE channel_id=?1 AND root_id=''",
+                    [OTHER],
+                    |row| row.get::<_, String>(0),
+                )
+            })
+            .unwrap();
+        assert_eq!(draft, "preserved");
+    }
 }
 
 #[test]

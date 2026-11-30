@@ -63,7 +63,7 @@ function waitForPicker(choice: "observeLatePicker" | "releaseLatePicker") {
   });
 }
 
-function waitForUpload<K extends Upload["kind"]>(
+export function waitForUpload<K extends Upload["kind"]>(
   workspace: Workspace,
   draft: DraftLocation,
   id: string,

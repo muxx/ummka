@@ -40,7 +40,7 @@ fn send(view: &mut AccountHistory, root: Option<&str>, text: &str) -> (PendingPo
     else {
         panic!("expected a fresh attempt")
     };
-    (post, draft)
+    (*post, draft)
 }
 
 #[test]
