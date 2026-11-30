@@ -60,6 +60,7 @@ const file = (fileId: string, name: string, postId: string | null) => ({
   postId,
 });
 beforeEach(() => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
   vi.stubGlobal(
     "IntersectionObserver",
     class {
@@ -544,10 +545,10 @@ export async function search(allTeams = false) {
   fireEvent.click(trigger);
   const form = within(await screen.findByRole("dialog"));
   if (allTeams) {
-    const all = await form.findByRole("option", { name: "All teams" });
-    const select = all.closest("select");
-    if (!select) throw Error("Missing the search scope");
-    fireEvent.change(select, { target: { value: "" } });
+    const trigger = await form.findByRole("button", { name: /^Search in / });
+    fireEvent.click(trigger);
+    const list = await screen.findByRole("listbox", { name: "Search in" });
+    fireEvent.click(within(list).getByRole("option", { name: "All teams" }));
   }
   fireEvent.change(form.getByRole("searchbox"), {
     target: { value: "window" },

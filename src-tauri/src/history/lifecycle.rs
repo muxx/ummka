@@ -47,6 +47,11 @@ impl AccountHistory {
     ) -> Result<T, HistoryError> {
         self.database.write(&self.owner, operation)
     }
+
+    #[cfg(any(target_os = "macos", target_os = "android"))]
+    pub(crate) fn private_directory(&self) -> &Path {
+        &self.database.directory
+    }
 }
 
 impl HistoryDatabase {

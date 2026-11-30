@@ -1,0 +1,163 @@
+use super::{
+    CardImageDeliveryError, CardImageError, CardImageObservation, CardImagePlace, NativeHttp,
+    TransportError, anonymous_client,
+};
+use crate::pdf::{self, CardFrame, PdfError};
+use std::{fmt, fs::File, io::Write, path::Path};
+use tokio_util::sync::CancellationToken;
+
+#[cfg(any(
+    all(test, target_os = "macos"),
+    all(feature = "native-http-check", target_os = "android")
+))]
+mod checks;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct CardImageRaster {
+    pub source_width: u32,
+    pub source_height: u32,
+    pub width: u32,
+    pub height: u32,
+    /// Top-to-bottom, packed sRGB with straight alpha.
+    pub rgba: Vec<u8>,
+}
+
+impl From<CardFrame> for CardImageRaster {
+    fn from(frame: CardFrame) -> Self {
+        Self {
+            source_width: frame.source_width,
+            source_height: frame.source_height,
+            width: frame.width,
+            height: frame.height,
+            rgba: frame.rgba,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CardImageRasterError {
+    Delivery(CardImageDeliveryError),
+    Bounds,
+    Storage,
+    Unavailable,
+    Invalid,
+}
+
+impl fmt::Display for CardImageRasterError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Delivery(cause) => cause.fmt(f),
+            Self::Bounds => f.write_str("Card image exceeds raster limits"),
+            Self::Storage => f.write_str("Could not transfer the card image descriptor"),
+            Self::Unavailable => f.write_str("Card image decoder is unavailable"),
+            Self::Invalid => f.write_str("Invalid or unsupported card image"),
+        }
+    }
+}
+
+impl std::error::Error for CardImageRasterError {}
+
+impl From<CardImageError> for CardImageRasterError {
+    fn from(cause: CardImageError) -> Self {
+        Self::Delivery(cause.into())
+    }
+}
+impl From<CardImageDeliveryError> for CardImageRasterError {
+    fn from(cause: CardImageDeliveryError) -> Self {
+        Self::Delivery(cause)
+    }
+}
+impl From<PdfError> for CardImageRasterError {
+    fn from(cause: PdfError) -> Self {
+        match cause {
+            PdfError::RasterBounds | PdfError::Size => Self::Bounds,
+            PdfError::Storage => Self::Storage,
+            PdfError::Closed | PdfError::Unsupported => Self::Unavailable,
+            _ => Self::Invalid,
+        }
+    }
+}
+
+impl CardImageObservation<'_> {
+    /// Produce the bounded first frame from the selected card and occupied place.
+    pub async fn raster(
+        &self,
+        place: CardImagePlace,
+        max_width: i32,
+        max_height: i32,
+        cancel: &CancellationToken,
+    ) -> Result<Option<CardImageRaster>, CardImageRasterError> {
+        self.raster_with(
+            place,
+            (max_width, max_height),
+            cancel,
+            anonymous_client,
+            pdf::card_image_pixels,
+        )
+        .await
+    }
+
+    async fn raster_with(
+        &self,
+        place: CardImagePlace,
+        (width, height): (i32, i32),
+        cancel: &CancellationToken,
+        anonymous: impl FnOnce() -> Result<NativeHttp, TransportError>,
+        render: impl FnOnce(File, i32, i32) -> Result<CardFrame, PdfError> + Send + 'static,
+    ) -> Result<Option<CardImageRaster>, CardImageRasterError> {
+        let decoding = self.lifetime.child_token();
+        let _stop_worker = decoding.clone().drop_guard();
+        self.while_observed(cancel, CardImageDeliveryError::Cancelled.into(), async {
+            if width <= 0 || height <= 0 {
+                return Err(CardImageRasterError::Bounds);
+            }
+            let Some(bytes) = self.deliver_with(place, cancel, anonymous).await? else {
+                return Ok(None);
+            };
+            let directory = self
+                .window
+                .history
+                .lock()
+                .await
+                .private_directory()
+                .to_owned();
+            let frame = pdf::decode_image(decoding, move || {
+                let file = private_descriptor(&directory, bytes).map_err(|_| PdfError::Storage)?;
+                render(file, width, height)
+            })
+            .await;
+            self.confirmed_current().await?;
+            Ok(Some(frame?.into()))
+        })
+        .await
+    }
+}
+
+fn private_descriptor(directory: &Path, bytes: Vec<u8>) -> std::io::Result<File> {
+    let temporary = tempfile::NamedTempFile::new_in(directory)?;
+    let reader = File::open(temporary.path())?;
+    let (mut writer, path) = temporary.into_parts();
+    // Unlink before writing any source bytes. The sandbox gets only the read-only end.
+    path.close()?;
+    writer.write_all(&bytes)?;
+    Ok(reader)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    use std::os::unix::fs::MetadataExt;
+
+    #[test]
+    fn descriptor_is_read_only_and_source_bytes_have_no_name() {
+        let scratch = tempfile::tempdir().unwrap();
+        let mut file = private_descriptor(scratch.path(), vec![1, 2, 3]).unwrap();
+        assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 0);
+        assert_eq!(file.metadata().unwrap().nlink(), 0);
+        assert!(file.write_all(&[4]).is_err());
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, [1, 2, 3]);
+    }
+}

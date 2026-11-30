@@ -1007,6 +1007,7 @@ test("opens a native account by installation and user ID", async () => {
       : []),
     "openRecentMentions",
     "openRecipientConversation",
+    "patchOwnProfileFields",
     "patchTeamChannel",
     "presence",
     "readAccountDirectory",

@@ -21,6 +21,7 @@ const initial = {
   channel: { desktop: "all" },
 };
 function setup(overrides: Partial<Props> = {}) {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
   const read = vi
     .fn<Props["account"]["readChannelNotifications"]>()
     .mockResolvedValue(initial);
@@ -211,9 +212,24 @@ test("sound plays only on a user choice, closes on unmount, and saving another s
   }
   vi.stubGlobal("Audio", AudioFixture);
   const { write, view } = setup();
-  const select = await screen.findByRole("combobox", { name: /Sound/ });
+  const sound = await screen.findByRole("button", {
+    name: "Sound Bing (default)",
+  });
   expect(play).not.toHaveBeenCalled();
-  fireEvent.change(select, { target: { value: "Ripple" } });
+  fireEvent.keyDown(sound, { key: "ArrowDown" });
+  const options = screen.getByRole("listbox", { name: "Sound" });
+  fireEvent.keyDown(options, { key: "End" });
+  fireEvent.keyDown(options, { key: "Escape" });
+  expect(document.activeElement).toBe(sound);
+  expect(play).not.toHaveBeenCalled();
+
+  fireEvent.click(sound);
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  expect(button("Sound Ripple")).toBe(sound);
+  expect(document.activeElement).toBe(sound);
+  expect(play).toHaveBeenCalledOnce();
+  fireEvent.click(sound);
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
   expect(play).toHaveBeenCalledOnce();
   expect(write).not.toHaveBeenCalled();
   fireEvent.click(group("On mobile").getByRole("radio", { name: /Nothing/ }));
@@ -221,4 +237,94 @@ test("sound plays only on a user choice, closes on unmount, and saving another s
   view.unmount();
   expect(pause).toHaveBeenCalledOnce();
   expect(write).not.toHaveBeenCalled();
+});
+
+test("an unavailable stored sound remains selected and is untouched by another setting", async () => {
+  const read = vi
+    .fn<Props["account"]["readChannelNotifications"]>()
+    .mockResolvedValue({
+      account: { desktop: "mention", desktopNotificationSound: "Bing" },
+      channel: {
+        desktop: "all",
+        desktopSound: "on",
+        desktopNotificationSound: "Starling",
+      },
+    });
+  const updateChannelNotifications = vi
+    .fn<Props["account"]["updateChannelNotifications"]>()
+    .mockResolvedValue(undefined);
+  const { props } = setup({
+    account: { readChannelNotifications: read, updateChannelNotifications },
+  });
+  const desktop = () => group("On desktop");
+  const trigger = await screen.findByRole("button", {
+    name: "Sound Starling",
+    description: /Custom channel setting/u,
+  });
+  fireEvent.click(trigger);
+  const list = screen.getByRole("listbox", { name: "Sound" });
+  const stored = within(list).getByRole("option", {
+    name: "Starling",
+    selected: true,
+    description: "This sound is unavailable",
+  });
+  expect(stored.getAttribute("aria-disabled")).toBe("true");
+  expect(
+    within(list).getByRole("option", { name: "Bing (default)" }),
+  ).toBeTruthy();
+  fireEvent.keyDown(list, { key: "Enter" });
+  fireEvent.click(stored);
+  expect(list.closest("dialog")?.open).toBe(true);
+  const sheet = screen.getByRole("dialog", { name: "Sound" });
+  fireEvent(sheet, new Event("cancel", { cancelable: true }));
+  expect(document.activeElement).toBe(trigger);
+  expect(props.back).not.toHaveBeenCalled();
+  expect(updateChannelNotifications).not.toHaveBeenCalled();
+
+  fireEvent.click(desktop().getByRole("radio", { name: /Nothing/u }));
+  expect(screen.queryByRole("button", { name: /^Sound/u })).toBeNull();
+  fireEvent.click(desktop().getByRole("radio", { name: /All new messages/u }));
+  expect(button("Sound Starling")).toBeTruthy();
+  fireEvent.click(group("On mobile").getByRole("radio", { name: /Nothing/u }));
+  fireEvent.click(button("Save"));
+  await act(async () => {});
+  expect(updateChannelNotifications).toHaveBeenCalledExactlyOnceWith(
+    props.channelId,
+    { push: "none" },
+    expect.any(AbortSignal),
+  );
+});
+
+test("a saved custom sound equal to the account's stays custom until reset", async () => {
+  const read = vi
+    .fn<Props["account"]["readChannelNotifications"]>()
+    .mockResolvedValue({
+      account: { desktop: "all", desktopNotificationSound: "Bing" },
+      channel: { desktopSound: "on", desktopNotificationSound: "Bing" },
+    });
+  const updateChannelNotifications = vi
+    .fn<Props["account"]["updateChannelNotifications"]>()
+    .mockResolvedValue(undefined);
+  const { props } = setup({
+    account: { readChannelNotifications: read, updateChannelNotifications },
+  });
+  const trigger = await screen.findByRole("button", {
+    name: "Sound Bing (default)",
+    description: /Custom channel setting, currently matches/u,
+  });
+  expect(
+    trigger.closest(".notify-sound")?.querySelector("em")?.textContent,
+  ).toBe("custom");
+  fireEvent.click(button("Reset · On desktop"));
+  expect(
+    trigger.closest(".notify-sound")?.querySelector("b")?.textContent,
+  ).toBe("default");
+  expect(updateChannelNotifications).not.toHaveBeenCalled();
+  fireEvent.click(button("Save"));
+  await act(async () => {});
+  expect(updateChannelNotifications).toHaveBeenCalledExactlyOnceWith(
+    props.channelId,
+    { desktopSound: "default", desktopNotificationSound: "default" },
+    expect.any(AbortSignal),
+  );
 });
