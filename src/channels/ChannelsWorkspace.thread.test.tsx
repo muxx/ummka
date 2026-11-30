@@ -3728,10 +3728,27 @@ test("a late anchor cannot reopen an editor after another tab has revoked its ro
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
 });
 
-test.each([false, true])(
-  "an unread thread first animates the published replies (empty older page %s)",
-  async (empty) => {
+test.each([
+  { page: "later on the same day", empty: false, otherDay: false },
+  { page: "later on the next day", empty: false, otherDay: true },
+  { page: "first nonempty", empty: true, otherDay: false },
+])(
+  "an unread thread animates only the first visible replies ($page page)",
+  async ({ empty, otherDay }) => {
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1180);
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(prefers-reduced-motion: no-preference)",
+    }));
+    const finished = deferred<void>();
+    Object.defineProperty(HTMLElement.prototype, "getAnimations", {
+      configurable: true,
+      value: () => [
+        { animationName: "thread-replies-enter", finished: finished.promise },
+      ],
+    });
+    onTestFinished(() => {
+      Reflect.deleteProperty(HTMLElement.prototype, "getAnimations");
+    });
     const connection = mount(true);
     const source = inboxRow(connection);
     const older = {
@@ -3745,8 +3762,8 @@ test.each([false, true])(
     const newer = {
       ...older,
       id: "y".repeat(26),
-      createAt: 202,
-      updateAt: 202,
+      createAt: otherDay ? 86_400_202 : 202,
+      updateAt: otherDay ? 86_400_202 : 202,
       message: "Second confirmed page",
     };
     const second = deferred<void>();
@@ -3760,11 +3777,13 @@ test.each([false, true])(
       };
     });
     const seen: string[] = [];
+    const play = threadSelectionMotion.playThreadSelectionMotion;
     vi.spyOn(
       threadSelectionMotion,
       "playThreadSelectionMotion",
     ).mockImplementation((node, motion) => {
       if (motion.kind === "replies") seen.push(node.textContent ?? "");
+      return play(node, motion);
     });
     fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
     fireEvent.click(
@@ -3773,21 +3792,35 @@ test.each([false, true])(
     const pane = within(
       await screen.findByRole("complementary", { name: "Thread" }),
     );
+    let first: HTMLElement | null = null;
     if (empty) {
       await waitFor(() =>
         expect(connection.readThreadPage).toHaveBeenCalledTimes(2),
       );
       expect(seen).toEqual([]);
     } else {
-      await pane.findByText(older.message);
+      first = (await pane.findByText(older.message)).closest(".thread-reply");
+      expect(first?.hasAttribute("data-selection-enter")).toBe(true);
       expect(pane.queryByText(newer.message)).toBeNull();
       expect(seen).toEqual([expect.stringContaining(older.message)]);
     }
     await act(async () => second.resolve());
-    await pane.findByText(newer.message);
+    const late = (await pane.findByText(newer.message)).closest(
+      ".thread-reply",
+    );
+    expect(late?.hasAttribute("data-selection-enter")).toBe(empty);
+    if (first) {
+      expect(first.hasAttribute("data-selection-enter")).toBe(true);
+      expect(
+        late?.closest(".timeline-day-group") ===
+          first.closest(".timeline-day-group"),
+      ).toBe(!otherDay);
+    }
     expect(seen).toEqual([
       expect.stringContaining(empty ? newer.message : older.message),
     ]);
+    await act(async () => finished.resolve());
+    expect((first ?? late)?.hasAttribute("data-selection-enter")).toBe(false);
   },
 );
 

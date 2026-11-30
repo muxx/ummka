@@ -14,7 +14,15 @@ export function playThreadSelectionMotion(
   const row = motion.kind === "row";
   const marker = row ? "data-selection-slide" : "data-selection-motion";
   const name = row ? "thread-row-glide" : "thread-replies-enter";
+  const replies = row
+    ? []
+    : Array.from(
+        node.querySelectorAll(
+          ":scope > .timeline-day-group > :is(.timeline-day, .thread-reply)",
+        ),
+      );
   node.setAttribute(marker, row ? "" : motion.direction);
+  for (const reply of replies) reply.setAttribute("data-selection-enter", "");
   if (row)
     node.style.setProperty("--inbox-selection-offset", `${motion.offset}px`);
 
@@ -23,6 +31,7 @@ export function playThreadSelectionMotion(
     if (!active) return;
     active = false;
     node.removeAttribute(marker);
+    for (const reply of replies) reply.removeAttribute("data-selection-enter");
     if (row) node.style.removeProperty("--inbox-selection-offset");
   };
   const animations = node

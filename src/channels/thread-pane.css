@@ -32,7 +32,9 @@
     --thread-reply-offset: 24px 0;
     --thread-reply-duration: 220ms;
   }
-  .thread-feed[data-selection-motion] > .timeline-day-group {
+  .thread-feed[data-selection-motion]
+    > .timeline-day-group
+    > [data-selection-enter] {
     animation: thread-replies-enter var(--thread-reply-duration, 240ms)
       cubic-bezier(0.16, 1, 0.3, 1);
   }
