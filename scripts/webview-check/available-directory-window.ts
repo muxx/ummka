@@ -146,9 +146,45 @@ async function checkDirectoryForAccount(
         throw Error("Directory Back did not restore the row and search");
     });
   }
+  const viewport = window.visualViewport;
+  const restingHeight = viewport?.height;
+  function directoryState() {
+    const current = ui.queryByRole("main", { name: "Directory" });
+    const pane = current && within(current);
+    const search = pane?.queryByRole<HTMLInputElement>("searchbox");
+    const row = pane?.queryByRole("button", { name: "Release Notes" });
+    const purpose = document.getElementById(
+      row?.getAttribute("aria-describedby") ?? "",
+    )?.textContent;
+    return {
+      open: Boolean(current),
+      available: pane
+        ?.queryByRole("tab", { name: "Available" })
+        ?.getAttribute("aria-selected"),
+      queryRetained: search?.value === "#release",
+      filterDisabled: search?.disabled,
+      focus:
+        document.activeElement === search
+          ? "filter"
+          : document.activeElement === row
+            ? "row"
+            : document.activeElement === directory
+              ? "launcher"
+              : "other",
+      row: !row
+        ? "absent"
+        : purpose === "Release announcements"
+          ? "previous"
+          : purpose === "Updated release announcements"
+            ? "renewed"
+            : "unexpected",
+      status: current?.querySelector(".panel-state")?.classList[1],
+      online: navigator.onLine,
+      viewport: [restingHeight, viewport?.height],
+    };
+  }
+  let reopened: ReturnType<typeof directoryState> | undefined;
   try {
-    const viewport = window.visualViewport;
-    const restingHeight = viewport?.height;
     if (isAndroid) {
       // Focus moves off the editor when the join dialog opens. Android may
       // hide the IME at that point, so exercise its Back while editing.
@@ -191,20 +227,28 @@ async function checkDirectoryForAccount(
         }).value !== "#release"
       )
         throw Error("Reopening Directory lost its search");
+      reopened = directoryState();
     }
   } finally {
     await control.close();
   }
   // Android reopened the Directory. Wait for its new result before a join
   // can close the panel and cancel the renewed request.
-  click(
-    await catalog.findByRole("button", {
+  const refreshed = await catalog
+    .findByRole("button", {
       name: "Release Notes",
       description: isAndroid
         ? "Updated release announcements"
         : "Release announcements",
-    }),
-  );
+    })
+    .catch((error: unknown) => {
+      if (!isAndroid) throw error;
+      throw Error(
+        `Directory did not show the renewed result after Back: ${JSON.stringify({ reopened, current: directoryState() })}`,
+        { cause: error },
+      );
+    });
+  click(refreshed);
   click(
     within(await catalog.findByRole("dialog")).getByRole("button", {
       name: "Join",
