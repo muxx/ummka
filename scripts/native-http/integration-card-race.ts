@@ -84,6 +84,11 @@ export function integrationCardRaceFixture(
             send(page(10, "seed root", "seed reply"));
             break;
           case "2":
+            assert.deepEqual([...url.searchParams].sort(), [
+              ["collapsedThreads", "true"],
+              ["direction", "up"],
+              ["perPage", "2"],
+            ]);
             hold("card-race-thread", page(10, "stale root", "stale reply"));
             break;
           case "3":
