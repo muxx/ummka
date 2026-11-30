@@ -66,9 +66,16 @@ function plainText(nodes: PublishedInline[]): string {
 
 function adjacentToWord(source: string, index: number, start: number) {
   while (index > start && source[index - 1] === "_") index--;
-  return /[\p{L}\p{N}@]$/u.test(
-    source.slice(Math.max(start, index - 2), index),
-  );
+  const adjacent = source.slice(Math.max(start, index - 2), index);
+  const prefix = adjacent.endsWith(";")
+    ? decodeHTMLStrict(source.slice(start, index))
+    : adjacent;
+  return /[\p{L}\p{N}\p{M}@]_*$/u.test(prefix);
+}
+
+function continuesAfterEntity(source: string, end: number) {
+  if (source[end] !== "&") return false;
+  return /^[.:_-]*[\p{L}\p{N}\p{M}]/u.test(decodeHTMLStrict(source.slice(end)));
 }
 
 function appendAuthoredText(
@@ -86,7 +93,12 @@ function appendAuthoredText(
   for (const { 0: text, 1: emoji, 2: handle, index } of source.matchAll(
     authoredPattern,
   )) {
-    if (handle && (insideLink || adjacentToWord(source, index, start)))
+    if (
+      handle &&
+      (insideLink ||
+        adjacentToWord(source, index, start) ||
+        continuesAfterEntity(source, index + text.length))
+    )
       continue;
     append(source.slice(start, index));
     nodes.push(

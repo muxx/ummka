@@ -141,6 +141,25 @@ test("keeps authored HTML anchor labels and code literal", () => {
   expect(doc(message)).toEqual([paragraph(text(message))]);
 });
 
+test("keeps decoded characters from creating an email action or changing the mention target", () => {
+  const authored =
+    "mail&#115;@example.test mail&#95;@example.test @ver&#97; @ver&period;team @vera&#58;org &#64;encoded";
+  expect(doc(authored)).toEqual([
+    paragraph(
+      text(
+        "mails@example.test mail_@example.test @vera @ver.team @vera:org @encoded",
+      ),
+    ),
+  ]);
+  expect(doc("(@vera&#46;) &amp; after")).toEqual([
+    paragraph(
+      text("("),
+      { kind: "mention", handle: "vera", text: "@vera" },
+      text(".) & after"),
+    ),
+  ]);
+});
+
 test("retains only the outer destination for an image description", () => {
   const message =
     "![a \\* b and \\&copy;](https://example.test/escaped) " +
