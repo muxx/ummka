@@ -42,6 +42,7 @@ async function controlStep(
     | "channel-edit-ime-back"
     | "channel-edit-form-back"
     | "channel-edit-show-keyboard"
+    | "channel-edit-keyboard-ready"
     | "channel-edit-ime-diagnostics"
     | "channel-edit-tap-action"
     | "channel-edit-verify"
@@ -276,9 +277,9 @@ export async function checkThreadInboxWindow(url: string) {
       android
         ? async (name, action) => {
             try {
-              await controlStep(url, "channel-edit-show-keyboard", () =>
-                channelTouchPoint(name),
-              );
+              // The trusted Edit menu activation opens the modal and focuses
+              // its name. A second field tap can race the IME resize.
+              await controlStep(url, "channel-edit-keyboard-ready");
               await tapChannelControl(
                 action,
                 (locate) => controlStep(url, "channel-edit-tap-action", locate),

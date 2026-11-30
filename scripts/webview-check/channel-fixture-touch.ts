@@ -29,11 +29,12 @@ export async function channelTouchPoint(
     const cssX = point[0] / ratio;
     const cssY = point[1] / ratio;
     const target = document.elementFromPoint(cssX, cssY);
+    const focused = document.activeElement;
     if (
       !action.isConnected ||
       (keyboard &&
         (visibleHeight >= keyboard.closedHeight ||
-          document.activeElement !== keyboard.field)) ||
+          focused !== keyboard.field)) ||
       cssX < offsetLeft ||
       cssY < offsetTop ||
       cssX >= offsetLeft + visibleWidth ||
@@ -41,7 +42,7 @@ export async function channelTouchPoint(
       !action.contains(target)
     )
       throw Error(
-        `Cannot tap ${action.textContent} at ${point.join(",")} (hit=${target?.tagName ?? "none"}, viewport=${offsetLeft},${offsetTop}+${visibleWidth}x${visibleHeight}, keyboard-up=${keyboard && visibleHeight < keyboard.closedHeight}, field-focused=${keyboard && document.activeElement === keyboard.field})`,
+        `Cannot tap ${action.textContent} at ${point.join(",")} (hit=${target?.tagName ?? "none"}, viewport=${offsetLeft},${offsetTop}+${visibleWidth}x${visibleHeight}, keyboard-up=${keyboard && visibleHeight < keyboard.closedHeight}, field-focused=${keyboard && focused === keyboard.field}, focused=${focused?.tagName ?? "none"}#${focused?.id ?? ""})`,
       );
     return {
       point,
