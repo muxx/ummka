@@ -47,7 +47,10 @@ import {
   openThreadReplyWindow,
   type RemovedThreadRoot,
 } from "./thread-reply-window.ts";
-import { playThreadSelectionMotion } from "./thread-selection-motion.ts";
+import {
+  playThreadSelectionMotion,
+  threadReplyEntranceY,
+} from "./thread-selection-motion.ts";
 import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
 import {
@@ -629,14 +632,14 @@ function ThreadContent({
   const offset = inboxWindow?.retained
     ? undefined
     : inboxWindow?.selectionOffset;
-  const hasReplies = state.replies.length > 0;
+  const firstReplyPageIds = state.firstReplyPageIds;
   const checkedBoundaries =
     state.up.status !== "loading" && state.down.status !== "loading";
   const freshWindow =
     online &&
     reader.hasReadPage() &&
     root !== null &&
-    (hasReplies || checkedBoundaries);
+    (firstReplyPageIds !== undefined || checkedBoundaries);
   useLayoutEffect(() => {
     const feed = feedRef.current;
     if (
@@ -647,10 +650,10 @@ function ThreadContent({
     )
       return;
     playedSelectionMotion.current = true;
-    if (!hasReplies) return;
+    if (!firstReplyPageIds) return;
     const direction = offset < 0 ? "down" : offset > 0 ? "up" : "neutral";
-    return feed.playSelectionMotion(direction);
-  }, [feedRef, freshWindow, hasReplies, offset]);
+    return feed.playSelectionMotion(direction, firstReplyPageIds);
+  }, [feedRef, freshWindow, firstReplyPageIds, offset]);
   if (inaccessible && !deletedRoot)
     return (
       <p className="timeline-empty" role="alert">
@@ -1022,10 +1025,14 @@ class ThreadFeed extends Component<FeedProps> {
     this.acceptedReply = undefined;
   };
 
-  playSelectionMotion(direction: SelectionMotion) {
+  playSelectionMotion(direction: SelectionMotion, replyIds: readonly string[]) {
     const pane = this.pane.current;
     if (pane)
-      return playThreadSelectionMotion(pane, { kind: "replies", direction });
+      return playThreadSelectionMotion(pane, {
+        kind: "replies",
+        direction,
+        replyIds,
+      });
   }
 
   componentDidMount() {
@@ -1130,6 +1137,7 @@ class ThreadFeed extends Component<FeedProps> {
       const bounds = row.getBoundingClientRect();
       pane.scrollTop +=
         bounds.top -
+        threadReplyEntranceY(row) -
         pane.getBoundingClientRect().top -
         (pane.clientHeight - bounds.height) / 2;
       if (focus) {
@@ -1172,12 +1180,14 @@ class ThreadFeed extends Component<FeedProps> {
     );
     for (const row of items) {
       const box = row.getBoundingClientRect();
-      if (box.top >= bounds.bottom) break;
-      if (box.bottom > bounds.top) {
+      const shift = threadReplyEntranceY(row);
+      const top = box.top - shift;
+      if (top >= bounds.bottom) break;
+      if (box.bottom - shift > bounds.top) {
         return {
           ...place,
           id: row.dataset.postId,
-          offset: box.top - bounds.top,
+          offset: top - bounds.top,
         };
       }
     }
@@ -1210,7 +1220,10 @@ class ThreadFeed extends Component<FeedProps> {
       this.lastCorrection = restoreTimelineAnchor(
         pane,
         row,
-        { top: place.top, offset: place.offset ?? 0 },
+        {
+          top: place.top,
+          offset: (place.offset ?? 0) + threadReplyEntranceY(row),
+        },
         this.lastCorrection,
       );
     } else {

@@ -3729,12 +3729,28 @@ test("a late anchor cannot reopen an editor after another tab has revoked its ro
 });
 
 test.each([
-  { page: "later on the same day", empty: false, otherDay: false },
-  { page: "later on the next day", empty: false, otherDay: true },
-  { page: "first nonempty", empty: true, otherDay: false },
+  {
+    page: "later on the same day",
+    empty: false,
+    otherDay: false,
+    together: false,
+  },
+  {
+    page: "later on the next day",
+    empty: false,
+    otherDay: true,
+    together: false,
+  },
+  { page: "first nonempty", empty: true, otherDay: false, together: false },
+  {
+    page: "both accepted before paint",
+    empty: false,
+    otherDay: true,
+    together: true,
+  },
 ])(
   "an unread thread animates only the first visible replies ($page page)",
-  async ({ empty, otherDay }) => {
+  async ({ empty, otherDay, together }) => {
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1180);
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === "(prefers-reduced-motion: no-preference)",
@@ -3768,7 +3784,7 @@ test.each([
     };
     const second = deferred<void>();
     connection.readThreadPage.mockImplementation(async ({ direction }) => {
-      if (direction === "down") await second.promise;
+      if (together || direction === "down") await second.promise;
       return {
         kind: "page",
         root: { ...source, rootId: "", messageSource: undefined },
@@ -3793,7 +3809,7 @@ test.each([
       await screen.findByRole("complementary", { name: "Thread" }),
     );
     let first: HTMLElement | null = null;
-    if (empty) {
+    if (empty || together) {
       await waitFor(() =>
         expect(connection.readThreadPage).toHaveBeenCalledTimes(2),
       );
@@ -3808,6 +3824,8 @@ test.each([
     const late = (await pane.findByText(newer.message)).closest(
       ".thread-reply",
     );
+    if (together)
+      first = (await pane.findByText(older.message)).closest(".thread-reply");
     expect(late?.hasAttribute("data-selection-enter")).toBe(empty);
     if (first) {
       expect(first.hasAttribute("data-selection-enter")).toBe(true);
@@ -3819,6 +3837,7 @@ test.each([
     expect(seen).toEqual([
       expect.stringContaining(empty ? newer.message : older.message),
     ]);
+    if (together) expect(seen[0]).toContain(newer.message);
     await act(async () => finished.resolve());
     expect((first ?? late)?.hasAttribute("data-selection-enter")).toBe(false);
   },
