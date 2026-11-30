@@ -103,6 +103,7 @@ import {
   correctUnreadAt,
 } from "./read-state-corrections.ts";
 import { correctRoleDeleteAt } from "./role-correction.ts";
+import { correctScheduledPost } from "./scheduled-post-corrections.ts";
 import { buildSpecification } from "./schema.ts";
 import {
   correctDirectoryFlags,
@@ -1451,6 +1452,12 @@ test("retains the catalog operations, security and transitive models", () => {
       );
     if (draftOperations.has(id))
       expected = correctDraftOperation(source, users, path);
+    if (file === "scheduled_post.yaml")
+      expected = correctScheduledPost(
+        id,
+        source,
+        object(at(read("scheduled_post-12.1.0.yaml"), key), id),
+      );
     assert.deepEqual(actual, expected);
   }
   for (const name of ["Draft", "DraftUpsertRequest", "PostPriority"]) {
@@ -1589,6 +1596,7 @@ test("retains the catalog operations, security and transitive models", () => {
       "ChannelStats",
       "ChannelUnreadAt",
       "CommandResponse",
+      "CreateScheduledPostRequest",
       "Draft",
       "DraftUpsertRequest",
       "Emoji",
@@ -1610,6 +1618,7 @@ test("retains the catalog operations, security and transitive models", () => {
       "Preference",
       "Reaction",
       "Role",
+      "ScheduledPost",
       "SidebarCategoryWithChannels",
       "Status",
       "StatusOK",
@@ -1619,6 +1628,7 @@ test("retains the catalog operations, security and transitive models", () => {
       "TeamMember",
       "Timezone",
       "UpdateChannelBookmarkResponse",
+      "UpdateScheduledPostRequest",
       "User",
       "UserAutocomplete",
       "UserNotifyProps",
@@ -2215,6 +2225,7 @@ function copySources() {
     "preferences-12.1.0.yaml",
     "commands-12.1.0.yaml",
     "posts-12.1.0.yaml",
+    "scheduled_post-12.1.0.yaml",
     "reactions-12.1.0.yaml",
     "emoji-12.1.0.yaml",
     "system-12.1.0.yaml",

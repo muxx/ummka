@@ -53,6 +53,7 @@ import {
   canonicalRecentEmoji,
   type RecentEmoji,
 } from "./account-recent-emoji.ts";
+import { accountScheduledPosts } from "./account-scheduled-posts.ts";
 import { accountSearch } from "./account-search.ts";
 import { accountSidebarCategories } from "./account-sidebar-categories.ts";
 import { accountSyncedDrafts } from "./account-synced-drafts.ts";
@@ -678,6 +679,9 @@ export async function openAccountRestConnection(
     },
     observeChannelEvents: accountChannelEvents(rid),
     ...syncedDrafts,
+    ...accountScheduledPosts(config, userId, withAccountLifetime, () =>
+      invoke<string | null>("read_account_event_connection_id", { rid }),
+    ),
     ...storedSyncedDrafts(rid, readListForStorage, withAccountLifetime),
     hasCachedOriginal,
     observeOriginal: originals.observe,

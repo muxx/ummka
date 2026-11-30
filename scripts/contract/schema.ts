@@ -100,6 +100,11 @@ import {
 } from "./read-state-corrections.ts";
 import { correctRoleDeleteAt } from "./role-correction.ts";
 import {
+  correctScheduledPost,
+  scheduledPostModels,
+  scheduledPostSchema,
+} from "./scheduled-post-corrections.ts";
+import {
   correctDirectoryFlags,
   correctSidebarResponse,
   correctSidebarSchema,
@@ -205,6 +210,15 @@ export function buildSpecification(
         "supplemental components",
       );
       group[name] = object(object(local.schemas, "schemas")[name], name);
+      visit(group[name]);
+      return;
+    }
+    if (kind === "schemas" && scheduledPostModels.has(name)) {
+      group[name] = scheduledPostSchema(
+        name,
+        definitions,
+        read("definitions-12.1.0.yaml"),
+      );
       visit(group[name]);
       return;
     }
@@ -433,6 +447,15 @@ export function buildSpecification(
       operation = correctImageProxy(
         sourcePath,
         object(read("system-12.1.0.yaml")[path], path),
+      );
+    else if (file === "scheduled_post.yaml")
+      operation = correctScheduledPost(
+        id,
+        originalOperation,
+        object(
+          object(read("scheduled_post-12.1.0.yaml")[path], path)[method],
+          id,
+        ),
       );
     else if (id === "SetPostUnread")
       operation = correctSetPostUnread(

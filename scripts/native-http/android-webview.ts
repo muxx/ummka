@@ -43,6 +43,7 @@ export type TapAndroid = (x: number, y: number) => Promise<void>;
 export type AndroidIme = {
   show: (x: number, y: number, mode?: "docked") => Promise<void>;
   back: (presses?: 1 | 2) => Promise<void>;
+  docked(): Promise<void>;
   inspect(): Promise<void>;
 };
 export type AssertAndroidIme = (shown: boolean, phase: string) => Promise<void>;
@@ -331,6 +332,10 @@ export async function launchWebview(
         await tap(x, y);
         await waitForIme(true, "after tapping the editor field");
         if (mode === "docked") await waitForDockedIme();
+      },
+      async docked() {
+        await waitForIme(true, "after opening the channel editor");
+        await waitForDockedIme();
       },
       async back(presses = 1) {
         if (presses === 2) {
