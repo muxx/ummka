@@ -22,8 +22,13 @@ function deferred<T>() {
 function fixture(weight = 1) {
   const owner = new AbortController();
   const readProfileImage = vi.fn(
-    async ({ lastPictureUpdate }: ProfileAvatarIdentity) =>
-      new Blob([String(lastPictureUpdate)]),
+    async (
+      { lastPictureUpdate }: ProfileAvatarIdentity,
+      signal?: AbortSignal,
+    ) => {
+      signal?.throwIfAborted();
+      return new Blob([String(lastPictureUpdate)]);
+    },
   );
   const release = vi.fn();
   const prepare = vi.fn(
