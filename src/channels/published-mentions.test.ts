@@ -63,3 +63,21 @@ test("matches the full confirmed username first and keeps groups and special men
   people.set("vera", { ...person, deleteAt: 42 });
   expect(target("vera-.")).toEqual({ kind: "group", handle: "vera-", group });
 });
+
+test("Markdown escapes preserve an email and split handle as literals", () => {
+  const literal = {
+    message: String.raw`mail\_@example.test @vera\.team @maria\:remote`,
+  };
+  expect(visibleMentionNames([literal])).toEqual({
+    usernames: [],
+    handles: [],
+  });
+  expect(publishedPostExcerpt(publishedPostDocument(literal))).toBe(
+    "mail_@example.test @vera.team @maria:remote",
+  );
+  const punctuation = { message: String.raw`(@vera\.) \@escaped @maria!` };
+  expect(visibleMentionNames([punctuation])).toEqual({
+    usernames: ["maria", "vera"],
+    handles: ["maria", "vera"],
+  });
+});

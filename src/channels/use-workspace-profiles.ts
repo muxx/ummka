@@ -58,9 +58,11 @@ export function useWorkspaceProfiles(
       if (!names.has(username)) return false;
       if (!mentionNames.has(username)) return true;
       const known = result.observed.get(username);
-      return known === id || (known === undefined && !online);
+      return online
+        ? result.cycle === cycle && known === id
+        : known === id || known === undefined;
     });
-  }, [connection, keys, result, mentionNames, online]);
+  }, [connection, keys, result, mentionNames, online, cycle]);
   const select = useMemo(
     () => authors.select([...keys.ids, ...aliases.map(({ id }) => id)]),
     [authors, keys, aliases],
@@ -83,7 +85,11 @@ export function useWorkspaceProfiles(
             names: new Set<string>(),
             observed:
               previous?.connection === connection
-                ? previous.observed
+                ? new Map(
+                    [...previous.observed].filter(
+                      ([, value]) => !online || typeof value !== "string",
+                    ),
+                  )
                 : new Map<string, AliasObservation>(),
           };
     checked.current = seen;

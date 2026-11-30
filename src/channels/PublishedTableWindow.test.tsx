@@ -7,7 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { ChannelFieldText } from "./ChannelFieldText.tsx";
 import {
@@ -21,6 +21,7 @@ import {
   PublishedTableScreen,
   usePublishedReaderWindow,
 } from "./PublishedReaderWindow.tsx";
+import { copyPublishedMentions } from "./published-mention-copy.ts";
 import "./workspace-dom.test-utils.ts";
 
 vi.mock("../build-platform.ts", () => ({
@@ -92,7 +93,9 @@ function preview() {
   return screen.getByRole("table").closest(".post-table-preview");
 }
 
+beforeEach(() => document.addEventListener("copy", copyPublishedMentions));
 afterEach(() => {
+  document.removeEventListener("copy", copyPublishedMentions);
   cleanup();
   policy.observe.mockClear();
 });
@@ -216,6 +219,12 @@ test("changes of workspace scope dismiss the open table", () => {
 });
 
 test("a published table previews mention names passively and uses the live post scope after opening", async () => {
+  let clipboardPolicy!: (allowed: boolean) => void;
+  policy.observe.mockImplementationOnce((report) => {
+    clipboardPolicy = report;
+    report(true);
+    return () => {};
+  });
   const vera = channelProfile({
     id: "a".repeat(26),
     username: "vera",
@@ -245,7 +254,7 @@ test("a published table previews mention names passively and uses the live post 
     },
     dialog: vi.fn(),
   };
-  const text = "| Owner |\n| --- |\n| **@vera** |";
+  const text = "| Owner |\n| --- |\n| **@vera** confirmed |";
   const { rerender } = render(<Workspace message={text} mentions={mentions} />);
   const opener = screen.getByRole("button", { name: /^Open table:/u });
   const mini = within(screen.getByRole("table"));
@@ -257,6 +266,29 @@ test("a published table previews mention names passively and uses the live post 
   expect(
     dialog.getByRole("button", { name: "@Vera North" }).closest("strong"),
   ).toBeTruthy();
+  const cell = dialog.getByRole("cell", { name: "@Vera North confirmed" });
+  const selection = document.getSelection();
+  if (!selection) throw Error("Missing document selection");
+  function copy() {
+    const range = document.createRange();
+    range.selectNodeContents(cell);
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    const event = new Event("copy", { bubbles: true, cancelable: true });
+    const setData = vi.fn();
+    Object.defineProperty(event, "clipboardData", { value: { setData } });
+    cell.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    return setData;
+  }
+  expect(copy()).toHaveBeenCalledWith(
+    "text/html",
+    expect.stringMatching(/>@vera<.* confirmed/u),
+  );
+  expect(selection.toString()).toBe("@Vera North confirmed");
+  act(() => clipboardPolicy(false));
+  expect(copy()).not.toHaveBeenCalled();
+  selection.removeAllRanges();
   rerender(
     <Workspace
       message={text}
@@ -264,7 +296,7 @@ test("a published table previews mention names passively and uses the live post 
     />,
   );
   expect(dialog.queryByRole("button", { name: "@Vera North" })).toBeNull();
-  expect(dialog.getByRole("cell", { name: "@vera" })).toBeTruthy();
+  expect(dialog.getByRole("cell", { name: "@vera confirmed" })).toBeTruthy();
   fireEvent.click(dialog.getByRole("button", { name: "Back" }));
   await waitFor(() => expect(document.activeElement).toBe(opener));
   expect(screen.queryByRole("dialog", { name: "Table" })).toBeNull();

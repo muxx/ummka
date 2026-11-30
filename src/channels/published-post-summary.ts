@@ -70,7 +70,7 @@ export function publishedPostPreview(post: {
       if (body.excerpt) blocks.push(...body.blocks);
     }
   }
-  const preview = compactPostText(blocks);
+  const preview = compactPostText(blocks, "literal");
   return preview.text ? preview : undefined;
 }
 

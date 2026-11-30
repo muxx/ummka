@@ -17,26 +17,28 @@ export function usePublishedMentionGroups(
   handles: readonly string[],
 ) {
   const key = JSON.stringify([scope, handles]);
-  const [currentScope, names] = useMemo(
-    () => JSON.parse(key) as [PublishedGroupScope | null, string[]],
-    [key],
-  );
+  const lookup = useMemo(() => {
+    const [scope, names] = JSON.parse(key) as [
+      PublishedGroupScope | null,
+      string[],
+    ];
+    return { account, scope, names };
+  }, [account, key]);
   const [result, setResult] = useState<{
-    account: Account;
-    key: string;
+    lookup: typeof lookup;
     groups: Groups;
   }>();
   useEffect(() => {
-    if (!currentScope || !names.length || account.lifetime.aborted) return;
+    const { account, scope, names } = lookup;
+    if (!scope || !names.length || account.lifetime.aborted) return;
     const owner = new AbortController();
     const signal = AbortSignal.any([owner.signal, account.lifetime]);
-    const { channel, team, policy } = currentScope;
+    const { channel, team, policy } = scope;
     void readVisibleMentionGroups(account, channel, team, names, policy, signal)
       .then((result) => {
         if (!signal.aborted && result.kind === "ready") {
           setResult({
-            account,
-            key,
+            lookup,
             groups: new Map(
               result.groups.map((group) => [group.handle, group]),
             ),
@@ -45,13 +47,11 @@ export function usePublishedMentionGroups(
       })
       .catch(() => {
         // A failed permission-scoped lookup confirms no group target.
-        if (!signal.aborted) setResult({ account, key, groups: noGroups });
+        if (!signal.aborted) setResult({ lookup, groups: noGroups });
       });
     return () => owner.abort();
-  }, [account, currentScope, names, key]);
-  return result?.account === account &&
-    result.key === key &&
-    !account.lifetime.aborted
+  }, [lookup]);
+  return result?.lookup === lookup && !account.lifetime.aborted
     ? result.groups
     : noGroups;
 }

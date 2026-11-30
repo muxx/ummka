@@ -1939,6 +1939,56 @@ test("the search result keeps one action with the confirmed display name, and hi
   ).toEqual([["unknown", "vera"]]);
 });
 
+test("a published mention opens only the account confirmed after reconnect", async () => {
+  const previous = channelProfile({
+    id: "v".repeat(26),
+    username: "vera",
+    firstName: "Previous Vera",
+  });
+  const current = channelProfile({
+    id: "n".repeat(26),
+    username: "vera",
+    firstName: "Current Vera",
+  });
+  const pending = deferred<ReturnType<typeof channelProfile>[]>();
+  let matches = 0;
+  const account = mount(true, true, {
+    contents: { message: "Ask **@vera**." },
+    directProfile: previous,
+  });
+  account.refreshSavedProfiles.mockImplementation(async ({ usernames }) => {
+    if (!usernames.includes("vera")) return [];
+    return ++matches === 1 ? [previous] : pending.promise;
+  });
+  expect(
+    await screen.findByRole("button", { name: "@Previous Vera" }),
+  ).toBeTruthy();
+  await act(() => account.setOnline(false));
+  expect(screen.getByText("@Previous Vera")).toBeTruthy();
+  const offlineButton = screen.queryByRole("button", {
+    name: "@Previous Vera",
+  });
+  await act(() => account.setOnline(true));
+  await waitFor(() => expect(matches).toBe(2));
+  expect(screen.queryByRole("button", { name: /Vera/ })).toBeNull();
+  expect(offlineButton).toBeNull();
+  expect(screen.getByText("@vera")).toBeTruthy();
+  expect(account.refreshVisiblePerson).not.toHaveBeenCalled();
+
+  account.readSavedProfiles.mockResolvedValue({
+    profiles: { [current.id]: current },
+    usernames: { vera: current.id },
+  });
+  account.refreshVisiblePerson.mockResolvedValue(current);
+  await act(async () => pending.resolve([current]));
+  fireEvent.click(await screen.findByRole("button", { name: "@Current Vera" }));
+  expect(await screen.findByRole("dialog", { name: "Profile" })).toBeTruthy();
+  expect(account.refreshVisiblePerson).toHaveBeenCalledExactlyOnceWith(
+    current.id,
+    expect.any(AbortSignal),
+  );
+});
+
 test("a cold direct message keeps its initial empty until the profile is available", async () => {
   const account = mount(true, false, { direct: "D" });
   const sidebar = within(

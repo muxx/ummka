@@ -62,8 +62,26 @@ export function publishedPersonMentionLabel(
       mention.target.profile,
       mention.scope.destination.format,
     ),
+    literal: mention.literal,
     punctuation: mention.punctuation,
   };
+}
+
+function MentionLabel({
+  display,
+  literal,
+}: {
+  display: string;
+  literal: string;
+}) {
+  return (
+    <bdi
+      data-copy-mention={display !== literal ? literal : undefined}
+      data-copy-mention-display={display !== literal ? display : undefined}
+    >
+      {display}
+    </bdi>
+  );
 }
 
 export function PublishedMentionText({ node }: { node: Mention }) {
@@ -72,7 +90,7 @@ export function PublishedMentionText({ node }: { node: Mention }) {
   if (!label) return node.text;
   return (
     <>
-      <bdi>{label.name}</bdi>
+      <MentionLabel display={label.name} literal={label.literal} />
       {label.punctuation}
     </>
   );
@@ -92,7 +110,7 @@ export function PublishedMention({
   const { target, literal, punctuation, scope } = mention;
   return (
     <>
-      {target.kind === "person" && interactive ? (
+      {target.kind === "person" && interactive && scope.online ? (
         <MentionButton
           key={JSON.stringify([scope.route, target.profile.id])}
           profile={target.profile}
@@ -110,9 +128,13 @@ export function PublishedMention({
           }
         >
           {target.kind === "person" ? (
-            <bdi>
-              {mentionDisplayName(target.profile, scope.destination.format)}
-            </bdi>
+            <MentionLabel
+              display={mentionDisplayName(
+                target.profile,
+                scope.destination.format,
+              )}
+              literal={literal}
+            />
           ) : (
             literal
           )}
@@ -160,7 +182,7 @@ function MentionButton({
             setOpening({ account: scope.account, origin: event.currentTarget });
         }}
       >
-        <bdi>{display}</bdi>
+        <MentionLabel display={display} literal={literal} />
       </button>
       {origin && (
         <MentionProfileDialog
