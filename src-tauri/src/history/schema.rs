@@ -1151,6 +1151,24 @@ pub(super) const MIGRATIONS: &[Migration] = &[
             COMPOSER_RECENT_SCHEDULE, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE
         ),
     },
+    Migration {
+        statements: &[
+            "ALTER TABLE composer_recent_schedule ADD COLUMN latest_selection_at INTEGER CHECK (latest_selection_at BETWEEN 1 AND 9007199254740991)",
+        ],
+        objects: &reaction_event_objects!(
+            @profiles CHANNEL_PROFILE_V56; POSTS_V60; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
+            COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE
+        ),
+    },
+    Migration {
+        statements: &["UPDATE composer_recent_schedule SET latest_selection_at=updated_at"],
+        objects: &reaction_event_objects!(
+            @profiles CHANNEL_PROFILE_V56; POSTS_V60; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
+            COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE
+        ),
+    },
 ];
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();
@@ -1186,6 +1204,8 @@ const ADD_REACTION_UPDATE: &str =
 const ADD_REACTION_OBSERVATION: &str = "ALTER TABLE history_post ADD COLUMN reaction_observation INTEGER CHECK (reaction_observation > 0)";
 const COMPOSER_PREFERENCE: &str = include_str!("migrations/0043_composer_preference.sql");
 const COMPOSER_RECENT_SCHEDULE: &str = include_str!("migrations/0052_composer_recent_schedule.sql");
+const COMPOSER_RECENT_SCHEDULE_V61: &str =
+    include_str!("migrations/0061_composer_recent_schedule.sql");
 const PENDING_RECENT_SCHEDULE: &str = include_str!("migrations/0059_pending_recent_schedule.sql");
 const COMPOSER_PREFERENCE_CLOCK: &str =
     include_str!("migrations/0045_composer_preference_clock.sql");

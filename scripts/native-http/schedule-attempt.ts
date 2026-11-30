@@ -63,8 +63,14 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
       } else if (name === "newer") {
         assert(running && preferenceWrites === 3);
         preference = recentPreference(7);
+      } else if (name === "remove-preference") {
+        assert(running && preferenceReads === 7);
+        preference = undefined;
       } else {
-        assert(running && ["first", "empty", "late", "next"].includes(name));
+        assert(
+          running &&
+            ["first", "empty", "late", "next", "reconcile"].includes(name),
+        );
         events.emit(`release-schedule-attempt-${name}`);
       }
     },
@@ -99,11 +105,23 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
       } else if (url.pathname === preferencePath) {
         assert.equal(url.search, "");
         if (req.method === "GET") {
-          if (++preferenceReads === 5) preference = recentPreference(5);
-          sequence.push("GET preference");
-          res
-            .writeHead(200, { "Content-Type": "application/json" })
-            .end(JSON.stringify(preference ? [preference] : []));
+          ++preferenceReads;
+          if (preferenceReads === 4) {
+            const captured = recentPreference(5);
+            preference = undefined;
+            sequence.push("GET preference check (held)");
+            await wait("reconcile");
+            res
+              .writeHead(200, { "Content-Type": "application/json" })
+              .end(JSON.stringify([captured]));
+          } else {
+            if (preferenceReads === 6) preference = recentPreference(2);
+            if (preferenceReads === 7) preference = recentPreference(5);
+            sequence.push("GET preference");
+            res
+              .writeHead(200, { "Content-Type": "application/json" })
+              .end(JSON.stringify(preference ? [preference] : []));
+          }
         } else {
           assert.equal(req.method, "PUT");
           const step = [0, 2, 4][preferenceWrites++];
@@ -202,6 +220,9 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
         "PUT preference 2",
         "GET preference",
         "PUT preference 4",
+        "GET preference check (held)",
+        "GET preference",
+        "GET preference",
         "GET preference",
         "GET preference",
         "POST preset",
@@ -209,7 +230,7 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
         "GET preference",
       ]);
       console.log(
-        "Signed schedule attempts verified live reservation, exact IDs, manual choice recovery, lost preference acknowledgement and stale-write rejection.",
+        "Signed schedule attempts verified live reservation, exact IDs, manual choice recovery, lost preference acknowledgement, ordered reconciliation and stale-write rejection.",
       );
     },
   };

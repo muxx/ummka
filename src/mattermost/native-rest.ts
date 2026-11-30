@@ -458,14 +458,16 @@ export async function openAccountRestConnection(
             active,
           );
         active.throwIfAborted();
-        const observed = preferences?.recentSchedule;
-        await readWhileOpen(() =>
-          invoke<void>("store_composer_preference", {
+        const published = await readWhileOpen(() =>
+          invoke<boolean>("store_composer_preference", {
             rid,
             reservation,
-            ...(action === "check" && { observed: observed ?? null }),
+            ...(action === "check" && {
+              observed: preferences?.recentSchedule ?? null,
+            }),
           }),
         );
+        const observed = published ? preferences?.recentSchedule : undefined;
         const superseded =
           choice.updatedAt > wanted.updatedAt ||
           Boolean(observed && observed.updatedAt > choice.updatedAt);

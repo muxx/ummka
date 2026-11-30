@@ -29,7 +29,11 @@ impl Drop for ReservedComposerPreference {
 
 enum PreferenceUpdate {
     Regular(ComposerPreferenceChange),
-    Recent(RecentSchedule, RecentScheduleAction),
+    Recent {
+        choice: RecentSchedule,
+        action: RecentScheduleAction,
+        check_load: Option<ComposerPreferencesLoad>,
+    },
 }
 
 impl ReservedComposerPreference {
@@ -40,21 +44,27 @@ impl ReservedComposerPreference {
         authorize_recovery: bool,
     ) -> Result<bool, HistoryError> {
         if authorize_recovery {
-            return match self.update {
-                PreferenceUpdate::Recent(choice, action) => {
-                    view.authorize_recent_schedule_recovery(choice, action, observed)
+            return match &self.update {
+                PreferenceUpdate::Recent { choice, action, .. } => {
+                    view.authorize_recent_schedule_recovery(*choice, *action, observed)
                 }
                 PreferenceUpdate::Regular(_) => Err(HistoryError::InvalidDirectory),
             };
         }
-        match self.update {
-            PreferenceUpdate::Regular(change) => view.store_composer_preference(change),
-            PreferenceUpdate::Recent(
+        match &self.update {
+            PreferenceUpdate::Regular(change) => view.store_composer_preference(*change),
+            PreferenceUpdate::Recent {
                 choice,
-                RecentScheduleAction::Write | RecentScheduleAction::ReadBeforeWrite,
-            ) => view.settle_recent_schedule(choice, Some(choice)),
-            PreferenceUpdate::Recent(choice, RecentScheduleAction::Check) => {
-                view.settle_recent_schedule(choice, observed)
+                action: RecentScheduleAction::Write | RecentScheduleAction::ReadBeforeWrite,
+                ..
+            } => view.confirm_recent_schedule_write(*choice),
+            PreferenceUpdate::Recent {
+                choice,
+                action: RecentScheduleAction::Check,
+                check_load,
+            } => {
+                let load = check_load.as_ref().ok_or(HistoryError::InvalidDirectory)?;
+                return view.settle_recent_schedule_check(*choice, load, observed);
             }
         }?;
         Ok(false)
@@ -142,12 +152,27 @@ pub(crate) async fn begin_composer_preference_write<R: Runtime>(
                 return Ok(None);
             };
             let update = match change {
-                ComposerPreferenceChange::RecentSchedule { choice } => view
-                    .prepare_recent_schedule(Some(choice))?
-                    .map(|(choice, action)| PreferenceUpdate::Recent(choice, action)),
+                ComposerPreferenceChange::RecentSchedule { choice } => {
+                    if let Some((choice, action)) = view.prepare_recent_schedule(Some(choice))? {
+                        let check_load = (action == RecentScheduleAction::Check)
+                            .then(|| view.begin_composer_preferences_read())
+                            .transpose()?;
+                        Some(PreferenceUpdate::Recent {
+                            choice,
+                            action,
+                            check_load,
+                        })
+                    } else {
+                        None
+                    }
+                }
                 ComposerPreferenceChange::RecoverRecentSchedule => view
                     .prepare_recent_schedule(None)?
-                    .map(|(choice, action)| PreferenceUpdate::Recent(choice, action)),
+                    .map(|(choice, action)| PreferenceUpdate::Recent {
+                        choice,
+                        action,
+                        check_load: None,
+                    }),
                 change => Some(PreferenceUpdate::Regular(change)),
             };
             Ok(Some((file, update)))
@@ -157,8 +182,8 @@ pub(crate) async fn begin_composer_preference_write<R: Runtime>(
         let Some(update) = update else {
             return Ok(ComposerPreferenceWrite::Superseded);
         };
-        let recent = match update {
-            PreferenceUpdate::Recent(choice, action) => Some((choice, action)),
+        let recent = match &update {
+            PreferenceUpdate::Recent { choice, action, .. } => Some((*choice, *action)),
             PreferenceUpdate::Regular(_) => None,
         };
         let released = CancellationToken::new();

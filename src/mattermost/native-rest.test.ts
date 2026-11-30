@@ -3567,6 +3567,65 @@ test("a known newer manual choice skips both the preference PUT and native publi
   }
 });
 
+test.each([true, false])(
+  "an explicit manual preference check uses its observation only when native publication accepts it (%s)",
+  async (published) => {
+    const userId = "a".repeat(26);
+    const choice = {
+      scheduledAt: 1_940_000_000_000,
+      updatedAt: 1_780_000_000_001,
+    };
+    const observed = {
+      scheduledAt: choice.scheduledAt + 60_000,
+      updatedAt: choice.updatedAt + 1,
+    };
+    ipc
+      .mockResolvedValueOnce(18)
+      .mockResolvedValueOnce({ reservation: 31, choice, action: "check" })
+      .mockResolvedValueOnce(published);
+    const owner = await openAccountRestConnection(
+      "https://chat.example.test/mm",
+      userId,
+    );
+    const get = vi
+      .spyOn(PreferencesApi.prototype, "getPreferences")
+      .mockResolvedValue([
+        {
+          userId,
+          category: "scheduled_posts",
+          name: "recently_used_custom_time",
+          value: JSON.stringify({
+            timestamp: observed.scheduledAt,
+            update_at: observed.updatedAt,
+          }),
+        },
+      ]);
+    const put = vi.spyOn(PreferencesApi.prototype, "updatePreferencesRaw");
+    try {
+      await expect(owner.rememberRecentManualSchedule(choice)).resolves.toBe(
+        published ? "superseded" : "unconfirmed",
+      );
+      expect(get).toHaveBeenCalledExactlyOnceWith(
+        { userId: "me" },
+        { signal: expect.any(AbortSignal) },
+      );
+      expect(put).not.toHaveBeenCalled();
+      expect(ipc.mock.calls.slice(1)).toEqual([
+        [
+          "begin_composer_preference_write",
+          { rid: 18, change: { kind: "recentSchedule", choice } },
+        ],
+        ["store_composer_preference", { rid: 18, reservation: 31, observed }],
+        ["end_composer_preference_write", { rid: 18, reservation: 31 }],
+      ]);
+    } finally {
+      get.mockRestore();
+      put.mockRestore();
+      await owner.close();
+    }
+  },
+);
+
 test.each(["composer", "directory"] as const)(
   "cold %s refresh reads the newer signed choice before any recovery PUT",
   async (entry) => {

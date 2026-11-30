@@ -243,6 +243,31 @@ export async function checkScheduleAttempt(
           },
           () => undefined,
         );
+        const captured = observe("received", "schedule-attempt-reconcile");
+        const delayed = otherWindow.rememberRecentManualSchedule(attempted);
+        await Promise.race([
+          captured,
+          delayed.then((result) => {
+            throw Error(`Signed preference check finished early: ${result}`);
+          }),
+        ]);
+        const removedWhileChecking = (
+          await restored.refreshComposerPreferences()
+        ).recentSchedule;
+        check(
+          removedWhileChecking?.updatedAt === attempted.updatedAt,
+          "The newer empty catalog hid the pending manual choice",
+        );
+        await observe("schedule-attempt", "reconcile");
+        check(
+          (await delayed) === "unconfirmed",
+          "The delayed signed preference check accepted a superseded response",
+        );
+        check(
+          (await restored.readSavedComposerPreferences()).recentSchedule
+            ?.updatedAt === attempted.updatedAt,
+          "The delayed signed response replaced or retired the pending choice",
+        );
         const olderOnServer = (await restored.refreshComposerPreferences())
           .recentSchedule;
         check(
@@ -261,6 +286,22 @@ export async function checkScheduleAttempt(
             "superseded",
           "An explicit old callback could overwrite the other device",
         );
+        await observe("schedule-attempt", "remove-preference");
+        check(
+          !(await restored.refreshComposerPreferences()).recentSchedule,
+          "The exact preference removal still leaves a visible choice",
+        );
+        const reopened = await open(base, userId);
+        try {
+          check(
+            (await reopened.rememberRecentManualSchedule(attempted)) ===
+              "superseded" &&
+              !(await reopened.readSavedComposerPreferences()).recentSchedule,
+            "A delayed callback revived a retired choice after reopening",
+          );
+        } finally {
+          await reopened.close();
+        }
       } finally {
         await otherWindow.close();
       }
