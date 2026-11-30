@@ -3,7 +3,9 @@ import { timezoneOffsetReader } from "./search-timezone.ts";
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
-const DAY = 24 * 60 * MINUTE;
+const HALF_HOUR = 30 * MINUTE;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 const DATE_LIMIT = 8_640_000_000_000_000;
 
 export type SchedulingDateTime = {
@@ -33,6 +35,14 @@ type RecentSchedule = {
   scheduledAt: number;
   updatedAt: number;
 };
+
+function reminderInstant({ scheduledAt, offsetSeconds }: SchedulingInstant) {
+  return { targetTime: scheduledAt / SECOND, offsetSeconds };
+}
+
+function startOfDay(wall: number) {
+  return Math.floor(wall / DAY) * DAY;
+}
 
 function validTime(at: number): boolean {
   return isMattermostTime(at, 0) && at <= DATE_LIMIT - DAY;
@@ -126,17 +136,83 @@ export function createSchedulingCalendar(timeZone: string) {
     };
   }
 
+  function resolveMorning(today: number, days: number, now: number) {
+    return resolve(calendarFields(today + days * DAY + 9 * HOUR), now);
+  }
+
+  function reminderAfter(minutes: 30 | 60 | 120, nowMs: number) {
+    const scheduledAt = nowMs + minutes * MINUTE;
+    return validTime(nowMs) && validTime(scheduledAt)
+      ? Math.round(scheduledAt / SECOND)
+      : null;
+  }
+
+  function reminderTomorrow(nowMs: number) {
+    if (!validTime(nowMs)) return null;
+    const today = startOfDay(nowMs + offsetAt(nowMs) * SECOND);
+    const result = resolveMorning(today, 1, nowMs);
+    return result.kind === "ready" ? reminderInstant(result.instant) : null;
+  }
+
+  function initialReminderTime(nowMs: number) {
+    if (!validTime(nowMs)) return null;
+
+    // A clock change can make an earlier wall label the next instant.
+    // Check both offset grids over the next hour and keep the first valid mark.
+    let first = Infinity;
+    for (const offset of new Set([offsetAt(nowMs), offsetAt(nowMs + HOUR)])) {
+      const local = nowMs + offset * SECOND;
+      const next =
+        (Math.floor(local / HALF_HOUR) + 1) * HALF_HOUR - offset * SECOND;
+      for (const at of [next, next + HALF_HOUR]) {
+        if (at < first && offsetAt(at) === offset) first = at;
+      }
+    }
+    const selection = restore(first);
+    return (
+      selection && {
+        value: selection.value,
+        targetTime: selection.chosenAt / SECOND,
+      }
+    );
+  }
+
+  function resolveReminder(
+    value: SchedulingDateTime,
+    nowMs: number,
+    // The chosen occurrence is the same Unix seconds value the signed write accepts.
+    chosenTargetTime?: number,
+  ) {
+    const chosenAt =
+      chosenTargetTime === undefined ? undefined : chosenTargetTime * SECOND;
+    if (
+      chosenAt !== undefined &&
+      (!isMattermostTime(chosenTargetTime, 1) || !validTime(chosenAt))
+    )
+      return { kind: "invalid" } as const;
+    const result = resolve(value, nowMs, chosenAt);
+    if (result.kind === "ready")
+      return {
+        kind: "ready",
+        instant: reminderInstant(result.instant),
+      } as const;
+    if (result.kind === "ambiguous")
+      return {
+        kind: "ambiguous",
+        instants: result.instants.map(reminderInstant),
+      } as const;
+    return result;
+  }
+
   function presets(now: number, recent?: RecentSchedule): Preset[] {
     if (!validTime(now)) return [];
     const ownOffset = offsetAt(now);
     const localNow = now + ownOffset * SECOND;
-    const today = new Date(Math.floor(localNow / DAY) * DAY);
-    const nextMonday = (8 - today.getUTCDay()) % 7 || 7;
-    today.setUTCHours(9);
+    const today = startOfDay(localNow);
+    const nextMonday = (8 - new Date(today).getUTCDay()) % 7 || 7;
     const options: Preset[] = [];
     const addPreset = (days: number, kind: "tomorrow" | "monday") => {
-      const value = calendarFields(today.valueOf() + days * DAY);
-      const option = resolve(value, now);
+      const option = resolveMorning(today, days, now);
       if (option.kind === "ready")
         options.push({ kind, instant: option.instant });
     };
@@ -185,7 +261,17 @@ export function createSchedulingCalendar(timeZone: string) {
     };
   }
 
-  return { timeZone, resolve, restore, presets, recipientTime };
+  return {
+    timeZone,
+    resolve,
+    restore,
+    presets,
+    recipientTime,
+    reminderAfter,
+    reminderTomorrow,
+    initialReminderTime,
+    resolveReminder,
+  };
 }
 
 export async function readSchedulingCalendar(

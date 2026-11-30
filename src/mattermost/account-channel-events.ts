@@ -2,11 +2,19 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type { PostReactionAddress } from "./live-post-reactions.ts";
 
 export type ChannelPostChange = {
-  kind: "created" | "edited" | "deleted";
   channelId: string;
   postId: string;
   rootId: string | null;
-};
+} & (
+  | {
+      kind: "created";
+      audience: {
+        mentioned: boolean | null;
+        following: boolean | null;
+      };
+    }
+  | { kind: "edited" | "deleted"; audience?: never }
+);
 
 export type ChannelHistoryNotice =
   | { kind: "posts"; changes: ChannelPostChange[] }

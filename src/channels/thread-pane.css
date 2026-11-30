@@ -8,6 +8,11 @@
   margin-block-end: 6px;
   border-block-end: 1px solid var(--divider);
 }
+@media (width > 740px) {
+  .thread-root {
+    padding-block-start: 10px;
+  }
+}
 .thread-root-deleted {
   background: var(--thread-root-wash);
 }

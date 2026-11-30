@@ -65,11 +65,15 @@ test("applies confirmed clock changes to the same open conversation across langu
   const { rerender } = render(view("ru"));
   const message = screen.getByText("Afternoon").closest("article");
   const clock = message?.querySelector("time");
+  const history = message?.closest(".timeline-scroll");
   expect(clock?.textContent).toMatch(/^15:05/u);
+  expect(history?.hasAttribute("data-hour12")).toBe(false);
   rerender(view("ru", false));
   expect(clock?.textContent).toMatch(/^3:05/u);
+  expect(history?.getAttribute("data-hour12")).toBe("true");
   rerender(view("en", true));
   expect(clock?.textContent).toBe("15:05");
+  expect(history?.hasAttribute("data-hour12")).toBe(false);
   expect(message?.querySelector("time")).toBe(clock);
   expect(clock?.dateTime).toBe("2026-11-25T15:05:00.000Z");
 });

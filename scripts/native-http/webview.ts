@@ -14,6 +14,7 @@ import {
   systemRoot,
 } from "../webview-check/link-examples.ts";
 import type { KeyDriver } from "../webview-check/macos.ts";
+import { omittedProfileSample } from "../webview-check/profile-batch-sample.ts";
 import { respondToAccount } from "./account.ts";
 import {
   type AndroidIme,
@@ -53,6 +54,7 @@ import { postAcknowledgementsFixture } from "./post-acknowledgements.ts";
 import { collectionFixture } from "./post-collections.ts";
 import { respondToPostContext } from "./post-context.ts";
 import { respondToPostMutation } from "./post-mutations.ts";
+import { postReminderFixture, reminderReceiptCase } from "./post-reminder.ts";
 import { recipientWindowFixture } from "./recipient-window.ts";
 import { scheduleAttemptFixture } from "./schedule-attempt.ts";
 import { scheduledPostsFixture } from "./scheduled-posts.ts";
@@ -118,6 +120,7 @@ export function webviewServers(
     "observe-account-thread-body",
     "account-error-body",
     "account-retire",
+    reminderReceiptCase,
     ...pendingProfileImages.values(),
     ...Array.from(pendingTeamImages.values(), ([name]) => name),
     "refresh-late",
@@ -398,6 +401,7 @@ export function webviewServers(
     userId,
     "fixture-prefixed-session",
   );
+  const postReminder = postReminderFixture(userId, hold);
   const scheduledPosts = scheduledPostsFixture(
     "/team/chat",
     userId,
@@ -985,6 +989,7 @@ export function webviewServers(
     if (await formattingPreferences(req, res, url)) return;
     if (await postAcknowledgements.handle(req, res, url)) return;
     if (storedAcknowledgements.handle(req, res, url)) return;
+    if (await postReminder.handle(req, res, url)) return;
     if (
       await scheduleAttempt.handle(
         req,
@@ -1825,10 +1830,32 @@ export function webviewServers(
       assert.equal(req.headers["content-type"], "application/json");
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk);
-      assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString()), [
-        "unknown",
-        "fixture",
-      ]);
+      const names = JSON.parse(Buffer.concat(chunks).toString());
+      if (Array.isArray(names) && names.length === 1) {
+        const [name] = names;
+        if (name === omittedProfileSample.unavailableUsername) {
+          visits.push("profile-batch-name-failed");
+          res
+            .writeHead(503, { "Content-Type": "application/json" })
+            .end(JSON.stringify({ status_code: 503 }));
+          return;
+        }
+        assert.equal(name, omittedProfileSample.username);
+        visits.push("profile-batch-name-saved");
+        res.writeHead(200, { "Content-Type": "application/json" }).end(
+          JSON.stringify([
+            {
+              id: omittedProfileSample.id,
+              username: name,
+              update_at: 123,
+              is_bot: true,
+              bot_description: omittedProfileSample.description,
+            },
+          ]),
+        );
+        return;
+      }
+      assert.deepEqual(names, ["unknown", "fixture"]);
       visits.push("profiles-by-name");
       res.writeHead(200, { "Content-Type": "application/json" }).end(
         JSON.stringify([
@@ -4250,6 +4277,7 @@ export function webviewServers(
       windowEvents.verify();
       postAcknowledgements.verify();
       storedAcknowledgements.verify();
+      postReminder.verify();
       scheduledPosts.verify();
       scheduleAttempt.verify();
       storedSchedule.verify();
@@ -4344,6 +4372,9 @@ export function webviewServers(
         "user-me",
         "user-profile",
         "profiles-by-name",
+        "profile-batch-name-saved",
+        "profile-batch-id-omitted",
+        "profile-batch-name-failed",
         "exact-username",
         "remote-username",
         "exact-email",

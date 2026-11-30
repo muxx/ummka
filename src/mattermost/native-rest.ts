@@ -55,6 +55,7 @@ import {
   type ProfileImageIdentity,
   readProfileImage,
 } from "./account-profile-image.ts";
+import { accountProfilesFor } from "./account-profile-observations.ts";
 import {
   canonicalRecentEmoji,
   type RecentEmoji,
@@ -159,7 +160,7 @@ import {
   readFileAnchor,
   readPostAnchor,
 } from "./message-anchors.ts";
-import { isMattermostId } from "./model-fields.ts";
+import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import {
   readGroupLinkDestination,
   readLinkTeamDestination,
@@ -845,6 +846,46 @@ export async function openAccountRestConnection(
     cancel: (load: number) =>
       invoke<void>("cancel_channel_profile_load", { rid, load }),
   };
+  async function refreshAccountProfiles(
+    scope: Parameters<typeof profileLoad.begin>[0],
+    signal: AbortSignal,
+    fetchProfiles: () => Promise<ChannelProfile[]>,
+  ) {
+    const ids = "exactId" in scope ? [scope.exactId] : [...new Set(scope.ids)];
+    const publication = accountProfilesFor(accountLifetime.signal).begin(
+      ids.length ? ids : null,
+    );
+    try {
+      return await refreshNavigation(
+        signal,
+        () => profileLoad.begin(scope),
+        fetchProfiles,
+        async (load, profiles) => {
+          const stored = await profileLoad.store(load, profiles);
+          if (
+            "exactId" in scope &&
+            (stored.length > 1 || stored.some(({ id }) => id !== scope.exactId))
+          )
+            throw "invalid_directory";
+          const accepted = new Map(
+            stored.map((profile) => [profile.id, profile]),
+          );
+          // A view can close while SQLite commits. The account still owns the
+          // result until it retires and closes the common observation store.
+          publication.publish(
+            ids.length ? ids : accepted.keys(),
+            (id) => accepted.get(id),
+            "exactId" in scope ? "exact" : "server",
+          );
+          return stored;
+        },
+        profileLoad.cancel,
+      );
+    } finally {
+      publication.stop();
+    }
+  }
+
   function readAccountRecipient(
     target: ConversationRecipientTarget,
     signal?: AbortSignal,
@@ -856,21 +897,17 @@ export async function openAccountRestConnection(
           target,
           readSavedProfiles,
           active,
-          (id, read) =>
-            refreshNavigation(
+          async (id, read): Promise<ChannelProfile | null> => {
+            const [stored] = await refreshAccountProfiles(
+              { exactId: id },
               active,
-              () => profileLoad.begin({ exactId: id }),
-              read,
-              async (load, profile): Promise<ChannelProfile | null> => {
-                const [stored] = await profileLoad.store(
-                  load,
-                  profile ? [profile] : [],
-                );
-                if (stored && stored.id !== id) throw "invalid_directory";
-                return stored ?? null;
+              async () => {
+                const profile = await read();
+                return profile ? [profile] : [];
               },
-              profileLoad.cancel,
-            ),
+            );
+            return stored ?? null;
+          },
         ),
       signal,
     );
@@ -990,6 +1027,32 @@ export async function openAccountRestConnection(
       );
     },
     ...accountPostAcknowledgements(posts, userId, withAccountLifetime),
+    setOwnPostReminder(
+      { postId, targetTime }: { postId: string; targetTime: number },
+      signal?: AbortSignal,
+    ) {
+      return withAccountLifetime(async (active) => {
+        active.throwIfAborted();
+        if (!isMattermostId(postId))
+          throw TypeError("Invalid Mattermost post ID.");
+        if (!isMattermostTime(targetTime, 1))
+          throw TypeError("Invalid Mattermost reminder time.");
+        try {
+          const reply = await posts.setPostReminderRaw(
+            { userId, postId, setPostReminderRequest: { targetTime } },
+            { signal: active },
+          );
+          if (reply.raw.status !== 200) {
+            void reply.raw.body?.cancel().catch(() => {});
+            throw TypeError("Mattermost did not confirm the reminder.");
+          }
+          if ((await reply.value())?.status !== "OK")
+            throw TypeError("Mattermost did not confirm the reminder.");
+        } finally {
+          active.throwIfAborted();
+        }
+      }, signal);
+    },
     ...postReactions,
     refreshLivePostReactions(
       addresses: readonly PostReactionAddress[],
@@ -1361,12 +1424,8 @@ export async function openAccountRestConnection(
     refreshSavedProfiles(query: VisibleProfileQuery, signal?: AbortSignal) {
       return withAccountLifetime(
         (active) =>
-          refreshNavigation(
-            active,
-            () => profileLoad.begin({ ids: query.ids }),
-            () => loadVisibleProfiles(config, query, active),
-            profileLoad.store,
-            profileLoad.cancel,
+          loadVisibleProfiles(config, query, active, (ids, fetchProfiles) =>
+            refreshAccountProfiles({ ids }, active, fetchProfiles),
           ),
         signal,
       );

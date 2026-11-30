@@ -941,20 +941,22 @@ test.each(["failure", "abort", "close"] as const)(
     const reason = new Error("read stopped");
     ipc.mockResolvedValueOnce(10);
     let done!: () => void;
-    const load = vi.spyOn(profiles, "loadVisibleProfiles").mockImplementation(
-      () =>
-        new Promise((resolve, reject) => {
-          done = () =>
-            outcome === "failure"
-              ? reject(reason)
-              : resolve([
-                  channelProfile({ id: "a".repeat(26), username: "ann" }),
-                ]);
-        }),
-    );
+    const id = "a".repeat(26);
+    const load = vi
+      .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+      .mockImplementation(async () => ({
+        raw: new Response(),
+        value: () =>
+          new Promise((resolve, reject) => {
+            done = () =>
+              outcome === "failure"
+                ? reject(reason)
+                : resolve([{ id, username: "ann" }]);
+          }),
+      }));
     try {
       const refresh = account.refreshSavedProfiles(
-        { ids: ["a".repeat(26)], usernames: [] },
+        { ids: [id], usernames: [] },
         controller.signal,
       );
       await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
@@ -1050,12 +1052,13 @@ test("reports a native write failure and cancellation after a committed profile 
     "https://chat.example.test",
     "u".repeat(26),
   );
-  const record = channelProfile({ id: "a".repeat(26), username: "ann" });
+  const person = { id: "a".repeat(26), username: "ann" };
+  const record = channelProfile(person);
   const confirmed = { ...record, nameObservation: "12" };
   const query = { ids: [record.id], usernames: [] };
   const load = vi
-    .spyOn(profiles, "loadVisibleProfiles")
-    .mockResolvedValue([record]);
+    .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+    .mockResolvedValue({ raw: new Response(), value: async () => [person] });
   try {
     ipc.mockResolvedValueOnce(10).mockResolvedValueOnce([confirmed]);
     await expect(account.refreshSavedProfiles(query)).resolves.toEqual([
@@ -1366,6 +1369,7 @@ test("opens a native account by installation and user ID", async () => {
     "searchMentionGroups",
     "selectJoinedTeam",
     "selectSidebarChannel",
+    "setOwnPostReminder",
     "setPostPinned",
     "setPostSaved",
     "setThreadFollowing",
@@ -3862,8 +3866,21 @@ test("publishes a complete profile batch against the requested ID scope, indepen
   ipc
     .mockResolvedValueOnce(9)
     .mockResolvedValueOnce(33)
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce(34)
     .mockResolvedValueOnce([]);
-  const read = vi.spyOn(profiles, "loadVisibleProfiles").mockResolvedValue([]);
+  const read = vi
+    .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+    .mockResolvedValue({
+      raw: new Response(),
+      value: async () => [],
+    });
+  const readNames = vi
+    .spyOn(UsersApi.prototype, "getUsersByUsernamesRaw")
+    .mockResolvedValue({
+      raw: new Response(),
+      value: async () => [],
+    });
   try {
     const account = await openAccountRestConnection(
       "https://chat.example.test",
@@ -3873,8 +3890,11 @@ test("publishes a complete profile batch against the requested ID scope, indepen
     expect(ipc.mock.calls.slice(1)).toEqual([
       ["begin_channel_profile_load", { rid: 9, ids: [id] }],
       ["store_channel_profiles", { rid: 9, load: 33, profiles: [] }],
+      ["begin_channel_profile_load", { rid: 9, ids: [] }],
+      ["store_channel_profiles", { rid: 9, load: 34, profiles: [] }],
     ]);
   } finally {
     read.mockRestore();
+    readNames.mockRestore();
   }
 });
