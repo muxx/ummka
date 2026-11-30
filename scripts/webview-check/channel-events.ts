@@ -5,6 +5,22 @@ import type { openAccountRestConnection } from "../../src/mattermost/native-rest
 type Account = Awaited<ReturnType<typeof openAccountRestConnection>>;
 const channelId = "b".repeat(26);
 const firstPost = "1".padStart(26, "0");
+const expectedReplay = [
+  { kind: "edited", id: 1 },
+  {
+    kind: "created",
+    id: 2,
+    audience: { mentioned: null, following: true },
+  },
+  { kind: "edited", id: 2 },
+  { kind: "deleted", id: 2 },
+  { kind: "created", id: 5, audience: { mentioned: true, following: false } },
+  { kind: "created", id: 6, audience: { mentioned: false, following: false } },
+  ...Array.from({ length: 33 }, (_, index) => ({
+    kind: "edited",
+    id: index + 8,
+  })),
+];
 type Write = { kind: "applied" | "superseded" };
 
 async function begin(account: Account) {
@@ -63,7 +79,10 @@ async function remove(
 
 function checkAddress(change: ChannelPostChange) {
   if (
-    Object.keys(change).sort().join() !== "channelId,kind,postId,rootId" ||
+    Object.keys(change).sort().join() !==
+      (change.kind === "created"
+        ? "audience,channelId,kind,postId,rootId"
+        : "channelId,kind,postId,rootId") ||
     change.channelId !== channelId ||
     change.rootId !== null
   )
@@ -99,7 +118,7 @@ export async function checkWindowEvents(
     });
     window.dispatchEvent(new Event(online ? "online" : "offline"));
   }
-  const ids: string[] = [];
+  let replayedCount = 0;
   let largest = 0,
     applying = false,
     first = true,
@@ -109,7 +128,7 @@ export async function checkWindowEvents(
     applying = true;
     try {
       if (notice.kind === "reconcile") {
-        if (ids.length !== 40 || reconciled)
+        if (replayedCount !== expectedReplay.length || reconciled)
           throw Error("misplaced reconciliation");
         reconciled = true;
         return;
@@ -133,17 +152,33 @@ export async function checkWindowEvents(
           return;
         }
         if (reconciled) {
-          if (change.kind !== "deleted" || ids.length !== 40 || largest < 2)
+          if (
+            change.kind !== "deleted" ||
+            replayedCount !== expectedReplay.length ||
+            largest < 2
+          )
             throw Error("missing batched edits or deletion");
           await remove(account, change, "z".repeat(26));
           throw Error("The invalid SQLite history write was accepted");
         }
+        const expected = expectedReplay[replayedCount++];
         if (
-          change.kind !== "edited" ||
-          change.postId !== String(ids.length + 1).padStart(26, "0")
+          !expected ||
+          change.kind !== expected.kind ||
+          change.postId !== String(expected.id).padStart(26, "0")
         )
-          throw Error("lost or duplicate replayed post");
-        ids.push(change.postId);
+          throw Error("lost, unordered or duplicate replayed post");
+        if (change.kind === "created") {
+          const audience = "audience" in expected ? expected.audience : null;
+          if (
+            !audience ||
+            Object.keys(change.audience).sort().join() !==
+              "following,mentioned" ||
+            change.audience.mentioned !== audience.mentioned ||
+            change.audience.following !== audience.following
+          )
+            throw Error("wrong signed recipient audience");
+        }
       }
     } finally {
       applying = false;
