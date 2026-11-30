@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
-import { reminderReceiptScenario as fixture } from "../webview-check/reminder-receipts.ts";
+import { reminderReceiptScenario as fixture } from "../webview-check/reminder-receipt-data.ts";
 import { eventTextFrame, upgradeEventSocket } from "./event-socket.ts";
 
 const ownerQueue = "a".repeat(26);
