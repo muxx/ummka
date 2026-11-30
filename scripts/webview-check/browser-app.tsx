@@ -551,7 +551,9 @@ async function checkBrowserSearchAndChannels(
   flushSync(() => document.activeElement?.dispatchEvent(shortcut));
   if (
     !shortcut.defaultPrevented ||
-    !controls.queryByText("This is the first result.") ||
+    !controls.queryByText("This is the first result.", {
+      selector: "[role=status]",
+    }) ||
     !addressedThread.isConnected
   )
     throw Error(
