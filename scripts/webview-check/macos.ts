@@ -306,6 +306,20 @@ export async function checkMacWebview(
       workspaceBackOnly ? 30_000 : undefined,
     );
     if (workspaceBackOnly) return;
+    for (const scenario of [
+      "formatting-preferences",
+      "formatting-preferences-cold",
+    ]) {
+      await launch(
+        scenario,
+        {
+          ...env,
+          UMMKA_CHECK_KEY_INPUT: "1",
+          UMMKA_CHECK_SCENARIO: scenario,
+        },
+        fixture,
+      );
+    }
     const posts = postLinks(ports[0]);
     await checkMacSystemLinks(dir, env, {
       posts,

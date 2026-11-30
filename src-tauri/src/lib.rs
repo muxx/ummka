@@ -326,6 +326,8 @@ pub fn run() {
                         scenario.as_str(),
                         "formatting-320"
                             | "formatting-820"
+                            | "formatting-preferences"
+                            | "formatting-preferences-cold"
                             | "workspace-back"
                             | "thread-inbox"
                             | "external-handoff"
