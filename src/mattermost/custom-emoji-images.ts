@@ -8,6 +8,12 @@ type ImageRequest = {
   result: Promise<CustomEmojiImage>;
   readers: number;
 };
+type StoredImage = {
+  image: Blob;
+  cached: boolean;
+  readers: number;
+  url?: string;
+};
 
 const maxImages = 64;
 const maxBytes = 4 * 1024 * 1024;
@@ -17,11 +23,18 @@ export function shareCustomEmojiImages(
   lifetime: AbortSignal,
 ) {
   const pending = new Map<string, ImageRequest>();
-  const ready = new Map<string, Blob>();
+  const ready = new Map<string, StoredImage>();
+  const urls = new Set<StoredImage>();
   let bytes = 0;
+  function revoke(image: StoredImage) {
+    if (image.url) URL.revokeObjectURL(image.url);
+    image.url = undefined;
+    urls.delete(image);
+  }
   lifetime.addEventListener(
     "abort",
     () => {
+      for (const image of urls) revoke(image);
       ready.clear();
       bytes = 0;
       for (const { owner } of pending.values()) owner.abort(lifetime.reason);
@@ -35,10 +48,13 @@ export function shareCustomEmojiImages(
     while (ready.size >= maxImages || bytes + image.size > maxBytes) {
       const oldest = ready.entries().next().value;
       if (!oldest) break;
-      ready.delete(oldest[0]);
-      bytes -= oldest[1].size;
+      const [id, stored] = oldest;
+      ready.delete(id);
+      bytes -= stored.image.size;
+      stored.cached = false;
+      if (!stored.readers) revoke(stored);
     }
-    ready.set(id, image);
+    ready.set(id, { image, cached: true, readers: 0 });
     bytes += image.size;
   }
 
@@ -61,18 +77,41 @@ export function shareCustomEmojiImages(
     return entry;
   }
 
-  return async (
-    id: string,
-    signal?: AbortSignal,
-  ): Promise<CustomEmojiImage> => {
-    const active = signal ? AbortSignal.any([lifetime, signal]) : lifetime;
-    active.throwIfAborted();
-    const cached = ready.get(id);
+  function cachedImage(id: string) {
+    const cached = lifetime.aborted ? undefined : ready.get(id);
     if (cached) {
       ready.delete(id);
       ready.set(id, cached);
-      return { kind: "found", image: cached };
     }
+    return cached;
+  }
+
+  function borrow(id: string) {
+    const cached = cachedImage(id);
+    if (!cached) return;
+    cached.url ??= URL.createObjectURL(cached.image);
+    urls.add(cached);
+    cached.readers++;
+    let active = true;
+    return {
+      url: cached.url,
+      release() {
+        if (!active) return;
+        active = false;
+        cached.readers--;
+        if (!cached.cached && !cached.readers) revoke(cached);
+      },
+    };
+  }
+
+  async function readShared(
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<CustomEmojiImage> {
+    const active = signal ? AbortSignal.any([lifetime, signal]) : lifetime;
+    active.throwIfAborted();
+    const cached = cachedImage(id);
+    if (cached) return { kind: "found", image: cached.image };
 
     const entry = pending.get(id) ?? request(id);
     entry.readers++;
@@ -104,5 +143,7 @@ export function shareCustomEmojiImages(
       active.removeEventListener("abort", abort);
       release();
     }
-  };
+  }
+
+  return Object.assign(readShared, { borrow });
 }

@@ -1221,6 +1221,7 @@ export async function openAccountRestConnection(
     readCustomEmojiImage(id: string, signal?: AbortSignal) {
       return readWhileOpen(() => readOwnedEmojiImage(id, signal), signal);
     },
+    borrowCustomEmojiImage: readOwnedEmojiImage.borrow,
     openRecipientConversation(
       recipientIds: readonly string[],
       signal?: AbortSignal,
