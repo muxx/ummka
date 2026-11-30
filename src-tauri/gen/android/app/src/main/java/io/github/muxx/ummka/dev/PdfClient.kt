@@ -18,8 +18,8 @@ import org.json.JSONObject
 class PdfClient(private val context: Context) {
     fun open(fd: Int): PdfBinding = PdfBinding(context).also { it.open(fd) }
 
-    fun image(fd: Int, width: Int, height: Int, output: Int): String =
-        PdfBinding(context).renderImage(fd, width, height, output)
+    fun image(fd: Int, width: Int, height: Int, output: Int, card: Boolean = false): String =
+        PdfBinding(context).renderImage(fd, width, height, output, card)
 }
 
 @Keep
@@ -51,12 +51,12 @@ class PdfBinding(private val context: Context) : ServiceConnection {
         if (failure != null) close()
     }
 
-    internal fun renderImage(fd: Int, width: Int, height: Int, output: Int): String {
+    internal fun renderImage(fd: Int, width: Int, height: Int, output: Int, card: Boolean): String {
         try {
             val error = withReader { reader ->
                 ParcelFileDescriptor.fromFd(fd).use { source ->
                     ParcelFileDescriptor.fromFd(output).use { sink ->
-                        reader.image(source, width, height, sink)?.let { fixedReason(it) }
+                        reader.image(source, width, height, sink, card)?.let { fixedReason(it) }
                     }
                 }
             }

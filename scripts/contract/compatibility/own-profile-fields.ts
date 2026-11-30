@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { patchOwnProfileFields } from "../../../src/mattermost/own-profile-fields.ts";
+import {
+  type Configuration,
+  ResponseError,
+  type User,
+  UsersApi,
+} from "../../../vendor/mattermost/index.js";
+
+const providerConflict =
+  "api.user.patch_user.login_provider_attribute_set.app_error";
+const fields = ({
+  firstName,
+  lastName,
+  nickname,
+  position,
+}: Pick<User, "firstName" | "lastName" | "nickname" | "position">) => ({
+  firstName: firstName ?? "",
+  lastName: lastName ?? "",
+  nickname: nickname ?? "",
+  position: position ?? "",
+});
+
+export async function checkOwnProfileFields(
+  config: Configuration,
+  id: string,
+  version: string,
+) {
+  const user = new UsersApi(config);
+  const read = () => user.getUser({ userId: "me" });
+  const original = await read();
+  assert.equal(original.id, id);
+  const before = fields(original);
+  let expected = before;
+  try {
+    for (const patch of [
+      { nickname: "Связь", position: "Инженер" },
+      { firstName: "Алёна" },
+      { lastName: "Северова" },
+      { nickname: "" },
+    ]) {
+      const confirmed = await patchOwnProfileFields(config, id, patch);
+      expected = { ...expected, ...patch };
+      assert.equal(confirmed.id, id);
+      assert.deepEqual(fields(confirmed), expected);
+      const current = await read();
+      assert.equal(current.id, id);
+      assert.deepEqual(fields(current), expected);
+      assert.equal(current.username, original.username);
+      assert.equal(current.email, original.email);
+      assert.equal(current.authService, original.authService);
+    }
+  } finally {
+    await patchOwnProfileFields(config, id, before);
+  }
+  console.log(
+    `Mattermost ${version} verified the generated signed self patch, four independent fields, explicit empty string and exact account readback.`,
+  );
+}
+
+export async function checkProviderOwnProfileFields(
+  config: Configuration,
+  original: User,
+  version: string,
+) {
+  assert.ok(original.id);
+  const { id } = original;
+  const actor = new UsersApi(config);
+  const before = fields(original);
+  const refused = await patchOwnProfileFields(config, id, {
+    firstName: `${before.firstName} changed`,
+    nickname: "Would change on a partial refusal",
+  }).catch((error: unknown) => error);
+  assert.ok(refused instanceof ResponseError);
+  assert.equal(refused.response.status, 409);
+  assert.equal((await refused.response.json()).id, providerConflict);
+  assert.deepEqual(fields(await actor.getUser({ userId: "me" })), before);
+  const patch = { nickname: "Утро", position: "Дежурный" };
+  try {
+    const changed = await patchOwnProfileFields(config, id, patch);
+    assert.deepEqual(fields(changed), { ...before, ...patch });
+    assert.deepEqual(fields(await actor.getUser({ userId: "me" })), {
+      ...before,
+      ...patch,
+    });
+  } finally {
+    await patchOwnProfileFields(config, id, {
+      nickname: before.nickname,
+      position: before.position,
+    });
+  }
+  console.log(
+    `Mattermost ${version} preserved the GitLab provider 409 identifier and still allowed nickname and position in a separate explicit patch.`,
+  );
+}

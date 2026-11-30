@@ -325,6 +325,7 @@ export function webviewServers(
     "thread",
     "reopened",
     "channel-menu",
+    "notification-sound",
     "notifications",
     "info-notifications",
     "info-panel",
@@ -458,7 +459,7 @@ export function webviewServers(
   let groupVisibilityReads = 0;
   const liveVisibility: WorkspaceFixtureState = {};
   const systemVisibility: WorkspaceFixtureState = {};
-  let presenceBack = false;
+  const presenceBack: string[] = [];
   const collections = collectionFixture(channelId, userId);
   const teamReads = new Map<
     string,
@@ -2596,9 +2597,12 @@ export function webviewServers(
           JSON.stringify({
             channel_id: notificationRoom,
             user_id: "f".repeat(26),
-            notify_props: visits.includes("notification-save")
-              ? { push: "none" }
-              : {},
+            notify_props: {
+              desktop_notification_sound: "Starling",
+              ...(visits.includes("notification-save")
+                ? { push: "none", desktop_sound: "off" }
+                : { desktop_sound: "on" }),
+            },
           }),
         );
       } else {
@@ -2607,6 +2611,7 @@ export function webviewServers(
         for await (const chunk of req) body.push(chunk);
         assert.deepEqual(JSON.parse(Buffer.concat(body).toString()), {
           push: "none",
+          desktop_sound: "off",
         });
         const retry = visits.includes("notification-reject");
         assert(!visits.includes("notification-save"));
@@ -2683,6 +2688,7 @@ export function webviewServers(
         workspace !== "live-own-presence" &&
         workspace !== "live-own-presence-write" &&
         workspace !== "live-own-presence-readback" &&
+        workspace !== "live-own-presence-dnd" &&
         (workspace !== "info-channel-members" || !visits.includes(workspace))
       )
         visits.push(workspace);
@@ -3582,9 +3588,10 @@ export function webviewServers(
       searchStep = null;
       visits.push(step);
     } else if (step === "presence-back") {
-      assert(pressWorkspaceBack && !presenceBack);
+      assert(pressWorkspaceBack);
+      assert.equal(name, ["options", "warning", "form"][presenceBack.length]);
       if (!(await press(pressWorkspaceBack))) return;
-      presenceBack = true;
+      presenceBack.push(name);
     } else if (step === "search-result-back") {
       const marker = "android-" + step;
       assert(
@@ -3996,12 +4003,12 @@ export function webviewServers(
       );
       emojiCatalog.verify();
       originalAcquisition.verify(platform);
-      assert.equal(liveVisibility.ownPresence, "away");
+      assert.equal(liveVisibility.ownPresence, "dnd");
       assert(
         liveVisibility.checkedOwnPresence,
         "Missing signed owner-only presence readback",
       );
-      assert(presenceBack, "Missing native presence duration Back");
+      assert.deepEqual(presenceBack, ["options", "warning", "form"]);
       assert.deepEqual(originalRestartRequests, [
         ...(platform === "android" ? [originalRestartPolicy] : []),
         originalRestartFile,

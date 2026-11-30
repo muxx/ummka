@@ -83,6 +83,7 @@ import {
 import { correctPostSearchResults } from "./post-search-corrections.ts";
 import {
   correctDmCapability,
+  correctOwnProfilePatch,
   correctProfileImage,
   correctProfileTimezone,
   correctUserProfile,
@@ -144,10 +145,10 @@ function checkRequestBody(
       throw new Error(`Unexpected request body on ${id}`);
     return;
   }
-  if (kind !== "json" && kind !== "multipart")
+  if (kind !== "json" && kind !== "multipart" && kind !== "ownProfilePatch")
     throw new Error(`Unsupported catalog body on ${id}`);
   const mediaType =
-    kind === "json" ? "application/json" : "multipart/form-data";
+    kind === "multipart" ? "multipart/form-data" : "application/json";
   const body = object(operation.requestBody, `${id} requestBody`);
   const content = object(body.content, `${id} requestBody.content`);
   if (
@@ -663,6 +664,12 @@ export function buildSpecification(
       paths[path][method] = correctDmCapability(
         operation,
         read("sharedchannels.yaml"),
+        path,
+      );
+    else if (id === "PatchUser")
+      paths[path][method] = correctOwnProfilePatch(
+        operation,
+        read("users-12.1.0.yaml"),
         path,
       );
     else if (id === "GetProfileImage")

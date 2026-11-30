@@ -1,4 +1,4 @@
-use super::{Page, PageSize, PdfError, Region, raster};
+use super::{CardFrame, Page, PageSize, PdfError, Region, raster};
 use std::{ffi::c_void, fs::File, os::fd::AsRawFd, ptr::NonNull};
 
 unsafe extern "C" {
@@ -21,7 +21,7 @@ unsafe extern "C" {
         height: i32,
         fd: i32,
     ) -> i32;
-    fn ummka_render_image(fd: i32, width: i32, height: i32, output: i32) -> i32;
+    fn ummka_render_image(fd: i32, width: i32, height: i32, output: i32, card: bool) -> i32;
     fn ummka_pdf_free_text(text: *mut u8);
     fn ummka_pdf_close(handle: *mut c_void);
 }
@@ -42,7 +42,21 @@ fn status(value: i32) -> Result<(), PdfError> {
 pub(crate) fn image_pixels(file: File, width: i32, height: i32) -> Result<Vec<u8>, PdfError> {
     raster::receive_image(width, height, |output| {
         // The synchronous XPC call duplicates both live descriptors.
-        status(unsafe { ummka_render_image(file.as_raw_fd(), width, height, output.as_raw_fd()) })
+        status(unsafe {
+            ummka_render_image(file.as_raw_fd(), width, height, output.as_raw_fd(), false)
+        })
+    })
+}
+
+pub(crate) fn card_image_pixels(
+    file: File,
+    width: i32,
+    height: i32,
+) -> Result<CardFrame, PdfError> {
+    raster::receive_card_image(width, height, |output| {
+        status(unsafe {
+            ummka_render_image(file.as_raw_fd(), width, height, output.as_raw_fd(), true)
+        })
     })
 }
 

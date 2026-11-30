@@ -1,4 +1,5 @@
 import { type RefObject, useId, useRef } from "react";
+import { WindowSelect } from "../controls/WindowSelect.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { notificationCopy } from "./channel-notification-copy.ts";
 import type { ChannelNotificationForm } from "./channel-notification-form.ts";
@@ -9,12 +10,14 @@ type FormProps = {
   language: EntryLanguage;
   group: boolean;
   collapsed: boolean;
+  busy: boolean;
   groupDefaults: { desktop?: string; push?: string };
   changed: () => void;
   play: (sound: (typeof notificationSounds)[number] | "off") => void;
 };
 type Text = typeof notificationCopy.ru;
 const levels = ["all", "mention", "none"] as const;
+const soundIds = ["off", ...notificationSounds] as const;
 function label(labels: Record<string, string>, value: string) {
   return Object.hasOwn(labels, value) ? labels[value] : value;
 }
@@ -59,6 +62,7 @@ function DeviceSection({
   group,
   groupDefaults,
   collapsed,
+  busy,
   changed,
   play,
 }: FormProps & { device: "desktop" | "push" }) {
@@ -74,6 +78,18 @@ function DeviceSection({
     (!replies || threads.inherited) &&
     (!audible || sound.inherited);
   const own = group ? t.ownGroup : t.ownChannel;
+  const sounds: { value: string; label: string; disabledReason?: string }[] =
+    soundIds.map((value) => ({
+      value,
+      label:
+        value === sound.account
+          ? `${t.sounds[value]} (${t.inherited})`
+          : t.sounds[value],
+    }));
+  for (const value of new Set([sound.value, sound.account])) {
+    if (!sounds.some((option) => option.value === value))
+      sounds.push({ value, label: value, disabledReason: t.soundUnavailable });
+  }
   let status = t.follows;
   if (inherited && group && groupDefaults[device] === "mention")
     status += ` ${t.groupRule}`;
@@ -184,47 +200,23 @@ function DeviceSection({
         </div>
       )}
       {audible && (
-        <label className="notify-sound">
-          <span>{t.sound}</span>
-          <span className="notify-select">
-            <select
-              aria-describedby={title}
-              value={sound.value}
-              onChange={(event) => {
-                const name = event.target.value;
-                const selected = ["off" as const, ...notificationSounds].find(
-                  (value) => value === name,
-                );
-                if (!selected) return;
-                form.setSound(selected);
-                changed();
-                play(selected);
-              }}
-            >
-              {!["off", ...notificationSounds].includes(sound.value) && (
-                <option disabled value={sound.value}>
-                  {sound.value}
-                </option>
-              )}
-              {(["off", ...notificationSounds] as const).map((value) => (
-                <option key={value} value={value}>
-                  {t.sounds[value]}
-                  {value === sound.account ? ` (${t.inherited})` : ""}
-                </option>
-              ))}
-            </select>
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 20 20"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-            >
-              <path d="m5 8 5 5 5-5" />
-            </svg>
-          </span>
+        <div className={sound.inherited ? "notify-sound" : "notify-sound own"}>
+          <WindowSelect
+            label={t.sound}
+            value={sound.value}
+            options={sounds}
+            describedBy={title}
+            disabled={busy}
+            onChange={(selected) => {
+              const known = soundIds.find((value) => value === selected);
+              if (!known) return;
+              form.setSound(known);
+              changed();
+              play(known);
+            }}
+          />
           {sound.inherited ? <b>{t.inherited}</b> : <em>{t.own}</em>}
-        </label>
+        </div>
       )}
     </fieldset>
   );

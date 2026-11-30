@@ -162,6 +162,39 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn signed_profile_conflict_keeps_the_mattermost_error_identifier() {
+        use serde_json::json;
+
+        let sessions = crate::sessions::AccountSessions::default();
+        let base = "https://chat.example.test";
+        let user = "u".repeat(26);
+        let credential = "synthetic-account";
+        sessions.activate(base, &user, credential).await.unwrap();
+        let account = sessions.restore(base, &user).await.unwrap();
+        let token = SessionToken::new(credential).unwrap();
+        for id in [
+            "api.user.patch_user.login_provider_attribute_set.app_error",
+            "api.user.patch_user.profile_field_locked.app_error",
+        ] {
+            let upstream = json!({"id": id, "status_code": 409, "message": credential});
+            let response = tauri::http::Response::builder()
+                .status(409)
+                .body(serde_json::to_vec(&upstream).unwrap())
+                .unwrap();
+            let (head, mut body) = split(
+                Response::from(response),
+                Some((&account, &token)),
+                ErrorBodyPolicy::PublicError,
+            );
+            assert_eq!(head.status, 409);
+            let public: serde_json::Value =
+                serde_json::from_slice(&body.next().await.unwrap()).unwrap();
+            assert_eq!(public, json!({"status_code": 409, "id": id}));
+            assert!(body.next().await.unwrap().is_empty());
+        }
+    }
+
     #[test]
     fn ipc_response_hides_all_values_of_session_headers() {
         let mut response = tauri::http::Response::builder()

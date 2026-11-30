@@ -99,13 +99,13 @@ void ummka_pdf_close(void *handle) {
     }
 }
 
-int32_t ummka_render_image(int fd, int32_t width, int32_t height, int output_fd) {
+int32_t ummka_render_image(int fd, int32_t width, int32_t height, int output_fd, bool card) {
     @autoreleasepool {
         NSXPCConnection *connection = connectReader();
         NSFileHandle *source = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:NO];
         NSFileHandle *output = [[NSFileHandle alloc] initWithFileDescriptor:output_fd closeOnDealloc:NO];
         __block UmmkaPdfStatus status = UmmkaPdfClosed;
-        [proxy(connection) renderImage:source maxWidth:width maxHeight:height output:output
+        [proxy(connection) renderImage:source maxWidth:width maxHeight:height card:card output:output
                                 reply:^(UmmkaPdfStatus code) { status = code; }];
         [connection invalidate];
         return status;

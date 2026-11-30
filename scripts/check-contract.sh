@@ -160,6 +160,13 @@ users.getUsers({page: "0"});
 (await users.getUsersByUsernames({ requestBody: ["ada"] })) satisfies User[];
 (await users.getUserByUsername({ username: "fixture:remote" })) satisfies User;
 (await users.getUserByEmail({ email: "fixture+dm@example.test" })) satisfies User;
+(await users.patchUser({ userId: "me", patchUserRequest: { firstName: "Ada", lastName: "", nickname: "", position: "" } })) satisfies User;
+// @ts-expect-error The write is bound to the signed owner.
+users.patchUser({ userId: "another-user", patchUserRequest: { firstName: "Ada" } });
+// @ts-expect-error The user's login and other account fields have independent operations.
+users.patchUser({ userId: "me", patchUserRequest: { username: "another-login" } });
+// @ts-expect-error Only strings, including the empty string, may be written.
+users.patchUser({ userId: "me", patchUserRequest: { nickname: null } });
 // @ts-expect-error An exact lookup needs its path identifier.
 users.getUserByUsername({});
 // @ts-expect-error The email path parameter is a string.

@@ -41,6 +41,26 @@ allprojects {
             }
             filter { includeGroup("org.rustls") }
         }
+        exclusiveContent {
+            forRepository {
+                ivy {
+                    url = uri("https://codeload.github.com/webmproject/libwebp/tar.gz")
+                    patternLayout { artifact("[revision]") }
+                    metadataSources { artifact() }
+                }
+            }
+            filter { includeModule("webmproject.libwebp", "libwebp") }
+        }
+        exclusiveContent {
+            forRepository {
+                ivy {
+                    url = uri("https://skia.googlesource.com/skia/+archive")
+                    patternLayout { artifact("[revision]/modules/[module].[ext]") }
+                    metadataSources { artifact() }
+                }
+            }
+            filter { includeModule("skia.skcms", "skcms") }
+        }
     }
 }
 

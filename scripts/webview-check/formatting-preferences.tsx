@@ -233,7 +233,9 @@ export async function checkDesktopFormattingPreferences(
         await assertDisconnected(signedOwner);
         await assertDisconnected(signedPeer);
         await panel(field, false);
-        await ui.findByText("Offline · Saved on this device");
+        await ui.findByText("Offline · Saved on this device", {
+          selector: '[role="status"]',
+        });
         await restoredDraft(field);
         const { reply } = await townThread();
         await panel(reply, true);
@@ -306,7 +308,9 @@ export async function checkDesktopFormattingPreferences(
       flushSync(() => window.dispatchEvent(new Event("offline")));
       await assertDisconnected(signedOwner);
       await assertDisconnected(signedPeer);
-      await ui.findByText("Offline · Saved on this device");
+      await ui.findByText("Offline · Saved on this device", {
+        selector: '[role="status"]',
+      });
       click(format);
       await controls(current).ui.findByText(
         "The formatting preference cannot be changed offline",

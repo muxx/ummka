@@ -156,7 +156,7 @@ function postList(
 export type WorkspaceFixtureState = {
   selfOpenedAt?: string;
   groupOpenedAt?: string;
-  ownPresence?: "away";
+  ownPresence?: "away" | "dnd";
   favoriteWrites?: number;
   customCategoryWrites?: number;
   customCategoryPresent?: boolean;
@@ -779,11 +779,21 @@ export async function respondToWorkspace(
     assert.equal(req.headers.cookie, undefined);
     assert.equal(req.headers["content-type"], "application/json");
     assert.equal(url.search, "");
-    assert.equal(visible.ownPresence, undefined);
-    assert.deepEqual(await readJson(req), { user_id: member, status: "away" });
-    visible.ownPresence = "away";
-    truncateStatusAcknowledgement(res);
-    return "live-own-presence-write";
+    const body = await readJson(req);
+    if (visible.ownPresence === undefined) {
+      assert.deepEqual(body, { user_id: member, status: "away" });
+      visible.ownPresence = "away";
+      truncateStatusAcknowledgement(res);
+      return "live-own-presence-write";
+    }
+    assert.equal(visible.ownPresence, "away");
+    assert.equal(visible.checkedOwnPresence, true);
+    assert.deepEqual(body, { user_id: member, status: "dnd", dnd_end_time: 0 });
+    visible.ownPresence = "dnd";
+    return json(
+      { ...body, manual: true, last_activity_at: 0 },
+      "live-own-presence-dnd",
+    );
   }
   if (
     visible &&
