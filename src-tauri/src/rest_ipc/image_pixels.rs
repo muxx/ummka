@@ -42,6 +42,12 @@ pub(crate) enum Access {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum ImageError {
     Closed,
+    #[cfg(any(target_os = "macos", target_os = "android"))]
+    Cancelled,
+    #[cfg(any(target_os = "macos", target_os = "android"))]
+    Superseded,
+    #[cfg(any(target_os = "macos", target_os = "android"))]
+    Unavailable,
     Invalid,
     Bounds,
     Storage,
@@ -111,11 +117,28 @@ impl From<PdfError> for ImageError {
     }
 }
 
-struct Pending {
-    cancel: CancellationToken,
+pub(super) struct ImageOperation {
+    pub(super) cancel: CancellationToken,
     started: AtomicBool,
 }
-impl Resource for Pending {}
+
+impl ImageOperation {
+    pub(super) fn new(owner: &CancellationToken) -> Self {
+        Self {
+            cancel: owner.child_token(),
+            started: AtomicBool::new(false),
+        }
+    }
+
+    pub(super) fn start(&self) -> Result<(), ImageError> {
+        if self.started.swap(true, Ordering::AcqRel) {
+            return Err(ImageError::Closed);
+        }
+        Ok(())
+    }
+}
+
+impl Resource for ImageOperation {}
 
 #[tauri::command]
 pub(crate) fn prepare_attachment_image<R: Runtime>(
@@ -126,10 +149,9 @@ pub(crate) fn prepare_attachment_image<R: Runtime>(
     if owner.http.account().is_none() {
         return Err(ImageError::Closed);
     }
-    Ok(owner.open_resources()?.add(Pending {
-        cancel: owner.lifetime.child_token(),
-        started: AtomicBool::new(false),
-    }))
+    Ok(owner
+        .open_resources()?
+        .add(ImageOperation::new(&owner.lifetime)))
 }
 
 #[tauri::command]
@@ -139,7 +161,7 @@ pub(crate) fn cancel_attachment_image<R: Runtime>(
     operation: ResourceId,
 ) -> Result<(), ImageError> {
     let owner = session(&webview, rid)?;
-    if let Ok(request) = owner.open_resources()?.take::<Pending>(operation) {
+    if let Ok(request) = owner.open_resources()?.take::<ImageOperation>(operation) {
         request.cancel.cancel();
     }
     Ok(())
@@ -166,11 +188,9 @@ pub(crate) async fn read_attachment_image<R: Runtime>(
     let owner = session(&webview, rid)?;
     let pending = owner
         .open_resources()?
-        .get::<Pending>(operation)
+        .get::<ImageOperation>(operation)
         .map_err(|_| ImageError::Closed)?;
-    if pending.started.swap(true, Ordering::AcqRel) {
-        return Err(ImageError::Closed);
-    }
+    pending.start()?;
     let work = async {
         if !is_mattermost_id(&request.file_id) {
             return Err(ImageError::Invalid);
@@ -203,7 +223,7 @@ pub(crate) async fn read_attachment_image<R: Runtime>(
     let result = while_active(&pending.cancel, work).await;
     let mut resources = owner.open_resources()?;
     resources
-        .take::<Pending>(operation)
+        .take::<ImageOperation>(operation)
         .map_err(|_| ImageError::Closed)?;
     result
 }

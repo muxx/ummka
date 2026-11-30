@@ -136,10 +136,7 @@ async fn check_webp_orientations(directory: &Path, cancel: &CancellationToken) -
 }
 
 #[cfg(target_os = "android")]
-async fn check_webp_posters(
-    seen: &CardImageObservation<'_>,
-    cancel: &CancellationToken,
-) -> Check<()> {
+async fn check_webp_posters(seen: &CardImageObservation, cancel: &CancellationToken) -> Check<()> {
     let offset = seen.raster(image(21), 100, 100, cancel).await?.unwrap();
     sizes(&offset, (48, 24), (48, 24));
     for (x, y) in [(0, 0), (47, 23), (30, 16)] {
@@ -211,6 +208,7 @@ async fn signed_cards(
     let reader = RestConnection::with_client(base, fixture_transport)?
         .for_account(sessions, user.user_id())
         .await?;
+    let reader = std::sync::Arc::new(reader);
     let mut store = reader.open_history(sessions).await?;
     let window = reader
         .card_image_window(sessions, &fixture.channel_id, &fixture.reply_id)

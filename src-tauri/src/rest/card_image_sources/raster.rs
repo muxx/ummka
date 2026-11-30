@@ -78,7 +78,7 @@ impl From<PdfError> for CardImageRasterError {
     }
 }
 
-impl CardImageObservation<'_> {
+impl CardImageObservation {
     /// Produce the bounded first frame from the selected card and occupied place.
     pub async fn raster(
         &self,

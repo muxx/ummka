@@ -123,6 +123,16 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::image_pixels::prepare_attachment_image,
             rest_ipc::image_pixels::read_attachment_image,
             rest_ipc::image_pixels::cancel_attachment_image,
+            #[cfg(any(target_os = "macos", target_os = "android"))]
+            rest_ipc::card_image::open_card_image_view,
+            #[cfg(any(target_os = "macos", target_os = "android"))]
+            rest_ipc::card_image::close_card_image_view,
+            #[cfg(any(target_os = "macos", target_os = "android"))]
+            rest_ipc::card_image::prepare_card_image_frame,
+            #[cfg(any(target_os = "macos", target_os = "android"))]
+            rest_ipc::card_image::read_card_image_frame,
+            #[cfg(any(target_os = "macos", target_os = "android"))]
+            rest_ipc::card_image::cancel_card_image_frame,
             rest_ipc::pdf::open_cached_pdf,
             rest_ipc::pdf::read_cached_pdf_page,
             rest_ipc::pdf::read_cached_pdf_page_size,

@@ -17,6 +17,11 @@ import {
 } from "../../src/mattermost/native-rest.ts";
 import { openChannelNavigation } from "./account-team-window.tsx";
 import { checkArchiveChannelWindow } from "./archive-channel-window.ts";
+import {
+  channelTouchPoint,
+  type NativeTouchPoint,
+  tapChannelControl,
+} from "./channel-fixture-touch.ts";
 import { checkCreateChannelWindow } from "./create-channel-window.ts";
 import { checkEditChannelWindow } from "./edit-channel-window.ts";
 import { fixtureStep } from "./fixture-step.ts";
@@ -37,23 +42,19 @@ async function controlStep(
     | "channel-edit-ime-back"
     | "channel-edit-form-back"
     | "channel-edit-show-keyboard"
+    | "channel-edit-keyboard-ready"
     | "channel-edit-ime-diagnostics"
     | "channel-edit-tap-action"
     | "channel-edit-verify"
     | "channel-archive-back"
     | "channel-archive-release"
     | "channel-archive-verify",
-  field?: HTMLElement,
+  locate?: () => Promise<NativeTouchPoint>,
 ) {
   const control = await openNativeRestConnection(url);
   try {
     const query = new URLSearchParams({ step: name });
-    if (field) {
-      const { left, top, width, height } = field.getBoundingClientRect();
-      const x = Math.round((left + width / 2) * devicePixelRatio);
-      const y = Math.round((top + height / 2) * devicePixelRatio);
-      query.set("point", `${x},${y}`);
-    }
+    if (locate) query.set("point", (await locate()).join(","));
     const result = await control.fetchApi(
       `${control.basePath}/api/v4/system/ping?${query}`,
     );
@@ -222,40 +223,15 @@ export async function checkThreadInboxWindow(url: string) {
     await controlStep(url, "inbox-verify");
   }
 
-  async function tapChannelControl(
-    action: HTMLElement,
-    step:
-      | "directory-create-tap"
-      | "channel-edit-tap-action" = "channel-edit-tap-action",
-  ) {
-    const { left, top, width, height } = action.getBoundingClientRect();
-    if (
-      !action.contains(
-        document.elementFromPoint(left + width / 2, top + height / 2),
-      )
-    )
-      throw Error(`Android cannot tap ${action.textContent}`);
-    let received = false;
-    action.addEventListener(
-      "click",
-      (event) => {
-        received = event.isTrusted;
-      },
-      { once: true },
-    );
-    await controlStep(url, step, action);
-    await waitFor(() => {
-      if (!received) throw Error(`Android did not tap ${action.textContent}`);
-    });
-  }
-
   async function checkCreation() {
     await checkCreateChannelWindow(
       host,
       android
         ? {
             open: (trigger) =>
-              tapChannelControl(trigger, "directory-create-tap"),
+              tapChannelControl(trigger, (locate) =>
+                controlStep(url, "directory-create-tap", locate),
+              ),
             dismissKeyboard: () =>
               controlStep(url, "directory-create-ime-back"),
             back: (layer) =>
@@ -300,36 +276,14 @@ export async function checkThreadInboxWindow(url: string) {
       },
       android
         ? async (name, action) => {
-            const viewport = window.visualViewport;
-            if (!viewport) throw Error("Missing Android visual viewport");
-            let lastGeometry: string | undefined;
             try {
-              await controlStep(url, "channel-edit-show-keyboard", name);
-              await waitFor(
-                () => {
-                  const rect = action.getBoundingClientRect();
-                  const x = rect.x + rect.width / 2,
-                    y = rect.y + rect.height / 2;
-                  const geometry = [
-                    x,
-                    y,
-                    viewport.height,
-                    viewport.offsetTop,
-                  ].join(",");
-                  const stable = lastGeometry === geometry;
-                  lastGeometry = geometry;
-                  if (
-                    !stable ||
-                    viewport.height >= keyboardDownHeight ||
-                    y < viewport.offsetTop ||
-                    y >= viewport.offsetTop + viewport.height ||
-                    !action.contains(document.elementFromPoint(x, y))
-                  )
-                    throw Error(
-                      `Cannot tap ${action.textContent} at ${x},${y} with keyboard, visual viewport ${viewport.offsetTop}+${viewport.height}, keyboard down ${keyboardDownHeight}`,
-                    );
-                },
-                { timeout: 4000 },
+              // The trusted Edit menu activation opens the modal and focuses
+              // its name. A second field tap can race the IME resize.
+              await controlStep(url, "channel-edit-keyboard-ready");
+              await tapChannelControl(
+                action,
+                (locate) => controlStep(url, "channel-edit-tap-action", locate),
+                { field: name, closedHeight: keyboardDownHeight },
               );
             } catch (error) {
               try {
@@ -342,15 +296,24 @@ export async function checkThreadInboxWindow(url: string) {
               }
               throw error;
             }
-            await tapChannelControl(action);
           }
         : undefined,
       android
         ? async (trigger, composer) => {
-            // Open the keyboard in the composer before testing its dismissal via the title.
-            if (composer)
-              await controlStep(url, "channel-edit-show-keyboard", composer);
-            await tapChannelControl(trigger);
+            let keyboard: Parameters<typeof tapChannelControl>[2];
+            if (composer) {
+              const closedHeight = window.visualViewport?.height;
+              if (!closedHeight) throw Error("Missing Android visual viewport");
+              await controlStep(url, "channel-edit-show-keyboard", () =>
+                channelTouchPoint(composer),
+              );
+              keyboard = { field: composer, closedHeight };
+            }
+            await tapChannelControl(
+              trigger,
+              (locate) => controlStep(url, "channel-edit-tap-action", locate),
+              keyboard,
+            );
           }
         : undefined,
     );

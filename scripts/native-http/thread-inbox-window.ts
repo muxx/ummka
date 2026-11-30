@@ -25,6 +25,7 @@ export function threadInboxWindowFixture(
     x: number,
     y: number,
   ) => Promise<void>,
+  editImeDocked: () => Promise<void>,
   inspectEditIme: () => Promise<void>,
 ) {
   const prefix = "/inbox-window/api/v4/",
@@ -221,6 +222,10 @@ export function threadInboxWindowFixture(
           editRequests.filter((step) => step.endsWith("-back")),
           isAndroid() ? ["menu-back", "ime-back", "form-back"] : [],
         );
+        assert.equal(
+          editRequests.filter((step) => step === "keyboard-ready").length,
+          isAndroid() ? 2 : 0,
+        );
         console.log(
           "Authenticated channel edit requests:",
           editRequests.join(", "),
@@ -229,6 +234,10 @@ export function threadInboxWindowFixture(
         assert.ok(isAndroid());
         if (query.step === "channel-edit-ime-diagnostics") {
           await inspectEditIme();
+        } else if (query.step === "channel-edit-keyboard-ready") {
+          assert.equal(query.point, undefined);
+          await editImeDocked();
+          editRequests.push("keyboard-ready");
         } else if (query.step === "channel-edit-ime-back") {
           assert.equal(query.point, undefined);
           await imeBack();
