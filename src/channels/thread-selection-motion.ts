@@ -25,10 +25,13 @@ export function playThreadSelectionMotion(
     node.removeAttribute(marker);
     if (row) node.style.removeProperty("--inbox-selection-offset");
   };
-  const animation = node
-    .getAnimations({ subtree: row })
-    .find((item) => "animationName" in item && item.animationName === name);
-  if (animation) void animation.finished.then(finish, finish);
+  const animations = node
+    .getAnimations({ subtree: true })
+    .filter((item) => "animationName" in item && item.animationName === name);
+  if (animations.length)
+    void Promise.allSettled(animations.map(({ finished }) => finished)).then(
+      finish,
+    );
   else finish();
   return finish;
 }

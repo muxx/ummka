@@ -525,7 +525,7 @@ export function PostCollectionPane({
                       </ProfileAvatar>
                     </span>
                     <span className="collection-content">
-                      <strong className="collection-author">
+                      <strong className="collection-author collection-result__heading">
                         {name || text.member}
                       </strong>
                       {place && (

@@ -629,7 +629,14 @@ function ThreadContent({
   const offset = inboxWindow?.retained
     ? undefined
     : inboxWindow?.selectionOffset;
-  const freshWindow = online && reader.hasReadPage() && root !== null;
+  const hasReplies = state.replies.length > 0;
+  const checkedBoundaries =
+    state.up.status !== "loading" && state.down.status !== "loading";
+  const freshWindow =
+    online &&
+    reader.hasReadPage() &&
+    root !== null &&
+    (hasReplies || checkedBoundaries);
   useLayoutEffect(() => {
     const feed = feedRef.current;
     if (
@@ -640,9 +647,10 @@ function ThreadContent({
     )
       return;
     playedSelectionMotion.current = true;
+    if (!hasReplies) return;
     const direction = offset < 0 ? "down" : offset > 0 ? "up" : "neutral";
     return feed.playSelectionMotion(direction);
-  }, [feedRef, freshWindow, offset]);
+  }, [feedRef, freshWindow, hasReplies, offset]);
   if (inaccessible && !deletedRoot)
     return (
       <p className="timeline-empty" role="alert">

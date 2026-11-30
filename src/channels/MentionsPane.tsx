@@ -259,7 +259,7 @@ export function MentionsPane({
                 </ProfileAvatar>
               </span>
               <span className="mention-result-copy">
-                <strong>
+                <strong className="collection-result__heading">
                   {name} · {channelName(post.channelId) || common.conversation}
                   {post.rootId &&
                     ` · ${common.reply.toLocaleLowerCase(language)}`}

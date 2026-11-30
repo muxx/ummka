@@ -11,3 +11,7 @@
 .collection-result[aria-current="true"] {
   background-color: var(--row-selected);
 }
+
+.collection-result[aria-current="true"] .collection-result__heading {
+  font-weight: 710;
+}

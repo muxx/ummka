@@ -2765,23 +2765,20 @@ test("thread selection motion belongs to the confirmed new window, with a static
     rootId: null,
     post: id === first.id ? first : second,
   }));
-  account.readThreadPage.mockImplementation(async ({ rootId, direction }) => {
+  account.readThreadPage.mockImplementation(async ({ rootId }) => {
     if (rootId === second.id) await pending.promise;
     const source = rootId === first.id ? first : second;
     return {
       kind: "page",
       root: { ...source, rootId: "", messageSource: undefined },
-      replies:
-        direction === "down"
-          ? [
-              {
-                ...reply,
-                channelId: design,
-                rootId,
-                message: `Reply to ${source.id}`,
-              },
-            ]
-          : [],
+      replies: [
+        {
+          ...reply,
+          channelId: design,
+          rootId,
+          message: `Reply to ${source.id}`,
+        },
+      ],
       next: null,
     };
   });
@@ -3731,56 +3728,68 @@ test("a late anchor cannot reopen an editor after another tab has revoked its ro
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
 });
 
-test("an unread thread enters with its first confirmed page while the second boundary is held", async () => {
-  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1180);
-  const connection = mount(true);
-  const source = inboxRow(connection);
-  const older = {
-    ...reply,
-    channelId: design,
-    rootId: source.id,
-    createAt: 199,
-    updateAt: 199,
-    message: "First confirmed page",
-  };
-  const newer = {
-    ...older,
-    id: "y".repeat(26),
-    createAt: 202,
-    updateAt: 202,
-    message: "Second confirmed page",
-  };
-  const second = deferred<void>();
-  connection.readThreadPage.mockImplementation(async ({ direction }) => {
-    if (direction === "down") await second.promise;
-    return {
-      kind: "page",
-      root: { ...source, rootId: "", messageSource: undefined },
-      replies: [direction === "up" ? older : newer],
-      next: null,
+test.each([false, true])(
+  "an unread thread first animates the published replies (empty older page %s)",
+  async (empty) => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1180);
+    const connection = mount(true);
+    const source = inboxRow(connection);
+    const older = {
+      ...reply,
+      channelId: design,
+      rootId: source.id,
+      createAt: 199,
+      updateAt: 199,
+      message: "First confirmed page",
     };
-  });
-  const seen: string[] = [];
-  vi.spyOn(
-    threadSelectionMotion,
-    "playThreadSelectionMotion",
-  ).mockImplementation((node, motion) => {
-    if (motion.kind === "replies") seen.push(node.textContent ?? "");
-  });
-  fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
-  fireEvent.click(
-    await screen.findByRole("button", { name: /Review this build/ }),
-  );
-  const pane = within(
-    await screen.findByRole("complementary", { name: "Thread" }),
-  );
-  await pane.findByText(older.message);
-  expect(pane.queryByText(newer.message)).toBeNull();
-  expect(seen).toEqual([expect.stringContaining(older.message)]);
-  await act(async () => second.resolve());
-  await pane.findByText(newer.message);
-  expect(seen).toHaveLength(1);
-});
+    const newer = {
+      ...older,
+      id: "y".repeat(26),
+      createAt: 202,
+      updateAt: 202,
+      message: "Second confirmed page",
+    };
+    const second = deferred<void>();
+    connection.readThreadPage.mockImplementation(async ({ direction }) => {
+      if (direction === "down") await second.promise;
+      return {
+        kind: "page",
+        root: { ...source, rootId: "", messageSource: undefined },
+        replies: direction === "up" ? (empty ? [] : [older]) : [newer],
+        next: null,
+      };
+    });
+    const seen: string[] = [];
+    vi.spyOn(
+      threadSelectionMotion,
+      "playThreadSelectionMotion",
+    ).mockImplementation((node, motion) => {
+      if (motion.kind === "replies") seen.push(node.textContent ?? "");
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Review this build/ }),
+    );
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    if (empty) {
+      await waitFor(() =>
+        expect(connection.readThreadPage).toHaveBeenCalledTimes(2),
+      );
+      expect(seen).toEqual([]);
+    } else {
+      await pane.findByText(older.message);
+      expect(pane.queryByText(newer.message)).toBeNull();
+      expect(seen).toEqual([expect.stringContaining(older.message)]);
+    }
+    await act(async () => second.resolve());
+    await pane.findByText(newer.message);
+    expect(seen).toEqual([
+      expect.stringContaining(empty ? newer.message : older.message),
+    ]);
+  },
+);
 
 test("a followed thread loaded behind the search dialog stays unread until the reader returns", async () => {
   const connection = mount(true);
