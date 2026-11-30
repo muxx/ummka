@@ -93,6 +93,34 @@ pub(super) async fn check(
             .await;
         assert_eq!(result, Err(expected));
     }
+
+    for (mode, teardown) in [
+        ("activity-consumer-unavailable", false),
+        ("activity-consumer-closed", true),
+    ] {
+        let connection = signed(client, sessions, base, mode).await?;
+        let (owner, active) = EventActivity::new(true);
+        let mut owner = Some(owner);
+        let mut events = connection.account_events()?;
+        let result = events
+            .run_while_active(active, EventSettings::default(), async |_, _| {
+                // Delivery was already polled when the owner released its listener.
+                if teardown {
+                    drop(owner.take());
+                }
+                Err(EventConnectionError::ConsumerUnavailable)
+            })
+            .await;
+        assert!(events.applied.is_none());
+        assert_eq!(
+            result,
+            if teardown {
+                Ok(())
+            } else {
+                Err(EventConnectionError::ConsumerUnavailable)
+            },
+        );
+    }
     let (_owner, inactive) = EventActivity::new(false);
     let url = format!("{base}/Event%20Site//activity");
     let retire = sessions.forget(&url, USER);

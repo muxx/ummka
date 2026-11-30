@@ -7,8 +7,8 @@ export function activityEventsFixture(frame: (text: string) => Buffer) {
   const id = "h".repeat(26);
   let attempts = 0,
     emptyResumes = 0,
-    denied = 0,
-    consumer = 0;
+    denied = 0;
+  const consumers = new Set<string>();
   const events = new EventEmitter();
   const closed = once(events, "closed");
   const hello = {
@@ -55,8 +55,15 @@ export function activityEventsFixture(frame: (text: string) => Buffer) {
         denied++;
         status = "403 Forbidden";
       } else {
-        assert.equal(mode, "activity-consumer");
-        consumer++;
+        assert(
+          [
+            "activity-consumer",
+            "activity-consumer-closed",
+            "activity-consumer-unavailable",
+          ].includes(mode),
+        );
+        assert(!consumers.has(mode));
+        consumers.add(mode);
       }
       if (!status) return false;
       socket.end(
@@ -70,7 +77,7 @@ export function activityEventsFixture(frame: (text: string) => Buffer) {
         socket.end(Buffer.from([0x88, 2, 0x03, 0xe8]));
         return;
       }
-      if (mode === "activity-consumer") {
+      if (consumers.has(mode)) {
         socket.write(frame(JSON.stringify(hello)));
         return;
       }
@@ -83,7 +90,12 @@ export function activityEventsFixture(frame: (text: string) => Buffer) {
     },
     verify() {
       assert.equal(emptyResumes, 18);
-      assert.deepEqual([attempts, denied, consumer], [3, 1, 1]);
+      assert.deepEqual([attempts, denied], [3, 1]);
+      assert.deepEqual([...consumers].sort(), [
+        "activity-consumer",
+        "activity-consumer-closed",
+        "activity-consumer-unavailable",
+      ]);
     },
   };
 }
