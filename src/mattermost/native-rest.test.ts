@@ -1216,6 +1216,7 @@ test("opens a native account by installation and user ID", async () => {
     "refreshVisiblePerson",
     "refreshWorkspaceServerPolicy",
     "rememberRecentEmoji",
+    "rememberRecentManualSchedule",
     "rememberTeamSearch",
     "removeCustomCategory",
     "removeOwnReaction",
@@ -1590,6 +1591,7 @@ test("a directory delivered after the account signs out is discarded", async () 
       preferences: [],
       formattingBarHidden: { post: false, comment: false, edit: false },
       emojiTone: "default",
+      recentSchedule: null,
     });
     await expect(pending).rejects.toBe("cancelled");
     await expect(account.readAccountDirectory()).rejects.toBe("cancelled");
@@ -1607,6 +1609,7 @@ test("a directory delivered after the account signs out is discarded", async () 
         preferences: [],
         formattingBarHidden: { post: false, comment: false, edit: false },
         emojiTone: "1F3FF",
+        recentSchedule: null,
       });
       await expect(next.readAccountDirectory()).resolves.toMatchObject({
         emojiTone: "1F3FF",
@@ -1952,6 +1955,7 @@ test("an aborted directory refresh releases its ticket without publishing teams"
         preferences: [],
         formattingBarHidden: { post: false, comment: false, edit: false },
         emojiTone: "default",
+        recentSchedule: null,
       };
     });
   try {
@@ -1983,6 +1987,7 @@ test("a directory commit notifies only its live account's workspace preference l
     preferences: [],
     formattingBarHidden: { post: false, comment: false, edit: false },
     emojiTone: "default",
+    recentSchedule: null,
   });
   const first = vi.fn();
   const released = vi.fn();
@@ -3358,6 +3363,7 @@ test("fresh composer preferences read only the signed account endpoint and retur
           preferences: {
             formattingBarHidden: { post: true, comment: false, edit: false },
             emojiTone: "1F3FB",
+            recentSchedule: null,
           },
         },
       ],
@@ -3455,7 +3461,7 @@ test("the signed composer reader rejects an abort during native publication even
       expect(ipc).toHaveBeenLastCalledWith("store_composer_preferences_read", {
         rid: 18,
         load: 26,
-        preferences: published,
+        preferences: { ...published, recentSchedule: null },
       }),
     );
     abort.abort(reason);

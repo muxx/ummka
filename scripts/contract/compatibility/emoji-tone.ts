@@ -144,6 +144,7 @@ export async function checkAccountEmojiTone(
     assert.deepEqual(await confirmed(), {
       formattingBarHidden: { post: false, comment: false, edit: false },
       emojiTone: "1F3FD",
+      recentSchedule: null,
     });
     await assert.rejects(
       ownApi.updatePreferences({
