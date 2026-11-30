@@ -222,6 +222,8 @@
   text-align: start;
 }
 .composer-emoji-row .composer-emoji-face {
+  --emoji-optical-square: calc(22em / 24);
+  --emoji-optical-wide: calc(30em / 24);
   display: grid;
   flex: none;
   place-items: center;
@@ -231,6 +233,8 @@
 :where(.composer-emoji-picker[data-compact])
   .composer-emoji-row
   .composer-emoji-face {
+  --emoji-optical-square: calc(26em / 28);
+  --emoji-optical-wide: calc(36em / 28);
   inline-size: 40px;
   block-size: 28px;
 }
@@ -254,12 +258,19 @@
   block-size: 1em;
   object-fit: contain;
 }
-.composer-emoji-row .composer-emoji-image,
-.composer-emoji-row .composer-emoji-image > img {
-  display: block;
+.composer-emoji-row .composer-emoji-image {
+  display: grid;
+  place-items: center;
   inline-size: 100%;
   block-size: 100%;
-  object-position: center;
+}
+.composer-emoji-row .composer-emoji-image > img {
+  inline-size: min(
+    calc(var(--emoji-optical-square) * var(--emoji-fit-width, 0)),
+    var(--emoji-optical-wide),
+    var(--emoji-source-limit, 0px)
+  );
+  block-size: auto;
 }
 .composer-emoji-preview {
   display: flex;

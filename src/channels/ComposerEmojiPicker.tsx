@@ -119,20 +119,24 @@ const labels = {
 function EmojiFace({
   entry,
   account,
+  tile,
 }: {
   entry: EmojiGridEntry;
   account: ComposerEmojiAccount;
+  tile?: boolean;
 }) {
   if (entry.kind === "standard") return entry.glyph;
-  return <ServerEmojiFace account={account} id={entry.id} />;
+  return <ServerEmojiFace account={account} id={entry.id} tile={tile} />;
 }
 
 export function ServerEmojiFace({
   account,
   id,
+  tile,
 }: {
   account: ComposerEmojiAccount;
   id: string;
+  tile?: boolean;
 }) {
   const face = useRef<HTMLSpanElement>(null);
   const [url, setUrl] = useState<string>();
@@ -162,7 +166,30 @@ export function ServerEmojiFace({
   }, [account, id]);
   return (
     <span className="composer-emoji-image" ref={face}>
-      {url && <img alt="" src={url} />}
+      {url && (
+        <img
+          alt=""
+          key={url}
+          src={url}
+          onLoad={
+            tile
+              ? ({ currentTarget: image }) => {
+                  const { naturalWidth, naturalHeight } = image;
+                  if (!naturalWidth || !naturalHeight) return;
+                  const ratio = naturalWidth / naturalHeight;
+                  image.style.setProperty(
+                    "--emoji-fit-width",
+                    String(Math.min(ratio, Math.sqrt(ratio))),
+                  );
+                  image.style.setProperty(
+                    "--emoji-source-limit",
+                    `${2 * naturalWidth}px`,
+                  );
+                }
+              : undefined
+          }
+        />
+      )}
     </span>
   );
 }
@@ -810,7 +837,7 @@ export function ComposerEmojiPicker({
         }}
       >
         <span className="composer-emoji-face" aria-hidden="true">
-          <EmojiFace entry={entry} account={account} />
+          <EmojiFace entry={entry} account={account} tile />
         </span>
         {term && (
           <span className="composer-emoji-names" aria-hidden="true">
