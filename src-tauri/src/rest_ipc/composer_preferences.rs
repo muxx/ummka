@@ -2,7 +2,8 @@ use super::{exchange::ExchangeError, session};
 use crate::{
     history::{
         AccountHistory, ComposerPreferenceChange, ComposerPreferencesLoad, HistoryError,
-        ObservedComposerPreferences, SavedComposerPreferences,
+        ObservedComposerPreferences, RecentSchedule, RecentScheduleAction,
+        SavedComposerPreferences,
     },
     rest::TransportError,
     sessions::AccountSessions,
@@ -14,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 struct ReservedComposerPreference {
     _file: File,
-    change: ComposerPreferenceChange,
+    update: PreferenceUpdate,
     released: CancellationToken,
 }
 
@@ -26,9 +27,26 @@ impl Drop for ReservedComposerPreference {
     }
 }
 
+enum PreferenceUpdate {
+    Regular(ComposerPreferenceChange),
+    Recent(RecentSchedule, RecentScheduleAction),
+}
+
 impl ReservedComposerPreference {
-    fn store(&self, view: &mut AccountHistory) -> Result<(), HistoryError> {
-        view.store_composer_preference(self.change)
+    fn store(
+        &self,
+        view: &mut AccountHistory,
+        observed: Option<RecentSchedule>,
+    ) -> Result<(), HistoryError> {
+        match self.update {
+            PreferenceUpdate::Regular(change) => view.store_composer_preference(change),
+            PreferenceUpdate::Recent(choice, RecentScheduleAction::Write) => {
+                view.settle_recent_schedule(choice, Some(choice))
+            }
+            PreferenceUpdate::Recent(choice, RecentScheduleAction::Check) => {
+                view.settle_recent_schedule(choice, observed)
+            }
+        }
     }
 }
 
@@ -112,39 +130,65 @@ pub(crate) async fn begin_composer_preference_write<R: Runtime>(
             let Some(file) = view.reserve_composer_preference(change)? else {
                 return Ok(None);
             };
-            // Read while the account/key reservation excludes writers in other processes.
-            let superseded = view.recent_schedule_is_superseded(change)?;
-            Ok(Some((file, superseded)))
+            let update = match change {
+                ComposerPreferenceChange::RecentSchedule { choice } => view
+                    .prepare_recent_schedule(Some(choice))?
+                    .map(|(choice, action)| PreferenceUpdate::Recent(choice, action)),
+                ComposerPreferenceChange::RecoverRecentSchedule => view
+                    .prepare_recent_schedule(None)?
+                    .map(|(choice, action)| PreferenceUpdate::Recent(choice, action)),
+                change => Some(PreferenceUpdate::Regular(change)),
+            };
+            Ok(Some((file, update)))
         })
         .await?;
-    file.map(|(file, superseded)| {
-        if superseded {
+    file.map(|(file, update)| {
+        let Some(update) = update else {
             return Ok(ComposerPreferenceWrite::Superseded);
-        }
+        };
+        let recent = match update {
+            PreferenceUpdate::Recent(choice, action) => Some((choice, action)),
+            PreferenceUpdate::Regular(_) => None,
+        };
         let released = CancellationToken::new();
-        owner
-            .retain_until_retired(
-                ReservedComposerPreference {
-                    _file: file,
-                    change,
-                    released: released.clone(),
-                },
-                released,
-            )
-            .map(ComposerPreferenceWrite::Reserved)
+        let reservation = owner.retain_until_retired(
+            ReservedComposerPreference {
+                _file: file,
+                update,
+                released: released.clone(),
+            },
+            released,
+        )?;
+        Ok(match recent {
+            Some((choice, action)) => ComposerPreferenceWrite::Recent(RecentScheduleWrite {
+                reservation,
+                choice,
+                action,
+            }),
+            None => ComposerPreferenceWrite::Reserved(reservation),
+        })
     })
     .transpose()
 }
 
 pub(crate) enum ComposerPreferenceWrite {
     Reserved(ResourceId),
+    Recent(RecentScheduleWrite),
     Superseded,
+}
+
+#[derive(Serialize)]
+pub(crate) struct RecentScheduleWrite {
+    reservation: ResourceId,
+    choice: RecentSchedule,
+    action: RecentScheduleAction,
 }
 
 impl Serialize for ComposerPreferenceWrite {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Self::Reserved(resource) => resource.serialize(serializer),
+            Self::Recent(recent) => recent.serialize(serializer),
             Self::Superseded => serializer.serialize_str("superseded"),
         }
     }
@@ -155,6 +199,7 @@ pub(crate) async fn store_composer_preference<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     reservation: ResourceId,
+    observed: Option<RecentSchedule>,
 ) -> Result<(), ExchangeError> {
     let owner = session(&webview, rid)?;
     owner
@@ -167,7 +212,7 @@ pub(crate) async fn store_composer_preference<R: Runtime>(
         .map_err(|_| ExchangeError::Cancelled)?;
     owner
         .with_history(&webview.state::<AccountSessions>(), move |view| {
-            reserved.store(view)
+            reserved.store(view, observed)
         })
         .await
 }

@@ -649,6 +649,29 @@ fn manual_selection_survives_reopen_and_only_its_exact_confirmation_returns_it()
             .unwrap();
         assert_eq!(verification.attempt, entry);
         assert_eq!(verification.attempt.manual_selected_at, manual_selected_at);
+        if manual_selected_at.is_some() {
+            history.write(|tx| {
+                tx.execute_batch(
+                    "CREATE TEMP TRIGGER reject_recent_schedule BEFORE INSERT ON pending_recent_schedule
+                     BEGIN SELECT RAISE(ABORT, 'fixture refuses preference write'); END;",
+                )
+            }).unwrap();
+            assert!(matches!(
+                history.confirm_schedule_attempt(&receipt(&entry), |_| true, || Ok(())),
+                Err(HistoryError::Storage)
+            ));
+            assert_eq!(history.read_draft(CHANNEL, Some(THREAD)).unwrap(), draft);
+            assert_eq!(
+                history
+                    .read_schedule_attempt(TEAM, CHANNEL, Some(THREAD))
+                    .unwrap()
+                    .as_ref(),
+                Some(&entry)
+            );
+            history
+                .write(|tx| tx.execute_batch("DROP TRIGGER reject_recent_schedule"))
+                .unwrap();
+        }
         let result = history
             .confirm_schedule_attempt(&receipt(&entry), |_| true, || Ok(()))
             .unwrap();
@@ -669,6 +692,12 @@ fn manual_selection_survives_reopen_and_only_its_exact_confirmation_returns_it()
                 .read_schedule_attempt(TEAM, CHANNEL, Some(THREAD))
                 .unwrap(),
             None
+        );
+        drop(history);
+        history = open(directory.path());
+        assert_eq!(
+            serde_json::to_value(history.read_composer_preferences().unwrap()).unwrap()["recentSchedule"],
+            serde_json::json!(RecentSchedule::new(TIME, chosen))
         );
         assert_eq!(
             history
@@ -737,7 +766,7 @@ fn upgrades_populated_attempts_without_inventing_a_manual_selection() {
             HistoryDatabase::open_with(directory.path(), SITE, prior),
             Err(HistoryError::UnsupportedSchema)
         ));
-        assert_eq!(schema::version(&raw).unwrap(), 57);
+        assert_eq!(schema::version(&raw).unwrap(), MIGRATIONS.len() as i64);
         assert!(matches!(
             current
                 .confirm_schedule_attempt(&receipt(&attempt), |_| true, || Ok(()))

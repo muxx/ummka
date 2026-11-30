@@ -3466,6 +3466,7 @@ test("fresh composer preferences read only the signed account endpoint and retur
   ipc
     .mockResolvedValueOnce(18)
     .mockResolvedValueOnce(27)
+    .mockResolvedValueOnce("superseded")
     .mockResolvedValueOnce(retained);
   const owner = await openAccountRestConnection(basePath, userId);
   const read = vi
@@ -3485,6 +3486,10 @@ test("fresh composer preferences read only the signed account endpoint and retur
     );
     expect(ipc.mock.calls.slice(1)).toEqual([
       ["begin_composer_preferences_read", { rid: 18 }],
+      [
+        "begin_composer_preference_write",
+        { rid: 18, change: { kind: "recoverRecentSchedule" } },
+      ],
       [
         "store_composer_preferences_read",
         {
@@ -3564,7 +3569,10 @@ test("a cancelled or mismatched signed composer preferences response cannot publ
       },
     ]);
   try {
-    ipc.mockResolvedValueOnce(26).mockResolvedValueOnce(undefined);
+    ipc
+      .mockResolvedValueOnce(26)
+      .mockResolvedValueOnce("superseded")
+      .mockResolvedValueOnce(undefined);
     const stopped = Error("Permission context changed");
     const pending = owner
       .refreshComposerPreferences(cancellation.signal)
@@ -3573,12 +3581,23 @@ test("a cancelled or mismatched signed composer preferences response cannot publ
     cancellation.abort(stopped);
     rejectRead();
     expect(await pending).toBe(stopped);
-    ipc.mockResolvedValueOnce(27).mockResolvedValueOnce(undefined);
+    ipc
+      .mockResolvedValueOnce(27)
+      .mockResolvedValueOnce("superseded")
+      .mockResolvedValueOnce(undefined);
     await expect(owner.refreshComposerPreferences()).rejects.toThrow();
     expect(ipc.mock.calls.slice(1)).toEqual([
       ["begin_composer_preferences_read", { rid: 18 }],
+      [
+        "begin_composer_preference_write",
+        { rid: 18, change: { kind: "recoverRecentSchedule" } },
+      ],
       ["cancel_composer_preferences_read", { rid: 18, load: 26 }],
       ["begin_composer_preferences_read", { rid: 18 }],
+      [
+        "begin_composer_preference_write",
+        { rid: 18, change: { kind: "recoverRecentSchedule" } },
+      ],
       ["cancel_composer_preferences_read", { rid: 18, load: 27 }],
     ]);
   } finally {
@@ -3596,6 +3615,7 @@ test("the signed composer reader rejects an abort during native publication even
   ipc
     .mockResolvedValueOnce(18)
     .mockResolvedValueOnce(26)
+    .mockResolvedValueOnce("superseded")
     .mockImplementationOnce(
       () =>
         new Promise((resolve) => {

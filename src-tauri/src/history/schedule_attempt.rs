@@ -465,12 +465,15 @@ impl AccountHistory {
                             },
                         )?);
                     }
-                    tx.prepare_cached("DELETE FROM schedule_attempt WHERE id=?1")?
-                        .execute([&receipt.id])?;
                     let recent_manual_choice =
                         pending.attempt.manual_selected_at.map(|updated_at| {
                             RecentSchedule::new(pending.attempt.scheduled_at, updated_at)
                         });
+                    if let Some(choice) = recent_manual_choice {
+                        super::composer_preferences::stage_recent_schedule(tx, choice)?;
+                    }
+                    tx.prepare_cached("DELETE FROM schedule_attempt WHERE id=?1")?
+                        .execute([&receipt.id])?;
                     Ok((
                         ScheduleConfirmation::Confirmed {
                             draft: cleared,

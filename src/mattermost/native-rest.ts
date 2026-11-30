@@ -358,36 +358,130 @@ export async function openAccountRestConnection(
     const active = accountSignal(signal);
     return readWhileOpen(() => read(active), active);
   }
-  async function writeComposerPreference(
-    change: ComposerPreferenceChange,
-    write: (signal: AbortSignal) => Promise<"confirmed">,
+  type RecentScheduleLease = {
+    reservation: number;
+    choice: RecentSchedulePreference;
+    action: "write" | "check";
+  };
+  async function withComposerPreferenceWrite<T>(
+    change: ComposerPreferenceChange | { kind: "recoverRecentSchedule" },
+    run: (
+      lease: number | RecentScheduleLease,
+      signal: AbortSignal,
+    ) => Promise<T>,
     signal?: AbortSignal,
   ) {
     if (retired) throw retired;
     const active = accountSignal(signal);
     active.throwIfAborted();
-    const reservation = await invoke<number | "superseded" | null>(
-      "begin_composer_preference_write",
-      { rid, change },
-    );
+    const lease = await invoke<
+      number | RecentScheduleLease | "superseded" | null
+    >("begin_composer_preference_write", { rid, change });
+    const reservation =
+      typeof lease === "number"
+        ? lease
+        : lease && typeof lease === "object"
+          ? lease.reservation
+          : undefined;
     try {
       active.throwIfAborted();
-      if (reservation === null) throw new ComposerPreferenceBusyError();
-      if (reservation === "superseded") return reservation;
-      const confirmed = await readWhileOpen(() => write(active), active);
-      active.throwIfAborted();
-      // After handoff, the acknowledged change belongs to this account transaction.
-      await readWhileOpen(() =>
-        invoke<void>("store_composer_preference", { rid, reservation }),
-      );
-      return confirmed;
+      if (lease === null) {
+        if (change.kind === "recoverRecentSchedule")
+          return "superseded" as const;
+        throw new ComposerPreferenceBusyError();
+      }
+      if (lease === "superseded") return lease;
+      return await run(lease, active);
     } finally {
-      if (typeof reservation === "number")
+      if (reservation !== undefined)
         await invoke<void>("end_composer_preference_write", {
           rid,
           reservation,
         });
     }
+  }
+
+  async function writeComposerPreference(
+    change: ComposerPreferenceChange,
+    write: (signal: AbortSignal) => Promise<"confirmed">,
+    signal?: AbortSignal,
+  ) {
+    return withComposerPreferenceWrite(
+      change,
+      async (lease, active) => {
+        if (typeof lease !== "number")
+          throw new TypeError("Unexpected composer preference lease");
+        const confirmed = await readWhileOpen(() => write(active), active);
+        active.throwIfAborted();
+        await readWhileOpen(() =>
+          invoke<void>("store_composer_preference", {
+            rid,
+            reservation: lease,
+          }),
+        );
+        return confirmed;
+      },
+      signal,
+    );
+  }
+
+  async function readComposerPreferences(active: AbortSignal) {
+    return projectComposerPreferences(
+      await readOwnPreferences(config, userId, { signal: active }),
+    );
+  }
+
+  function synchronizeRecentSchedule(
+    wanted?: RecentSchedulePreference,
+    signal?: AbortSignal,
+  ) {
+    return withComposerPreferenceWrite(
+      wanted
+        ? { kind: "recentSchedule", choice: wanted }
+        : { kind: "recoverRecentSchedule" },
+      async (lease, active) => {
+        if (typeof lease === "number")
+          throw new TypeError("Unexpected recent schedule lease");
+        const { reservation, choice, action } = lease;
+        let preferences:
+          | Awaited<ReturnType<typeof readComposerPreferences>>
+          | undefined;
+        if (action === "write")
+          await readWhileOpen(
+            () =>
+              updateRecentSchedulePreference(config, userId, choice, active),
+            active,
+          );
+        else
+          preferences = await readWhileOpen(
+            () => readComposerPreferences(active),
+            active,
+          );
+        active.throwIfAborted();
+        const observed = preferences?.recentSchedule;
+        await readWhileOpen(() =>
+          invoke<void>("store_composer_preference", {
+            rid,
+            reservation,
+            ...(action === "check" && { observed: observed ?? null }),
+          }),
+        );
+        const superseded =
+          Boolean(wanted && choice.updatedAt > wanted.updatedAt) ||
+          Boolean(observed && observed.updatedAt > choice.updatedAt);
+        const confirmed =
+          action === "write" ||
+          (observed?.updatedAt === choice.updatedAt &&
+            observed?.scheduledAt === choice.scheduledAt);
+        const result = superseded
+          ? "superseded"
+          : confirmed
+            ? "confirmed"
+            : "unconfirmed";
+        return { result, preferences };
+      },
+      signal,
+    );
   }
   function assertKnownConversationIdentity(teamId: string, channelId: string) {
     if (![userId, teamId, channelId].every(isMattermostId))
@@ -1579,10 +1673,15 @@ export async function openAccountRestConnection(
           refreshNavigation(
             active,
             () => invoke<number>("begin_composer_preferences_read", { rid }),
-            async () =>
-              projectComposerPreferences(
-                await readOwnPreferences(config, userId, { signal: active }),
-              ),
+            async () => {
+              const recovered = await synchronizeRecentSchedule(
+                undefined,
+                active,
+              );
+              return typeof recovered === "object" && recovered.preferences
+                ? recovered.preferences
+                : readComposerPreferences(active);
+            },
             (load, preferences) =>
               invoke<SavedComposerPreferences>(
                 "store_composer_preferences_read",
@@ -1632,12 +1731,8 @@ export async function openAccountRestConnection(
       signal?.throwIfAborted();
       if (!isRecentSchedulePreference(choice))
         throw new TypeError("Invalid Mattermost recent schedule preference.");
-      return writeComposerPreference(
-        { kind: "recentSchedule", choice },
-        (active) =>
-          updateRecentSchedulePreference(config, userId, choice, active),
-        signal,
-      );
+      const applied = await synchronizeRecentSchedule(choice, signal);
+      return typeof applied === "string" ? applied : applied.result;
     },
     updateSidebarDisplaySetting(
       setting: SidebarDisplaySetting,

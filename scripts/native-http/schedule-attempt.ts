@@ -22,7 +22,19 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
   let finished = false;
   let gets = 0;
   let preferenceWrites = 0;
+  let preferenceReads = 0;
   let preference: object | undefined;
+  function recentPreference(step: number) {
+    return {
+      user_id: user,
+      category: "scheduled_posts",
+      name: "recently_used_custom_time",
+      value: JSON.stringify({
+        timestamp: originalScheduleTime + 60_000 * step,
+        update_at: originalManualSelection + step,
+      }),
+    };
+  }
   function reply(res: ServerResponse, rows: object[]) {
     res
       .writeHead(200, { "Content-Type": "application/json" })
@@ -61,6 +73,7 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
       if (url.pathname === preferencePath) {
         assert.equal(url.search, "");
         if (req.method === "GET") {
+          if (++preferenceReads === 4) preference = recentPreference(5);
           assert(preference, "No preference to recover");
           sequence.push("GET preference");
           res
@@ -68,23 +81,13 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
             .end(JSON.stringify([preference]));
         } else {
           assert.equal(req.method, "PUT");
-          assert(preferenceWrites < 2, "Unexpected recovered preference PUT");
-          preference = {
-            user_id: user,
-            category: "scheduled_posts",
-            name: "recently_used_custom_time",
-            value: JSON.stringify({
-              timestamp: originalScheduleTime + 60_000 * preferenceWrites,
-              update_at: originalManualSelection + preferenceWrites,
-            }),
-          };
-          assert.deepEqual(await json(req), [preference]);
-          sequence.push("PUT preference");
-          if (++preferenceWrites === 1) req.socket.destroy();
-          else
-            res
-              .writeHead(200, { "Content-Type": "application/json" })
-              .end('{"status":"OK"}');
+          const step = [0, 2, 4][preferenceWrites++];
+          assert(step !== undefined, "Unexpected recovered preference PUT");
+          const wanted = recentPreference(step);
+          assert.deepEqual(await json(req), [wanted]);
+          sequence.push(`PUT preference ${step}`);
+          if (step < 4) preference = wanted;
+          req.socket.destroy();
         }
       } else if (url.pathname === createPath) {
         assert.equal(req.method, "POST");
@@ -165,9 +168,13 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
         "GET",
         "POST next",
         "GET",
-        "PUT preference",
+        "PUT preference 0",
         "GET preference",
-        "PUT preference",
+        "PUT preference 2",
+        "GET preference",
+        "PUT preference 4",
+        "GET preference",
+        "GET preference",
         "POST preset",
       ]);
       console.log(

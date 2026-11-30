@@ -171,6 +171,18 @@ export async function checkScheduleAttempt(
         "Exact receipt did not return the stored choice and release its own draft",
       );
       const { recentManualChoice: choice } = verified;
+      const cold = await open(base, userId);
+      try {
+        const saved = (await cold.readSavedComposerPreferences())
+          .recentSchedule;
+        check(
+          saved?.scheduledAt === choice.scheduledAt &&
+            saved.updatedAt === choice.updatedAt,
+          "A confirmed handpicked deadline was absent before its preference PUT",
+        );
+      } finally {
+        await cold.close();
+      }
       let preferenceAcknowledged = false;
       try {
         await restored.rememberRecentManualSchedule(choice);
@@ -182,10 +194,12 @@ export async function checkScheduleAttempt(
         !preferenceAcknowledged,
         "Lost preference response appeared confirmed",
       );
+      const saved = (await restored.readSavedComposerPreferences())
+        .recentSchedule;
       check(
-        (await restored.readSavedComposerPreferences()).recentSchedule ===
-          undefined,
-        "Unconfirmed preference replaced the local snapshot",
+        saved?.scheduledAt === choice.scheduledAt &&
+          saved.updatedAt === choice.updatedAt,
+        "A lost preference response hid the confirmed deadline",
       );
       const rechecked = (await restored.refreshComposerPreferences())
         .recentSchedule;
@@ -198,18 +212,21 @@ export async function checkScheduleAttempt(
       const otherWindow = await open(base, userId);
       try {
         const newer = {
-          scheduledAt: choice.scheduledAt + 60_000,
-          updatedAt: choice.updatedAt + 1,
+          scheduledAt: choice.scheduledAt + 120_000,
+          updatedAt: choice.updatedAt + 2,
         };
-        check(
-          (await otherWindow.rememberRecentManualSchedule(newer)) ===
-            "confirmed",
-          "Newer manual preference was not acknowledged",
+        await otherWindow.rememberRecentManualSchedule(newer).then(
+          () => {
+            throw Error("Lost newest preference response appeared confirmed");
+          },
+          () => undefined,
         );
         check(
-          (await restored.rememberRecentManualSchedule(choice)) ===
-            "superseded",
-          "Older restored preference could rewrite a newer choice",
+          (await restored.rememberRecentManualSchedule({
+            scheduledAt: choice.scheduledAt + 60_000,
+            updatedAt: choice.updatedAt + 1,
+          })) === "superseded",
+          "A stale callback did not check the newer, unacknowledged preference",
         );
         const latest = (await restored.readSavedComposerPreferences())
           .recentSchedule;
@@ -217,6 +234,35 @@ export async function checkScheduleAttempt(
           latest?.scheduledAt === newer.scheduledAt &&
             latest.updatedAt === newer.updatedAt,
           "Newer manual preference was not shared by two windows",
+        );
+
+        const attempted = {
+          scheduledAt: choice.scheduledAt + 240_000,
+          updatedAt: choice.updatedAt + 4,
+        };
+        await otherWindow.rememberRecentManualSchedule(attempted).then(
+          () => {
+            throw Error("Interrupted preference response appeared confirmed");
+          },
+          () => undefined,
+        );
+        const olderOnServer = (await restored.refreshComposerPreferences())
+          .recentSchedule;
+        check(
+          olderOnServer?.updatedAt === attempted.updatedAt,
+          "An older server snapshot hid the latest confirmed choice",
+        );
+        const latestOnServer = (await restored.refreshComposerPreferences())
+          .recentSchedule;
+        check(
+          latestOnServer?.updatedAt === choice.updatedAt + 5 &&
+            latestOnServer.scheduledAt === choice.scheduledAt + 300_000,
+          "A more recent preference from another device was not accepted",
+        );
+        check(
+          (await restored.rememberRecentManualSchedule(attempted)) ===
+            "superseded",
+          "An explicit old callback could overwrite the other device",
         );
       } finally {
         await otherWindow.close();
