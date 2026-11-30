@@ -51,6 +51,14 @@ jobs:
           env-vars: DEVELOPER_DIR
           cache-bin: false
       - run: npm ci
+      - name: Install pinned Chrome Headless Shell
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o chrome-headless-shell-mac-arm64.zip 'https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.88/mac-arm64/chrome-headless-shell-mac-arm64.zip'
+          echo '69320f6869c4defbbdac8b8fa83aef65dc63975e83bbd06899b75dbea5c464b3  chrome-headless-shell-mac-arm64.zip' | shasum -a 256 -c -
+          unzip -q chrome-headless-shell-mac-arm64.zip
+          echo "CHROME_BIN=$RUNNER_TEMP/chrome-headless-shell-mac-arm64/chrome-headless-shell" >> "$GITHUB_ENV"
+      - run: npm run test:reaction-surfaces
       - run: make check-macos
         env:
           UMMKA_CHECK_MACOS_OFFLINE: "1"
@@ -124,16 +132,6 @@ jobs:
           key: ${{ matrix.task }}
           cache-bin: false
       - run: npm ci
-      - name: Install pinned Chrome Headless Shell
-        if: matrix.task == 'check-android-http'
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -fsSL --retry 3 -o chrome-headless-shell-linux64.zip 'https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.88/linux64/chrome-headless-shell-linux64.zip'
-          echo '63401333cc587645bfaeea7f0c90958b327d249251e23954a47f30112ca23d5b  chrome-headless-shell-linux64.zip' | sha256sum -c -
-          unzip -q chrome-headless-shell-linux64.zip
-          echo "CHROME_BIN=$RUNNER_TEMP/chrome-headless-shell-linux64/chrome-headless-shell" >> "$GITHUB_ENV"
-      - run: npm run test:reaction-surfaces
-        if: matrix.task == 'check-android-http'
       - name: Cache Android Maven dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
