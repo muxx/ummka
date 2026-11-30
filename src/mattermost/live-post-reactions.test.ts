@@ -15,7 +15,7 @@ test("a burst coalesces by post and permits just one follow-up behind a running 
   });
   const read = vi
     .fn<Parameters<typeof queueLiveReactionReads>[0]>()
-    .mockResolvedValue()
+    .mockResolvedValue(undefined)
     .mockReturnValueOnce(pending);
   const queue = queueLiveReactionReads(read, owner.signal);
   for (let i = 0; i < 80; i++) queue([root], scope.signal);
@@ -66,7 +66,7 @@ test("failure leaves a future event able to read without an implicit loop", asyn
   const signal = new AbortController().signal;
   const read = vi
     .fn<Parameters<typeof queueLiveReactionReads>[0]>()
-    .mockResolvedValue()
+    .mockResolvedValue(undefined)
     .mockRejectedValueOnce(new Error("network unavailable"));
   const queue = queueLiveReactionReads(read, signal);
   queue([root], signal);
@@ -77,6 +77,26 @@ test("failure leaves a future event able to read without an implicit loop", asyn
   expect(read).toHaveBeenCalledTimes(2);
 });
 
+test("an acknowledged action and adjacent events share one account-owned refresh", async () => {
+  vi.useFakeTimers();
+  const owner = new AbortController();
+  const staleVisit = new AbortController();
+  const read = vi
+    .fn<Parameters<typeof queueLiveReactionReads>[0]>()
+    .mockResolvedValue(undefined);
+  const queue = queueLiveReactionReads(read, owner.signal);
+  queue([root], staleVisit.signal);
+  queue([root], owner.signal, true);
+  queue([root, reply], staleVisit.signal);
+  staleVisit.abort();
+  await vi.runAllTimersAsync();
+  expect(read).toHaveBeenCalledExactlyOnceWith(
+    root,
+    expect.objectContaining({ aborted: false }),
+    true,
+  );
+});
+
 test.each(["hidden", "offline"])(
   "does not dispatch a queued exact read after the window becomes %s",
   async (condition) => {
@@ -84,7 +104,7 @@ test.each(["hidden", "offline"])(
     const signal = new AbortController().signal;
     const read = vi
       .fn<Parameters<typeof queueLiveReactionReads>[0]>()
-      .mockResolvedValue();
+      .mockResolvedValue(undefined);
     const queue = queueLiveReactionReads(read, signal);
     queue([root], signal);
     const stopped =
