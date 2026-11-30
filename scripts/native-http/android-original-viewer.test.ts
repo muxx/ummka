@@ -13,11 +13,13 @@ const xml = `${header}<hierarchy rotation="0">${node}</hierarchy>`;
 const app = "io.github.muxx.ummka.dev.httpcheck";
 const back = Error("Observed Android Back");
 const pid = "21";
+const stopping = `INSTRUMENTATION_STATUS: viewerAutomation=stopping:${pid}\nINSTRUMENTATION_STATUS_CODE: -1`;
+const finished = `INSTRUMENTATION_RESULT: viewerAutomation=finished:${pid}\nINSTRUMENTATION_CODE: -1`;
 
 function viewer(
   commands: string[][],
   snapshots: (index: number) => string | Error,
-  proof: { preparedPid?: string; finishedPid?: string } = {},
+  stopResult = `${stopping}\n${finished}`,
 ) {
   let finish!: (output: string) => void;
   let fail!: (error: Error) => void;
@@ -52,12 +54,8 @@ function viewer(
           }
           return `Broadcast completed: result=-1, data="snapshot:${reply}"`;
         }
-        case "prepare-stop":
-          return `Broadcast completed: result=-1, data="stopping:${proof.preparedPid ?? pid}"`;
         case "stop":
-          finish(
-            `INSTRUMENTATION_RESULT: viewerAutomation=finished:${proof.finishedPid ?? pid}\nINSTRUMENTATION_CODE: -1`,
-          );
+          finish(stopResult);
           // Instrumentation can stop its package during this broadcast.
           return "Broadcast completed: result=0";
       }
@@ -119,29 +117,46 @@ test("one live instrumentation waits for the exact focused chooser control befor
     commands
       .filter((args) => args[2] === "broadcast" || args[1] === "input")
       .map((args) => args.at(-1)),
-    ["ready", "snapshot", "snapshot", "KEYCODE_BACK", "prepare-stop", "stop"],
+    ["ready", "snapshot", "snapshot", "KEYCODE_BACK", "stop"],
   );
 });
 
-test("shutdown needs both the ordered receipt and a successful exit from the same process", async () => {
-  for (const proof of [{ preparedPid: "22" }, { finishedPid: "22" }]) {
+test("shutdown needs both watcher receipts in order from the same process", async () => {
+  for (const [result, message] of [
+    [finished, /did not acknowledge stop/u],
+    [
+      `${stopping.replace("stopping:21", "stopping:22")}\n${finished}`,
+      /did not acknowledge stop/u,
+    ],
+    [
+      `${stopping.replace("-1", "0")}\n${finished}`,
+      /did not acknowledge stop/u,
+    ],
+    [stopping, /did not finish cleanly/u],
+    [
+      `${stopping}\n${finished.replace("finished:21", "finished:22")}`,
+      /did not finish cleanly/u,
+    ],
+    [`${stopping}\n${finished.replace("-1", "0")}`, /did not finish cleanly/u],
+    [`${finished}\n${stopping}`, /did not finish cleanly/u],
+  ] as const) {
     const commands: string[][] = [];
     const snapshot = () =>
       `${pid}:${Buffer.from(xml.replace("Ummka &amp; viewer", "Ummka viewer check")).toString("base64")}`;
     await assert.rejects(
       checkAndroidViewerGrant(
-        viewer(commands, snapshot, proof),
+        viewer(commands, snapshot, result),
         app,
         `${app}/.MainActivity`,
         "1",
       ),
-      proof.preparedPid ? /stopping:22/u : /finished:22/u,
+      message,
     );
     assert.equal(
-      commands.some(
+      commands.filter(
         (args) => args[2] === "broadcast" && args.at(-1) === "stop",
-      ),
-      proof.preparedPid === undefined,
+      ).length,
+      1,
     );
   }
 });

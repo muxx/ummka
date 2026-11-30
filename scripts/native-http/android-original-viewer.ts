@@ -50,7 +50,7 @@ async function withViewerAutomation<T>(
   run: (read: ReadHierarchy) => Promise<T>,
 ) {
   const action = `${receiver}.ui.${randomUUID()}`;
-  const command = (name: "ready" | "snapshot" | "prepare-stop" | "stop") =>
+  const command = (name: "ready" | "snapshot" | "stop") =>
     adb(
       "shell",
       "am",
@@ -128,24 +128,26 @@ async function withViewerAutomation<T>(
     return await run(read);
   } finally {
     if (pid !== undefined) {
-      // The ordered receipt must reach the host before Android stops the receiver process.
-      const receipt = await Promise.race([command("prepare-stop"), beforeExit]);
-      assert(
-        receipt.includes(
-          `Broadcast completed: result=-1, data="stopping:${pid}"`,
-        ),
-        receipt,
-      );
-      // The instrumentation watcher is the completion channel for the terminating command.
+      // Android can stop the broadcast receiver; the instrumentation watcher owns both receipts.
       await command("stop");
       const result = output(await completion);
-      assert(
-        result.includes(
-          `INSTRUMENTATION_RESULT: viewerAutomation=finished:${pid}`,
-        ),
-        result,
+      const lines = result.split(/\r?\n/u);
+      const stopping = lines.indexOf(
+        `INSTRUMENTATION_STATUS: viewerAutomation=stopping:${pid}`,
       );
-      assert.match(result, /^INSTRUMENTATION_CODE: -1\r?$/mu);
+      assert(
+        stopping >= 0 &&
+          lines[stopping + 1] === "INSTRUMENTATION_STATUS_CODE: -1",
+        `Viewer instrumentation did not acknowledge stop:\n${result}`,
+      );
+      const finished = lines.indexOf(
+        `INSTRUMENTATION_RESULT: viewerAutomation=finished:${pid}`,
+      );
+      assert(
+        finished > stopping + 1 &&
+          lines[finished + 1] === "INSTRUMENTATION_CODE: -1",
+        `Viewer instrumentation did not finish cleanly:\n${result}`,
+      );
       console.log(
         `Android viewer accessibility process ${pid} captured ${samples} complete XML snapshots.`,
       );

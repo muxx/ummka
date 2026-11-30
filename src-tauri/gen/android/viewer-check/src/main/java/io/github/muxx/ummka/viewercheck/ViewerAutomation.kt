@@ -35,20 +35,17 @@ class ViewerAutomation : Instrumentation() {
         val pid = Process.myPid()
         val thread = HandlerThread("viewer-accessibility").apply { start() }
         val handler = Handler(thread.looper)
-        var stopping = false
         // A snapshot can ask the viewer Activity for its own tree. Do not block its UI thread.
         val commands = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 resultData = when (intent.getStringExtra("command")) {
                     "ready" -> "ready:$pid"
                     "snapshot" -> "snapshot:$pid:${snapshot(automation)}"
-                    "prepare-stop" -> {
-                        check(!stopping)
-                        stopping = true
-                        "stopping:$pid"
-                    }
                     "stop" -> {
-                        check(stopping)
+                        // Report on the instrumentation watcher before Android stops this package.
+                        sendStatus(RESULT_OK, Bundle().apply {
+                            putString("viewerAutomation", "stopping:$pid")
+                        })
                         fixture.unregisterReceiver(this)
                         thread.quitSafely()
                         finish(RESULT_OK, Bundle().apply {
