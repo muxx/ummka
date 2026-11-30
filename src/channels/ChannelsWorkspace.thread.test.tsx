@@ -576,6 +576,18 @@ function mount(
         />,
       );
     },
+    deliverReaction(
+      postId: string,
+      reactions: Reaction[],
+      observation: string,
+    ) {
+      changes.notifyReaction(new AbortController().signal, {
+        channelId: general,
+        postId,
+        reactions,
+        observation,
+      });
+    },
     publishReaction(postId: string, reactions: Reaction[]) {
       const row = rows.find((row) => row.id === postId);
       if (row) rows[rows.indexOf(row)] = { ...row, reactions };
@@ -7668,4 +7680,43 @@ test("one later signed reaction list clears every failed acknowledged read on th
   expect(shown.queryByRole("button", { name: "Check" })).toBeNull();
   expect(account.addOwnReaction).toHaveBeenCalledTimes(2);
   expect(account.verifySelectedPostReactions).not.toHaveBeenCalled();
+});
+
+test("a dated thread page ignores an older notification when a reaction is acknowledged", async () => {
+  const peer = fixtureReaction(root.id, "eyes", foreign);
+  const own = fixtureReaction(root.id, "eyes");
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [peer],
+  });
+  account.readThreadPage.mockResolvedValue({
+    ...page,
+    root: { ...page.root, reactions: [peer], reactionObservation: "1001" },
+  });
+  account.readPostReactions.mockResolvedValue([peer]);
+  account.addOwnReaction.mockResolvedValue(own);
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) =>
+    done?.(false),
+  );
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing message");
+  await act(async () => account.publishReaction(root.id, [peer]));
+  fireEvent.click(within(row).getByRole("button", { name: /Open thread/ }));
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  fireEvent.click(
+    await pane.findByRole("button", { name: /^Reaction eyes, 1:/ }),
+  );
+  await pane.findByText("Reaction saved, but the list didn’t refresh.");
+  const confirmed = pane.getByRole("button", { name: /^Reaction eyes, 2:/ });
+
+  await act(async () => account.deliverReaction(root.id, [peer], "18"));
+  expect(confirmed.getAttribute("aria-pressed")).toBe("true");
+  expect(pane.getByRole("button", { name: "Check" })).toBeTruthy();
+
+  await act(async () => account.publishReaction(root.id, [peer]));
+  expect(confirmed.getAttribute("aria-pressed")).toBe("false");
+  expect(pane.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(account.addOwnReaction).toHaveBeenCalledOnce();
 });
