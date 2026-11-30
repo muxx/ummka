@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     history::{
-        AccountHistory, HistoryError, ServerDraftState, draft_membership,
+        AccountHistory, HistoryError, ServerDraftState, SidebarChannel, draft_membership,
         working_drafts::{
             WorkingDraftChange, WorkingDraftDetail, WorkingDraftFiles, WorkingDraftRevision,
             WorkingDraftSummary, WorkingDraftWrite, working_address_visible, working_draft,
@@ -203,6 +203,8 @@ pub(crate) enum WorkingDraftRead {
     Address {
         server: ServerDraftState,
         draft: Option<Box<WorkingDraftDetail>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        personal_channel: Option<Box<SidebarChannel>>,
         files: Vec<FileSnapshot>,
     },
 }
@@ -234,6 +236,7 @@ fn read(
             return Ok(WorkingDraftRead::Address {
                 server,
                 draft: None,
+                personal_channel: None,
                 files: Vec::new(),
             });
         }
@@ -265,6 +268,8 @@ fn read(
         return Ok(WorkingDraftRead::Address {
             server,
             draft: Some(Box::new(draft)),
+            personal_channel: SidebarChannel::read_working_personal(tx, team, channel)?
+                .map(Box::new),
             files,
         });
     }

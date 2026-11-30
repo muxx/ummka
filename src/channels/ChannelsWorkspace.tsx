@@ -34,6 +34,7 @@ import {
 } from "../mattermost/channel-profiles.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
+import type { DraftLocation } from "../mattermost/native-rest.ts";
 import { conversationRow, visibleSidebar } from "../mattermost/sidebar-rows.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { effectiveWorkspacePreferences } from "../mattermost/workspace-preferences.ts";
@@ -59,6 +60,10 @@ import {
   CollectionChannelMenu,
 } from "./CollectionChannelMenu.tsx";
 import { CollectionResultSteps } from "./CollectionResultSteps.tsx";
+import {
+  type CollectionReadingPlace,
+  collectionReadingPlace,
+} from "./CollectionScroll.tsx";
 import { ComposerAccessNotice } from "./ComposerAccessNotice.tsx";
 import { ConversationTimeline } from "./ConversationTimeline.tsx";
 import type { ArchiveAction } from "./channel-archive-write.ts";
@@ -164,17 +169,33 @@ import {
 import { useReopenConversation } from "./use-reopen-conversation.ts";
 import { useResultChannelIdentities } from "./use-result-channel-identities.ts";
 import { useSidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
-import { useObserveWorkingDrafts } from "./use-working-draft-list.ts";
+import {
+  useObserveWorkingDrafts,
+  useWorkingDraftList,
+} from "./use-working-draft-list.ts";
 import { useWorkspaceBack } from "./use-workspace-back.ts";
 import { useWorkspaceCollections } from "./use-workspace-collections.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
 import { useTeamRoles, useWorkspaceRead } from "./use-workspace-read.ts";
 import { useWorkspaceSearch } from "./use-workspace-search.tsx";
 import { useWorkspaceThreadInbox } from "./use-workspace-thread-inbox.ts";
+import {
+  WorkingDraftMark,
+  WorkingDraftsPane,
+  workingDraftPaneCopy,
+} from "./WorkingDraftsPane.tsx";
 import { useWorkspaceQuickSwitch } from "./WorkspaceQuickSwitch.tsx";
 import { WorkspaceSidebar } from "./WorkspaceSidebar.tsx";
+import type {
+  WorkingDraftRow,
+  WorkingDraftSelection,
+} from "./working-draft-selection.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
-import { openingChannel, workspaceProfileQuery } from "./workspace-data.ts";
+import {
+  openingChannel,
+  workspaceFailure,
+  workspaceProfileQuery,
+} from "./workspace-data.ts";
 import "./workspace.css";
 
 const AppearanceDialog = lazy(
@@ -330,6 +351,24 @@ export function ChannelsWorkspace({
   const draftField = useRef<HTMLTextAreaElement>(null);
   const createdComposer = useRef<string | null>(null);
   const replyField = useRef<HTMLTextAreaElement>(null);
+  const workingDraftsView = useWorkingDraftList(connection, team.id);
+  const draftsText = workingDraftPaneCopy[language];
+  const [draftSection, setDraftSection] = useState<
+    | { kind: "list"; place?: CollectionReadingPlace }
+    | {
+        kind: "editor";
+        address: DraftLocation;
+        personalChannel?: TeamSidebar["data"]["channels"][number];
+        place: CollectionReadingPlace;
+      }
+    | null
+  >(null);
+  const draftVisible = draftSection?.kind === "list";
+  const openedDraft = draftSection?.kind === "editor" ? draftSection : null;
+  const draftAddress = openedDraft?.address ?? null;
+  const draftPlace = useRef<CollectionReadingPlace | undefined>(undefined);
+  const draftViewport = useRef<HTMLDivElement>(null);
+  const cancelDraftChoice = useRef<(() => boolean) | null>(null);
   const [threadControls, setThreadControls] = useState<HTMLDivElement | null>(
     null,
   );
@@ -546,6 +585,9 @@ export function ChannelsWorkspace({
   const position = requestedPosition?.choosingChannel
     ? null
     : requestedPosition;
+  useLayoutEffect(() => {
+    if (requestedPosition) setDraftSection(null);
+  }, [requestedPosition]);
   const [confirmedThread, setConfirmedThread] =
     useState<TeamWorkspace["systemPost"]>();
   const [closedRequest, setClosedRequest] = useState<number | null>(null);
@@ -763,6 +805,14 @@ export function ChannelsWorkspace({
             (channelRequest?.channelId ?? focusRequest?.post.channelId),
         ) ?? null
       );
+    if (draftAddress && !readingInbox)
+      return (
+        snapshot.data.channels.find(
+          ({ id }) => id === draftAddress.channelId,
+        ) ??
+        openedDraft?.personalChannel ??
+        null
+      );
     if (
       !selectedChannelId &&
       !readingInbox &&
@@ -789,6 +839,8 @@ export function ChannelsWorkspace({
   }, [
     snapshot,
     selectedChannelId,
+    draftAddress,
+    openedDraft,
     language,
     position,
     channelRequest,
@@ -808,11 +860,11 @@ export function ChannelsWorkspace({
   const closeText = closeConversationCopy[language];
   const recent = useRef(new Set<string>());
   useEffect(() => {
-    if (chosen) {
+    if (chosen && !draftAddress) {
       recent.current.delete(chosen);
       recent.current.add(chosen);
     }
-  }, [chosen]);
+  }, [chosen, draftAddress]);
   const settings = useMemo(
     () =>
       policy.user && policy.server.value
@@ -979,15 +1031,31 @@ export function ChannelsWorkspace({
       current === restoration ? { ...current, request } : current,
     );
   }, [restoration]);
+  const draftRoom = draftAddress?.channelId === chosen ? channel : null;
+  const draftRoomHidden =
+    draftRoom &&
+    (draftRoom.kind === "D"
+      ? !settings?.directShown[directPartnerId(draftRoom.name, userId) ?? ""]
+      : draftRoom.kind === "G" && !settings?.groupShown[draftRoom.id]);
   const current = useMemo(
     () =>
       snapshot
         ? {
             ...snapshot,
-            selectedChannel: directoryOpen || inbox.visible ? null : chosen,
+            selectedChannel:
+              directoryOpen || inbox.visible || draftVisible || draftRoomHidden
+                ? null
+                : chosen,
           }
         : null,
-    [snapshot, chosen, directoryOpen, inbox.visible],
+    [
+      snapshot,
+      chosen,
+      directoryOpen,
+      inbox.visible,
+      draftVisible,
+      draftRoomHidden,
+    ],
   );
   const search = useWorkspaceSearch(
     workspace,
@@ -1058,13 +1126,32 @@ export function ChannelsWorkspace({
     online,
     sessionIssue,
   );
+  const visibleDraftRows = draftVisible
+    ? workingDraftsView.state.value?.drafts
+    : undefined;
   const profileQuery = useMemo(() => {
+    const visibleRooms = new Set(resultChannelIds);
+    for (const row of visibleDraftRows ?? []) visibleRooms.add(row.channelId);
+    if (draftAddress) visibleRooms.add(draftAddress.channelId);
+    const personal = openedDraft?.personalChannel;
+    const profileSidebar =
+      personal &&
+      current &&
+      !current.data.channels.some(({ id }) => id === personal.id)
+        ? {
+            ...current,
+            data: {
+              ...current.data,
+              channels: [...current.data.channels, personal],
+            },
+          }
+        : current;
     const query = workspaceProfileQuery(
       userId,
-      current,
+      profileSidebar,
       settings,
       timeline.page,
-      resultChannelIds,
+      visibleRooms,
     );
     const ids = new Set(query.ids);
     if (inbox.visible) {
@@ -1102,6 +1189,9 @@ export function ChannelsWorkspace({
     resultItems,
     missingRooms,
     extraRooms,
+    visibleDraftRows,
+    draftAddress,
+    openedDraft,
   ]);
   const saved = useWorkspaceProfiles(
     connection,
@@ -1327,6 +1417,7 @@ export function ChannelsWorkspace({
     returning = false,
     quick?: { origin: HTMLElement | null; afterSaved?: () => void },
   ) {
+    dismissDrafts();
     channelLink?.stop("paused");
     createdComposer.current = null;
     if (archiveNotice) setArchiveNotice(null);
@@ -1440,6 +1531,86 @@ export function ChannelsWorkspace({
       return accepted;
     });
   }
+  function dismissDrafts() {
+    if (draftViewport.current)
+      draftPlace.current = collectionReadingPlace(draftViewport.current);
+    cancelDraftChoice.current?.();
+    setDraftSection(null);
+  }
+
+  function showDrafts() {
+    if (draftSection?.kind === "editor") return returnToDrafts();
+    if (draftVisible) {
+      setPage("conversation");
+      return;
+    }
+    rememberChannelReading();
+    search.dismiss();
+    workspace.messages.clear();
+    collections.close(false);
+    inbox.close();
+    closeThread();
+    setInfoChannel(null);
+    setChannelMenuOpen(null);
+    setDirectoryOpen(false);
+    setDraftSection({ kind: "list", place: draftPlace.current });
+    setPage("conversation");
+    workingDraftsView.reopen();
+  }
+
+  function returnToDrafts() {
+    if (draftSection?.kind !== "editor") return;
+    closeThread();
+    setDraftSection({ kind: "list", place: draftSection.place });
+    setPage("conversation");
+    workingDraftsView.reopen();
+  }
+
+  async function openWorkingDraft(
+    prepared: Extract<WorkingDraftSelection, { kind: "ready" }>,
+    place: CollectionReadingPlace,
+  ) {
+    const { signal, address } = prepared;
+    if (prepared.teamId !== team.id || signal.aborted) return false;
+    const owner = active.current;
+    const personalChannel =
+      prepared.personalChannel?.id === address.channelId &&
+      (prepared.personalChannel.kind === "D" ||
+        prepared.personalChannel.kind === "G")
+        ? prepared.personalChannel
+        : undefined;
+    const room =
+      snapshot?.data.channels.find(({ id }) => id === address.channelId) ??
+      personalChannel;
+    if (!owner || !room || room.deleteAt) return false;
+    let root: LocalPost | null = null;
+    if (address.rootId) {
+      try {
+        root = await connection.readSavedPost(room.id, address.rootId);
+        if (!root && online && !signal.aborted)
+          root = (await connection.readPostAnchor(address.rootId, signal)).post;
+      } catch (error) {
+        if (signal.aborted) return false;
+        const issue = workspaceFailure(error, "storage");
+        if (issue === "session" || issue === "unauthorized")
+          sessionIssue(issue);
+        return false;
+      }
+      if (
+        root?.id !== address.rootId ||
+        root.channelId !== room.id ||
+        root.rootId !== null
+      )
+        return false;
+    }
+    if (signal.aborted || active.current !== owner) return false;
+    draftPlace.current = place;
+    setDraftSection({ kind: "editor", address, personalChannel, place });
+    if (root) setThread({ post: root });
+    else focusConversation((turn) => turn + 1);
+    return true;
+  }
+
   async function prepareConversationClose(id: string) {
     const owner = active.current;
     const marker = closeRoute.current;
@@ -1653,6 +1824,7 @@ export function ChannelsWorkspace({
     source: Parameters<typeof collections.open>[0],
     opener: HTMLButtonElement,
   ) {
+    dismissDrafts();
     inbox.close();
     setInfoChannel(null);
     setChannelMenuOpen(null);
@@ -1983,6 +2155,7 @@ export function ChannelsWorkspace({
                 setPage("conversation");
                 return;
               }
+              dismissDrafts();
               search.dismiss();
               workspace.messages.clear();
               collections.close(false);
@@ -2007,12 +2180,28 @@ export function ChannelsWorkspace({
         )}
         <button
           type="button"
+          className="workspace-row panel-navigation__item working-drafts-trigger"
+          aria-current={draftVisible ? "page" : undefined}
+          data-surface={draftVisible ? "selected-navigation" : undefined}
+          onClick={showDrafts}
+        >
+          <WorkingDraftMark />
+          <span className="panel-navigation__label">{draftsText.title}</span>
+          {!!workingDraftsView.state.value?.drafts.length && (
+            <span className="workspace-count">
+              {workingDraftsView.state.value.drafts.length}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
           className="workspace-row panel-navigation__item directory-trigger"
           ref={directoryButton}
           aria-current={directoryOpen ? "page" : undefined}
           data-surface={directoryOpen ? "selected-navigation" : undefined}
           onClick={(event) => {
             if (directoryOpen) return;
+            dismissDrafts();
             if (position && chosen) setSelected({ id: chosen, focus: true });
             restoreDirectoryControl.current = event.detail === 0;
             search.dismiss();
@@ -2967,9 +3156,15 @@ export function ChannelsWorkspace({
       };
     if (
       search.dialog ||
-      ((directoryOpen || inbox.visible) && visibleSearchPanel)
+      ((directoryOpen || inbox.visible || draftVisible) && visibleSearchPanel)
     )
       return search.back;
+    if (draftVisible && page === "conversation")
+      return () => {
+        if (cancelDraftChoice.current?.()) return;
+        dismissDrafts();
+        if (compact || !chosen) setPage("navigation");
+      };
     if (directoryOpen)
       return () => {
         restoreDirectoryFocus.current = true;
@@ -2990,6 +3185,7 @@ export function ChannelsWorkspace({
     if (readingBackVisible && !activeThread) return null;
     if (readingBackVisible) return closeThread;
     if (browser.attempt && !browser.attempt.failure) return browser.cancelStep;
+    if (draftAddress && !visibleSearchPanel) return returnToDrafts;
     if (manualThread) return closeThread;
     if (savedSource) return returnToSaved;
     if (canReturnToResults) return returnToResults;
@@ -2997,6 +3193,20 @@ export function ChannelsWorkspace({
     if (collections.view && !position) return () => collections.close();
     if (visibleSearchPanel) return search.back;
     return activeThread ? closeThread : null;
+  }
+  function workingDraftTitle(row: WorkingDraftRow) {
+    const room = snapshot?.data.channels.find(({ id }) => id === row.channelId);
+    if (row.rootId && row.channelId === chosen) {
+      const root = timeline.page?.posts.find(({ id }) => id === row.rootId);
+      const heading = root?.message
+        .split("\n")
+        .find((line) => line.trim())
+        ?.trim();
+      if (heading) return heading;
+    }
+    if (!room) return row.rootId ? draftsText.thread : draftsText.title;
+    const title = roomHeading(knownRoomName(room), room.kind);
+    return row.rootId ? `${draftsText.thread} · ${title}` : title;
   }
   function knownRoomName(room: NonNullable<typeof channel>) {
     return conversationName(
@@ -3888,6 +4098,7 @@ export function ChannelsWorkspace({
           </>
         }
         informationButton={
+          !draftVisible &&
           channel &&
           infoAvailable && (
             <>
@@ -3939,152 +4150,173 @@ export function ChannelsWorkspace({
           )
         }
         channelHeading={
-          inbox.visible
+          draftVisible
             ? (id, ref) => (
                 <div className="inbox-heading panel-heading">
                   <div>
-                    <ThreadMark />
+                    <WorkingDraftMark />
                     <h1
                       className="panel-heading__title"
                       id={id}
                       ref={ref}
                       tabIndex={-1}
                     >
-                      {inboxText.title}
+                      {draftsText.title}
                     </h1>
                   </div>
                   <span className="panel-heading__detail">
-                    {inboxText.description}
+                    {draftsText.caption}
                   </span>
                 </div>
               )
-            : !directoryOpen && channel && !historyDenied
+            : inbox.visible
               ? (id, ref) => (
-                  <CollectionChannelMenu
-                    headingId={id}
-                    headingRef={ref}
-                    title={channelTitle}
-                    description={channelDescription}
-                    topic={channelTopic}
-                    openedTopic={
-                      infoOpen && infoChannel.stage === "overview"
-                        ? { id: channelInfoId, close: closeInfo }
-                        : undefined
-                    }
-                    kind={channel.kind}
-                    archived={channel.deleteAt > 0}
-                    language={language}
-                    compact={compact}
-                    trigger={channelMenuButton}
-                    quickTrigger={quickActionsButton}
-                    favorite={channelFavorite}
-                    closeConversation={closing.action(
-                      channel.id,
-                      channel.kind,
-                      channel.deleteAt > 0,
-                      true,
-                    )}
-                    onCloseConversation={(back) =>
-                      setConfirmClose({
-                        id: channel.id,
-                        scope: directoryScope,
-                        requestId,
-                        back,
-                      })
-                    }
-                    onInfo={infoAvailable ? openChannelInfo : undefined}
-                    onMembers={
-                      infoAvailable
-                        ? (opener) => openChannelInfo(opener, "members")
-                        : undefined
-                    }
-                    open={channelMenuOpen}
-                    setOpen={setChannelMenuOpen}
-                    onFiles={
-                      infoAvailable && allowChannelFiles
-                        ? (opener) => openChannelInfo(opener, "files")
-                        : undefined
-                    }
-                    onBookmarks={
-                      infoAvailable
-                        ? (opener) => openChannelInfo(opener, "bookmarks")
-                        : undefined
-                    }
-                    onNotifications={
-                      notificationKind
-                        ? () => {
-                            setChannelMenuOpen(null);
-                            const opener = channelMenuButton.current;
-                            if (opener)
-                              setNotification({
-                                room: channel.id,
-                                source: "menu",
+                  <div className="inbox-heading panel-heading">
+                    <div>
+                      <ThreadMark />
+                      <h1
+                        className="panel-heading__title"
+                        id={id}
+                        ref={ref}
+                        tabIndex={-1}
+                      >
+                        {inboxText.title}
+                      </h1>
+                    </div>
+                    <span className="panel-heading__detail">
+                      {inboxText.description}
+                    </span>
+                  </div>
+                )
+              : !directoryOpen && channel && !historyDenied
+                ? (id, ref) => (
+                    <CollectionChannelMenu
+                      headingId={id}
+                      headingRef={ref}
+                      title={channelTitle}
+                      description={channelDescription}
+                      topic={channelTopic}
+                      openedTopic={
+                        infoOpen && infoChannel.stage === "overview"
+                          ? { id: channelInfoId, close: closeInfo }
+                          : undefined
+                      }
+                      kind={channel.kind}
+                      archived={channel.deleteAt > 0}
+                      language={language}
+                      compact={compact}
+                      trigger={channelMenuButton}
+                      quickTrigger={quickActionsButton}
+                      favorite={channelFavorite}
+                      closeConversation={closing.action(
+                        channel.id,
+                        channel.kind,
+                        channel.deleteAt > 0,
+                        true,
+                      )}
+                      onCloseConversation={(back) =>
+                        setConfirmClose({
+                          id: channel.id,
+                          scope: directoryScope,
+                          requestId,
+                          back,
+                        })
+                      }
+                      onInfo={infoAvailable ? openChannelInfo : undefined}
+                      onMembers={
+                        infoAvailable
+                          ? (opener) => openChannelInfo(opener, "members")
+                          : undefined
+                      }
+                      open={channelMenuOpen}
+                      setOpen={setChannelMenuOpen}
+                      onFiles={
+                        infoAvailable && allowChannelFiles
+                          ? (opener) => openChannelInfo(opener, "files")
+                          : undefined
+                      }
+                      onBookmarks={
+                        infoAvailable
+                          ? (opener) => openChannelInfo(opener, "bookmarks")
+                          : undefined
+                      }
+                      onNotifications={
+                        notificationKind
+                          ? () => {
+                              setChannelMenuOpen(null);
+                              const opener = channelMenuButton.current;
+                              if (opener)
+                                setNotification({
+                                  room: channel.id,
+                                  source: "menu",
+                                  opener,
+                                });
+                            }
+                          : undefined
+                      }
+                      onEdit={
+                        editableChannel
+                          ? (opener) => {
+                              setChannelMenuOpen(null);
+                              setEditUnavailable(null);
+                              setPropertyEditor({
+                                room: editableChannel.id,
+                                scope: directoryScope,
                                 opener,
                               });
-                          }
-                        : undefined
-                    }
-                    onEdit={
-                      editableChannel
-                        ? (opener) => {
-                            setChannelMenuOpen(null);
-                            setEditUnavailable(null);
-                            setPropertyEditor({
-                              room: editableChannel.id,
-                              scope: directoryScope,
-                              opener,
-                            });
-                          }
-                        : undefined
-                    }
-                    onArchive={
-                      archiveAction === "archive"
-                        ? openChannelArchive
-                        : undefined
-                    }
-                    onRegroup={
-                      regroupChannel
-                        ? (opener) => {
-                            setChannelMenuOpen(null);
-                            setRecipientDialog({
-                              opener,
-                              group: {
-                                channelId: regroupChannel,
-                                scope: presentationScope,
-                              },
-                            });
-                          }
-                        : undefined
-                    }
-                    onRestore={
-                      archiveAction === "restore"
-                        ? openChannelArchive
-                        : undefined
-                    }
-                    onPins={(opener) =>
-                      showCollection(
-                        { kind: "pins", channelId: channel.id },
-                        opener,
-                      )
-                    }
-                  />
-                )
-              : directoryOpen
-                ? (id, ref) => (
-                    <DirectoryHeading
-                      id={id}
-                      heading={ref}
-                      title={directoryTitle}
-                      teamName={teamName}
+                            }
+                          : undefined
+                      }
+                      onArchive={
+                        archiveAction === "archive"
+                          ? openChannelArchive
+                          : undefined
+                      }
+                      onRegroup={
+                        regroupChannel
+                          ? (opener) => {
+                              setChannelMenuOpen(null);
+                              setRecipientDialog({
+                                opener,
+                                group: {
+                                  channelId: regroupChannel,
+                                  scope: presentationScope,
+                                },
+                              });
+                            }
+                          : undefined
+                      }
+                      onRestore={
+                        archiveAction === "restore"
+                          ? openChannelArchive
+                          : undefined
+                      }
+                      onPins={(opener) =>
+                        showCollection(
+                          { kind: "pins", channelId: channel.id },
+                          opener,
+                        )
+                      }
                     />
                   )
-                : undefined
+                : directoryOpen
+                  ? (id, ref) => (
+                      <DirectoryHeading
+                        id={id}
+                        heading={ref}
+                        title={directoryTitle}
+                        teamName={teamName}
+                      />
+                    )
+                  : undefined
         }
         sidePanelHidden={fileDestination}
         sidePanel={
-          (infoOpen || fileDestination) &&
-          infoChannel?.stage === "files" &&
-          channel ? (
+          draftVisible ? (
+            visibleSearchPanel
+          ) : (infoOpen || fileDestination) &&
+            infoChannel?.stage === "files" &&
+            channel ? (
             <ChannelFilesPanel
               key={channel.id}
               history={rememberedInfo?.files}
@@ -4279,7 +4511,17 @@ export function ChannelsWorkspace({
         }
         threadReturn={readingInThread ? readingBar : undefined}
         resultReturn={
-          fileDestination && chosen ? (
+          draftSection?.kind === "editor" ? (
+            !compact && (
+              <button
+                type="button"
+                className="search-return"
+                onClick={returnToDrafts}
+              >
+                {draftsText.back}
+              </button>
+            )
+          ) : fileDestination && chosen ? (
             <button
               type="button"
               className="search-return"
@@ -4414,8 +4656,19 @@ export function ChannelsWorkspace({
         }
         returnInThread={compact && Boolean(activeThread)}
         accountRef={accountButton}
-        draftRef={inbox.visible || directoryOpen ? undefined : draftField}
-        focusConversation={directoryOpen ? focusDirectory : undefined}
+        draftRef={
+          inbox.visible || directoryOpen || draftVisible
+            ? undefined
+            : draftField
+        }
+        focusConversation={
+          draftVisible
+            ? () =>
+                Boolean(draftViewport.current?.contains(document.activeElement))
+            : directoryOpen
+              ? focusDirectory
+              : undefined
+        }
         conversationFocus={conversationFocus}
         focusChannelChange={
           directoryOpen || selected?.id !== chosen || selected?.focus !== false
@@ -4426,6 +4679,7 @@ export function ChannelsWorkspace({
         conversationNotice={
           chosen &&
           !directoryOpen &&
+          !draftVisible &&
           !inbox.visible &&
           reopenStatus && (
             <Notice
@@ -4485,16 +4739,18 @@ export function ChannelsWorkspace({
           online,
         }}
         channel={
-          inbox.visible
-            ? { id: "team-threads", title: inboxText.title }
-            : directoryOpen
-              ? { id: "team-directory", title: directoryTitle }
-              : channel
-                ? {
-                    id: channel.id,
-                    title: historyDenied ? text.forbidden : channelTitle,
-                  }
-                : null
+          draftVisible
+            ? { id: "working-drafts", title: draftsText.title }
+            : inbox.visible
+              ? { id: "team-threads", title: inboxText.title }
+              : directoryOpen
+                ? { id: "team-directory", title: directoryTitle }
+                : channel
+                  ? {
+                      id: channel.id,
+                      title: historyDenied ? text.forbidden : channelTitle,
+                    }
+                  : null
         }
         emptyTitle={
           canReturnToResults
@@ -4504,15 +4760,17 @@ export function ChannelsWorkspace({
               : text.choose
         }
         page={
-          collectionDestination
-            ? "conversation"
-            : intentionalList && !inbox.visible
-              ? compact && emptyConversationVisible !== directoryScope
-                ? "navigation"
-                : "conversation"
-              : inbox.visible || chosen || directoryOpen || canReturnToResults
-                ? page
-                : "navigation"
+          draftVisible
+            ? page
+            : collectionDestination
+              ? "conversation"
+              : intentionalList && !inbox.visible
+                ? compact && emptyConversationVisible !== directoryScope
+                  ? "navigation"
+                  : "conversation"
+                : inbox.visible || chosen || directoryOpen || canReturnToResults
+                  ? page
+                  : "navigation"
         }
         dismissNavigation={
           compact &&
@@ -4525,7 +4783,17 @@ export function ChannelsWorkspace({
               }
             : undefined
         }
+        conversationBack={
+          draftSection?.kind === "editor"
+            ? { label: draftsText.back, run: returnToDrafts }
+            : undefined
+        }
         onNavigation={() => {
+          if (draftVisible) {
+            cancelDraftChoice.current?.();
+            setPage("navigation");
+            return;
+          }
           setEmptyConversationVisible(null);
           if (!inbox.visible && !inbox.paused) {
             rememberChannelReading();
@@ -4558,7 +4826,7 @@ export function ChannelsWorkspace({
             : undefined
         }
         thread={
-          paneId && settings
+          !draftVisible && paneId && settings
             ? {
                 id: paneId,
                 title: text.thread,
@@ -4573,7 +4841,12 @@ export function ChannelsWorkspace({
                   selection?.issue === "forbidden" ||
                   selection?.issue === "limited",
                 retainOpener: Boolean(selection),
-                close: selection ? closeInboxThread : closeThread,
+                close:
+                  draftSection?.kind === "editor"
+                    ? returnToDrafts
+                    : selection
+                      ? closeInboxThread
+                      : closeThread,
                 replyRef:
                   selection || panePost?.rootId || isMobile
                     ? undefined
@@ -4719,23 +4992,25 @@ export function ChannelsWorkspace({
             : undefined
         }
         composer={
-          <div
-            className="workspace-conversation-route channel-composer"
-            hidden={directoryOpen || inbox.visible}
-            style={
-              returningComposerHeight
-                ? ({
-                    "--retained-channel-composer-height": `${returningComposerHeight}px`,
-                  } as CSSProperties)
-                : undefined
-            }
-          >
-            <OwnPostDeleteUpdates
-              channelId={chosen ?? undefined}
-              language={language}
-            />
-            {composer()}
-          </div>
+          !draftVisible && (
+            <div
+              className="workspace-conversation-route channel-composer"
+              hidden={directoryOpen || inbox.visible}
+              style={
+                returningComposerHeight
+                  ? ({
+                      "--retained-channel-composer-height": `${returningComposerHeight}px`,
+                    } as CSSProperties)
+                  : undefined
+              }
+            >
+              <OwnPostDeleteUpdates
+                channelId={chosen ?? undefined}
+                language={language}
+              />
+              {composer()}
+            </div>
+          )
         }
       >
         {inbox.opened && inbox.model && inbox.state && (
@@ -4758,6 +5033,17 @@ export function ChannelsWorkspace({
               channel={inboxRoomName}
             />
           </div>
+        )}
+        {draftVisible && (
+          <WorkingDraftsPane
+            source={workingDraftsView}
+            language={language}
+            reading={draftSection.place}
+            viewport={draftViewport}
+            cancelChoice={cancelDraftChoice}
+            rowTitle={workingDraftTitle}
+            open={openWorkingDraft}
+          />
         )}
         <div hidden={!directoryOpen} className="workspace-conversation-route">
           <TeamChannelDirectory
@@ -4786,7 +5072,7 @@ export function ChannelsWorkspace({
         </div>
         <div
           className="workspace-conversation-route"
-          hidden={directoryOpen || inbox.visible}
+          hidden={directoryOpen || inbox.visible || draftVisible}
         >
           {intentionalList && !inbox.visible && (
             <section className="close-conversation-empty">

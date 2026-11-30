@@ -46,6 +46,7 @@ type FrameProps = {
   emptyTitle: string;
   page: "navigation" | "conversation";
   onNavigation: () => void;
+  conversationBack?: { label: string; run: () => void };
   dismissNavigation?: { label: string; run: () => void };
   onTeam: (opener: HTMLButtonElement) => void;
   onAccount: () => void;
@@ -153,6 +154,7 @@ export function ChannelsFrame({
   emptyTitle,
   page,
   onNavigation,
+  conversationBack,
   dismissNavigation,
   onTeam,
   onAccount,
@@ -345,9 +347,11 @@ export function ChannelsFrame({
         channelId === old.channelId
       ) {
         // The timeline restores its reading position after fitting the wider pane.
-        if (opener?.isConnected) opener.focus({ preventScroll: true });
-        if (!opener?.isConnected || document.activeElement !== opener)
-          heading.current?.focus();
+        if (!focusConversation?.()) {
+          if (opener?.isConnected) opener.focus({ preventScroll: true });
+          if (!opener?.isConnected || document.activeElement !== opener)
+            heading.current?.focus();
+        }
       } else focusVisiblePane();
     } else if (
       old.showingPanel &&
@@ -539,10 +543,14 @@ export function ChannelsFrame({
             <button
               type="button"
               className="channels-mobile-back channels-icon-action"
-              aria-label={labels.navigation}
-              onClick={onNavigation}
+              aria-label={conversationBack?.label ?? labels.navigation}
+              onClick={conversationBack?.run ?? onNavigation}
             >
-              <ChannelListIcon />
+              {conversationBack ? (
+                <Chevron direction="back" />
+              ) : (
+                <ChannelListIcon />
+              )}
             </button>
             {channelHeading ? (
               channelHeading(headingId, heading)

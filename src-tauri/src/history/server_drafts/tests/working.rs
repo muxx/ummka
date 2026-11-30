@@ -1807,3 +1807,108 @@ fn a_two_version_merge_over_limit_changes_neither_copy() {
         WorkingDraftWrite::Adopted { .. }
     ));
 }
+
+#[test]
+fn the_exact_choice_distinguishes_matching_missing_and_unknown_server_content() {
+    let dir = tempdir().unwrap();
+    let mut window = open(dir.path());
+    seed(&mut window);
+    saved(window.save_draft(ROOM, None, None, "Local draft").unwrap());
+    let comparison =
+        |window: &mut AccountHistory| address(window, ROOM, None).0["serverComparison"].clone();
+    assert_eq!(comparison(&mut window), Value::Null);
+
+    let load = begin(&mut window, TEAM);
+    publish(
+        &mut window,
+        load,
+        vec![plain(ROOM, None, 200, "Local draft")],
+    );
+    assert_eq!(comparison(&mut window), "same");
+
+    let load = begin(&mut window, TEAM);
+    publish(
+        &mut window,
+        load,
+        vec![plain(ROOM, None, 201, " \t\u{feff}")],
+    );
+    assert_eq!(comparison(&mut window), "missing");
+    assert_eq!(
+        address(&mut window, ROOM, None).0["serverDraft"]["message"],
+        " \t\u{feff}"
+    );
+
+    let load = begin(&mut window, TEAM);
+    publish(&mut window, load, vec![]);
+    assert_eq!(comparison(&mut window), "missing");
+
+    let load = begin(&mut window, TEAM);
+    assert!(
+        window
+            .publish_server_drafts(load, ServerDraftPublication::Forbidden, || false)
+            .unwrap()
+    );
+    assert_eq!(comparison(&mut window), Value::Null);
+}
+
+#[test]
+fn a_working_draft_can_resolve_cross_team_d_and_g_but_not_other_team_o_or_p() {
+    use crate::history::SidebarChannel;
+
+    let dir = tempdir().unwrap();
+    let mut account = open(dir.path());
+    seed(&mut account);
+    account
+        .write(|tx| {
+            tx.execute(
+                "UPDATE sidebar_team SET selection_version = ?2 WHERE team_id = ?1",
+                params![EMPTY, "f".repeat(32)],
+            )?;
+            tx.execute(
+                "UPDATE sidebar_channel SET roles = 'channel_user'
+             WHERE team_id = ?1 AND channel_id IN (?2, ?3)",
+                params![OTHER, DIRECT, GROUP],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    for channel in [DIRECT, GROUP, PRIVATE, ROOM] {
+        saved(
+            account
+                .save_draft(channel, None, None, "Working text")
+                .unwrap(),
+        );
+    }
+    drop(account);
+    let mut cold = open(dir.path());
+    assert!(
+        cold.read_sidebar(EMPTY)
+            .unwrap()
+            .unwrap()
+            .data
+            .channels
+            .is_empty()
+    );
+    cold.read(|tx| {
+        for (id, expected_kind) in [(DIRECT, "D"), (GROUP, "G")] {
+            assert!(working_address_visible(tx, EMPTY, id)?);
+            let room = SidebarChannel::read_working_personal(tx, EMPTY, id)?.unwrap();
+            assert_eq!(room.id, id);
+            assert_eq!(room.kind, expected_kind);
+            assert_eq!(
+                room.roles.as_deref(),
+                if id == GROUP {
+                    Some("channel_user")
+                } else {
+                    None
+                }
+            );
+        }
+        for id in [PRIVATE, ROOM] {
+            assert!(!working_address_visible(tx, EMPTY, id)?);
+            assert!(SidebarChannel::read_working_personal(tx, EMPTY, id)?.is_none());
+        }
+        Ok(())
+    })
+    .unwrap();
+}

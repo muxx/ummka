@@ -131,6 +131,8 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+type DraftFileOwner = Awaited<ReturnType<Connection["openDraftFileWorkspace"]>>;
+
 function mount(
   collapsed: boolean,
   online = true,
@@ -160,6 +162,10 @@ function mount(
     quickReactions?: boolean | null;
     editWindowSeconds?: string;
     eventSlot?: { current: OpenEventTarget | null };
+    workingDrafts?: Pick<
+      DraftFileOwner,
+      "readWorkingDrafts" | "readWorkingDraft" | "adoptWorkingServerDraft"
+    >;
   } = {},
 ) {
   const data = projectTeamSidebar({
@@ -275,6 +281,16 @@ function mount(
     ...(options.additionalProfiles ?? []),
   ];
   const connection = {
+    ...emptyNavigationDrafts(),
+    ...(options.workingDrafts && {
+      openDraftFileWorkspace: vi.fn(async () => ({
+        ...options.workingDrafts,
+        read: async () => ({ files: [], channelDenial: null }),
+        close: async () => {},
+      })),
+      subscribeToDraftChanges: vi.fn(() => vi.fn()),
+      refreshStoredSyncedDrafts: vi.fn(async () => true),
+    }),
     presence: options.presence,
     subscribeToChannelHistory: changes.subscribe,
     notifyChannelHistoryChanged: changes.notify,
@@ -351,7 +367,6 @@ function mount(
       .fn<Connection["searchChannelDirectory"]>()
       .mockResolvedValue([]),
     changeOwnMembership: vi.fn<Connection["changeOwnMembership"]>(),
-    ...emptyNavigationDrafts(),
     lifetime: lifetime.signal,
     readSavedProfiles: vi.fn().mockResolvedValue({
       profiles: Object.fromEntries(
@@ -533,6 +548,7 @@ function mount(
         status: "ready",
         value: workspaceServerPolicy(
           {
+            ...(options.workingDrafts && { AllowSyncedDrafts: "true" }),
             EnableUserStatuses: String(
               options.presenceEnabled ?? Boolean(options.presence),
             ),
@@ -554,10 +570,10 @@ function mount(
   };
   const content = <ChannelsWorkspace workspace={workspace} language="en" />;
   const view = render(
-    options.eventSlot ? (
+    options.eventSlot || options.workingDrafts ? (
       <ChannelEventTargetContext.Provider
         value={{
-          active: options.eventSlot,
+          active: options.eventSlot ?? { current: null },
           retry: vi.fn(),
           scheduledPosts: createScheduledPostList(vi.fn()),
           workingDrafts: createWorkingDraftList(vi.fn()),
@@ -8135,3 +8151,275 @@ test("keeps an accepted reaction when a latest thread prepends an older signed p
   );
   expect(account.readThreadPage).toHaveBeenCalledTimes(2);
 });
+
+test.skipIf(!isAndroid && !usesMacOSOverlay)(
+  "the sidebar Drafts entry opens an exact reply, then restores its source row and the badge",
+  async () => {
+    const replyDraft = {
+      channelId: general,
+      rootId: root.id,
+      origin: "local" as const,
+      message: "Local reply draft",
+      editedAt: 200,
+      fileCount: 1,
+      serverAlternative: {
+        message: "Remote reply draft",
+        editedAt: 201,
+        fileCount: 1,
+        serverVersion: "remote-a",
+      },
+    };
+    const channelDraft = {
+      channelId: general,
+      rootId: null,
+      origin: "local" as const,
+      message: "Other local draft",
+      editedAt: 100,
+      fileCount: 0,
+      serverAlternative: null,
+    };
+    const nativeRead = vi
+      .fn<DraftFileOwner["readWorkingDraft"]>()
+      .mockResolvedValue({
+        kind: "address",
+        server: { kind: "available" },
+        files: [],
+        draft: {
+          origin: "local",
+          local: { message: replyDraft.message, revision: "r1" },
+          serverDraft: {
+            userId,
+            channelId: general,
+            rootId: root.id,
+            fileIds: ["f".repeat(26)],
+            message: "Remote reply draft",
+            createAt: 100,
+            updateAt: 201,
+          },
+          serverVersion: "remote-a",
+          serverAdoption: { kind: "ready", fileCount: 1 },
+          serverComparison: null,
+        },
+      });
+    const adopt = vi.fn<DraftFileOwner["adoptWorkingServerDraft"]>();
+    const account = mount(true, true, {
+      workingDrafts: {
+        readWorkingDrafts: async () => ({
+          kind: "list",
+          server: { kind: "available" },
+          drafts: [replyDraft, channelDraft],
+        }),
+        readWorkingDraft: nativeRead,
+        adoptWorkingServerDraft: adopt,
+      },
+    });
+    account.readDraft.mockImplementation(async ({ rootId }) => ({
+      message: rootId ? replyDraft.message : channelDraft.message,
+      revision: "r1",
+    }));
+    const draftsEntry = await screen.findByRole("button", { name: /^Drafts/ });
+    await waitFor(() => expect(draftsEntry.textContent).toBe("Drafts2"));
+    fireEvent.click(draftsEntry);
+    expect(await screen.findByRole("heading", { name: "Drafts" })).toBeTruthy();
+    const row = await screen.findByRole("button", {
+      name: /Local reply draft/,
+    });
+    row.focus();
+    fireEvent.click(row, { detail: 0 });
+    const options = await screen.findByRole("group", {
+      name: "Two draft versions",
+    });
+    expect(await within(options).findByText("Remote reply draft")).toBeTruthy();
+    const local = within(options).getByRole("button", {
+      name: "Continue from this device",
+    });
+    fireEvent.keyDown(local, { key: "Escape" });
+    expect(
+      screen.queryByRole("group", { name: "Two draft versions" }),
+    ).toBeNull();
+    expect(document.activeElement).toBe(row);
+
+    fireEvent.click(row, { detail: 0 });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Continue from this device" }),
+    );
+    const editor = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply in thread…",
+    });
+    expect(editor.value).toBe(replyDraft.message);
+    expect(account.readSavedPost).toHaveBeenCalledExactlyOnceWith(
+      general,
+      root.id,
+    );
+    expect(adopt).not.toHaveBeenCalled();
+    if (isAndroid) {
+      await waitFor(() => expect(androidBack).toBeTypeOf("function"));
+      act(() => androidBack?.());
+    } else fireEvent.keyDown(editor, { key: "Escape" });
+    const restored = await screen.findByRole("button", {
+      name: /Local reply draft/,
+    });
+    await waitFor(() => expect(document.activeElement).toBe(restored));
+    expect(draftsEntry.textContent).toBe("Drafts2");
+    expect(account.openDraftFileWorkspace).toHaveBeenCalledOnce();
+  },
+);
+
+test.skipIf(!isAndroid && !usesMacOSOverlay)(
+  "draft navigation does not open a hidden direct conversation in the sidebar",
+  async () => {
+    const direct = {
+      channelId: design,
+      rootId: null,
+      origin: "local" as const,
+      message: "Private draft",
+      editedAt: 200,
+      fileCount: 0,
+      serverAlternative: null,
+    };
+    const account = mount(true, true, {
+      directDesign: true,
+      workingDrafts: {
+        readWorkingDrafts: async () => ({
+          kind: "list",
+          server: { kind: "available" },
+          drafts: [direct],
+        }),
+        readWorkingDraft: async () => ({
+          kind: "address",
+          server: { kind: "available" },
+          files: [],
+          draft: {
+            origin: "local",
+            local: { message: direct.message, revision: "d1" },
+            serverDraft: null,
+            serverVersion: null,
+            serverAdoption: null,
+            serverComparison: "missing",
+          },
+        }),
+        adoptWorkingServerDraft: vi.fn(),
+      },
+    });
+    const peer = channelProfile({ id: foreign, username: "hidden-peer" });
+    account.readSavedProfiles.mockImplementation(async ({ ids }) =>
+      ids.includes(foreign)
+        ? {
+            profiles: { [foreign]: peer },
+            usernames: { "hidden-peer": foreign },
+          }
+        : { profiles: {}, usernames: {} },
+    );
+    account.refreshSavedProfiles.mockImplementation(async ({ ids }) =>
+      ids.includes(foreign) ? [peer] : [],
+    );
+    account.readDraft.mockImplementation(async ({ channelId }) => ({
+      message: channelId === design ? direct.message : "",
+      revision: "d1",
+    }));
+    const navigation = within(
+      await screen.findByRole("region", { name: "Channel categories" }),
+    );
+    expect(navigation.getByRole("button", { name: "General" })).toBeTruthy();
+    expect(
+      navigation.queryByRole("button", { name: "hidden-peer" }),
+    ).toBeNull();
+    const draftsEntry = await screen.findByRole("button", { name: /^Drafts/ });
+    await waitFor(() => expect(draftsEntry.textContent).toBe("Drafts1"));
+    fireEvent.click(draftsEntry);
+    expect(
+      account.refreshSavedProfiles.mock.calls.some(([query]) =>
+        query.ids.includes(foreign),
+      ),
+    ).toBe(false);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /hidden-peer.*Private draft/ }),
+    );
+    expect(account.refreshSavedProfiles).toHaveBeenCalledWith(
+      expect.objectContaining({ ids: expect.arrayContaining([foreign]) }),
+      expect.any(AbortSignal),
+    );
+    const opened = await screen.findByDisplayValue("Private draft");
+    expect(opened.tagName).toBe("TEXTAREA");
+    expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+    expect(
+      navigation.queryByRole("button", { name: "hidden-peer" }),
+    ).toBeNull();
+    fireEvent.keyDown(opened, { key: "Escape" });
+    expect(
+      await screen.findByRole("button", { name: /Private draft/ }),
+    ).toBeTruthy();
+    expect(
+      navigation.queryByRole("button", { name: "hidden-peer" }),
+    ).toBeNull();
+  },
+);
+
+test.skipIf(!isAndroid && !usesMacOSOverlay)(
+  "a late draft thread lookup cannot replace a manually opened channel",
+  async () => {
+    const message = "Stay with the old draft";
+    const stored = deferred<LocalPost | null>();
+    const account = mount(true, true, {
+      workingDrafts: {
+        readWorkingDrafts: async () => ({
+          kind: "list",
+          server: { kind: "available" },
+          drafts: [
+            {
+              channelId: general,
+              rootId: root.id,
+              origin: "local",
+              message,
+              editedAt: 100,
+              fileCount: 0,
+              serverAlternative: null,
+            },
+          ],
+        }),
+        readWorkingDraft: async () => ({
+          kind: "address",
+          server: { kind: "available" },
+          files: [],
+          draft: {
+            origin: "local",
+            local: { message, revision: "r1" },
+            serverDraft: null,
+            serverVersion: null,
+            serverComparison: null,
+            serverAdoption: null,
+          },
+        }),
+        adoptWorkingServerDraft: vi.fn(),
+      },
+    });
+    account.readSavedPost.mockReturnValueOnce(stored.promise);
+    const entry = await screen.findByRole("button", { name: /^Drafts/ });
+    await waitFor(() => expect(entry.textContent).toBe("Drafts1"));
+    fireEvent.click(entry);
+    fireEvent.click(
+      await screen.findByRole("button", { name: new RegExp(message) }),
+    );
+    await waitFor(() =>
+      expect(account.readSavedPost).toHaveBeenCalledExactlyOnceWith(
+        general,
+        root.id,
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Design" }));
+    await act(async () =>
+      stored.resolve({ ...root, rootId: null, messageSource: null }),
+    );
+    expect(
+      await screen.findByRole("textbox", { name: "Message #Design…" }),
+    ).toBeTruthy();
+    expect(account.selectSidebarChannel).toHaveBeenCalledExactlyOnceWith(
+      team.id,
+      design,
+    );
+    expect(
+      screen.queryByRole("textbox", { name: "Reply in thread…" }),
+    ).toBeNull();
+    expect(entry.textContent).toBe("Drafts1");
+  },
+);

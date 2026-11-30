@@ -3,6 +3,7 @@ import type { StagePost } from "./account-delivery.ts";
 import type { SyncedServerDraft } from "./account-synced-drafts.ts";
 import type { ComposerDraft, DraftLocation } from "./native-rest.ts";
 import type { StoredSyncedDrafts } from "./stored-synced-drafts.ts";
+import type { TeamSidebar } from "./team-sidebar.ts";
 
 type UploadPolicy =
   | { kind: "allowed"; maxFileBytes: string }
@@ -63,6 +64,7 @@ type DraftPreview = {
 type WorkingDraftRead = {
   kind: "address";
   server: WorkingServerState;
+  personalChannel?: TeamSidebar["data"]["channels"][number];
   draft: {
     origin: DraftOrigin;
     local: ComposerDraft;
@@ -73,6 +75,7 @@ type WorkingDraftRead = {
       | { kind: "fileLimit"; fileCount: number; limit: number }
       | { kind: "unsupported" | "commandPending" }
       | null;
+    serverComparison: "same" | "missing" | null;
   } | null;
   files: DraftFile[];
 };

@@ -13,6 +13,9 @@ import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 import { createThreadReadCoordination } from "../../src/mattermost/thread-read-coordination.ts";
 
 const team = "t".repeat(26);
+const otherTeam = "e".repeat(26);
+const direct = "d".repeat(26);
+const group = "g".repeat(26);
 const channel = "c".repeat(26);
 const fileChannel = "f".repeat(26);
 const rootId = "r".repeat(26);
@@ -123,6 +126,12 @@ export async function checkOpenWorkingDrafts(
     flushSync(() => fireEvent.input(field, { target: { value: message } }));
   const click = (button: HTMLElement) =>
     flushSync(() => fireEvent.click(button));
+  async function openDrafts() {
+    const back = ui.queryByRole("button", { name: "Channels" });
+    if (back) click(back);
+    click(await ui.findByRole("button", { name: /^Drafts/ }, options));
+    return ui.findByRole("region", { name: "Drafts" }, options);
+  }
   async function select(name: string) {
     const back = ui.queryByRole("button", { name: "Channels" });
     if (back) click(back);
@@ -274,6 +283,46 @@ export async function checkOpenWorkingDrafts(
         ) === true,
       "Reopen did not reconcile without an event",
     );
+    // Prepare an earlier server download in an independent signed window.
+    const earlier = await openAccountRestConnection(serverUrl, owner);
+    try {
+      const files = await earlier.openDraftFileWorkspace();
+      try {
+        const slot = { channelId: channel, rootId };
+        const shown = (await files.readWorkingDraft(team, slot)).draft;
+        check(
+          shown?.serverVersion && shown.serverAdoption?.kind === "ready",
+          "The earlier remote reply must be available to adopt",
+        );
+        const result = await files.adoptWorkingServerDraft(
+          team,
+          slot,
+          shown.local.revision,
+          shown.serverVersion,
+          [],
+        );
+        check(result.kind === "adopted", "The earlier copy was not saved");
+        check(
+          result.draft.adopted?.files.map(({ id }) => id).join() ===
+            "o".repeat(26),
+          "The earlier copy did not retain its server attachment",
+        );
+        check(
+          (
+            await earlier.saveDraft({
+              ...slot,
+              expectedRevision: result.draft.revision,
+              message: "Local thread draft",
+            })
+          ).kind === "saved",
+          "Editing the earlier working copy must preserve its retained file",
+        );
+      } finally {
+        await files.close();
+      }
+    } finally {
+      await earlier.close();
+    }
     await control("team-denied");
     const stale = holdNextRead();
     current?.reopen();
@@ -304,7 +353,7 @@ export async function checkOpenWorkingDrafts(
     await control("retained-start");
     const seeded = await openAccountRestConnection(serverUrl, owner);
     try {
-      current?.reopen();
+      let draftList = within(await openDrafts());
       function source(channelId: string, root: string | null) {
         return current?.state.value?.drafts.find(
           (row) => row.channelId === channelId && row.rootId === root,
@@ -318,22 +367,31 @@ export async function checkOpenWorkingDrafts(
           ),
         "The existing observer did not expose the two retained source rows",
       );
-      const one = source(fileChannel, null);
-      const two = source(channel, rootId);
-      check(
-        one && two && current,
-        "The file and reply draft rows must be selectable",
+      const sourceRow = await draftList.findByRole(
+        "button",
+        { name: /Local thread draft/ },
+        options,
       );
-      const view = new AbortController();
-      const file = await current.prepareSelection(one, view.signal);
-      check(
-        file.kind === "ready" &&
-          file.address.channelId === fileChannel &&
-          !file.address.rootId,
-        "The remote file-only draft did not prepare its channel editor",
+      sourceRow.focus();
+      click(sourceRow);
+      const choices = within(
+        await draftList.findByRole(
+          "group",
+          { name: "Two draft versions" },
+          options,
+        ),
       );
-      const replyChoice = await current.prepareSelection(two, view.signal);
-      check(replyChoice.kind === "choice", "Expected two exact reply versions");
+      const remote = await choices.findByRole(
+        "button",
+        { name: "Take from another device" },
+        options,
+      );
+      await choices.findByText("проверка.pdf · 1.2 MB", {}, options);
+      await choices.findByText(
+        "Text from another device, files from both versions: 3",
+        {},
+        options,
+      );
       const slot = { channelId: channel, rootId };
       const localReply = await seeded.readDraft(slot);
       check(
@@ -346,20 +404,27 @@ export async function checkOpenWorkingDrafts(
         ).kind === "saved",
         "The second signed window could not change the local revision",
       );
-      const newer = await replyChoice.select("server");
-      check(
-        newer.kind === "changed" &&
-          newer.detail.draft?.local.message ===
-            "A second window just edited this reply" &&
-          newer.detail.draft?.serverDraft?.message === "Готовлю итоговый отчёт",
-        "The stale selection must preserve both exact reply versions",
+      click(remote);
+      await choices.findByText(
+        "The draft changed. Check the latest versions.",
+        {},
+        options,
       );
-      const prepared = await newer.select("server");
+      await choices.findByText(
+        "A second window just edited this reply",
+        {},
+        options,
+      );
+      await choices.findByText("Готовлю итоговый отчёт", {}, options);
+      click(choices.getByRole("button", { name: "Take from another device" }));
+      const preparedReply = await ui.findByRole<HTMLTextAreaElement>(
+        "textbox",
+        { name: "Reply in thread…" },
+        options,
+      );
       check(
-        prepared.kind === "ready" &&
-          prepared.address.channelId === channel &&
-          prepared.address.rootId === rootId,
-        "The renewed selection did not prepare its original thread",
+        preparedReply.value === "Готовлю итоговый отчёт",
+        "Draft list opened the wrong thread",
       );
       await rows(
         () =>
@@ -368,10 +433,40 @@ export async function checkOpenWorkingDrafts(
           !source(channel, rootId)?.serverAlternative,
         "Successful adoption did not update the existing working draft observer",
       );
-      view.abort();
+      const heldReturn = holdNextRead();
+      if (navigator.userAgent.includes("Android"))
+        await control("retained-back");
+      else click(ui.getByRole("button", { name: "Close thread" }));
+      await heldReturn.held;
+      try {
+        draftList = within(
+          await ui.findByRole("region", { name: "Drafts" }, options),
+        );
+        const restored = await draftList.findByRole(
+          "button",
+          { name: /Готовлю итоговый отчёт/ },
+          options,
+        );
+        check(
+          document.activeElement === restored,
+          "Draft return lost its source row focus before the local refresh",
+        );
+      } finally {
+        heldReturn.release();
+      }
       await control("retained-prepared");
-
-      const channelField = await select("Files");
+      click(
+        await draftList.findByRole(
+          "button",
+          { name: /Files.*1 file/ },
+          options,
+        ),
+      );
+      const channelField = await ui.findByRole<HTMLTextAreaElement>(
+        "textbox",
+        { name: "Message #Files…" },
+        options,
+      );
       const channelEditor = channelField.closest<HTMLElement>(".draft-wrap");
       check(channelEditor, "Retained channel draft did not open in its editor");
       const channelUI = within(channelEditor);
@@ -406,16 +501,14 @@ export async function checkOpenWorkingDrafts(
         );
       }, options);
 
-      await select("Town Square");
-      const origin = (
-        await ui.findByText("Release rehearsal discussion", {}, options)
-      ).closest("article");
-      check(origin, "Missing root for the adopted reply");
-      click(within(origin).getByRole("button", { name: /^Message actions/ }));
+      click(await ui.findByRole("button", { name: "Back to drafts" }, options));
+      draftList = within(
+        await ui.findByRole("region", { name: "Drafts" }, options),
+      );
       click(
-        await within(document.body).findByRole(
+        await draftList.findByRole(
           "button",
-          { name: "Reply in thread" },
+          { name: /Готовлю итоговый отчёт.*3 files/ },
           options,
         ),
       );
@@ -431,6 +524,7 @@ export async function checkOpenWorkingDrafts(
       );
       const replyUI = within(replyEditor);
       await replyUI.findByText("Details not loaded", {}, options);
+      await replyUI.findByRole("button", { name: "проверка.pdf" }, options);
       click(replyUI.getByRole("button", { name: "Remove итоги.xlsx" }));
       await waitFor(
         () =>
@@ -464,6 +558,84 @@ export async function checkOpenWorkingDrafts(
           "The file reply did not settle",
         );
       }, options);
+      await control("personal-start");
+      check(
+        await seeded.refreshTeamSidebar(otherTeam),
+        "Could not store the second signed catalog",
+      );
+      const activeSidebar = await seeded.readTeamSidebar(team);
+      check(activeSidebar, "Could not read the active signed catalog");
+      check(
+        activeSidebar.data.channels.every(
+          ({ id }) => id !== direct && id !== group,
+        ),
+        "The active catalog must not already contain these D/G rooms",
+      );
+      const personal = [
+        [direct, "D", "A personal draft from the second catalog"],
+        [group, "G", "A group draft from the second catalog"],
+      ] as const;
+      for (const [channelId, kind, message] of personal) {
+        const slot = { channelId };
+        const local = await seeded.readDraft(slot);
+        check(
+          (
+            await seeded.saveDraft({
+              ...slot,
+              expectedRevision: local.revision,
+              message,
+            })
+          ).kind === "saved",
+          "Could not store the cross-team working text",
+        );
+        const addressed = await seeded.readWorkingDraft(team, slot);
+        check(
+          addressed.personalChannel?.id === channelId &&
+            addressed.personalChannel.kind === kind &&
+            addressed.personalChannel.roles === "channel_user",
+          "The exact draft reader did not carry confirmed D/G membership",
+        );
+      }
+      click(ui.getByRole("button", { name: "Close thread" }));
+      draftList = within(
+        await ui.findByRole("region", { name: "Drafts" }, options),
+      );
+      for (const [, , message] of personal) {
+        click(
+          await draftList.findByRole(
+            "button",
+            { name: new RegExp(message) },
+            options,
+          ),
+        );
+        const editor = await ui.findByDisplayValue(message, {}, options);
+        check(
+          editor instanceof HTMLTextAreaElement,
+          "Cross-team draft did not open its normal composer",
+        );
+        click(
+          await ui.findByRole("button", { name: "Back to drafts" }, options),
+        );
+        draftList = within(
+          await ui.findByRole("region", { name: "Drafts" }, options),
+        );
+        const origin = await draftList.findByRole(
+          "button",
+          { name: new RegExp(message) },
+          options,
+        );
+        check(
+          document.activeElement === origin,
+          "Returning from the D/G draft lost the original focus",
+        );
+      }
+      const persisted = await seeded.readTeamSidebar(team);
+      check(
+        persisted?.selection?.version === activeSidebar.selection?.version &&
+          persisted?.selectedChannel === activeSidebar.selectedChannel,
+        "Opening a personal draft must not change the startup selection",
+      );
+      await control("personal-complete");
     } finally {
       await seeded.close();
     }
