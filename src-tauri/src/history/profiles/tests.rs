@@ -681,7 +681,9 @@ fn a_delayed_denial_cannot_erase_a_newer_grant_even_with_an_older_server_revisio
     let mut first = open(root.path());
     let mut second = open(root.path());
     let initial = person(1, Some(200));
-    let accepted = store(&mut first, &[initial.clone()]).unwrap().remove(0);
+    let accepted = store(&mut first, std::slice::from_ref(&initial))
+        .unwrap()
+        .remove(0);
     let denial = first.begin_profile_load().unwrap();
     let mut newer = initial.clone();
     newer.update_at = Some(100);
