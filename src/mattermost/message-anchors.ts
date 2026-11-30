@@ -1,6 +1,7 @@
 import type {
   FileInfo,
   FilesApi,
+  Post,
   PostsApi,
 } from "../../vendor/mattermost/index.js";
 import { channelPostChange } from "./channel-post-records.ts";
@@ -37,6 +38,7 @@ export async function readPostAnchor(
   posts: Pick<PostsApi, "getPost">,
   postId: string,
   signal?: AbortSignal,
+  source?: (post: Post) => void,
 ): Promise<PostAnchor> {
   signal?.throwIfAborted();
   if (!isMattermostId(postId))
@@ -53,6 +55,7 @@ export async function readPostAnchor(
       post: null,
       deleted: true as const,
     };
+  source?.(response);
   const { kind: _kind, ...post } = change;
   return { postId, channelId: post.channelId, rootId: post.rootId, post };
 }

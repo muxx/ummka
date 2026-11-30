@@ -1,4 +1,8 @@
-import { type PostsApi, ResponseError } from "../../vendor/mattermost/index.js";
+import {
+  type Post,
+  type PostsApi,
+  ResponseError,
+} from "../../vendor/mattermost/index.js";
 import type { ChannelPostChange } from "./account-channel-events.ts";
 import {
   channelPostChange,
@@ -22,6 +26,7 @@ export async function applyPostEventHistory(
   channelId: string,
   addresses: readonly ChannelPostChange[],
   signal: AbortSignal,
+  observePosts?: (posts: Iterable<Post>) => void,
 ) {
   signal.throwIfAborted();
   if (
@@ -39,6 +44,7 @@ export async function applyPostEventHistory(
     throw new TypeError("Invalid changed channel post address.");
   const load = await writer.begin(channelId);
   const changes: PostChange[] = [];
+  const observed: Post[] = [];
   const refused: string[] = [];
   try {
     for (const row of addresses) {
@@ -52,6 +58,7 @@ export async function applyPostEventHistory(
         if ((post.rootId || null) !== row.rootId)
           throw new TypeError("Unexpected edited channel thread.");
         changes.push(channelPostChange(channelId, row.postId, post));
+        if (observePosts) observed.push(post);
       } catch (error) {
         // An edit can already have been overtaken by a deletion. Only the
         // addressed delete notice authorizes eviction from other cached pages.
@@ -70,6 +77,7 @@ export async function applyPostEventHistory(
     throw error;
   }
   const stored = await writer.store(load, changes);
+  if (stored.kind === "applied" && !signal.aborted) observePosts?.(observed);
   return {
     result: { kind: stored.kind },
     changes: stored.kind === "applied" ? stored.changes : [],

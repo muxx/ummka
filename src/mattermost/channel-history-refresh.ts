@@ -1,5 +1,7 @@
 import type {
   GetPostsForChannelRequest,
+  Post,
+  PostList,
   PostsApi,
 } from "../../vendor/mattermost/index.js";
 import { channelHistoryPage } from "./channel-history-page.ts";
@@ -83,13 +85,14 @@ async function fetchPage(
         { signal },
       ),
     ]);
-    return assembleFocusedHistory({
+    const page = assembleFocusedHistory({
       channelId,
       collapsedThreads,
       anchorId,
       thread,
       ...neighbors,
     });
+    return { page, source: [neighbors.after, thread, neighbors.before] };
   }
   const query: GetPostsForChannelRequest = { channelId, ...mode };
   if (request.kind === "since") {
@@ -100,10 +103,8 @@ async function fetchPage(
     if (request.kind === "before" || request.kind === "after")
       query[request.kind] = request.postId;
   }
-  return channelHistoryPage(
-    query,
-    await api.getPostsForChannel(query, { signal }),
-  );
+  const response = await api.getPostsForChannel(query, { signal });
+  return { page: channelHistoryPage(query, response), source: [response] };
 }
 
 /** Take the account's SQLite revision before starting any HTTP work. */
@@ -116,6 +117,7 @@ export async function refreshChannelHistory(
     posts: readonly ChannelPostChange[],
     order: readonly string[],
   ) => void,
+  observePosts?: (posts: Iterable<Post>) => void,
 ): Promise<ChannelRefreshResult> {
   signal?.throwIfAborted();
   const request = { ...input };
@@ -124,10 +126,10 @@ export async function refreshChannelHistory(
   const controller = new AbortController();
   const abort = () => controller.abort(signal?.reason);
   signal?.addEventListener("abort", abort, { once: true });
-  let page: ReturnType<typeof channelHistoryPage>;
+  let snapshot: Awaited<ReturnType<typeof fetchPage>>;
   try {
     signal?.throwIfAborted();
-    page = await fetchPage(api, request, controller.signal);
+    snapshot = await fetchPage(api, request, controller.signal);
     signal?.throwIfAborted();
   } catch (error) {
     // For a focus request, stop the sibling reads before releasing their shared ticket.
@@ -138,10 +140,28 @@ export async function refreshChannelHistory(
     signal?.removeEventListener("abort", abort);
   }
   // The host consumes a ticket before parsing the page and owns this transaction to completion.
+  const { page, source } = snapshot;
   const result = await writer.store(load, page);
+  if (result.kind === "applied" && !signal?.aborted && observePosts)
+    observePosts(currentPosts(page.changes, source));
   if (result.kind !== "superseded") committed?.(page.changes, page.order);
   // An entirely inaccessible recent page can leave a populated window in SQLite.
   return result.kind === "applied" && page.firstInaccessiblePostTime
     ? { ...result, firstInaccessiblePostTime: page.firstInaccessiblePostTime }
     : result;
+}
+
+function* currentPosts(
+  changes: readonly ChannelPostChange[],
+  source: PostList[],
+) {
+  const saved = new Map(
+    changes.flatMap((row) =>
+      row.kind === "save" ? [[row.id, row.updateAt]] : [],
+    ),
+  );
+  for (const page of source)
+    for (const post of Object.values(page.posts ?? {}))
+      if (post.id && saved.has(post.id) && saved.get(post.id) === post.updateAt)
+        yield post;
 }
