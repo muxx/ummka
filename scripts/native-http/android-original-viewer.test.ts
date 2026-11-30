@@ -13,10 +13,13 @@ const xml = `${header}<hierarchy rotation="0">${node}</hierarchy>`;
 const app = "io.github.muxx.ummka.dev.httpcheck";
 const back = Error("Observed Android Back");
 const pid = "21";
+const stopping = `INSTRUMENTATION_STATUS: viewerAutomation=stopping:${pid}\nINSTRUMENTATION_STATUS_CODE: -1`;
+const finished = `INSTRUMENTATION_RESULT: viewerAutomation=finished:${pid}\nINSTRUMENTATION_CODE: -1`;
 
 function viewer(
   commands: string[][],
   snapshots: (index: number) => string | Error,
+  stopResult = `${stopping}\n${finished}`,
 ) {
   let finish!: (output: string) => void;
   let fail!: (error: Error) => void;
@@ -52,10 +55,9 @@ function viewer(
           return `Broadcast completed: result=-1, data="snapshot:${reply}"`;
         }
         case "stop":
-          finish(
-            `INSTRUMENTATION_RESULT: viewerAutomation=finished:${pid}\nINSTRUMENTATION_CODE: -1`,
-          );
-          return `Broadcast completed: result=-1, data="stopping:${pid}"`;
+          finish(stopResult);
+          // Instrumentation can stop its package during this broadcast.
+          return "Broadcast completed: result=0";
       }
     }
     switch (args.join(" ")) {
@@ -117,6 +119,46 @@ test("one live instrumentation waits for the exact focused chooser control befor
       .map((args) => args.at(-1)),
     ["ready", "snapshot", "snapshot", "KEYCODE_BACK", "stop"],
   );
+});
+
+test("shutdown needs both watcher receipts in order from the same process", async () => {
+  for (const [result, message] of [
+    [finished, /did not acknowledge stop/u],
+    [
+      `${stopping.replace("stopping:21", "stopping:22")}\n${finished}`,
+      /did not acknowledge stop/u,
+    ],
+    [
+      `${stopping.replace("-1", "0")}\n${finished}`,
+      /did not acknowledge stop/u,
+    ],
+    [stopping, /did not finish cleanly/u],
+    [
+      `${stopping}\n${finished.replace("finished:21", "finished:22")}`,
+      /did not finish cleanly/u,
+    ],
+    [`${stopping}\n${finished.replace("-1", "0")}`, /did not finish cleanly/u],
+    [`${finished}\n${stopping}`, /did not finish cleanly/u],
+  ] as const) {
+    const commands: string[][] = [];
+    const snapshot = () =>
+      `${pid}:${Buffer.from(xml.replace("Ummka &amp; viewer", "Ummka viewer check")).toString("base64")}`;
+    await assert.rejects(
+      checkAndroidViewerGrant(
+        viewer(commands, snapshot, result),
+        app,
+        `${app}/.MainActivity`,
+        "1",
+      ),
+      message,
+    );
+    assert.equal(
+      commands.filter(
+        (args) => args[2] === "broadcast" && args.at(-1) === "stop",
+      ).length,
+      1,
+    );
+  }
 });
 
 test("an unexpected process exit or another process's XML never authorizes a tap", async () => {

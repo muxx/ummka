@@ -1,4 +1,34 @@
+fn prepare_android_proguard() {
+    use std::{env, fs, path::PathBuf};
+
+    println!("cargo:rerun-if-env-changed=TAURI_ANDROID_PROJECT_PATH");
+    println!("cargo:rerun-if-env-changed=TAURI_ANDROID_PACKAGE_UNESCAPED");
+    let Some(project) = env::var_os("TAURI_ANDROID_PROJECT_PATH").map(PathBuf::from) else {
+        return;
+    };
+    let android_library = env::var_os("DEP_TAURI_ANDROID_LIBRARY_PATH")
+        .map(PathBuf::from)
+        .expect("the pinned Tauri dependency must publish its Android library path");
+    let template = android_library.with_file_name("proguard-tauri.pro");
+    let package = env::var("TAURI_ANDROID_PACKAGE_UNESCAPED")
+        .expect("the Tauri Android CLI must provide the Java namespace");
+    let rules = fs::read_to_string(&template)
+        .expect("read the pinned Tauri ProGuard template")
+        .replace("$PACKAGE", &package);
+    let output = project.join("app/proguard-tauri.pro");
+    // The dependency can stay cached while the next checkout has no generated rules.
+    println!("cargo:rerun-if-changed={}", template.display());
+    println!("cargo:rerun-if-changed={}", output.display());
+    if !fs::read_to_string(&output).is_ok_and(|current| current == rules) {
+        fs::write(&output, rules).expect("write the Tauri ProGuard rules for this project");
+    }
+}
+
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        prepare_android_proguard();
+    }
+
     #[cfg(target_os = "macos")]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=native/pdf/macos/Client.m");

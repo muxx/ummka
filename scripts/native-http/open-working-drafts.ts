@@ -161,7 +161,10 @@ export function openWorkingDraftsFixture(
                 },
               },
             ]);
-          if (retainedReads !== 2) return reply();
+          if (retainedReads !== 2) {
+            turn.dispatchEvent(new Event("change"));
+            return reply();
+          }
           heldReturn = reply;
           turn.dispatchEvent(new Event("change"));
           return true;
@@ -565,9 +568,8 @@ export function openWorkingDraftsFixture(
           assert.equal(retainedUploads, 0);
           break;
         case "retained-reply":
-          await until(() => retainedPosts === 2);
-          assert.equal(retainedReads, 3);
-          assert.equal(retainedPosts, 2);
+          // Returning to drafts starts a background GET. The reply can reach us first.
+          await until(() => retainedPosts === 2 && retainedReads === 3);
           assert.equal(retainedUploads, 1);
           console.log(
             "Retained draft composers sent exact channel/reply JSON with the earlier retained ID; only one newly selected file uploaded.",

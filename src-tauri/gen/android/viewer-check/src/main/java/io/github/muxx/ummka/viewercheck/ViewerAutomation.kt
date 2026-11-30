@@ -42,15 +42,16 @@ class ViewerAutomation : Instrumentation() {
                     "ready" -> "ready:$pid"
                     "snapshot" -> "snapshot:$pid:${snapshot(automation)}"
                     "stop" -> {
-                        // Reply to the last ordered broadcast before the instrumentation exits.
-                        handler.post {
-                            fixture.unregisterReceiver(this)
-                            thread.quitSafely()
-                            finish(RESULT_OK, Bundle().apply {
-                                putString("viewerAutomation", "finished:$pid")
-                            })
-                        }
-                        "stopping:$pid"
+                        // Report on the instrumentation watcher before Android stops this package.
+                        sendStatus(RESULT_OK, Bundle().apply {
+                            putString("viewerAutomation", "stopping:$pid")
+                        })
+                        fixture.unregisterReceiver(this)
+                        thread.quitSafely()
+                        finish(RESULT_OK, Bundle().apply {
+                            putString("viewerAutomation", "finished:$pid")
+                        })
+                        return
                     }
                     else -> error("Unexpected viewer automation command")
                 }
