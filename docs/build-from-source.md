@@ -51,6 +51,8 @@ make check-android
 
 The network test builds a separate optimized APK and installs its temporary TLS root on that emulator. The same APK uses Android WebView to read a binary HTTPS response, cancel in-flight requests and check cleanup across a reload. Run `make check-android-http` to repeat both checks. On macOS, `make check-macos` exercises the same page in WKWebView and closes a hidden window with a pending request. The test root is limited to the test client on macOS. For the offline Android startup check, open the distributable APK twice in airplane mode, stopping its process between launches.
 
+The native test app writes its terminal receipt to stdout. On failure, the receipt includes the operation and diagnostic in the same line so both platform launchers can report the cause on their first read.
+
 The macOS check validates the actual window that anchors AuthenticationServices. The GitHub-hosted macOS job also opens the native file picker and starts and cancels a browser session.
 
 The frontend and its REST tests use the generated ES modules and TypeScript declarations in `vendor/mattermost/`. A native connection supplies the generated client's `basePath` and `fetchApi`. The platform checks call `SystemApi.getPing` over HTTPS at the server root and under a path prefix. After `npm ci`, run `npm test` or `npm run build`.

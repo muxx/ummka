@@ -12,6 +12,30 @@ import { fixtureDeadline, fixtureStep } from "./fixture-step.ts";
 import { systemRequestChannel } from "./link-examples.ts";
 import { isGitHubHostedMac, watchWebviewSteps } from "./macos.ts";
 
+import { checkSystemLinkReceipt } from "./system-link-receipt.ts";
+
+test("system link failure carries its diagnostic in the first terminal record", () => {
+  for (const prefix of ["", "I RustStdoutStderr: "]) {
+    const record = prefix + "UMMKA_WEBVIEW_CHECK ";
+    assert.doesNotThrow(() => checkSystemLinkReceipt(record + "PASS\n"));
+    assert.throws(
+      () =>
+        checkSystemLinkReceipt(
+          record + "FAIL: Could not report rejected link state: closed\n",
+        ),
+      { message: "Could not report rejected link state: closed" },
+    );
+    assert.throws(
+      () =>
+        checkSystemLinkReceipt(
+          record +
+            "FAIL: WebView check stopped at fail=system-post-flow%20missing%20row\n",
+        ),
+      { message: "system-post-flow missing row" },
+    );
+  }
+});
+
 test("interactive presentations require a GitHub-hosted Mac", () => {
   const legacy = { UMMKA_CHECK_MACOS_BROWSER: "1" };
   const github = { GITHUB_ACTIONS: "true" };

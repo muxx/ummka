@@ -19,6 +19,7 @@ import {
   warmLink,
 } from "./link-examples.ts";
 import type { KeyDriver } from "./macos.ts";
+import { checkSystemLinkReceipt } from "./system-link-receipt.ts";
 
 const exec = promisify(execFile);
 
@@ -126,17 +127,7 @@ export async function checkMacSystemLinks(
     while (Date.now() < deadline) {
       interrupted.signal.throwIfAborted();
       const text = await readFile(output, "utf8");
-      if (text.includes("UMMKA_WEBVIEW_CHECK FAIL")) {
-        const failure = (await readFile(stderr, "utf8")).match(
-          /^WebView check stopped at (fail=.+)$/mu,
-        );
-        const detail = failure && new URLSearchParams(failure[1]).get("fail");
-        throw Error(
-          detail?.startsWith("system-post-flow ")
-            ? detail
-            : "The WebView rejected the system link",
-        );
-      }
+      checkSystemLinkReceipt(text);
       const match = [...text.matchAll(matches)][occurrence - 1];
       if (match) return match;
       await delay(100);
