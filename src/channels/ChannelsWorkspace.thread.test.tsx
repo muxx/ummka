@@ -4117,6 +4117,7 @@ test("a denied live channel read removes the open messages and the thread compos
         changes: [
           {
             kind: "created",
+            audience: { mentioned: false, following: false },
             channelId: general,
             postId: "j".repeat(26),
             rootId: null,
@@ -4232,6 +4233,7 @@ test("a first confirmed reply count preserves the visible reply at the top of th
 
 const liveReply = {
   kind: "created" as const,
+  audience: { mentioned: false, following: false },
   channelId: general,
   postId: "j".repeat(26),
   rootId: root.id,

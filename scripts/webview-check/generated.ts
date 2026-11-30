@@ -68,6 +68,7 @@ import { checkCollectionRemoval } from "./post-collections.ts";
 import { checkPostContext } from "./post-context.ts";
 import { checkPostMutations } from "./post-mutations.ts";
 import { checkPostReactions } from "./post-reactions.ts";
+import { checkPostReminder } from "./post-reminder.ts";
 import { omittedProfileSample } from "./profile-batch-sample.ts";
 import { checkResultTraversal } from "./result-traversal.ts";
 import { checkScheduleAttempt } from "./schedule-attempt.ts";
@@ -1261,6 +1262,15 @@ export async function checkGeneratedRequests(ports: string[]) {
       checkStoredPostAcknowledgements(
         accountPrefix,
         () => openAccountRestConnection(accountPrefix.basePath, userId),
+        observed,
+      ),
+    );
+    await fixtureStep("signed-post-reminder", () =>
+      checkPostReminder(
+        accountRoot,
+        accountPrefix,
+        userId,
+        openAccountRestConnection,
         observed,
       ),
     );

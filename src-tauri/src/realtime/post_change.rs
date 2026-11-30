@@ -1,6 +1,7 @@
 use super::{EventConnectionError, ServerEvent, StreamError};
 use crate::rest::is_mattermost_id;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// An authenticated invalidation of published history. Carries no server-controlled diagnostics.
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -10,6 +11,25 @@ pub struct ChannelPostChange {
     pub channel_id: String,
     pub post_id: String,
     pub root_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audience: Option<PostAudience>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct PostAudience {
+    pub mentioned: Option<bool>,
+    pub following: Option<bool>,
+}
+
+fn includes_account(value: Option<&Value>, account_user: &str) -> Option<bool> {
+    let Some(value) = value else {
+        return Some(false);
+    };
+    let ids: Vec<String> = serde_json::from_str(value.as_str()?).ok()?;
+    if ids.iter().any(|id| !is_mattermost_id(id)) {
+        return None;
+    }
+    Some(ids.iter().any(|id| id == account_user))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -74,6 +94,10 @@ impl ServerEvent {
             channel_id: post.channel_id,
             post_id: post.id,
             root_id: (!post.root_id.is_empty()).then_some(post.root_id),
+            audience: (kind == PostChangeKind::Created).then(|| PostAudience {
+                mentioned: includes_account(self.data.get("mentions"), account_user),
+                following: includes_account(self.data.get("followers"), account_user),
+            }),
         }))
     }
 }
@@ -81,7 +105,7 @@ impl ServerEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     const CHANNEL: &str = "cccccccccccccccccccccccccc";
     const USER: &str = "uuuuuuuuuuuuuuuuuuuuuuuuuu";
@@ -99,7 +123,7 @@ mod tests {
     }
 
     #[test]
-    fn all_three_events_expose_only_the_address_and_kind() {
+    fn post_changes_expose_only_the_address_kind_and_created_audience() {
         for (name, kind) in [
             ("posted", "created"),
             ("post_edited", "edited"),
@@ -107,14 +131,63 @@ mod tests {
         ] {
             for root in ["", ROOT] {
                 let post = json!({"id":POST,"channel_id":CHANNEL,"root_id":root,"message":"private body","props":{"arbitrary":true}});
-                let e = frame(name, post, json!({"channel_id":CHANNEL}));
+                let mut e = frame(name, post, json!({"channel_id":CHANNEL}));
+                if name != "posted" {
+                    e.data
+                        .insert("mentions".into(), json!(json!([USER]).to_string()));
+                    e.data.insert("followers".into(), json!("malformed"));
+                }
                 let value = serde_json::to_value(e.channel_post_change(USER).unwrap()).unwrap();
-                assert_eq!(
-                    value,
-                    json!({"kind":kind,"channelId":CHANNEL,"postId":POST,"rootId":(!root.is_empty()).then_some(root)})
-                );
+                let mut expected = json!({"kind":kind,"channelId":CHANNEL,"postId":POST,"rootId":(!root.is_empty()).then_some(root)});
+                if name == "posted" {
+                    expected["audience"] = json!({"mentioned":false,"following":false});
+                }
+                assert_eq!(value, expected);
             }
         }
+    }
+
+    #[test]
+    fn audience_is_independent_for_each_recipient_and_field() {
+        let post = json!({"id":POST,"channel_id":CHANNEL,"root_id":ROOT});
+        let peer = "bbbbbbbbbbbbbbbbbbbbbbbbbb";
+        for (mentions, expected) in [
+            (json!(json!([USER]).to_string()), json!(true)),
+            (json!(json!([peer]).to_string()), json!(false)),
+            (json!("[]"), json!(false)),
+            (json!([USER]), Value::Null),
+            (Value::Null, Value::Null),
+            (json!("not JSON"), Value::Null),
+            (json!("{}"), Value::Null),
+            (json!("null"), Value::Null),
+            (json!(json!([USER, "invalid"]).to_string()), Value::Null),
+            (json!(json!([USER, 4]).to_string()), Value::Null),
+        ] {
+            let mut e = frame("posted", post.clone(), json!({"channel_id":CHANNEL}));
+            e.data.insert("mentions".into(), mentions);
+            e.data
+                .insert("followers".into(), json!(json!([peer]).to_string()));
+            let value = serde_json::to_value(e.channel_post_change(USER).unwrap()).unwrap();
+            assert_eq!(
+                value,
+                json!({"kind":"created","channelId":CHANNEL,"postId":POST,"rootId":ROOT,
+                    "audience":{"mentioned":expected,"following":false}})
+            );
+        }
+        let mut e = frame("posted", post, json!({"channel_id":CHANNEL}));
+        e.data
+            .insert("mentions".into(), json!(json!([USER]).to_string()));
+        e.data.insert("followers".into(), json!("broken"));
+        let value = serde_json::to_value(e.channel_post_change(USER).unwrap()).unwrap();
+        assert_eq!(
+            value["audience"],
+            json!({"mentioned":true,"following":null})
+        );
+        let other = serde_json::to_value(e.channel_post_change(peer).unwrap()).unwrap();
+        assert_eq!(
+            other["audience"],
+            json!({"mentioned":false,"following":null})
+        );
     }
 
     #[test]

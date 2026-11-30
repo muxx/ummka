@@ -232,7 +232,7 @@ export function TeamChannelDirectory({
       <div className="directory-tab-strip">
         <div
           role="tablist"
-          className="directory-tabs directory-column panel-tabs"
+          className="directory-tabs panel-column panel-tabs"
           aria-label={text.title}
           onKeyDown={(event) => {
             if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key))
