@@ -2113,6 +2113,99 @@ test("the self mention uses the existing editor and Back returns to the invoking
   expect(account.openRecipientConversation).not.toHaveBeenCalled();
 });
 
+test.each([false, true])(
+  "a denied mention keeps only its existing card unavailable with a held send=%s",
+  async (heldSend) => {
+    const person = channelProfile({
+      id: "y".repeat(26),
+      username: "release-helper",
+      position: "Confirmed participant",
+      updateAt: 100,
+    });
+    const fresh = {
+      ...person,
+      position: "Freshly confirmed participant",
+      updateAt: 200,
+    };
+    const account = mount(true, true, {
+      contents: { message: "Review @release-helper." },
+      additionalProfiles: [person],
+    });
+    const older = deferred<typeof person>();
+    account.refreshVisiblePerson
+      .mockReturnValueOnce(older.promise)
+      .mockResolvedValue(fresh);
+    const sent =
+      deferred<Awaited<ReturnType<Connection["openRecipientConversation"]>>>();
+    account.openRecipientConversation
+      .mockReturnValueOnce(sent.promise)
+      .mockResolvedValue({ kind: "unconfirmed" });
+    const source = await screen.findByRole("button", {
+      name: "@release-helper",
+    });
+    source.focus();
+    fireEvent.click(source);
+    const dialog = await screen.findByRole("dialog", { name: "Profile" });
+    const card = within(dialog);
+    const action = await card.findByRole("button", { name: "Send message" });
+    if (heldSend) {
+      fireEvent.click(action);
+      expect(account.openRecipientConversation).toHaveBeenCalledOnce();
+    }
+    const store = accountProfilesFor(account.lifetime);
+    const removal = store.begin([person.id]);
+    act(() => removal.publish([person.id], () => undefined, "exact"));
+    removal.stop();
+    const unavailable = await card.findByRole("heading", {
+      name: "Profile unavailable",
+    });
+    expect(card.queryByRole("button", { name: "Send message" })).toBeNull();
+    if (heldSend)
+      expect(
+        account.openRecipientConversation.mock.calls[0]?.[1]?.aborted,
+      ).toBe(true);
+
+    const confirmation = store.begin([person.id]);
+    act(() => confirmation.publish([person.id], () => fresh, "exact"));
+    confirmation.stop();
+    const currentSource = await screen.findByRole("button", {
+      name: "@release-helper",
+    });
+    expect(currentSource).not.toBe(source);
+    expect(source.isConnected).toBe(false);
+    expect(card.getByRole("heading", { name: "Profile unavailable" })).toBe(
+      unavailable,
+    );
+    expect(card.queryByText(fresh.position)).toBeNull();
+    expect(card.queryByRole("button", { name: "Send message" })).toBeNull();
+    await act(async () => {
+      older.resolve(person);
+      sent.resolve({ kind: "unconfirmed" });
+    });
+    expect(account.openRecipientConversation).toHaveBeenCalledTimes(
+      heldSend ? 1 : 0,
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+    expect(document.activeElement).toBe(currentSource);
+
+    fireEvent.click(currentSource);
+    const reopened = within(
+      await screen.findByRole("dialog", { name: "Profile" }),
+    );
+    await reopened.findByText(fresh.position);
+    const next = reopened.getByRole("button", { name: "Send message" });
+    expect(next.hasAttribute("disabled")).toBe(false);
+    if (!heldSend) {
+      fireEvent.click(next);
+      expect(account.openRecipientConversation).toHaveBeenCalledExactlyOnceWith(
+        [person.id],
+        expect.any(AbortSignal),
+      );
+    }
+  },
+);
+
 test("a mention reopened in the same live workspace waits for the current username owner", async () => {
   const first = channelProfile({ id: "v".repeat(26), username: "vera" });
   const second = channelProfile({

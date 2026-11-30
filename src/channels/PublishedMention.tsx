@@ -1,4 +1,10 @@
-import { createContext, type PointerEvent, useContext, useRef } from "react";
+import {
+  createContext,
+  type PointerEvent,
+  useCallback,
+  useContext,
+  useRef,
+} from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import {
@@ -101,15 +107,18 @@ export function PublishedMention({
   const mention = resolveMention(node, profiles);
   const person =
     mention?.target.kind === "person" ? mention.target.profile : undefined;
-  const literalSource = useRef<HTMLSpanElement>(null);
+  const source = useRef<HTMLElement>(null);
+  const rememberSource = useCallback((element: HTMLElement | null) => {
+    source.current = element;
+  }, []);
   const { open, card, sourceDenied } = useProfileTrigger(
     person?.id,
     interactive && profiles?.online ? profiles : null,
     locale,
-    { text: node.text, element: literalSource },
+    { text: node.text, element: source },
   );
   let content = sourceDenied ? (
-    <span ref={literalSource} tabIndex={-1}>
+    <span ref={rememberSource} tabIndex={-1}>
       {node.text}
     </span>
   ) : (
@@ -125,6 +134,7 @@ export function PublishedMention({
           literal={literal}
           scope={scope}
           onOpen={open}
+          rememberSource={rememberSource}
         />
       ) : (
         <span
@@ -157,16 +167,19 @@ function MentionButton({
   literal,
   scope,
   onOpen,
+  rememberSource,
 }: {
   profile: ChannelProfile;
   literal: string;
   scope: MentionProfiles;
   onOpen: (element: HTMLButtonElement) => void;
+  rememberSource: (element: HTMLButtonElement | null) => void;
 }) {
   const display = mentionDisplayName(profile, scope.destination.format);
   return (
     <button
       type="button"
+      ref={rememberSource}
       className="published-mention"
       data-mention-literal={literal}
       data-kind="person"

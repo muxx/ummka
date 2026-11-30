@@ -142,7 +142,10 @@ export function ReactionParticipantProfile({
   }, [profile.status]);
 
   const person = profile.value;
-  const unavailable = profileUnavailable(profile);
+  const denied = profileUnavailable(profile);
+  const [unavailableVisit, setUnavailableVisit] = useState<Observation>();
+  const unavailable =
+    denied || (observation !== undefined && unavailableVisit === observation);
   useLayoutEffect(() => {
     const next = focusAfterRead.current;
     if (
@@ -218,8 +221,11 @@ export function ReactionParticipantProfile({
   });
   const { opening, stop } = recipient;
   useLayoutEffect(() => {
-    if (unavailable) stop();
-  }, [unavailable, stop]);
+    if (!denied) return;
+    stop();
+    // This visit cannot use the opener after its authorization was withdrawn.
+    if (observation) setUnavailableVisit(observation);
+  }, [denied, observation, stop]);
   const busy = opening.kind === "creating" || opening.kind === "checking";
   const actionable = Boolean(
     name && (self ? settings.workspace : online && !busy),
