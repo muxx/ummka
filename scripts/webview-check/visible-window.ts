@@ -6,6 +6,8 @@ export async function withVisibleTestWindow(run: () => Promise<void>) {
   const window = getCurrentWindow();
   await window.show();
   try {
+    // Ordering a window above its siblings does not activate its process.
+    await window.setFocus();
     if (document.visibilityState !== "visible") {
       await new Promise<void>((resolve, reject) => {
         const timeout = setTimeout(() => {

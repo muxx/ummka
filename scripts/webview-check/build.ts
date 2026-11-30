@@ -94,7 +94,11 @@ export async function buildWebviewFixture(
               identifier: "fixture-window-visibility",
               webviews: ["main"],
               local: true,
-              permissions: ["core:window:allow-show", "core:window:allow-hide"],
+              permissions: [
+                "core:window:allow-show",
+                "core:window:allow-hide",
+                "core:window:allow-set-focus",
+              ],
             },
           ],
         },
