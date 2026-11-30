@@ -72,6 +72,14 @@ pub(crate) struct WorkingDraftDetail {
     server_draft: Option<ServerDraft>,
     server_version: Option<String>,
     server_adoption: Option<ServerAdoption>,
+    server_comparison: Option<ServerComparison>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum ServerComparison {
+    Same,
+    Missing,
 }
 
 #[derive(Debug, Serialize)]
@@ -257,6 +265,10 @@ fn server_preview(draft: &ServerDraft) -> DraftPreview {
     }
 }
 
+fn has_server_content(draft: &ServerDraft) -> bool {
+    has_text(&draft.message) || !draft.file_ids.is_empty()
+}
+
 fn fingerprint_id(bytes: &[u8; 32]) -> String {
     let mut result = String::with_capacity(64);
     for byte in bytes {
@@ -301,17 +313,28 @@ pub(crate) fn working_draft(
     } else {
         None
     };
+    let discarded = stored
+        .as_ref()
+        .and_then(|(_, discarded)| discarded.as_deref());
     let (origin, include_server) = choose(
         stored.as_ref().map(|(local, _)| local.message.as_str()),
         stored
             .as_ref()
             .and_then(|(local, _)| local.adopted.as_ref()),
         files,
-        stored
-            .as_ref()
-            .and_then(|(_, discarded)| discarded.as_deref()),
+        discarded,
         server.as_ref(),
     );
+    let server_comparison = match server.as_ref() {
+        None if server_state == ServerDraftState::Available => Some(ServerComparison::Missing),
+        Some(row) if !has_server_content(row) => Some(ServerComparison::Missing),
+        Some(row)
+            if !include_server && discarded.is_none_or(|value| value != row.fingerprint()) =>
+        {
+            Some(ServerComparison::Same)
+        }
+        _ => None,
+    };
     let local = match stored {
         Some((local, _)) => local,
         None => ComposerDraft {
@@ -332,6 +355,7 @@ pub(crate) fn working_draft(
         server_draft,
         server_version,
         server_adoption,
+        server_comparison,
     })
 }
 
@@ -573,9 +597,7 @@ pub(crate) fn working_drafts(
                 draft.server.as_ref(),
             );
             let server = draft.server.filter(|_| include_server);
-            let server_has_content = server
-                .as_ref()
-                .is_some_and(|row| has_text(&row.message) || !row.file_ids.is_empty());
+            let server_has_content = server.as_ref().is_some_and(has_server_content);
             let adopted_files = draft
                 .adopted
                 .as_ref()

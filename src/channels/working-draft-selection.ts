@@ -65,6 +65,7 @@ export async function prepareWorkingDraftSelection({
         serverDraft: null,
         serverVersion: null,
         serverAdoption: null,
+        serverComparison: enabled ? draft.serverComparison : null,
       },
     } satisfies Detail;
   }

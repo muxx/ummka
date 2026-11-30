@@ -624,6 +624,7 @@ function exactDraft(
         : null,
       serverVersion: version ?? null,
       serverAdoption: version ? { kind: "ready", fileCount: 1 } : null,
+      serverComparison: null,
     },
   };
 }

@@ -1807,3 +1807,46 @@ fn a_two_version_merge_over_limit_changes_neither_copy() {
         WorkingDraftWrite::Adopted { .. }
     ));
 }
+
+#[test]
+fn the_exact_choice_distinguishes_matching_missing_and_unknown_server_content() {
+    let dir = tempdir().unwrap();
+    let mut window = open(dir.path());
+    seed(&mut window);
+    saved(window.save_draft(ROOM, None, None, "Local draft").unwrap());
+    let comparison =
+        |window: &mut AccountHistory| address(window, ROOM, None).0["serverComparison"].clone();
+    assert_eq!(comparison(&mut window), Value::Null);
+
+    let load = begin(&mut window, TEAM);
+    publish(
+        &mut window,
+        load,
+        vec![plain(ROOM, None, 200, "Local draft")],
+    );
+    assert_eq!(comparison(&mut window), "same");
+
+    let load = begin(&mut window, TEAM);
+    publish(
+        &mut window,
+        load,
+        vec![plain(ROOM, None, 201, " \t\u{feff}")],
+    );
+    assert_eq!(comparison(&mut window), "missing");
+    assert_eq!(
+        address(&mut window, ROOM, None).0["serverDraft"]["message"],
+        " \t\u{feff}"
+    );
+
+    let load = begin(&mut window, TEAM);
+    publish(&mut window, load, vec![]);
+    assert_eq!(comparison(&mut window), "missing");
+
+    let load = begin(&mut window, TEAM);
+    assert!(
+        window
+            .publish_server_drafts(load, ServerDraftPublication::Forbidden, || false)
+            .unwrap()
+    );
+    assert_eq!(comparison(&mut window), Value::Null);
+}

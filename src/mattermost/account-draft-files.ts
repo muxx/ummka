@@ -73,6 +73,7 @@ type WorkingDraftRead = {
       | { kind: "fileLimit"; fileCount: number; limit: number }
       | { kind: "unsupported" | "commandPending" }
       | null;
+    serverComparison: "same" | "missing" | null;
   } | null;
   files: DraftFile[];
 };
