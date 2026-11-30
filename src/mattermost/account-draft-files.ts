@@ -160,6 +160,7 @@ function uploadPolicy(policy: UploadPolicy): UploadPolicy {
 export async function openDraftFileWorkspace(
   rid: number,
   whileOpen: <T>(operation: () => Promise<T>) => Promise<T>,
+  draftChanged: () => void,
 ) {
   const workspace = await whileOpen(() =>
     invoke<number>("open_draft_file_workspace", { rid }),
@@ -167,14 +168,14 @@ export async function openDraftFileWorkspace(
   function request<T>(command: string, args?: Record<string, unknown>) {
     return whileOpen(() => invoke<T>(command, { ...args, rid, workspace }));
   }
-  function changeWorkingDraft(
+  async function changeWorkingDraft(
     teamId: string,
     draft: DraftLocation,
     expectedLocalRevision: string | null,
     selected: readonly string[],
     change: DraftChange,
   ) {
-    return request<DraftWrite>("change_working_draft", {
+    const result = await request<DraftWrite>("change_working_draft", {
       request: {
         teamId,
         address: address(draft),
@@ -183,6 +184,8 @@ export async function openDraftFileWorkspace(
         change,
       },
     });
+    if (result.kind === "adopted" || result.kind === "cleared") draftChanged();
+    return result;
   }
   const files = {
     choose(draft: FileAddress, policy: UploadPolicy) {

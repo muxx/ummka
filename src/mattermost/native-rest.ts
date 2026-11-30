@@ -1459,7 +1459,11 @@ export async function openAccountRestConnection(
       );
     },
     async openDraftFileWorkspace() {
-      const workspace = await openDraftFileWorkspace(rid, readWhileOpen);
+      const workspace = await openDraftFileWorkspace(
+        rid,
+        readWhileOpen,
+        notifyDraftChanges,
+      );
       return {
         ...workspace,
         async choose(...args: Parameters<typeof workspace.choose>) {

@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import { waitFor } from "@testing-library/dom";
+import { createWorkingDraftList } from "../../src/channels/working-draft-list.ts";
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 import { waitForUpload } from "./draft-file-workspace.ts";
 
@@ -398,7 +400,28 @@ async function checkStoredSnapshot(
       await account.refreshStoredSyncedDrafts(team),
       "Could not restore the accepted source before process restart",
     );
-    await checkAdoptedWorkingDraft(account, fresh, workspace, team);
+    const list = createWorkingDraftList((issue) => {
+      throw Error(`Working draft listener lost its owner: ${issue}`);
+    });
+    const closeList = list.open(
+      { account, teamId: team, files: workspace, recheckCatalog() {} },
+      { online: false, catalog: null },
+    );
+    let updates = 0;
+    const unsubscribe = account.subscribeToDraftChanges(() => updates++);
+    try {
+      await checkAdoptedWorkingDraft(account, fresh, workspace, team, {
+        updates: () => updates,
+        row: (channelId) =>
+          list
+            .getSnapshot(account, team)
+            ?.value?.drafts.find((entry) => entry.channelId === channelId),
+        reopen: () => list.reopen(account, team),
+      });
+    } finally {
+      unsubscribe();
+      closeList?.();
+    }
     await checkWorkingDraftRestart(account);
     console.log(
       "Signed stored drafts verified two scopes, delayed reads, cold storage, typed refusal and disablement.",
@@ -408,11 +431,21 @@ async function checkStoredSnapshot(
   }
 }
 
+type DraftWorkspace = Awaited<ReturnType<Account["openDraftFileWorkspace"]>>;
+type ObservedDraft = Awaited<
+  ReturnType<DraftWorkspace["readWorkingDrafts"]>
+>["drafts"][number];
+
 async function checkAdoptedWorkingDraft(
   account: Account,
   other: Account,
-  workspace: Awaited<ReturnType<Account["openDraftFileWorkspace"]>>,
+  workspace: DraftWorkspace,
   team: string,
+  observation: {
+    updates: () => number;
+    row: (channelId: string) => ObservedDraft | undefined;
+    reopen: () => void;
+  },
 ) {
   const location = { channelId: "f".repeat(26) };
   const displayed = (await workspace.readWorkingDraft(team, location)).draft;
@@ -431,6 +464,7 @@ async function checkAdoptedWorkingDraft(
     maxFileBytes: "10000000",
   });
   check(selection?.kind === "added", "Missing an independent device file");
+  const beforeAdoption = observation.updates();
   check(
     (
       await workspace.adoptWorkingServerDraft(
@@ -465,6 +499,10 @@ async function checkAdoptedWorkingDraft(
     ).kind === "conflict",
     "A stale local revision replaced another window's draft",
   );
+  check(
+    observation.updates() === beforeAdoption,
+    "An adoption conflict notified the working list",
+  );
   const adopted = await workspace.adoptWorkingServerDraft(
     team,
     location,
@@ -488,6 +526,20 @@ async function checkAdoptedWorkingDraft(
     "The confirmed content, unknown details or selected file did not survive adoption",
   );
   check(
+    observation.updates() === beforeAdoption + 1,
+    "Adoption must notify once",
+  );
+  await waitFor(() => {
+    const row = observation.row(location.channelId);
+    check(
+      row?.origin === "local" &&
+        row.message === adopted.draft.message &&
+        row.fileCount === 3 &&
+        !row.serverAlternative,
+      "The open list did not read the confirmed adoption",
+    );
+  });
+  check(
     (
       await workspace.clearWorkingDraft(
         team,
@@ -497,6 +549,10 @@ async function checkAdoptedWorkingDraft(
       )
     ).kind === "conflict",
     "Stale explicit deletion cleared a later file selection",
+  );
+  check(
+    observation.updates() === beforeAdoption + 1,
+    "A discard conflict notified the working list",
   );
   const readCount = async () =>
     (await workspace.readWorkingDrafts(team)).drafts.find(
@@ -559,6 +615,14 @@ async function checkAdoptedWorkingDraft(
       JSON.stringify(next.draft),
     "Completing the earlier send replaced the newer editor draft",
   );
+  observation.reopen();
+  await waitFor(() =>
+    check(
+      observation.row(location.channelId)?.message === next.draft.message,
+      "The open list did not read the latest other-window editor draft",
+    ),
+  );
+  const beforeDiscard = observation.updates();
   const deletion = await workspace.clearWorkingDraft(
     team,
     location,
@@ -568,6 +632,19 @@ async function checkAdoptedWorkingDraft(
   check(
     deletion.kind === "cleared",
     "Could not clear the current workspace draft",
+  );
+  check(
+    observation.updates() === beforeDiscard + 1,
+    "Discard must notify once",
+  );
+  await waitFor(() =>
+    check(
+      !observation.row(location.channelId),
+      "The open list kept the discarded draft",
+    ),
+  );
+  console.log(
+    "The signed working draft observer published adopt and discard once and ignored conflicts.",
   );
   await checkRetainedPublication(account);
   console.log(
