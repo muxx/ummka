@@ -173,11 +173,21 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
           throw Error(
             "The published reaction did not render its standard emoji",
           );
+        const count = badge.querySelector(":scope > span:last-child");
+        if (count?.textContent !== "1")
+          throw Error("The published reaction did not render its count");
         const expectedSize =
           0.78 *
           parseFloat(getComputedStyle(document.documentElement).fontSize);
         const style = getComputedStyle(badge);
         const box = badge.getBoundingClientRect();
+        const gap =
+          count.getBoundingClientRect().left -
+          face.getBoundingClientRect().right;
+        if (style.columnGap !== "4px" || Math.abs(gap - 4) > 0.05)
+          throw Error(
+            `The published reaction gap is ${gap}px (CSS ${style.columnGap}), expected 4px`,
+          );
         const touch = matchMedia(
           "(max-width: 740px), (pointer: coarse)",
         ).matches;
@@ -185,7 +195,6 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
           Math.abs(parseFloat(style.fontSize) - expectedSize) > 0.05 ||
           Math.abs(parseFloat(getComputedStyle(face).fontSize) - expectedSize) >
             0.05 ||
-          style.columnGap !== "0px" ||
           box.height < (touch ? 36 : 24) ||
           (touch && box.width < 36)
         )
