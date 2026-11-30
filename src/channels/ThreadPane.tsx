@@ -110,11 +110,13 @@ type Reader = ReturnType<typeof openThreadReplyWindow>;
 type Following = ReturnType<typeof openThreadFollowControl>;
 type WindowState = ReturnType<Reader["getSnapshot"]>;
 type Direction = "up" | "down";
+type SelectionMotion = Direction | "neutral";
 type InboxWindow = {
   confirmedRoot?: LocalPost;
   replyCount?: number;
   opening?: boolean;
   retained?: ParkedThreadWindow;
+  selectionOffset?: number;
   restoreFocus?: boolean;
   park?: (window: ParkedThreadWindow) => void;
   register?: (id: string, capture: () => void) => () => void;
@@ -622,6 +624,16 @@ function ThreadContent({
   const { titleDate } = time;
   const hour12 = time.clock.resolvedOptions().hour12 === true;
   const live = useLiveUnread(liveUnread, outgoing.messages);
+  const [selectionMotion, setSelectionMotion] = useState<SelectionMotion>();
+  const offset = inboxWindow?.retained
+    ? undefined
+    : inboxWindow?.selectionOffset;
+  const freshWindow = online && opened === reader && root !== null;
+  useLayoutEffect(() => {
+    if (!freshWindow || offset === undefined) return;
+    const direction = offset < 0 ? "down" : offset > 0 ? "up" : "neutral";
+    setSelectionMotion((played) => played ?? direction);
+  }, [freshWindow, offset]);
   if (inaccessible && !deletedRoot)
     return (
       <p className="timeline-empty" role="alert">
@@ -716,6 +728,7 @@ function ThreadContent({
         state={state}
         label={text.replies}
         hour12={hour12}
+        selectionMotion={selectionMotion}
       >
         {deletedRoot && (
           <div className="thread-root thread-root-deleted">
@@ -970,6 +983,7 @@ type FeedProps = {
   replyCount?: number;
   label: string;
   hour12: boolean;
+  selectionMotion?: SelectionMotion;
   children: ReactNode;
 };
 type Place = ThreadReadingPlace & { edge?: Direction };
@@ -1274,6 +1288,7 @@ class ThreadFeed extends Component<FeedProps> {
           // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users can page through this independently scrollable thread.
           tabIndex={0}
           className="timeline-scroll thread-feed"
+          data-selection-motion={this.props.selectionMotion}
           data-hour12={this.props.hour12 || undefined}
           {...this.postTouch}
           aria-label={this.props.label}

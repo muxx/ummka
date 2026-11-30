@@ -1,5 +1,6 @@
 import {
   Component,
+  type CSSProperties,
   type MouseEvent,
   memo,
   type ReactNode,
@@ -202,6 +203,7 @@ export function ThreadInboxPane({
   online = true,
   visible = true,
   selected,
+  selectionOffset,
   threadOpen = false,
   restoring,
   choose,
@@ -216,9 +218,10 @@ export function ThreadInboxPane({
   online?: boolean;
   visible?: boolean;
   selected?: string;
+  selectionOffset?: number;
   threadOpen?: boolean;
   restoring?: boolean;
-  choose: (row: ThreadInboxRow) => void;
+  choose: (row: ThreadInboxRow, selectionOffset?: number) => void;
   place?: ThreadInboxPlace;
   capture?: (place: ThreadInboxPlace) => void;
   locale: EntryLanguage;
@@ -280,7 +283,19 @@ export function ThreadInboxPane({
     }
     lastSelection.current = row.id;
     capture?.(origin.current);
-    choose(row);
+    const list = scroller.current;
+    const previous =
+      selected &&
+      list?.querySelector(`[data-inbox-id="${CSS.escape(selected)}"]`);
+    const target = list?.querySelector(
+      `[data-inbox-id="${CSS.escape(row.id)}"]`,
+    );
+    const offset =
+      previous && target
+        ? previous.getBoundingClientRect().top -
+          target.getBoundingClientRect().top
+        : 0;
+    choose(row, selected === row.id ? undefined : offset);
   }
   useLayoutEffect(() => {
     const place = origin.current;
@@ -539,8 +554,19 @@ export function ThreadInboxPane({
               const profile = post && author(post.userId);
               const name = profile?.name ?? text.person;
               const room = post ? channel(post.channelId) : undefined;
+              const glide = selected === row.id ? selectionOffset : undefined;
               return (
-                <li key={row.id}>
+                <li
+                  key={row.id}
+                  data-selection-slide={glide ? true : undefined}
+                  style={
+                    glide
+                      ? ({
+                          "--inbox-selection-offset": `${glide}px`,
+                        } as CSSProperties)
+                      : undefined
+                  }
+                >
                   <button
                     type="button"
                     className="inbox-entry"

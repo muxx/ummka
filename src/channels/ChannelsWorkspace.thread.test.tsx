@@ -343,6 +343,7 @@ function mount(
     readTeamSidebar: vi
       .fn()
       .mockResolvedValue({ selectedChannel: general, data }),
+    readChannelMemberCount: vi.fn().mockResolvedValue(7),
     readManagedChannelCategories: vi.fn(async (teamId: string) => ({
       kind: "unavailable" as const,
       teamId,
@@ -2688,6 +2689,122 @@ function unreadInbox(account: ReturnType<typeof mount>, direct = false) {
   }));
   return source;
 }
+
+test("thread selection motion belongs to the confirmed new window, with a static retained return", async () => {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1180);
+  const account = mount(true);
+  const first = inboxRow(account);
+  const second = {
+    ...first,
+    id: "k".repeat(26),
+    message: "Another inbox window",
+  };
+  const listed = await account.readFollowedThreads({
+    teamId: team.id,
+    unread: false,
+  });
+  const row = listed.items[0];
+  if (!row) throw Error("Missing followed-thread fixture");
+  account.readFollowedThreads.mockResolvedValue({
+    items: [
+      { ...row, unreadReplies: 0 },
+      {
+        ...row,
+        id: second.id,
+        post: second,
+        lastReplyAt: 201,
+        unreadReplies: 0,
+      },
+    ],
+    nextBefore: null,
+  });
+  account.readPostDestination.mockImplementation(async (id) => ({
+    postId: id,
+    channel: { id: design, displayName: "Design", kind: "P", joined: true },
+    team: {
+      id: team.id,
+      displayName: team.displayName,
+      kind: "O",
+      joined: true,
+    },
+  }));
+  const pending = deferred<void>();
+  account.readPostAnchor.mockImplementation(async (id) => ({
+    postId: id,
+    channelId: design,
+    rootId: null,
+    post: id === first.id ? first : second,
+  }));
+  account.readThreadPage.mockImplementation(async ({ rootId, direction }) => {
+    if (rootId === second.id) await pending.promise;
+    const source = rootId === first.id ? first : second;
+    return {
+      kind: "page",
+      root: { ...source, rootId: "", messageSource: undefined },
+      replies:
+        direction === "down"
+          ? [
+              {
+                ...reply,
+                channelId: design,
+                rootId,
+                message: `Reply to ${source.id}`,
+              },
+            ]
+          : [],
+      next: null,
+    };
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  const a = await screen.findByRole("button", { name: /Review this build/ });
+  const b = await screen.findByRole("button", { name: /Another inbox window/ });
+  vi.spyOn(a, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 100, 400, 60),
+  );
+  vi.spyOn(b, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 160, 400, 60),
+  );
+  const feed = () =>
+    within(screen.getByRole("complementary", { name: "Thread" })).getByRole(
+      "region",
+      { name: "Replies" },
+    );
+  fireEvent.click(a);
+  await waitFor(() => expect(feed().dataset.selectionMotion).toBe("neutral"));
+  fireEvent.keyDown(a, { key: "ArrowDown" });
+  await waitFor(() => expect(b.getAttribute("aria-current")).toBe("true"));
+  expect(
+    b.closest("li")?.style.getPropertyValue("--inbox-selection-offset"),
+  ).toBe("-60px");
+  expect(feed().dataset.selectionMotion).toBeUndefined();
+  await waitFor(() =>
+    expect(
+      account.readThreadPage.mock.calls.some(
+        ([request]) => request.rootId === second.id,
+      ),
+    ).toBe(true),
+  );
+  fireEvent.keyDown(b, { key: "ArrowUp" });
+  await waitFor(() => expect(a.getAttribute("aria-current")).toBe("true"));
+  await act(async () => pending.resolve());
+  await within(feed()).findByText(`Reply to ${first.id}`);
+  expect(feed().dataset.selectionMotion).toBeUndefined();
+  expect(document.activeElement).toBe(a);
+
+  fireEvent.keyDown(a, { key: "ArrowDown" });
+  await waitFor(() => expect(feed().dataset.selectionMotion).toBe("down"));
+  expect(document.activeElement).toBe(b);
+  const secondFeed = feed();
+  fireEvent.click(b);
+  expect(feed()).toBe(secondFeed);
+  fireEvent.keyDown(b, { key: "ArrowUp" });
+  await waitFor(() => expect(a.getAttribute("aria-current")).toBe("true"));
+  expect(
+    a.closest("li")?.style.getPropertyValue("--inbox-selection-offset"),
+  ).toBe("60px");
+  await within(feed()).findByText(`Reply to ${first.id}`);
+  expect(feed().dataset.selectionMotion).toBeUndefined();
+});
 
 test("an unconfirmed view can be checked explicitly without another write", async () => {
   const account = mount(true);
