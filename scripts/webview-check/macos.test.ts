@@ -17,6 +17,13 @@ import { checkSystemLinkReceipt } from "./system-link-receipt.ts";
 test("system link failure carries its diagnostic in the first terminal record", () => {
   for (const prefix of ["", "I RustStdoutStderr: "]) {
     const record = prefix + "UMMKA_WEBVIEW_CHECK ";
+    assert.throws(
+      () =>
+        checkSystemLinkReceipt(
+          record + "FAIL: WebView check stopped at fail=system-channels-link\n",
+        ),
+      { message: "system-channels-link" },
+    );
     assert.doesNotThrow(() => checkSystemLinkReceipt(record + "PASS\n"));
     assert.throws(
       () =>

@@ -12,7 +12,7 @@ pub(crate) fn stdout_line(line: Arguments<'_>) -> io::Result<()> {
     write_line(io::stdout().lock(), line)
 }
 
-pub(crate) fn diagnostic(line: Arguments<'_>) {
+fn diagnostic(line: Arguments<'_>) {
     let _ = write_line(io::stderr().lock(), line);
 }
 

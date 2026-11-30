@@ -4,7 +4,7 @@ use crate::authentication::{
     NativeAuthentication,
     browser::{BrowserProvider, BrowserSignIn},
 };
-use crate::webview_check_output::{diagnostic, finish};
+use crate::webview_check_output::finish;
 use tauri::{Builder, Context, Manager, RunEvent, WebviewWindow, Wry};
 
 pub(crate) fn run(mut context: Context<Wry>, mode: &str) {
@@ -14,10 +14,14 @@ pub(crate) fn run(mut context: Context<Wry>, mode: &str) {
             if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
                 || std::env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted")
             {
-                diagnostic(format_args!(
-                    "The browser start fixture requires GitHub-hosted macOS."
-                ));
-                std::process::exit(1);
+                finish(
+                    |status| std::process::exit(status),
+                    format_args!("FAIL"),
+                    Some(format_args!(
+                        "The browser start fixture requires GitHub-hosted macOS."
+                    )),
+                );
+                return;
             }
             true
         }

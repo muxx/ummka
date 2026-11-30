@@ -1,6 +1,6 @@
 //! Runs only in the disposable WKWebView fixture.
 use super::*;
-use crate::webview_check_output::{diagnostic, stdout_line};
+use crate::webview_check_output::{finish, stdout_line};
 use std::time::Duration;
 
 pub(crate) fn run<R: Runtime>(window: WebviewWindow<R>, manual: bool) {
@@ -41,13 +41,18 @@ pub(crate) fn run<R: Runtime>(window: WebviewWindow<R>, manual: bool) {
             tokio::try_join!(expect_cancel(picker), close).map(|_| ())
         };
         let result = tokio::time::timeout(Duration::from_secs(90), check).await;
-        let status = if matches!(result, Ok(Ok(()))) {
-            i32::from(stdout_line(format_args!("UMMKA_PICKER_STAGE checked")).is_err())
+        let exit = |status| window.app_handle().exit(status);
+        if matches!(result, Ok(Ok(()))) {
+            exit(i32::from(
+                stdout_line(format_args!("UMMKA_PICKER_STAGE checked")).is_err(),
+            ));
         } else {
-            diagnostic(format_args!("Document picker check failed: {result:?}"));
-            1
-        };
-        window.app_handle().exit(status);
+            finish(
+                exit,
+                format_args!("FAIL"),
+                Some(format_args!("Document picker check failed: {result:?}")),
+            );
+        }
     });
 }
 

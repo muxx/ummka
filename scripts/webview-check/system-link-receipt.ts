@@ -6,7 +6,7 @@ export function checkSystemLinkReceipt(output: string) {
   const prefix = "WebView check stopped at ";
   if (detail.startsWith(prefix)) {
     const reason = new URLSearchParams(detail.slice(prefix.length)).get("fail");
-    if (reason?.startsWith("system-post-flow ")) throw Error(reason);
+    if (reason) throw Error(reason);
   } else if (detail) {
     throw Error(detail);
   }
