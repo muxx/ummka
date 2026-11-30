@@ -15,6 +15,10 @@ import {
   CardBodyText,
   IntegrationCardDisclosure,
 } from "./IntegrationCardDisclosure.tsx";
+import {
+  PublishedCardImage,
+  useVisibleCardImages,
+} from "./PublishedCardImages.tsx";
 import { CodeCopy, CodePreview } from "./PublishedCodeReader.tsx";
 import {
   PublishedLinkNavigation,
@@ -470,11 +474,13 @@ function PublishedIntegrationCard({
   index,
   count,
   locale,
+  images,
 }: {
   card: IntegrationCard;
   index: number;
   count: number;
   locale: Locale;
+  images: ReturnType<typeof useVisibleCardImages>;
 }) {
   const pretext = card.pretext?.trim();
   const author = card.authorName?.trim();
@@ -486,10 +492,40 @@ function PublishedIntegrationCard({
   );
   const color =
     card.color && /^#[a-f\d]{6}$/iu.test(card.color) ? card.color : undefined;
+  const label = title || cardLabel[locale](index, count);
+  function slot(role: "image" | "thumbnail" | "authorIcon" | "footerIcon") {
+    const resource = card[role];
+    return (
+      images &&
+      resource && (
+        <PublishedCardImage
+          key={images.revision}
+          images={images}
+          card={index}
+          role={role}
+          hint={resource.metadata}
+          label={label}
+          locale={locale}
+        />
+      )
+    );
+  }
+  const authorIcon = slot("authorIcon");
+  const footerIcon = slot("footerIcon");
+  const thumbnail = slot("thumbnail");
+  const image = slot("image");
   return (
     <>
       {pretext && <p className="published-card-pretext">{pretext}</p>}
-      {(author || title || body.visible || fields.length > 0 || footer) && (
+      {(author ||
+        title ||
+        body.visible ||
+        fields.length > 0 ||
+        footer ||
+        authorIcon ||
+        thumbnail ||
+        image ||
+        footerIcon) && (
         <div
           className="published-integration-card"
           data-published-card={index}
@@ -499,39 +535,47 @@ function PublishedIntegrationCard({
           data-published-disclosure=""
           style={color ? { borderInlineStartColor: color } : undefined}
         >
-          {author && (
+          {(author || authorIcon) && (
             <div
               className="published-card-author"
               data-published-card-part="author"
             >
-              <PublishedPostLink
-                target={publishedLinkTarget(card.authorLink ?? "")}
-              >
-                {author}
-              </PublishedPostLink>
+              {authorIcon}
+              {author && (
+                <PublishedPostLink
+                  target={publishedLinkTarget(card.authorLink ?? "")}
+                >
+                  {author}
+                </PublishedPostLink>
+              )}
             </div>
-          )}
-          {title && (
-            <h3
-              className="published-integration-card-title"
-              data-published-card-part="title"
-            >
-              <PublishedPostLink
-                target={publishedLinkTarget(card.titleLink ?? "")}
-              >
-                {title}
-              </PublishedPostLink>
-            </h3>
           )}
           <IntegrationCardDisclosure
             locale={locale}
-            label={title || cardLabel[locale](index, count)}
+            label={label}
+            heading={
+              title && (
+                <h3
+                  className="published-integration-card-title"
+                  data-published-card-part="title"
+                >
+                  <PublishedPostLink
+                    target={publishedLinkTarget(card.titleLink ?? "")}
+                  >
+                    {title}
+                  </PublishedPostLink>
+                </h3>
+              )
+            }
+            thumbnail={thumbnail}
+            image={image}
             fields={
               fields.length ? (
                 <CardFields fields={fields} locale={locale} />
               ) : undefined
             }
             footer={footer}
+            footerIcon={footerIcon}
           >
             {body.visible
               ? blocks(body.blocks, locale, { clipText: true })
@@ -545,16 +589,20 @@ function PublishedIntegrationCard({
 
 export const PublishedPostCards = memo(function PublishedPostCards({
   cards,
+  post,
   locale,
   authorName,
   inThread,
 }: {
   cards: readonly IntegrationCard[];
+  post?: Parameters<typeof useVisibleCardImages>[1];
   locale: Locale;
 } & ReaderOrigin) {
+  const host = useRef<HTMLDivElement>(null);
+  const images = useVisibleCardImages(host, post, cards);
   return (
     <PostReaderOrigin value={{ authorName, inThread }}>
-      <div className="published-post published-post-cards">
+      <div className="published-post published-post-cards" ref={host}>
         {cards.map((card, index) => (
           <PublishedIntegrationCard
             // biome-ignore lint/suspicious/noArrayIndexKey: The server orders cards and supplies no identity across edits.
@@ -563,6 +611,7 @@ export const PublishedPostCards = memo(function PublishedPostCards({
             index={index}
             count={cards.length}
             locale={locale}
+            images={images}
           />
         ))}
       </div>

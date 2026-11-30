@@ -116,13 +116,21 @@ function clipContent(content: HTMLElement, cutoff: number) {
 export function IntegrationCardDisclosure({
   children,
   fields,
+  heading,
+  thumbnail,
+  image,
   footer,
+  footerIcon,
   label,
   locale,
 }: {
   children?: ReactNode;
   fields?: ReactNode;
+  heading?: ReactNode;
+  thumbnail?: ReactNode;
+  image?: ReactNode;
   footer?: string;
+  footerIcon?: ReactNode;
   label: string;
   locale: EntryLanguage;
 }) {
@@ -223,21 +231,33 @@ export function IntegrationCardDisclosure({
   );
 
   const text = copy[locale];
+  const content = children && (
+    <div
+      className="published-card-viewport"
+      id={`${id}-body`}
+      ref={viewport}
+      data-published-card-part="body"
+      data-folded={folded || undefined}
+      style={folded ? { maxBlockSize: height } : undefined}
+    >
+      <div className="published-card-body" ref={body}>
+        {children}
+      </div>
+    </div>
+  );
   return (
     <>
-      {children && (
-        <div
-          className="published-card-viewport"
-          id={`${id}-body`}
-          ref={viewport}
-          data-published-card-part="body"
-          data-folded={folded || undefined}
-          style={folded ? { maxBlockSize: height } : undefined}
-        >
-          <div className="published-card-body" ref={body}>
-            {children}
-          </div>
+      {thumbnail ? (
+        <div className="published-card-main-with-thumb">
+          {heading}
+          {thumbnail}
+          {content}
         </div>
+      ) : (
+        <>
+          {heading}
+          {content}
+        </>
       )}
       {(height !== undefined || footerOverflows) && (
         <button
@@ -256,14 +276,23 @@ export function IntegrationCardDisclosure({
         </button>
       )}
       {fields}
-      {footer && (
+      {image}
+      {(footer || footerIcon) && (
         <div
           className="published-card-footer"
           id={`${id}-footer`}
-          ref={foot}
+          ref={footerIcon ? undefined : foot}
+          data-published-card-part="footer"
           data-expanded={expanded || undefined}
         >
-          {footer}
+          {footerIcon}
+          {footerIcon && footer ? (
+            <span ref={foot} className="published-card-footer-label">
+              {footer}
+            </span>
+          ) : (
+            footer
+          )}
         </div>
       )}
     </>

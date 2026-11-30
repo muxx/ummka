@@ -908,7 +908,10 @@ export function webviewServers(
   const viewer = originalViewerServer();
   let duringDraftCollection = false;
   let draftCollectionRequests = 0;
-  const cardFrames = cardImageFrames();
+  const cardFrames = cardImageFrames(async () => {
+    assert(pressWorkspaceBack, "Missing the native card viewer Back driver");
+    await pressWorkspaceBack("Activity");
+  });
   const data = https.createServer(trusted, async (req, res) => {
     if (
       androidIme &&
