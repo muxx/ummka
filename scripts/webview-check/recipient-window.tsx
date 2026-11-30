@@ -224,6 +224,7 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
         name: "Profile",
       });
       await within(card).findByText("@north", { exact: true });
+      await within(card).findByText("Away", { exact: true });
       const inset = window.innerWidth <= 740 ? 16 : 20;
       const body = card
         .querySelector(".profile-card-body")
