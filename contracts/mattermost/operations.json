@@ -484,6 +484,39 @@
     "noQuery": true
   },
   {
+    "file": "scheduled_post.yaml",
+    "method": "GET",
+    "path": "/api/v4/posts/scheduled/team/{team_id}",
+    "id": "GetUserScheduledPosts",
+    "selfOnly": true
+  },
+  {
+    "file": "scheduled_post.yaml",
+    "method": "POST",
+    "path": "/api/v4/posts/schedule",
+    "id": "CreateScheduledPost",
+    "body": "json",
+    "selfOnly": true,
+    "noQuery": true
+  },
+  {
+    "file": "scheduled_post.yaml",
+    "method": "PUT",
+    "path": "/api/v4/posts/schedule/{scheduled_post_id}",
+    "id": "UpdateScheduledPost",
+    "body": "json",
+    "selfOnly": true,
+    "noQuery": true
+  },
+  {
+    "file": "scheduled_post.yaml",
+    "method": "DELETE",
+    "path": "/api/v4/posts/schedule/{scheduled_post_id}",
+    "id": "DeleteScheduledPost",
+    "selfOnly": true,
+    "noQuery": true
+  },
+  {
     "file": "posts.yaml",
     "method": "POST",
     "path": "/api/v4/teams/{team_id}/posts/search",

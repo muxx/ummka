@@ -9,6 +9,7 @@ export * from './PostsApi.js';
 export * from './PreferencesApi.js';
 export * from './ReactionsApi.js';
 export * from './RolesApi.js';
+export * from './ScheduledPostApi.js';
 export * from './SharedChannelsApi.js';
 export * from './StatusApi.js';
 export * from './SystemApi.js';

@@ -53,6 +53,8 @@ download bookmarks.yaml "$upstream/bookmarks.yaml" fc24c32a05a2cceeeb7d43dc87948
 download bookmarks-12.1.0.yaml "https://raw.githubusercontent.com/mattermost/mattermost/243e3d0135203ab9166fe8f2873b07f697b06fd4/api/v4/source/bookmarks.yaml" 7b40fb9661f1e642ecc2fc60cd4e293493d7bb1776c1d186747014144ba088bb
 download files.yaml "$upstream/files.yaml" c204f5c97602b2ac5bb023c7d56cd02fae30b5bfc4094101ef59e6e1d0118652
 download files-12.1.0.yaml "https://raw.githubusercontent.com/mattermost/mattermost/243e3d0135203ab9166fe8f2873b07f697b06fd4/api/v4/source/files.yaml" 0a08b46860b5bf677fbcafecb97062ac53bf8a35e12cfa864a4dad26ff10b2ec
+download scheduled_post.yaml "$upstream/scheduled_post.yaml" 192e2f267a425f9e61d0d8188bf0e5ee9c03a23fe495c55de7af9142315231f9
+download scheduled_post-12.1.0.yaml "https://raw.githubusercontent.com/mattermost/mattermost/243e3d0135203ab9166fe8f2873b07f697b06fd4/api/v4/source/scheduled_post.yaml" 357e9ebddad96a108e5c65765b896ef038b0196dd3abb1c0c9cf7e44c1109ac2
 download posts.yaml "$upstream/posts.yaml" 83400ef682b755f3f3830dd4b622373b659bcc5b4d2d159756a735752b3b19ff
 download emoji.yaml "$upstream/emoji.yaml" 295cfd21f759cb56ea31d3a8e76c8ffeaac518c004cec4f90dfee9a1c3c96711
 download emoji-12.1.0.yaml "https://raw.githubusercontent.com/mattermost/mattermost/243e3d0135203ab9166fe8f2873b07f697b06fd4/api/v4/source/emoji.yaml" 295cfd21f759cb56ea31d3a8e76c8ffeaac518c004cec4f90dfee9a1c3c96711
@@ -421,6 +423,23 @@ post.participants?.[0]?.id satisfies string | undefined;
 post.metadata?.images?.["https://fixture.invalid/sample.png"]?.frameCount satisfies number | undefined;
 // @ts-expect-error Image dimensions are indexed by URL.
 post.metadata?.images?.map((image: unknown) => image);
+import type { ScheduledPost, ScheduledPostApi } from "./compiled/index.js";
+declare const scheduled: ScheduledPostApi;
+const scheduledContent = {channelId: "channel", rootId: "root", message: "", scheduledAt: 1793000000000, fileIds: ["fixture"]};
+const scheduledReceipt = await scheduled.createScheduledPost({createScheduledPostRequest: scheduledContent});
+scheduledReceipt satisfies ScheduledPost;
+scheduledReceipt.processedAt satisfies number;
+scheduledReceipt.priority?.requested_ack satisfies unknown;
+const scheduledByTeam = await scheduled.getUserScheduledPosts({teamId: "team", includeDirectChannels: true});
+scheduledByTeam.directChannels?.[0]?.repeatType satisfies string | undefined;
+(await scheduled.updateScheduledPost({scheduledPostId: scheduledReceipt.id, updateScheduledPostRequest: {...scheduledReceipt, scheduledAt: 1793000001000}})) satisfies ScheduledPost;
+(await scheduled.deleteScheduledPost({scheduledPostId: scheduledReceipt.id})) satisfies ScheduledPost;
+// @ts-expect-error The list requires the team ID.
+scheduled.getUserScheduledPosts({includeDirectChannels: true});
+// @ts-expect-error The create request body is required.
+scheduled.createScheduledPost({});
+// @ts-expect-error The official server validates the original creation time during PUT.
+scheduled.updateScheduledPost({scheduledPostId: "scheduled", updateScheduledPostRequest: {...scheduledContent, id: "scheduled", userId: "me"}});
 import type { SystemApi } from "./compiled/index.js";
 declare const system: SystemApi;
 const imageProxyRequest = { url: "https://fixture.invalid/sample.png" };
