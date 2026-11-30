@@ -232,6 +232,10 @@ test("the calendar reads the signed profile once and the calculations stay local
   expect(calendar.timeZone).toBe("America/New_York");
   calendar.presets(spring);
   calendar.resolve(day(2026, 11, 1, 1, 30), fall);
+  calendar.reminderAfter(30, spring);
+  calendar.reminderTomorrow(spring);
+  calendar.initialReminderTime(fall);
+  calendar.resolveReminder(day(2026, 11, 1, 1, 30), fall);
   expect(fetchApi).toHaveBeenCalledOnce();
   expect(fetchApi.mock.calls[0]?.[0]).toBe(basePath + "/api/v4/users/me");
 
@@ -247,4 +251,117 @@ test("the calendar reads the signed profile once and the calculations stay local
     readSchedulingCalendar({ readSearchTimezone: read }, abort.signal),
   ).rejects.toBe("owner retired");
   expect(read).toHaveBeenCalledOnce();
+});
+
+function second(iso: string) {
+  return epoch(iso) / 1000;
+}
+
+test("relative reminder durations cross a clock change and round once on either side of a half second", () => {
+  const before = epoch("2026-03-08T06:59:59.499Z");
+  expect(ny.reminderAfter(30, before)).toBe(second("2026-03-08T07:29:59Z"));
+  expect(ny.reminderAfter(60, before + 1)).toBe(second("2026-03-08T08:00:00Z"));
+  expect(ny.reminderAfter(120, before + 1)).toBe(
+    second("2026-03-08T09:00:00Z"),
+  );
+  expect(ny.reminderAfter(30, Number.NaN)).toBeNull();
+});
+
+test("tomorrow starts at the zero second of 09:00 in the account calendar", () => {
+  const calendar = createSchedulingCalendar("Asia/Kathmandu");
+  expect(calendar.reminderTomorrow(epoch("2026-12-31T18:14:59.999Z"))).toEqual({
+    targetTime: second("2027-01-01T03:15:00Z"),
+    offsetSeconds: 20_700,
+  });
+  expect(calendar.reminderTomorrow(epoch("2026-12-31T18:15:00.499Z"))).toEqual({
+    targetTime: second("2027-01-02T03:15:00Z"),
+    offsetSeconds: 20_700,
+  });
+});
+
+test("the initial half-hour is strictly future in the profile's civil time", () => {
+  const nepal = createSchedulingCalendar("Asia/Kathmandu");
+  expect(nepal.initialReminderTime(epoch("2026-12-31T18:14:59.999Z"))).toEqual({
+    value: day(2027, 1, 1, 0, 0),
+    targetTime: second("2026-12-31T18:15:00Z"),
+  });
+  expect(nepal.initialReminderTime(epoch("2026-12-31T18:15:00Z"))).toEqual({
+    value: day(2027, 1, 1, 0, 30),
+    targetTime: second("2026-12-31T18:45:00Z"),
+  });
+  expect(ny.initialReminderTime(epoch("2026-03-08T06:59:59.500Z"))).toEqual({
+    value: day(2026, 3, 8, 3, 0),
+    targetTime: second("2026-03-08T07:00:00Z"),
+  });
+  expect(ny.initialReminderTime(epoch("2026-11-01T05:55:00Z"))).toEqual({
+    value: day(2026, 11, 1, 1, 0),
+    targetTime: second("2026-11-01T06:00:00Z"),
+  });
+  const monrovia = createSchedulingCalendar("Africa/Monrovia");
+  expect(monrovia.initialReminderTime(epoch("1972-01-07T00:21:00Z"))).toEqual({
+    value: day(1972, 1, 7, 1, 0),
+    targetTime: second("1972-01-07T01:00:00Z"),
+  });
+});
+
+test("a chosen reminder occurrence stays exact and is checked again on confirmation", () => {
+  const repeatedMinute = day(2026, 11, 1, 1, 17);
+  const first = {
+    targetTime: second("2026-11-01T05:17:00Z"),
+    offsetSeconds: -14_400,
+  };
+  const secondOccurrence = {
+    targetTime: second("2026-11-01T06:17:00Z"),
+    offsetSeconds: -18_000,
+  };
+  expect(ny.resolveReminder(day(2026, 3, 8, 2, 17), spring)).toEqual({
+    kind: "gap",
+  });
+  expect(ny.resolveReminder(repeatedMinute, fall)).toEqual({
+    kind: "ambiguous",
+    instants: [first, secondOccurrence],
+  });
+  expect(
+    ny.resolveReminder(
+      repeatedMinute,
+      first.targetTime * 1000,
+      first.targetTime,
+    ),
+  ).toEqual({
+    kind: "past",
+  });
+  expect(
+    ny.resolveReminder(
+      repeatedMinute,
+      first.targetTime * 1000,
+      secondOccurrence.targetTime,
+    ),
+  ).toEqual({
+    kind: "ready",
+    instant: secondOccurrence,
+  });
+  expect(
+    ny.resolveReminder(
+      repeatedMinute,
+      secondOccurrence.targetTime * 1000,
+      secondOccurrence.targetTime,
+    ),
+  ).toEqual({
+    kind: "past",
+  });
+  expect(
+    ny.resolveReminder(
+      repeatedMinute,
+      secondOccurrence.targetTime * 1000 - 1,
+      secondOccurrence.targetTime,
+    ),
+  ).toEqual({
+    kind: "ready",
+    instant: secondOccurrence,
+  });
+  expect(
+    ny.resolveReminder(repeatedMinute, fall, secondOccurrence.targetTime + 0.5),
+  ).toEqual({
+    kind: "invalid",
+  });
 });

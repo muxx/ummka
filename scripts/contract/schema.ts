@@ -67,7 +67,10 @@ import {
   correctImageProxy,
   imageProxyOperation,
 } from "./image-proxy-correction.ts";
-import { correctMentionGroup } from "./mention-group-correction.ts";
+import {
+  correctGroupSearch,
+  correctMentionGroup,
+} from "./mention-group-correction.ts";
 import { correctNotificationProps } from "./notification-props.ts";
 import { correctNullableList } from "./nullable-list-corrections.ts";
 import { type Fields, object } from "./objects.ts";
@@ -617,6 +620,11 @@ export function buildSpecification(
       paths[path][method] = correctPatchPost(
         operation,
         read("posts-12.1.0.yaml"),
+      );
+    else if (id === "GetGroups")
+      paths[path][method] = correctGroupSearch(
+        operation,
+        read("groups-12.1.0.yaml"),
       );
     else if (
       id === "GetGroupsByTeam" ||
