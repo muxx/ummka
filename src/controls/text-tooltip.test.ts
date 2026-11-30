@@ -3,6 +3,7 @@ import { observeTextTooltips } from "./text-tooltip";
 
 let stop: () => void;
 let tip: HTMLElement;
+let content: HTMLElement;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
@@ -11,8 +12,17 @@ beforeEach(() => {
   const element = document.querySelector<HTMLElement>(".text-tooltip");
   if (!element) throw new Error("Text tooltip was not installed");
   tip = element;
+  const body = tip.querySelector<HTMLElement>(".text-tooltip-content");
+  if (!body) throw new Error("Text tooltip body was not installed");
+  content = body;
   vi.spyOn(tip, "offsetWidth", "get").mockReturnValue(200);
-  vi.spyOn(tip, "offsetHeight", "get").mockReturnValue(28);
+  vi.spyOn(content, "offsetHeight", "get").mockReturnValue(28);
+  vi.spyOn(tip, "offsetHeight", "get").mockImplementation(
+    () =>
+      content.offsetHeight +
+      (parseFloat(tip.style.paddingTop) || 0) +
+      (parseFloat(tip.style.paddingBottom) || 0),
+  );
 });
 
 afterEach(() => {
@@ -108,7 +118,8 @@ test("shows only the innermost clipped source, clamps to viewport edges, and clo
   vi.advanceTimersByTime(500);
   expect(tip.textContent).toBe("Inner");
   expect(tip.style.left).toBe("152px");
-  expect(tip.style.top).toBe("34px");
+  expect(tip.style.top).toBe("28px");
+  expect(tip.style.paddingTop).toBe("6px");
   expect(document.querySelectorAll(".text-tooltip")).toHaveLength(1);
   child.dispatchEvent(new Event("scroll"));
   expect(tip.hidden).toBe(true);
@@ -169,17 +180,26 @@ test("keeps tall content reachable in a short window without moving source focus
     width: 360,
     height: 360,
   });
-  vi.spyOn(tip, "offsetHeight", "get").mockImplementation(() =>
-    Math.min(500, Number.parseFloat(tip.style.maxHeight) || Infinity),
+  vi.spyOn(content, "offsetHeight", "get").mockImplementation(() =>
+    Math.min(500, Number.parseFloat(content.style.maxHeight) || Infinity),
   );
-  vi.spyOn(tip, "clientHeight", "get").mockReturnValue(162);
-  vi.spyOn(tip, "scrollHeight", "get").mockReturnValue(500);
+  vi.spyOn(content, "clientHeight", "get").mockReturnValue(162);
+  vi.spyOn(content, "scrollHeight", "get").mockReturnValue(500);
   const trigger = button("A long list of participants");
   document.documentElement.setAttribute("data-keyboard-navigation", "");
   trigger.focus();
   expect(tip.hidden).toBe(false);
-  expect(tip.style.maxHeight).toBe("162px");
-  expect(tip.style.top).toBe("190px");
+  expect(content.getAttribute("tabindex")).toBe("-1");
+  expect(content.style.maxHeight).toBe("162px");
+  expect(tip.style.top).toBe("184px");
+  expect(tip.style.paddingTop).toBe("6px");
+  const press = new MouseEvent("mousedown", {
+    bubbles: true,
+    cancelable: true,
+  });
+  content.dispatchEvent(press);
+  expect(press.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(trigger);
   for (const [key, top] of [
     ["PageDown", 162],
     ["PageUp", 0],
@@ -191,10 +211,10 @@ test("keeps tall content reachable in a short window without moving source focus
     });
     trigger.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
-    expect(tip.scrollTop).toBe(top);
+    expect(content.scrollTop).toBe(top);
     expect(document.activeElement).toBe(trigger);
   }
-  tip.dispatchEvent(new Event("scroll"));
+  content.dispatchEvent(new Event("scroll"));
   expect(tip.hidden).toBe(false);
   trigger.dispatchEvent(new Event("scroll"));
   expect(tip.hidden).toBe(true);

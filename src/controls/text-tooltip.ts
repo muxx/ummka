@@ -29,10 +29,18 @@ export function observeTextTooltips(target: Window) {
   tip.setAttribute("role", "tooltip");
   // The control supplies its accessible name or description independently.
   tip.setAttribute("aria-hidden", "true");
+  const content = document.createElement("div");
+  content.className = "text-tooltip-content";
+  content.tabIndex = -1;
+  tip.append(content);
   document.body.append(tip);
 
   const lifetime = new AbortController();
   const { signal } = lifetime;
+  // A scrollbar drag keeps keyboard focus on the tooltip's source.
+  tip.addEventListener("mousedown", (event) => event.preventDefault(), {
+    signal,
+  });
   let source: HTMLElement | null = null;
   let suppressed: HTMLElement | null = null;
   let pending = 0;
@@ -45,7 +53,7 @@ export function observeTextTooltips(target: Window) {
       hide();
       return;
     }
-    if (shown() && hint(source) !== tip.textContent) show(source);
+    if (shown() && hint(source) !== content.textContent) show(source);
   });
 
   function hide() {
@@ -68,7 +76,7 @@ export function observeTextTooltips(target: Window) {
     }
     const host = next.closest("dialog[open]") ?? document.body;
     if (tip.parentElement !== host) host.append(tip);
-    tip.textContent = text;
+    content.textContent = text;
     tip.hidden = false;
     const viewport = target.visualViewport;
     const left = viewport?.offsetLeft ?? 0;
@@ -77,24 +85,27 @@ export function observeTextTooltips(target: Window) {
       left + (viewport?.width ?? document.documentElement.clientWidth);
     const bottom = top + (viewport?.height ?? target.innerHeight);
     tip.style.maxWidth = `${Math.min(280, right - left - 2 * edge)}px`;
-    tip.style.maxHeight = "";
+    content.style.maxHeight = "";
     const rect = next.getBoundingClientRect();
     const above = rect.top - top - edge - gap;
     const below = bottom - rect.bottom - edge - gap;
-    const natural = tip.offsetHeight;
+    const natural = content.offsetHeight;
     const up = natural <= above || (natural > below && above > below);
     const room = up ? above : below;
     if (room <= 0) {
       hide();
       return;
     }
-    tip.style.maxHeight = `${room}px`;
-    tip.scrollTop = 0;
+    content.style.maxHeight = `${room}px`;
+    content.scrollTop = 0;
+    // Keep the visual gap inside the pointer area of the tooltip.
+    tip.style.paddingTop = up ? "0px" : `${gap}px`;
+    tip.style.paddingBottom = up ? `${gap}px` : "0px";
     const width = tip.offsetWidth;
     const height = tip.offsetHeight;
     const x = (rect.left + rect.right - width) / 2;
     tip.style.left = `${Math.max(left + edge, Math.min(x, right - edge - width))}px`;
-    tip.style.top = `${up ? rect.top - gap - height : rect.bottom + gap}px`;
+    tip.style.top = `${up ? rect.top - height : rect.bottom}px`;
   }
 
   function request(next: HTMLElement | null, immediate = false) {
@@ -181,11 +192,13 @@ export function observeTextTooltips(target: Window) {
         hide();
       } else if (
         document.activeElement === source &&
-        tip.scrollHeight > tip.clientHeight &&
+        content.scrollHeight > content.clientHeight &&
         (event.key === "PageDown" || event.key === "PageUp")
       ) {
-        tip.scrollTop +=
-          event.key === "PageDown" ? tip.clientHeight : -tip.clientHeight;
+        content.scrollTop +=
+          event.key === "PageDown"
+            ? content.clientHeight
+            : -content.clientHeight;
       } else return;
       event.preventDefault();
       event.stopImmediatePropagation();
