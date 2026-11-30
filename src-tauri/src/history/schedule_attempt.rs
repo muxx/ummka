@@ -15,7 +15,11 @@ use crate::{
 use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
-use std::{fs::File, path::Path};
+use std::{
+    fs::File,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
 use uuid::Uuid;
 
 #[derive(Debug, Eq, PartialEq, Serialize)]
@@ -228,8 +232,7 @@ impl AccountHistory {
                         Some(pending)
                             if pending.attempt.checked_missing
                                 && Some(pending.attempt.id.as_str())
-                                    == source.replace_missing_id
-                                && pending.attempt.scheduled_at != source.scheduled_at =>
+                                    == source.replace_missing_id =>
                         {
                             Some(pending.attempt.id)
                         }
@@ -265,6 +268,15 @@ impl AccountHistory {
                     else {
                         return Ok((ScheduleReservation::Changed, claim));
                     };
+                    if replace.is_some()
+                        && SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map_err(|_| HistoryError::Storage)?
+                            .as_millis()
+                            >= source.scheduled_at as u128
+                    {
+                        return Ok((ScheduleReservation::Changed, claim));
+                    }
                     let include_direct_channels: bool = tx
                         .prepare_cached(DIRECT_CHANNEL)?
                         .query_row([source.channel], |row| row.get(0))?;

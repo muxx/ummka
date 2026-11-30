@@ -386,7 +386,7 @@ mod processes {
         let first = mark_empty(&mut parent, live_check);
         assert!(!first.checked_missing);
         assert_eq!(first.id, id);
-        for time in [TIME + 60_000, TIME + 120_000] {
+        for time in [TIME, TIME + 60_000] {
             assert!(matches!(
                 parent.reserve_schedule_attempt(replace(time), || Ok(())).unwrap(),
                 ScheduleReservation::Existing { attempt } if attempt.id == id
@@ -400,21 +400,17 @@ mod processes {
         let fresh = begin(&mut parent);
         assert!(fresh.may_record_missing);
         assert!(mark_empty(&mut parent, fresh).checked_missing);
-        assert!(matches!(
-            parent.reserve_schedule_attempt(replace(TIME), || Ok(())).unwrap(),
-            ScheduleReservation::Existing { attempt } if attempt.id == id
-        ));
         let barrier = Barrier::new(2);
         let (left, right) = std::thread::scope(|scope| {
-            let enter = |time| {
+            let enter = || {
                 let mut history = open(directory.path());
                 barrier.wait();
                 history
-                    .reserve_schedule_attempt(replace(time), || Ok(()))
+                    .reserve_schedule_attempt(replace(TIME), || Ok(()))
                     .unwrap()
             };
-            let sibling = scope.spawn(move || enter(TIME + 120_000));
-            (enter(TIME + 60_000), sibling.join().unwrap())
+            let sibling = scope.spawn(enter);
+            (enter(), sibling.join().unwrap())
         });
         let next = match (left, right) {
             (
@@ -431,6 +427,7 @@ mod processes {
             reservations => panic!("only one explicit replacement may reserve: {reservations:?}"),
         };
         assert_ne!(next.id, id);
+        assert_eq!(next.scheduled_at, first.scheduled_at);
         assert!(!next.checked_missing);
         let mut third = open(directory.path());
         assert!(matches!(
@@ -564,6 +561,58 @@ fn old_database_migrates_without_writing_a_new_attempt_and_stale_claims_do_not_r
             .unwrap(),
         None
     );
+}
+
+#[test]
+fn a_checked_missing_attempt_with_an_expired_deadline_keeps_its_id_and_draft() {
+    let directory = tempdir().unwrap();
+    let mut history = open(directory.path());
+    seed(&mut history);
+    let draft = save(&mut history, CHANNEL, Some(THREAD), None, "Still here");
+    let expired = || ScheduleSource {
+        scheduled_at: 1,
+        ..source(draft.revision.as_deref())
+    };
+    let attempt = ready(
+        history
+            .reserve_schedule_attempt(expired(), || Ok(()))
+            .unwrap(),
+    );
+    let verification = history
+        .begin_schedule_verification(TEAM, CHANNEL, Some(THREAD), &attempt.id)
+        .unwrap()
+        .unwrap();
+    let checked = history
+        .record_schedule_attempt_missing(
+            TEAM,
+            CHANNEL,
+            Some(THREAD),
+            &attempt.id,
+            verification.may_record_missing,
+            || Ok(()),
+        )
+        .unwrap()
+        .unwrap();
+    assert!(checked.checked_missing);
+    assert!(matches!(
+        history
+            .reserve_schedule_attempt(
+                ScheduleSource {
+                    replace_missing_id: Some(&checked.id),
+                    ..expired()
+                },
+                || Ok(())
+            )
+            .unwrap(),
+        ScheduleReservation::Changed
+    ));
+    assert_eq!(
+        history
+            .read_schedule_attempt(TEAM, CHANNEL, Some(THREAD))
+            .unwrap(),
+        Some(checked)
+    );
+    assert_eq!(history.read_draft(CHANNEL, Some(THREAD)).unwrap(), draft);
 }
 
 #[test]

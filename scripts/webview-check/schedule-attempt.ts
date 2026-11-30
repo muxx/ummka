@@ -60,7 +60,7 @@ export async function checkScheduleAttempt(
         !whileSending.attempt.checkedMissing,
       "A standalone empty read released a live POST",
     );
-    for (const delta of [60_000, 120_000]) {
+    for (const delta of [0, 60_000]) {
       const existing = await secondFiles.scheduleDraft({
         ...selection,
         scheduledAt: selection.scheduledAt + delta,
@@ -68,7 +68,7 @@ export async function checkScheduleAttempt(
       });
       check(
         existing.kind === "existing" && existing.attempt.id === id,
-        "A different deadline invented a second POST while the first was live",
+        "An explicit retry sent a second POST while the first was live",
       );
     }
     const startedWhileSending = secondFiles.verifyScheduleAttempt(location, id);
@@ -100,7 +100,16 @@ export async function checkScheduleAttempt(
     const empty = await secondFiles.verifyScheduleAttempt(location, id);
     check(
       empty.kind === "unconfirmed" && empty.attempt.checkedMissing,
-      "Similar row was accepted or could not explicitly choose a new time",
+      "Similar row was accepted or could not explicitly retry",
+    );
+    const expired = await secondFiles.scheduleDraft({
+      ...selection,
+      scheduledAt: 1,
+      replaceMissingId: id,
+    });
+    check(
+      expired.kind === "changed",
+      "Retry at a past deadline reached dispatch",
     );
     const late = secondFiles.verifyScheduleAttempt(location, id);
     await waitForRequest("schedule-attempt-late", late);
@@ -112,7 +121,6 @@ export async function checkScheduleAttempt(
     const replacement = secondFiles.scheduleDraft({
       ...selection,
       revision: next.revision,
-      scheduledAt: selection.scheduledAt + 60_000,
       manualSelectedAt: originalManualSelection,
       replaceMissingId: id,
     });
@@ -121,6 +129,7 @@ export async function checkScheduleAttempt(
     check(
       nextAttempt &&
         nextAttempt.id !== id &&
+        nextAttempt.scheduledAt === originalScheduleTime &&
         nextAttempt.manualSelectedAt === originalManualSelection,
       "Explicit action reused the old ID",
     );

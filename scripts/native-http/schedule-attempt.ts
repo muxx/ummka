@@ -74,7 +74,7 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
             category: "scheduled_posts",
             name: "recently_used_custom_time",
             value: JSON.stringify({
-              timestamp: originalScheduleTime + 60_000 * (preferenceWrites + 1),
+              timestamp: originalScheduleTime + 60_000 * preferenceWrites,
               update_at: originalManualSelection + preferenceWrites,
             }),
           };
@@ -91,13 +91,13 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
         assert.equal(url.search, "");
         const draft = (await json(req)) as Record<string, unknown>;
         const steps = [
-          [originalScheduleMessage, 0, "first"],
-          [nextScheduleMessage, 60_000, "next"],
-          [presetScheduleMessage, 60_000, "preset"],
+          [originalScheduleMessage, "first"],
+          [nextScheduleMessage, "next"],
+          [presetScheduleMessage, "preset"],
         ] as const;
         const step = steps[posts.length];
         assert(step, "Unexpected schedule POST");
-        const [message, offset, name] = step;
+        const [message, name] = step;
         const { id } = draft;
         assert.equal(typeof id, "string");
         assert.match(String(id), /^[a-z0-9]{26}$/u);
@@ -106,7 +106,7 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
           id,
           channel_id: channelId,
           root_id: rootId,
-          scheduled_at: originalScheduleTime + offset,
+          scheduled_at: originalScheduleTime,
           message,
           file_ids: [],
         });

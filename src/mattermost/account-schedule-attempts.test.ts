@@ -332,12 +332,32 @@ test("a personal attempt uses the current visible team for the signed global dir
   expect(changed).not.toHaveBeenCalled();
 });
 
-test("an explicit new time sends a new ID after the signed empty read and ignores the old receipt", async () => {
+test("an interrupted signed read does not permit a retry at the same deadline", async () => {
+  const { window, nextWindow, http } = fixture();
+  ipc
+    .mockResolvedValueOnce(verification)
+    .mockResolvedValueOnce({ kind: "existing", attempt });
+  http.mockRejectedValueOnce(new Error("Lost verification response"));
+  await expect(
+    window.verifyScheduleAttempt(selection.location, identifier),
+  ).rejects.toThrow();
+  await expect(
+    nextWindow.scheduleDraft({ ...selection, replaceMissingId: identifier }),
+  ).resolves.toEqual({ kind: "existing", attempt });
+  expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+    "begin_schedule_verification",
+    "reserve_schedule_attempt",
+  ]);
+  expect(http.mock.calls.map(([, options]) => options?.method)).toEqual([
+    "GET",
+  ]);
+});
+
+test("an explicit retry at the same time sends a new ID after the signed empty read and ignores the old receipt", async () => {
   const { window, nextWindow, changed, http } = fixture();
   const next = {
     ...attempt,
     id: "n".repeat(26),
-    scheduledAt: attempt.scheduledAt + 60_000,
   };
   const mark = vi.fn();
   ipc.mockImplementation(async (command, args) => {
