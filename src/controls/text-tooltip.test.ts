@@ -54,7 +54,7 @@ function button(
 
 function pointer(
   node: Element,
-  type: "pointerover" | "pointerout",
+  type: "pointerover" | "pointerout" | "pointerdown",
   relatedTarget?: Element,
   pointerType = "mouse",
 ) {
@@ -94,6 +94,17 @@ test("keyboard focus opens a tooltip immediately during the mouse hover delay", 
   trigger.focus();
   expect(tip.hidden).toBe(false);
   expect(tip.textContent).toBe("Close");
+});
+
+test("touch inside a keyboard hint closes it while a mouse can drag its scrollbar", () => {
+  const trigger = button("A long list of participants");
+  document.documentElement.setAttribute("data-keyboard-navigation", "");
+  trigger.focus();
+  expect(tip.hidden).toBe(false);
+  pointer(content, "pointerdown");
+  expect(tip.hidden).toBe(false);
+  pointer(content, "pointerdown", undefined, "touch");
+  expect(tip.hidden).toBe(true);
 });
 
 test("shows only the innermost clipped source, clamps to viewport edges, and closes on scroll", () => {

@@ -210,7 +210,11 @@ export function observeTextTooltips(target: Window) {
     document.addEventListener(
       event,
       (event) => {
-        if (!(event.target instanceof Node && tip.contains(event.target)))
+        const touch = "pointerType" in event && event.pointerType === "touch";
+        if (
+          touch ||
+          !(event.target instanceof Node && tip.contains(event.target))
+        )
           hide();
       },
       { signal, capture: true },
