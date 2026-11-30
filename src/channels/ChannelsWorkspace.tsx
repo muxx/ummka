@@ -3837,7 +3837,7 @@ export function ChannelsWorkspace({
               type="button"
               className="channels-icon-action mentions-trigger"
               aria-label={mentionLabels.title}
-              title={mentionLabels.title}
+              data-tooltip={mentionLabels.title}
               disabled={archivePolicy === undefined}
               onClick={(event) => {
                 if (archivePolicy !== undefined)
@@ -3858,7 +3858,7 @@ export function ChannelsWorkspace({
               className="channels-icon-action collection-saved-trigger"
               ref={savedButton}
               aria-label={collectionLabels.saved}
-              title={collectionLabels.saved}
+              data-tooltip={collectionLabels.saved}
               onClick={(event) =>
                 showCollection({ kind: "all" }, event.currentTarget)
               }
@@ -3872,7 +3872,7 @@ export function ChannelsWorkspace({
               ref={appearanceButton}
               type="button"
               className="channels-icon-action appearance-trigger"
-              title={appearanceLabel}
+              data-tooltip={appearanceLabel}
               aria-label={appearanceLabel}
               aria-haspopup="dialog"
               onClick={() => {

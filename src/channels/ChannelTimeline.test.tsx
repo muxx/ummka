@@ -241,7 +241,7 @@ test("keeps different years separate when their compact labels match", () => {
     "Wednesday, July 1",
     "Wednesday, July 1",
   ]);
-  expect(labels().map((el) => el.getAttribute("title"))).toEqual([
+  expect(labels().map((el) => el.getAttribute("data-tooltip"))).toEqual([
     "Wednesday, July 1, 2020",
     "Wednesday, July 1, 2026",
   ]);

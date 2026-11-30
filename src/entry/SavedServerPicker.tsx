@@ -93,6 +93,8 @@ export function SavedServerPicker({
                 ref={selected ? current : undefined}
                 aria-current={selected || undefined}
                 aria-disabled={busy || undefined}
+                aria-description={server}
+                data-tooltip={server}
                 onClick={() => void choose(server)}
               >
                 <span className="entry-monogram" aria-hidden="true">
@@ -103,11 +105,7 @@ export function SavedServerPicker({
                     <strong>{name}</strong>
                     {selected && <small>{text.selectedServer}</small>}
                   </span>
-                  <span
-                    className="entry-saved-server-address"
-                    dir="ltr"
-                    title={server}
-                  >
+                  <span className="entry-saved-server-address" dir="ltr">
                     {url.host}
                     <strong>{server.slice(url.origin.length)}</strong>
                   </span>

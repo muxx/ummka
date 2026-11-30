@@ -184,7 +184,7 @@ export function EmojiPaletteDismiss({
       type="button"
       className="composer-emoji-picker__close"
       aria-label={label}
-      title={label}
+      data-tooltip={label}
       aria-disabled={unavailable || undefined}
       onClick={() => {
         if (!unavailable) close();

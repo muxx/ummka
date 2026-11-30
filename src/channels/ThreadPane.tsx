@@ -618,18 +618,8 @@ function ThreadContent({
     );
   }
   const time = useTimelinePostFormat(locale);
-  const { hour12, titleDate } = useMemo(() => {
-    const { hour12, timeZone } = time.clock.resolvedOptions();
-    return {
-      hour12: hour12 === true,
-      titleDate: new Intl.DateTimeFormat(locale, {
-        weekday: "long",
-        day: "numeric",
-        month: "long",
-        timeZone,
-      }),
-    };
-  }, [locale, time.clock]);
+  const { titleDate } = time;
+  const hour12 = time.clock.resolvedOptions().hour12 === true;
   const live = useLiveUnread(liveUnread, outgoing.messages);
   if (inaccessible && !deletedRoot)
     return (

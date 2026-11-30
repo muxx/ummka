@@ -438,7 +438,7 @@ export function WorkspaceSidebar({
               <h2
                 id={headingId}
                 tabIndex={-1}
-                title={section.title}
+                data-tooltip={section.title}
                 ref={(node) => {
                   if (node) headingTargets.current.set(section.id, node);
                   else headingTargets.current.delete(section.id);

@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App.tsx";
 import { isAndroid, usesMacOSOverlay } from "../../src/build-platform.ts";
+import { tooltipText } from "../../src/controls/tooltip-text.test-utils.ts";
 import {
   forgetInstallation,
   rememberInstallation,
@@ -247,7 +248,7 @@ async function checkBrowserEntry(
   flushSync(() => fireEvent.click(provider));
   if (
     !ui.getByRole("heading", { name: "Continue in your browser" }) ||
-    !ui.queryByTitle(server)
+    !ui.queryByText(tooltipText(server))
   )
     throw Error("browser wait lost the chosen installation");
   await waitForAppForeground();
@@ -255,7 +256,7 @@ async function checkBrowserEntry(
     const other = await ui.findByRole("button", { name: "Another server" });
     flushSync(() => fireEvent.click(other));
     ui.getByRole("heading", { name: "Servers on this device" });
-    ui.getByTitle(otherServer);
+    ui.getByText(tooltipText(otherServer));
     await firstTeamControl(controlPort, "first-team-back");
     await waitFor(() => {
       const restored = ui.getByRole("button", { name: "Another server" });
@@ -550,7 +551,9 @@ async function checkBrowserSearchAndChannels(
   flushSync(() => document.activeElement?.dispatchEvent(shortcut));
   if (
     !shortcut.defaultPrevented ||
-    !controls.queryByText("This is the first result.") ||
+    !controls.queryByText("This is the first result.", {
+      selector: "[role=status]",
+    }) ||
     !addressedThread.isConnected
   )
     throw Error(

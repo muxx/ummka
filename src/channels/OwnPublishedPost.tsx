@@ -517,7 +517,7 @@ function OwnPostEditor({
                     className="draft-attach"
                     type="button"
                     aria-label={fileText.attach}
-                    title={fileText.attach}
+                    data-tooltip={fileText.attach}
                     disabled={
                       !actions.online ||
                       locking ||

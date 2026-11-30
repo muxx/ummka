@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { tooltipText } from "../controls/tooltip-text.test-utils.ts";
 import type { SearchAccount } from "./SearchDialog.tsx";
 import { useWorkspaceSearch } from "./use-workspace-search.tsx";
 import "./workspace-dom.test-utils.ts";
@@ -249,7 +250,7 @@ test("searches from the header, switches tabs without losing results and returns
     expect.any(AbortSignal),
   );
   fireEvent.click(screen.getByRole("button", { name: "Файлы" }));
-  expect(await screen.findByTitle("release.pdf")).toBeTruthy();
+  expect(await screen.findByText(tooltipText("release.pdf"))).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /Сообщения/ }));
   expect(screen.getByRole("button", { name: "Готово к выпуску" })).toBeTruthy();
   expect(account.readPostSearchPage).toHaveBeenCalledOnce();
@@ -763,9 +764,9 @@ test("a changed server policy discards results and keeps the next search within 
   fireEvent.change(input, { target: { value: "выпуск" } });
   fireEvent.click(within(form).getByRole("button", { name: "Файлы" }));
   fireEvent.click(within(form).getByRole("button", { name: "Найти" }));
-  await screen.findByTitle("release.pdf");
+  await screen.findByText(tooltipText("release.pdf"));
   window.rerender(<Window account={account} restricted />);
-  expect(screen.queryByTitle("release.pdf")).toBeNull();
+  expect(screen.queryByText(tooltipText("release.pdf"))).toBeNull();
   const next = await open();
   expect(
     within(next.form).queryByRole("button", { name: scopeName }),
@@ -825,7 +826,7 @@ test("editing a file search keeps the displayed team and submitted scope while t
   fireEvent.change(input, { target: { value: "release" } });
   fireEvent.click(within(form).getByRole("button", { name: "Файлы" }));
   fireEvent.click(within(form).getByRole("button", { name: "Найти" }));
-  await screen.findByTitle("release.pdf");
+  await screen.findByText(tooltipText("release.pdf"));
   const directory =
     deferred<Awaited<ReturnType<typeof account.readJoinedTeams>>>();
   account.readJoinedTeams.mockReturnValueOnce(directory.promise);
@@ -866,7 +867,7 @@ test("each edited query reads the current profile timezone; both tabs and pagina
   fireEvent.click(within(form).getByRole("button", { name: "Найти" }));
   await screen.findByRole("button", { name: "Готово к выпуску" });
   fireEvent.click(screen.getByRole("button", { name: "Файлы" }));
-  await screen.findByTitle("release.pdf");
+  await screen.findByText(tooltipText("release.pdf"));
   expect(
     account.readFileSearchPage.mock.calls[0]?.[0].timeZoneOffsetSeconds,
   ).toBe(20700);
@@ -881,7 +882,7 @@ test("each edited query reads the current profile timezone; both tabs and pagina
   await screen.findByRole("button", {
     name: "Изменить запрос, after:2026-01-02",
   });
-  await screen.findByTitle("release.pdf");
+  await screen.findByText(tooltipText("release.pdf"));
   expect(
     account.readFileSearchPage.mock.calls.map(([q]) => [
       q.terms,

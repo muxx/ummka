@@ -1,0 +1,162 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { observeTextTooltips } from "./text-tooltip";
+
+let stop: () => void;
+let tip: HTMLElement;
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(360);
+  stop = observeTextTooltips(window);
+  const element = document.querySelector<HTMLElement>(".text-tooltip");
+  if (!element) throw new Error("Text tooltip was not installed");
+  tip = element;
+  vi.spyOn(tip, "offsetWidth", "get").mockReturnValue(200);
+  vi.spyOn(tip, "offsetHeight", "get").mockReturnValue(28);
+});
+
+afterEach(() => {
+  stop();
+  document.body.replaceChildren();
+  document.documentElement.removeAttribute("data-keyboard-navigation");
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+function button(
+  text: string,
+  rect = new DOMRect(120, 160, 24, 24),
+  host: HTMLElement = document.body,
+) {
+  const node = document.createElement("button");
+  node.textContent = text;
+  node.dataset.tooltip = text;
+  vi.spyOn(node, "getBoundingClientRect").mockReturnValue(rect);
+  vi.spyOn(node, "getClientRects").mockReturnValue(
+    Object.assign([rect], {
+      item: (index: number) => (index === 0 ? rect : null),
+    }),
+  );
+  host.append(node);
+  return node;
+}
+
+function pointer(
+  node: Element,
+  type: "pointerover" | "pointerout",
+  relatedTarget?: Element,
+  pointerType = "mouse",
+) {
+  const event = new MouseEvent(type, { bubbles: true, relatedTarget });
+  Object.defineProperty(event, "pointerType", { value: pointerType });
+  node.dispatchEvent(event);
+}
+
+test("waits on first hover, lets the pointer enter the hint, and switches to a neighbor immediately", () => {
+  const first = button("First");
+  const second = button("Second");
+  pointer(first, "pointerover");
+  vi.advanceTimersByTime(499);
+  expect(tip.hidden).toBe(true);
+  vi.advanceTimersByTime(1);
+  expect(tip.hidden).toBe(false);
+  expect(tip.textContent).toBe("First");
+  expect(tip.getAttribute("aria-hidden")).toBe("true");
+  pointer(first, "pointerout", tip);
+  pointer(tip, "pointerover", first);
+  vi.advanceTimersByTime(120);
+  expect(tip.hidden).toBe(false);
+  pointer(tip, "pointerout", second);
+  pointer(second, "pointerover", tip);
+  expect(tip.textContent).toBe("Second");
+  pointer(second, "pointerout", document.body);
+  vi.advanceTimersByTime(100);
+  expect(tip.hidden).toBe(true);
+});
+
+test("keyboard focus opens a tooltip immediately during the mouse hover delay", () => {
+  const trigger = button("Close");
+  pointer(trigger, "pointerover");
+  vi.advanceTimersByTime(100);
+  expect(tip.hidden).toBe(true);
+  document.documentElement.setAttribute("data-keyboard-navigation", "");
+  trigger.focus();
+  expect(tip.hidden).toBe(false);
+  expect(tip.textContent).toBe("Close");
+});
+
+test("shows only the innermost clipped source, clamps to viewport edges, and closes on scroll", () => {
+  const parent = button("Outer");
+  const child = document.createElement("span");
+  child.dataset.tooltip = "Inner";
+  child.dataset.tooltipOverflow = "";
+  vi.spyOn(child, "clientWidth", "get").mockReturnValue(12);
+  const contentWidth = vi
+    .spyOn(child, "scrollWidth", "get")
+    .mockReturnValue(12);
+  vi.spyOn(child, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(344, 2, 12, 26),
+  );
+  parent.append(child);
+  pointer(child, "pointerover");
+  vi.advanceTimersByTime(500);
+  expect(tip.hidden).toBe(true);
+
+  contentWidth.mockReturnValue(24);
+  pointer(child, "pointerover");
+  vi.advanceTimersByTime(500);
+  expect(tip.textContent).toBe("Inner");
+  expect(tip.style.left).toBe("152px");
+  expect(tip.style.top).toBe("34px");
+  expect(document.querySelectorAll(".text-tooltip")).toHaveLength(1);
+  child.dispatchEvent(new Event("scroll"));
+  expect(tip.hidden).toBe(true);
+});
+
+test("uses the actual dialog for keyboard focus and lets the next Escape reach that dialog", () => {
+  const dialog = document.createElement("dialog");
+  dialog.open = true;
+  document.body.append(dialog);
+  const trigger = button("Close", undefined, dialog);
+  pointer(trigger, "pointerover", undefined, "touch");
+  vi.advanceTimersByTime(500);
+  expect(tip.hidden).toBe(true);
+  vi.spyOn(trigger, "matches").mockReturnValue(true);
+  document.documentElement.setAttribute("data-keyboard-navigation", "");
+  trigger.focus();
+  expect(tip.parentElement).toBe(dialog);
+  expect(tip.hidden).toBe(false);
+  const dialogKey = vi.fn();
+  dialog.addEventListener("keydown", dialogKey);
+  trigger.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+  expect(dialogKey).not.toHaveBeenCalled();
+  expect(tip.hidden).toBe(true);
+  expect(document.activeElement).toBe(trigger);
+  trigger.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+  expect(dialogKey).toHaveBeenCalledOnce();
+});
+
+test("updates a visible label and removes it when the source is replaced", async () => {
+  const trigger = button("Old");
+  pointer(trigger, "pointerover");
+  vi.advanceTimersByTime(500);
+  expect(tip.textContent).toBe("Old");
+  trigger.dataset.tooltip = "New";
+  await Promise.resolve();
+  expect(tip.textContent).toBe("New");
+  trigger.remove();
+  await Promise.resolve();
+  expect(tip.hidden).toBe(true);
+});

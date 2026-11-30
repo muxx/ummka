@@ -572,7 +572,7 @@ function DraftField({
               className="draft-send"
               type="button"
               aria-label={copy.send}
-              title={copy.deletedRoot}
+              data-tooltip={copy.deletedRoot}
               disabled
             >
               <SendIcon />
@@ -859,7 +859,7 @@ function DraftField({
                   type="button"
                   aria-label={fileCopy.attach}
                   aria-describedby={holdId}
-                  title={fileCopy.attach}
+                  data-tooltip={fileCopy.attach}
                   aria-disabled={
                     !online ||
                     files?.busy ||
@@ -898,7 +898,7 @@ function DraftField({
             aria-label={labelSend}
             aria-describedby={blockedByFiles ? fileStateId : undefined}
             aria-disabled={Boolean(holdId) || undefined}
-            title={labelSend}
+            data-tooltip={labelSend}
             disabled={
               !holdId &&
               (!online ||
