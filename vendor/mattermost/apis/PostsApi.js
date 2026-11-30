@@ -4,6 +4,7 @@ import { CreatePostRequestToJSON, } from '../models/CreatePostRequest.js';
 import { FileInfoFromJSON, } from '../models/FileInfo.js';
 import { PatchPostRequestToJSON, } from '../models/PatchPostRequest.js';
 import { PostFromJSON, } from '../models/Post.js';
+import { PostAcknowledgementFromJSON, } from '../models/PostAcknowledgement.js';
 import { PostInfoFromJSON, } from '../models/PostInfo.js';
 import { PostListFromJSON, } from '../models/PostList.js';
 import { PostListWithSearchMatchesFromJSON, } from '../models/PostListWithSearchMatches.js';
@@ -45,6 +46,41 @@ export class PostsApi extends runtime.BaseAPI {
     }
     async createPost(requestParameters, initOverrides) {
         const response = await this.createPostRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+    async deleteAcknowledgementForPostRequestOpts(requestParameters) {
+        if (requestParameters['userId'] == null) {
+            throw new runtime.RequiredError('userId', 'Required parameter "userId" was null or undefined when calling deleteAcknowledgementForPost().');
+        }
+        if (requestParameters['postId'] == null) {
+            throw new runtime.RequiredError('postId', 'Required parameter "postId" was null or undefined when calling deleteAcknowledgementForPost().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/users/{user_id}/posts/{post_id}/ack`;
+        urlPath = urlPath.replace('{user_id}', encodeURIComponent(String(requestParameters['userId'])));
+        urlPath = urlPath.replace('{post_id}', encodeURIComponent(String(requestParameters['postId'])));
+        return {
+            path: urlPath,
+            method: 'DELETE',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+    async deleteAcknowledgementForPostRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.deleteAcknowledgementForPostRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => StatusOKFromJSON(jsonValue));
+    }
+    async deleteAcknowledgementForPost(requestParameters, initOverrides) {
+        const response = await this.deleteAcknowledgementForPostRaw(requestParameters, initOverrides);
         return await response.value();
     }
     async deletePostRequestOpts(requestParameters) {
@@ -432,6 +468,41 @@ export class PostsApi extends runtime.BaseAPI {
     }
     async pinPost(requestParameters, initOverrides) {
         const response = await this.pinPostRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+    async saveAcknowledgementForPostRequestOpts(requestParameters) {
+        if (requestParameters['userId'] == null) {
+            throw new runtime.RequiredError('userId', 'Required parameter "userId" was null or undefined when calling saveAcknowledgementForPost().');
+        }
+        if (requestParameters['postId'] == null) {
+            throw new runtime.RequiredError('postId', 'Required parameter "postId" was null or undefined when calling saveAcknowledgementForPost().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/users/{user_id}/posts/{post_id}/ack`;
+        urlPath = urlPath.replace('{user_id}', encodeURIComponent(String(requestParameters['userId'])));
+        urlPath = urlPath.replace('{post_id}', encodeURIComponent(String(requestParameters['postId'])));
+        return {
+            path: urlPath,
+            method: 'POST',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+    async saveAcknowledgementForPostRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.saveAcknowledgementForPostRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => PostAcknowledgementFromJSON(jsonValue));
+    }
+    async saveAcknowledgementForPost(requestParameters, initOverrides) {
+        const response = await this.saveAcknowledgementForPostRaw(requestParameters, initOverrides);
         return await response.value();
     }
     async searchPostsRequestOpts(requestParameters) {

@@ -2,6 +2,8 @@ export interface PostAcknowledgement {
     userId?: string;
     postId?: string;
     acknowledgedAt?: number;
+    channelId?: string;
+    remoteId?: string;
 }
 export declare function instanceOfPostAcknowledgement(value: object): value is PostAcknowledgement;
 export declare function PostAcknowledgementFromJSON(json: any): PostAcknowledgement;

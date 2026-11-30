@@ -47,6 +47,7 @@ import {
 } from "./account-formatting-bar.ts";
 import { readManagedChannelCategories } from "./account-managed-channel-categories.ts";
 import { accountMembership } from "./account-membership.ts";
+import { accountPostAcknowledgements } from "./account-post-acknowledgements.ts";
 import { accountPostCollections } from "./account-post-collections.ts";
 import { accountPostReactions } from "./account-post-reactions.ts";
 import { accountPresence } from "./account-presence.ts";
@@ -771,6 +772,7 @@ export async function openAccountRestConnection(
         signal,
       );
     },
+    ...accountPostAcknowledgements(posts, userId, withAccountLifetime),
     ...postReactions,
     refreshLivePostReactions(
       addresses: readonly PostReactionAddress[],

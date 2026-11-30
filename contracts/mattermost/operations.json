@@ -598,6 +598,22 @@
     "id": "DeletePost"
   },
   {
+    "file": "posts.yaml",
+    "method": "POST",
+    "path": "/api/v4/users/{user_id}/posts/{post_id}/ack",
+    "id": "SaveAcknowledgementForPost",
+    "selfOnly": true,
+    "noQuery": true
+  },
+  {
+    "file": "posts.yaml",
+    "method": "DELETE",
+    "path": "/api/v4/users/{user_id}/posts/{post_id}/ack",
+    "id": "DeleteAcknowledgementForPost",
+    "selfOnly": true,
+    "noQuery": true
+  },
+  {
     "file": "commands.yaml",
     "method": "POST",
     "path": "/api/v4/commands/execute",

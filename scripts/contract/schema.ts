@@ -72,6 +72,7 @@ import { correctNotificationProps } from "./notification-props.ts";
 import { correctNullableList } from "./nullable-list-corrections.ts";
 import { type Fields, object } from "./objects.ts";
 import { checkPathParameters } from "./path-parameters.ts";
+import { correctPostAcknowledgement } from "./post-acknowledgement-correction.ts";
 import {
   checkPostInfoOperation,
   postInfoSchema,
@@ -361,6 +362,11 @@ export function buildSpecification(
       group[name] = correctCustomEmoji(source, read("definitions-12.1.0.yaml"));
     else if (name === "Reaction")
       group[name] = correctReaction(source, read("definitions-12.1.0.yaml"));
+    else if (name === "PostAcknowledgement")
+      group[name] = correctPostAcknowledgement(
+        source,
+        read("definitions-12.1.0.yaml"),
+      );
     else if (name === "ChannelStats")
       group[name] = correctChannelStats(
         source,
@@ -514,6 +520,14 @@ export function buildSpecification(
         object(newerPath[method], id),
         components,
       );
+    }
+    if (
+      id === "SaveAcknowledgementForPost" ||
+      id === "DeleteAcknowledgementForPost"
+    ) {
+      const newerPath = object(read("posts-12.1.0.yaml")[path], path);
+      if (!isDeepStrictEqual(operation, newerPath[method]))
+        throw Error(`Review ${id} against both pinned Mattermost versions`);
     }
     if (id === "GetEditHistoryForPost")
       checkEditHistoryOperation(read("posts.yaml"), path, sourcePath);

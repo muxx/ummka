@@ -12,6 +12,8 @@ export function PostAcknowledgementFromJSONTyped(json, ignoreDiscriminator) {
         'userId': json['user_id'] == null ? undefined : json['user_id'],
         'postId': json['post_id'] == null ? undefined : json['post_id'],
         'acknowledgedAt': json['acknowledged_at'] == null ? undefined : json['acknowledged_at'],
+        'channelId': json['channel_id'] == null ? undefined : json['channel_id'],
+        'remoteId': json['remote_id'] == null ? undefined : json['remote_id'],
     };
 }
 export function PostAcknowledgementToJSON(json) {
@@ -25,5 +27,7 @@ export function PostAcknowledgementToJSONTyped(value, ignoreDiscriminator = fals
         'user_id': value['userId'],
         'post_id': value['postId'],
         'acknowledged_at': value['acknowledgedAt'],
+        'channel_id': value['channelId'],
+        'remote_id': value['remoteId'],
     };
 }

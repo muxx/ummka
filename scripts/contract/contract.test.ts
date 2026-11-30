@@ -77,6 +77,7 @@ import { correctMentionGroup } from "./mention-group-correction.ts";
 import { correctNotificationProps } from "./notification-props.ts";
 import { correctNullableList } from "./nullable-list-corrections.ts";
 import { type Fields, object } from "./objects.ts";
+import { correctPostAcknowledgement } from "./post-acknowledgement-correction.ts";
 import {
   checkPostInfoOperation,
   postInfoSchema,
@@ -1549,6 +1550,11 @@ test("retains the catalog operations, security and transitive models", () => {
         object(source, name),
         read("definitions-12.1.0.yaml"),
       );
+    if (name === "PostAcknowledgement")
+      expected = correctPostAcknowledgement(
+        object(source, name),
+        read("definitions-12.1.0.yaml"),
+      );
     if (name === "ChannelStats")
       expected = correctChannelStats(
         object(source, name),
@@ -2635,6 +2641,62 @@ test("the generated image proxy preserves a nested URL and a custom base path", 
     new Headers(init?.headers).get("Authorization"),
     "Bearer test-session",
   );
+});
+
+test("post acknowledgement writes are empty signed self routes with exact receipt models", () => {
+  const path = "/api/v4/users/{user_id}/posts/{post_id}/ack";
+  const route = [
+    ["post", "SaveAcknowledgementForPost", "PostAcknowledgement"],
+    ["delete", "DeleteAcknowledgementForPost", "StatusOK"],
+  ];
+  for (const [method, id, model] of route) {
+    const source = at(read("posts.yaml"), [path, method]);
+    assert.deepEqual(at(read("posts-12.1.0.yaml"), [path, method]), source);
+    const operation = object(at(contract, ["paths", path, method]), id);
+    assert.deepEqual(operation, source);
+    assert.equal(operation.operationId, id);
+    assert.equal(Object.hasOwn(operation, "requestBody"), false);
+    assert.equal(
+      at(operation, [
+        "responses",
+        "200",
+        "content",
+        "application/json",
+        "schema",
+        "$ref",
+      ]),
+      `#/components/schemas/${model}`,
+    );
+    assert.deepEqual(
+      catalog.filter((entry) => entry.id === id),
+      [
+        {
+          file: "posts.yaml",
+          method: method.toUpperCase(),
+          path,
+          id,
+          selfOnly: true,
+          noQuery: true,
+        },
+      ],
+    );
+  }
+});
+
+test("generated posts retain full acknowledgements and still decode old metadata", () => {
+  const legacy = {
+    user_id: "u".repeat(26),
+    post_id: "p".repeat(26),
+    acknowledged_at: 1730000000000,
+  };
+  const local = { ...legacy, channel_id: "c".repeat(26) };
+  const remote = { ...local, remote_id: "r".repeat(26) };
+  for (const row of [legacy, local, remote]) {
+    const wire = { id: legacy.post_id, metadata: { acknowledgements: [row] } };
+    const post = PostFromJSON(wire);
+    assert.equal(post.metadata?.acknowledgements?.[0]?.userId, legacy.user_id);
+    assert.deepEqual(JSON.parse(JSON.stringify(PostToJSON(post))), wire);
+  }
 });
 
 test("generated posts preserve true, explicit false and omission independently of reaction rows", () => {

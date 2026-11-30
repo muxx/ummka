@@ -128,19 +128,26 @@ async function withViewerAutomation<T>(
     return await run(read);
   } finally {
     if (pid !== undefined) {
-      const stop = await command("stop");
+      // Android can stop the broadcast receiver; the instrumentation watcher owns both receipts.
+      await command("stop");
       const result = output(await completion);
-      assert(
-        stop.includes(`Broadcast completed: result=-1, data="stopping:${pid}"`),
-        stop,
+      const lines = result.split(/\r?\n/u);
+      const stopping = lines.indexOf(
+        `INSTRUMENTATION_STATUS: viewerAutomation=stopping:${pid}`,
       );
       assert(
-        result.includes(
-          `INSTRUMENTATION_RESULT: viewerAutomation=finished:${pid}`,
-        ),
-        result,
+        stopping >= 0 &&
+          lines[stopping + 1] === "INSTRUMENTATION_STATUS_CODE: -1",
+        `Viewer instrumentation did not acknowledge stop:\n${result}`,
       );
-      assert.match(result, /^INSTRUMENTATION_CODE: -1\r?$/mu);
+      const finished = lines.indexOf(
+        `INSTRUMENTATION_RESULT: viewerAutomation=finished:${pid}`,
+      );
+      assert(
+        finished > stopping + 1 &&
+          lines[finished + 1] === "INSTRUMENTATION_CODE: -1",
+        `Viewer instrumentation did not finish cleanly:\n${result}`,
+      );
       console.log(
         `Android viewer accessibility process ${pid} captured ${samples} complete XML snapshots.`,
       );
