@@ -50,7 +50,7 @@
 .conversation-heading-chevron {
   margin-inline-start: -4px;
 }
-.conversation-heading-description {
+.collection-channel-menu .conversation-heading-description {
   margin: 2px 0 0;
   color: var(--muted);
   font-size: 0.76rem;
@@ -64,7 +64,20 @@
     min-height: 44px;
     padding-inline-start: 3px;
   }
-  .conversation-heading-description {
+  .collection-channel-menu .conversation-heading-description {
     font-size: 0.7rem;
   }
+}
+.conversation-heading-topic {
+  display: block;
+  max-inline-size: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+}
+.conversation-heading-topic:focus-visible {
+  --focus-offset: -2px;
 }

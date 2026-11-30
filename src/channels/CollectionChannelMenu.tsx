@@ -1,4 +1,10 @@
-import { type RefObject, useId, useLayoutEffect, useRef } from "react";
+import {
+  type RefObject,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { archiveTeamChannelCopy } from "./archive-team-channel-copy.ts";
 import { BookmarkIcon } from "./BookmarkIcon.tsx";
@@ -9,11 +15,14 @@ import {
   FavoriteMenuStatus,
 } from "./ChannelFavorite.tsx";
 import { FileIcon, filePanelCopy } from "./ChannelFilesPanel.tsx";
+import { channelInformationTitle } from "./ChannelInformationPanel.tsx";
 import { CloseConversationItem } from "./CloseConversation.tsx";
 import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
 import { notificationCopy } from "./channel-notification-copy.ts";
 import { collectionCopy } from "./collection-copy.ts";
 import { editTeamChannelCopy } from "./edit-team-channel-copy.ts";
+import { PublishedCompactText } from "./PublishedCompactText.tsx";
+import type { CompactPostText } from "./published-post-excerpt.ts";
 import { startConversationCopy } from "./start-conversation-copy.ts";
 import type { FavoriteControl } from "./use-channel-favorites.ts";
 import type { CloseConversationControl } from "./use-close-conversations.ts";
@@ -121,11 +130,67 @@ export function ChannelQuickActionsButton({
   );
 }
 
+function renderedTopicText(node: Node): string {
+  if (node instanceof HTMLImageElement)
+    return node.alt.replace(/^:(.*):$/u, "$1");
+  if (node instanceof Text) return node.data;
+  return Array.from(node.childNodes, renderedTopicText).join("");
+}
+
+function ChannelTopicButton({
+  id,
+  topic,
+  language,
+  activate,
+  openInfoId,
+}: {
+  id: string;
+  topic: CompactPostText;
+  language: EntryLanguage;
+  activate: (opener: HTMLButtonElement) => void;
+  openInfoId?: string;
+}) {
+  const content = useRef<HTMLElement>(null);
+  const [label, setLabel] = useState(topic.text);
+  useLayoutEffect(() => {
+    const target = content.current;
+    if (!target) return;
+    const measure = () => setLabel(renderedTopicText(target) || topic.text);
+    measure();
+    const observer = new MutationObserver(measure);
+    observer.observe(target, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+    return () => observer.disconnect();
+  }, [topic]);
+  return (
+    <button
+      type="button"
+      className="conversation-heading-description conversation-heading-topic"
+      id={id}
+      aria-label={`${channelInformationTitle(language)} · ${label}`}
+      aria-expanded={Boolean(openInfoId)}
+      aria-controls={openInfoId}
+      data-tooltip={label}
+      data-tooltip-overflow=""
+      onClick={(event) => activate(event.currentTarget)}
+    >
+      <bdi ref={content}>
+        <PublishedCompactText content={topic} />
+      </bdi>
+    </button>
+  );
+}
+
 export function CollectionChannelMenu({
   headingId,
   headingRef,
   title,
   description,
+  topic,
+  openedTopic,
   kind,
   archived,
   language,
@@ -152,6 +217,8 @@ export function CollectionChannelMenu({
   headingRef: RefObject<HTMLHeadingElement | null>;
   title: string;
   description: string;
+  topic?: CompactPostText;
+  openedTopic?: { id: string; close: () => void };
   kind: string;
   archived: boolean;
   language: EntryLanguage;
@@ -449,14 +516,26 @@ export function CollectionChannelMenu({
       </button>
     </header>
   );
-  const topic = (
+  const descriptionId = `${id}-description`;
+  const canOpenTopic = !compact && topic && onInfo;
+  const topicLine = canOpenTopic ? (
+    <ChannelTopicButton
+      id={descriptionId}
+      topic={topic}
+      language={language}
+      activate={openedTopic?.close ?? onInfo}
+      openInfoId={openedTopic?.id}
+    />
+  ) : (
     <span
       className="conversation-heading-description"
-      id={`${id}-description`}
-      data-tooltip={description}
-      data-tooltip-overflow=""
+      id={descriptionId}
+      data-tooltip={topic ? undefined : description}
+      data-tooltip-overflow={topic ? undefined : ""}
     >
-      <bdi>{description}</bdi>
+      <bdi>
+        {topic ? <PublishedCompactText content={topic} /> : description}
+      </bdi>
     </span>
   );
   return (
@@ -467,7 +546,7 @@ export function CollectionChannelMenu({
           ref={trigger}
           className="collection-channel-trigger"
           aria-label={`${text.menu}, ${title}`}
-          aria-describedby={`${id}-description`}
+          aria-describedby={canOpenTopic ? undefined : descriptionId}
           aria-controls={
             open === "title" ? (compact ? `${id}-sheet` : id) : undefined
           }
@@ -496,11 +575,11 @@ export function CollectionChannelMenu({
               <path d="m6 9 6 6 6-6" />
             </svg>
           </span>
-          {compact && topic}
+          {compact && topicLine}
         </button>
         {!compact && favorite && <ChannelFavoriteStar action={favorite} />}
       </h1>
-      {!compact && topic}
+      {!compact && topicLine}
       {open && compact ? (
         // biome-ignore lint/a11y/useKeyWithClickEvents: The backdrop uses the completed tap. Escape and the close button dismiss from the keyboard.
         <dialog

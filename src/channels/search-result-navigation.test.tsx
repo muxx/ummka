@@ -2265,17 +2265,36 @@ test("describes the known conversation with yourself through its channel identit
   ).toBeTruthy();
 });
 
-test("shows the saved topic as text and replaces it on conversation switch", async () => {
+test("opens the formatted saved topic and restores its opener before switching conversations", async () => {
+  resizeWorkspace(1180);
   const address = "https://example.test/releases";
-  const topic = `Релиз Release · مرحباً · ${address}`;
-  fixture({ homeHeader: `  Релиз Release \n مرحباً · ${address}  ` });
-  const button = await screen.findByRole("button", {
-    name: "Channel menu, Home",
-    description: topic,
+  const topic = "Релиз Release مرحباً · Guide :wave:";
+  fixture({
+    homeHeader: `  **Релиз** Release \n مرحباً · [Guide](${address}) \`:wave:\`  `,
   });
+  const button = await screen.findByRole("button", {
+    name: `About this channel · ${topic}`,
+  });
+  expect(within(button).queryByRole("link")).toBeNull();
+  expect(button.querySelector("strong")?.textContent).toBe("Релиз");
+  expect(button.querySelector("code")?.textContent).toBe(":wave:");
+  fireEvent.click(button);
+  const info = within(
+    await screen.findByRole("complementary", { name: "About this channel" }),
+  );
+  expect(info.getByRole("link", { name: "Guide" }).getAttribute("href")).toBe(
+    address,
+  );
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(button);
   expect(
-    within(button.closest("header") ?? document.body).queryByRole("link"),
+    screen.queryByRole("complementary", { name: "About this channel" }),
   ).toBeNull();
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(button);
+  fireEvent.click(button);
+  fireEvent.click(screen.getByRole("button", { name: "Close channel info" }));
+  expect(document.activeElement).toBe(button);
   fireEvent.click(screen.getByRole("button", { name: "Third channel" }));
   expect(
     await screen.findByRole("button", {
@@ -2283,7 +2302,9 @@ test("shows the saved topic as text and replaces it on conversation switch", asy
       description: "Public channel",
     }),
   ).toBeTruthy();
-  expect(screen.queryByText(topic)).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: `About this channel · ${topic}` }),
+  ).toBeNull();
 });
 
 test("does not show conversation metadata while its sidebar is unavailable", async () => {
