@@ -139,7 +139,9 @@ export async function loadChannelPermissions(
       requested.add(name);
   }
 
-  const permissions = await readRoleDefinitions(config, [...requested], signal);
+  const permissions = await readRoleDefinitions(config, [...requested], {
+    signal,
+  });
   return (channelId: string, permission: string): boolean => {
     const assigned = byChannel.get(channelId);
     if (!assigned) return false;
@@ -156,7 +158,13 @@ export async function loadChannelPermissions(
 async function readRoleDefinitions(
   config: Configuration,
   names: string[],
-  signal?: AbortSignal,
+  {
+    signal,
+    requireLifecycle = false,
+  }: {
+    signal?: AbortSignal;
+    requireLifecycle?: boolean;
+  } = {},
 ) {
   const api = new RolesApi(config);
   const permissions = new Map<string, Set<string>>();
@@ -174,6 +182,8 @@ async function readRoleDefinitions(
         if (
           !role.name ||
           !expected.delete(role.name) ||
+          (role.deleteAt !== undefined &&
+            !isMattermostTime(role.deleteAt, 0)) ||
           !Array.isArray(role.permissions) ||
           !role.permissions.every(
             (permission) =>
@@ -181,7 +191,11 @@ async function readRoleDefinitions(
           )
         )
           throw new TypeError("Invalid Mattermost role definition.");
-        permissions.set(role.name, new Set(role.permissions));
+        if (requireLifecycle && role.deleteAt === undefined) continue;
+        permissions.set(
+          role.name,
+          new Set(role.deleteAt ? [] : role.permissions),
+        );
       }
     }
   } catch (error) {
@@ -189,6 +203,20 @@ async function readRoleDefinitions(
     throw error;
   }
   return permissions;
+}
+
+export async function loadSystemPermission(
+  config: Configuration,
+  roles: string,
+  permission: string,
+  signal?: AbortSignal,
+): Promise<ChannelPermission> {
+  const names = [...new Set(roleNames(roles))];
+  const definitions = await readRoleDefinitions(config, names, {
+    signal,
+    requireLifecycle: true,
+  });
+  return assignedPermission(definitions, [names], permission);
 }
 
 export async function fetchTeamRoleSnapshot(
@@ -211,7 +239,7 @@ export async function fetchTeamRoleSnapshot(
   if (user.id !== userId || typeof user.roles !== "string")
     throw new TypeError("Invalid Mattermost role owner.");
   const names = [...new Set([...assigned, ...roleNames(user.roles)])];
-  const permissions = await readRoleDefinitions(config, names, signal);
+  const permissions = await readRoleDefinitions(config, names, { signal });
   return {
     systemRoles: user.roles,
     definitions: names.map((name) => ({

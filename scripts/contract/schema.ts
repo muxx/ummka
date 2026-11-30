@@ -98,6 +98,7 @@ import {
   correctSetPostUnread,
   correctUnreadAt,
 } from "./read-state-corrections.ts";
+import { correctRoleDeleteAt } from "./role-correction.ts";
 import {
   correctDirectoryFlags,
   correctSidebarResponse,
@@ -373,6 +374,11 @@ export function buildSpecification(
         read("definitions-12.1.0.yaml"),
       );
     else if (name === "User") group[name] = correctUserProfile(source);
+    else if (name === "Role")
+      group[name] = correctRoleDeleteAt(
+        source,
+        read("definitions-12.1.0.yaml"),
+      );
     else
       group[name] = correctSidebarSchema(
         name,

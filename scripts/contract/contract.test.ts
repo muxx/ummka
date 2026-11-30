@@ -102,6 +102,7 @@ import {
   correctSetPostUnread,
   correctUnreadAt,
 } from "./read-state-corrections.ts";
+import { correctRoleDeleteAt } from "./role-correction.ts";
 import { buildSpecification } from "./schema.ts";
 import {
   correctDirectoryFlags,
@@ -1540,6 +1541,11 @@ test("retains the catalog operations, security and transitive models", () => {
         object(at(read("definitions-12.1.0.yaml"), path), name),
       );
     if (name === "User") expected = correctUserProfile(object(source, name));
+    if (name === "Role")
+      expected = correctRoleDeleteAt(
+        object(source, name),
+        read("definitions-12.1.0.yaml"),
+      );
     if (["Channel", "ChannelMember", "TeamMember"].includes(name))
       expected = correctSidebarSchema(name, object(source, name));
     if (name === "Team")
@@ -2547,6 +2553,8 @@ const {
   PostToJSON,
   PostListWithSearchMatchesFromJSON,
   PostListWithSearchMatchesToJSON,
+  RoleFromJSON,
+  RoleToJSON,
   PostListFromJSON,
   GetGroupsAssociatedToChannelsByTeam200ResponseFromJSON,
   GetGroupsAssociatedToChannelsByTeam200ResponseToJSON,
@@ -3838,6 +3846,32 @@ test("channel create and patch retain their shared fields, required inputs and r
         "#/components/schemas/Channel",
       );
     }
+  }
+});
+
+test("role codecs retain the active and deleted timestamps omitted by both upstream schemas", () => {
+  const path = ["components", "schemas", "Role", "properties"];
+  for (const file of ["definitions.yaml", "definitions-12.1.0.yaml"])
+    assert.equal(
+      Object.hasOwn(
+        object(at(read(file), path), "Role properties"),
+        "delete_at",
+      ),
+      false,
+    );
+  const deletion = object(
+    at(contract, [...path, "delete_at"]),
+    "role deletion",
+  );
+  assert.equal(deletion.type, "integer");
+  assert.equal(deletion.format, "int64");
+  for (const deleteAt of [0, 1710000000000, undefined]) {
+    const decoded = RoleFromJSON({
+      name: "retired_operator",
+      delete_at: deleteAt,
+    });
+    assert.equal(decoded.deleteAt, deleteAt);
+    assert.equal(RoleToJSON(decoded).delete_at, deleteAt);
   }
 });
 

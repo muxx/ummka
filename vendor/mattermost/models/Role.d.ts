@@ -5,6 +5,7 @@ export interface Role {
     description?: string;
     permissions?: Array<string>;
     schemeManaged?: boolean;
+    deleteAt?: number;
 }
 export declare function instanceOfRole(value: object): value is Role;
 export declare function RoleFromJSON(json: any): Role;

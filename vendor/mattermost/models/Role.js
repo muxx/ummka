@@ -15,6 +15,7 @@ export function RoleFromJSONTyped(json, ignoreDiscriminator) {
         'description': json['description'] == null ? undefined : json['description'],
         'permissions': json['permissions'] == null ? undefined : json['permissions'],
         'schemeManaged': json['scheme_managed'] == null ? undefined : json['scheme_managed'],
+        'deleteAt': json['delete_at'] == null ? undefined : json['delete_at'],
     };
 }
 export function RoleToJSON(json) {
@@ -31,5 +32,6 @@ export function RoleToJSONTyped(value, ignoreDiscriminator = false) {
         'description': value['description'],
         'permissions': value['permissions'],
         'scheme_managed': value['schemeManaged'],
+        'delete_at': value['deleteAt'],
     };
 }
