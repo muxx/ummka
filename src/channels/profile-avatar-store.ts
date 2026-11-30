@@ -87,6 +87,7 @@ export function createProfileAvatarStore(
   let active = 0;
   let retainedBytes = 0;
   let retainedImages = 0;
+  let unwatched = 0;
   let online = false;
   let closed = account.lifetime.aborted;
 
@@ -112,11 +113,12 @@ export function createProfileAvatarStore(
     const tooManyImages = () =>
       retainedImages > maxRetainedEntries || retainedBytes > maxRetainedBytes;
     for (const [id, entry] of entries) {
-      if (entries.size <= maxRetainedEntries && !tooManyImages()) break;
+      if (unwatched <= maxRetainedEntries && !tooManyImages()) break;
       if (entry.visible) continue;
-      if (!entry.listeners.size && entries.size > maxRetainedEntries)
+      if (!entry.listeners.size && unwatched > maxRetainedEntries) {
         entries.delete(id);
-      else if (!entry.image || !tooManyImages()) continue;
+        unwatched--;
+      } else if (!entry.image || !tooManyImages()) continue;
       const hadImage = entry.image !== undefined;
       drop(entry);
       entry.attempted = false;
@@ -205,6 +207,7 @@ export function createProfileAvatarStore(
       entry.listeners.clear();
     }
     entries.clear();
+    unwatched = 0;
   }
 
   if (!closed)
@@ -227,7 +230,9 @@ export function createProfileAvatarStore(
       const version = pictureVersion(identity);
       if (closed) return () => {};
       const { id } = identity;
-      const entry = entries.get(id) ?? {
+      const existing = entries.get(id);
+      if (existing && !existing.listeners.size) unwatched--;
+      const entry = existing ?? {
         id,
         version,
         listeners: new Set(),
@@ -262,8 +267,10 @@ export function createProfileAvatarStore(
       const untrack = track?.(setVisible);
       if (!track) setVisible(true);
       return () => {
+        if (!subscribed) return;
         untrack?.();
         entry.listeners.delete(listener);
+        if (!closed && !entry.listeners.size) unwatched++;
         if (visible) setVisible(false);
         else prune();
         subscribed = false;

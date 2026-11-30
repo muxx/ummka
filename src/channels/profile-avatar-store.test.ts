@@ -229,3 +229,27 @@ test("a signed 401 withdraws every previously confirmed portrait from that accou
   store.watch(person(14, 3), () => {});
   expect(readProfileImage).toHaveBeenCalledTimes(2);
 });
+
+test("mounted offscreen rows do not evict the only warm portrait", async () => {
+  const { store, readProfileImage, release } = fixture();
+  store.setOnline(true);
+  const leave = store.watch(person(12), () => {});
+  await shown(store, 12);
+  const offscreen = Array.from({ length: 100 }, (_, index) =>
+    store.watch(
+      person(13, index + 2),
+      () => {},
+      () => () => {},
+    ),
+  );
+  leave();
+  expect(store.snapshot(person(12))).toBe("blob:12");
+  expect(readProfileImage).toHaveBeenCalledOnce();
+  const reopen = store.watch(person(12), () => {});
+  expect(store.snapshot(person(12))).toBe("blob:12");
+  expect(readProfileImage).toHaveBeenCalledOnce();
+  reopen();
+  for (const stop of offscreen) stop();
+  store.close();
+  expect(release).toHaveBeenCalledOnce();
+});
