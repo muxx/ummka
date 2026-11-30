@@ -43,10 +43,10 @@ test("the compact subscription read belongs to the accepted thread reply", async
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/browser-action-check/api/v4/`;
   const headers = { Authorization: "Bearer fixture-browser-action" };
   const thread = (query: string) =>
-    fetch(base + "posts/" + root + "/thread?" + query, { headers });
+    fetch(`${base}posts/${root}/thread?${query}`, { headers });
   const query = "collapsedThreads=true&direction=down&perPage=";
   const post = (reply: boolean) =>
-    fetch(base + "posts", {
+    fetch(`${base}posts`, {
       method: "POST",
       headers,
       body: JSON.stringify({
@@ -55,26 +55,39 @@ test("the compact subscription read belongs to the accepted thread reply", async
           ? "Posted from the thread window"
           : "Posted from the channel window",
         ...(reply && { root_id: root }),
-        pending_post_id: "f".repeat(26) + ":submitted",
+        pending_post_id: `${"f".repeat(26)}:submitted`,
       }),
     });
 
-  assert.equal((await thread(query + "60")).status, 200);
-  assert.equal((await thread(query + "1")).status, 400);
+  const opening = await thread("collapsedThreads=true&direction=up&perPage=60");
+  assert.equal(opening.status, 200);
+  const initial = await opening.json();
+  assert.deepEqual(initial.order.slice(0, 2), [root, reply]);
+  assert.equal(initial.order.length, 3);
+  assert(
+    initial.posts[initial.order[2]].create_at < initial.posts[reply].create_at,
+  );
+  assert.equal(initial.has_next, false);
+  for (const wrong of [
+    `${query}60`,
+    "collapsedThreads=true&direction=up&perPage=59",
+  ])
+    assert.equal((await thread(wrong)).status, 400);
+  assert.equal((await thread(`${query}1`)).status, 400);
   assert.equal((await post(false)).status, 201);
-  assert.equal((await thread(query + "1")).status, 400);
+  assert.equal((await thread(`${query}1`)).status, 400);
   assert.equal((await post(true)).status, 201);
-  const result = await thread(query + "1");
+  const result = await thread(`${query}1`);
   assert.equal(result.status, 200);
   const page = await result.json();
   assert.equal(page.posts[root].is_following, true);
   assert.equal(page.order.length, 2);
   assert.equal(page.has_next, true);
   for (const wrong of [
-    query + "2",
-    query + "1&fromPost=" + root,
-    query + "5&perPage=1",
-    query + "1&skipFetchThreads=false",
+    `${query}2`,
+    `${query}1&fromPost=${root}`,
+    `${query}5&perPage=1`,
+    `${query}1&skipFetchThreads=false`,
     "collapsedThreads=true&direction=up&perPage=1",
   ])
     assert.equal((await thread(wrong)).status, 400);
