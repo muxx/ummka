@@ -16,6 +16,8 @@ import {
   PaneSizeToggle,
   PaneWidthNotice,
 } from "./PaneWidthControls.tsx";
+import { ProfileAvatar } from "./ProfileAvatar.tsx";
+import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { type TeamIconSource, TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import {
   type OwnPresence,
@@ -38,6 +40,7 @@ type FrameProps = {
   teamName: string;
   teamIcon?: TeamIconSource;
   accountName: string;
+  accountProfile?: ProfileAvatarIdentity;
   accountDescription?: string;
   accountPresence?: OwnPresenceSource;
   accountMenu?: (status: OwnPresence | undefined) => ReactNode;
@@ -146,6 +149,7 @@ export function ChannelsFrame({
   teamName,
   teamIcon,
   accountName,
+  accountProfile,
   accountDescription,
   accountPresence,
   accountMenu,
@@ -453,7 +457,9 @@ export function ChannelsFrame({
               data-presence={status}
               aria-hidden="true"
             >
-              {Array.from(accountReady)[0]?.toLocaleUpperCase()}
+              <ProfileAvatar profile={accountProfile}>
+                {Array.from(accountReady)[0]?.toLocaleUpperCase()}
+              </ProfileAvatar>
             </span>
             {statusLabel && (
               <span id={statusDescription} hidden>

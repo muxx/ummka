@@ -13,6 +13,7 @@ import type { LocalPost } from "../mattermost/local-history.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { composerEmojiHistory } from "./composer-emoji-history.ts";
 import type { PostReactionAccess } from "./post-reaction-actions.ts";
+import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import {
   checkSelectedReaction,
   submitSelectedPostReaction,
@@ -225,7 +226,11 @@ export function usePublishedReactions({
   threadRootId?: string;
   preferThread: boolean;
   getAccess(channelId: string): PostReactionAccess | undefined;
-  participant(userId: string): { name: string; username: string } | undefined;
+  participant(
+    userId: string,
+  ):
+    | { name: string; username: string; profile?: ProfileAvatarIdentity }
+    | undefined;
   profileDestination: Omit<ReactionProfileDestination, "sessionIssue">;
   sessionIssue(issue: "session" | "unauthorized"): void;
 }) {
@@ -704,7 +709,12 @@ export function usePublishedReactions({
     participant(id: string) {
       const person = participant(id);
       return id === userId
-        ? { name: text.you, username: person?.username, initial: person?.name }
+        ? {
+            name: text.you,
+            username: person?.username,
+            initial: person?.name,
+            profile: person?.profile,
+          }
         : person && { ...person, initial: person.name };
     },
     notice: notice?.presentation === presentation ? notice.text : "",

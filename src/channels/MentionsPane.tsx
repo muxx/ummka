@@ -23,7 +23,9 @@ import {
 import { collectionCopy } from "./collection-copy.ts";
 import type { openMentionList } from "./mention-list.ts";
 import { PanelState } from "./PanelState.tsx";
+import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
+import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
 import "./mentions.css";
 
@@ -87,6 +89,7 @@ export function MentionsPane({
   online,
   standalone,
   authorName,
+  authorProfile,
   channelName,
   openRow,
   restore,
@@ -101,6 +104,7 @@ export function MentionsPane({
   online: boolean;
   standalone: boolean;
   authorName: (id: string) => string | undefined;
+  authorProfile?: (id: string) => ProfileAvatarIdentity | undefined;
   channelName: (id: string) => string | undefined;
   openRow: (id: string, trigger: HTMLButtonElement, scroll: number) => void;
   restore: { id: string; scroll: number } | null;
@@ -225,8 +229,8 @@ export function MentionsPane({
           load={() => void model.loadNewer()}
         />
         {state.items.map((post) => {
-          const name =
-            (post.userId && authorName(post.userId)) || common.member;
+          const author = post.userId ? authorName(post.userId) : undefined;
+          const name = author ?? common.member;
           return (
             <button
               type="button"
@@ -245,7 +249,13 @@ export function MentionsPane({
               }}
             >
               <span className="mention-avatar" aria-hidden="true">
-                {Array.from(name)[0]}
+                <ProfileAvatar
+                  profile={
+                    post.userId ? authorProfile?.(post.userId) : undefined
+                  }
+                >
+                  {author ? Array.from(author)[0] : "•"}
+                </ProfileAvatar>
               </span>
               <span className="mention-result-copy">
                 <strong>

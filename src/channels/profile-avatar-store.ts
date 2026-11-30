@@ -1,0 +1,304 @@
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
+import {
+  isMattermostId,
+  isMattermostTime,
+} from "../mattermost/model-fields.ts";
+import type { WorkspaceConnection } from "./use-workspace-read.ts";
+
+export type ProfileAvatarIdentity = Pick<
+  ChannelProfile,
+  "id" | "lastPictureUpdate"
+>;
+export type ProfileAvatarAccount = Pick<
+  WorkspaceConnection,
+  "lifetime" | "readProfileImage"
+>;
+
+type PreparedAvatar = {
+  url: string;
+  weight: number;
+  release: () => void;
+};
+type Entry = {
+  id: string;
+  version: number;
+  listeners: Set<() => void>;
+  visible: number;
+  denied: boolean;
+  attempted: boolean;
+  request?: AbortController;
+  image?: PreparedAvatar;
+};
+
+const maxRequests = 4;
+const maxRetainedEntries = 96;
+const maxRetainedBytes = 12 * 1024 * 1024;
+
+async function prepareAvatar(
+  blob: Blob,
+  signal: AbortSignal,
+): Promise<PreparedAvatar> {
+  signal.throwIfAborted();
+  const url = URL.createObjectURL(blob);
+  const image = new Image();
+  let active = true;
+  const release = () => {
+    if (!active) return;
+    active = false;
+    URL.revokeObjectURL(url);
+  };
+  signal.addEventListener("abort", release, { once: true });
+  try {
+    image.src = url;
+    await image.decode();
+    signal.throwIfAborted();
+    const pixels = image.naturalWidth * image.naturalHeight;
+    return { url, weight: blob.size + pixels * 4, release };
+  } catch (error) {
+    release();
+    throw error;
+  } finally {
+    signal.removeEventListener("abort", release);
+    image.removeAttribute("src");
+  }
+}
+
+function pictureVersion(identity: ProfileAvatarIdentity) {
+  const { id, lastPictureUpdate } = identity;
+  if (!isMattermostId(id)) throw TypeError("Invalid profile avatar ID.");
+  if (lastPictureUpdate === null) return 0;
+  if (!isMattermostTime(lastPictureUpdate, Number.MIN_SAFE_INTEGER))
+    throw TypeError("Invalid profile avatar version.");
+  return lastPictureUpdate;
+}
+
+function newer(next: number, prior: number) {
+  const time = Math.abs(next) - Math.abs(prior);
+  return time > 0 || (time === 0 && next < prior);
+}
+
+export function createProfileAvatarStore(
+  account: ProfileAvatarAccount,
+  prepare = prepareAvatar,
+) {
+  const entries = new Map<string, Entry>();
+  const queued = new Set<Entry>();
+  let active = 0;
+  let retainedBytes = 0;
+  let retainedImages = 0;
+  let unwatched = 0;
+  let online = false;
+  let closed = account.lifetime.aborted;
+
+  function changed(entry: Entry) {
+    for (const listener of entry.listeners) listener();
+  }
+
+  function drop(entry: Entry) {
+    queued.delete(entry);
+    const request = entry.request;
+    entry.request = undefined;
+    request?.abort();
+    const image = entry.image;
+    entry.image = undefined;
+    if (image) {
+      retainedImages--;
+      retainedBytes -= image.weight;
+      image.release();
+    }
+  }
+
+  function prune() {
+    const tooManyImages = () =>
+      retainedImages > maxRetainedEntries || retainedBytes > maxRetainedBytes;
+    for (const [id, entry] of entries) {
+      if (unwatched <= maxRetainedEntries && !tooManyImages()) break;
+      if (entry.visible) continue;
+      if (!entry.listeners.size && unwatched > maxRetainedEntries) {
+        entries.delete(id);
+        unwatched--;
+      } else if (!entry.image || !tooManyImages()) continue;
+      const hadImage = entry.image !== undefined;
+      drop(entry);
+      entry.attempted = false;
+      if (hadImage) changed(entry);
+    }
+  }
+
+  function queue(entry: Entry) {
+    if (
+      entry.visible &&
+      entry.version > 0 &&
+      !entry.denied &&
+      !entry.image &&
+      !entry.attempted
+    ) {
+      queued.add(entry);
+      pump();
+    }
+  }
+
+  async function load(entry: Entry, request: AbortController) {
+    const { signal } = request;
+    try {
+      const blob = await account.readProfileImage(
+        { id: entry.id, lastPictureUpdate: entry.version },
+        signal,
+      );
+      signal.throwIfAborted();
+      const image = await prepare(blob, signal);
+      if (signal.aborted) image.release();
+      else {
+        entry.image = image;
+        retainedImages++;
+        retainedBytes += image.weight;
+        changed(entry);
+        prune();
+      }
+    } catch (error) {
+      if (signal.aborted) return;
+      if (error instanceof ResponseError) {
+        const status = error.response.status;
+        if (status === 401) close();
+        else if (status === 403 || status === 404) {
+          entry.denied = true;
+          changed(entry);
+        }
+      }
+    } finally {
+      if (entry.request === request) entry.request = undefined;
+      active--;
+      pump();
+    }
+  }
+
+  function pump() {
+    while (online && !closed && active < maxRequests) {
+      const entry = queued.values().next().value;
+      if (!entry) return;
+      queued.delete(entry);
+      const request = new AbortController();
+      entry.request = request;
+      entry.attempted = true;
+      active++;
+      void load(entry, request);
+    }
+  }
+
+  function accept(entry: Entry, version: number, confirmed: boolean) {
+    if (entry.version !== version && !newer(version, entry.version)) return;
+    if (version === entry.version && !(confirmed && entry.denied)) return;
+    drop(entry);
+    entry.version = version;
+    entry.denied = false;
+    entry.attempted = false;
+    changed(entry);
+    queue(entry);
+  }
+
+  function close() {
+    if (closed) return;
+    closed = true;
+    account.lifetime.removeEventListener("abort", close);
+    for (const entry of entries.values()) {
+      drop(entry);
+      changed(entry);
+      entry.listeners.clear();
+    }
+    entries.clear();
+    unwatched = 0;
+  }
+
+  if (!closed)
+    account.lifetime.addEventListener("abort", close, { once: true });
+
+  return {
+    close,
+    snapshot(identity: ProfileAvatarIdentity) {
+      const version = pictureVersion(identity);
+      const entry = entries.get(identity.id);
+      return !closed && entry && !newer(version, entry.version)
+        ? entry.image?.url
+        : undefined;
+    },
+    watch(
+      identity: ProfileAvatarIdentity,
+      listener: () => void,
+      track?: (setVisible: (visible: boolean) => void) => () => void,
+    ) {
+      const version = pictureVersion(identity);
+      if (closed) return () => {};
+      const { id } = identity;
+      const existing = entries.get(id);
+      if (existing && !existing.listeners.size) unwatched--;
+      const entry = existing ?? {
+        id,
+        version,
+        listeners: new Set(),
+        visible: 0,
+        attempted: false,
+        denied: false,
+      };
+      entries.delete(id);
+      entries.set(id, entry);
+      accept(entry, version, false);
+      entry.listeners.add(listener);
+      let visible = false;
+      let subscribed = true;
+      const setVisible = (next: boolean) => {
+        if (!subscribed || visible === next || (next && closed)) return;
+        visible = next;
+        if (next) {
+          entry.visible++;
+          // Move a newly visible image to the end of the retention order.
+          entries.delete(id);
+          entries.set(id, entry);
+          queue(entry);
+        } else if (--entry.visible === 0) {
+          queued.delete(entry);
+          const request = entry.request;
+          entry.request = undefined;
+          request?.abort();
+          if (!entry.denied) entry.attempted = false;
+          prune();
+        }
+      };
+      const untrack = track?.(setVisible);
+      if (!track) setVisible(true);
+      return () => {
+        if (!subscribed) return;
+        untrack?.();
+        entry.listeners.delete(listener);
+        if (!closed && !entry.listeners.size) unwatched++;
+        if (visible) setVisible(false);
+        else prune();
+        subscribed = false;
+      };
+    },
+    project(identity: ProfileAvatarIdentity) {
+      const entry = entries.get(identity.id);
+      if (entry && !closed) accept(entry, pictureVersion(identity), false);
+    },
+    observe(identity: ProfileAvatarIdentity) {
+      const entry = entries.get(identity.id);
+      if (entry && !closed) accept(entry, pictureVersion(identity), true);
+    },
+    revoke(id: string) {
+      const entry = entries.get(id);
+      if (!entry || entry.denied) return;
+      drop(entry);
+      entry.denied = true;
+      changed(entry);
+    },
+    setOnline(value: boolean) {
+      if (closed || online === value) return;
+      online = value;
+      if (!online) return;
+      for (const entry of entries.values()) {
+        if (!entry.request) entry.attempted = false;
+        queue(entry);
+      }
+    },
+  };
+}

@@ -25,6 +25,7 @@ import { composerEmojiHistory } from "./composer-emoji-history.ts";
 import { DisplayPreferences } from "./display-preferences.ts";
 import { ComposerEmojiModal } from "./EmojiPaletteDialog.tsx";
 import type { EmojiGridEntry } from "./emoji-grid-layout.ts";
+import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import {
   postReactionBadges,
   postReactionDecision,
@@ -1059,7 +1060,7 @@ function ReactionPeople({
           >
             <p className="post-reaction-current-name">:{name}:</p>
             <ul>
-              {known.map(({ id, name, username, initial }, index) => (
+              {known.map(({ id, name, username, initial, profile }, index) => (
                 <li key={id}>
                   <button
                     type="button"
@@ -1068,7 +1069,9 @@ function ReactionPeople({
                     onClick={() => showProfile(id, index)}
                   >
                     <span className="timeline-avatar" aria-hidden="true">
-                      {firstGrapheme(initial ?? name)}
+                      <ProfileAvatar profile={profile}>
+                        {firstGrapheme(initial ?? name)}
+                      </ProfileAvatar>
                     </span>
                     <span>
                       <strong>{name}</strong>

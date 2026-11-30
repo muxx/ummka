@@ -223,6 +223,7 @@ export function ReactionParticipantProfile({
     <div className="reaction-profile-body" ref={body}>
       <ProfileCardIdentity
         name={name}
+        profile={person ?? undefined}
         title={heading}
         username={name ? person?.username : undefined}
         note={note}

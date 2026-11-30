@@ -613,6 +613,7 @@ function ThreadContent({
       author(id) ??
       (person && {
         name: teammateName(person, nameFormat),
+        profile: person,
         isBot: person.isBot,
       })
     );

@@ -110,6 +110,10 @@ export function createWarmAuthorProfiles() {
   const active = new Map<object, ReadonlySet<string>>();
   const listeners = new Set<() => void>();
   const reads = new Set<{ saved: Map<string, boolean>; server: Set<string> }>();
+  const profileObservers = new Set<{
+    changed: (id: string, profile: ChannelProfile | null) => void;
+    close: () => void;
+  }>();
   let revision = 0;
   let closed = false;
 
@@ -142,6 +146,13 @@ export function createWarmAuthorProfiles() {
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    observeConfirmedProfiles(observer: {
+      changed: (id: string, profile: ChannelProfile | null) => void;
+      close: () => void;
+    }) {
+      if (closed) observer.close();
+      else profileObservers.add(observer);
     },
     select(ids: readonly string[]) {
       let seen = -1;
@@ -223,6 +234,14 @@ export function createWarmAuthorProfiles() {
             } else if (lane === "server") next = null;
             rows.delete(id);
             if (next !== undefined) rows.set(id, next);
+            if (
+              lane === "server" &&
+              next !== undefined &&
+              (next === null || next !== prior)
+            ) {
+              for (const observer of profileObservers)
+                observer.changed(id, next?.profile ?? null);
+            }
             replaced ||= (next?.profile ?? next) !== (prior?.profile ?? prior);
             applied.set(id, candidate !== undefined);
           }
@@ -250,6 +269,8 @@ export function createWarmAuthorProfiles() {
       reads.clear();
       rows.clear();
       active.clear();
+      for (const observer of profileObservers) observer.close();
+      profileObservers.clear();
       changed();
     },
   };

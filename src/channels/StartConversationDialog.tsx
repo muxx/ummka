@@ -15,6 +15,7 @@ import {
 } from "../mattermost/channel-profiles.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
+import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { initials } from "./profile-initials.ts";
 import { startConversationCopy } from "./start-conversation-copy.ts";
 import { useConversationRecipientPages } from "./use-conversation-recipient-pages.ts";
@@ -431,7 +432,9 @@ export function StartConversationDialog({
                     onChange={() => toggle(person)}
                   />
                   <span className="recipient-picker__avatar" aria-hidden="true">
-                    {Array.from(initials(name))[0]}
+                    <ProfileAvatar profile={person}>
+                      {Array.from(initials(name))[0]}
+                    </ProfileAvatar>
                   </span>
                   <span className="recipient-picker__person">
                     {name}

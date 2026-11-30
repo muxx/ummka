@@ -25,6 +25,7 @@ import { channelPanelBack } from "./context-panel-copy.ts";
 import { useAccountHourCycle } from "./display-preferences.ts";
 import { PanelState } from "./PanelState.tsx";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
+import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import {
@@ -32,6 +33,7 @@ import {
   type openPostCollection,
   returnedPostRemoved,
 } from "./post-collection.ts";
+import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
 import "./post-collection-pane.css";
 
@@ -104,6 +106,7 @@ export function PostCollectionPane({
   canRemove,
   channelInfo,
   authorName,
+  authorProfile,
   savedIds,
   restore,
   reading,
@@ -123,6 +126,7 @@ export function PostCollectionPane({
     id: string,
   ) => { title: string; kind: string; team?: string } | undefined;
   authorName: (id: string) => string | undefined;
+  authorProfile?: (id: string) => ProfileAvatarIdentity | undefined;
   savedIds: ReadonlySet<string>;
   restore: {
     id: string;
@@ -509,7 +513,15 @@ export function PostCollectionPane({
                     }}
                   >
                     <span className="collection-avatar" aria-hidden="true">
-                      {name ? Array.from(name)[0] : null}
+                      <ProfileAvatar
+                        profile={
+                          name && row.userId
+                            ? authorProfile?.(row.userId)
+                            : undefined
+                        }
+                      >
+                        {name ? Array.from(name)[0] : null}
+                      </ProfileAvatar>
                     </span>
                     <span className="collection-content">
                       <strong className="collection-author">

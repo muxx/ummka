@@ -13,6 +13,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { ResultSource } from "../entry/use-result-browser.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
 import { searchTimezoneOffsetSeconds } from "../mattermost/search-timezone.ts";
+import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import type {
   SearchAccount,
   SearchDraft,
@@ -84,6 +85,7 @@ export function useWorkspaceSearch(
   names: {
     channel: (id: string) => string | undefined;
     author: (id: string) => string | undefined;
+    authorProfile?: (id: string) => ProfileAvatarIdentity | undefined;
     condition: (
       kind: "channel" | "author",
       value: string,
@@ -589,6 +591,7 @@ export function useWorkspaceSearch(
           online={online}
           channelName={names.channel}
           authorName={names.author}
+          authorProfile={names.authorProfile}
           edit={edit}
           dismiss={dismiss}
         />

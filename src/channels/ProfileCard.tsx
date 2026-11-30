@@ -1,13 +1,17 @@
+import { ProfileAvatar } from "./ProfileAvatar.tsx";
+import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { firstGrapheme } from "./profile-initials.ts";
 import "./profile-card.css";
 
 export function ProfileCardIdentity({
   name,
+  profile,
   title,
   username,
   note,
 }: {
   name?: string;
+  profile?: ProfileAvatarIdentity;
   title: string;
   username?: string;
   note?: string;
@@ -19,7 +23,9 @@ export function ProfileCardIdentity({
         aria-hidden="true"
         data-empty={!name || undefined}
       >
-        {name && firstGrapheme(name)}
+        <ProfileAvatar profile={name ? profile : undefined}>
+          {name && firstGrapheme(name)}
+        </ProfileAvatar>
       </span>
       <div>
         <h3>{title}</h3>
