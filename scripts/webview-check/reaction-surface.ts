@@ -204,12 +204,14 @@ try {
   const tones = {
     light: {
       ink: [24, 34, 47] as RGB,
+      canvas: [255, 255, 255] as RGB,
       row: [243, 246, 249] as RGB,
       own: [225, 241, 233] as RGB,
       alpha: [0.06, 0.1, 0.14],
     },
     dark: {
       ink: [232, 237, 243] as RGB,
+      canvas: [18, 26, 37] as RGB,
       row: [21, 29, 40] as RGB,
       own: [27, 51, 50] as RGB,
       alpha: [0.08, 0.12, 0.16],
@@ -266,7 +268,14 @@ try {
   const address = vite.httpServer?.address();
   assert.ok(address && typeof address !== "string");
 
-  for (const [theme, { ink, row, own, alpha }] of Object.entries(tones)) {
+  const away = { x: 1170, y: 1 };
+  for (const [theme, { ink, canvas, row, own, alpha }] of Object.entries(
+    tones,
+  )) {
+    const composite = (base: RGB, weight: number) =>
+      base.map((value, i) =>
+        Math.round(value * (1 - weight) + ink[i] * weight),
+      ) as RGB;
     await cdp("Page.navigate", {
       url: `http://127.0.0.1:${address.port}/scripts/webview-check/reaction-surface.html?theme=${theme}`,
     });
@@ -293,6 +302,25 @@ try {
         () => point(neutral(surface)),
         `${theme} ${label} reaction`,
       );
+      await move(away);
+      await waitFor(
+        () =>
+          evaluate(
+            (selector) =>
+              document.querySelector(selector)?.matches(":hover") === false,
+            surface,
+          ),
+        `${theme} ${label} without hover`,
+      );
+      const idle = await sample(surface);
+      const [idleChip, idleRow] = await pixels([idle.neutral, idle.row]);
+      color(idleRow, canvas, `${theme} ${label} idle background`);
+      color(
+        idleChip,
+        composite(idleRow, alpha[0]),
+        `${theme} neutral chip on the idle ${label}`,
+      );
+
       const text = `${surface} .published-post p`;
       await move(await waitFor(() => point(text), `${label} text`));
       await waitFor(
@@ -316,10 +344,6 @@ try {
         check.own,
       ]);
       color(neighboring, row, `${theme} ${label} hover background`);
-      const composite = (base: RGB, weight: number) =>
-        base.map((value, i) =>
-          Math.round(value * (1 - weight) + ink[i] * weight),
-        ) as RGB;
       color(
         painted,
         composite(neighboring, alpha[0]),
@@ -371,12 +395,11 @@ try {
             neutralFills.push(fill);
           }
         }
-        const away = { x: 1170, y: 1 };
         await move(away);
         await button(away, "mouseReleased");
       }
       console.log(
-        `${theme} ${label}: neutral rest ${painted}, hover ${neutralFills[0]}, press ${neutralFills[1]}, hovered row ${neighboring}, selected ${selected}, count contrast ${contrasts.join("/")}`,
+        `${theme} ${label}: idle chip ${idleChip}, idle row ${idleRow}, neutral on hovered row ${painted}, hover ${neutralFills[0]}, press ${neutralFills[1]}, hovered row ${neighboring}, selected ${selected}, count contrast ${contrasts.join("/")}`,
       );
 
       if (surface === channel) {
