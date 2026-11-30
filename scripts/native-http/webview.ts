@@ -52,6 +52,7 @@ import { respondToPostContext } from "./post-context.ts";
 import { respondToPostMutation } from "./post-mutations.ts";
 import { recipientWindowFixture } from "./recipient-window.ts";
 import { scheduledPostsFixture } from "./scheduled-posts.ts";
+import { storedScheduleFixture } from "./stored-schedule.ts";
 import { submissionFixture } from "./submit-post.ts";
 import { syncedDraftsFixture } from "./synced-drafts.ts";
 import { threadInboxWindowFixture } from "./thread-inbox-window.ts";
@@ -137,6 +138,8 @@ export function webviewServers(
     "typing-cancel",
     "typing-stale",
     "typing-retired",
+    "schedule-old-team",
+    "schedule-cancelled",
     "synced-draft-user-abort",
     "synced-draft-owner-close",
     "synced-draft-storage-race",
@@ -386,6 +389,7 @@ export function webviewServers(
     "fixture-prefixed-session",
     true,
   );
+  const storedSchedule = storedScheduleFixture(events, userId);
   const syncedDrafts = syncedDraftsFixture(events, userId);
   const draftEvents = ownDraftEventsFixture(userId, "b".repeat(26));
   const channelMutationId = "teamchannelcontract".padEnd(26, "0");
@@ -951,6 +955,7 @@ export function webviewServers(
     const url = new URL(req.url ?? "/", "https://localhost");
     if (await formattingPreferences(req, res, url)) return;
     if (await scheduledPosts.handle(req, res, url)) return;
+    if (await storedSchedule.handle(req, res, url)) return;
     if (await syncedDrafts.handle(req, res, url)) return;
     if (draftEvents.handle(req, res, url)) return;
     const desktopExport =
@@ -3492,6 +3497,7 @@ export function webviewServers(
           "closed",
           "before",
           "release-remote-recipient",
+          "release-schedule-team-a",
           "release-synced-draft-storage",
           "release-duplicate-visibility",
           "release-history",
@@ -3953,6 +3959,8 @@ export function webviewServers(
         );
     } else if (step === "release-remote-recipient") {
       events.emit("release-remote-recipient");
+    } else if (step === "release-schedule-team-a") {
+      events.emit("release-schedule-team-a");
     } else if (step === "release-synced-draft-storage") {
       events.emit("release-synced-draft-storage");
     } else if (step === "release-conversation-visibility-stale") {
@@ -4173,6 +4181,7 @@ export function webviewServers(
         );
       windowEvents.verify();
       scheduledPosts.verify();
+      storedSchedule.verify();
       syncedDrafts.verify();
       draftEvents.verify();
       eventWindow.verify();

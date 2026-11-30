@@ -33,6 +33,7 @@ pub(crate) mod pdf;
 pub(crate) mod profiles;
 pub(crate) mod recent_emoji;
 mod response;
+pub(crate) mod schedule;
 pub(crate) mod server_drafts;
 pub(crate) mod settings;
 pub(crate) mod sidebar;
@@ -332,6 +333,16 @@ pub(crate) fn seed_check_sessions(
                 &format!("{prefixed}/command-suggestions-peer"),
                 "bbbbbbbbbbbbbbbbbbbbbbbbbb",
                 "fixture-command-suggestions-peer",
+            ),
+            (
+                &format!("{root}/schedule-storage"),
+                "Abc01234567890123456789012",
+                "schedule-storage",
+            ),
+            (
+                &format!("{root}/schedule-storage-peer"),
+                "bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "schedule-storage-peer",
             ),
             (
                 &format!("{root}/synced-drafts"),
