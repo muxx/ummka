@@ -1656,3 +1656,154 @@ fn a_confirmed_clear_boundary_survives_disabling_and_reenabling_synced_drafts() 
     assert_eq!(detail["serverDraft"]["createAt"], 500);
     assert!(row.is_some());
 }
+
+#[test]
+fn taking_a_new_server_version_keeps_previous_local_attachments_in_order() {
+    let dir = tempdir().unwrap();
+    let mut first = open(dir.path());
+    let mut second = open(dir.path());
+    seed(&mut first);
+
+    let third = "00000000000000000000000003";
+    let device = "00000000000000000000000004";
+    let mut original = plain(ROOM, Some(ROOT), 300, "Earlier version");
+    original.file_ids = vec![FILE.into(), OTHER_FILE.into()];
+    original.metadata = Some(
+        json!({"files": [{ "id": FILE, "name": "same.txt", "size": 19 }]})
+            .as_object()
+            .unwrap()
+            .clone(),
+    );
+    let ticket = begin(&mut first, TEAM);
+    publish(&mut first, ticket, vec![original]);
+    let (initial, _) = address(&mut first, ROOM, Some(ROOT));
+    let WorkingDraftWrite::Adopted { draft: local } = write_working(
+        &mut first,
+        TEAM,
+        Some(ROOT),
+        initial["local"]["revision"].as_str(),
+        WorkingDraftChange::AdoptServer(initial["serverVersion"].as_str().unwrap()),
+    ) else {
+        panic!("the first server copy must become the working draft");
+    };
+
+    let mut replacement = plain(ROOM, Some(ROOT), 400, "New text");
+    replacement.file_ids = vec![third.into(), OTHER_FILE.into()];
+    replacement.metadata = Some(
+        json!({"files": [{ "id": third, "name": "same.txt", "size": 43 }]})
+            .as_object()
+            .unwrap()
+            .clone(),
+    );
+    let ticket = begin(&mut second, TEAM);
+    publish(&mut second, ticket, vec![replacement]);
+    let files = || WorkingDraftFiles {
+        edited_at: Some(250),
+        selected_ids: vec![Some(third.into()), Some(device.into()), None],
+    };
+    let (shown, summary) = projected(&mut first, TEAM, ROOM, Some(ROOT), files());
+    assert_eq!(shown["local"]["adopted"]["files"][0]["id"], FILE);
+    assert_eq!(summary.unwrap()["serverAlternative"]["fileCount"], 2);
+    assert_eq!(shown["serverAdoption"]["kind"], "ready");
+    // Refreshing the snapshot has not changed the current local version.
+    assert_eq!(second.read_draft(ROOM, Some(ROOT)).unwrap(), local);
+    let WorkingDraftWrite::Adopted { draft: adopted } = first
+        .change_working_draft(
+            WorkingDraftRevision {
+                team: TEAM,
+                channel: ROOM,
+                root: Some(ROOT),
+                local_revision: local.revision.as_deref(),
+            },
+            &files(),
+            WorkingDraftChange::AdoptServer(shown["serverVersion"].as_str().unwrap()),
+            |_| Ok(Some(())),
+        )
+        .unwrap()
+    else {
+        panic!("the exact selection must commit");
+    };
+    let kept = json!([
+        {"id": third, "name": "same.txt", "size": 43},
+        {"id": OTHER_FILE, "name": null, "size": null},
+        {"id": FILE, "name": "same.txt", "size": 19}
+    ]);
+    assert_eq!(
+        serde_json::to_value(&adopted).unwrap()["adopted"]["files"],
+        kept
+    );
+    assert_eq!(shown["serverAdoption"]["fileCount"], 5);
+    assert_eq!(adopted.message, "New text");
+    drop(first);
+    drop(second);
+    let mut cold = open(dir.path());
+    assert_eq!(cold.read_draft(ROOM, Some(ROOT)).unwrap(), adopted);
+    let (_, warm) = projected(&mut cold, TEAM, ROOM, Some(ROOT), files());
+    assert_eq!(warm.unwrap()["fileCount"], 5);
+    let (_, cold) = address(&mut cold, ROOM, Some(ROOT));
+    assert_eq!(cold.unwrap()["fileCount"], 3);
+}
+
+#[test]
+fn a_two_version_merge_over_limit_changes_neither_copy() {
+    let dir = tempdir().unwrap();
+    let mut first = open(dir.path());
+    let mut second = open(dir.path());
+    seed(&mut first);
+    let file_ids: Vec<_> = (0..=crate::history::pending::MAX_FILES)
+        .map(|index| format!("file{index:022}"))
+        .collect();
+    let mut original = plain(ROOM, None, 300, "Earlier local copy");
+    original.file_ids = file_ids[..2].to_vec();
+    let ticket = begin(&mut first, TEAM);
+    publish(&mut first, ticket, vec![original]);
+    let (initial, _) = address(&mut first, ROOM, None);
+    let WorkingDraftWrite::Adopted { draft: local } = write_working(
+        &mut first,
+        TEAM,
+        None,
+        initial["local"]["revision"].as_str(),
+        WorkingDraftChange::AdoptServer(initial["serverVersion"].as_str().unwrap()),
+    ) else {
+        panic!("the first copy must be adopted");
+    };
+
+    let mut replacement = plain(ROOM, None, 400, "More files on another device");
+    replacement.file_ids = file_ids[1..].to_vec();
+    let ticket = begin(&mut second, TEAM);
+    publish(&mut second, ticket, vec![replacement]);
+    let (shown, _) = address(&mut first, ROOM, None);
+    assert_eq!(shown["serverAdoption"]["kind"], "fileLimit");
+    assert_eq!(shown["serverAdoption"]["fileCount"], file_ids.len());
+    assert_eq!(shown["serverAdoption"]["limit"], file_ids.len() - 1);
+    assert!(matches!(
+        write_working(
+            &mut first,
+            TEAM,
+            None,
+            local.revision.as_deref(),
+            WorkingDraftChange::AdoptServer(shown["serverVersion"].as_str().unwrap()),
+        ),
+        WorkingDraftWrite::Conflict
+    ));
+    assert_eq!(second.read_draft(ROOM, None).unwrap(), local);
+    assert_eq!(address(&mut second, ROOM, None).0, shown);
+
+    let mut trimmed = plain(ROOM, None, 500, "Within the limit");
+    trimmed.file_ids = file_ids[1..file_ids.len() - 1].to_vec();
+    let ticket = begin(&mut second, TEAM);
+    publish(&mut second, ticket, vec![trimmed]);
+    let (ready, _) = address(&mut first, ROOM, None);
+    assert_eq!(ready["serverAdoption"]["kind"], "ready");
+    assert_eq!(ready["serverAdoption"]["fileCount"], file_ids.len() - 1);
+    assert!(matches!(
+        write_working(
+            &mut first,
+            TEAM,
+            None,
+            local.revision.as_deref(),
+            WorkingDraftChange::AdoptServer(ready["serverVersion"].as_str().unwrap()),
+        ),
+        WorkingDraftWrite::Adopted { .. }
+    ));
+}
