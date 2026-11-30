@@ -829,3 +829,79 @@ test("a completed adoption from the previous row cannot open over another row", 
   await expect(pending).resolves.toEqual({ kind: "cancelled" });
   expect(fixture.storage.adopt).toHaveBeenCalledOnce();
 });
+
+test.each(["local", "server"] as const)(
+  "the freshly confirmed catalog retires a held %s draft after its channel disappears",
+  async (origin) => {
+    const listed = row("Draft", 10, { origin, serverVersion: "A" });
+    const fixture = open(signed(), files(known([listed])));
+    fixture.change({ confirmedCatalog: fixture.beginCatalog() });
+    await waitFor(() => expect(fixture.state()?.status).toBe("ready"));
+    const held = deferred<Detail>();
+    fixture.storage.address.mockReturnValueOnce(held.promise);
+    fixture.storage.adopt.mockResolvedValue({ kind: "conflict" });
+    const selecting = fixture.prepare(listed);
+    expect(fixture.storage.address).toHaveBeenCalledOnce();
+
+    // A normal team refresh confirms that the earlier catalog member is gone.
+    fixture.storage.read.mockResolvedValue(known([]));
+    fixture.change({
+      catalog: fixtureCatalog(fileChannel),
+      confirmedCatalog: fixture.beginCatalog(),
+    });
+    await waitFor(() => expect(fixture.state()?.value?.drafts).toEqual([]));
+    fixture.storage.address.mockResolvedValue({
+      ...exactDraft("empty"),
+      draft: null,
+    });
+    held.resolve(exactDraft(origin, origin === "server" ? "A" : undefined));
+    const answer = await selecting;
+    expect.soft(fixture.storage.adopt).not.toHaveBeenCalled();
+    expect(answer).toEqual({ kind: "cancelled" });
+  },
+);
+
+test("absence from a newly confirmed catalog does not retire a direct draft listed from another team", async () => {
+  const listed = row("Direct draft", 10);
+  const directory = fixtureCatalog(fileChannel);
+  const fixture = open(signed(), files(known([listed])), directory);
+  fixture.change({ confirmedCatalog: fixture.beginCatalog() });
+  await waitFor(() => expect(fixture.state()?.status).toBe("ready"));
+  const held = deferred<Detail>();
+  fixture.storage.address.mockReturnValueOnce(held.promise);
+  const selecting = fixture.prepare(listed);
+  fixture.change({
+    catalog: fixtureCatalog(fileChannel),
+    confirmedCatalog: fixture.beginCatalog(),
+  });
+  held.resolve(exactDraft("local"));
+  await expect(selecting).resolves.toMatchObject({
+    kind: "ready",
+    address: { channelId: channel },
+  });
+});
+
+test("a server clear is not offered as an empty replacement for live local work", async () => {
+  const listed = row("Here", 10, {
+    serverAlternative: {
+      message: "Remote A",
+      fileCount: 0,
+      editedAt: 200,
+      serverVersion: "A",
+    },
+  });
+  const fixture = open(signed(), files(known([listed])));
+  await waitFor(() => expect(fixture.state()?.status).toBe("ready"));
+  const current = exactDraft("local", "B");
+  if (!current.draft?.serverDraft)
+    throw Error("Expected the exact stored server row");
+  current.draft.serverDraft.message = " \t\uFEFF";
+  fixture.storage.address.mockResolvedValue(current);
+
+  const answer = await fixture.prepare(listed);
+  expect(answer).toMatchObject({
+    kind: "changed",
+    detail: { draft: { origin: "local", serverDraft: null } },
+  });
+  expect(fixture.storage.adopt).not.toHaveBeenCalled();
+});

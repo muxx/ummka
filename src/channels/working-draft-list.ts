@@ -51,7 +51,11 @@ type OpenList = {
   readFailed: boolean;
   refreshFailed: boolean;
   unsubscribe?: () => void;
-  selection?: { controller: AbortController; channelId: string };
+  selection?: {
+    controller: AbortController;
+    channelId: string;
+    listed: boolean;
+  };
 };
 
 type RefreshRequest = {
@@ -59,6 +63,14 @@ type RefreshRequest = {
   controller: AbortController;
   refused?: true;
 };
+
+function hasChannel(catalog: TeamSidebar | null, channelId: string) {
+  return Boolean(
+    catalog?.data.channels.some(
+      ({ id, deleteAt }) => id === channelId && !deleteAt,
+    ),
+  );
+}
 
 /** A Channels window keeps this observation open even when only the badge is visible. */
 export function createWorkingDraftList(
@@ -329,6 +341,18 @@ export function createWorkingDraftList(
       list.availability = availability;
       if (previous.catalog !== availability.catalog) readAgain(list);
       if (previous.confirmedCatalog !== availability.confirmedCatalog) {
+        const { selection } = list;
+        if (
+          selection &&
+          availability.confirmedCatalog !== undefined &&
+          availability.catalog
+        ) {
+          const listed = hasChannel(availability.catalog, selection.channelId);
+          // A D/G draft may be visible through a channel saved with another team.
+          // Only a previously known channel disappearing is a local revocation.
+          if (selection.listed && !listed) selection.controller.abort();
+          selection.listed = listed;
+        }
         updateCatalogTrust(list);
         readAgain(list);
       }
@@ -403,7 +427,11 @@ export function createWorkingDraftList(
       )
         return { kind: "unavailable" };
       const controller = new AbortController();
-      list.selection = { controller, channelId: row.channelId };
+      list.selection = {
+        controller,
+        channelId: row.channelId,
+        listed: hasChannel(list.availability.catalog, row.channelId),
+      };
       return prepareWorkingDraftSelection({
         files: list.scope.files,
         teamId,

@@ -48,12 +48,17 @@ export async function prepareWorkingDraftSelection({
     signal.throwIfAborted();
     const detail = await files.readWorkingDraft(address, signal);
     signal.throwIfAborted();
-    if (serverEnabled() || detail.server.kind !== "available") return detail;
-    // Effective policy may have changed before the cache is reconciled.
     const { draft } = detail;
+    const copy = draft?.serverDraft;
+    const enabled = serverEnabled() || detail.server.kind !== "available";
+    if (enabled && (!copy || copy.message.trim() || copy.fileIds.length))
+      return detail;
+    // Exact storage retains empty server rows. They have no selectable content.
     return {
       ...detail,
-      server: { kind: "disabled", scope: "installation" },
+      server: enabled
+        ? detail.server
+        : { kind: "disabled", scope: "installation" },
       draft: draft && {
         ...draft,
         origin: draft.origin === "server" ? "empty" : draft.origin,
