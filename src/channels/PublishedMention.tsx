@@ -83,7 +83,7 @@ export function PublishedMention({
     person?.id,
     interactive ? profiles : null,
     locale,
-    literalSource,
+    { text: node.text, element: literalSource },
   );
   let content = sourceDenied ? (
     <span ref={literalSource} tabIndex={-1}>
@@ -92,7 +92,7 @@ export function PublishedMention({
   ) : (
     node.text
   );
-  if (mention) {
+  if (mention && !sourceDenied) {
     const { target, literal, scope } = mention;
     content =
       person && open ? (
@@ -105,8 +105,6 @@ export function PublishedMention({
         />
       ) : (
         <span
-          ref={sourceDenied ? literalSource : undefined}
-          tabIndex={sourceDenied ? -1 : undefined}
           className="published-mention"
           data-kind={target.kind}
           data-self={person?.id === scope.userId || undefined}
@@ -122,7 +120,7 @@ export function PublishedMention({
   return (
     <>
       {content}
-      {mention?.punctuation}
+      {!sourceDenied && mention?.punctuation}
       {card}
     </>
   );

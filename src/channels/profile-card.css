@@ -86,6 +86,9 @@
   overflow: hidden;
   white-space: nowrap;
 }
+.reaction-profile-dialog[data-presentation="task"] .profile-card-body > button {
+  min-block-size: 44px;
+}
 @media (max-width: 740px) {
   .profile-card-body {
     padding: 16px;

@@ -21,23 +21,24 @@ export function useProfileTrigger(
   id: string | undefined,
   scope: ProfileTriggerScope | null,
   locale: EntryLanguage,
-  mentionSource?: RefObject<HTMLElement | null>,
+  mentionSource?: { text: string; element: RefObject<HTMLElement | null> },
 ) {
   const [opening, setOpening] = useState<{
     account: WorkspaceConnection;
     id: string;
     route: string;
     origin: HTMLButtonElement | null;
+    mentionText?: string;
   }>();
   const inScope =
     scope !== null &&
     !scope.account.lifetime.aborted &&
     opening?.account === scope.account &&
-    opening.route === scope.route;
+    opening.route === scope.route &&
+    opening.mentionText === mentionSource?.text;
   // Only the already opened mention needs a focus destination after denial.
   const sourceDenied =
     inScope &&
-    id === undefined &&
     mentionSource !== undefined &&
     authorsFor(opening.account).select([opening.id])().get(opening.id) === null;
   const active =
@@ -50,7 +51,7 @@ export function useProfileTrigger(
   return {
     sourceDenied,
     open:
-      scope && id
+      scope && id && !sourceDenied
         ? (element: HTMLButtonElement) => {
             if (!scope.account.lifetime.aborted)
               setOpening({
@@ -58,6 +59,7 @@ export function useProfileTrigger(
                 id,
                 origin: element,
                 route: scope.route,
+                mentionText: mentionSource?.text,
               });
           }
         : undefined,
@@ -68,7 +70,7 @@ export function useProfileTrigger(
           id={active.id}
           scope={scope}
           locale={locale}
-          mentionSource={mentionSource}
+          mentionSource={mentionSource?.element}
           onClose={() =>
             setOpening(sourceDenied ? { ...active, origin: null } : undefined)
           }
@@ -100,17 +102,22 @@ function placeCard(dialog: HTMLDialogElement, origin: HTMLElement) {
   const body = dialog.querySelector<HTMLElement>(".profile-card-body");
   const header = dialog.querySelector<HTMLElement>("header");
   const height = (body?.scrollHeight ?? 0) + (header?.offsetHeight ?? 0) + 2;
-  const below = bottomBound - anchor.bottom - gap;
-  const above = anchor.top - gap - topBound;
-  if (height <= below || below >= above) {
-    dialog.style.top = `${Math.max(topBound, anchor.bottom + gap)}px`;
-    dialog.style.maxHeight = `${Math.max(0, below)}px`;
-    dialog.style.bottom = "auto";
-  } else {
-    dialog.style.top = "auto";
-    dialog.style.maxHeight = `${Math.max(0, above)}px`;
-    dialog.style.bottom = `${window.innerHeight - anchor.top + gap}px`;
-  }
+  const belowTop = Math.max(
+    topBound,
+    Math.min(anchor.bottom + gap, bottomBound),
+  );
+  const aboveBottom = Math.max(
+    topBound,
+    Math.min(anchor.top - gap, bottomBound),
+  );
+  const below = bottomBound - belowTop;
+  const above = aboveBottom - topBound;
+  const opensBelow = height <= below || below >= above;
+  dialog.style.top = opensBelow ? `${belowTop}px` : "auto";
+  dialog.style.bottom = opensBelow
+    ? "auto"
+    : `${window.innerHeight - aboveBottom}px`;
+  dialog.style.maxHeight = `min(72dvh, 620px, ${opensBelow ? below : above}px)`;
 }
 
 function ParticipantProfileDialog({

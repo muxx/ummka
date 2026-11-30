@@ -2015,6 +2015,55 @@ test.each(["dismiss", "change RID"] as const)(
   },
 );
 
+test("denying a confirmed mention cannot open a shorter username", async () => {
+  const exact = channelProfile({
+    id: foreign,
+    username: "vera-",
+    position: "Only the exact member",
+  });
+  const shorter = channelProfile({ id: "v".repeat(26), username: "vera" });
+  const previous = deferred<typeof exact>();
+  const account = mount(true, true, {
+    contents: { message: "Review @vera-!" },
+    additionalProfiles: [exact, shorter],
+  });
+  account.refreshVisiblePerson.mockReturnValueOnce(previous.promise);
+  const source = await screen.findByRole("button", { name: "@vera-" });
+  const row = source.closest("article");
+  if (!row) throw Error("Missing published row");
+  fireEvent.click(source);
+  const dialog = await screen.findByRole("dialog", { name: "Profile" });
+  const card = within(dialog);
+  await card.findByText("Only the exact member");
+  card.getByRole("button", { name: "Send message" }).focus();
+  const confirmation = accountProfilesFor(account.lifetime).begin([exact.id]);
+  act(() => confirmation.publish([exact.id], () => undefined, "exact"));
+  confirmation.stop();
+
+  expect(dialog.isConnected).toBe(true);
+  const unavailable = card.getByRole("heading", {
+    name: "Profile unavailable",
+  });
+  expect(document.activeElement).toBe(unavailable);
+  expect(card.queryByRole("button", { name: "Send message" })).toBeNull();
+  expect(card.queryByText("Only the exact member")).toBeNull();
+  await act(async () => previous.resolve(exact));
+  expect(card.getByRole("heading", { name: "Profile unavailable" })).toBe(
+    unavailable,
+  );
+  fireEvent.keyDown(window, { key: "Escape" });
+  const literal = within(row).getByText("@vera-", { exact: true });
+  expect(row.textContent).toContain("@vera-!");
+  expect(document.activeElement).toBe(literal);
+  expect(within(row).queryByRole("button", { name: /@vera/u })).toBeNull();
+  fireEvent.click(literal);
+  expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+  expect(account.refreshVisiblePerson).toHaveBeenCalledExactlyOnceWith(
+    exact.id,
+    expect.any(AbortSignal),
+  );
+});
+
 test("the self mention uses the existing editor and Back returns to the invoking action", async () => {
   const own = channelProfile({
     id: userId,
