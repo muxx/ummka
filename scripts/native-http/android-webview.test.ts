@@ -283,7 +283,7 @@ for (const { limit, timeline, lastStage } of [
   test(`the ${limit} ms deadline terminates a real pending logcat poll`, async (t) => {
     const directory = await mkdtemp(join(tmpdir(), "ummka-adb-deadline-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
-    const executable = join(directory, "adb");
+    const executable = join(directory, "adb.cjs");
     const pidFile = join(directory, "pid");
     await writeFile(
       executable,
@@ -348,7 +348,7 @@ setTimeout(() => process.exit(44), 5_000);
 test("an in-budget ADB subprocess can complete or report its own error", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "ummka-adb-receipt-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const executable = join(directory, "adb");
+  const executable = join(directory, "adb.cjs");
   await writeFile(
     executable,
     `#!${process.execPath}
