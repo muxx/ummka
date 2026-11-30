@@ -81,12 +81,13 @@ test.each([false, true])(
     const older = store.begin([a.id, b.id]);
     const newer = store.begin([b.id]);
     newer.publish([b.id], () => b, "saved");
-    if (confirmed) newer.publish([b.id], () => b, "server");
+    const full = { ...b, updateAt: 10 };
+    if (confirmed) newer.publish([b.id], () => full, "server");
     newer.stop();
     older.publish([a.id, b.id], () => undefined, "server");
     const shown = store.select([a.id, b.id])();
     expect(shown.get(a.id)).toBeNull();
-    expect(shown.get(b.id)).toBe(confirmed ? b : null);
+    expect(shown.get(b.id)).toBe(confirmed ? full : null);
   },
 );
 

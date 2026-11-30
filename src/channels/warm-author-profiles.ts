@@ -117,7 +117,11 @@ export function createWarmAuthorProfiles() {
   const rows = new Map<string, Entry | null>();
   const active = new Map<object, ReadonlySet<string>>();
   const listeners = new Set<() => void>();
-  const reads = new Set<{ saved: Map<string, boolean>; server: Set<string> }>();
+  const reads = new Set<{
+    saved: Map<string, boolean>;
+    server: Set<string>;
+    partial: Set<string>;
+  }>();
   const profileObservers = new Set<{
     changed: (id: string, profile: ChannelProfile | null) => void;
     close: () => void;
@@ -189,6 +193,7 @@ export function createWarmAuthorProfiles() {
       const pending = {
         saved: new Map(ids.map((id) => [id, false])),
         server: new Set(ids),
+        partial: new Set(ids),
       };
       if (!closed) reads.add(pending);
       return {
@@ -199,13 +204,34 @@ export function createWarmAuthorProfiles() {
           receipt?: object,
         ) {
           if (!reads.has(pending)) return;
-          const lane = source === "saved" ? "saved" : "server";
-          const applied = new Map<string, boolean>();
+          const applied = new Map<
+            string,
+            {
+              found: boolean;
+              lane: "saved" | "server" | "partial";
+            }
+          >();
           let replaced = false;
           for (const id of observed) {
             const prior = rows.get(id);
             if (source === "saved" && prior === null) continue;
             const candidate = profile(id);
+            const lane =
+              source === "saved"
+                ? "saved"
+                : source === "server" && candidate?.updateAt === null
+                  ? "partial"
+                  : "server";
+            // SQLite may have returned a partial result just before an exact
+            // clear or refusal reached it. Do not republish that old projection.
+            if (
+              lane === "partial" &&
+              (prior === null || prior?.source === "exact")
+            ) {
+              if (receipt && pending.partial.has(id))
+                prior?.verifiedBy.add(receipt);
+              continue;
+            }
             if (
               !pending[lane].has(id) ||
               (source === "saved" &&
@@ -246,7 +272,7 @@ export function createWarmAuthorProfiles() {
             rows.delete(id);
             if (next !== undefined) rows.set(id, next);
             if (
-              lane === "server" &&
+              lane !== "saved" &&
               next !== undefined &&
               (next === null || next !== prior)
             ) {
@@ -254,16 +280,19 @@ export function createWarmAuthorProfiles() {
                 observer.changed(id, next?.profile ?? null);
             }
             replaced ||= (next?.profile ?? next) !== (prior?.profile ?? prior);
-            applied.set(id, candidate !== undefined);
+            applied.set(id, { found: candidate !== undefined, lane });
           }
           // Positive observations leave older SQLite reads eligible to supply
           // a strictly newer version. Absence suppresses both sources.
           for (const earlier of reads) {
             if (earlier === pending) break;
-            for (const [id, found] of applied) {
+            for (const [id, { found, lane }] of applied) {
               if (!found) earlier.saved.delete(id);
               else if (earlier.saved.has(id)) earlier.saved.set(id, true);
+              // A versionless observation orders other partial projections,
+              // but cannot consume an earlier full profile or refusal.
               if (lane === "server" || !found) earlier.server.delete(id);
+              if (lane !== "saved" || !found) earlier.partial.delete(id);
             }
           }
           const evicted = trim();
