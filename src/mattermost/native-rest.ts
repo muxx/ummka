@@ -305,6 +305,10 @@ export async function openAccountRestConnection(
   const historyChanges = createChannelHistoryChanges();
   const savedPosts = createSavedPostState();
   const workspacePreferenceListeners = new Set<() => void>();
+  const draftListeners = new Set<() => void>();
+  function notifyDraftChanges() {
+    for (const listener of draftListeners) listener();
+  }
   const accountLifetime = new AbortController();
   let retired:
     | "unknown_connection"
@@ -319,6 +323,7 @@ export async function openAccountRestConnection(
     historyChanges.close();
     savedPosts.close();
     workspacePreferenceListeners.clear();
+    draftListeners.clear();
     originals.close();
   }
   async function readWhileOpen<T>(
@@ -393,6 +398,7 @@ export async function openAccountRestConnection(
     posts,
     userId,
     activity,
+    notifyDraftChanges,
   );
   const hasCachedOriginal = (fileId: string) =>
     readWhileOpen(() =>
@@ -1420,6 +1426,12 @@ export async function openAccountRestConnection(
       }
     },
     ...delivery,
+    subscribeToDraftChanges(listener: () => void) {
+      if (!retired) draftListeners.add(listener);
+      return () => {
+        draftListeners.delete(listener);
+      };
+    },
     readDraftCollection(teamId: string) {
       return readWhileOpen(() => readDraftCollection(rid, teamId));
     },
@@ -1449,6 +1461,16 @@ export async function openAccountRestConnection(
       const workspace = await openDraftFileWorkspace(rid, readWhileOpen);
       return {
         ...workspace,
+        async choose(...args: Parameters<typeof workspace.choose>) {
+          const selected = await workspace.choose(...args);
+          if (selected.some((file) => file.kind === "added"))
+            notifyDraftChanges();
+          return selected;
+        },
+        async remove(...args: Parameters<typeof workspace.remove>) {
+          await workspace.remove(...args);
+          notifyDraftChanges();
+        },
         submit(
           draft: DraftLocation,
           revision: string | null,

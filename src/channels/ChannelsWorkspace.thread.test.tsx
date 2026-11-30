@@ -48,6 +48,7 @@ import {
   type OpenEventTarget,
 } from "./use-account-post-observer.ts";
 import * as workspaceSearch from "./use-workspace-search.tsx";
+import { createWorkingDraftList } from "./working-draft-list.ts";
 import "./workspace-dom.test-utils.ts";
 
 let androidBack: (() => void) | undefined;
@@ -549,6 +550,7 @@ function mount(
           active: options.eventSlot,
           retry: vi.fn(),
           scheduledPosts: createScheduledPostList(vi.fn()),
+          workingDrafts: createWorkingDraftList(vi.fn()),
         }}
       >
         {content}

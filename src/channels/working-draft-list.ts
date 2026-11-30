@@ -1,0 +1,242 @@
+import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
+import type { ComposerFiles } from "./composer-file-workspace.ts";
+import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import { workspaceFailure } from "./workspace-data.ts";
+
+type Account = Pick<
+  WorkspaceConnection,
+  "lifetime" | "refreshStoredSyncedDrafts" | "subscribeToDraftChanges"
+>;
+type Files = Pick<ComposerFiles, "readWorkingDrafts">;
+type Drafts = Awaited<ReturnType<Files["readWorkingDrafts"]>>;
+type Scope = { account: Account; teamId: string; files: Files };
+type Availability = { online: boolean; catalog: TeamSidebar | null };
+type Status = "loading" | "refreshing" | "ready" | "offline" | "failed";
+type Snapshot = { value: Drafts | null; status: Status };
+
+export const loadingWorkingDrafts: Snapshot = {
+  value: null,
+  status: "loading",
+};
+
+type OpenList = {
+  scope: Scope;
+  availability: Availability;
+  value: Drafts | null;
+  reading: boolean;
+  readNeeded: boolean;
+  refreshNeeded: boolean;
+  readFailed: boolean;
+  refreshFailed: boolean;
+  unsubscribe?: () => void;
+};
+
+/** A Channels window keeps this observation open even when only the badge is visible. */
+export function createWorkingDraftList(
+  sessionIssue: (issue: "session" | "unauthorized") => void,
+) {
+  let active: OpenList | undefined;
+  let observation: { account: Account; denied: Set<string> } | undefined;
+  let request: { list: OpenList; controller: AbortController } | undefined;
+  let snapshot: Snapshot | undefined;
+  const listeners = new Set<() => void>();
+
+  function notify() {
+    for (const listener of listeners) listener();
+  }
+
+  function publish(list: OpenList) {
+    if (active !== list) return;
+    const denied = observation?.denied;
+    const drafts = list.value;
+    const visible = denied?.size
+      ? drafts?.drafts.filter((row) => !denied.has(row.channelId))
+      : drafts?.drafts;
+    const value =
+      drafts && visible && (drafts.server.kind !== "unloaded" || visible.length)
+        ? { ...drafts, drafts: visible }
+        : null;
+    let status: Status;
+    if (!list.availability.online) status = "offline";
+    else if (list.readFailed || list.refreshFailed) status = "failed";
+    else if (value === null) status = "loading";
+    else if (list.reading || request?.list === list || list.refreshNeeded)
+      status = "refreshing";
+    else status = "ready";
+    snapshot = { value, status };
+    notify();
+  }
+
+  function stop(list: OpenList) {
+    if (active !== list) return;
+    active = undefined;
+    snapshot = undefined;
+    if (request?.list === list) request.controller.abort();
+    list.unsubscribe?.();
+    notify();
+  }
+
+  function fail(list: OpenList, source: "storage" | "network", error: unknown) {
+    if (active !== list) return;
+    const issue = workspaceFailure(error, source);
+    if (issue === "session" || issue === "unauthorized") {
+      stop(list);
+      sessionIssue(issue);
+      return;
+    }
+    if (source === "storage") list.readFailed = true;
+    else list.refreshFailed = true;
+    if (issue === "forbidden") list.value = null;
+    publish(list);
+  }
+
+  async function read(list: OpenList) {
+    list.reading = true;
+    const { files, teamId } = list.scope;
+    try {
+      while (active === list && list.readNeeded) {
+        list.readNeeded = false;
+        try {
+          const drafts = await files.readWorkingDrafts(teamId);
+          if (active !== list || list.readNeeded) continue;
+          list.value = drafts;
+          list.readFailed = false;
+        } catch (error) {
+          if (!list.readNeeded) fail(list, "storage", error);
+        }
+      }
+    } finally {
+      list.reading = false;
+      publish(list);
+    }
+  }
+
+  function readAgain(list: OpenList) {
+    list.readNeeded = true;
+    if (!list.reading) void read(list);
+  }
+
+  async function refresh(list: OpenList, signal: AbortSignal) {
+    const { account, teamId } = list.scope;
+    try {
+      await account.refreshStoredSyncedDrafts(teamId, signal);
+      if (active !== list || signal.aborted) return;
+      list.refreshFailed = false;
+      // Even a superseded ticket can leave a newer signed snapshot in SQLite.
+      readAgain(list);
+    } catch (error) {
+      if (!signal.aborted) fail(list, "network", error);
+    } finally {
+      request = undefined;
+      if (active === list) publish(list);
+      startRefresh();
+    }
+  }
+
+  function startRefresh() {
+    const list = active;
+    if (
+      !list?.refreshNeeded ||
+      request ||
+      !list.availability.online ||
+      !list.availability.catalog
+    )
+      return;
+    list.refreshNeeded = false;
+    const controller = new AbortController();
+    request = { list, controller };
+    publish(list);
+    void refresh(list, controller.signal);
+  }
+
+  function refreshAgain(list: OpenList) {
+    list.refreshNeeded = true;
+    startRefresh();
+  }
+
+  function selected(account: Account, teamId: string) {
+    return active?.scope.account === account && active.scope.teamId === teamId
+      ? active
+      : undefined;
+  }
+
+  return {
+    open(scope: Scope, availability: Availability) {
+      if (active) stop(active);
+      const { account } = scope;
+      if (account.lifetime.aborted) return;
+      if (observation?.account !== scope.account)
+        observation = { account: scope.account, denied: new Set() };
+      const list: OpenList = {
+        scope,
+        availability,
+        value: null,
+        reading: false,
+        readNeeded: false,
+        refreshNeeded: availability.online,
+        readFailed: false,
+        refreshFailed: false,
+      };
+      active = list;
+      const unsubscribe = account.subscribeToDraftChanges(() =>
+        readAgain(list),
+      );
+      const closed = () => {
+        observation = undefined;
+        stop(list);
+      };
+      account.lifetime.addEventListener("abort", closed, { once: true });
+      list.unsubscribe = () => {
+        unsubscribe();
+        account.lifetime.removeEventListener("abort", closed);
+      };
+      publish(list);
+      readAgain(list);
+      startRefresh();
+      return () => stop(list);
+    },
+    setAvailability(scope: Scope, availability: Availability) {
+      const list = active;
+      if (list?.scope !== scope) return;
+      const previous = list.availability;
+      list.availability = availability;
+      if (previous.catalog !== availability.catalog) readAgain(list);
+      if (previous.online !== availability.online) {
+        if (availability.online) list.refreshNeeded = true;
+        else if (request?.list === list) request.controller.abort();
+        publish(list);
+      }
+      startRefresh();
+    },
+    invalidate(account: Account) {
+      if (active?.scope.account === account) refreshAgain(active);
+    },
+    membership(account: Account, channelId: string, joined: boolean) {
+      if (observation?.account !== account) {
+        if (active) return;
+        observation = { account, denied: new Set() };
+      }
+      if (joined) observation.denied.delete(channelId);
+      else observation.denied.add(channelId);
+      if (active?.scope.account === account) {
+        if (!joined) publish(active);
+        readAgain(active);
+      }
+    },
+    reopen(account: Account, teamId: string) {
+      const list = selected(account, teamId);
+      if (!list) return;
+      readAgain(list);
+      refreshAgain(list);
+    },
+    getSnapshot(account: Account, teamId: string) {
+      return selected(account, teamId) ? snapshot : undefined;
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}

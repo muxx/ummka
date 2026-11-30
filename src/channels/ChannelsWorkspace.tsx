@@ -160,6 +160,7 @@ import {
 import { useReopenConversation } from "./use-reopen-conversation.ts";
 import { useResultChannelIdentities } from "./use-result-channel-identities.ts";
 import { useSidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
+import { useObserveWorkingDrafts } from "./use-working-draft-list.ts";
 import { useWorkspaceBack } from "./use-workspace-back.ts";
 import { useWorkspaceCollections } from "./use-workspace-collections.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
@@ -609,6 +610,13 @@ export function ChannelsWorkspace({
   const status = directory.state.status;
   const directoryDenied = ["forbidden", "session", "unauthorized"].includes(
     status,
+  );
+  useObserveWorkingDrafts(
+    connection,
+    team.id,
+    directoryDenied ? null : composerFiles,
+    online,
+    published,
   );
   const publishedChannels = published?.data.channels;
   const publishedChannelIds = useMemo(
