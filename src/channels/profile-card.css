@@ -1,0 +1,26 @@
+.profile-card-identity {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.profile-card-identity .profile-card-avatar {
+  flex: none;
+  inline-size: 54px;
+  block-size: 54px;
+  margin: 0;
+  border-radius: 13px;
+  font-size: 1.5rem;
+}
+.profile-card-avatar[data-empty] {
+  border: 1px solid var(--strong-divider);
+  background: var(--surface);
+}
+.profile-card-identity h3 {
+  margin: 0;
+  font-size: 1.06rem;
+}
+.profile-card-identity p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+}
