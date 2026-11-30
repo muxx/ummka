@@ -1,6 +1,7 @@
-import type {
-  Configuration,
-  Preference,
+import {
+  type Configuration,
+  FetchError,
+  type Preference,
 } from "../../vendor/mattermost/index.js";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import { writeOwnPreferences } from "./preference-write.ts";
@@ -47,6 +48,7 @@ export function updateRecentSchedulePreference(
   userId: string,
   choice: RecentSchedulePreference,
   signal?: AbortSignal,
+  reservation?: number,
 ) {
   signal?.throwIfAborted();
   if (!isMattermostId(userId) || !isRecentSchedulePreference(choice))
@@ -65,5 +67,13 @@ export function updateRecentSchedulePreference(
       },
     ],
     signal,
-  );
+    reservation,
+  ).catch((error: unknown) => {
+    if (
+      error instanceof FetchError &&
+      error.cause.cause === "superseded_preference"
+    )
+      return "superseded" as const;
+    throw error;
+  });
 }

@@ -591,7 +591,7 @@ async fn sqlite_contention_leaves_other_resources_available_and_late_close_keeps
         _ = ready(()) => {}
     }
     let independent = tokio::task::spawn_blocking(move || {
-        let pending = owner.prepare().unwrap();
+        let pending = owner.prepare(None).unwrap();
         owner.cancel(pending).unwrap();
     });
     let independent = tokio::time::timeout(Duration::from_secs(2), independent).await;

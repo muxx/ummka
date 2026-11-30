@@ -461,12 +461,12 @@ export async function openAccountRestConnection(
     reservation: number,
     active: AbortSignal,
   ) {
-    const agrees = await readWhileOpen(
+    const settled = await readWhileOpen(
       () => invoke<boolean>("store_composer_preference", { rid, reservation }),
       active,
     );
-    if (!agrees) {
-      // A newer catalog went ahead of the ACK. Read the current value without recovery.
+    if (!settled) {
+      // Resolve an overlapping observation with a read after the ACK, without recovery.
       await refreshPreferenceCatalog(active).catch(() =>
         active.throwIfAborted(),
       );
@@ -485,13 +485,20 @@ export async function openAccountRestConnection(
           throw new TypeError("Unexpected recent schedule lease");
         const { reservation, choice, action } = lease;
         if (action === "write") {
-          await readWhileOpen(
+          const outcome = await readWhileOpen(
             () =>
-              updateRecentSchedulePreference(config, userId, choice, active),
+              updateRecentSchedulePreference(
+                config,
+                userId,
+                choice,
+                active,
+                reservation,
+              ),
             active,
           );
-          await confirmRecentScheduleWrite(reservation, active);
-          return "confirmed";
+          if (outcome === "confirmed")
+            await confirmRecentScheduleWrite(reservation, active);
+          return outcome;
         }
         const preferences = await readWhileOpen(
           () => readComposerPreferences(active),
@@ -544,11 +551,19 @@ export async function openAccountRestConnection(
       if (!authorized) return;
       sending = true;
       void (async () => {
-        await readWhileOpen(
-          () => updateRecentSchedulePreference(config, userId, choice, active),
+        const outcome = await readWhileOpen(
+          () =>
+            updateRecentSchedulePreference(
+              config,
+              userId,
+              choice,
+              active,
+              reservation,
+            ),
           active,
         );
-        await confirmRecentScheduleWrite(reservation, active);
+        if (outcome === "confirmed")
+          await confirmRecentScheduleWrite(reservation, active);
       })()
         .finally(() => releaseComposerPreference(reservation))
         .catch(() => undefined);

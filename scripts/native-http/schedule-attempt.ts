@@ -80,6 +80,8 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
               "next",
               "reconcile",
               "held-ack",
+              "overlapping-put",
+              "overlapping-catalog",
             ].includes(name),
         );
         events.emit(`release-schedule-attempt-${name}`);
@@ -125,6 +127,13 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
             res
               .writeHead(200, { "Content-Type": "application/json" })
               .end(JSON.stringify([captured]));
+          } else if (preferenceReads === 13) {
+            const captured = preference;
+            sequence.push("GET preferences started during PUT (held)");
+            await wait("overlapping-catalog");
+            res
+              .writeHead(200, { "Content-Type": "application/json" })
+              .end(JSON.stringify(captured ? [captured] : []));
           } else {
             if (preferenceReads === 6) preference = recentPreference(2);
             if (preferenceReads === 7) preference = recentPreference(5);
@@ -137,7 +146,7 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
           }
         } else {
           assert.equal(req.method, "PUT");
-          const step = [0, 2, 4, 8][preferenceWrites++];
+          const step = [0, 2, 4, 8, 9][preferenceWrites++];
           assert(step !== undefined, "Unexpected recovered preference PUT");
           const wanted = recentPreference(step);
           assert.deepEqual(await json(req), [wanted]);
@@ -145,6 +154,12 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
           if (step === 8) {
             preference = wanted;
             await wait("held-ack");
+            res
+              .writeHead(200, { "Content-Type": "application/json" })
+              .end(JSON.stringify({ status: "OK" }));
+          } else if (step === 9) {
+            await wait("overlapping-put");
+            preference = wanted;
             res
               .writeHead(200, { "Content-Type": "application/json" })
               .end(JSON.stringify({ status: "OK" }));
@@ -262,6 +277,9 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
         "GET preference",
         "PUT preference 8",
         "GET preference",
+        "GET preference",
+        "PUT preference 9",
+        "GET preferences started during PUT (held)",
         "GET preference",
       ]);
       console.log(

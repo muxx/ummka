@@ -85,8 +85,12 @@ async fn check<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
         .await
         .map_err(|_| "open")?;
     let pending = session(owner, connection).map_err(|_| "connection")?;
-    let id = pending.prepare().map_err(|_| "prepare")?;
+    let id = pending.prepare(None).map_err(|_| "prepare")?;
     let lifetime = pending.lifetime.clone();
+    let sessions = app
+        .state::<crate::sessions::AccountSessions>()
+        .inner()
+        .clone();
     let task = tauri::async_runtime::spawn(async move {
         pending
             .send(
@@ -95,6 +99,7 @@ async fn check<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
                 &format!("{base}/api/v4/system/ping?check=window"),
                 vec![],
                 None,
+                &sessions,
             )
             .await
     });

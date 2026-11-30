@@ -1,4 +1,7 @@
-use super::{exchange::ExchangeError, session};
+use super::{
+    exchange::{ExchangeError, Session},
+    session,
+};
 use crate::{
     history::{
         AccountHistory, ComposerPreferenceChange, ComposerPreferencesLoad, HistoryError,
@@ -8,8 +11,15 @@ use crate::{
     rest::TransportError,
     sessions::AccountSessions,
 };
-use serde::{Serialize, Serializer};
-use std::{fs::File, sync::OnceLock};
+use reqwest::{Method, Request};
+use serde::{Deserialize, Serialize, Serializer};
+use std::{
+    fs::File,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 use tauri::{Manager, Resource, ResourceId, Runtime, Webview};
 use tokio_util::sync::CancellationToken;
 
@@ -33,6 +43,7 @@ enum PreferenceUpdate {
         choice: RecentSchedule,
         action: RecentScheduleAction,
         publication: OnceLock<ComposerPreferencesLoad>,
+        dispatched: AtomicBool,
     },
 }
 
@@ -49,6 +60,7 @@ impl ReservedComposerPreference {
                     choice,
                     action,
                     publication,
+                    ..
                 } => {
                     let Some(dispatch) =
                         view.authorize_recent_schedule_recovery(*choice, *action, observed)?
@@ -72,11 +84,17 @@ impl ReservedComposerPreference {
                 choice,
                 action,
                 publication,
+                dispatched,
             } => {
                 let load = publication.get().ok_or(HistoryError::InvalidDirectory)?;
                 match action {
-                    RecentScheduleAction::Write | RecentScheduleAction::ReadBeforeWrite => {
+                    RecentScheduleAction::Write | RecentScheduleAction::ReadBeforeWrite
+                        if dispatched.load(Ordering::Acquire) =>
+                    {
                         view.confirm_recent_schedule_write(*choice, load)
+                    }
+                    RecentScheduleAction::Write | RecentScheduleAction::ReadBeforeWrite => {
+                        Err(HistoryError::InvalidDirectory)
                     }
                     RecentScheduleAction::Check => {
                         view.settle_recent_schedule_check(*choice, load, observed)
@@ -84,6 +102,96 @@ impl ReservedComposerPreference {
                 }
             }
         }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecentSchedulePreferenceBody {
+    user_id: String,
+    category: String,
+    name: String,
+    value: String,
+}
+
+fn validate_recent_schedule_request(
+    request: &Request,
+    installation: &str,
+    user_id: &str,
+    choice: RecentSchedule,
+) -> Result<(), ExchangeError> {
+    let denied = ExchangeError::Transport(TransportError::OperationDenied);
+    if request.method() != Method::PUT
+        || request.url().as_str()
+            != format!(
+                "{}/api/v4/users/me/preferences",
+                installation.trim_end_matches('/')
+            )
+    {
+        return Err(denied);
+    }
+    let Some(body) = request.body().and_then(reqwest::Body::as_bytes) else {
+        return Err(denied);
+    };
+    let Ok([body]) = serde_json::from_slice::<[RecentSchedulePreferenceBody; 1]>(body) else {
+        return Err(denied);
+    };
+    if body.user_id != user_id
+        || body.category != "scheduled_posts"
+        || body.name != "recently_used_custom_time"
+        || serde_json::from_str::<serde_json::Value>(&body.value).ok()
+            != Some(
+                serde_json::json!({"timestamp": choice.scheduled_at, "update_at": choice.updated_at}),
+            )
+    {
+        return Err(denied);
+    }
+    Ok(())
+}
+
+impl Session {
+    pub(super) async fn authorize_recent_schedule_send(
+        &self,
+        sessions: &AccountSessions,
+        reservation: ResourceId,
+        request: &Request,
+    ) -> Result<(), ExchangeError> {
+        let account = self
+            .http
+            .account()
+            .ok_or(ExchangeError::Transport(TransportError::SessionUnavailable))?;
+        let reserved = self
+            .open_resources()?
+            .get::<ReservedComposerPreference>(reservation)
+            .map_err(|_| ExchangeError::Cancelled)?;
+        let PreferenceUpdate::Recent {
+            choice,
+            action,
+            publication,
+            dispatched,
+        } = &reserved.update
+        else {
+            return Err(ExchangeError::Transport(TransportError::OperationDenied));
+        };
+        validate_recent_schedule_request(
+            request,
+            account.installation(),
+            account.user_id(),
+            *choice,
+        )?;
+        if *action == RecentScheduleAction::Check || publication.get().is_none() {
+            return Err(ExchangeError::Transport(TransportError::OperationDenied));
+        }
+        let choice = *choice;
+        let current = self
+            .with_history(sessions, move |view| {
+                view.recent_schedule_write_is_current(choice)
+            })
+            .await?;
+        if !current || dispatched.swap(true, Ordering::AcqRel) {
+            return Err(ExchangeError::SupersededPreference);
+        }
+        Ok(())
     }
 }
 
@@ -174,6 +282,7 @@ pub(crate) async fn begin_composer_preference_write<R: Runtime>(
                             choice,
                             action,
                             publication: OnceLock::from(view.begin_composer_preferences_read()?),
+                            dispatched: AtomicBool::new(false),
                         })
                     } else {
                         None
@@ -185,6 +294,7 @@ pub(crate) async fn begin_composer_preference_write<R: Runtime>(
                         choice,
                         action,
                         publication: OnceLock::new(),
+                        dispatched: AtomicBool::new(false),
                     }),
                 change => Some(PreferenceUpdate::Regular(change)),
             };
