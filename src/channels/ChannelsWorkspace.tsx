@@ -5089,54 +5089,54 @@ export function ChannelsWorkspace({
   );
   return (
     <PublishedLinkNavigation.Provider value={linkNavigation}>
-      <AttachmentWindow value={attachments}>
-        <PublishedReaderWindow value={reader.value}>
-          <SearchPostHighlight value={searchHighlight}>
-            <ComposerEmojiModal value={setComposerEmoji}>
-              <DisplayPreferences value={policy.user?.display}>
-                <OwnPublishedPost value={ownPublished}>
-                  <PublishedReactions value={publishedReactions}>
-                    <CardImageConnection value={cardImages}>
-                      <PostActionScope value={actions}>
-                        <PublishedEmojiAccount value={connection}>
+      <PublishedEmojiAccount value={connection}>
+        <AttachmentWindow value={attachments}>
+          <PublishedReaderWindow value={reader.value}>
+            <SearchPostHighlight value={searchHighlight}>
+              <ComposerEmojiModal value={setComposerEmoji}>
+                <DisplayPreferences value={policy.user?.display}>
+                  <OwnPublishedPost value={ownPublished}>
+                    <PublishedReactions value={publishedReactions}>
+                      <CardImageConnection value={cardImages}>
+                        <PostActionScope value={actions}>
                           {content}
-                        </PublishedEmojiAccount>
-                      </PostActionScope>
-                    </CardImageConnection>
-                    <div role="status">
-                      {publishedReactions.notice && (
-                        <span className="post-action-notice workspace-feedback">
-                          {publishedReactions.notice}
-                        </span>
-                      )}
-                    </div>
-                  </PublishedReactions>
-                  <OwnPostDialogs
-                    language={language}
-                    connection={connection}
-                    hasDraftFiles={(post) =>
-                      composerFiles?.hasDraftFiles({
-                        channelId: post.channelId,
-                        rootId: post.id,
-                      }) ?? false
-                    }
-                  />
-                  <span className="draft-announcement" role="status">
-                    {ownNotice}
-                  </span>
-                </OwnPublishedPost>
-              </DisplayPreferences>
-            </ComposerEmojiModal>
-          </SearchPostHighlight>
-          {composerFiles && (
-            <span className="draft-announcement" role="status">
-              {fileAnnouncement}
-            </span>
-          )}
-          <PublishedTableScreen reader={reader} />
-          <PublishedCodeReader reader={reader} />
-        </PublishedReaderWindow>
-      </AttachmentWindow>
+                        </PostActionScope>
+                      </CardImageConnection>
+                      <div role="status">
+                        {publishedReactions.notice && (
+                          <span className="post-action-notice workspace-feedback">
+                            {publishedReactions.notice}
+                          </span>
+                        )}
+                      </div>
+                    </PublishedReactions>
+                    <OwnPostDialogs
+                      language={language}
+                      connection={connection}
+                      hasDraftFiles={(post) =>
+                        composerFiles?.hasDraftFiles({
+                          channelId: post.channelId,
+                          rootId: post.id,
+                        }) ?? false
+                      }
+                    />
+                    <span className="draft-announcement" role="status">
+                      {ownNotice}
+                    </span>
+                  </OwnPublishedPost>
+                </DisplayPreferences>
+              </ComposerEmojiModal>
+            </SearchPostHighlight>
+            {composerFiles && (
+              <span className="draft-announcement" role="status">
+                {fileAnnouncement}
+              </span>
+            )}
+            <PublishedTableScreen reader={reader} />
+            <PublishedCodeReader reader={reader} />
+          </PublishedReaderWindow>
+        </AttachmentWindow>
+      </PublishedEmojiAccount>
     </PublishedLinkNavigation.Provider>
   );
 }

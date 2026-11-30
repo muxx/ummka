@@ -5,38 +5,39 @@ import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
 
 type Destination = ReturnType<typeof publishedLinkTarget>;
-type Inline =
-  | { kind: "text" | "code" | "emojiText"; text: string }
+export type PublishedInline =
+  | { kind: "text" | "code"; text: string }
+  | { kind: "emoji"; name: string; text: string }
   | { kind: "imageDescription"; text: string; target: Destination }
-  | { kind: "linkLabel"; children: Inline[]; target: Destination }
+  | { kind: "linkLabel"; children: PublishedInline[]; target: Destination }
   | { kind: "lineBreak" }
   | {
       kind: "emphasis" | "strong" | "strike";
-      children: Inline[];
+      children: PublishedInline[];
     };
 
-type Block =
-  | { kind: "paragraph"; children: Inline[] }
-  | { kind: "heading"; level: number; children: Inline[] }
-  | { kind: "quote"; blocks: Block[] }
+export type PublishedBlock =
+  | { kind: "paragraph"; children: PublishedInline[] }
+  | { kind: "heading"; level: number; children: PublishedInline[] }
+  | { kind: "quote"; blocks: PublishedBlock[] }
   | { kind: "codeBlock"; language: string | null; text: string }
   | { kind: "rule" }
   | { kind: "literal"; text: string }
   | {
       kind: "table";
       align: ("left" | "center" | "right" | null)[];
-      header: Inline[][];
-      rows: Inline[][][];
+      header: PublishedInline[][];
+      rows: PublishedInline[][][];
     }
   | {
       kind: "list";
       start: number | null;
       loose: boolean;
-      items: { checked: boolean | null; blocks: Block[] }[];
+      items: { checked: boolean | null; blocks: PublishedBlock[] }[];
     };
 
 // WebApp 12 applies ASCII word boundaries to each Markdown text token.
-export const publishedEmojiPattern = /(?<!\w):([\w+-]+):(?!\w)/gu;
+const publishedEmojiPattern = /(?<!\w):([\w+-]+):(?!\w)/gu;
 
 const emphasisKinds = {
   strong: "strong",
@@ -44,14 +45,14 @@ const emphasisKinds = {
   del: "strike",
 } as const;
 
-function appendText(nodes: Inline[], text: string) {
+function appendText(nodes: PublishedInline[], text: string) {
   if (!text) return;
   const previous = nodes.at(-1);
   if (previous?.kind === "text") previous.text += text;
   else nodes.push({ kind: "text", text });
 }
 
-function plainText(nodes: Inline[]): string {
+function plainText(nodes: PublishedInline[]): string {
   return nodes
     .map((node) => {
       if ("children" in node) return plainText(node.children);
@@ -60,30 +61,33 @@ function plainText(nodes: Inline[]): string {
     .join("");
 }
 
-type InlineOptions = { inlineEmoji?: boolean; insideLink?: boolean };
+function appendAuthoredText(nodes: PublishedInline[], source: string) {
+  const append = (text: string) => {
+    for (const [index, line] of decodeHTMLStrict(text).split("\n").entries()) {
+      if (index > 0) nodes.push({ kind: "lineBreak" });
+      appendText(nodes, line);
+    }
+  };
+  let start = 0;
+  for (const { 0: text, 1: name, index } of source.matchAll(
+    publishedEmojiPattern,
+  )) {
+    append(source.slice(start, index));
+    nodes.push({ kind: "emoji", name, text });
+    start = index + text.length;
+  }
+  append(source.slice(start));
+}
 
 // Marked also types optional extension nodes. Our shared lexer uses only its built-in grammar.
-function inline(tokens: Token[], options: InlineOptions): Inline[] {
-  const { inlineEmoji, insideLink } = options;
-  const nodes: Inline[] = [];
+function inline(tokens: Token[], insideLink = false): PublishedInline[] {
+  const nodes: PublishedInline[] = [];
   for (const token of tokens as MarkedToken[]) {
     switch (token.type) {
-      case "text": {
-        if (
-          inlineEmoji &&
-          !token.escaped &&
-          token.raw.search(publishedEmojiPattern) >= 0
-        ) {
-          nodes.push({ kind: "emojiText", text: token.raw });
-          break;
-        }
-        const text = token.escaped ? token.raw : decodeHTMLStrict(token.raw);
-        for (const [i, line] of text.split("\n").entries()) {
-          if (i > 0) nodes.push({ kind: "lineBreak" });
-          appendText(nodes, line);
-        }
+      case "text":
+        if (token.escaped) appendText(nodes, token.raw);
+        else appendAuthoredText(nodes, token.raw);
         break;
-      }
       case "escape":
         appendText(nodes, token.text);
         break;
@@ -98,7 +102,7 @@ function inline(tokens: Token[], options: InlineOptions): Inline[] {
       case "del": {
         nodes.push({
           kind: emphasisKinds[token.type],
-          children: inline(token.tokens, options),
+          children: inline(token.tokens, insideLink),
         });
         break;
       }
@@ -108,14 +112,14 @@ function inline(tokens: Token[], options: InlineOptions): Inline[] {
           target: insideLink ? null : publishedLinkTarget(token.href),
           children: token.autolink
             ? [{ kind: "text", text: token.text }]
-            : inline(token.tokens, { inlineEmoji, insideLink: true }),
+            : inline(token.tokens, true),
         });
         break;
       case "image":
         nodes.push({
           kind: "imageDescription",
           target: insideLink ? null : publishedLinkTarget(token.href),
-          text: plainText(inline(token.tokens, { insideLink: true })),
+          text: plainText(inline(token.tokens, true)),
         });
         break;
       case "checkbox":
@@ -129,26 +133,26 @@ function inline(tokens: Token[], options: InlineOptions): Inline[] {
   return nodes;
 }
 
-function blocks(tokens: Token[], options: InlineOptions): Block[] {
-  const nodes: Block[] = [];
+function blocks(tokens: Token[]): PublishedBlock[] {
+  const nodes: PublishedBlock[] = [];
   for (const token of tokens as MarkedToken[]) {
     switch (token.type) {
       case "paragraph":
       case "text":
         nodes.push({
           kind: "paragraph",
-          children: inline(token.tokens ?? [token], options),
+          children: inline(token.tokens ?? [token]),
         });
         break;
       case "heading":
         nodes.push({
           kind: "heading",
           level: token.depth,
-          children: inline(token.tokens, options),
+          children: inline(token.tokens),
         });
         break;
       case "blockquote":
-        nodes.push({ kind: "quote", blocks: blocks(token.tokens, options) });
+        nodes.push({ kind: "quote", blocks: blocks(token.tokens) });
         break;
       case "hr":
         nodes.push({ kind: "rule" });
@@ -162,7 +166,7 @@ function blocks(tokens: Token[], options: InlineOptions): Block[] {
         break;
       case "table": {
         const row = (cells: Tokens.TableCell[]) =>
-          cells.map((cell) => inline(cell.tokens, options));
+          cells.map((cell) => inline(cell.tokens));
         nodes.push({
           kind: "table",
           align: token.align,
@@ -178,7 +182,7 @@ function blocks(tokens: Token[], options: InlineOptions): Block[] {
           loose: token.loose,
           items: token.items.map((item: Tokens.ListItem) => ({
             checked: item.checked ?? null,
-            blocks: blocks(item.tokens, options),
+            blocks: blocks(item.tokens),
           })),
         });
         break;
@@ -196,10 +200,8 @@ function blocks(tokens: Token[], options: InlineOptions): Block[] {
 /** Takes the displayed text of a published post, including an intentionally empty body. */
 export function publishedPostDocument({
   message,
-  inlineEmoji,
 }: {
   message: string;
-  inlineEmoji?: boolean;
-}): Block[] {
-  return blocks(lexPostMarkdown(message), { inlineEmoji });
+}): PublishedBlock[] {
+  return blocks(lexPostMarkdown(message));
 }

@@ -23,7 +23,8 @@ import {
 import { collectionCopy } from "./collection-copy.ts";
 import type { openMentionList } from "./mention-list.ts";
 import { PanelState } from "./PanelState.tsx";
-import { publishedPostSummary } from "./published-post-summary.ts";
+import { PublishedCompactText } from "./PublishedCompactText.tsx";
+import { publishedPostPreview } from "./published-post-summary.ts";
 import "./mentions.css";
 
 type Model = ReturnType<typeof openMentionList>;
@@ -73,7 +74,8 @@ const MentionExcerpt = memo(function MentionExcerpt({
   message?: string;
   cards?: readonly IntegrationCard[];
 }) {
-  return <small>{publishedPostSummary({ message, cards })}</small>;
+  const body = publishedPostPreview({ message, cards });
+  return <small>{body && <PublishedCompactText content={body} />}</small>;
 });
 
 export function MentionsPane({

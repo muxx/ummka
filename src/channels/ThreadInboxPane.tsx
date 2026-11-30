@@ -17,8 +17,9 @@ import { collectionCopy } from "./collection-copy.ts";
 import { useAccountHourCycle } from "./display-preferences.ts";
 import { draftCopy } from "./draft-copy.ts";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
+import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
-import { publishedPostSummary } from "./published-post-summary.ts";
+import { publishedPostPreview } from "./published-post-summary.ts";
 import { formatReplyCount, type TimelineAuthor } from "./TimelinePost.tsx";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
@@ -176,15 +177,20 @@ const Summary = memo(function Summary({
 }) {
   const value = useMemo(
     () =>
-      publishedPostSummary({
+      publishedPostPreview({
         message: post.message,
         cards: post.cards ?? post.excerptCards,
-      }) ?? attachmentExcerpt(post.attachments, locale),
-    [post, locale],
+      }),
+    [post],
   );
   return (
     <span className="inbox-excerpt panel-text--body">
-      {value || threadInboxCopy[locale].post}
+      {value?.text ? (
+        <PublishedCompactText content={value} />
+      ) : (
+        (value === undefined && attachmentExcerpt(post.attachments, locale)) ||
+        threadInboxCopy[locale].post
+      )}
     </span>
   );
 });

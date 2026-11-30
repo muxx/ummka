@@ -25,13 +25,14 @@ import { channelPanelBack } from "./context-panel-copy.ts";
 import { useAccountHourCycle } from "./display-preferences.ts";
 import { PanelState } from "./PanelState.tsx";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
+import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import {
   newestCollectionItems,
   type openPostCollection,
   returnedPostRemoved,
 } from "./post-collection.ts";
-import { publishedPostSummary } from "./published-post-summary.ts";
+import { publishedPostPreview } from "./published-post-summary.ts";
 import "./post-collection-pane.css";
 
 type Model = ReturnType<typeof openPostCollection>;
@@ -46,14 +47,20 @@ function CollectionExcerpt({
   language: EntryLanguage;
   emptyLabel: string;
 }) {
-  const body = useMemo(() => {
-    const summary = publishedPostSummary(post);
-    if (summary !== undefined) return summary;
-    return post.attachments?.files?.some((file) => file.name?.trim())
-      ? attachmentExcerpt(post.attachments, language)
-      : "";
-  }, [post, language]);
-  return <span className="collection-excerpt">{body || emptyLabel}</span>;
+  const body = useMemo(() => publishedPostPreview(post), [post]);
+  const files =
+    body === undefined &&
+    post.attachments?.files?.some((file) => file.name?.trim()) &&
+    attachmentExcerpt(post.attachments, language);
+  return (
+    <span className="collection-excerpt">
+      {body?.text ? (
+        <PublishedCompactText content={body} />
+      ) : (
+        files || emptyLabel
+      )}
+    </span>
+  );
 }
 
 export function CollectionMark({

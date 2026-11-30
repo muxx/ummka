@@ -406,6 +406,9 @@ function mount(
     searchCustomEmoji: vi
       .fn<Connection["searchCustomEmoji"]>()
       .mockResolvedValue({ kind: "ready", emoji: [] }),
+    readPublishedCustomEmojiId: vi
+      .fn<Connection["readPublishedCustomEmojiId"]>()
+      .mockResolvedValue(undefined),
     readCustomEmojiImage: vi
       .fn<Connection["readCustomEmojiImage"]>()
       .mockResolvedValue({ kind: "missing" }),
@@ -5956,6 +5959,20 @@ function localRoot(): LocalPost {
 }
 
 test("own post mutation follows its menu, accepts a single save and opens signed edit history", async () => {
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private readonly visible: IntersectionObserverCallback) {}
+      observe(target: HTMLElement) {
+        if (target.closest(".own-post-dialog"))
+          this.visible(
+            [{ isIntersecting: true } as IntersectionObserverEntry],
+            {} as IntersectionObserver,
+          );
+      }
+      disconnect() {}
+    },
+  );
   const account = mount(true, true, { directoryPermissions: ownPostRights });
   const hold =
     deferred<Awaited<ReturnType<Connection["editOwnPostMessage"]>>>();
@@ -6006,14 +6023,29 @@ test("own post mutation follows its menu, accepts a single save and opens signed
   await act(async () =>
     revisions.resolve([
       { id: "1", message: "First revision", timestamp: 100, fileIds: [] },
-      { id: "2", message: "Second revision", timestamp: 200, fileIds: [] },
+      {
+        id: "2",
+        message: "Second revision :aurora_trial:",
+        timestamp: 200,
+        fileIds: [],
+      },
     ]),
   );
   expect(
     history
       .getAllByRole("listitem")
       .map((item) => item.querySelector(".published-post")?.textContent),
-  ).toEqual(["Updated in this window", "Second revision", "First revision"]);
+  ).toEqual([
+    "Updated in this window",
+    "Second revision :aurora_trial:",
+    "First revision",
+  ]);
+  await waitFor(() => {
+    expect(account.readPublishedCustomEmojiId).toHaveBeenCalledExactlyOnceWith(
+      "aurora_trial",
+      expect.any(AbortSignal),
+    );
+  });
   expect(account.readPostEditHistory).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ id: root.id }),
     expect.any(AbortSignal),

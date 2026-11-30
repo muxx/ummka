@@ -596,7 +596,6 @@ test("parses 60 mounted canonical bodies once and only reparses the changed mess
   rerender(<ChannelTimeline {...base} page={page(...edited)} />);
   expect(parse).toHaveBeenCalledExactlyOnceWith({
     message: "_Changed_",
-    inlineEmoji: true,
   });
   expect(screen.getByText("Changed").tagName).toBe("EM");
   expect(screen.getByRole("cell", { name: "Visible table" })).toBeTruthy();

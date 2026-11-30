@@ -1613,7 +1613,7 @@ test("opens pins in the selected channel, distinguishes a confirmed personal mar
   const { account } = fixture();
   const trigger = await screen.findByRole("button", { name: "Saved messages" });
   fireEvent.click(trigger);
-  await screen.findByText("Saved root preview");
+  await screen.findByRole("button", { name: /Saved root preview/ });
   const menu = screen.getByRole("button", { name: "Channel menu, Home" });
   const pins = async () => {
     fireEvent.click(menu);
@@ -1639,9 +1639,9 @@ test("opens pins in the selected channel, distinguishes a confirmed personal mar
   fireEvent.click(opened.getByRole("button", { name: "Close collection" }));
   expect(document.activeElement).toBe(menu);
   fireEvent.click(trigger);
-  const row = (await screen.findByText("Saved root preview")).closest(
-    "li",
-  ) as HTMLElement;
+  const row = (
+    await screen.findByRole("button", { name: /Saved root preview/ })
+  ).closest("li") as HTMLElement;
   const remove = within(row).getByRole("button", { name: "Remove from saved" });
   remove.focus();
   fireEvent.click(remove);
@@ -2223,7 +2223,9 @@ test("a hidden saved page remains traversable, preserves the previous rows on re
     await screen.findByRole("complementary", { name: "Saved messages" }),
   );
   await reopened.findByRole("heading", { name: "No access to saved messages" });
-  expect(reopened.queryByText("Saved root preview")).toBeNull();
+  expect(
+    reopened.queryByRole("button", { name: /Saved root preview/ }),
+  ).toBeNull();
   expect(reopened.queryByText("Oldest visible")).toBeNull();
 });
 
@@ -2836,7 +2838,7 @@ test.each([false, true])(
     let pane = within(
       await screen.findByRole("complementary", { name: "Saved messages" }),
     );
-    await pane.findByText("Saved root preview");
+    await pane.findByRole("button", { name: /Saved root preview/ });
     let refuse!: (error: Error) => void;
     account.readPreferences.mockImplementationOnce(
       () =>
@@ -2869,13 +2871,17 @@ test.each([false, true])(
       refuse(new ResponseError(new Response(null, { status: 403 }))),
     );
     if (retried) {
-      expect(pane.getByText("Saved root preview")).toBeTruthy();
+      expect(
+        pane.getByRole("button", { name: /Saved root preview/ }),
+      ).toBeTruthy();
       expect(pane.queryByText("No access to saved messages")).toBeNull();
     } else {
       expect(pane.getByRole("alert").textContent).toBe(
         "No access to saved messages",
       );
-      expect(pane.queryByText("Saved root preview")).toBeNull();
+      expect(
+        pane.queryByRole("button", { name: /Saved root preview/ }),
+      ).toBeNull();
       expect(pane.queryByText(/showing the previous response/i)).toBeNull();
       expect(document.activeElement).toBe(
         pane.getByRole("heading", { name: "No access to saved messages" }),
