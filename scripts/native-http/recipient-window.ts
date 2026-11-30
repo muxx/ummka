@@ -96,7 +96,8 @@ export function recipientWindowFixture() {
       if (path === "users/status/ids") {
         assert.equal(req.method, "POST");
         assert.equal(url.search, "");
-        const ids: string[] = await json(req);
+        const ids = await json(req);
+        assert(Array.isArray(ids));
         const includesPeer = ids.includes(peer);
         assert.deepEqual(
           [...ids].sort(),
