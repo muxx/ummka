@@ -7974,3 +7974,132 @@ test("a dated thread page ignores an older notification when a reaction is ackno
   expect(pane.queryByRole("button", { name: "Check" })).toBeNull();
   expect(account.addOwnReaction).toHaveBeenCalledOnce();
 });
+
+test("keeps an accepted reaction when a latest thread prepends an older signed page", async () => {
+  const hitOlder = deferred<() => void>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(node: Element) {
+        if (node.getAttribute("data-thread-edge") === "up")
+          hitOlder.resolve(() =>
+            this.callback(
+              [
+                {
+                  target: node,
+                  isIntersecting: true,
+                } as IntersectionObserverEntry,
+              ],
+              this as unknown as IntersectionObserver,
+            ),
+          );
+      }
+      disconnect() {}
+    },
+  );
+
+  const peer = fixtureReaction(root.id, "eyes", foreign);
+  const own = fixtureReaction(root.id, "eyes");
+  const earliest = {
+    ...reply,
+    id: "l".repeat(26),
+    message: "Earlier tied reply",
+  };
+  const newest = {
+    ...reply,
+    id: "x".repeat(26),
+    createAt: 300,
+    updateAt: 300,
+    message: "Newest reply in the thread",
+  };
+  const heldPage =
+    deferred<Awaited<ReturnType<Connection["readThreadPage"]>>>();
+  const boundary = { id: reply.id, createAt: reply.createAt };
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [peer],
+  });
+
+  account.readThreadPage
+    .mockResolvedValueOnce({
+      ...page,
+      root: { ...page.root, reactions: [peer], reactionObservation: "1001" },
+      replies: [newest, reply],
+      next: boundary,
+    })
+    .mockReturnValueOnce(heldPage.promise);
+  account.readPostReactions.mockResolvedValue([peer]);
+  account.addOwnReaction.mockResolvedValue(own);
+  account.refreshAcknowledgedPostReactions.mockImplementation((_, done) => {
+    account.deliverReaction(root.id, [peer, own], "1002");
+    done?.(true);
+  });
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText(newest.message);
+  expect(account.readThreadPage).toHaveBeenCalledExactlyOnceWith(
+    {
+      channelId: general,
+      rootId: root.id,
+      collapsedThreads: true,
+      direction: "up",
+      cursor: undefined,
+    },
+    expect.any(AbortSignal),
+  );
+  await act(async () => (await hitOlder.promise)());
+  await waitFor(() =>
+    expect(account.readThreadPage).toHaveBeenLastCalledWith(
+      {
+        channelId: general,
+        rootId: root.id,
+        collapsedThreads: true,
+        direction: "up",
+        cursor: boundary,
+      },
+      expect.any(AbortSignal),
+    ),
+  );
+
+  fireEvent.click(
+    await pane.findByRole("button", { name: /^Reaction eyes, 1:/ }),
+  );
+  const accepted = await pane.findByRole("button", {
+    name: /^Reaction eyes, 2:/,
+    pressed: true,
+  });
+  await waitFor(() => expect(accepted.getAttribute("aria-busy")).toBeNull());
+  await act(async () => account.deliverReaction(root.id, [peer], "1000"));
+  await act(async () =>
+    heldPage.resolve({
+      ...page,
+      root: {
+        ...page.root,
+        updateAt: 900,
+        reactions: [peer],
+        reactionObservation: "1000",
+      },
+      replies: [earliest],
+    }),
+  );
+  await pane.findByText(earliest.message);
+  expect(
+    pane.getByRole("button", { name: /^Reaction eyes, 2:/, pressed: true }),
+  ).toBe(accepted);
+  expect(pane.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(pane.getAllByRole("article").map((row) => row.dataset.postId)).toEqual(
+    [root.id, earliest.id, reply.id, newest.id],
+  );
+  expect(account.addOwnReaction).toHaveBeenCalledExactlyOnceWith(
+    root.id,
+    "eyes",
+    expect.any(AbortSignal),
+  );
+  expect(account.readThreadPage).toHaveBeenCalledTimes(2);
+});
