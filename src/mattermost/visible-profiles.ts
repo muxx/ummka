@@ -1,4 +1,8 @@
-import { type Configuration, UsersApi } from "../../vendor/mattermost/index.js";
+import {
+  type Configuration,
+  ResponseError,
+  UsersApi,
+} from "../../vendor/mattermost/index.js";
 import { type ChannelProfile, channelProfile } from "./channel-profiles.ts";
 import { isMattermostId } from "./model-fields.ts";
 
@@ -6,6 +10,15 @@ export type VisibleProfileQuery = {
   ids: readonly string[];
   usernames: readonly string[];
 };
+
+export class ForbiddenProfileBatch extends ResponseError {
+  constructor(
+    error: ResponseError,
+    readonly ids: readonly string[],
+  ) {
+    super(error.response, error.message);
+  }
+}
 
 // Same batch size as the official client's missing-profile reader.
 const batchSize = 100;
@@ -36,12 +49,17 @@ export async function loadVisibleProfiles(
     for (let index = 0; index < keys.length; index += batchSize) {
       signal?.throwIfAborted();
       const batch = keys.slice(index, index + batchSize);
-      const observed = await readBatch(kind === "id" ? batch : [], async () => {
+      const ids = kind === "id" ? batch : [];
+      const observed = await readBatch(ids, async () => {
         const request = { requestBody: batch };
-        const response =
-          kind === "id"
-            ? await users.getUsersByIdsRaw(request, { signal })
-            : await users.getUsersByUsernamesRaw(request, { signal });
+        const response = await (kind === "id"
+          ? users.getUsersByIdsRaw(request, { signal })
+          : users.getUsersByUsernamesRaw(request, { signal })
+        ).catch((error: unknown) => {
+          if (error instanceof ResponseError && error.response.status === 403)
+            throw new ForbiddenProfileBatch(error, ids);
+          throw error;
+        });
         if (response.raw.status !== 200) {
           void response.raw.body?.cancel().catch(() => {});
           throw TypeError("Incomplete Mattermost profile batch.");

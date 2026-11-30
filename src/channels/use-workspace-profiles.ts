@@ -8,7 +8,10 @@ import {
 } from "react";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import type { SavedProfiles } from "../mattermost/native-rest.ts";
-import type { VisibleProfileQuery } from "../mattermost/visible-profiles.ts";
+import {
+  ForbiddenProfileBatch,
+  type VisibleProfileQuery,
+} from "../mattermost/visible-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -122,11 +125,17 @@ export function useWorkspaceProfiles(
       .catch((error) => {
         if (signal.aborted) return;
         const issue = workspaceFailure(error, stage);
-        // A failed HTTP batch does not confirm absence for any profile.
-        // Completed ID responses already publish their own omissions.
-        if (issue === "forbidden" && stage === "storage")
-          read.publish(ids, () => undefined, "server");
-        else if (issue === "unauthorized" || issue === "session") {
+        if (issue === "forbidden") {
+          // A separate username batch can fail after a completed ID response.
+          const refused =
+            stage === "storage"
+              ? ids
+              : error instanceof ForbiddenProfileBatch
+                ? error.ids
+                : [];
+          if (stage === "network" && !refused.length) return;
+          read.publish(refused, () => undefined, "server");
+        } else if (issue === "unauthorized" || issue === "session") {
           authors.close();
           sessionIssue(issue);
         } else return;
