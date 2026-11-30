@@ -19,6 +19,12 @@ import {
 import { readRestoredOutgoing } from "./composer-drafts.ts";
 import { fixtureDeadline, fixtureStep } from "./fixture-step.ts";
 import { systemReply, systemRoot } from "./link-examples.ts";
+import {
+  emitOfflineTrace,
+  markOfflinePhase,
+  startOfflineTrace,
+  stopOfflineTrace,
+} from "./offline-launch-trace.ts";
 import { checkRowPermalink } from "./published-post-actions.ts";
 
 export function openChannelNavigation(element: HTMLElement, label: string) {
@@ -169,6 +175,8 @@ export async function checkSavedTeamWindow(
     await connectInstallation(serverUrl);
     if ((await getCurrentAccountId(serverUrl)) !== userId)
       throw Error("offline account changed");
+    startOfflineTrace(observer.rid);
+    markOfflinePhase("mount");
     flushSync(() => root.render(<App language="ru" />));
     const ui = within(element);
     const nativeWait = { container: element, timeout: 7000 };
@@ -219,6 +227,7 @@ export async function checkSavedTeamWindow(
         characterData: true,
       },
       onTimeout: () => {
+        markOfflinePhase("deadline");
         const page = ["conversation", "navigation", "thread", "details"].find(
           (name) =>
             element.querySelector(`.channels-panes[data-page="${name}"]`),
@@ -290,6 +299,7 @@ export async function checkSavedTeamWindow(
         );
       },
     };
+    markOfflinePhase("wait");
     const outgoing = await waitFor(() => {
       const feed = timeline();
       waiting = "saved";
@@ -311,6 +321,7 @@ export async function checkSavedTeamWindow(
         cause: error,
       });
     });
+    markOfflinePhase("rows");
     if (!outgoing.textContent?.includes("Доставка не подтверждена"))
       throw Error(
         "Offline startup lost the saved outgoing row or suggested an active send",
@@ -590,6 +601,7 @@ export async function checkSavedTeamWindow(
         throw Error("the offline edit was not saved");
     }, nativeWait);
   } finally {
+    const offlineTrace = stopOfflineTrace();
     flushSync(() => root.unmount());
     element.remove();
     await observer.close();
@@ -601,5 +613,7 @@ export async function checkSavedTeamWindow(
       await forgetInstallation(serverUrl);
     if (original.selected && original.selected !== serverUrl)
       await selectInstallation(original.selected);
+    if (offlineTrace)
+      await emitOfflineTrace(removeOutgoing ? "second" : "first", offlineTrace);
   }
 }
