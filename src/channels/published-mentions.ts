@@ -1,5 +1,10 @@
-import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import {
+  type ChannelProfile,
+  type NameFormat,
+  teammateName,
+} from "../mattermost/channel-profiles.ts";
+import {
+  hasPublishedMessage,
   type PublishedBlock,
   type PublishedInline,
   publishedPostDocument,
@@ -47,11 +52,11 @@ function* mentions(
   }
 }
 
-export function visibleMentionNames(posts: readonly { message: string }[]) {
+export function visibleMentionNames(posts: readonly object[]) {
   const handles = new Set<string>();
   const names = new Set<string>();
   for (const post of posts) {
-    if (!post.message.includes("@")) continue;
+    if (!hasPublishedMessage(post) || !post.message.includes("@")) continue;
     for (const { handle } of mentions(publishedPostDocument(post))) {
       if (specialHandle(handle.replace(/[._-]+$/u, ""))) continue;
       for (const name of localCandidates(handle)) {
@@ -61,6 +66,13 @@ export function visibleMentionNames(posts: readonly { message: string }[]) {
     }
   }
   return { usernames: [...names].sort(), handles: [...handles].sort() };
+}
+
+export function mentionDisplayName(
+  profile: ChannelProfile,
+  format: NameFormat,
+) {
+  return `@${teammateName(profile, format)}`;
 }
 
 export function unclaimedGroupMentions(

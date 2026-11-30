@@ -3,18 +3,18 @@ import type {
   PublishedInline,
 } from "./published-post-document.ts";
 
-type Emoji = Extract<PublishedInline, { kind: "emoji" }>;
+type InlineToken = Extract<PublishedInline, { kind: "emoji" | "mention" }>;
 type Style = "code" | "emphasis" | "strong" | "strike";
 type Run = {
   text: string;
   start: number;
   styles: readonly Style[];
-  emoji?: Emoji;
+  token?: InlineToken;
 };
 export type CompactPostText = { text: string; runs: readonly Run[] };
 const plain: readonly Style[] = [];
 
-/** Flatten blocks while keeping authored inline styles and indivisible emoji. */
+/** Flatten blocks while keeping authored styles and the source offsets of inline tokens. */
 export function compactPostText(
   document: readonly PublishedBlock[],
 ): CompactPostText {
@@ -22,13 +22,17 @@ export function compactPostText(
   let length = 0;
   let space = false;
 
-  function write(source: string, styles: readonly Style[], emoji?: Emoji) {
+  function write(
+    source: string,
+    styles: readonly Style[],
+    token?: InlineToken,
+  ) {
     const normalized = source.replace(/\s+/gu, " ");
     const text = normalized.trim();
     if (text) {
       if (length && (space || normalized.startsWith(" ")))
         runs.push({ text: " ", start: length++, styles: plain });
-      runs.push({ text, start: length, styles, emoji });
+      runs.push({ text, start: length, styles, token });
       length += text.length;
       space = normalized.endsWith(" ");
     } else if (normalized) space = true;
@@ -38,11 +42,11 @@ export function compactPostText(
     for (const node of nodes) {
       switch (node.kind) {
         case "text":
-        case "mention":
         case "imageDescription":
           write(node.text, styles);
           break;
         case "emoji":
+        case "mention":
           write(node.text, styles, node);
           break;
         case "code":
@@ -104,7 +108,7 @@ export function publishedPostExcerpt(
 }
 
 /** Find the first run whose end is beyond a text offset. */
-export function compactTextRun({ runs }: CompactPostText, offset: number) {
+function compactTextRun({ runs }: CompactPostText, offset: number) {
   let from = 0;
   let to = runs.length;
   while (from < to) {
@@ -116,10 +120,35 @@ export function compactTextRun({ runs }: CompactPostText, offset: number) {
   return from;
 }
 
-export function emojiAtCompactBoundary(
+export function* compactTextRange(
+  content: CompactPostText,
+  start: number,
+  end: number,
+) {
+  const { runs } = content;
+  for (
+    let index = compactTextRun(content, start);
+    index < runs.length;
+    index++
+  ) {
+    const run = runs[index];
+    if (run.start >= end) break;
+    const text = run.text.slice(
+      Math.max(0, start - run.start),
+      end - run.start,
+    );
+    yield {
+      ...run,
+      text,
+      token: text.length === run.text.length ? run.token : undefined,
+    };
+  }
+}
+
+export function inlineTokenAtCompactBoundary(
   projection: CompactPostText,
   offset: number,
 ) {
   const run = projection.runs[compactTextRun(projection, offset)];
-  return run?.emoji && run.start < offset ? run : undefined;
+  return run?.token && run.start < offset ? run : undefined;
 }

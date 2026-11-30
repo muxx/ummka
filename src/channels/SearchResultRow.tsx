@@ -1,12 +1,20 @@
-import { Fragment, useId, useMemo } from "react";
+import { Fragment, useContext, useId, useMemo } from "react";
 import type { FileInfo } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ReceivedResultPost } from "../mattermost/received-result-post.ts";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
+import {
+  type MentionProfiles,
+  PublishedMentionProfiles,
+  publishedPersonMentionLabel,
+} from "./PublishedMention.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { initials } from "./profile-initials.ts";
-import type { CompactPostText } from "./published-post-excerpt.ts";
+import {
+  type CompactPostText,
+  compactTextRange,
+} from "./published-post-excerpt.ts";
 import { searchCopy } from "./search-copy.ts";
 import { markedText, searchPostFragment } from "./search-result-text.ts";
 
@@ -18,6 +26,27 @@ const shortDate = {
 function resultDate(timestamp: number | undefined) {
   const date = new Date(timestamp ?? 0);
   return timestamp && Number.isFinite(date.getTime()) ? date : null;
+}
+
+function searchPartLabel(
+  part: ReturnType<typeof markedText>[number],
+  content: CompactPostText | undefined,
+  profiles: MentionProfiles | null,
+) {
+  if (!profiles || !content || part.ellipsis) return part.text;
+  let label = "";
+  for (const run of compactTextRange(
+    content,
+    part.start,
+    part.start + part.text.length,
+  )) {
+    const person =
+      run.token?.kind === "mention"
+        ? publishedPersonMentionLabel(run.token, profiles)
+        : undefined;
+    label += person ? person.name + person.punctuation : run.text;
+  }
+  return label;
 }
 
 function Highlight({
@@ -33,6 +62,7 @@ function Highlight({
         <PublishedCompactText
           key={start}
           content={content}
+          resolveMentions
           start={start}
           end={start + text.length}
         />
@@ -102,11 +132,14 @@ export function SearchPostResult({
 }) {
   const id = useId();
   const text = searchCopy[language];
+  const profiles = useContext(PublishedMentionProfiles);
   const { content, parts } = useMemo(
     () => searchPostFragment(row, pattern(matches), language),
     [row, pattern, matches, language],
   );
-  const visible = parts.map((part) => part.text).join("") || text.attachment;
+  const label =
+    parts.map((part) => searchPartLabel(part, content, profiles)).join("") ||
+    text.attachment;
   const date = resultDate(row.createAt);
   const where = [channel, row.rootId && text.threadReply]
     .filter(Boolean)
@@ -119,7 +152,7 @@ export function SearchPostResult({
         data-search-result={row.id}
         aria-current={restored || undefined}
         aria-disabled={!online}
-        aria-label={visible}
+        aria-label={label}
         aria-describedby={date ? `${id} ${id}-date` : id}
         onClick={(event) => {
           if (online) open(event.currentTarget);
@@ -149,7 +182,7 @@ export function SearchPostResult({
             {parts.length ? (
               <Highlight parts={parts} content={content} />
             ) : (
-              visible
+              text.attachment
             )}
           </span>
         </span>

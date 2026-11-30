@@ -236,6 +236,9 @@ function blocks(tokens: Token[]): PublishedBlock[] {
 }
 
 type DisplayedPost = { message: string };
+export function hasPublishedMessage(post: object): post is DisplayedPost {
+  return "message" in post && typeof post.message === "string";
+}
 const documents = new WeakMap<
   DisplayedPost,
   { message: string; document: PublishedBlock[] }

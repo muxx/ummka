@@ -7,12 +7,10 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import type { EntryLanguage } from "../entry/language.ts";
-import {
-  type ChannelProfile,
-  teammateName,
-} from "../mattermost/channel-profiles.ts";
+import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import {
   type PublishedMention as Mention,
+  mentionDisplayName,
   publishedMentionTarget,
 } from "./published-mentions.ts";
 import { ReactionParticipantProfile } from "./ReactionParticipantProfile.tsx";
@@ -39,6 +37,46 @@ export const PublishedMentionProfiles = createContext<MentionProfiles | null>(
   null,
 );
 
+function resolveMention(node: Mention, scope: MentionProfiles | null) {
+  if (!scope || scope.account.lifetime.aborted) return;
+  const target = publishedMentionTarget(node, scope.person, scope.group);
+  if (!target) return;
+  const end = target.handle.length + 1;
+  return {
+    scope,
+    target,
+    literal: node.text.slice(0, end),
+    punctuation: node.text.slice(end),
+  };
+}
+
+export function publishedPersonMentionLabel(
+  node: Mention,
+  scope: MentionProfiles | null,
+) {
+  const mention = resolveMention(node, scope);
+  if (mention?.target.kind !== "person") return undefined;
+  return {
+    name: mentionDisplayName(
+      mention.target.profile,
+      mention.scope.destination.format,
+    ),
+    punctuation: mention.punctuation,
+  };
+}
+
+export function PublishedMentionText({ node }: { node: Mention }) {
+  const scope = useContext(PublishedMentionProfiles);
+  const label = publishedPersonMentionLabel(node, scope);
+  if (!label) return node.text;
+  return (
+    <>
+      <bdi>{label.name}</bdi>
+      {label.punctuation}
+    </>
+  );
+}
+
 export function PublishedMention({
   node,
   locale,
@@ -46,12 +84,10 @@ export function PublishedMention({
   node: Mention;
   locale: EntryLanguage;
 }) {
-  const scope = useContext(PublishedMentionProfiles);
-  if (!scope || scope.account.lifetime.aborted) return node.text;
-  const target = publishedMentionTarget(node, scope.person, scope.group);
-  if (!target) return node.text;
-  const literal = node.text.slice(0, target.handle.length + 1);
-  const punctuation = node.text.slice(literal.length);
+  const profiles = useContext(PublishedMentionProfiles);
+  const mention = resolveMention(node, profiles);
+  if (!mention) return node.text;
+  const { target, literal, punctuation, scope } = mention;
   return (
     <>
       {target.kind === "person" ? (
@@ -92,12 +128,13 @@ function MentionButton({
   useLayoutEffect(() => {
     if (opening && !origin) setOpening(undefined);
   }, [opening, origin]);
-  const display = `@${teammateName(profile, scope.destination.format)}`;
+  const display = mentionDisplayName(profile, scope.destination.format);
   return (
     <>
       <button
         type="button"
         className="published-mention"
+        data-mention-literal={literal}
         data-kind="person"
         data-self={profile.id === scope.userId || undefined}
         aria-haspopup="dialog"

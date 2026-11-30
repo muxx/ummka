@@ -1185,9 +1185,14 @@ export function ChannelsWorkspace({
       visibleRooms,
     );
     const ids = new Set(query.ids);
+    const previewPosts: object[] = [
+      ...(resultItems ?? []),
+      ...(collections.state?.value?.items ?? []),
+    ];
     if (inbox.visible) {
       for (const row of inbox.state?.page.rows ?? []) {
         if (!row.post) continue;
+        previewPosts.push(row.post);
         ids.add(row.post.userId);
         for (const person of row.participantIds.slice(0, 3)) ids.add(person);
       }
@@ -1212,7 +1217,12 @@ export function ChannelsWorkspace({
     return {
       ids: [...ids],
       usernames: [...usernames],
-      mentions: mentions.usernames,
+      mentions: [
+        ...new Set([
+          ...mentions.usernames,
+          ...visibleMentionNames(previewPosts).usernames,
+        ]),
+      ],
     };
   }, [
     userId,
@@ -3417,7 +3427,7 @@ export function ChannelsWorkspace({
     route: presentationScope,
     userId,
     online,
-    names: new Set(mentions.usernames),
+    names: new Set(profileQuery.mentions),
     unmatched: (name) => saved.unmatchedMentions?.has(name) === true,
     groupsRequested: new Set(groupRequests),
     groupChannel: chosen ?? undefined,

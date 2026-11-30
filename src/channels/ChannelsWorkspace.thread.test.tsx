@@ -311,13 +311,14 @@ function mount(
     readRecentTeamSearches: vi.fn(async () => []),
     rememberTeamSearch: vi.fn(async () => true),
     readSearchTimezone: vi.fn(async () => "UTC"),
-    readPostSearchPage: vi.fn(async () => ({
+    readPostSearchPage: vi.fn<Connection["readPostSearchPage"]>(async () => ({
       items: [
         {
           id: reply.id,
           channelId: general,
           userId,
           message: "Found in search",
+          cards: [],
         },
       ],
       isEnd: true,
@@ -1905,26 +1906,37 @@ test.each(["denied", "refused"] as const)(
   },
 );
 
-test("the search result keeps one action and an accessible authored mention", async () => {
-  const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
-  const message = "**@vera**, winter release";
+test("the search result keeps one action with the confirmed display name, and highlights the authored login", async () => {
+  const vera = channelProfile({
+    id: "v".repeat(26),
+    username: "vera",
+    firstName: "Vera Visible",
+  });
+  const message = "**@vera**, @unknown: winter release";
   const account = mount(true, true, {
     contents: { message },
-    additionalProfiles: [vera],
+    directProfile: vera,
   });
   account.readPostSearchPage.mockResolvedValue({
-    items: [{ id: root.id, channelId: general, userId, message }],
+    items: [{ id: root.id, channelId: general, userId, message, cards: [] }],
     isEnd: true,
     firstInaccessiblePostTime: 0,
-    matches: null,
+    matches: { [root.id]: ["vera"] },
   });
-  expect(await screen.findByRole("button", { name: "@vera" })).toBeTruthy();
+  expect(
+    await screen.findByRole("button", { name: "@Vera Visible" }),
+  ).toBeTruthy();
   const { panel } = await enterSearch();
   const result = await within(panel).findByRole("button", {
-    name: "@vera, winter release",
+    name: /@Vera Visible, @unknown: winter release/,
   });
   expect(result.querySelector("button, a, [tabindex]")).toBeNull();
-  expect(result.querySelector("strong")?.textContent).toBeTruthy();
+  expect(result.querySelector("mark")?.textContent).toBe("@Vera Visible");
+  expect(
+    account.refreshSavedProfiles.mock.calls
+      .map(([query]) => query.usernames)
+      .filter((names) => names.length),
+  ).toEqual([["unknown", "vera"]]);
 });
 
 test("a cold direct message keeps its initial empty until the profile is available", async () => {
