@@ -35,22 +35,26 @@ class ViewerAutomation : Instrumentation() {
         val pid = Process.myPid()
         val thread = HandlerThread("viewer-accessibility").apply { start() }
         val handler = Handler(thread.looper)
+        var stopping = false
         // A snapshot can ask the viewer Activity for its own tree. Do not block its UI thread.
         val commands = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 resultData = when (intent.getStringExtra("command")) {
                     "ready" -> "ready:$pid"
                     "snapshot" -> "snapshot:$pid:${snapshot(automation)}"
-                    "stop" -> {
-                        // Reply to the last ordered broadcast before the instrumentation exits.
-                        handler.post {
-                            fixture.unregisterReceiver(this)
-                            thread.quitSafely()
-                            finish(RESULT_OK, Bundle().apply {
-                                putString("viewerAutomation", "finished:$pid")
-                            })
-                        }
+                    "prepare-stop" -> {
+                        check(!stopping)
+                        stopping = true
                         "stopping:$pid"
+                    }
+                    "stop" -> {
+                        check(stopping)
+                        fixture.unregisterReceiver(this)
+                        thread.quitSafely()
+                        finish(RESULT_OK, Bundle().apply {
+                            putString("viewerAutomation", "finished:$pid")
+                        })
+                        return
                     }
                     else -> error("Unexpected viewer automation command")
                 }

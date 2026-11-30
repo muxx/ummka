@@ -50,7 +50,7 @@ async function withViewerAutomation<T>(
   run: (read: ReadHierarchy) => Promise<T>,
 ) {
   const action = `${receiver}.ui.${randomUUID()}`;
-  const command = (name: "ready" | "snapshot" | "stop") =>
+  const command = (name: "ready" | "snapshot" | "prepare-stop" | "stop") =>
     adb(
       "shell",
       "am",
@@ -128,12 +128,17 @@ async function withViewerAutomation<T>(
     return await run(read);
   } finally {
     if (pid !== undefined) {
-      const stop = await command("stop");
-      const result = output(await completion);
+      // The ordered receipt must reach the host before Android stops the receiver process.
+      const receipt = await Promise.race([command("prepare-stop"), beforeExit]);
       assert(
-        stop.includes(`Broadcast completed: result=-1, data="stopping:${pid}"`),
-        stop,
+        receipt.includes(
+          `Broadcast completed: result=-1, data="stopping:${pid}"`,
+        ),
+        receipt,
       );
+      // The instrumentation watcher is the completion channel for the terminating command.
+      await command("stop");
+      const result = output(await completion);
       assert(
         result.includes(
           `INSTRUMENTATION_RESULT: viewerAutomation=finished:${pid}`,
