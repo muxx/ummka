@@ -110,6 +110,9 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.inbox-entry:where([aria-current="true"]) :where(.inbox-row-heading) strong {
+  font-weight: 710;
+}
 .inbox-excerpt {
   display: -webkit-box;
   overflow: hidden;

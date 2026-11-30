@@ -9,7 +9,14 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import {
   Configuration,
   FetchError,
@@ -2692,6 +2699,28 @@ function unreadInbox(account: ReturnType<typeof mount>, direct = false) {
 
 test("thread selection motion belongs to the confirmed new window, with a static retained return", async () => {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1180);
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(prefers-reduced-motion: no-preference)",
+  }));
+  const animations = new Map<HTMLElement, ReturnType<typeof deferred<void>>>();
+  Object.defineProperty(HTMLElement.prototype, "getAnimations", {
+    configurable: true,
+    value(this: HTMLElement) {
+      const completion = deferred<void>();
+      animations.set(this, completion);
+      return [
+        {
+          animationName: this.hasAttribute("data-selection-slide")
+            ? "thread-row-glide"
+            : "thread-replies-enter",
+          finished: completion.promise,
+        },
+      ];
+    },
+  });
+  onTestFinished(() => {
+    Reflect.deleteProperty(HTMLElement.prototype, "getAnimations");
+  });
   const account = mount(true);
   const first = inboxRow(account);
   const second = {
@@ -2771,11 +2800,22 @@ test("thread selection motion belongs to the confirmed new window, with a static
     );
   fireEvent.click(a);
   await waitFor(() => expect(feed().dataset.selectionMotion).toBe("neutral"));
+  await act(async () => animations.get(feed())?.resolve());
+  expect(feed().dataset.selectionMotion).toBeUndefined();
   fireEvent.keyDown(a, { key: "ArrowDown" });
   await waitFor(() => expect(b.getAttribute("aria-current")).toBe("true"));
   expect(
     b.closest("li")?.style.getPropertyValue("--inbox-selection-offset"),
   ).toBe("-60px");
+  const slidingRow = b.closest("li");
+  if (!slidingRow) throw Error("Missing animated inbox row");
+  await act(async () =>
+    animations.get(slidingRow)?.reject(new DOMException("", "AbortError")),
+  );
+  expect(slidingRow.hasAttribute("data-selection-slide")).toBe(false);
+  expect(slidingRow.style.getPropertyValue("--inbox-selection-offset")).toBe(
+    "",
+  );
   expect(feed().dataset.selectionMotion).toBeUndefined();
   await waitFor(() =>
     expect(

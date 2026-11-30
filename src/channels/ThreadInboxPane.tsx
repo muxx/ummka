@@ -1,6 +1,5 @@
 import {
   Component,
-  type CSSProperties,
   type MouseEvent,
   memo,
   type ReactNode,
@@ -25,6 +24,7 @@ import { publishedPostPreview } from "./published-post-summary.ts";
 import { formatReplyCount, type TimelineAuthor } from "./TimelinePost.tsx";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
+import { playThreadSelectionMotion } from "./thread-selection-motion.ts";
 import type {
   ThreadInboxModel,
   ThreadInboxRow,
@@ -260,6 +260,17 @@ export function ThreadInboxPane({
   const origin = useRef<ThreadInboxPlace | null>(null);
   const restored = useRef<ThreadInboxPlace | undefined>(undefined);
   const lastSelection = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!selected || !selectionOffset) return;
+    const row = scroller.current
+      ?.querySelector(`[data-inbox-id="${CSS.escape(selected)}"]`)
+      ?.closest("li");
+    if (row)
+      return playThreadSelectionMotion(row, {
+        kind: "row",
+        offset: selectionOffset,
+      });
+  }, [selected, selectionOffset]);
   useLayoutEffect(() => {
     if (place && restored.current !== place) {
       restored.current = place;
@@ -554,19 +565,8 @@ export function ThreadInboxPane({
               const profile = post && author(post.userId);
               const name = profile?.name ?? text.person;
               const room = post ? channel(post.channelId) : undefined;
-              const glide = selected === row.id ? selectionOffset : undefined;
               return (
-                <li
-                  key={row.id}
-                  data-selection-slide={glide ? true : undefined}
-                  style={
-                    glide
-                      ? ({
-                          "--inbox-selection-offset": `${glide}px`,
-                        } as CSSProperties)
-                      : undefined
-                  }
-                >
+                <li key={row.id}>
                   <button
                     type="button"
                     className="inbox-entry"
