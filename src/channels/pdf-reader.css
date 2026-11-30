@@ -241,21 +241,12 @@
   }
   .pdf-title-row {
     gap: 4px;
-    padding: max(6px, env(safe-area-inset-top))
-      max(12px, env(safe-area-inset-right)) 6px
-      max(18px, env(safe-area-inset-left));
-  }
-  .pdf-meta {
-    padding-inline: max(12px, env(safe-area-inset-left))
-      max(12px, env(safe-area-inset-right));
-  }
-  .pdf-content {
-    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+    padding: 6px 12px 6px 18px;
   }
   .pdf-toolbar {
     order: 1;
     gap: 0 8px;
-    padding: 2px 6px max(2px, env(safe-area-inset-bottom));
+    padding: 2px 6px;
     border-top: 1px solid var(--divider);
     border-bottom: 0;
   }

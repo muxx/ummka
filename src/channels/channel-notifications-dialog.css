@@ -257,7 +257,7 @@
     margin-top: 2px;
   }
   .channel-notifications-dialog footer {
-    padding: 10px 15px calc(12px + env(safe-area-inset-bottom));
+    padding: 10px 15px 12px;
   }
   .channel-notifications-dialog footer button {
     min-height: 44px;

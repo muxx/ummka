@@ -400,8 +400,10 @@
     max-width: none;
   }
   .channels-search-dialog[data-presentation="screen"] {
-    padding: max(1rem, env(safe-area-inset-top)) 1rem
-      max(1rem, env(safe-area-inset-bottom));
+    padding: max(1rem, var(--window-dialog-safe-top))
+      max(1rem, var(--window-dialog-safe-right))
+      max(1rem, var(--window-dialog-safe-bottom))
+      max(1rem, var(--window-dialog-safe-left));
   }
 }
 .search-return {
