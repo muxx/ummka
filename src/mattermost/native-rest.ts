@@ -619,6 +619,7 @@ export async function openAccountRestConnection(
   );
   return {
     ...connection,
+    lifetime: accountLifetime.signal,
     presence,
     ...(isAndroid && {
       openOriginalInViewer(

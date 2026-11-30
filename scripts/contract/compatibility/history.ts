@@ -173,6 +173,8 @@ const user = await (
     password,
     email: "history+lookup?#%42@example.test",
     position: "Fixture engineer",
+    first_name: "Profile",
+    last_name: "Fixture",
   })
 ).json();
 const login = await create("users/login", { login_id: username, password });
