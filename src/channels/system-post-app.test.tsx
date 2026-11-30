@@ -242,13 +242,16 @@ test("cold root waits until the focused row enters the actual viewport; the next
   expect(account.readPostAnchor).toHaveBeenCalledTimes(1);
   visible = true;
   fireEvent.scroll(document.activeElement as Element);
-  await waitFor(() =>
-    expect(acks).toEqual([
-      { id: "1", row: root.id, thread: false },
-      { id: "2", row: reply.id, thread: true },
-      { id: "3", row: reply.id, thread: true },
-    ]),
-  );
+  const expected = [
+    { id: "1", row: root.id, thread: false },
+    { id: "2", row: reply.id, thread: true },
+    { id: "3", row: reply.id, thread: true },
+  ];
+  // The native queue starts the next navigation only after acknowledging its head.
+  for (const [index, receipt] of expected.entries()) {
+    await waitFor(() => expect(acks[index]).toEqual(receipt));
+  }
+  expect(acks).toEqual(expected);
   expect(screen.queryByRole("button", { name: /back to results/i })).toBeNull();
   expect(account.readPostAnchor.mock.calls.map(([id]) => id)).toEqual([
     root.id,
