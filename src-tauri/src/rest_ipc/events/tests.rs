@@ -195,3 +195,42 @@ async fn ordinary_team_departure_invalidates_audience_without_reconnecting() {
     assert_eq!(packets[0]["socket"], packets[1]["socket"]);
     assert_eq!(packets[1]["change"]["teamId"], team);
 }
+
+#[tokio::test]
+async fn bulk_guest_deactivation_invalidates_and_resets_remembered_activity() {
+    let (sink, _, packets) = fixture().await;
+    let observed_active = || {
+        frame(
+            "user_updated",
+            json!({"user":{"id":"p".repeat(26),"delete_at":0}}),
+            json!({"user_id":"","channel_id":"","team_id":""}),
+        )
+    };
+    for event in [
+        observed_active(),
+        observed_active(),
+        frame(
+            "guests_deactivated",
+            json!({}),
+            json!({"user_id":"","channel_id":"","team_id":"","omit_users":null}),
+        ),
+        observed_active(),
+    ] {
+        assert!(
+            sink.project(event, Continuity::Continuing)
+                .unwrap()
+                .is_none()
+        );
+    }
+    let packets = packets.lock().unwrap();
+    assert_eq!(
+        packets.len(),
+        4,
+        "activity update, bulk event and reactivation"
+    );
+    for (revision, packet) in packets[1..].iter().enumerate() {
+        assert_eq!(packet["socket"], packets[0]["socket"]);
+        assert_eq!(packet["revision"], revision + 1);
+        assert_eq!(packet["change"], json!({"kind":"activeMembersChanged"}));
+    }
+}

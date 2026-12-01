@@ -12,6 +12,9 @@ struct GatedSocket {
     release: oneshot::Receiver<()>,
     sent: Arc<AtomicBool>,
     dropped: Arc<AtomicBool>,
+    expected_action: &'static str,
+    fail_write: bool,
+    read_can_flush: Arc<AtomicBool>,
 }
 
 impl Drop for GatedSocket {
@@ -24,6 +27,11 @@ impl Stream for GatedSocket {
     type Item = ();
 
     fn poll_next(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        if self.started.is_none() && self.read_can_flush.load(Ordering::SeqCst) {
+            // Tungstenite flushes its existing outgoing buffer with the Pong
+            // after receiving a control Ping, even when only the reader runs.
+            self.sent.store(true, Ordering::SeqCst);
+        }
         Poll::Pending
     }
 }
@@ -40,8 +48,10 @@ impl Sink<Message> for GatedSocket {
             panic!("expected a typing action")
         };
         let sent: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(sent["action"], "user_typing");
-        assert_eq!(sent["data"]["channel_id"], "c".repeat(26));
+        assert_eq!(sent["action"], self.expected_action);
+        if self.expected_action == "user_typing" {
+            assert_eq!(sent["data"]["channel_id"], "c".repeat(26));
+        }
         self.started.take().unwrap().send(()).unwrap();
         Ok(())
     }
@@ -49,6 +59,9 @@ impl Sink<Message> for GatedSocket {
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         if Pin::new(&mut self.release).poll(cx).is_pending() {
             return Poll::Pending;
+        }
+        if self.fail_write {
+            return Poll::Ready(Err(EventConnectionError::Network));
         }
         self.sent.store(true, Ordering::SeqCst);
         Poll::Ready(Ok(()))
@@ -83,6 +96,9 @@ async fn an_already_revoked_request_never_enters_the_sink_or_retires_the_socket(
         release: gate,
         sent: sent.clone(),
         dropped: dropped.clone(),
+        expected_action: "user_typing",
+        fail_write: false,
+        read_can_flush: Arc::default(),
     }
     .split();
     let typing = TypingSlot::default();
@@ -129,19 +145,27 @@ pub(crate) async fn check_blocked_typing(
     let (started, parked) = oneshot::channel();
     let sent = Arc::new(AtomicBool::new(false));
     let dropped = Arc::new(AtomicBool::new(false));
+    let read_can_flush = Arc::new(AtomicBool::new(false));
     let (writer, mut reader) = GatedSocket {
         started: Some(started),
         release: gate,
         sent: sent.clone(),
         dropped: dropped.clone(),
+        expected_action: "user_typing",
+        fail_write: false,
+        read_can_flush: read_can_flush.clone(),
     }
     .split();
     let finish = CancellationToken::new();
     let completed = finish.clone();
     let consume = consume_with_typing(
         async move {
+            let mut next = std::pin::pin!(async { Ok(reader.next().await) });
             tokio::select! {
-                _ = reader.next() => (),
+                biased;
+                result = poll_fn(|cx| typing.poll_read(next.as_mut(), cx)) => {
+                    assert_eq!(result, Ok(None));
+                },
                 () = completed.cancelled() => (),
             }
             Ok(())
@@ -152,6 +176,7 @@ pub(crate) async fn check_blocked_typing(
         let pending = offer();
         parked.await.unwrap();
         project();
+        read_can_flush.store(true, Ordering::SeqCst);
         release.send(()).unwrap();
         let acknowledged = pending.await.is_ok();
         finish.cancel();
@@ -169,4 +194,60 @@ pub(crate) async fn check_blocked_typing(
         "projected membership still acknowledged={acknowledged} sent={}",
         sent.load(Ordering::SeqCst),
     );
+}
+
+async fn write_failure_ends_idle_attempt(resume: bool) {
+    let (release, gate) = oneshot::channel();
+    let (started, mut parked) = oneshot::channel();
+    let sent = Arc::new(AtomicBool::new(false));
+    let dropped = Arc::new(AtomicBool::new(false));
+    let (writer, mut reader) = GatedSocket {
+        started: Some(started),
+        release: gate,
+        sent: sent.clone(),
+        dropped: dropped.clone(),
+        expected_action: if resume { "ping" } else { "user_typing" },
+        fail_write: true,
+        read_can_flush: Arc::default(),
+    }
+    .split();
+    let typing = TypingSlot::default();
+    let mut attempt = std::pin::pin!(consume_with_typing(
+        async move {
+            reader.next().await;
+            Ok(())
+        },
+        typing.write(EventWriter::new(writer), resume),
+    ));
+    assert!(futures_util::poll!(&mut attempt).is_pending());
+    let ack = (!resume).then(|| {
+        typing
+            .offer("c".repeat(26), None, CancellationToken::new())
+            .unwrap()
+    });
+    assert!(futures_util::poll!(&mut attempt).is_pending());
+    parked
+        .try_recv()
+        .expect("the write reached the socket sink");
+    assert!(release.send(()).is_ok());
+    assert_eq!(
+        futures_util::poll!(&mut attempt),
+        Poll::Ready(Err(EventConnectionError::Network)),
+        "no server read should be needed to reconnect a failed writer"
+    );
+    if let Some(ack) = ack {
+        assert!(ack.await.is_err());
+    }
+    assert!(!sent.load(Ordering::SeqCst));
+    assert!(dropped.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn sends_typing_write_io_failure_to_the_reconnect_loop() {
+    write_failure_ends_idle_attempt(false).await;
+}
+
+#[tokio::test]
+async fn sends_resume_ping_io_failure_to_the_reconnect_loop() {
+    write_failure_ends_idle_attempt(true).await;
 }

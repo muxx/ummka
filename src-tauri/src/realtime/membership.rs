@@ -30,6 +30,16 @@ fn optional_id<'a>(
 }
 
 impl ServerEvent {
+    pub(crate) fn guests_deactivated(&self) -> Result<bool, StreamError> {
+        if self.name != "guests_deactivated" {
+            return Ok(false);
+        }
+        // Both supported servers publish one installation-wide notice.
+        Ok(optional_id(&self.broadcast, "user_id")?.is_none()
+            && optional_id(&self.broadcast, "team_id")?.is_none()
+            && optional_id(&self.broadcast, "channel_id")?.is_none())
+    }
+
     pub(crate) fn departed_team(&self, account: &Account) -> Result<Option<&str>, StreamError> {
         if self.name != "leave_team" {
             return Ok(None);

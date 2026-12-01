@@ -6,7 +6,9 @@ use crate::rest::RestConnection;
 use futures_util::Sink;
 use reqwest_websocket::Message;
 use std::future::{Future, poll_fn};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
@@ -20,7 +22,13 @@ struct TypingRequest {
 /// Only a writer currently waiting for input offers a slot. A closing socket
 /// drops its pending offer and any unfinished acknowledgement.
 #[derive(Clone, Default)]
-pub(crate) struct TypingSlot(Arc<Mutex<Option<oneshot::Sender<TypingRequest>>>>);
+pub(crate) struct TypingSlot(Arc<Mutex<TypingWriter>>);
+
+#[derive(Default)]
+struct TypingWriter {
+    waiting: Option<oneshot::Sender<TypingRequest>>,
+    in_flight: Option<CancellationToken>,
+}
 
 impl TypingSlot {
     pub(crate) fn offer(
@@ -29,7 +37,7 @@ impl TypingSlot {
         root_id: Option<String>,
         generation: CancellationToken,
     ) -> Option<oneshot::Receiver<()>> {
-        let write = self.0.lock().unwrap().take()?;
+        let write = self.0.lock().unwrap().waiting.take()?;
         let (sent, completed) = oneshot::channel();
         write
             .send(TypingRequest {
@@ -42,6 +50,26 @@ impl TypingSlot {
         Some(completed)
     }
 
+    fn poll_read<T>(
+        &self,
+        next: Pin<&mut impl Future<Output = Result<Option<T>, EventConnectionError>>>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<Option<T>, EventConnectionError>> {
+        // A control Ping can flush a pending write from the shared socket's
+        // read path. Retire before polling it again after projection revokes it.
+        if self
+            .0
+            .lock()
+            .unwrap()
+            .in_flight
+            .as_ref()
+            .is_some_and(CancellationToken::is_cancelled)
+        {
+            return Poll::Ready(Ok(None));
+        }
+        next.poll(cx)
+    }
+
     async fn write<S: Sink<Message> + Unpin>(
         &self,
         mut writer: EventWriter<S>,
@@ -52,18 +80,24 @@ impl TypingSlot {
         }
         loop {
             let (offer, receive) = oneshot::channel();
-            *self.0.lock().unwrap() = Some(offer);
+            self.0.lock().unwrap().waiting = Some(offer);
             let request = receive
                 .await
                 .map_err(|_| EventConnectionError::ConsumerUnavailable)?;
             if request.generation.is_cancelled() {
                 continue;
             }
-            tokio::select! {
+            self.0.lock().unwrap().in_flight = Some(request.generation.clone());
+            let result = tokio::select! {
                 biased;
-                () = request.generation.cancelled() => return Ok(()),
-                sent = writer.send_typing(&request.channel_id, request.root_id.as_deref()) => sent?,
+                () = request.generation.cancelled() => None,
+                sent = writer.send_typing(&request.channel_id, request.root_id.as_deref()) => Some(sent),
             };
+            self.0.lock().unwrap().in_flight = None;
+            let Some(result) = result else {
+                return Ok(());
+            };
+            result?;
             let _ = request.sent.send(());
         }
     }
@@ -210,11 +244,10 @@ pub(super) async fn consume_groups<C: EventConsumer>(
                             slot
                         }
                     };
-                    let next = reader.next_frame(position.as_ref());
-                    let frame = if suspended {
-                        let mut next = std::pin::pin!(next);
+                    let frame = {
+                        let mut next = std::pin::pin!(reader.next_frame(position.as_ref()));
                         poll_fn(|cx| {
-                            let frame = next.as_mut().poll(cx);
+                            let frame = writer_slot.poll_read(next.as_mut(), cx);
                             if suspended
                                 && frame.is_pending()
                                 && tokio::task::coop::has_budget_remaining()
@@ -227,8 +260,6 @@ pub(super) async fn consume_groups<C: EventConsumer>(
                             frame
                         })
                         .await?
-                    } else {
-                        next.await?
                     };
                     let Some(frame) = frame else {
                         break;
@@ -299,16 +330,12 @@ async fn consume_with_typing(
     events: impl Future<Output = Result<(), EventConnectionError>>,
     write: impl Future<Output = Result<(), EventConnectionError>>,
 ) -> Result<(), EventConnectionError> {
-    tokio::pin!(events);
     tokio::select! {
         biased;
-        result = &mut events => result,
-        result = write => match result {
-            // A cancelled send may have buffered the frame in the shared socket.
-            // Drop both halves and resume from the last applied event.
-            Ok(()) => Ok(()),
-            Err(_) => events.await,
-        },
+        result = events => result,
+        // The socket may have buffered the frame before failing or losing its
+        // permit. Drop both halves and resume from the last applied event.
+        result = write => result,
     }
 }
 

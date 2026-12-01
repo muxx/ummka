@@ -711,8 +711,16 @@ async function checkComposerTyping(
     await control("typing-user-rename");
     await control("typing-user-inactive");
     await audienceIs(2, "after the member deactivated");
-    edit(reply, "Typing after the active count falls");
+    await control("typing-user-active");
+    await audienceIs(3, "before guest access is disabled");
+    await control("typing-guests-disabled");
+    await audienceIs(2, "after bulk guest deactivation");
+    edit(reply, "Typing after guests are deactivated");
     await control("typing-active-recovered");
+    await control("typing-user-active");
+    await audienceIs(3, "after a previously seen member reactivates");
+    await control("typing-user-inactive");
+    await audienceIs(2, "before disconnecting");
     advance();
     setOnline(false);
     await control("paused");

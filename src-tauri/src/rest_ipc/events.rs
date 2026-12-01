@@ -501,6 +501,14 @@ impl crate::realtime::EventConsumer for WindowSink {
             })?;
             return Ok(None);
         }
+        if event
+            .guests_deactivated()
+            .map_err(EventConnectionError::Protocol)?
+        {
+            self.active_members.lock().unwrap().clear();
+            self.audience_changed(ChannelAudienceChange::ActiveMembersChanged)?;
+            return Ok(None);
+        }
         if let Some(change) = event.own_draft_change(self.account.user_id())? {
             return Ok(Some(Address::Draft(change)));
         }

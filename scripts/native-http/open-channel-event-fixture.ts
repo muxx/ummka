@@ -497,6 +497,28 @@ export function openChannelEventFixture() {
           assert.equal(typingReads, before + 1);
           if (!deactivated) typingReadsAfterActivation = typingReads;
         }
+      } else if (op === "typing-guests-disabled") {
+        assert(socket);
+        assert.equal(typingConnections, 1);
+        const before = typingReads;
+        assert.equal(before, typingReadsAfterActivation);
+        typingMembers = 2;
+        const changed = eventTextFrame(
+          JSON.stringify({
+            event: "guests_deactivated",
+            seq: ++seq,
+            data: {},
+            broadcast: { user_id: "", team_id: "", channel_id: "" },
+          }),
+        );
+        frames.push(changed);
+        socket.write(changed);
+        await until(
+          () => typingReads > before,
+          "Bulk guest deactivation did not refresh typing stats",
+        );
+        assert.equal(typingReads, before + 1);
+        assert.equal(typingConnections, 1);
       } else if (op === "typing-active-recovered") {
         await until(
           () => typingActions.length >= 4,
@@ -526,7 +548,7 @@ export function openChannelEventFixture() {
         );
         assert.deepEqual(typingActions, finalTypingActions);
         assert(
-          typingReads >= 8 && typingReads <= 10,
+          typingReads >= 12 && typingReads <= 14,
           `Unexpected signed statistics reads ${typingReads}`,
         );
         console.log(
