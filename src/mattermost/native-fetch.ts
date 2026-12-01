@@ -1,7 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 
 type Head = { status: number; headers: [string, string][]; hasBody: boolean };
-export type NativeRequestInit = RequestInit & { onNativeSend?: () => void };
+export type NativeRequestInit = RequestInit & {
+  onNativeSend?: () => void;
+  composerPreferenceReservation?: number;
+};
 const errors = new Set([
   "unknown_connection",
   "unknown_exchange",
@@ -9,6 +12,7 @@ const errors = new Set([
   "cancelled",
   "outside_installation",
   "operation_denied",
+  "superseded_preference",
   "session_unavailable",
   "redirect",
   "cleartext_denied",
@@ -84,6 +88,9 @@ export async function nativeFetch(
   signal.throwIfAborted();
   const exchange = await invoke<number>("prepare_rest_request", {
     connection,
+    ...(init?.composerPreferenceReservation === undefined
+      ? {}
+      : { composerPreferenceReservation: init.composerPreferenceReservation }),
   }).catch((error: unknown) => {
     signal.throwIfAborted();
     throw failure(error);

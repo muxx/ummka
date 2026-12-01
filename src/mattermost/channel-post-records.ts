@@ -295,7 +295,45 @@ function readAiAttribution(props: unknown): AiAttribution | undefined {
   };
 }
 
-export type ChannelPostChange = ReturnType<typeof channelPostChange>;
+type ReceivedPostChange = ReturnType<typeof channelPostChange>;
+export type ChannelPostChange =
+  | Extract<ReceivedPostChange, { kind: "remove" }>
+  | (Extract<ReceivedPostChange, { kind: "save" }> & {
+      reminderObservation?: string;
+    });
+
+type ReminderObservation = Partial<StoredPostReminder> & {
+  updateAt: number;
+  type?: string;
+};
+
+export function mergePostReminder<T extends ReminderObservation>(
+  row: T,
+  previous: ReminderObservation,
+  received: ReminderObservation,
+): T {
+  // The committed reminder snapshot can be fresher than the REST post that carried it.
+  const receivedOrder = received.reminderObservation;
+  const previousOrder = previous.reminderObservation;
+  const acceptReminder =
+    received.reminderTarget !== undefined &&
+    (receivedOrder === undefined
+      ? received.updateAt >= previous.updateAt && previousOrder === undefined
+      : previousOrder === undefined ||
+        BigInt(receivedOrder) > BigInt(previousOrder));
+  const reminder =
+    row.type === "reminder"
+      ? acceptReminder
+        ? received
+        : previous
+      : undefined;
+  const reminderTarget = reminder?.reminderTarget;
+  const reminderObservation = reminder?.reminderObservation;
+  const sameReminder =
+    row.reminderTarget === reminderTarget &&
+    row.reminderObservation === reminderObservation;
+  return sameReminder ? row : { ...row, reminderTarget, reminderObservation };
+}
 
 /** Merge typed observations under the same version rules as the native history writer. */
 export function mergePostObservation<
@@ -315,36 +353,22 @@ export function mergePostObservation<
   previous: T | null | undefined,
   received: T,
   equal: "keep" | "refresh",
-  { allowEqualPriority = false, allowEqualReactions = true } = {},
+  {
+    allowEqualPriority = false,
+    allowEqualReactions = true,
+    retainEarlierReminder = true,
+  } = {},
 ): T {
   if (!previous) return received;
   const older = received.updateAt < previous.updateAt;
   const newer = received.updateAt > previous.updateAt;
-  const row = newer || (!older && equal === "refresh") ? received : previous;
-  // The committed reminder snapshot can be fresher than the REST post that carried it.
-  const receivedOrder = received.reminderObservation;
-  const previousOrder = previous.reminderObservation;
-  const acceptReminder =
-    received.reminderTarget !== undefined &&
-    (receivedOrder === undefined
-      ? !older && previousOrder === undefined
-      : previousOrder === undefined ||
-        BigInt(receivedOrder) > BigInt(previousOrder));
-  const reminder =
-    row.type === "reminder"
-      ? acceptReminder
-        ? received
-        : previous
-      : undefined;
-  const reminderTarget = reminder?.reminderTarget;
-  const reminderObservation = reminder?.reminderObservation;
-  const sameReminder =
-    row.reminderTarget === reminderTarget &&
-    row.reminderObservation === reminderObservation;
-  if (older)
-    return sameReminder
-      ? previous
-      : { ...previous, reminderTarget, reminderObservation };
+  const selected =
+    newer || (!older && equal === "refresh") ? received : previous;
+  const row =
+    retainEarlierReminder || (!older && !newer)
+      ? mergePostReminder(selected, previous, received)
+      : selected;
+  if (older) return row;
   const fromWebhook = newer
     ? (received.fromWebhook ?? previous.fromWebhook)
     : (previous.fromWebhook ?? received.fromWebhook);
@@ -369,8 +393,7 @@ export function mergePostObservation<
     row.displayPriority === displayPriority &&
     row.cards === cards &&
     row.reactions === reactions &&
-    row.acknowledgements === acknowledgements &&
-    sameReminder
+    row.acknowledgements === acknowledgements
     ? row
     : {
         ...row,
@@ -379,8 +402,6 @@ export function mergePostObservation<
         displayPriority,
         cards,
         reactions,
-        reminderTarget,
-        reminderObservation,
         ...(acknowledgements !== undefined && { acknowledgements }),
       };
 }

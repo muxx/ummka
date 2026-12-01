@@ -981,6 +981,49 @@ fn a_delayed_recovery_write_acknowledgement_does_not_restore_a_removed_choice() 
 }
 
 #[test]
+fn a_catalog_started_during_the_put_cannot_erase_the_acknowledged_choice() {
+    let dir = tempdir().unwrap();
+    let mut sending = open(dir.path());
+    let mut catalog = open(dir.path());
+    let mut old = standalone([false; 3], json!("default"));
+    old.recent_schedule = Some(PREVIOUS_CHOICE);
+    let initial = catalog.begin_composer_preferences_read().unwrap();
+    catalog
+        .store_composer_preferences_read(initial, &old)
+        .unwrap();
+    let _reservation = sending
+        .reserve_composer_preference(recent(LAST_CHOICE))
+        .unwrap()
+        .unwrap();
+    let (choice, action) = sending
+        .prepare_recent_schedule(Some(LAST_CHOICE))
+        .unwrap()
+        .unwrap();
+    assert_eq!(action, RecentScheduleAction::Write);
+    let dispatch = sending.begin_composer_preferences_read().unwrap();
+    let overlapping = catalog.begin_composer_preferences_read().unwrap();
+    old.emoji_tone = ObservedTone::Known(EmojiTone::Dark);
+
+    let agrees = sending
+        .confirm_recent_schedule_write(choice, &dispatch)
+        .unwrap();
+    let late = catalog
+        .store_composer_preferences_read(overlapping, &old)
+        .unwrap();
+    assert_eq!(late.recent_schedule, Some(choice));
+    assert_eq!(late.emoji_tone, Some(ObservedTone::Known(EmojiTone::Dark)));
+    assert!(!agrees, "an overlap requires one post-ACK read");
+    drop((sending, catalog));
+    assert_eq!(
+        open(dir.path())
+            .read_composer_preferences()
+            .unwrap()
+            .recent_schedule,
+        Some(choice),
+    );
+}
+
+#[test]
 fn cold_recovery_uses_the_signed_catalog_before_authorizing_one_put() {
     let dir = tempdir().unwrap();
     let mut previous = open(dir.path());

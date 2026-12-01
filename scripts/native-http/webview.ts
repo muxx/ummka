@@ -158,6 +158,8 @@ export function webviewServers(
     "schedule-attempt-reconcile",
     "schedule-attempt-held-ack",
     "schedule-attempt-ack-refresh",
+    "schedule-attempt-overlapping-put",
+    "schedule-attempt-overlapping-catalog",
     "synced-draft-user-abort",
     "synced-draft-owner-close",
     "synced-draft-storage-race",

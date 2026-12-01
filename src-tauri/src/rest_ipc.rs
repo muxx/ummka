@@ -183,8 +183,9 @@ pub(crate) async fn sign_out_on_device<R: Runtime>(
 pub(crate) fn prepare_rest_request<R: Runtime>(
     webview: Webview<R>,
     connection: ResourceId,
+    composer_preference_reservation: Option<ResourceId>,
 ) -> Result<ResourceId, ExchangeError> {
-    session(&webview, connection)?.prepare()
+    session(&webview, connection)?.prepare(composer_preference_reservation)
 }
 
 #[tauri::command]
@@ -206,7 +207,18 @@ pub(crate) async fn send_rest_request<R: Runtime>(
         println!("Android Directory search entered native send");
     }
     let response = match session(&webview, connection) {
-        Ok(session) => session.send(exchange, &method, &url, headers, body).await,
+        Ok(session) => {
+            session
+                .send(
+                    exchange,
+                    &method,
+                    &url,
+                    headers,
+                    body,
+                    &webview.state::<AccountSessions>(),
+                )
+                .await
+        }
         Err(error) => Err(error),
     };
     #[cfg(all(feature = "webview-check", target_os = "android"))]

@@ -10,6 +10,7 @@ import {
   mergePostObservation,
 } from "./channel-post-records.ts";
 import { parseChannelsLink } from "./channels-link.ts";
+import { assembleFocusedHistory } from "./focused-history.ts";
 import type { LocalPost } from "./local-history.ts";
 
 const channel = "c".repeat(26);
@@ -199,6 +200,52 @@ describe("delivered reminder targets", () => {
         message: post.message,
         reminderTarget: { kind: "unavailable" },
       });
+    },
+  );
+
+  it.each([
+    { targetVersion: 110, partialVersion: 124, completeFirst: true },
+    { targetVersion: 110, partialVersion: 124, completeFirst: false },
+    { targetVersion: 124, partialVersion: 124, completeFirst: true },
+    { targetVersion: 124, partialVersion: 124, completeFirst: false },
+  ])(
+    "assembles a reminder target only at its source revision ($targetVersion, $partialVersion, first=$completeFirst)",
+    ({ targetVersion, partialVersion, completeFirst }) => {
+      const neighbor = (id: string, version: number, fields: object) =>
+        PostListFromJSON({
+          order: [id],
+          posts: {
+            [id]: { ...post, id, root_id: root },
+            [root]: { ...reminder, update_at: version, props: fields },
+          },
+        });
+      const anchor = "k".repeat(26);
+      const complete = neighbor("n".repeat(26), targetVersion, props);
+      const partial = neighbor("o".repeat(26), partialVersion, {});
+      const result = assembleFocusedHistory({
+        channelId: channel,
+        collapsedThreads: false,
+        anchorId: anchor,
+        after: completeFirst ? complete : partial,
+        before: completeFirst ? partial : complete,
+        thread: PostListFromJSON({
+          order: [anchor],
+          posts: { [anchor]: { ...post, id: anchor } },
+        }),
+      });
+      const saved = result.changes.find((row) => row.id === root);
+      expect(saved).toMatchObject({ kind: "save", updateAt: partialVersion });
+      if (saved?.kind !== "save") throw Error("Missing supplementary parent");
+      expect(saved.reminderTarget).toEqual(
+        targetVersion === partialVersion
+          ? {
+              kind: "target",
+              postId: target,
+              teamName: "",
+              username: "fixture.author",
+            }
+          : undefined,
+      );
     },
   );
 
