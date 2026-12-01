@@ -710,12 +710,20 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         releaseTypingConfig();
         releaseTypingConfig = undefined;
       } else if (op === "typing-enable") {
+        holdTypingStats = true;
         assert.deepEqual(typingActions, finalTypingActions);
         typingPolicyChanged(true);
       } else if (op === "typing-policy-confirmed") {
         assert.equal(typingConfigReads, configReadsBeforeChange + 2);
         assert.equal(typingConnections, 2);
         assert.deepEqual(typingActions, finalTypingActions);
+        await until(
+          () => Boolean(releaseTypingStats),
+          "Re-enabled typing did not refresh the audience",
+        );
+        assert(releaseTypingStats);
+        releaseTypingStats();
+        releaseTypingStats = undefined;
       } else if (op === "typing-policy-edited") {
         await until(
           () => typingActions.length > finalTypingActions.length,

@@ -884,13 +884,17 @@ async function checkComposerTyping(
       if (!account.composerTyping.enabled())
         throw Error("The signed event did not restore enabled typing");
     });
-    await control("typing-policy-confirmed");
     if (
       String(draft.value) !==
         "Writing to the channel while policy is unconfirmed" ||
       String(reply.value) !== "Writing a reply while policy is unconfirmed"
     )
       throw Error("A policy refresh altered a composer draft");
+    await audienceIs(undefined, "before the re-enabled audience is confirmed");
+    advance();
+    edit(draft, "Channel edit while the re-enabled audience is pending");
+    await control("typing-policy-confirmed");
+    await audienceIs(2, "after the re-enabled audience is confirmed");
     advance();
     edit(draft, "New channel edit after confirmed policy");
     await control("typing-policy-edited");
