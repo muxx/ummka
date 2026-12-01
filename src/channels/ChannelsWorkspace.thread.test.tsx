@@ -3408,6 +3408,8 @@ test("switching accounts while a check is pending discards its observation and r
 test.each([false, true])(
   "opens a followed thread with its own channel permissions and preserves both drafts (direct conversation %s)",
   async (direct) => {
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const connection = mount(true, true, { directDesign: direct });
     const channelDraft = await screen.findByRole<HTMLTextAreaElement>(
       "textbox",
@@ -3483,7 +3485,15 @@ test.each([false, true])(
       ["down", 200],
     ]);
     expect(connection.markFollowedThreadRead).not.toHaveBeenCalled();
+    visibility.mockReturnValue("hidden");
     await act(async () => finishOpening.resolve());
+    expect(connection.markFollowedThreadRead).not.toHaveBeenCalled();
+    focused.mockReturnValue(false);
+    visibility.mockReturnValue("visible");
+    fireEvent(document, new Event("visibilitychange"));
+    expect(connection.markFollowedThreadRead).not.toHaveBeenCalled();
+    focused.mockReturnValue(true);
+    fireEvent(window, new Event("focus"));
     await waitFor(() =>
       expect(connection.markFollowedThreadRead).toHaveBeenCalledOnce(),
     );
