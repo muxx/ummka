@@ -1751,6 +1751,83 @@ test.each(["online", "offline"] as const)(
   },
 );
 
+test("a preference reread error is shown while the signed refresh is held", async () => {
+  const { connection } = offlineWorkspace();
+  render(<App language="en" />);
+  const message = await screen.findByText("Saved in General");
+  const draft = await screen.findByDisplayValue("Text saved on this device");
+  let confirm!: (stored: boolean) => void;
+  connection.refreshWorkspaceServerPolicy.mockReturnValueOnce(
+    new Promise<boolean>((resolve) => {
+      confirm = resolve;
+    }),
+  );
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  fireEvent(window, new Event("online"));
+  await waitFor(() =>
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce(),
+  );
+  expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(2);
+
+  connection.readWorkspaceSettings.mockRejectedValueOnce(
+    "history_storage_unavailable",
+  );
+  await act(async () => {
+    const changed =
+      connection.subscribeToWorkspacePreferences.mock.calls.at(-1)?.[0];
+    if (!changed) throw Error("No current preference observer");
+    changed();
+  });
+  expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(3);
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(retry.closest('[role="alert"]')?.textContent).toContain(
+    "Couldn’t read or save the data on this device.",
+  );
+  expect(screen.getByText("Saved in General")).toBe(message);
+  expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+
+  await act(async () => confirm(true));
+  expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(4);
+  expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.getByText("Saved in General")).toBe(message);
+  expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+});
+
+test("a cold offline settings retry hides the stale error while its first usable snapshot is held", async () => {
+  const { connection } = offlineWorkspace();
+  const saved = await connection.readWorkspaceSettings();
+  let recover!: (settings: typeof saved) => void;
+  connection.readWorkspaceSettings
+    .mockClear()
+    .mockRejectedValueOnce("history_storage_unavailable")
+    .mockReturnValueOnce(
+      new Promise<typeof saved>((resolve) => {
+        recover = resolve;
+      }),
+    );
+  render(<App language="en" />);
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(retry.closest('[role="alert"]')?.textContent).toContain(
+    "Couldn’t read or save the data on this device.",
+  );
+  expect(connection.readWorkspaceSettings).toHaveBeenCalledOnce();
+  expect(connection.readChannelWindow).not.toHaveBeenCalled();
+
+  fireEvent.click(retry);
+  await waitFor(() =>
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(2),
+  );
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
+
+  await act(async () => recover(saved));
+  await screen.findByText("Saved in General");
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(2);
+  expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
+});
+
 test.each([
   { reconnect: false, state: "offline", refusal: "session_unavailable" },
   {

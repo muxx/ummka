@@ -266,6 +266,7 @@ export function useAccountPolicy(
   }, [connection]);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
   const scoped = result?.request.connection === connection ? result : null;
+  const isPreviousResult = scoped !== null && scoped.request !== request;
   const state = scoped?.state ?? initialPolicy;
   const allowed = policyDenied(state.status) ? null : state.value;
   const server = useMemo(() => {
@@ -277,13 +278,10 @@ export function useAccountPolicy(
   return {
     server: {
       value: server,
-      status:
-        scoped && scoped.request !== request
-          ? ("refreshing" as const)
-          : state.status,
+      status: isPreviousResult ? ("refreshing" as const) : state.status,
     },
     user: state.value?.preferences ?? null,
-    userReadFailed: state.userReadFailed,
+    userReadFailed: !isPreviousResult && state.userReadFailed,
     reloadUser,
     retry,
   };
