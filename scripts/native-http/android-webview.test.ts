@@ -6,7 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { promisify } from "node:util";
-import { createAdb, waitForAndroidBoot } from "./android.ts";
+import {
+  applyAndroidDeviceProfile,
+  assertAndroidDeviceProfile,
+  createAdb,
+  waitForAndroidBoot,
+} from "./android.ts";
 import { checkNativeInstrumentation } from "./android-instrumentation.ts";
 import {
   type AndroidIme,
@@ -1004,20 +1009,18 @@ test("a wrong terminal marker fails immediately", async () => {
 });
 
 const policyMarker = "Finished calculating hasIncompatibleAccountsTask";
-const pixelOverlay = "com.android.internal.emulation.pixel_6";
+const pixelOverlays = [
+  "com.android.internal.emulation.pixel_6",
+  "com.android.systemui.emulation.pixel_6",
+];
 
-test("a boot receipt captured before ADB connects survives a delayed overlay", async () => {
+test("boot uses the policy receipt captured before ADB connects", async () => {
   const commands: string[][] = [];
-  let overlayReads = 0;
   let policyReads = 0;
   await waitForAndroidBoot(
     async (...args) => {
       commands.push(args);
-      if (args[0] === "wait-for-device") return "";
-      if (args[1] === "getprop") return "1";
-      return ++overlayReads === 1
-        ? `[ ] ${pixelOverlay}`
-        : `[x] ${pixelOverlay}`;
+      return args[0] === "wait-for-device" ? "" : "1";
     },
     { exitCode: null },
     async () => {
@@ -1029,15 +1032,6 @@ test("a boot receipt captured before ADB connects survives a delayed overlay", a
   assert.deepEqual(commands, [
     ["wait-for-device"],
     ["shell", "getprop", "sys.boot_completed"],
-    ...Array.from({ length: 2 }, () => [
-      "shell",
-      "cmd",
-      "overlay",
-      "list",
-      "--user",
-      "0",
-      pixelOverlay,
-    ]),
   ]);
 });
 
@@ -1047,14 +1041,15 @@ test("boot waits until the emulator records the policy event", async () => {
     async (...args) => {
       if (args[0] === "wait-for-device") return "";
       assert.equal(policyReads, 2);
-      return args[1] === "getprop" ? "1" : `[x] ${pixelOverlay}`;
+      assert.deepEqual(args, ["shell", "getprop", "sys.boot_completed"]);
+      return "1";
     },
     { exitCode: null },
     async () => (++policyReads === 1 ? "" : policyMarker),
   );
 });
 
-test("boot rejects a missing policy event or a different device profile", async () => {
+test("boot fails when the emulator exits before the policy event", async () => {
   await assert.rejects(
     waitForAndroidBoot(
       async (...args) => {
@@ -1066,13 +1061,67 @@ test("boot rejects a missing policy event or a different device profile", async 
     ),
     /device policy/,
   );
+});
+
+test("the harness rejects different configured hardware and a different connected AVD", async () => {
+  assert.doesNotThrow(() =>
+    assertAndroidDeviceProfile("hw.device.name = pixel_6\n"),
+  );
+  assert.throws(
+    () => assertAndroidDeviceProfile("hw.device.name = pixel_7\n"),
+    /different hardware profile/u,
+  );
+  const commands: string[][] = [];
   await assert.rejects(
-    waitForAndroidBoot(
-      async (...args) => (args[1] === "getprop" ? "1" : "[x] other.profile"),
-      { exitCode: 1 },
-      async () => policyMarker,
-    ),
-    /hardware profile.*other.profile/,
+    applyAndroidDeviceProfile(async (...args) => {
+      commands.push(args);
+      return "different-avd\nOK";
+    }, "fixture-avd"),
+    /different AVD/u,
+  );
+  assert.deepEqual(commands, [["emu", "avd", "name"]]);
+});
+
+test("the harness applies and verifies both overlays of its own AVD", async () => {
+  const commands: string[][] = [];
+  const active = new Set<string>();
+  await applyAndroidDeviceProfile(async (...args) => {
+    commands.push(args);
+    if (args[0] === "emu") return "fixture-avd\r\nOK";
+    const name = args.at(-1) ?? assert.fail("missing overlay");
+    if (args[3] === "enable-exclusive") {
+      active.add(name);
+      return "";
+    }
+    return `[${active.has(name) ? "x" : " "}] ${name}\n`;
+  }, "fixture-avd");
+  assert.deepEqual(commands, [
+    ["emu", "avd", "name"],
+    ...pixelOverlays.flatMap((name) => [
+      [
+        "shell",
+        "cmd",
+        "overlay",
+        "enable-exclusive",
+        "--user",
+        "0",
+        "--category",
+        name,
+      ],
+      ["shell", "cmd", "overlay", "list", "--user", "0", name],
+    ]),
+  ]);
+});
+
+test("an inactive System UI overlay still fails provisioning", async () => {
+  await assert.rejects(
+    applyAndroidDeviceProfile(async (...args) => {
+      if (args[0] === "emu") return "fixture-avd";
+      if (args[3] !== "list") return "";
+      const name = args.at(-1);
+      return `[${name === pixelOverlays[0] ? "x" : " "}] ${name}`;
+    }, "fixture-avd"),
+    /did not activate com\.android\.systemui/u,
   );
 });
 
