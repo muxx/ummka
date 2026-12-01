@@ -293,7 +293,12 @@ test("an offline observer settles when a preference reread recovers local settin
   await waitFor(() => expect(result.current.server.status).toBe("storage"));
   expect(result.current.server.value).toBeNull();
   expect(result.current.userReadFailed).toBe(true);
-  await act(async () => account.changed());
+  const pending = deferred<SavedWorkspaceSettings>();
+  account.readWorkspaceSettings.mockReturnValueOnce(pending.promise);
+  act(account.changed);
+  expect(result.current.server.status).toBe("refreshing");
+  expect(result.current.userReadFailed).toBe(false);
+  await act(async () => pending.resolve(saved));
   expect(result.current.server).toEqual({
     value: { ...saved.server, syncedDraftsAllowed: true },
     status: "offline",
@@ -302,6 +307,50 @@ test("an offline observer settles when a preference reread recovers local settin
   expect(result.current.userReadFailed).toBe(false);
   expect(account.readWorkspaceSettings).toHaveBeenCalledTimes(2);
   expect(account.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
+});
+
+test("a superseded local failure does not resurface while the latest preference read is pending", async () => {
+  const saved = snapshot("default_on", false);
+  const account = signedAccount(saved);
+  const older = deferred<void>();
+  const latest = deferred<void>();
+  const { result } = renderHook(() => useAccountPolicy(account, false));
+  await waitFor(() => expect(result.current.server.status).toBe("offline"));
+  const failure = (read: Promise<void>) =>
+    read.then(() => {
+      throw new Error("storage");
+    });
+  account.readWorkspaceSettings
+    .mockReturnValueOnce(failure(older.promise))
+    .mockReturnValueOnce(failure(latest.promise));
+  act(account.changed);
+  act(account.changed);
+  await act(async () => older.resolve());
+  expect(result.current.userReadFailed).toBe(false);
+  expect(result.current.user).toBe(saved.preferences);
+  await act(async () => latest.resolve());
+  expect(result.current.userReadFailed).toBe(true);
+  expect(result.current.user).toBe(saved.preferences);
+  expect(account.readWorkspaceSettings).toHaveBeenCalledTimes(3);
+  expect(account.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
+});
+
+test("local reads cannot clear a storage failure from the signed refresh", async () => {
+  const saved = snapshot("default_on", false);
+  const account = signedAccount(saved);
+  account.refreshWorkspaceServerPolicy.mockRejectedValueOnce(
+    "history_storage_unavailable",
+  );
+  const { result } = renderHook(() => useAccountPolicy(account, true));
+  await waitFor(() => expect(result.current.server.status).toBe("storage"));
+  const pending = deferred<SavedWorkspaceSettings>();
+  account.readWorkspaceSettings.mockReturnValueOnce(pending.promise);
+  act(account.changed);
+  expect(result.current.server.status).toBe("storage");
+  await act(async () => pending.resolve(saved));
+  expect(result.current.server.status).toBe("storage");
+  expect(result.current.user).toBe(saved.preferences);
+  expect(account.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
 });
 
 test("local settings cannot restore a policy after the signed server refuses it", async () => {

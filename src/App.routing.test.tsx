@@ -1800,6 +1800,59 @@ test("a preference reread error is shown while the signed refresh is held", asyn
   expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
 });
 
+test.each([false, true])(
+  "a preference notification retires the prior Retry while the new read is held, online %s",
+  async (online) => {
+    const { connection } = offlineWorkspace();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(online);
+    connection.refreshWorkspaceServerPolicy.mockResolvedValue(true);
+    const saved = await connection.readWorkspaceSettings();
+    connection.readWorkspaceSettings.mockClear();
+    render(<App language="en" />);
+    const message = await screen.findByText("Saved in General");
+    const draft = await screen.findByDisplayValue("Text saved on this device");
+    const savedReads = online ? 2 : 1;
+    await waitFor(() =>
+      expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(
+        savedReads,
+      ),
+    );
+    const changed =
+      connection.subscribeToWorkspacePreferences.mock.calls.at(-1)?.[0];
+    if (!changed) throw Error("No current preference observer");
+    const label = { name: "Try again" };
+
+    connection.readWorkspaceSettings.mockRejectedValueOnce(
+      "history_storage_unavailable",
+    );
+    await act(async () => changed());
+    await screen.findByRole("button", label);
+
+    let recover!: (settings: typeof saved) => void;
+    connection.readWorkspaceSettings.mockReturnValueOnce(
+      new Promise<typeof saved>((resolve) => {
+        recover = resolve;
+      }),
+    );
+    await act(async () => changed());
+    expect(screen.queryByRole("button", label)).toBeNull();
+    expect(screen.queryByText(settingsLoading)).toBeNull();
+    expect(screen.getByText("Saved in General")).toBe(message);
+    expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+    await act(async () => recover(saved));
+
+    expect(screen.queryByRole("button", label)).toBeNull();
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(
+      savedReads + 2,
+    );
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(
+      online ? 1 : 0,
+    );
+    expect(screen.getByText("Saved in General")).toBe(message);
+    expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+  },
+);
+
 test("a cold offline settings retry hides the stale error while its first usable snapshot is held", async () => {
   const { connection } = offlineWorkspace();
   const saved = await connection.readWorkspaceSettings();

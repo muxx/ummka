@@ -145,9 +145,9 @@ export function useAccountPolicy(
     const controller = new AbortController();
     const { signal } = controller;
     let issued = 0;
-    let latestOutcome = 0;
+    let localRead: "pending" | "ready" | "storage" = "pending";
+    let observedRead: number | undefined;
     let observationStatus: PolicyState["status"] = "loading";
-    let confirmedThrough: number | undefined;
     let sessionLoss: "session" | "unauthorized" | undefined;
     let accepted: {
       ticket: number;
@@ -177,15 +177,15 @@ export function useAccountPolicy(
       if (sessionLoss) return sessionLoss;
       if (policyDenied(observationStatus)) return observationStatus;
       if (accepted.denial) return accepted.denial;
-      if (observationStatus === "storage" && !online && accepted.value)
-        return "offline";
-      // A reread issued after a confirmed write can recover a failed reread.
-      if (
-        observationStatus === "storage" &&
-        confirmedThrough !== undefined &&
-        accepted.ticket > confirmedThrough
-      )
-        return "ready";
+      if (observationStatus === "storage") {
+        // A new local attempt owns the read error. A failed signed refresh
+        // has no local read ticket and still requires its own retry.
+        if (observedRead !== undefined && observedRead < issued) {
+          if (localRead === "pending") return "refreshing";
+          if (localRead === "ready") return online ? "ready" : "offline";
+        }
+        if (!online && accepted.value) return "offline";
+      }
       return observationStatus;
     }
     function retireIfNeeded(status: PolicyState["status"]) {
@@ -200,8 +200,8 @@ export function useAccountPolicy(
       userReadFailed: boolean,
       patch: { value?: AccountSettings | null } = {},
     ) {
-      const latest = ticket >= latestOutcome;
-      if (latest) latestOutcome = ticket;
+      const latest = ticket === issued;
+      if (latest) localRead = userReadFailed ? "storage" : "ready";
       if (patch.value !== undefined || latest)
         update({
           ...patch,
@@ -212,6 +212,12 @@ export function useAccountPolicy(
     async function read(fromPreferences = false) {
       if (signal.aborted || sessionLoss) return null;
       const ticket = ++issued;
+      if (!fromPreferences) observedRead = ticket;
+      const clearPreviousError =
+        localRead === "storage" || observationStatus === "storage";
+      localRead = "pending";
+      if (clearPreviousError)
+        update({ status: policyStatus(), userReadFailed: false });
       try {
         const value = await account.readWorkspaceSettings();
         if (signal.aborted || sessionLoss) return null;
@@ -243,11 +249,8 @@ export function useAccountPolicy(
       online,
       read,
       refresh: async (active) => {
-        if (
-          !sessionLoss &&
-          (await account.refreshWorkspaceServerPolicy(active))
-        )
-          confirmedThrough = issued;
+        observedRead = undefined;
+        if (!sessionLoss) await account.refreshWorkspaceServerPolicy(active);
       },
       publish: ({ status }) => {
         observationStatus = status;
