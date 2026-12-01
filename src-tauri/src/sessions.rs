@@ -261,11 +261,17 @@ impl AccountSessions {
                 let token = guard.as_ref().ok_or(TransportError::SessionUnavailable)?;
                 (state.open_store)()?.open_history(&session.account, token)
             };
-            if matches!(&history, Err(CredentialError::SessionUnavailable)) {
-                // The platform store confirmed that this cached credential no longer matches.
-                state.replace(session.account.clone(), None);
+            match history {
+                Err(
+                    CredentialError::SessionUnavailable
+                    | CredentialError::InstallationAccountConflict,
+                ) => {
+                    // This handle no longer owns the stored login, even if the user was replaced.
+                    state.replace(session.account.clone(), None);
+                    Err(TransportError::SessionUnavailable)
+                }
+                result => Ok(result?),
             }
-            Ok(history?)
         })
         .await
     }

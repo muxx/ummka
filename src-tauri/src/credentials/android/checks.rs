@@ -187,7 +187,33 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
             let next = Account::new(BASE, SECOND)?;
             store.save(&next, &peer)?;
             verify(&next, &peer)?;
+            let sessions =
+                AccountSessions::with_store(|| Ok(Box::new(AndroidCredentialStore::for_app()?)));
+            let stale = tauri::async_runtime::block_on(sessions.restore(BASE, SECOND))?;
             store.remove(&next)?;
+            store.save(&first, &old)?;
+            tauri::async_runtime::block_on(async {
+                assert!(matches!(
+                    sessions.open_history(stale.clone()).await,
+                    Err(TransportError::SessionUnavailable)
+                ));
+                assert!(stale.lifetime().is_cancelled());
+                assert_eq!(
+                    sessions.current_account_id(BASE).await?.as_deref(),
+                    Some(FIRST)
+                );
+                let current = sessions.restore(BASE, FIRST).await?;
+                assert!(
+                    sessions
+                        .open_history(current)
+                        .await?
+                        .read(|_| Ok(()))
+                        .is_ok()
+                );
+                Ok::<(), TransportError>(())
+            })?;
+            verify(&first, &old)?;
+            store.remove(&first)?;
             verify(&second, &peer)?;
             verify(&neighbor, &peer)?;
         }

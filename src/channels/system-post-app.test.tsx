@@ -424,44 +424,74 @@ test.each([
   },
 );
 
-test("a cold link opens a peer already selected by another process during the old user lookup", async () => {
-  const inbox = holdSystemInbox();
-  const lookupStarted = deferred();
-  const releaseLookup = deferred();
-  const delivery = "peer-selected-during-account-lookup";
-  queue.push({ id: delivery, href: href(root.id, nested) });
-  vi.mocked(getCurrentAccountId).mockImplementation(async (url) => {
-    if (url === base) {
-      lookupStarted.resolve();
-      await releaseLookup.promise;
+test.each(["ready peer", "signed-out peer", "old lookup failed"])(
+  "a cold link opens a peer already selected by another process (%s)",
+  async (outcome) => {
+    const inbox = holdSystemInbox();
+    const lookupStarted = deferred();
+    const releaseLookup = deferred();
+    const delivery = "peer-selected-during-account-lookup";
+    queue.push({ id: delivery, href: href(root.id, nested) });
+    vi.mocked(getCurrentAccountId).mockImplementation(async (url) => {
+      if (url === base) {
+        lookupStarted.resolve();
+        await releaseLookup.promise;
+        if (outcome === "old lookup failed")
+          throw "credential_storage_unavailable";
+      }
+      return sessions.get(url) ?? null;
+    });
+    const { getDeviceLaunchContext } = await vi.importActual<
+      typeof import("../mattermost/device-launch.ts")
+    >("../mattermost/device-launch.ts");
+    const { account } = fixture({ launch: getDeviceLaunchContext });
+    const open = vi.mocked(openAccountRestConnection);
+    try {
+      await lookupStarted.promise;
+      expect(open).not.toHaveBeenCalled();
+      selected = nested;
+      if (outcome === "old lookup failed")
+        await act(async () => releaseLookup.resolve());
+      if (outcome === "signed-out peer") {
+        sessions.delete(nested);
+        vi.mocked(inspectInstallation).mockResolvedValueOnce({
+          serverUrl: nested,
+          siteName: "Peer installation",
+          version: "10.10.1",
+          passwordIdentifiers: [],
+          ssoProviders: ["gitlab"],
+          guestMagicLink: false,
+        });
+      }
+      await act(async () => inbox.resolve());
+      if (outcome === "signed-out peer") {
+        await screen.findByRole("heading", {
+          name: "Sign in to open the message",
+        });
+        expect(inspectInstallation).toHaveBeenCalledExactlyOnceWith(
+          nested,
+          expect.any(AbortSignal),
+        );
+        expect(acks).toEqual([]);
+      } else {
+        await waitFor(() =>
+          expect(acks).toEqual([{ id: delivery, row: root.id, thread: false }]),
+        );
+        expect(open).toHaveBeenCalledExactlyOnceWith(nested, otherUser);
+      }
+      expect(
+        vi
+          .mocked(invoke)
+          .mock.calls.some(([cmd]) => cmd === "select_installation"),
+      ).toBe(false);
+    } finally {
+      await act(async () => releaseLookup.resolve());
     }
-    return sessions.get(url) ?? null;
-  });
-  const { getDeviceLaunchContext } = await vi.importActual<
-    typeof import("../mattermost/device-launch.ts")
-  >("../mattermost/device-launch.ts");
-  const { account } = fixture({ launch: getDeviceLaunchContext });
-  const open = vi.mocked(openAccountRestConnection);
-  try {
-    await lookupStarted.promise;
-    expect(open).not.toHaveBeenCalled();
-    selected = nested;
-    await act(async () => inbox.resolve());
-    await waitFor(() =>
-      expect(acks).toEqual([{ id: delivery, row: root.id, thread: false }]),
-    );
-    expect(open).toHaveBeenCalledExactlyOnceWith(nested, otherUser);
-    expect(
-      vi
-        .mocked(invoke)
-        .mock.calls.some(([cmd]) => cmd === "select_installation"),
-    ).toBe(false);
-  } finally {
-    await act(async () => releaseLookup.resolve());
-  }
-  expect(open).toHaveBeenCalledExactlyOnceWith(nested, otherUser);
-  expect(account.close).not.toHaveBeenCalled();
-});
+    if (outcome === "signed-out peer") expect(open).not.toHaveBeenCalled();
+    else expect(open).toHaveBeenCalledExactlyOnceWith(nested, otherUser);
+    expect(account.close).not.toHaveBeenCalled();
+  },
+);
 
 test.each(["replaced user", "replaced twice", "same user on another server"])(
   "a cold link rechecks the prepared account (%s)",
@@ -569,6 +599,62 @@ test("a cold link survives the retirement of a rotated credential for the same a
   ]);
   expect(retired.readJoinedTeams).toHaveBeenCalledOnce();
   expect(retired.close).toHaveBeenCalledOnce();
+  expect(account.close).not.toHaveBeenCalled();
+});
+
+test("a cold link stays pending when the history bind retires the captured user after link resolution", async () => {
+  const inbox = holdSystemInbox();
+  const selectionStarted = deferred();
+  const releaseSelection = deferred();
+  const native = vi.mocked(invoke);
+  const originalInvoke = native.getMockImplementation();
+  if (!originalInvoke) throw Error("Missing system-link fixture");
+  let selections = 0;
+  native.mockImplementation(async (command, args) => {
+    if (command === "read_installation_selection" && ++selections === 2) {
+      selectionStarted.resolve();
+      await releaseSelection.promise;
+    }
+    return originalInvoke(command, args);
+  });
+  const delivery = "cold-link-after-history-retirement";
+  queue.push({ id: delivery, href: href(root.id) });
+  const { getDeviceLaunchContext } = await vi.importActual<
+    typeof import("../mattermost/device-launch.ts")
+  >("../mattermost/device-launch.ts");
+  const { account } = fixture({ launch: getDeviceLaunchContext });
+  const retired = {
+    ...account,
+    close: vi.fn().mockResolvedValue(undefined),
+    readJoinedTeams: vi.fn().mockRejectedValue("session_unavailable"),
+  };
+  const open = vi.mocked(openAccountRestConnection);
+  type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
+  open.mockResolvedValueOnce(retired as unknown as Connection);
+  await waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith(base, user));
+  await act(async () => inbox.resolve());
+  await selectionStarted.promise;
+  sessions.set(base, otherUser);
+  await act(async () => releaseSelection.resolve());
+
+  const notice = await screen.findByRole("complementary", {
+    name: "Message link",
+  });
+  await within(notice).findByText("The linked message is waiting.");
+  expect(open.mock.calls).toEqual([
+    [base, user],
+    [base, otherUser],
+  ]);
+  expect(retired.readJoinedTeams).toHaveBeenCalledOnce();
+  expect(retired.close).toHaveBeenCalledOnce();
+  expect(account.readPostAnchor).not.toHaveBeenCalled();
+  expect(acks).toEqual([]);
+
+  fireEvent.click(within(notice).getByRole("button", { name: "Try again" }));
+  await waitFor(() =>
+    expect(acks).toEqual([{ id: delivery, row: root.id, thread: false }]),
+  );
+  expect(open).toHaveBeenCalledTimes(2);
   expect(account.close).not.toHaveBeenCalled();
 });
 

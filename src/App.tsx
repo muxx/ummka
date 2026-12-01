@@ -47,7 +47,6 @@ export function App({ language }: { language: EntryLanguage }) {
   const [entry, setEntry] = useState<{
     attempt: number;
     signedIn?: SignedInPresentation;
-    rechecked?: true;
   }>({ attempt: 0 });
   const reopen = useCallback((signedIn?: SignedInPresentation) => {
     setEntry(({ attempt }) => ({ attempt: attempt + 1, signedIn }));
@@ -55,7 +54,7 @@ export function App({ language }: { language: EntryLanguage }) {
   const recheckPrepared = useCallback(() => {
     setEntry((current) =>
       current === entry
-        ? { attempt: current.attempt + 1, rechecked: true }
+        ? { ...current, attempt: current.attempt + 1 }
         : current,
     );
   }, [entry]);
@@ -65,7 +64,7 @@ export function App({ language }: { language: EntryLanguage }) {
       key={entry.attempt}
       language={language}
       reopen={reopen}
-      recheckPrepared={entry.rechecked ? undefined : recheckPrepared}
+      recheckPrepared={recheckPrepared}
       inbox={inbox}
       signedIn={entry.signedIn}
       threadReads={threadReads}
@@ -82,11 +81,12 @@ function EntryRoute({
 }: {
   language: EntryLanguage;
   reopen: (signedIn?: SignedInPresentation) => void;
-  recheckPrepared?: () => void;
+  recheckPrepared: () => void;
   inbox: ReturnType<typeof useSystemPermalink>;
   signedIn?: SignedInPresentation;
   threadReads: ThreadReadCoordination;
 }) {
+  const [requestAtStart] = useState(inbox.request);
   const [preparingServer, setPreparingServer] = useState<string | null>();
   const [prepared, setPrepared] = useState<{
     launch: Launch | "failed";
@@ -124,27 +124,35 @@ function EntryRoute({
     if (!inbox.ready || prepared?.routed) return;
     const launch = prepared?.launch;
     const link = inbox.request;
-    // The inbox can see a new selection while the old installation is still reading its user.
-    if (
-      recheckPrepared &&
-      launch !== "failed" &&
-      link?.expectedUserId !== undefined
-    ) {
+    // A preparation begun after this request already read the current selection.
+    if (link && link !== requestAtStart) {
+      const selected =
+        launch === undefined || launch === "failed"
+          ? preparingServer
+          : "serverUrl" in launch
+            ? launch.serverUrl
+            : null;
       const anotherInstallation =
-        preparingServer !== undefined &&
-        preparingServer !== link.target.serverUrl;
-      const differentAccount =
+        selected !== undefined && selected !== link.target.serverUrl;
+      const differentSavedUser =
+        link.expectedUserId !== undefined &&
         launch !== undefined &&
-        (launch.status !== "ready" ||
-          launch.serverUrl !== link.target.serverUrl ||
-          launch.userId !== link.expectedUserId);
-      if (anotherInstallation || differentAccount) {
+        launch !== "failed" &&
+        (launch.status !== "ready" || launch.userId !== link.expectedUserId);
+      if (anotherInstallation || differentSavedUser) {
         recheckPrepared();
         return;
       }
     }
     if (launch !== undefined) setPrepared({ launch, routed: true });
-  }, [inbox.ready, inbox.request, prepared, preparingServer, recheckPrepared]);
+  }, [
+    inbox.ready,
+    inbox.request,
+    prepared,
+    preparingServer,
+    recheckPrepared,
+    requestAtStart,
+  ]);
   const launch = prepared?.routed ? prepared.launch : "reading";
   const text = sessionText[language];
   const address =
