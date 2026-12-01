@@ -230,7 +230,13 @@ function MemberRow({
   nameFormat: NameFormat;
 }) {
   const scope = useContext(PublishedMentionProfiles);
-  const { open, card } = useProfileTrigger(row.profile.id, scope, language);
+  const element = useRef<HTMLButtonElement>(null);
+  const item = useRef<HTMLLIElement>(null);
+  const { open, card } = useProfileTrigger(row.profile.id, scope, language, {
+    key: row.profile.id,
+    element,
+    fallback: item,
+  });
   const name = teammateName(row.profile, nameFormat);
   const content = (
     <>
@@ -247,11 +253,12 @@ function MemberRow({
     </>
   );
   return (
-    <li data-channel-list-row={row.profile.id} tabIndex={-1}>
+    <li ref={item} data-channel-list-row={row.profile.id} tabIndex={-1}>
       {open ? (
         <button
           className="channel-member-row"
           type="button"
+          ref={element}
           aria-haspopup="dialog"
           onClick={(event) => open(event.currentTarget)}
         >
