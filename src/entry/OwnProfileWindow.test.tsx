@@ -166,14 +166,19 @@ function refusal(code: string, message: string) {
 }
 const provider = "api.user.patch_user.login_provider_attribute_set.app_error";
 
-test.each(["warm", "cold"])(
+test.each(["warm", "partial", "cold"])(
   "reads under Account, changes selected fields only, disables duplicate activation and updates the card (%s shared profile)",
   async (cacheState) => {
     const f = fixture();
     const profiles = accountProfilesFor(f.connection.lifetime);
-    if (cacheState === "warm") {
+    if (cacheState !== "cold") {
       const initialRead = profiles.begin([owner]);
-      initialRead.publish([owner], () => identity, "exact");
+      initialRead.publish(
+        [owner],
+        () =>
+          cacheState === "partial" ? { ...identity, lastName: "" } : identity,
+        "exact",
+      );
       initialRead.stop();
     }
     const crossed = profiles.begin([owner]);
