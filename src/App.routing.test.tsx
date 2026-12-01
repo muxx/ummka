@@ -11,10 +11,10 @@ import {
 } from "@testing-library/react";
 import { useLayoutEffect } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { emptyNavigationDrafts } from "./channels/navigation-drafts.test-utils.ts";
-import "./channels/workspace-dom.test-utils.ts";
 import { App } from "./App";
 import { isMobile } from "./build-platform";
+import { emptyNavigationDrafts } from "./channels/navigation-drafts.test-utils.ts";
+import { workspaceCommandModifier } from "./channels/workspace-dom.test-utils.ts";
 import { ServerSignIn } from "./entry/ServerSignIn";
 import type { PendingPost } from "./mattermost/account-delivery.ts";
 import { signInWithBrowser } from "./mattermost/browser-sign-in";
@@ -722,19 +722,18 @@ test("opens a hidden known conversation offline and returns to its draft selecti
   });
   generalDraft.focus();
   generalDraft.setSelectionRange(2, 6, "backward");
-  fireEvent.keyDown(generalDraft, { code: "KeyK", key: "л", ctrlKey: true });
+  const shortcut = { code: "KeyK", key: "л", ...workspaceCommandModifier() };
+  fireEvent.keyDown(generalDraft, shortcut);
   const firstField = await screen.findByRole("combobox");
   fireEvent.keyDown(firstField, {
-    code: "KeyK",
-    key: "л",
-    ctrlKey: true,
+    ...shortcut,
     repeat: true,
   });
   expect(document.activeElement).toBe(firstField);
-  fireEvent.keyDown(firstField, { code: "KeyK", key: "л", ctrlKey: true });
+  fireEvent.keyDown(firstField, shortcut);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(generalDraft);
-  fireEvent.keyDown(generalDraft, { code: "KeyK", key: "л", ctrlKey: true });
+  fireEvent.keyDown(generalDraft, shortcut);
   const swift = within(
     await screen.findByRole("dialog", { name: "Find a channel" }),
   );

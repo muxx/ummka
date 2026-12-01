@@ -10052,6 +10052,10 @@ test("keeps an accepted reaction when a latest thread prepends an older signed p
 test.skipIf(!isAndroid && !usesMacOSOverlay)(
   "the sidebar Drafts entry opens an exact reply, then restores its source row and the badge",
   async () => {
+    if (!isAndroid)
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(
+        1180,
+      );
     const replyDraft = {
       channelId: general,
       rootId: root.id,
@@ -10149,6 +10153,17 @@ test.skipIf(!isAndroid && !usesMacOSOverlay)(
       root.id,
     );
     expect(adopt).not.toHaveBeenCalled();
+    if (usesMacOSOverlay) {
+      const bar = document.querySelector<HTMLElement>(
+        ".channels-conversation > .collection-result-steps",
+      );
+      if (!bar) throw Error("Missing shared outcomes bar for Drafts");
+      expect(
+        within(bar)
+          .getAllByRole("button")
+          .map((button) => button.textContent),
+      ).toEqual(["Back to drafts"]);
+    }
     if (isAndroid) {
       await waitFor(() => expect(androidBack).toBeTypeOf("function"));
       act(() => androidBack?.());

@@ -1,4 +1,9 @@
 import { afterEach, beforeEach, vi } from "vitest";
+import { usesMacOSOverlay } from "../build-platform.ts";
+
+export function workspaceCommandModifier() {
+  return { metaKey: usesMacOSOverlay, ctrlKey: !usesMacOSOverlay };
+}
 
 beforeEach(() => {
   vi.stubGlobal(
