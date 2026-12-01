@@ -51,6 +51,21 @@ jobs:
           env-vars: DEVELOPER_DIR
           cache-bin: false
       - run: npm ci
+      - name: Restore verified macOS check inputs
+        id: macos-check-inputs
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .check-tools/macos-release-inputs
+          key: macos-check-inputs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-check-tools.sh') }}
+      - name: Install pinned macOS check tools
+        run: make .check-tools/installed
+      - name: Save verified macOS check inputs
+        if: steps.macos-check-inputs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .check-tools/macos-release-inputs
+          key: ${{ steps.macos-check-inputs.outputs.cache-primary-key }}
+      - run: sh scripts/test-macos-check-tool-cache.sh
       - name: Install pinned Chrome Headless Shell
         working-directory: ${{ runner.temp }}
         run: |
