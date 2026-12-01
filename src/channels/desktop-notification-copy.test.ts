@@ -194,6 +194,29 @@ test.each<{
     body: "@author: Deployment status: 2) Status | Owner --- | --- Blocked | Ada",
   },
   {
+    caseName:
+      "an unrooted relative reference stays in the paragraph before a table",
+    message: "[ref]: runbook\nStatus | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: [ref]: runbook Status | Owner --- | --- Blocked | Ada",
+  },
+  {
+    caseName: "an adjacent rooted definition ends prose before the table",
+    message:
+      "See [guide][ref]\n[ref]: /docs\nStatus | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: See guide",
+  },
+  {
+    caseName: "a separated rooted definition ends prose before the table",
+    message:
+      "See [guide][ref]\n\n[ref]: /docs\nStatus | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: See guide",
+  },
+  {
+    caseName: "a hash interrupts prose before a table",
+    message: "Deployment status:\n#Status | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: Deployment status:",
+  },
+  {
     caseName: "nested quote marker starts a table after quoted prose",
     message:
       "> Deployment status:\n> > Status | Owner\n> --- | ---\n> Blocked | Ada",

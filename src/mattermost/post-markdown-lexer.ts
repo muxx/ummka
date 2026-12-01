@@ -1,4 +1,5 @@
 import { Lexer, type Token, Tokenizer, type Tokens } from "marked";
+import { notificationBlockRules } from "../../vendor/mattermost-marked/block-rules.ts";
 
 // Mattermost preserves authored cells beyond the header. Marked's default table
 // tokenizer discards those cells before exposing tokens to the application.
@@ -69,11 +70,6 @@ const webAppDefinitionDestination =
   /^\]: *<?(?:\w*?:(?:\/\/)?|\/|#)[^\s>]+>?(?: +["(][^\n]+[")])? *(?:\n+|$)/u;
 // The pinned WebApps recognize numbered list boundaries from any value.
 const paragraph = Lexer.rules.block.normal.paragraph;
-const notificationParagraph = new RegExp(
-  paragraph.source.replace("1[.)]", "\\d+\\."),
-  paragraph.flags,
-);
-
 function listContentIndent(item: RegExpExecArray) {
   const marker = item[1].length;
   const body = item[2];
@@ -153,12 +149,23 @@ class PostTokenizer extends Tokenizer {
     }
   }
 
+  override paragraph(source: string): Tokens.Paragraph | undefined {
+    if (this.projection === "channels") return super.paragraph(source);
+    // Leave trailing blank lines for the next block's boundary check.
+    const text = notificationBlockRules.paragraph
+      .exec(source)?.[1]
+      ?.replace(/\n+$/u, "");
+    if (text)
+      return {
+        type: "paragraph",
+        raw: text,
+        text,
+        tokens: this.lexer.inline(text),
+      };
+  }
+
   override def(source: string): Tokens.Def | undefined {
-    if (
-      this.projection === "notification" &&
-      (this.inList || this.lexer.state.inBlockquote)
-    )
-      return;
+    if (this.projection === "notification") return;
     return super.def(source);
   }
 
@@ -230,8 +237,17 @@ class PostTokenizer extends Tokenizer {
   notificationBlock(
     source: string,
     tokens: Token[],
-  ): Tokens.Table | Tokens.Blockquote | undefined {
+  ): Tokens.Table | Tokens.Blockquote | Tokens.Def | undefined {
     if (this.inList) return;
+    if (!this.lexer.state.inBlockquote && !this.rules.block.code.test(source)) {
+      const match = notificationBlockRules.def.exec(source);
+      if (match) {
+        const [raw, label, href, title] = match;
+        const tag = label.toLowerCase();
+        this.lexer.tokens.links[tag] = { href, title };
+        return { type: "def", raw, tag, href, title };
+      }
+    }
     const last = tokens.at(-1);
     const gap = last?.type === "space" ? last : undefined;
     const previous = gap ? tokens.at(-2) : last;
@@ -274,6 +290,7 @@ class PostTokenizer extends Tokenizer {
       previous?.type === "paragraph" &&
       !blankLine &&
       !webAppListBullet.test(source) &&
+      !/^ *#{1,6}/u.test(source) &&
       !blockquote.test(source)
     )
       return;
@@ -352,7 +369,9 @@ export function lexPostMarkdown(
     block: {
       ...tokenizer.rules.block,
       paragraph:
-        projection === "notification" ? notificationParagraph : paragraph,
+        projection === "notification"
+          ? notificationBlockRules.paragraph
+          : paragraph,
     },
   };
   // The pinned WebApp lexers normalize these three characters before parsing.
