@@ -30,6 +30,11 @@ async function checkOwnership(
   externalNames: boolean,
 ) {
   assert.ok(original.id);
+  assert.ok(
+    typeof original.updateAt === "number" &&
+      Number.isSafeInteger(original.updateAt) &&
+      original.updateAt > 0,
+  );
   const policy = (await loadWorkspaceConfiguration(config)).ownProfilePolicy;
   assert.equal(policy?.mailLock, "none");
   const project = await prepareOwnProfileEditability(
@@ -41,6 +46,7 @@ async function checkOwnership(
   assert.deepEqual(project(policy), {
     id: original.id,
     username: original.username,
+    updateAt: original.updateAt,
     authService: externalNames ? "gitlab" : "",
     values: fields(original),
     editability: {
@@ -80,6 +86,10 @@ export async function checkOwnProfileFields(
       assert.deepEqual(fields(confirmed), expected);
       const current = await read();
       assert.equal(current.id, id);
+      assert.ok(
+        typeof confirmed.updateAt === "number" && confirmed.updateAt > 0,
+      );
+      assert.equal(current.updateAt, confirmed.updateAt);
       assert.deepEqual(fields(current), expected);
       assert.equal(current.username, original.username);
       assert.equal(current.email, original.email);
