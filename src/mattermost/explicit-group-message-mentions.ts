@@ -45,7 +45,7 @@ class MentionText extends Renderer {
     return "\n";
   }
   override list({ items }: Tokens.List) {
-    return `${items.map((item) => this.parser.parse(item.tokens)).join("\n")}\n`;
+    return `${items.map((item) => item.tokens.map((block) => this.parser.parse([block])).join("\n")).join("\n")}\n`;
   }
   override checkbox({ raw }: Tokens.Checkbox) {
     return raw;

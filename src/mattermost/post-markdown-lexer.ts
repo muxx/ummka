@@ -7,6 +7,14 @@ import {
 } from "marked";
 import { notificationBlockRules } from "../../vendor/mattermost-marked/block-rules.ts";
 
+// The pinned lexer expands tabs before applying space-delimited definition
+// grammar. Keep tabs intact for list indentation and consume the original span.
+const notificationDefinitionRule = new RegExp(
+  notificationBlockRules.def.source
+    .replaceAll(" *", "[ \\t]*")
+    .replaceAll(" +", "[ \\t]+"),
+);
+
 // WebApp 12 applies ASCII word boundaries to each Markdown text token.
 const emojiShortcodePattern = /(?<!\w):([\w+-]+):(?!\w)/gu;
 
@@ -229,7 +237,7 @@ class NotificationPostTokenizer extends PostTokenizer {
     for (const { index, 0: newlines } of raw.matchAll(/\n+/gu)) {
       const end = index + newlines.length;
       const line = source.slice(end).split("\n", 1)[0];
-      if (!notificationBlockRules.def.test(line)) continue;
+      if (!notificationDefinitionRule.test(line)) continue;
       // Only a standalone definition ends the list. The published block
       // lexer resolves an ambiguous line in a nested table or code block.
       const last = lastBlock(
@@ -258,7 +266,7 @@ class NotificationPostTokenizer extends PostTokenizer {
     for (const line of body.split("\n")) {
       // In an active table, even an escaped pipe belongs to an authored cell.
       // The cell splitter decides which pipes actually separate columns.
-      if (!line.includes("|") && notificationBlockRules.def.test(line))
+      if (!line.includes("|") && notificationDefinitionRule.test(line))
         return offset;
       offset += line.length + 1;
     }
@@ -268,7 +276,7 @@ class NotificationPostTokenizer extends PostTokenizer {
   private notificationDefinition(source: string): Tokens.Def | undefined {
     // Let Marked merge a definition-shaped continuation into the list's text.
     if (this.insideQuote || this.continuesListText()) return;
-    const legacy = notificationBlockRules.def.exec(source);
+    const legacy = notificationDefinitionRule.exec(source);
     // The pinned one-line definition keeps unmatched URL punctuation and
     // leaves a quoted title on the following line in visible prose.
     if (legacy) {
@@ -330,7 +338,7 @@ export function lexPostMarkdown(
   if (!notificationText)
     return Lexer.lex(message, { gfm: true, tokenizer: new PostTokenizer() });
   const tokenizer = new NotificationPostTokenizer();
-  return Lexer.lex(message.replace(/\t/gu, "    "), {
+  return Lexer.lex(message, {
     gfm: true,
     tokenizer,
     extensions: {
