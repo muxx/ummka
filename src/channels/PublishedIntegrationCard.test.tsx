@@ -436,12 +436,16 @@ test("an introduction can show a Markdown rule and an empty fenced code block", 
     <PublishedPostCards
       cards={[
         { pretext: "---", fields: [] },
+        { pretext: "`   `", fields: [] },
         { pretext: "```\n```", fields: [] },
       ]}
       locale={locale}
       authorName={authorName}
     />,
   );
+  expect(
+    container.querySelector(".published-card-pretext p code")?.textContent,
+  ).toBe("   ");
   expect(container.querySelector(".published-card-pretext hr")).toBeTruthy();
   expect(
     container.querySelector(".published-card-pretext pre code"),
@@ -800,6 +804,26 @@ test.each([false, true])(
     const row = container.querySelector("article");
     if (!origin || !row) throw Error("Missing initial reading origin");
     expect(publishedOriginLink(row, origin.link)).toEqual({ link });
+
+    for (const equivalent of [
+      { ...original, pretext: original.pretext + "\n" },
+      { ...original, pretext: "[Report](/sever/pl/target)" },
+      { ...original, footer: "  " },
+    ]) {
+      rerender(fixture([equivalent], 2));
+      expect(publishedOriginLink(row, origin.link)).toEqual({ link });
+    }
+    const footer = { ...original, footer: "Nightly" };
+    rerender(fixture([footer], 2));
+    const withFooter = capturePublishedReadingOrigin(link, {
+      teamId: "team",
+      channelId: "room",
+      threadChannelId: "room",
+      threadRootId: inThread ? "root" : null,
+    });
+    if (!withFooter) throw Error("Missing footer origin");
+    rerender(fixture([{ ...footer, footer: "  Nightly  " }], 3));
+    expect(publishedOriginLink(row, withFooter.link)).toEqual({ link });
 
     rerender(fixture([added, original], 2));
     expect(publishedOriginLink(row, origin.link)).toEqual({

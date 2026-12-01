@@ -17,22 +17,24 @@ type Inline = Extract<
   { kind: "paragraph" }
 >["children"][number];
 
-function hasImage(node: Inline): boolean {
+function hasInlineStructure(node: Inline): boolean {
   return (
+    node.kind === "code" ||
     node.kind === "imageDescription" ||
-    ("children" in node && node.children.some(hasImage))
+    ("children" in node && node.children.some(hasInlineStructure))
   );
 }
 
 export function hasVisibleParagraph(children: readonly Inline[]) {
   return (
-    children.some(hasImage) || Boolean(publishedInlineText(children).trim())
+    children.some(hasInlineStructure) ||
+    Boolean(publishedInlineText(children).trim())
   );
 }
 
 function hasNonTextContent(block: Document[number]): boolean {
   if (block.kind === "quote") return block.blocks.some(hasNonTextContent);
-  if ("children" in block) return block.children.some(hasImage);
+  if ("children" in block) return block.children.some(hasInlineStructure);
   return (
     block.kind === "list" || block.kind === "rule" || block.kind === "table"
   );
