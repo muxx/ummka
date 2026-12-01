@@ -428,7 +428,57 @@ test("a reminder packet from a previous foreground generation is discarded", asy
   }
 });
 
-test("starting account close cancels a held receipt before native close settles", async () => {
+const created = {
+  kind: "posts",
+  changes: [
+    {
+      kind: "created",
+      channelId: "c".repeat(26),
+      postId: "p".repeat(26),
+      rootId: null,
+      audience: { mentioned: false, following: false },
+      notification: {
+        channelKind: "O",
+        senderName: "@author",
+        image: false,
+        otherFile: false,
+      },
+    },
+  ],
+} satisfies ChannelEventNotice;
+
+test.each([
+  {
+    scene: "reminder receipt",
+    notice: first,
+    peerNotice: { ...first, receiptId: "b".repeat(26) },
+  },
+  {
+    scene: "post notification",
+    notice: created,
+    peerNotice: {
+      ...created,
+      changes: created.changes.map((change) => ({
+        ...change,
+        postId: "b".repeat(26),
+        notification: {
+          channelKind: "P" as const,
+          senderName: "@reader",
+          image: true,
+          otherFile: true,
+        },
+      })),
+    },
+  },
+])(
+  "starting account close cancels a held $scene before native close settles",
+  ({ notice, peerNotice }) => checkRetiredNotice(notice, peerNotice),
+);
+
+async function checkRetiredNotice(
+  notice: ChannelEventNotice,
+  peerNotice: ChannelEventNotice,
+) {
   const nativeClose = deferred<void>();
   const readStarted = deferred<AbortSignal>();
   const releaseRead = deferred<void>();
@@ -493,7 +543,7 @@ test("starting account close cancels a held receipt before native close settles"
     .catch((error: unknown) => error);
   const peerApply = vi.fn().mockResolvedValue(undefined);
   const peerDelivery = peer.observeChannelEvents(peerApply, peerCaller.signal);
-  const packet = { kind: "notice", generation: 0, notice: first };
+  const packet = { kind: "notice", generation: 0, notice };
   let closing: Promise<void> | undefined;
   try {
     await vi.waitFor(() => expect(subscriptions.size).toBe(2));
@@ -504,10 +554,14 @@ test("starting account close cancels a held receipt before native close settles"
     expect(owner.lifetime.aborted).toBe(true);
     expect(caller.signal.aborted).toBe(false);
     expect(ipc).toHaveBeenCalledWith("close_rest_connection", { rid: 1 });
+    subscriptions.get(1)?.send({ ...packet, receipt: "late-old-owner" });
     releaseRead.resolve();
     await readFinished.promise;
-    subscriptions.get(2)?.send({ ...packet, receipt: "peer" });
+    subscriptions
+      .get(2)
+      ?.send({ ...packet, notice: peerNotice, receipt: "peer" });
     await vi.waitFor(() => expect(peerApply).toHaveBeenCalledOnce());
+    expect(peerApply).toHaveBeenCalledWith(peerNotice, expect.any(AbortSignal));
 
     expect({
       published: publish.mock.calls.length,
@@ -536,4 +590,4 @@ test("starting account close cancels a held receipt before native close settles"
       peerDelivery,
     ]);
   }
-});
+}

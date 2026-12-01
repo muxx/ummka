@@ -319,6 +319,7 @@ test("many own notices coalesce while waiting and the shared observer still appl
           {
             kind: "created",
             audience: { mentioned: false, following: false },
+            notification: { image: false, otherFile: false },
             channelId: channel,
             postId: rootId,
             rootId: null,

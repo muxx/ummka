@@ -32,5 +32,5 @@
         </receiver>
         <receiver android:name=".ViewerCheckExit" android:exported="true"/>
     </application>
-    <instrumentation android:name="io.github.muxx.ummka.dev.HttpCheckInstrumentation" android:targetPackage="${applicationId}" />
+    <instrumentation android:name="muxx.ummka.HttpCheckInstrumentation" android:targetPackage="${applicationId}" />
 </manifest>

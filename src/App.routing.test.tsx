@@ -1,3 +1,4 @@
+import { ResponseError } from "../vendor/mattermost/index.js";
 import { tooltipText } from "./controls/tooltip-text.test-utils.ts";
 import "./empty-link-inbox.test-utils";
 import {
@@ -532,7 +533,7 @@ function offlineWorkspace() {
         separateUnreads: false,
       },
     }),
-    refreshWorkspaceServerPolicy: vi.fn(),
+    refreshWorkspaceServerPolicy: vi.fn().mockResolvedValue(true),
     readManagedChannelCategories: vi.fn(async (teamId: string) => ({
       kind: "unavailable",
       teamId,
@@ -668,7 +669,7 @@ function offlineWorkspace() {
     refreshCommandCatalog: vi.fn().mockResolvedValue(true),
     readStoredCommandCatalog: vi.fn().mockResolvedValue(null),
     refreshJoinedTeams: vi.fn(),
-    subscribeToWorkspacePreferences: vi.fn(() => () => {}),
+    subscribeToWorkspacePreferences: vi.fn((_changed: () => void) => () => {}),
     readSavedComposerPreferences: async () => ({
       formattingBarHidden: { post: null, comment: null, edit: null },
     }),
@@ -1491,3 +1492,676 @@ test("opens a new direct conversation from the empty direct category and returns
   );
   expect(connection.saveDraft).not.toHaveBeenCalled();
 });
+
+test.each([
+  ["the first snapshot", [0]],
+  ["the second snapshot", [1]],
+  ["a concurrent change to both settings", [0, 1]],
+] as const)(
+  "restores offline flat history with %s",
+  async (_case, sequence) => {
+    const { connection, channelId } = offlineWorkspace();
+    const saved = await connection.readWorkspaceSettings();
+    const snapshots = [
+      {
+        ...saved,
+        server: { ...saved.server, collapsedThreads: "default_off" },
+        preferences: { ...saved.preferences, collapsedThreads: false },
+      },
+      {
+        ...saved,
+        server: { ...saved.server, collapsedThreads: "disabled" },
+        preferences: { ...saved.preferences, collapsedThreads: true },
+      },
+    ];
+    let read = 0;
+    connection.readWorkspaceSettings
+      .mockClear()
+      .mockImplementation(
+        async () => snapshots[sequence[Math.min(read++, sequence.length - 1)]],
+      );
+    const localHistory = connection.readChannelWindow.getMockImplementation();
+    if (!localHistory) throw Error("Missing the saved timeline fixture");
+    connection.readChannelWindow.mockImplementation(async (query) => {
+      const page = await localHistory(query);
+      return "collapsedThreads" in query && query.collapsedThreads === false
+        ? page
+        : { ...page, posts: [] };
+    });
+    render(<App language="en" />);
+    await waitFor(() =>
+      expect(connection.readChannelWindow).toHaveBeenCalledExactlyOnceWith({
+        channelId,
+        collapsedThreads: false,
+        kind: "latest",
+        limit: 60,
+      }),
+    );
+    await screen.findByText("Saved in General");
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledOnce();
+    expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
+  },
+);
+
+test("offline startup still opens cached history when a concurrent preference read fails", async () => {
+  const { connection, channelId } = offlineWorkspace();
+  const saved = await connection.readWorkspaceSettings();
+  let release!: (value: typeof saved) => void;
+  const initial = new Promise<typeof saved>((complete) => {
+    release = complete;
+  });
+  connection.readWorkspaceSettings
+    .mockClear()
+    .mockReturnValueOnce(initial)
+    .mockRejectedValueOnce("history_storage_unavailable");
+  render(<App language="en" />);
+  await waitFor(() =>
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledOnce(),
+  );
+  await act(async () => {
+    for (const [changed] of connection.subscribeToWorkspacePreferences.mock
+      .calls)
+      changed();
+  });
+  expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(2);
+  expect(connection.readChannelWindow).not.toHaveBeenCalled();
+  await act(async () => release(saved));
+
+  await screen.findByText("Saved in General");
+  expect(connection.readChannelWindow).toHaveBeenCalledExactlyOnceWith({
+    channelId,
+    collapsedThreads: false,
+    kind: "latest",
+    limit: 60,
+  });
+  expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
+});
+
+test("an online policy retry keeps the cached channel open after a reconnect read fails", async () => {
+  const { connection } = offlineWorkspace();
+  render(<App language="en" />);
+  const message = await screen.findByText("Saved in General");
+  expect(connection.readWorkspaceSettings).toHaveBeenCalledOnce();
+
+  connection.readWorkspaceSettings.mockRejectedValueOnce(
+    "history_storage_unavailable",
+  );
+  let confirm!: (stored: boolean) => void;
+  connection.refreshWorkspaceServerPolicy.mockReturnValueOnce(
+    new Promise<boolean>((resolve) => {
+      confirm = resolve;
+    }),
+  );
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  fireEvent(window, new Event("online"));
+  await waitFor(() =>
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(2),
+  );
+  expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
+  expect(screen.getByText("Saved in General")).toBe(message);
+
+  const retry = await screen.findByRole("button", {
+    name: "Try again",
+  });
+  fireEvent.click(retry);
+  await waitFor(() =>
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce(),
+  );
+  expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(3);
+  expect(screen.getByText("Saved in General")).toBe(message);
+
+  await act(async () => confirm(true));
+  await waitFor(() =>
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(4),
+  );
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.getByText("Saved in General")).toBe(message);
+  expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+});
+
+test("an offline policy retry keeps the cached channel open after a local reread fails", async () => {
+  const { connection } = offlineWorkspace();
+  const saved = await connection.readWorkspaceSettings();
+  connection.readWorkspaceSettings.mockClear();
+  connection.refreshWorkspaceServerPolicy.mockResolvedValue(true);
+  render(<App language="en" />);
+  const message = await screen.findByText("Saved in General");
+  expect(connection.readWorkspaceSettings).toHaveBeenCalledOnce();
+
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  fireEvent(window, new Event("online"));
+  await waitFor(() =>
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(3),
+  );
+  expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+
+  connection.readWorkspaceSettings.mockRejectedValueOnce(
+    "history_storage_unavailable",
+  );
+  online.mockReturnValue(false);
+  fireEvent(window, new Event("offline"));
+  await waitFor(() =>
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(4),
+  );
+  expect(screen.getByText("Saved in General")).toBe(message);
+  expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(retry.closest('[role="alert"]')?.textContent).toContain(
+    "Couldn’t read or save the data on this device.",
+  );
+  let recover!: (value: typeof saved) => void;
+  connection.readWorkspaceSettings.mockReturnValueOnce(
+    new Promise<typeof saved>((resolve) => {
+      recover = resolve;
+    }),
+  );
+  fireEvent.click(retry);
+  await waitFor(() =>
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(5),
+  );
+  expect(screen.getByText("Saved in General")).toBe(message);
+  expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+
+  await act(async () => recover(saved));
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.getByText("Saved in General")).toBe(message);
+  expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+});
+
+test("one sidebar retry rechecks the failed directory and signed policy without moving the open channel", async () => {
+  const { connection } = offlineWorkspace();
+  render(<App language="en" />);
+  const message = await screen.findByText("Saved in General");
+  const draft = await screen.findByDisplayValue("Text saved on this device");
+  connection.refreshTeamSidebar.mockRejectedValueOnce(new TypeError("network"));
+  connection.refreshWorkspaceServerPolicy
+    .mockRejectedValueOnce(new TypeError("network"))
+    .mockRejectedValueOnce(new TypeError("network"));
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  fireEvent(window, new Event("online"));
+  await waitFor(() => {
+    expect(connection.refreshTeamSidebar).toHaveBeenCalledOnce();
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+  });
+  const explanation = "Couldn’t update from Mattermost.";
+  await screen.findByText(explanation);
+  expect(screen.getAllByText(explanation)).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => {
+    expect(connection.refreshTeamSidebar).toHaveBeenCalledTimes(2);
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(2);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  await waitFor(() => {
+    expect(connection.refreshTeamSidebar).toHaveBeenCalledTimes(2);
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(3);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+  expect(screen.getByText("Saved in General")).toBe(message);
+  expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+});
+
+test.each(["network", "unconfirmed", "forbidden"] as const)(
+  "shows the current local read failure without losing the signed %s outcome",
+  async (signed) => {
+    const { connection } = offlineWorkspace();
+    render(<App language="en" />);
+    const message = await screen.findByText("Saved in General");
+    const draft = await screen.findByDisplayValue("Text saved on this device");
+    if (signed === "unconfirmed")
+      connection.refreshWorkspaceServerPolicy.mockResolvedValueOnce(false);
+    else
+      connection.refreshWorkspaceServerPolicy.mockRejectedValueOnce(
+        signed === "forbidden"
+          ? new ResponseError(new Response(null, { status: 403 }))
+          : new TypeError("network"),
+      );
+    const online = vi.spyOn(navigator, "onLine", "get");
+    online.mockReturnValue(true);
+    fireEvent(window, new Event("online"));
+    const denial = "This content is no longer available to your account.";
+    const server = "Couldn’t update from Mattermost.";
+    const device = "Couldn’t read or save the data on this device.";
+    await screen.findByText(signed === "forbidden" ? denial : server);
+    const changed =
+      connection.subscribeToWorkspacePreferences.mock.calls.at(-1)?.[0];
+    if (!changed) throw Error("No current preference observer");
+    connection.readWorkspaceSettings.mockRejectedValueOnce(
+      "history_storage_unavailable",
+    );
+    await act(async () => changed());
+
+    if (signed === "forbidden") {
+      expect(screen.getByText(denial)).toBeTruthy();
+      expect(screen.queryByText(device)).toBeNull();
+      return;
+    }
+    expect(screen.getByRole("alert").textContent).toContain(device);
+    expect(screen.queryByText(server)).toBeNull();
+    expect(screen.getByText("Saved in General")).toBe(message);
+    expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+    await act(async () => changed());
+    expect(screen.getByRole("alert").textContent).toContain(server);
+    expect(screen.queryByText(device)).toBeNull();
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Try again" })),
+    );
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Saved in General")).toBe(message);
+    expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+  },
+);
+
+test.each(["cold", "reconnect"] as const)(
+  "a local recovery keeps the signed policy retry available at %s",
+  async (start) => {
+    const { connection } = offlineWorkspace();
+    const online = vi
+      .spyOn(navigator, "onLine", "get")
+      .mockReturnValue(start === "cold");
+    if (start === "cold")
+      connection.readWorkspaceSettings.mockRejectedValueOnce(
+        "history_storage_unavailable",
+      );
+    render(<App language="en" />);
+    const retained =
+      start === "reconnect"
+        ? await screen.findByText("Saved in General")
+        : null;
+    if (start === "reconnect") {
+      connection.readWorkspaceSettings.mockRejectedValueOnce(
+        "history_storage_unavailable",
+      );
+      online.mockReturnValue(true);
+      fireEvent(window, new Event("online"));
+    }
+
+    const initialError = await screen.findByRole("button", {
+      name: "Try again",
+    });
+    expect(initialError.closest('[role="alert"]')?.textContent).toContain(
+      "Couldn’t read or save the data on this device.",
+    );
+    await act(async () => {
+      const changed =
+        connection.subscribeToWorkspacePreferences.mock.calls.at(-1)?.[0];
+      if (!changed) throw Error("No current preference observer");
+      changed();
+    });
+    const message = await screen.findByText("Saved in General");
+    const draft = await screen.findByDisplayValue("Text saved on this device");
+    if (retained) expect(message).toBe(retained);
+    expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
+    expect(
+      screen.queryByText("Couldn’t read or save the data on this device."),
+    ).toBeNull();
+    let retry = screen.getByRole("button", { name: "Try again" });
+    expect(retry.closest('[role="alert"]')?.textContent).toContain(
+      "Couldn’t update from Mattermost.",
+    );
+
+    if (start === "cold") {
+      connection.refreshWorkspaceServerPolicy.mockRejectedValueOnce(
+        new TypeError("network"),
+      );
+      await act(async () => fireEvent.click(retry));
+      expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+      retry = screen.getByRole("button", { name: "Try again" });
+      expect(retry.closest('[role="alert"]')?.textContent).toContain(
+        "Couldn’t update from Mattermost.",
+      );
+      expect(screen.getByText("Saved in General")).toBe(message);
+      expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+    }
+
+    let confirm!: (value: boolean) => void;
+    connection.refreshWorkspaceServerPolicy.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        confirm = resolve;
+      }),
+    );
+    fireEvent.click(retry);
+    await waitFor(() =>
+      expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(
+        start === "cold" ? 2 : 1,
+      ),
+    );
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByText("Saved in General")).toBe(message);
+    expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+    await act(async () => confirm(true));
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByText("Saved in General")).toBe(message);
+    expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(5);
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(
+      start === "cold" ? 2 : 1,
+    );
+  },
+);
+
+test.each(["online", "offline"] as const)(
+  "a failed preference notification reread offers retry after the workspace is ready %s",
+  async (connectivity) => {
+    const { connection } = offlineWorkspace();
+    const saved = await connection.readWorkspaceSettings();
+    connection.readWorkspaceSettings.mockClear();
+    connection.refreshWorkspaceServerPolicy.mockResolvedValue(true);
+    render(<App language="en" />);
+    const message = await screen.findByText("Saved in General");
+    const draft = await screen.findByDisplayValue("Text saved on this device");
+
+    const online = connectivity === "online";
+    if (online) {
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+      fireEvent(window, new Event("online"));
+    }
+    const readyReads = online ? 3 : 1;
+    const readyRefreshes = online ? 1 : 0;
+    await waitFor(() =>
+      expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(
+        readyReads,
+      ),
+    );
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(
+      readyRefreshes,
+    );
+
+    connection.readWorkspaceSettings.mockRejectedValueOnce(
+      "history_storage_unavailable",
+    );
+    await act(async () => {
+      const changed =
+        connection.subscribeToWorkspacePreferences.mock.calls.at(-1)?.[0];
+      if (!changed) throw Error("No current preference observer");
+      changed();
+    });
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(
+      readyReads + 1,
+    );
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(
+      readyRefreshes,
+    );
+    expect(screen.getByText("Saved in General")).toBe(message);
+    expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(retry.closest('[role="alert"]')?.textContent).toContain(
+      "Couldn’t read or save the data on this device.",
+    );
+    let recover!: (value: typeof saved) => void;
+    connection.readWorkspaceSettings.mockReturnValueOnce(
+      new Promise<typeof saved>((resolve) => {
+        recover = resolve;
+      }),
+    );
+    fireEvent.click(retry);
+    await waitFor(() =>
+      expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(
+        readyReads + 2,
+      ),
+    );
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(
+      readyRefreshes,
+    );
+    expect(screen.getByText("Saved in General")).toBe(message);
+    expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+
+    await act(async () => recover(saved));
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(
+      readyReads + (online ? 3 : 2),
+    );
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(
+      online ? 2 : 0,
+    );
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByText("Saved in General")).toBe(message);
+    expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+  },
+);
+
+const settingsLoading = "Loading workspace preferences…";
+const settingsEmpty =
+  "There are no saved workspace preferences on this device.";
+
+test("a preference reread error is shown while the signed refresh is held", async () => {
+  const { connection } = offlineWorkspace();
+  render(<App language="en" />);
+  const message = await screen.findByText("Saved in General");
+  const draft = await screen.findByDisplayValue("Text saved on this device");
+  let confirm!: (stored: boolean) => void;
+  connection.refreshWorkspaceServerPolicy.mockReturnValueOnce(
+    new Promise<boolean>((resolve) => {
+      confirm = resolve;
+    }),
+  );
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  fireEvent(window, new Event("online"));
+  await waitFor(() =>
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce(),
+  );
+  expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText(settingsLoading)).toBeNull();
+  expect(screen.queryByText(settingsEmpty)).toBeNull();
+
+  connection.readWorkspaceSettings.mockRejectedValueOnce(
+    "history_storage_unavailable",
+  );
+  await act(async () => {
+    const changed =
+      connection.subscribeToWorkspacePreferences.mock.calls.at(-1)?.[0];
+    if (!changed) throw Error("No current preference observer");
+    changed();
+  });
+  expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(3);
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(retry.closest('[role="alert"]')?.textContent).toContain(
+    "Couldn’t read or save the data on this device.",
+  );
+  expect(screen.getByText("Saved in General")).toBe(message);
+  expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+
+  await act(async () => confirm(true));
+  expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(4);
+  expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.getByText("Saved in General")).toBe(message);
+  expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+});
+
+test.each([false, true])(
+  "a preference notification retires the prior Retry while the new read is held, online %s",
+  async (online) => {
+    const { connection } = offlineWorkspace();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(online);
+    connection.refreshWorkspaceServerPolicy.mockResolvedValue(true);
+    const saved = await connection.readWorkspaceSettings();
+    connection.readWorkspaceSettings.mockClear();
+    render(<App language="en" />);
+    const message = await screen.findByText("Saved in General");
+    const draft = await screen.findByDisplayValue("Text saved on this device");
+    const savedReads = online ? 2 : 1;
+    await waitFor(() =>
+      expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(
+        savedReads,
+      ),
+    );
+    const changed =
+      connection.subscribeToWorkspacePreferences.mock.calls.at(-1)?.[0];
+    if (!changed) throw Error("No current preference observer");
+    const label = { name: "Try again" };
+
+    connection.readWorkspaceSettings.mockRejectedValueOnce(
+      "history_storage_unavailable",
+    );
+    await act(async () => changed());
+    await screen.findByRole("button", label);
+
+    let recover!: (settings: typeof saved) => void;
+    connection.readWorkspaceSettings.mockReturnValueOnce(
+      new Promise<typeof saved>((resolve) => {
+        recover = resolve;
+      }),
+    );
+    await act(async () => changed());
+    expect(screen.queryByRole("button", label)).toBeNull();
+    expect(screen.queryByText(settingsLoading)).toBeNull();
+    expect(screen.getByText("Saved in General")).toBe(message);
+    expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+    await act(async () => recover(saved));
+
+    expect(screen.queryByRole("button", label)).toBeNull();
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(
+      savedReads + 2,
+    );
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(
+      online ? 1 : 0,
+    );
+    expect(screen.getByText("Saved in General")).toBe(message);
+    expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+  },
+);
+
+test("a cold offline settings retry hides the stale error while its first usable snapshot is held", async () => {
+  const { connection } = offlineWorkspace();
+  const saved = await connection.readWorkspaceSettings();
+  let recover!: (settings: typeof saved) => void;
+  connection.readWorkspaceSettings
+    .mockClear()
+    .mockRejectedValueOnce("history_storage_unavailable")
+    .mockReturnValueOnce(
+      new Promise<typeof saved>((resolve) => {
+        recover = resolve;
+      }),
+    );
+  render(<App language="en" />);
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(retry.closest('[role="alert"]')?.textContent).toContain(
+    "Couldn’t read or save the data on this device.",
+  );
+  expect(connection.readWorkspaceSettings).toHaveBeenCalledOnce();
+  expect(connection.readChannelWindow).not.toHaveBeenCalled();
+
+  fireEvent.click(retry);
+  await waitFor(() =>
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(2),
+  );
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.queryByText(settingsEmpty)).toBeNull();
+  await screen.findByText(settingsLoading);
+  expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
+
+  await act(async () => recover(saved));
+  await screen.findByText("Saved in General");
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(2);
+  expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
+});
+
+test.each(["offline", "online"] as const)(
+  "distinguishes changing settings from a confirmed empty snapshot %s",
+  async (connectivity) => {
+    const { connection } = offlineWorkspace();
+    const online = connectivity === "online";
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(online);
+    const empty = { preferences: null, server: null };
+    let finish!: (settings: typeof empty) => void;
+    connection.readWorkspaceSettings
+      .mockReturnValueOnce(
+        new Promise<typeof empty>((resolve) => {
+          finish = resolve;
+        }),
+      )
+      .mockResolvedValue(empty);
+    connection.refreshWorkspaceServerPolicy.mockResolvedValue(true);
+    render(<App language="en" />);
+
+    await screen.findByText(settingsLoading);
+    expect(screen.queryByText(settingsEmpty)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledOnce();
+    expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
+    expect(connection.readChannelWindow).not.toHaveBeenCalled();
+
+    await act(async () => finish(empty));
+    await screen.findByText(settingsEmpty);
+    expect(screen.queryByText(settingsLoading)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(
+      online ? 2 : 1,
+    );
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(
+      online ? 1 : 0,
+    );
+    expect(connection.readChannelWindow).not.toHaveBeenCalled();
+  },
+);
+
+test.each([
+  { reconnect: false, state: "offline", refusal: "session_unavailable" },
+  {
+    reconnect: true,
+    state: "during reconnect",
+    refusal: "session_unavailable",
+  },
+  {
+    reconnect: true,
+    state: "during reconnect with an unknown connection",
+    refusal: "unknown_connection",
+  },
+])(
+  "an already open account returns to sign-in when a preference reread loses its session $state",
+  async ({ reconnect, refusal }) => {
+    const { connection } = offlineWorkspace();
+    render(<App language="en" />);
+    await screen.findByText("Saved in General");
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledOnce();
+    let refuseRefresh: (() => void) | undefined;
+    if (reconnect) {
+      const response = new Promise<boolean>((_, reject) => {
+        refuseRefresh = () =>
+          reject(new ResponseError(new Response(null, { status: 403 })));
+      });
+      connection.refreshWorkspaceServerPolicy.mockReturnValueOnce(response);
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+      fireEvent(window, new Event("online"));
+      await waitFor(() =>
+        expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce(),
+      );
+    }
+    launch.mockResolvedValue({
+      status: "sign_in_required",
+      serverUrl: origin,
+      installations: [origin],
+    });
+    inspect.mockResolvedValue(profile);
+    connection.readWorkspaceSettings.mockRejectedValueOnce(refusal);
+    await act(async () => {
+      const changed =
+        connection.subscribeToWorkspacePreferences.mock.calls.at(-1)?.[0];
+      if (!changed) throw Error("No current preference observer");
+      changed();
+      await Promise.resolve();
+      refuseRefresh?.();
+    });
+
+    await screen.findByRole("heading", { name: "Sign in again" });
+    expect(screen.queryByText("Saved in General")).toBeNull();
+    expect(connection.close).toHaveBeenCalledOnce();
+    expect(openAccountRestConnection).toHaveBeenCalledExactlyOnceWith(
+      origin,
+      user,
+    );
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(
+      reconnect ? 3 : 2,
+    );
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(
+      reconnect ? 1 : 0,
+    );
+  },
+);

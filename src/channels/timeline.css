@@ -278,7 +278,6 @@
 .timeline-post-body .timeline-open-thread {
   align-self: center;
   margin-inline-start: auto;
-  padding: 3px;
   color: var(--muted);
 }
 .timeline-participants {
@@ -296,19 +295,13 @@
   margin-inline-start: -3px;
 }
 .timeline-post-body
-  :is(.timeline-thread-count, .timeline-open-thread):is(
+  .timeline-thread-count:is(
     :hover,
     :where([data-keyboard-navigation] :focus-visible),
     [aria-expanded="true"]
   ) {
   background: var(--row-hover);
   border-color: var(--divider);
-}
-@media (hover: hover) and (pointer: fine) {
-  .timeline-post:not(:hover, :focus-within)
-    .timeline-open-thread[aria-expanded="false"] {
-    opacity: 0;
-  }
 }
 @media (pointer: coarse) {
   .timeline-post-body :is(.timeline-thread-count, .timeline-open-thread) {
@@ -339,14 +332,6 @@
 .timeline-post-save + .timeline-post-actions {
   margin-inline-start: 0;
 }
-:is(.timeline-post-actions, .timeline-post-save):is(
-  :hover,
-  :where([data-keyboard-navigation] :focus-visible),
-  [aria-expanded="true"]
-) {
-  border-color: var(--divider);
-  background: var(--row-hover);
-}
 .timeline-post-save {
   inline-size: 27px;
   block-size: 25px;
@@ -355,21 +340,12 @@
   inline-size: 15px;
   block-size: 15px;
 }
-.timeline-post:not(:hover, :focus-within) .timeline-post-save {
-  opacity: 0;
-}
 .timeline-post-save[aria-disabled="true"] {
   cursor: default;
 }
 .timeline-post:is(:hover, :focus-within)
   .timeline-post-save[aria-disabled="true"] {
   opacity: 0.65;
-}
-@media (hover: hover) and (pointer: fine) {
-  .timeline-post:not(:hover, :focus-within)
-    .timeline-post-actions[aria-expanded="false"] {
-    opacity: 0;
-  }
 }
 @media (pointer: coarse) {
   .timeline-post-actions,
@@ -484,9 +460,9 @@
   --focus-offset: -2px;
 }
 .post-actions-dialog
-  button:is(
+  button:where(
     :hover:not([aria-disabled="true"]),
-    :where([data-keyboard-navigation] :focus-visible)
+    [data-keyboard-navigation] :focus-visible
   ) {
   background: var(--row-hover);
 }
