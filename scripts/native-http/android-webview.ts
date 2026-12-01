@@ -51,6 +51,7 @@ export type AndroidIme = {
   inspect(): Promise<void>;
 };
 export type AssertAndroidIme = (shown: boolean, phase: string) => Promise<void>;
+export type AndroidForeground = (visible: boolean) => Promise<void>;
 export type OnAndroidInputReady = (
   send: SendAndroidKey,
   swipe: SwipeAndroid,
@@ -60,6 +61,7 @@ export type OnAndroidInputReady = (
   tap: TapAndroid,
   ime: AndroidIme,
   assertIme: AssertAndroidIme,
+  foreground: AndroidForeground,
 ) => void;
 
 export async function launchWebview(
@@ -162,6 +164,27 @@ export async function launchWebview(
   const tap: TapAndroid = async (x, y) => {
     await adb("shell", "input", "tap", String(x), String(y));
   };
+  let backgroundPid: string | undefined;
+  const foreground: AndroidForeground = async (visible) => {
+    const pid = (await adb("shell", "pidof", "-s", app)).trim();
+    assert.match(pid, /^\d+$/u);
+    if (visible)
+      assert.equal(pid, backgroundPid, "Returning changed the Android process");
+    const target = visible
+      ? ["-n", activity]
+      : [
+          "-a",
+          "android.intent.action.MAIN",
+          "-c",
+          "android.intent.category.HOME",
+        ];
+    assert.match(
+      await adb("shell", "am", "start", "-W", ...target),
+      /Status: ok/u,
+    );
+    assert.equal((await adb("shell", "pidof", "-s", app)).trim(), pid);
+    backgroundPid = visible ? undefined : pid;
+  };
   onAndroidInputReady?.(
     send,
     async (x1, y1, x2, y2, duration = 320) => {
@@ -218,26 +241,8 @@ export async function launchWebview(
     },
     async (step) => {
       if (step === "resume") {
-        const pid = (await adb("shell", "pidof", "-s", app)).trim();
-        assert.match(pid, /^\d+$/u);
-        assert.match(
-          await adb(
-            "shell",
-            "am",
-            "start",
-            "-W",
-            "-a",
-            "android.intent.action.MAIN",
-            "-c",
-            "android.intent.category.HOME",
-          ),
-          /Status: ok/u,
-        );
-        assert.match(
-          await adb("shell", "am", "start", "-W", "-n", activity),
-          /Status: ok/u,
-        );
-        assert.equal((await adb("shell", "pidof", "-s", app)).trim(), pid);
+        await foreground(false);
+        await foreground(true);
         return;
       }
       assert.match(
@@ -371,6 +376,7 @@ export async function launchWebview(
       },
     },
     waitForIme,
+    foreground,
   );
   if (runningPid === undefined) {
     assert.match(

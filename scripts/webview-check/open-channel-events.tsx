@@ -319,6 +319,21 @@ export async function checkOpenChannelEvents(
             );
           await control("counts");
           if (mode === "begin") {
+            if (import.meta.env.UMMKA_PLATFORM === "android") {
+              await control("android-home");
+              await room.findByText(
+                "Held post before Android Home",
+                {},
+                options,
+              );
+              await room.findByText(
+                "Post received after Android Home",
+                {},
+                options,
+              );
+              if (document.visibilityState !== "visible")
+                throw Error("Android did not restore the same signed view");
+            }
             const original = Object.getOwnPropertyDescriptor(
               navigator,
               "onLine",

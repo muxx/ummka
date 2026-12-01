@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { json as readJson } from "node:stream/consumers";
+import type { AndroidForeground } from "./android-webview.ts";
 import { emojiCatalogPng } from "./emoji-catalog-fixture-data.ts";
 import { eventTextFrame, upgradeEventSocket } from "./event-socket.ts";
 
@@ -52,7 +53,7 @@ function row(
     metadata,
   };
 }
-export function openChannelEventFixture() {
+export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
   const rows = new Map<string, ReturnType<typeof row>>();
   const removedAt = new Map<string, number>();
   let active = false,
@@ -359,8 +360,49 @@ export function openChannelEventFixture() {
         emit("post_edited", post);
       } else if (op === "resumed-edit") {
         await until(
-          () => resumed > 0 && exactReads >= resumed,
+          () => socketConnects.at(-1) === seq && exactReads === 1,
           "A resumed connection did not reapply the edit by exact ID",
+        );
+      } else if (op === "android-home") {
+        assert(foregroundAndroid && socket);
+        assert.deepEqual(socketConnects, [0]);
+        const held = {
+          ...row("v".repeat(26), "Held post before Android Home"),
+          create_at: 300,
+          update_at: 300,
+        };
+        rows.set(held.id, held);
+        awaiting = true;
+        emit("posted", held);
+        const checkpoint = seq;
+        await until(
+          () => Boolean(respond),
+          "The signed Android GET was not held",
+        );
+        try {
+          await foregroundAndroid(false);
+          await until(
+            () => cancelled && !socket,
+            "Android Home did not cancel its held GET and socket",
+          );
+          respond = undefined;
+          const next = {
+            ...row("u".repeat(26), "Post received after Android Home"),
+            create_at: 301,
+            update_at: 301,
+          };
+          rows.set(next.id, next);
+          emit("posted", next);
+        } finally {
+          await foregroundAndroid(true);
+        }
+        await until(
+          () => Boolean(socket),
+          "Android did not resume its signed observer",
+        );
+        assert.deepEqual(socketConnects, [0, checkpoint]);
+        console.log(
+          `Signed Android Home cancelled the held read and resumed at sequence ${checkpoint}`,
         );
       } else if (op === "background-baseline") {
         assert.deepEqual(socketConnects, [0]);
