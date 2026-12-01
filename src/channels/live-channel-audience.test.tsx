@@ -475,3 +475,114 @@ test("one signed team departure updates only its open public and private audienc
     await act(async () => held.resolve(2));
   }
 });
+
+test.each(["interrupted", "deferred"] as const)(
+  "an %s initial header read resumes when a paused socket closes",
+  async (timing) => {
+    const { account, read, ready } = signedAccount();
+    const sessionIssue = vi.fn();
+    const audience = liveChannelAudience(account);
+    const interrupted = deferred<number>();
+    const resumed = deferred<number>();
+    const { result, rerender } = renderHook(
+      ({ entered }) => {
+        useAccountPostObserver(account, sessionIssue);
+        return useLiveChannelAudience(
+          account,
+          entered ? channel : null,
+          true,
+          team,
+          sessionIssue,
+        );
+      },
+      { initialProps: { entered: false } },
+    );
+    const [, , socket, members] = await ready;
+    await act(async () => socket?.("first"));
+    if (timing === "interrupted") {
+      read.mockReturnValueOnce(interrupted.promise);
+      rerender({ entered: true });
+    }
+    const oldSignal = read.mock.calls[0]?.[1];
+    read.mockReturnValueOnce(resumed.promise);
+    try {
+      await act(async () => members?.({ kind: "readingPaused" }));
+      if (timing === "interrupted") expect(oldSignal?.aborted).toBe(true);
+      else rerender({ entered: true });
+      expect(result.current.value).toEqual({ status: "loading" });
+      const before = timing === "interrupted" ? 1 : 0;
+      expect(read).toHaveBeenCalledTimes(before);
+      await act(async () => socket?.(null));
+      expect(read).toHaveBeenCalledTimes(before + 1);
+      expect(audience.confirmed(channel)).toBeUndefined();
+      await act(async () => resumed.resolve(4));
+      expect(result.current.value).toEqual({ status: "ready", value: 4 });
+      expect(audience.confirmed(channel)).toBeUndefined();
+      await act(async () => {
+        socket?.(null);
+        interrupted.resolve(99);
+      });
+      expect(result.current.value).toEqual({ status: "ready", value: 4 });
+      expect(read).toHaveBeenCalledTimes(before + 1);
+    } finally {
+      await act(async () => {
+        interrupted.resolve(99);
+        resumed.resolve(4);
+      });
+    }
+  },
+);
+
+test("socket loss after a pause refreshes only the interrupted header", async () => {
+  const { account, read, ready } = signedAccount();
+  const sessionIssue = vi.fn();
+  const audience = liveChannelAudience(account);
+  const held = deferred<number>();
+  const fresh = deferred<number>();
+  const { result } = renderHook(() => {
+    useAccountPostObserver(account, sessionIssue);
+    return {
+      header: useLiveChannelAudience(
+        account,
+        channel,
+        true,
+        team,
+        sessionIssue,
+      ),
+      other: useLiveChannelAudience(account, other, true, team, sessionIssue),
+    };
+  });
+  const [, , socket, members] = await ready;
+  await act(async () => socket?.("first"));
+  expect(audience.confirmed(channel)).toBe(2);
+  expect(audience.confirmed(other)).toBe(2);
+  const before = read.mock.calls.length;
+  read.mockReturnValueOnce(held.promise).mockReturnValueOnce(fresh.promise);
+  await act(async () => members?.({ kind: "membership", channelId: channel }));
+  const signal = read.mock.lastCall?.[1];
+  try {
+    await act(async () => {
+      members?.({ kind: "readingPaused" });
+      socket?.(null);
+    });
+    expect(signal?.aborted).toBe(true);
+    expect(result.current.header.value).toEqual({ status: "ready", value: 2 });
+    expect(read.mock.calls.slice(before).map(([id]) => id)).toEqual([
+      channel,
+      channel,
+    ]);
+    await act(async () => fresh.resolve(3));
+    expect(result.current.header.value).toEqual({ status: "ready", value: 3 });
+    expect(result.current.other.value).toEqual({ status: "ready", value: 2 });
+    expect(audience.confirmed(channel)).toBeUndefined();
+    expect(audience.confirmed(other)).toBeUndefined();
+    await act(async () => held.resolve(99));
+    expect(result.current.header.value).toEqual({ status: "ready", value: 3 });
+    expect(read).toHaveBeenCalledTimes(before + 2);
+  } finally {
+    await act(async () => {
+      held.resolve(99);
+      fresh.resolve(3);
+    });
+  }
+});

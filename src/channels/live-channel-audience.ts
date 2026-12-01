@@ -14,6 +14,7 @@ type Reading = {
   confirmed: number | undefined;
   revision: number;
   request: AbortController | undefined;
+  refreshAfterPause: boolean;
   listeners: Set<() => void>;
 };
 const loading: SectionValue<number> = { status: "loading" };
@@ -28,8 +29,17 @@ function createChannelAudience(account: Account) {
     for (const notify of reading.listeners) notify();
   }
   function refresh(channelId: string, reading: Reading) {
-    if (readingPaused || reading.request || reading.value.status === "denied")
+    if (
+      account.lifetime.aborted ||
+      reading.request ||
+      reading.value.status === "denied"
+    )
       return;
+    if (readingPaused) {
+      reading.refreshAfterPause = true;
+      return;
+    }
+    reading.refreshAfterPause = false;
     const request = new AbortController();
     reading.request = request;
     const revision = reading.revision;
@@ -83,6 +93,7 @@ function createChannelAudience(account: Account) {
               confirmed: undefined,
               revision: 0,
               request: undefined,
+              refreshAfterPause: false,
               listeners: new Set(),
             };
             readings.set(channelId, reading);
@@ -117,6 +128,7 @@ function createChannelAudience(account: Account) {
         reading.request?.abort();
         reading.request = undefined;
         reading.confirmed = undefined;
+        reading.refreshAfterPause = false;
         publish(reading, { status: "denied" });
         return;
       }
@@ -137,19 +149,25 @@ function createChannelAudience(account: Account) {
       readingPaused = true;
       for (const reading of readings.values()) {
         reading.confirmed = undefined;
-        reading.request?.abort();
-        reading.request = undefined;
+        if (reading.request) {
+          reading.refreshAfterPause = true;
+          reading.request.abort();
+          reading.request = undefined;
+        }
       }
     },
     socketChanged(next: string | null) {
       if (socket === next) return;
-      const resumedReading = readingPaused && next !== null;
+      const resumedReading = readingPaused;
       socket = next;
       readingPaused = false;
       for (const [id, reading] of readings) {
         reading.confirmed = undefined;
         // Socket loss closes typing, while REST may still supply the header.
-        if (next === null) continue;
+        if (next === null) {
+          if (reading.refreshAfterPause) refresh(id, reading);
+          continue;
+        }
         reading.request?.abort();
         reading.request = undefined;
         if (!resumedReading && reading.value.status === "denied")
