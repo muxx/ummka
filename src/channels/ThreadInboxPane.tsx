@@ -606,6 +606,7 @@ export function ThreadInboxPane({
                           )}
                         </span>
                         <span className="inbox-row-heading">
+                          <strong className="panel-text--author">{name}</strong>
                           {(row.unreadMentions > 0 ||
                             row.unreadReplies > 0) && (
                             <span className="inbox-row-indicator">
@@ -632,7 +633,6 @@ export function ThreadInboxPane({
                               )}
                             </span>
                           )}
-                          <strong className="panel-text--author">{name}</strong>
                           {row.lastReplyAt > 0 &&
                             Number.isFinite(time.getTime()) && (
                               <time
