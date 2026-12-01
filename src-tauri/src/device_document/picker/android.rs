@@ -74,7 +74,7 @@ pub(super) fn dismiss<R: Runtime>(app: &AppHandle<R>, id: Uuid) {
     }
 }
 
-#[jni_mangle("io.github.muxx.ummka.dev.DocumentPicker")]
+#[jni_mangle("muxx.ummka.DocumentPicker")]
 pub fn native_waiting<'local>(
     mut env: EnvUnowned<'local>,
     _: JObject<'local>,
@@ -87,7 +87,7 @@ pub fn native_waiting<'local>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-#[jni_mangle("io.github.muxx.ummka.dev.DocumentPicker")]
+#[jni_mangle("muxx.ummka.DocumentPicker")]
 pub fn native_result<'local>(
     mut env: EnvUnowned<'local>,
     _: JObject<'local>,

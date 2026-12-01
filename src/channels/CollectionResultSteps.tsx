@@ -11,8 +11,8 @@ import { usesMacOSOverlay } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ResultStepFailure } from "../entry/use-result-browser.ts";
 import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
+import { CollectionReturnButton } from "./CollectionReturnBar.tsx";
 import { collectionCopy } from "./collection-copy.ts";
-import "./collection-result-steps.css";
 
 const copy = {
   en: {
@@ -309,9 +309,7 @@ export function CollectionResultSteps({
           {saved.sourceTeam(sourceTeam)}
         </span>
       )}
-      <button
-        type="button"
-        className="collection-step-back"
+      <CollectionReturnButton
         aria-label={
           search?.backName ?? (sourceTeam && saved.savedBackIn(sourceTeam))
         }
@@ -322,7 +320,7 @@ export function CollectionResultSteps({
         }}
       >
         {backLabel}
-      </button>
+      </CollectionReturnButton>
       <button
         type="button"
         className="channels-icon-action"
