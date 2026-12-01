@@ -1,4 +1,4 @@
-import type { CardExcerptSource } from "../mattermost/integration-cards.ts";
+import type { CardExcerptSource, IntegrationCard } from "../mattermost/integration-cards.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
 import {
   type PublishedInline,
@@ -44,6 +44,26 @@ const cardBodies = new WeakMap<
   CardExcerptSource,
   { blocks: Document; excerpt: string; visible: boolean }
 >();
+
+export function integrationCardFields(card: IntegrationCard) {
+  const fields = card.fields
+    .filter((field) => field.title?.trim() || field.value?.trim())
+    .map((field) => ({
+      title: field.title ?? "",
+      blocks: field.value
+        ? publishedPostDocument({ message: field.value })
+        : [],
+      short: field.short,
+      paired: false,
+    }));
+  for (let i = 0; i + 1 < fields.length; i++) {
+    if (fields[i].short && fields[i + 1].short) {
+      fields[i].paired = true;
+      fields[++i].paired = true;
+    }
+  }
+  return fields;
+}
 
 export function integrationCardHeading(card: CardExcerptSource) {
   const source = card.title?.trim() ?? "";

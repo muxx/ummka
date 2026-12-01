@@ -7,11 +7,11 @@ import {
   publishedLinkHref,
   publishedLinkTarget,
 } from "./published-link-target.ts";
-import {
-  publishedPostDocument,
-  type PublishedInline,
-  type PublishedBlock,
+import type {
+  PublishedBlock,
+  PublishedInline,
 } from "./published-post-document.ts";
+import type { integrationCardFields } from "./published-post-summary.ts";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { measureTimeline, type TimelinePlace } from "./timeline-viewport.ts";
 import type { RowOrigin } from "./use-workspace-collections.ts";
@@ -75,7 +75,7 @@ type RenderedCard = {
   card: IntegrationCard;
   introduction: PublishedBlock[];
   body: PublishedBlock[];
-  fields: IntegrationCard["fields"];
+  fields: ReturnType<typeof integrationCardFields>;
   color?: string;
   serverUrl?: string;
 };
@@ -129,9 +129,9 @@ function cardSignature({
       introduction,
       body,
       fields.map((field) => [
-        field.title ?? "",
-        publishedPostDocument({ message: field.value ?? "" }),
-        !!field.short,
+        field.title.replace(/[ \t\n\r]+/gu, " ").replace(/^ | $/gu, ""),
+        field.blocks,
+        field.paired,
       ]),
       card.footer?.trim() || null,
       card.image?.url,
@@ -140,6 +140,12 @@ function cardSignature({
       card.footerIcon?.url,
     ],
     (key, value: unknown) => {
+      if (key === "header")
+        return (value as PublishedInline[][]).map(visibleChildren);
+      if (key === "rows")
+        return (value as PublishedInline[][][]).map((row) =>
+          row.map(visibleChildren),
+        );
       if (key === "children")
         return visibleChildren(value as PublishedInline[]);
       if (key === "target")

@@ -38,6 +38,7 @@ import {
 import {
   hasVisibleParagraph,
   integrationCardBody,
+  integrationCardFields,
   integrationCardHeading,
 } from "./published-post-summary.ts";
 import { registerPublishedCard } from "./published-reading-history.ts";
@@ -424,29 +425,20 @@ function CardFields({
   fields,
   locale,
 }: {
-  fields: IntegrationCard["fields"];
+  fields: ReturnType<typeof integrationCardFields>;
   locale: Locale;
 }) {
-  const paired = new Set<number>();
-  for (let index = 0; index < fields.length - 1; index++)
-    if (fields[index].short && fields[index + 1].short) {
-      paired.add(index);
-      paired.add(++index);
-    }
   return (
     <dl className="published-card-fields">
       {fields.map((field, index) => (
         <div
           // biome-ignore lint/suspicious/noArrayIndexKey: Fields have authored order and no server ID.
           key={index}
-          data-paired={paired.has(index) || undefined}
+          data-paired={field.paired || undefined}
           data-published-card-part={`field-${index}`}
         >
           <dt>{field.title}</dt>
-          <dd>
-            {field.value &&
-              blocks(publishedPostDocument({ message: field.value }), locale)}
-          </dd>
+          <dd>{blocks(field.blocks, locale)}</dd>
         </div>
       ))}
     </dl>
@@ -478,9 +470,7 @@ function PublishedIntegrationCard({
   const heading = integrationCardHeading(card);
   const body = integrationCardBody(card);
   const footer = card.footer?.trim();
-  const fields = card.fields.filter(
-    (field) => field.title?.trim() || field.value?.trim(),
-  );
+  const fields = integrationCardFields(card);
   const color =
     card.color && /^#[a-f\d]{6}$/iu.test(card.color) ? card.color : undefined;
   const label = heading.text || cardLabel[locale](index, count);
