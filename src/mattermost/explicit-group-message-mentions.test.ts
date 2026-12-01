@@ -417,6 +417,17 @@ test.each([
     true,
   ],
   ["marked quoted code is excluded", "> > ```text\n> > @me", false],
+  ["indented code after a bare quote", "> >\nUpdate\n>\n    @me", false],
+  [
+    "reference-like text in a list continuation",
+    "- Update\n  [r]:\n  >\n[r]: jobs/@me",
+    true,
+  ],
+  [
+    "an actual quote ends the list before a relative reference",
+    "- Update\n  [r]:\n>\n[r]: jobs/@me",
+    false,
+  ],
   [
     "list fence retains lazy text shown as its code",
     "> - Notes\n>   ```text\n>   sample\n@me",

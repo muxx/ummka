@@ -96,8 +96,14 @@ class NotificationPostTokenizer extends PostTokenizer {
     return undefined;
   }
 
+  private continuesListText() {
+    const { top, lastToken } = this.lexer.state;
+    return !top && lastToken?.type === "text";
+  }
+
   override def(source: string): Tokens.Def | undefined {
-    if (this.lexer.state.inBlockquote) return super.def(source);
+    if (this.lexer.state.inBlockquote || this.continuesListText())
+      return super.def(source);
   }
 
   private withParagraph(raw: string): Tokens.Paragraph {
@@ -135,12 +141,15 @@ class NotificationPostTokenizer extends PostTokenizer {
     if (boundary && boundary.length < text.length) {
       // A raw marker can belong to a literal HTML or an already active block.
       // Interrupt only at a block that the published document actually starts.
-      const [paragraph, next] = lexPostMarkdown(source);
+      const [paragraph, next, after] = lexPostMarkdown(source);
       if (
         paragraph?.type === "paragraph" &&
         (next?.type === "code" ||
           next?.type === "list" ||
-          next?.type === "table")
+          next?.type === "table" ||
+          (next?.type === "blockquote" &&
+            !(next as Tokens.Blockquote).tokens.length &&
+            after?.type === "code"))
       )
         return this.withParagraph(paragraph.raw.replace(/\n+$/u, ""));
     }
@@ -201,7 +210,8 @@ class NotificationPostTokenizer extends PostTokenizer {
   }
 
   private notificationDefinition(source: string): Tokens.Def | undefined {
-    if (this.lexer.state.inBlockquote) return;
+    // Let Marked merge a definition-shaped continuation into the list's text.
+    if (this.lexer.state.inBlockquote || this.continuesListText()) return;
     const legacy = notificationBlockRules.def.exec(source);
     // The pinned one-line definition keeps unmatched URL punctuation and
     // leaves a quoted title on the following line in visible prose.
