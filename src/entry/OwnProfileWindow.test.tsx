@@ -484,11 +484,17 @@ test.each([true, false])(
       .mockResolvedValueOnce(initial)
       .mockReturnValue(new Promise(() => {}));
     const write = vi
-      .fn()
-      .mockResolvedValue({ ...identity, lastName: "New name" });
+      .fn<Connection["patchOwnProfileFields"]>()
+      .mockResolvedValue({
+        id: owner,
+        username: identity.username,
+        updateAt: 12,
+        values: { ...initial.values, lastName: "New name" },
+      });
     const subscribe = vi.fn((_changed: () => void) => () => {});
     const connection = {
       rid: 1,
+      lifetime: new AbortController().signal,
       readWorkspaceSettings: settings,
       refreshWorkspaceServerPolicy: vi.fn().mockResolvedValue(true),
       subscribeToWorkspacePreferences: subscribe,
