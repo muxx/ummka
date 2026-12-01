@@ -15,6 +15,7 @@ type Reading = {
   refreshQueued: boolean;
   request: AbortController | undefined;
   refreshAfterPause: boolean;
+  leftBeforeWriter: boolean;
   listeners: Set<() => void>;
 };
 const loading: SectionValue<number> = { status: "loading" };
@@ -73,6 +74,7 @@ function createChannelAudience(account: Account) {
     request?.abort();
   }
   function deny(reading: Reading) {
+    if (socket === null) reading.leftBeforeWriter = true;
     if (reading.value.status === "denied") return;
     retireRequest(reading);
     reading.confirmed = undefined;
@@ -108,6 +110,7 @@ function createChannelAudience(account: Account) {
               refreshQueued: false,
               request: undefined,
               refreshAfterPause: false,
+              leftBeforeWriter: false,
               listeners: new Set(),
             };
             readings.set(channelId, reading);
@@ -141,8 +144,10 @@ function createChannelAudience(account: Account) {
         deny(reading);
         return;
       }
-      if (own === "joined" && reading.value.status === "denied")
-        publish(reading, loading);
+      if (own === "joined") {
+        reading.leftBeforeWriter = false;
+        if (reading.value.status === "denied") publish(reading, loading);
+      }
       invalidate(channelId);
     },
     teamDeparture(teamId: string, own: boolean) {
@@ -175,11 +180,17 @@ function createChannelAudience(account: Account) {
         reading.confirmed = undefined;
         // Socket loss closes typing, while REST may still supply the header.
         if (next === null) {
+          reading.leftBeforeWriter = false;
           if (reading.refreshAfterPause) refresh(id, reading);
           continue;
         }
-        if (!resumedReading && reading.value.status === "denied")
+        if (
+          !resumedReading &&
+          !reading.leftBeforeWriter &&
+          reading.value.status === "denied"
+        )
           publish(reading, loading);
+        reading.leftBeforeWriter = false;
         invalidate(id);
       }
     },

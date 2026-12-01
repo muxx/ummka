@@ -269,6 +269,35 @@ test("resuming the writer on the same socket keeps a confirmed departure unavail
   expect(read).toHaveBeenCalledTimes(before);
 });
 
+test.each(["channel", "team"])(
+  "a replayed %s departure survives the new writer until a join",
+  async (scope) => {
+    const { account, read, ready } = signedAccount();
+    const issue = vi.fn();
+    const audience = liveChannelAudience(account);
+    const { result } = renderHook(() => {
+      useAccountPostObserver(account, issue);
+      return useLiveChannelAudience(account, channel, true, team, issue);
+    });
+    const [, , socket, members] = await ready;
+    await act(async () => socket?.("before"));
+    await act(async () => socket?.(null));
+    const baseline = read.mock.calls.length;
+    await act(async () => {
+      if (scope === "team")
+        members?.({ kind: "teamDeparture", teamId: team, own: true });
+      else members?.({ kind: "membership", channelId: channel, own: "left" });
+      socket?.("after");
+    });
+    expect(result.current.value.status).toBe("denied");
+    expect(audience.confirmed(channel)).toBeUndefined();
+    expect(read).toHaveBeenCalledTimes(baseline);
+    await act(async () =>
+      members?.({ kind: "membership", channelId: channel, own: "joined" }),
+    );
+    expect(audience.confirmed(channel)).toBe(2);
+  },
+);
 test("a replacement socket confirms the count before a stalled old request settles", async () => {
   const { account, read, ready } = signedAccount();
   const sessionIssue = vi.fn();
