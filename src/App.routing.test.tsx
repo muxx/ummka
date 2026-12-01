@@ -533,7 +533,7 @@ function offlineWorkspace() {
         separateUnreads: false,
       },
     }),
-    refreshWorkspaceServerPolicy: vi.fn(),
+    refreshWorkspaceServerPolicy: vi.fn().mockResolvedValue(true),
     readManagedChannelCategories: vi.fn(async (teamId: string) => ({
       kind: "unavailable",
       teamId,
