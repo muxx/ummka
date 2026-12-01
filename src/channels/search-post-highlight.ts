@@ -30,7 +30,9 @@ export function searchPostRanges(body: HTMLElement, pattern: RegExp) {
     if (!node.data.length) continue;
     const element = node.parentElement;
     const button = element?.closest("button");
-    const literal = button?.dataset.mentionLiteral;
+    const literal =
+      button?.dataset.mentionLiteral ??
+      element?.closest<HTMLElement>("[data-copy-mention]")?.dataset.copyMention;
     if (
       element?.closest("[hidden], [aria-hidden=true]") ||
       (button && literal === undefined)

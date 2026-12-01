@@ -24,7 +24,8 @@ function* localCandidates(handle: string) {
   if (handle.includes(":")) return;
   const base = handle.replace(/[._-]+$/u, "");
   if (!base || base.length > 64) return;
-  for (let end = Math.min(64, handle.length); end >= base.length; end--)
+  const shortest = base.length + Number(!!specialHandle(base));
+  for (let end = Math.min(64, handle.length); end >= shortest; end--)
     yield handle.slice(0, end);
 }
 
@@ -58,7 +59,6 @@ export function visibleMentionNames(posts: readonly object[]) {
   for (const post of posts) {
     if (!hasPublishedMessage(post) || !post.message.includes("@")) continue;
     for (const { handle } of mentions(publishedPostDocument(post))) {
-      if (specialHandle(handle.replace(/[._-]+$/u, ""))) continue;
       for (const name of localCandidates(handle)) {
         handles.add(handle);
         names.add(name);
@@ -90,7 +90,7 @@ export function publishedMentionTarget(
   group: (name: string) => Group | undefined,
   unmatched: (name: string) => boolean,
 ) {
-  const special = specialHandle(handle.replace(/[._-]+$/u, ""));
+  const special = specialHandle(handle);
   if (special) return { kind: "special", handle: special } as const;
   const candidates = [...localCandidates(handle)];
   for (const name of candidates) {
@@ -104,4 +104,6 @@ export function publishedMentionTarget(
     if (entry?.handle === name)
       return { kind: "group", handle: name, group: entry } as const;
   }
+  const trimmed = specialHandle(handle.replace(/[._-]+$/u, ""));
+  if (trimmed) return { kind: "special", handle: trimmed } as const;
 }
