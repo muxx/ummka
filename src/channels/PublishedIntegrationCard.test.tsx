@@ -232,6 +232,10 @@ test.each([false, true])(
       `> Build [details][report]\n[report]: ${target}`,
       `- Build [details][report]\n[report]: ${target}`,
       `<div>Build [details](${target})</div>`,
+      `<div>Build [details](${target})</div>\nDone`,
+      `Build [details][ report ]\n[ report ]: ${target}`,
+      `Build [details][report v1]\n[report v1]: ${target}\n[report  v1]: https://example.test/other`,
+      `- [x] [details](${target})\n- [ ] deploy`,
     ];
     const post = PostFromJSON({
       props: { attachments: titles.map((title) => ({ title })) },
@@ -249,11 +253,16 @@ test.each([false, true])(
       </PublishedLinkNavigation>,
     );
     const headings = screen.getAllByRole("heading");
-    expect(headings.map((node) => node.textContent)).toEqual([
+    const labels = [
       "Build details",
       "Build details",
       "<div>Build details</div>",
-    ]);
+      "<div>Build details</div> Done",
+      "Build details",
+      "Build details",
+      "[x] details [ ] deploy",
+    ];
+    expect(headings.map((node) => node.textContent)).toEqual(labels);
     for (const heading of headings)
       expect(
         within(heading)
@@ -261,7 +270,7 @@ test.each([false, true])(
           .getAttribute("href"),
       ).toBe(target);
     expect(headings[2].querySelector("div")).toBeNull();
-    const expected = "Build details Build details <div>Build details</div>";
+    const expected = labels.join(" ");
     expect(publishedPostSummary({ cards })).toBe(expected);
     expect(publishedPostSummary({ cards: threadCardExcerpts(post) })).toBe(
       expected,

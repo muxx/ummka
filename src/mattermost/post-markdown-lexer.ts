@@ -1,5 +1,5 @@
 import { decodeHTMLStrict } from "entities/decode";
-import { Lexer, Tokenizer, type Tokens } from "marked";
+import { Lexer, type Links, Tokenizer, type Tokens } from "marked";
 import { notificationBlockRules as mattermostBlockRules } from "../../vendor/mattermost-marked/block-rules.ts";
 import { headingInlineRules } from "../../vendor/mattermost-marked/heading-inline-rules.ts";
 
@@ -84,7 +84,9 @@ class CardHeadingTokenizer extends PostTokenizer {
 
   literalHtml(source: string): Tokens.Paragraph | undefined {
     if (this.rules.block.code.test(source)) return;
-    const html = mattermostBlockRules.html.exec(source);
+    const html =
+      mattermostBlockRules.html.exec(source) ??
+      this.rules.block.html.exec(source);
     if (!html) return;
     const raw = html[0];
     return {
@@ -111,9 +113,36 @@ class CardHeadingTokenizer extends PostTokenizer {
     const match = mattermostBlockRules.def.exec(source);
     if (!match) return;
     const [raw, label, href, title] = match;
-    const tag = label.replace(/\s+/gu, " ").toLowerCase();
+    const tag = label.toLowerCase();
     this.lexer.tokens.links[tag] = { href, title };
     return { type: "def", raw, tag, href, title };
+  }
+
+  override reflink(source: string, links: Links) {
+    const match =
+      this.rules.inline.reflink.exec(source) ??
+      this.rules.inline.nolink.exec(source);
+    if (!match) return;
+    // The pinned lookup collapses whitespace in a reference, but keeps its edges.
+    // Definitions retain their original spacing.
+    const tag = (match[2] || match[1]).replace(/\s+/gu, " ").toLowerCase();
+    const definition = links[tag];
+    if (!definition)
+      return { type: "text" as const, raw: source[0], text: source[0] };
+    const prior = this.lexer.state.inLink;
+    this.lexer.state.inLink = true;
+    try {
+      return {
+        type: match[0].startsWith("!") ? ("image" as const) : ("link" as const),
+        raw: match[0],
+        text: match[1],
+        href: definition.href,
+        title: definition.title ?? null,
+        tokens: this.lexer.inlineTokens(match[1]),
+      };
+    } finally {
+      this.lexer.state.inLink = prior;
+    }
   }
 
   override del(source: string): Tokens.Del | undefined {
@@ -156,6 +185,8 @@ export function lexPostHeading(message: string) {
       ],
     },
   });
+  // LinkOnlyRenderer keeps task markers as authored list text.
+  tokenizer.rules.other = { ...tokenizer.rules.other, listIsTask: /(?!)/u };
   tokenizer.rules.block = {
     ...tokenizer.rules.block,
     paragraph: mattermostBlockRules.paragraph,
