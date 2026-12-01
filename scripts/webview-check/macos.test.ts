@@ -174,6 +174,31 @@ test("a completed browser operation clears its deadline", async (t) => {
   t.mock.timers.tick(100);
 });
 
+test("a multi-screen Back journey can outlast a single step and still has a deadline", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { __TAURI_INTERNALS__: { invoke: async () => {} } },
+  });
+  t.after(() => Reflect.deleteProperty(globalThis, "window"));
+  const receipt = new Promise<string>((resolve) =>
+    setTimeout(() => resolve("directory"), 45_000),
+  );
+  const journey = fixtureStep("browser-workspace-back", () => receipt, 90_000);
+  t.mock.timers.tick(45_000);
+  assert.equal(await journey, "directory");
+  const failed = assert.rejects(
+    fixtureStep(
+      "browser-workspace-back",
+      () => new Promise<never>(() => {}),
+      90_000,
+    ),
+    /browser-workspace-back: Fixture timed out waiting for browser-workspace-back/u,
+  );
+  t.mock.timers.tick(90_000);
+  await failed;
+});
+
 test("a stuck trace uses the same deadline as its browser step", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   Object.defineProperty(globalThis, "window", {

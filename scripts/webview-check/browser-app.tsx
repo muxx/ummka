@@ -934,8 +934,11 @@ export async function checkBrowserApp(server: string, controlPort: string) {
       "browser-workspace",
       () => checkBrowserWorkspace(host, server, controlPort),
     );
-    await fixtureStep("browser-workspace-back", () =>
-      verifyWorkspaceBack(host, controlPort, townActions, townDraft),
+    // This journey drives the native Back button across a sequence of screens.
+    await fixtureStep(
+      "browser-workspace-back",
+      () => verifyWorkspaceBack(host, controlPort, townActions, townDraft),
+      90_000,
     );
     await fixtureStep("browser-thread-reply", () =>
       checkThreadReply(host, townActions, townDraft, server, controlPort),
