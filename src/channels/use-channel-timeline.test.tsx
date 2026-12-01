@@ -879,44 +879,53 @@ test("an outgoing row anchors scrolling without being queried as a published pos
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
 });
 
-test("an anchored channel keeps its 200 rows after a newer boundary appears", async () => {
-  const native = account();
-  const rows = Array.from({ length: 202 }, (_, index) => ({
-    ...root,
-    id: `m${index.toString(36).padStart(25, "0")}`,
-    createAt: 100 + index,
-  }));
-  let stored = rows.slice(0, 60);
-  native.readChannelWindow.mockImplementation(async (query) => {
-    if (query.kind === "latest")
-      return end(...stored.slice(-query.limit).reverse());
-    if (query.kind !== "around") throw Error("Unexpected anchor query");
-    expect(query.postId).toBe(rows[0].id);
-    expect(1 + query.newer + query.older).toBeLessThanOrEqual(200);
-    const next = stored[query.newer + 1];
-    return {
-      ...end(...stored.slice(0, query.newer + 1).reverse()),
-      newer: next ? { kind: "more", postId: next.id } : { kind: "end" },
-    };
-  });
-  const view = open(native, { online: false });
-  await waitFor(() => expect(view.result.current.page?.posts).toHaveLength(60));
-  view.result.current.viewport.current = viewport([rows[0].id]);
-  native.readChannelWindow.mockClear();
-  for (const available of [120, 180, 201, 202]) {
-    stored = rows.slice(0, available);
-    await act(async () => native.notify(channelId));
-    const mounted = rows.slice(0, Math.min(available, 200)).reverse();
-    expect(view.result.current.page?.posts.map(({ id }) => id)).toEqual(
-      mounted.map(({ id }) => id),
+test.each([0, 30])(
+  "an anchored channel retains mounted history on both sides (older rows: %i)",
+  async (anchor) => {
+    const native = account();
+    const rows = Array.from({ length: 202 }, (_, index) => ({
+      ...root,
+      id: `m${index.toString(36).padStart(25, "0")}`,
+      createAt: 100 + index,
+    }));
+    let stored = rows.slice(0, 60);
+    native.readChannelWindow.mockImplementation(async (query) => {
+      if (query.kind === "latest")
+        return end(...stored.slice(-query.limit).reverse());
+      if (query.kind !== "around") throw Error("Unexpected anchor query");
+      expect(query.postId).toBe(rows[anchor].id);
+      expect(1 + query.newer + query.older).toBeLessThanOrEqual(200);
+      const next = stored[anchor + query.newer + 1];
+      return {
+        ...end(
+          ...stored
+            .slice(Math.max(0, anchor - query.older), anchor + query.newer + 1)
+            .reverse(),
+        ),
+        newer: next ? { kind: "more", postId: next.id } : { kind: "end" },
+      };
+    });
+    const view = open(native, { online: false });
+    await waitFor(() =>
+      expect(view.result.current.page?.posts).toHaveLength(60),
     );
-    expect(view.result.current.page?.newer.kind).toBe(
-      available > 200 ? "more" : "end",
-    );
-  }
-  expect(native.readChannelWindow).toHaveBeenCalledTimes(4);
-  expect(native.refreshChannelHistory).not.toHaveBeenCalled();
-});
+    view.result.current.viewport.current = viewport([rows[anchor].id]);
+    native.readChannelWindow.mockClear();
+    for (const available of [120, 176, 176, 201, 202]) {
+      stored = rows.slice(0, available);
+      await act(async () => native.notify(channelId));
+      const mounted = rows.slice(0, Math.min(available, 200)).reverse();
+      expect(view.result.current.page?.posts.map(({ id }) => id)).toEqual(
+        mounted.map(({ id }) => id),
+      );
+      expect(view.result.current.page?.newer.kind).toBe(
+        available > mounted.length ? "more" : "end",
+      );
+    }
+    expect(native.readChannelWindow).toHaveBeenCalledTimes(5);
+    expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+  },
+);
 
 test("an edge of an older slice retains the next visible surviving post; losing every row requires explicit navigation", async () => {
   const native = account();

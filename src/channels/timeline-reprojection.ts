@@ -29,17 +29,19 @@ export async function readCommittedTimeline(
     const present = previous?.posts.findIndex((row) => row.id === postId) ?? -1;
     const visible = position.length - index - 1;
     const incoming = previous?.newer.kind === "end" ? channelPageSize : 0;
+    const mountedOlder =
+      previous && present >= 0 ? previous.posts.length - present - 1 : 0;
+    const capacity = localHistoryWindowLimit - 1;
+    // Keep both sides of the mounted window before allocating space to arrivals.
+    const olderToKeep = Math.min(mountedOlder, Math.max(0, capacity - visible));
     const forward = Math.max(visible, present) + incoming;
-    const newer = Math.min(
-      localHistoryWindowLimit - 1,
-      Math.max(half, forward),
-    );
+    const newer = Math.min(capacity - olderToKeep, Math.max(half, forward));
     const page = await account.readChannelWindow({
       ...scope,
       kind: "around",
       postId,
       newer,
-      older: Math.min(half, localHistoryWindowLimit - 1 - newer),
+      older: Math.min(Math.max(half, mountedOlder), capacity - newer),
     });
     if (
       page?.posts.some(
