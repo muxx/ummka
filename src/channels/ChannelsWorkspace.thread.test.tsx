@@ -151,6 +151,7 @@ function mount(
     direct?: "D" | "G";
     directProfile?: ReturnType<typeof channelProfile>;
     additionalProfiles?: ReturnType<typeof channelProfile>[];
+    additionalPosts?: readonly LocalPost[];
     secondAuthor?: string;
     rootAuthor?: string;
     pending?: PendingPost;
@@ -241,6 +242,7 @@ function mount(
       rootId: null,
       messageSource: null,
     });
+  rows.push(...(options.additionalPosts ?? []));
   const { message: replyMessage, attachments: replyFiles } =
     options.contents ?? {};
   const redactedFileCount = replyFiles?.redactedFileCount;
@@ -2028,6 +2030,16 @@ function holdSave(account: ReturnType<typeof mount>) {
 }
 
 test("the saved item keeps keyboard focus while the first account answer arrives", async () => {
+  const measure = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (!this.classList.contains("post-actions-save"))
+        return measure.call(this);
+      const detail = this.querySelector("small")?.textContent;
+      const height = detail?.includes("refused") ? 70 : detail ? 58 : 35;
+      return new DOMRect(100, 100, 260, height);
+    },
+  );
   const account = mount(true, true, { savedReading: true });
   const opener = await rowActions(root.message);
   fireEvent.click(opener);
@@ -2035,6 +2047,7 @@ test("the saved item keeps keyboard focus while the first account answer arrives
   const button = menu.getByRole("button", { name: "Save" });
   button.focus();
   expect(button.getAttribute("aria-disabled")).toBe("true");
+  expect(button.style.minBlockSize).toBe("58px");
   expect(menu.getByText("Loading saved messages…")).toBeTruthy();
   expect(fireEvent.keyDown(button, { key: "Enter" })).toBe(false);
   act(() => {
@@ -2053,11 +2066,21 @@ test("the saved item keeps keyboard focus while the first account answer arrives
     });
   });
   expect(menu.getByRole("button", { name: "Remove from Saved" })).toBe(button);
+  expect(button.style.minBlockSize).toBe("70px");
+  expect(button.hasAttribute("aria-describedby")).toBe(false);
   expect(button.hasAttribute("aria-disabled")).toBe(false);
   expect(document.activeElement).toBe(button);
   expect(menu.getByRole("status").textContent).toBe("Remove from Saved");
   expect(fireEvent.keyDown(button, { key: "Enter", repeat: true })).toBe(false);
   expect(account.writeSavedPost).not.toHaveBeenCalled();
+  fireEvent.keyDown(window, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+  fireEvent.click(opener);
+  const reopened = (await savingMenu()).getByRole("button", {
+    name: "Remove from Saved",
+  });
+  expect(reopened).not.toBe(button);
+  expect(reopened.style.minBlockSize).toBe("");
 });
 
 test("holding Enter on Save leaves the restored menu opener idle until release", async () => {
@@ -4630,6 +4653,54 @@ function fixtureReaction(
   };
 }
 
+test.each([
+  { total: 32, known: 32, duplicate: true, more: 0 },
+  { total: 33, known: 33, duplicate: false, more: 1 },
+  { total: 33, known: 31, duplicate: true, more: 2 },
+])(
+  "the reaction hint shows up to 32 names out of $total unique participants",
+  async ({ total, known, duplicate, more }) => {
+    const people = Array.from({ length: total }, (_, index) =>
+      channelProfile({
+        id: `participant${index}`.padEnd(26, "a"),
+        username: `actor-${index + 1}`,
+        firstName: index < 2 ? "Shared name" : `Participant ${index + 1}`,
+      }),
+    );
+    const rows = people.map((person) =>
+      fixtureReaction(root.id, "wave", person.id),
+    );
+    if (duplicate) rows.unshift(rows[0]);
+    mount(true, true, {
+      directoryPermissions: ["add_reaction", "remove_reaction"],
+      reactions: rows,
+      directProfile: people[0],
+      additionalProfiles: people.slice(1, known),
+      additionalPosts: people.map((person, index) => ({
+        ...root,
+        id: `participantpost${index}`.padEnd(26, "a"),
+        userId: person.id,
+        createAt: root.createAt - index - 1,
+        message: `Cached author ${index + 1}`,
+        messageSource: null,
+        rootId: null,
+      })),
+    });
+    const badge = await screen.findByRole("button", {
+      name: /^Reaction wave,/,
+    });
+    const visible = people
+      .slice(0, Math.min(known, 32))
+      .map((person) => person.firstName);
+    const expected = more
+      ? `${visible.join(", ")} and ${more} more`
+      : new Intl.ListFormat("en").format(visible);
+    await waitFor(() =>
+      expect(badge.getAttribute("data-tooltip")).toBe(expected),
+    );
+  },
+);
+
 test("a sole optimistic removal moves focus to an available action and keeps exact names", async () => {
   const eyes = fixtureReaction(root.id, "eyes");
   const alias = fixtureReaction(root.id, "thumbsup", foreign);
@@ -5098,6 +5169,40 @@ test("a visible archived counter opens the list without making a write", async (
   expect(people.queryByText("You")).toBeNull();
   expect(account.readPostReactions).not.toHaveBeenCalled();
   expect(account.addOwnReaction).not.toHaveBeenCalled();
+});
+
+test("releasing the long press cannot select the person underneath it", async () => {
+  const first = channelProfile({
+    id: foreign,
+    username: "first",
+    firstName: "First name",
+  });
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    directProfile: first,
+    rootAuthor: foreign,
+    reactions: [fixtureReaction(root.id, "heart", foreign)],
+  });
+  const badge = await screen.findByRole("button", { name: /^Reaction heart,/ });
+  const touch = { pointerType: "touch", pointerId: 7, isPrimary: true };
+  fireEvent.pointerDown(badge, touch);
+  const dialog = await screen.findByRole("dialog", {
+    name: "Reaction participants",
+  });
+  fireEvent.pointerUp(badge, touch);
+  const participant = within(dialog).getByRole("button", {
+    name: /First name/,
+  });
+  fireEvent.click(participant, { detail: 1 });
+  expect(dialog.getAttribute("aria-label")).toBe("Reaction participants");
+  expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+  expect(account.addOwnReaction).not.toHaveBeenCalled();
+  expect(account.removeOwnReaction).not.toHaveBeenCalled();
+
+  fireEvent.pointerDown(participant, { ...touch, pointerId: 8 });
+  fireEvent.pointerUp(participant, { ...touch, pointerId: 8 });
+  fireEvent.click(participant, { detail: 1 });
+  expect(await screen.findByRole("dialog", { name: "Profile" })).toBeTruthy();
 });
 
 test("the participant card selects an exact ID, returns to a neighbor, and opens that person's conversation", async () => {
