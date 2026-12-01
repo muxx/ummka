@@ -56,9 +56,20 @@ const expectedReplay: {
     audience: noAudience,
     notification: { ...noFiles, senderName: "@sender", ...metadata },
   })),
-  ...Array.from({ length: 26 }, (_, index) => ({
+  {
+    kind: "created",
+    id: 15,
+    audience: noAudience,
+    notification: {
+      ...noFiles,
+      channelKind: "O",
+      channelDisplayName: "Releases",
+      senderName: "@webhook-owner",
+    },
+  },
+  ...Array.from({ length: 25 }, (_, index) => ({
     kind: "edited" as const,
-    id: index + 15,
+    id: index + 16,
   })),
 ];
 type Write = { kind: "applied" | "superseded" };

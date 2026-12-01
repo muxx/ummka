@@ -134,7 +134,19 @@ export function windowEventsFixture() {
                 ...details,
               });
             }),
-            ...Array.from({ length: 26 }, (_, index) => post(index + 15)),
+            post(
+              15,
+              "posted",
+              15,
+              {
+                channel_type: "O",
+                channel_display_name: "Releases",
+                sender_name: "@webhook-owner",
+              },
+              undefined,
+              { from_webhook: "true" },
+            ),
+            ...Array.from({ length: 25 }, (_, index) => post(index + 16)),
             Buffer.from([0x88, 2, 0x03, 0xe8]),
           ]),
         );
