@@ -1,6 +1,7 @@
 import { decodeHTMLStrict } from "entities/decode";
 import type { MarkedToken, Token, Tokens } from "marked";
 import {
+  emojiShortcodePattern,
   lexPostHeading,
   lexPostMarkdown,
 } from "../mattermost/post-markdown-lexer.ts";
@@ -40,10 +41,12 @@ export type PublishedBlock =
       items: { taskMarker: string | null; blocks: PublishedBlock[] }[];
     };
 
-// Match the complete authored candidate, including the 12.1 remote syntax.
-// Check the visible continuation afterwards so a failed boundary cannot shorten it.
-const authoredPattern =
-  /(?<!\w):([\w+-]+):(?!\w)|@([A-Za-z0-9._-]+(?::[A-Za-z0-9._-]+)?)/gu;
+// Keep the full 12.1 remote handle until its visible boundary is checked.
+const authoredMention = /@([A-Za-z0-9._-]+(?::[A-Za-z0-9._-]+)?)/u;
+const authoredPattern = new RegExp(
+  `${emojiShortcodePattern.source}|${authoredMention.source}`,
+  "gu",
+);
 
 const emphasisKinds = {
   strong: "strong",

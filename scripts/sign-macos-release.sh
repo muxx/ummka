@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+: "${APPLE_CERTIFICATE:?Set the APPLE_CERTIFICATE secret}"
+: "${APPLE_CERTIFICATE_PASSWORD:?Set the APPLE_CERTIFICATE_PASSWORD secret}"
+: "${APPLE_SIGNING_IDENTITY:?Set the APPLE_SIGNING_IDENTITY secret}"
+: "${APPLE_API_ISSUER:?Set the APPLE_API_ISSUER secret}"
+: "${APPLE_API_KEY:?Set the APPLE_API_KEY secret}"
+: "${APPLE_API_PRIVATE_KEY:?Set the APPLE_API_PRIVATE_KEY secret}"
+if [[ "$APPLE_SIGNING_IDENTITY" != 'Developer ID Application:'* ]]; then
+    echo 'Expected a Developer ID Application signing identity.' >&2
+    exit 1
+fi
+
+scratch=$(mktemp -d "${RUNNER_TEMP:?}/ummka-signing.XXXXXXXX")
+keychain="$scratch/release.keychain-db"
+certificate="$scratch/release.p12"
+intermediate="$scratch/DeveloperIDG2CA.cer"
+export APPLE_API_KEY_PATH="$scratch/notary.p8"
+
+original_keychains=$(security list-keychains -d user)
+keychains=()
+while IFS= read -r entry; do
+    if [[ $entry =~ \"(.*)\" ]]; then
+        keychains+=("${BASH_REMATCH[1]}")
+    fi
+done <<< "$original_keychains"
+cleanup() {
+    local status=$?
+    rm -f "$certificate" "$intermediate" "$APPLE_API_KEY_PATH" || status=1
+    if [[ -f "$keychain" ]]; then
+        security list-keychains -d user -s ${keychains[@]+"${keychains[@]}"} || status=1
+        security delete-keychain "$keychain" || status=1
+    fi
+    rmdir "$scratch" || status=1
+    exit "$status"
+}
+trap cleanup EXIT
+
+curl -fsSL --retry 3 -o "$intermediate" 'https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer'
+printf '%s  %s\n' 'f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a' "$intermediate" |
+    shasum -a 256 -c -
+printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$certificate"
+printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$APPLE_API_KEY_PATH"
+
+keychain_password=$(openssl rand -hex 32)
+security create-keychain -p "$keychain_password" "$keychain"
+security set-keychain-settings -lut 21600 "$keychain"
+security unlock-keychain -p "$keychain_password" "$keychain"
+security import "$certificate" -P "$APPLE_CERTIFICATE_PASSWORD" \
+    -t cert -f pkcs12 -T /usr/bin/codesign -k "$keychain"
+security add-certificates -k "$keychain" "$intermediate"
+security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain"
+security list-keychains -d user -s "$keychain" ${keychains[@]+"${keychains[@]}"}
+rm "$certificate"
+unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_PRIVATE_KEY keychain_password
+
+identities=$(security find-identity -v -p codesigning "$keychain")
+if [[ "$identities" != *"\"$APPLE_SIGNING_IDENTITY\""* ]]; then
+    echo 'The temporary keychain has no valid identity matching APPLE_SIGNING_IDENTITY.' >&2
+    exit 1
+fi
+
+npm run tauri -- bundle --bundles app

@@ -12,5 +12,5 @@ export const notificationBlockRules = {
   list: /^( *)((?:[*+-]|\d+\.)) [\s\S]+?(?:\n+(?=\1?(?:[-*_] *){3,}(?:\n+|$))|\n+(?= *\[([^\]]+)\]: *<?((?:\w*?:(?:\/\/)?|\/|#)[^\s>]+)>?(?: +["(]([^\n]+)[")])? *(?:\n+|$))|\n{2,}(?! )(?!\1(?:[*+-]|\d+\.) )\n*|\s*$)/,
   // Published GFM accepts both ordered markers. Resolve standalone definitions
   // after classifying the nested block that owns the line.
-  listSpan: /^( *)((?:[*+-]|\d+[.)]))(?= |\n|$)[\s\S]+?(?:\n+(?=\1?(?:[-*_] *){3,}(?:\n+|$))|\n{2,}(?! )(?!\1(?:[*+-]|\d+[.)])(?: |\n|$))\n*|\s*$)/,
+  listSpan: /^( *)((?:[*+-]|\d+[.)]))(?=[ \t]|\n|$)[\s\S]+?(?:\n+(?=\1?(?:[-*_] *){3,}(?:\n+|$))|\n{2,}(?![ \t])(?!\1(?:[*+-]|\d+[.)])(?:[ \t]|\n|$))\n*|\s*$)/,
 };
