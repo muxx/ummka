@@ -64,6 +64,11 @@ fn populated(root: &Path, version: usize) -> HistoryDatabase {
                 [ALICE, BOB],
             )?;
         }
+        if version >= 58 {
+            let mixed = "mmmmmmmmmmmmmmmmmmmmmmmmmm";
+            tx.execute("INSERT INTO channel_profile(id,username,first_name,last_name,nickname,position,update_at,is_bot,is_guest,remote_username,name_observation) VALUES (?1,'mixed-alias','Current','','','Previous',100,1,0,'',30)",[mixed])?;
+            tx.execute("INSERT INTO channel_profile_visibility(id,granted_observation,denied_observation) VALUES (?1,30,20)",[mixed])?;
+        }
         if version >= 59 {
             tx.execute("INSERT INTO pending_recent_schedule(owner,scheduled_at,updated_at,phase) VALUES (1,?1,81,1)", [PENDING])?;
         }
@@ -143,6 +148,12 @@ fn verify_populated(root: &Path, source: usize) {
         assert_eq!(bot.as_deref(), (source >= 56).then_some("native fixture"));
         let manual: Option<i64> = tx.query_row("SELECT manual_selected_at FROM schedule_attempt WHERE id=?1", [ATTEMPT], |r| r.get(0))?;
         assert_eq!(manual, (source >= 57).then_some(31));
+        let stamp: Option<i64> = tx.query_row("SELECT name_observation FROM channel_profile WHERE id=?1",[ALICE],|r|r.get(0))?;
+        assert_eq!(stamp,None);
+        let mixed: i64 = tx.query_row("SELECT count(*) FROM channel_profile WHERE username='mixed-alias'",[],|r|r.get(0))?;
+        assert_eq!(mixed,0);
+        let barrier: i64 = tx.query_row("SELECT count(*) FROM channel_profile_visibility WHERE granted_observation=30 AND denied_observation=20",[],|r|r.get(0))?;
+        assert_eq!(barrier, i64::from(source >= 58));
         let visible: i64 = tx.query_row("SELECT count(*) FROM channel_profile_visibility WHERE (granted_observation=11 AND denied_observation=0) OR (granted_observation=0 AND denied_observation=21)", [], |r| r.get(0))?;
         assert_eq!(visible, if source >= 58 { 2 } else { 0 });
         let pending: i64 = tx.query_row("SELECT count(*) FROM pending_recent_schedule WHERE scheduled_at=?1 AND updated_at=81 AND phase=1", [PENDING], |r| r.get(0))?;
@@ -168,22 +179,15 @@ fn shared_formats_populated_55_through_62_upgrade_and_reject_all_older_openers()
         let owner = original.restore(&alice).unwrap();
         {
             let mut current = HistoryDatabase::open(root.path(), SITE).unwrap();
-            assert_eq!(current.version, 62);
+            assert_eq!(current.version, 63);
             assert!(current.restore(&alice).unwrap() == owner);
         }
-        let attached = original.read(&owner, |_| Ok(()));
-        assert_eq!(
-            attached,
-            if source < 62 {
-                Err(HistoryError::UnsupportedSchema)
-            } else {
-                Ok(())
-            }
-        );
+        assert_eq!(original.read(&owner, |_| Ok(())), Err(HistoryError::UnsupportedSchema));
+        assert_eq!(original.write(&owner, |tx| tx.execute("DELETE FROM channel_profile", [])), Err(HistoryError::UnsupportedSchema));
         drop(original);
         let path = root.path().join("history").join(filename(SITE));
         let before = fs::read(&path).unwrap();
-        for reader in 55..=61 {
+        for reader in 55..=62 {
             assert_eq!(
                 HistoryDatabase::open_with(root.path(), SITE, &MIGRATIONS[..reader]).err(),
                 Some(HistoryError::UnsupportedSchema),
@@ -193,7 +197,7 @@ fn shared_formats_populated_55_through_62_upgrade_and_reject_all_older_openers()
         assert_eq!(fs::read(path).unwrap(), before);
         verify_populated(root.path(), source);
         println!(
-            "v{source} -> 62: populated and owner intact, cached reads work, all 7 older openers reject without modifying the DB"
+            "v{source} -> 63: populated and owner intact, cached reads work, all 8 older openers reject without modifying the DB"
         );
     }
 }
