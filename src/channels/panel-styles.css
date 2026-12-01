@@ -17,6 +17,13 @@
     --panel-secondary-line: 1.125rem;
   }
 }
+.panel-column {
+  --panel-column-inset: clamp(14px, 3cqi, 40px);
+  box-sizing: border-box;
+  width: min(100%, 880px);
+  margin-inline: auto;
+  padding-inline: var(--panel-column-inset);
+}
 .panel-heading .panel-heading__title {
   font-size: var(--panel-heading-size);
   line-height: var(--panel-heading-line);

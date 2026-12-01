@@ -336,20 +336,24 @@ function Badge({
   const consumed = useRef(false);
   const node = useRef<HTMLButtonElement>(null);
   const current = useRef(scope.isCurrent);
-  const names = (post.reactions ?? empty)
-    .filter((row) => row.emojiName === name && row.userId !== scope.userId)
-    .flatMap((row) => scope.participant(row.userId)?.name ?? []);
+  const actors = new Set(
+    (post.reactions ?? empty)
+      .filter((row) => row.emojiName === name && row.userId !== scope.userId)
+      .map((row) => row.userId),
+  );
+  const names = [...actors].flatMap((id) => scope.participant(id)?.name || []);
   if (own) names.unshift(scope.text.you);
-  const otherCount = count - names.length;
+  const totalParticipants = actors.size + Number(own);
+  const otherCount = totalParticipants - names.length;
   const people = [
     ...names,
     ...(otherCount ? [scope.text.others(otherCount)] : []),
   ].join(", ");
   const label = scope.text.reaction(name, count, people);
-  const visibleNames = names.slice(0, 3);
-  const remaining = count - visibleNames.length;
+  const visibleNames = names.slice(0, 32);
+  const remaining = totalParticipants - visibleNames.length;
   const participantHint = !visibleNames.length
-    ? scope.text.participantCount(count)
+    ? scope.text.participantCount(totalParticipants)
     : remaining > 0
       ? `${visibleNames.join(", ")} ${scope.text.andOthers(remaining)}`
       : participantLists[scope.language].format(visibleNames);
@@ -799,6 +803,7 @@ function ReactionPeople({
   const scroll = useRef<HTMLDivElement>(null);
   const profileBack = useRef<HTMLButtonElement>(null);
   const selectedTab = useRef<HTMLButtonElement>(null);
+  const pressedInDialog = useRef(false);
   const returnTo = useRef<{
     id: string;
     name: string | undefined;
@@ -955,6 +960,15 @@ function ReactionPeople({
           : "post-reaction-people"
       }
       aria-label={profile ? scope.text.profile : scope.text.participants}
+      onPointerDownCapture={() => {
+        pressedInDialog.current = true;
+      }}
+      onClickCapture={(event) => {
+        // The touch that opened the list may release over a new control.
+        if (event.detail === 0 || pressedInDialog.current) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
       onCancel={(event) => {
         event.preventDefault();
         back();

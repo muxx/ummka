@@ -27,6 +27,8 @@ pub mod sessions;
 #[cfg(any(target_os = "macos", target_os = "android"))]
 pub use rest_ipc::draft_files;
 mod system_presentation;
+#[cfg(any(feature = "webview-check", test))]
+mod webview_check_output;
 #[cfg(target_os = "macos")]
 mod window_chrome;
 
@@ -385,7 +387,9 @@ pub fn run() {
             sessions::AccountSessions::for_application(config.config().identifier.clone());
         rest_ipc::seed_check_sessions(&sessions, port)
             .expect("cannot seed isolated credential store");
-        println!("UMMKA_WEBVIEW_CHECK credentials-seeded");
+        if webview_check_output::receipt(format_args!("credentials-seeded")).is_err() {
+            std::process::exit(1);
+        }
         return;
     }
     #[cfg(all(feature = "webview-check", target_os = "macos"))]

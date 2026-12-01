@@ -448,8 +448,8 @@ pub(crate) fn trace_webview_check(step: &str, finished: bool) -> Result<(), &'st
         return Err("invalid fixture step");
     }
     let phase = if finished { "completed" } else { "started" };
-    println!("UMMKA_WEBVIEW_STEP {phase} {step}");
-    Ok(())
+    crate::webview_check_output::stdout_line(format_args!("UMMKA_WEBVIEW_STEP {phase} {step}"))
+        .map_err(|_| "fixture progress could not be written")
 }
 
 #[cfg(all(
@@ -460,6 +460,8 @@ mod original_restart_check;
 
 #[cfg(feature = "webview-check")]
 pub(crate) fn report_check<R: Runtime>(webview: &Webview<R>, url: &tauri::Url) {
+    use crate::webview_check_output::finish;
+
     let local = match (url.scheme(), url.host_str()) {
         ("tauri", Some("localhost")) => !cfg!(target_os = "android"),
         ("http", Some("tauri.localhost")) => cfg!(target_os = "android"),
@@ -470,8 +472,11 @@ pub(crate) fn report_check<R: Runtime>(webview: &Webview<R>, url: &tauri::Url) {
         if url.query() == Some("file-export")
             && std::env::var_os("UMMKA_CHECK_FILE_EXPORT").is_some()
         {
-            println!("UMMKA_WEBVIEW_CHECK file-export");
-            webview.app_handle().exit(0);
+            finish(
+                |status| webview.app_handle().exit(status),
+                format_args!("file-export"),
+                None,
+            );
             return;
         }
         if let Some(
@@ -494,9 +499,11 @@ pub(crate) fn report_check<R: Runtime>(webview: &Webview<R>, url: &tauri::Url) {
                 original_restart_check::finish_restart(webview);
                 return;
             }
-            println!("UMMKA_WEBVIEW_CHECK {phase}");
-            #[cfg(not(target_os = "android"))]
-            webview.app_handle().exit(0);
+            finish(
+                |status| webview.app_handle().exit(status),
+                format_args!("{phase}"),
+                None,
+            );
             return;
         }
         #[cfg(target_os = "android")]
@@ -515,18 +522,20 @@ pub(crate) fn report_check<R: Runtime>(webview: &Webview<R>, url: &tauri::Url) {
             original_restart_check::finish_online(webview);
             return;
         }
-        println!(
-            "UMMKA_WEBVIEW_CHECK {}",
-            if passed { "PASS" } else { "FAIL" }
-        );
-        if !passed {
-            eprintln!(
-                "WebView check stopped at {}",
-                url.query().unwrap_or("missing result")
+        if passed {
+            finish(
+                |status| webview.app_handle().exit(status),
+                format_args!("PASS"),
+                None,
+            );
+        } else {
+            let failure = url.query().unwrap_or("missing result");
+            finish(
+                |status| webview.app_handle().exit(status),
+                format_args!("FAIL"),
+                Some(format_args!("WebView check stopped at {failure}")),
             );
         }
-        #[cfg(not(target_os = "android"))]
-        webview.app_handle().exit(i32::from(!passed));
     }
 }
 

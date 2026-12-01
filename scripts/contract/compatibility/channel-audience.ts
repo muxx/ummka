@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { readOwnMentionGroups } from "../../../src/mattermost/mention-group-reads.ts";
 import {
   ChannelsApi,
   Configuration,
   GroupsApi,
   ResponseError,
+  SystemApi,
 } from "../../../vendor/mattermost/index.js";
 
 export async function checkChannelAudience(
@@ -34,20 +36,45 @@ export async function checkChannelAudience(
     (await groupFailure.json()).id,
     "api.channel.channel_member_counts_by_group.license.error",
   );
-  for (const [credentials, status, code] of [
-    [
-      new Configuration({ basePath: base }),
-      401,
-      "api.context.session_expired.app_error",
-    ],
-    [
-      new Configuration({ basePath: base, accessToken: reader.token }),
-      501,
-      "api.license_error",
-    ],
+  const license = await new SystemApi(
+    new Configuration({ basePath: base, accessToken: reader.token }),
+  ).getClientLicenseRaw({ format: "old" });
+  assert.equal((await license.raw.json()).IsLicensed, "false");
+  for (const [accessToken, status, code] of [
+    [undefined, 401, "api.context.session_expired.app_error"],
+    [reader.token, 501, "api.license_error"],
   ] as const) {
-    const groups = new GroupsApi(credentials);
+    const groups = new GroupsApi(
+      new Configuration({ basePath: base, accessToken }),
+    );
+    let membershipReads = 0;
+    // The licence gate responds before filtering. Check the URL the SDK is
+    // about to send, then let that same request reach the stock server.
+    const membership = new Configuration({
+      basePath: base,
+      accessToken,
+      middleware: [
+        {
+          async pre({ url, init }) {
+            const request = new URL(url);
+            assert.equal(
+              request.origin + request.pathname,
+              `${base}/api/v4/groups`,
+            );
+            assert.equal(init.method, "GET");
+            assert.deepEqual([...request.searchParams].sort(), [
+              ["filter_allow_reference", "true"],
+              ["filter_has_member", reader.id],
+              ["page", "0"],
+              ["per_page", "0"],
+            ]);
+            membershipReads++;
+          },
+        },
+      ],
+    });
     for (const request of [
+      () => readOwnMentionGroups(membership, reader.id),
       () =>
         groups.getGroups({
           q: "qa",
@@ -78,6 +105,7 @@ export async function checkChannelAudience(
       assert.equal(failure.status, status);
       assert.equal((await failure.json()).id, code);
     }
+    assert.equal(membershipReads, 1);
   }
   const baseline = {
     channelId: dm.id,

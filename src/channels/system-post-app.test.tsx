@@ -4214,7 +4214,11 @@ test("confirming a normal channel requires its own visible history pane", async 
   expect(acks).toEqual([]);
   feed.dataset.channelId = design;
   fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
-  const appearance = await screen.findByRole("dialog");
+  // The dialog loads on demand. Keep its import outside the DOM query deadline.
+  await act(async () => {
+    await import("../appearance/AppearanceDialog.tsx");
+  });
+  const appearance = await screen.findByRole("dialog", { name: "Appearance" });
   await wake();
   expect(acks).toEqual([]);
   fireEvent(appearance, new Event("cancel", { cancelable: true }));

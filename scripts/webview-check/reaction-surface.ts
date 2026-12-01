@@ -1,0 +1,422 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { createServer } from "vite";
+
+type Point = { x: number; y: number };
+type RGB = [number, number, number];
+
+async function waitFor<T>(read: () => T | Promise<T>, description: string) {
+  const end = Date.now() + 8_000;
+  while (Date.now() < end) {
+    const result = await read();
+    if (result) return result;
+    await delay(25);
+  }
+  throw Error(`Missing ${description}`);
+}
+
+function connection(socket: WebSocket) {
+  let nextId = 0;
+  return function command<T = unknown>(method: string, params = {}) {
+    const id = ++nextId;
+    return new Promise<T>((resolve, reject) => {
+      const receive = (event: MessageEvent<string>) => {
+        const reply = JSON.parse(event.data);
+        if (reply.id !== id) return;
+        clearTimeout(timeout);
+        socket.removeEventListener("message", receive);
+        if (reply.error) reject(Error(`${method}: ${reply.error.message}`));
+        else resolve(reply.result);
+      };
+      const timeout = setTimeout(() => {
+        socket.removeEventListener("message", receive);
+        reject(Error(`${method} did not complete`));
+      }, 8_000);
+      socket.addEventListener("message", receive);
+      socket.send(JSON.stringify({ id, method, params }));
+    });
+  };
+}
+
+function color(actual: RGB, expected: RGB, label: string) {
+  assert.ok(
+    actual.every((channel, index) => Math.abs(channel - expected[index]) <= 1),
+    `${label}: got RGB ${actual}, expected RGB ${expected}`,
+  );
+}
+
+function readableCount(foreground: string, background: RGB, label: string) {
+  const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/u.exec(foreground);
+  assert.ok(rgb, `Unexpected count foreground: ${foreground}`);
+  const linear = (component: number) => {
+    const channel = component / 255;
+    return channel <= 0.04045
+      ? channel / 12.92
+      : ((channel + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = ([r, g, b]: RGB) =>
+    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+  const text = luminance([Number(rgb[1]), Number(rgb[2]), Number(rgb[3])]);
+  const fill = luminance(background);
+  const ratio = (Math.max(text, fill) + 0.05) / (Math.min(text, fill) + 0.05);
+  assert.ok(ratio >= 4.5, `${label}: count contrast ${ratio.toFixed(2)}:1`);
+  return ratio.toFixed(2);
+}
+
+const browser = process.env.CHROME_BIN;
+assert.ok(browser, "Set CHROME_BIN as described in docs/build-from-source.md");
+const profile = await mkdtemp(join(tmpdir(), "ummka-reaction-browser-"));
+const vite = await createServer({
+  cacheDir: join(profile, "vite"),
+  server: { host: "127.0.0.1", port: 0 },
+});
+const chrome = spawn(
+  browser,
+  [
+    "--headless",
+    "--disable-background-networking",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--force-color-profile=srgb",
+    "--remote-debugging-port=0",
+    // Headless Linux has no physical mouse, but this is the desktop scenario.
+    "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
+    `--user-data-dir=${profile}`,
+    "about:blank",
+  ],
+  { stdio: ["ignore", "ignore", "pipe"] },
+);
+const closed = new Promise((resolve) => chrome.once("close", resolve));
+let spawnError: Error | undefined;
+let diagnostics = "";
+chrome.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+  diagnostics = (diagnostics + chunk).slice(-2000);
+});
+chrome.on("error", (error) => {
+  spawnError = error;
+});
+let socket: WebSocket | undefined;
+try {
+  await vite.listen();
+  const port = await waitFor(async () => {
+    if (spawnError) throw spawnError;
+    const exit = chrome.exitCode ?? chrome.signalCode;
+    if (exit !== null) {
+      await closed;
+      throw Error(`Chromium exited (${exit})`);
+    }
+    const ready = await readFile(
+      join(profile, "DevToolsActivePort"),
+      "utf8",
+    ).catch(() => null);
+    return ready?.split("\n")[0];
+  }, "Chromium debugging endpoint").catch((cause) => {
+    throw new Error(`${String(cause)}\n${diagnostics.trim()}`, { cause });
+  });
+  const target = await waitFor(async () => {
+    const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+    const pages = (await response.json()) as {
+      type: string;
+      webSocketDebuggerUrl: string;
+    }[];
+    return pages.find(({ type }) => type === "page");
+  }, "Chromium page");
+  socket = new WebSocket(target.webSocketDebuggerUrl);
+  await once(socket, "open");
+  const cdp = connection(socket);
+  const { product } = await cdp<{ product: string }>("Browser.getVersion");
+  console.log(`Reaction surfaces: ${product}`);
+  const evaluate = async <T, A>(
+    fn: (value: A) => T,
+    value: A,
+  ): Promise<Awaited<T>> => {
+    const result = await cdp<{
+      result: { value: Awaited<T> };
+      exceptionDetails?: { exception?: { description?: string }; text: string };
+    }>("Runtime.evaluate", {
+      expression: `(${fn})(${JSON.stringify(value)})`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (result.exceptionDetails)
+      throw Error(
+        result.exceptionDetails.exception?.description ??
+          result.exceptionDetails.text,
+      );
+    return result.result.value;
+  };
+  const point = (selector: string) =>
+    evaluate((selector) => {
+      const target = document.querySelector(selector)?.getBoundingClientRect();
+      return target && target.height > 0
+        ? { x: target.x + target.width / 2, y: target.y + target.height / 2 }
+        : null;
+    }, selector);
+  const move = (at: Point) =>
+    cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+  const button = (at: Point, type: "mousePressed" | "mouseReleased") =>
+    cdp("Input.dispatchMouseEvent", {
+      type,
+      ...at,
+      button: "left",
+      clickCount: 1,
+    });
+  const pixels = async (positions: Point[]) => {
+    await evaluate(
+      () =>
+        new Promise<void>((ready) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => ready()));
+        }),
+      null,
+    );
+    const { data } = await cdp<{ data: string }>("Page.captureScreenshot", {
+      format: "png",
+      fromSurface: true,
+    });
+    return evaluate(
+      async ({ data, positions }) => {
+        const image = await createImageBitmap(
+          await fetch(`data:image/png;base64,${data}`).then((res) =>
+            res.blob(),
+          ),
+        );
+        const canvas = new OffscreenCanvas(image.width, image.height);
+        const context = canvas.getContext("2d");
+        if (!context) throw Error("Missing pixel reader");
+        context.drawImage(image, 0, 0);
+        image.close();
+        return positions.map(
+          ({ x, y }) =>
+            Array.from(context.getImageData(x, y, 1, 1).data).slice(
+              0,
+              3,
+            ) as RGB,
+        );
+      },
+      { data, positions },
+    );
+  };
+  const tones = {
+    light: {
+      ink: [24, 34, 47] as RGB,
+      canvas: [255, 255, 255] as RGB,
+      row: [243, 246, 249] as RGB,
+      own: [225, 241, 233] as RGB,
+      alpha: [0.06, 0.1, 0.14],
+    },
+    dark: {
+      ink: [232, 237, 243] as RGB,
+      canvas: [18, 26, 37] as RGB,
+      row: [21, 29, 40] as RGB,
+      own: [27, 51, 50] as RGB,
+      alpha: [0.08, 0.12, 0.16],
+    },
+  };
+  const row = ".timeline-post";
+  const channel = `.channel-timeline ${row}`;
+  const thread = `.thread-window .thread-root ${row}`;
+  const badge = (surface: string, name: string) =>
+    `${surface} [data-reaction-name="${name}"]`;
+  const neutral = (surface: string) => badge(surface, "tada");
+  const sample = (surface: string) =>
+    evaluate(
+      ({ neutral, own }) => {
+        const element = document.querySelector<HTMLButtonElement>(neutral);
+        const selected = document.querySelector<HTMLButtonElement>(own);
+        const count = selected?.lastElementChild;
+        if (
+          !element ||
+          !selected ||
+          !count ||
+          !/^\d+$/u.test(count.textContent ?? "")
+        )
+          throw Error("Missing published reaction buttons");
+        const box = element.getBoundingClientRect(),
+          selectedBox = selected.getBoundingClientRect();
+        const css = getComputedStyle(element),
+          selectedCss = getComputedStyle(selected);
+        const at = (box: DOMRect, offset: number) => ({
+          x: Math.floor(box.left + offset),
+          y: Math.floor(box.y + box.height / 2),
+        });
+        return {
+          neutral: at(box, 5),
+          row: at(box, -2),
+          own: at(selectedBox, 5),
+          neutralHovered: element.matches(":hover"),
+          radius: css.borderTopLeftRadius,
+          height: box.height,
+          neutralBorder: css.borderColor,
+          ownBorder: selectedCss.borderColor,
+          ownCountColor: getComputedStyle(count).color,
+          pressed: selected.getAttribute("aria-pressed"),
+        };
+      },
+      { neutral: neutral(surface), own: badge(surface, "eyes") },
+    );
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 1180,
+    height: 790,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  const address = vite.httpServer?.address();
+  assert.ok(address && typeof address !== "string");
+
+  const away = { x: 1170, y: 1 };
+  for (const [theme, { ink, canvas, row, own, alpha }] of Object.entries(
+    tones,
+  )) {
+    const composite = (base: RGB, weight: number) =>
+      base.map((value, i) =>
+        Math.round(value * (1 - weight) + ink[i] * weight),
+      ) as RGB;
+    await cdp("Page.navigate", {
+      url: `http://127.0.0.1:${address.port}/scripts/webview-check/reaction-surface.html?theme=${theme}`,
+    });
+    await waitFor(
+      () =>
+        evaluate(
+          (theme) => document.documentElement?.dataset.appearance === theme,
+          theme,
+        ),
+      `the ${theme} palette`,
+    );
+    assert.ok(
+      await evaluate(
+        () => matchMedia("(hover: hover) and (pointer: fine)").matches,
+        null,
+      ),
+      "The desktop browser fixture requires a hover-capable pointer",
+    );
+    for (const [surface, label] of [
+      [channel, "channel"],
+      [thread, "thread root"],
+    ]) {
+      await waitFor(
+        () => point(neutral(surface)),
+        `${theme} ${label} reaction`,
+      );
+      await move(away);
+      await waitFor(
+        () =>
+          evaluate(
+            (selector) =>
+              document.querySelector(selector)?.matches(":hover") === false,
+            surface,
+          ),
+        `${theme} ${label} without hover`,
+      );
+      const idle = await sample(surface);
+      const [idleChip, idleRow] = await pixels([idle.neutral, idle.row]);
+      color(idleRow, canvas, `${theme} ${label} idle background`);
+      color(
+        idleChip,
+        composite(idleRow, alpha[0]),
+        `${theme} neutral chip on the idle ${label}`,
+      );
+
+      const text = `${surface} .published-post p`;
+      await move(await waitFor(() => point(text), `${label} text`));
+      await waitFor(
+        () =>
+          evaluate(
+            (selector) => document.querySelector(selector)?.matches(":hover"),
+            text,
+          ),
+        `trusted hover on ${label} text`,
+      );
+      const check = await sample(surface);
+      assert.equal(check.neutralHovered, false);
+      assert.equal(check.radius, "12px");
+      assert.equal(check.height, 24);
+      assert.equal(check.neutralBorder, "rgba(0, 0, 0, 0)");
+      assert.notEqual(check.ownBorder, check.neutralBorder);
+      assert.equal(check.pressed, "true");
+      const [painted, neighboring, selected] = await pixels([
+        check.neutral,
+        check.row,
+        check.own,
+      ]);
+      color(neighboring, row, `${theme} ${label} hover background`);
+      color(
+        painted,
+        composite(neighboring, alpha[0]),
+        `${theme} neutral chip on the hovered ${label}`,
+      );
+      color(selected, own, `${theme} selected chip on the hovered ${label}`);
+      const selectedContrast = readableCount(
+        check.ownCountColor,
+        selected,
+        `${theme} ${label} selected rest`,
+      );
+
+      const contrasts = [selectedContrast];
+      const neutralFills: RGB[] = [];
+      for (const [reaction, selector, pixel] of [
+        ["neutral", neutral(surface), check.neutral],
+        ["selected", badge(surface, "eyes"), check.own],
+      ] as const) {
+        const at = await waitFor(() => point(selector), `${reaction} location`);
+        await move(at);
+        for (const [state, weight] of [
+          ["hover", alpha[1]],
+          ["active", alpha[2]],
+        ] as const) {
+          if (state === "active") await button(at, "mousePressed");
+          const detail = `${theme} ${label} ${reaction} ${state}`;
+          await waitFor(
+            () =>
+              evaluate(
+                ({ selector, state }) =>
+                  document.querySelector(selector)?.matches(`:${state}`),
+                { selector, state },
+              ),
+            detail,
+          );
+          const [fill, adjacent] = await pixels([pixel, check.row]);
+          const style = await sample(surface);
+          color(adjacent, row, `${detail} adjacent row`);
+          color(
+            fill,
+            composite(reaction === "selected" ? own : adjacent, weight),
+            detail,
+          );
+          if (reaction === "selected") {
+            assert.equal(style.ownBorder, check.ownBorder);
+            contrasts.push(readableCount(style.ownCountColor, fill, detail));
+          } else {
+            assert.equal(style.neutralBorder, check.neutralBorder);
+            neutralFills.push(fill);
+          }
+        }
+        await move(away);
+        await button(away, "mouseReleased");
+      }
+      console.log(
+        `${theme} ${label}: idle chip ${idleChip}, idle row ${idleRow}, neutral on hovered row ${painted}, hover ${neutralFills[0]}, press ${neutralFills[1]}, hovered row ${neighboring}, selected ${selected}, count contrast ${contrasts.join("/")}`,
+      );
+
+      if (surface === channel) {
+        await move(await waitFor(() => point(text), "channel message"));
+        const at = await waitFor(
+          () => point(`${channel} .timeline-open-thread`),
+          "the normal thread opener",
+        );
+        await button(at, "mousePressed");
+        await button(at, "mouseReleased");
+      }
+    }
+  }
+} finally {
+  socket?.close();
+  chrome.kill();
+  await closed;
+  await vite.close();
+  await rm(profile, { recursive: true, force: true });
+}

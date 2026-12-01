@@ -116,6 +116,7 @@ export type TimelineProps = {
 
 type ScrollProps = {
   channelId: string;
+  hour12: boolean;
   label: string;
   children: ReactNode;
   viewport?: TimelineViewport;
@@ -358,6 +359,7 @@ class TimelineScroller extends Component<ScrollProps> {
         <section
           className="timeline-scroll"
           data-channel-id={this.props.channelId}
+          data-hour12={this.props.hour12 || undefined}
           {...this.postTouch}
           data-latest={
             (!this.props.historical && this.props.hasRows) || undefined
@@ -495,6 +497,7 @@ export function ChannelTimeline({
       <TimelineScroller
         ref={scroller}
         channelId={channelId}
+        hour12={time.clock.resolvedOptions().hour12 === true}
         label={text.history}
         viewport={viewport}
         restoredPosition={restoredPosition}
