@@ -14,13 +14,14 @@ export function recipientWindowFixture() {
     remote = "r".repeat(26),
     direct = "s".repeat(26);
   const people = [
-    { id: own, username: "fixture-author", delete_at: 0 },
-    { id: peer, username: "north", delete_at: 0 },
-    { id: second, username: "south", delete_at: 0 },
+    { id: own, username: "fixture-author", update_at: 100, delete_at: 0 },
+    { id: peer, username: "north", update_at: 101, delete_at: 0 },
+    { id: second, username: "south", update_at: 102, delete_at: 0 },
   ];
   const remotePerson = {
     id: remote,
     username: "remote",
+    update_at: 103,
     delete_at: 0,
     remote_id: "x".repeat(26),
   };
