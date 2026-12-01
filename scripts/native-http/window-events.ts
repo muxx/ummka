@@ -22,8 +22,9 @@ export function windowEventsFixture() {
     seq: number,
     event = "post_edited",
     id = seq,
-    audience: { mentions?: unknown; followers?: unknown } = {},
+    detail: Record<string, unknown> = {},
     recipient?: string,
+    props?: Record<string, unknown>,
   ) =>
     eventTextFrame(
       JSON.stringify({
@@ -37,8 +38,10 @@ export function windowEventsFixture() {
             root_id: "",
             delete_at: 0,
             message: "fixture private content",
+            file_ids: ["f".repeat(26)],
+            props,
           }),
-          ...audience,
+          ...detail,
         },
       }),
     );
@@ -72,19 +75,56 @@ export function windowEventsFixture() {
         socket.end(
           Buffer.concat([
             post(1),
-            post(2, "posted", 2, {
-              mentions: ["p".repeat(26)],
-              followers: JSON.stringify(["Abc01234567890123456789012"]),
-            }),
-            post(3, "post_edited", 2),
-            post(4, "post_deleted", 2),
+            post(
+              2,
+              "posted",
+              2,
+              {
+                mentions: ["p".repeat(26)],
+                followers: JSON.stringify(["Abc01234567890123456789012"]),
+                channel_type: "O",
+                channel_display_name: "Releases",
+                sender_name: "Build Bot",
+              },
+              undefined,
+              {
+                from_webhook: "true",
+                override_username: "Build Bot",
+                private_url: "https://example.invalid/fixture",
+              },
+            ),
+            post(3, "post_edited", 2, { sender_name: "ignored edit" }),
+            post(4, "post_deleted", 2, { image: "true" }),
             post(5, "posted", 5, {
               mentions: JSON.stringify(["Abc01234567890123456789012"]),
               followers: JSON.stringify(["p".repeat(26)]),
+              channel_type: "invalid",
+              channel_display_name: "Untrusted partial fields",
+              sender_name: 17,
+              image: "true",
+              otherFile: false,
             }),
             post(6, "posted", 6),
-            post(7, "posted", 7, {}, "p".repeat(26)),
-            ...Array.from({ length: 33 }, (_, index) => post(index + 8)),
+            post(7, "posted", 7, { sender_name: "@other" }, "p".repeat(26)),
+            ...[
+              { channel_type: "O", channel_display_name: "Releases" },
+              { channel_type: "P", channel_display_name: "Private room" },
+              { channel_type: "D", channel_display_name: "@sender" },
+              {
+                channel_type: "G",
+                channel_display_name: "alpha, reader, sender",
+              },
+              { otherFile: "true" },
+              { image: "true", otherFile: "true" },
+              { image: "true", otherFile: "true" },
+            ].map((details, index) => {
+              const seq = index + 8;
+              return post(seq, "posted", seq, {
+                sender_name: "@sender",
+                ...details,
+              });
+            }),
+            ...Array.from({ length: 26 }, (_, index) => post(index + 15)),
             Buffer.from([0x88, 2, 0x03, 0xe8]),
           ]),
         );

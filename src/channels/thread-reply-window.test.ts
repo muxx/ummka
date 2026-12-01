@@ -1137,6 +1137,7 @@ test("a newly created reply sorting before the old tail in the same millisecond 
       {
         kind: "created",
         audience: { mentioned: false, following: false },
+        notification: { image: false, otherFile: false },
         channelId,
         postId: last.id,
         rootId,
@@ -1176,6 +1177,7 @@ test("a superseded live thread read obtains a fresh permit before publishing its
       {
         kind: "created",
         audience: { mentioned: false, following: false },
+        notification: { image: false, otherFile: false },
         channelId,
         postId: reply.id,
         rootId,
@@ -1205,6 +1207,7 @@ test("a confirmed root deletion clears the thread and a delayed page cannot rest
       {
         kind: "created",
         audience: { mentioned: false, following: false },
+        notification: { image: false, otherFile: false },
         channelId,
         postId: local("z", 110).id,
         rootId,
@@ -1306,6 +1309,7 @@ test("a created reply beyond an unloaded edge waits for the user's forward page"
       {
         kind: "created",
         audience: { mentioned: false, following: false },
+        notification: { image: false, otherFile: false },
         channelId,
         postId: last.id,
         rootId,
@@ -1336,6 +1340,7 @@ test("a newer full thread page disconnected from the prior end leaves a real for
       {
         kind: "created",
         audience: { mentioned: false, following: false },
+        notification: { image: false, otherFile: false },
         channelId,
         postId: far.id,
         rootId,

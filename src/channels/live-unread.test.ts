@@ -13,7 +13,11 @@ const event = (
   kind: ChannelPostChange["kind"] = "created",
 ): ChannelPostChange => ({
   ...(kind === "created"
-    ? { kind, audience: { mentioned: false, following: false } }
+    ? {
+        kind,
+        audience: { mentioned: false, following: false },
+        notification: { image: false, otherFile: false },
+      }
     : { kind }),
   postId,
   channelId: "room",

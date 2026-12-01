@@ -1,7 +1,7 @@
 use super::{EventConnectionError, ServerEvent, StreamError};
 use crate::rest::is_mattermost_id;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, value::RawValue};
 
 /// An authenticated invalidation of published history. Carries no server-controlled diagnostics.
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -13,12 +13,39 @@ pub struct ChannelPostChange {
     pub root_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audience: Option<PostAudience>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notification: Option<PostNotificationMetadata>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct PostAudience {
     pub mentioned: Option<bool>,
     pub following: Option<bool>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostNotificationMetadata {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    channel_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    channel_display_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sender_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    other_file: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    override_username: Option<String>,
+}
+
+fn file_flag(value: Option<&Value>) -> Option<bool> {
+    match value {
+        None => Some(false),
+        Some(value) if value.as_str() == Some("true") => Some(true),
+        Some(_) => None,
+    }
 }
 
 fn includes_account(value: Option<&Value>, account_user: &str) -> Option<bool> {
@@ -49,6 +76,23 @@ struct Address {
     root_id: String,
     #[serde(default, rename = "type")]
     post_type: String,
+    #[serde(default)]
+    props: Option<Box<RawValue>>,
+}
+
+fn webhook_name(raw: &RawValue) -> Option<String> {
+    #[derive(Deserialize)]
+    struct WebhookProps {
+        from_webhook: String,
+        override_username: String,
+    }
+
+    let raw = raw.get();
+    if !raw.trim_start().starts_with('{') {
+        return None;
+    }
+    let props: WebhookProps = serde_json::from_str(raw).ok()?;
+    (props.from_webhook == "true").then_some(props.override_username)
 }
 
 fn malformed() -> EventConnectionError {
@@ -56,6 +100,20 @@ fn malformed() -> EventConnectionError {
 }
 
 impl ServerEvent {
+    fn post_notification_metadata(&self, props: Option<&RawValue>) -> PostNotificationMetadata {
+        let text = |key| self.data.get(key).and_then(Value::as_str);
+        PostNotificationMetadata {
+            channel_kind: text("channel_type")
+                .filter(|kind| matches!(*kind, "O" | "P" | "D" | "G"))
+                .map(str::to_owned),
+            channel_display_name: text("channel_display_name").map(str::to_owned),
+            sender_name: text("sender_name").map(str::to_owned),
+            image: file_flag(self.data.get("image")),
+            other_file: file_flag(self.data.get("otherFile")),
+            override_username: props.and_then(webhook_name),
+        }
+    }
+
     pub fn channel_post_change(
         &self,
         account_user: &str,
@@ -89,15 +147,17 @@ impl ServerEvent {
         {
             return Err(malformed());
         }
+        let created = kind == PostChangeKind::Created;
         Ok(Some(ChannelPostChange {
             kind,
             channel_id: post.channel_id,
             post_id: post.id,
             root_id: (!post.root_id.is_empty()).then_some(post.root_id),
-            audience: (kind == PostChangeKind::Created).then(|| PostAudience {
+            audience: created.then(|| PostAudience {
                 mentioned: includes_account(self.data.get("mentions"), account_user),
                 following: includes_account(self.data.get("followers"), account_user),
             }),
+            notification: created.then(|| self.post_notification_metadata(post.props.as_deref())),
         }))
     }
 }
@@ -123,7 +183,7 @@ mod tests {
     }
 
     #[test]
-    fn post_changes_expose_only_the_address_kind_and_created_audience() {
+    fn only_created_changes_expose_audience_and_notification_metadata() {
         for (name, kind) in [
             ("posted", "created"),
             ("post_edited", "edited"),
@@ -136,11 +196,14 @@ mod tests {
                     e.data
                         .insert("mentions".into(), json!(json!([USER]).to_string()));
                     e.data.insert("followers".into(), json!("malformed"));
+                    e.data.insert("image".into(), json!("true"));
+                    e.data.insert("sender_name".into(), json!("@ignored"));
                 }
                 let value = serde_json::to_value(e.channel_post_change(USER).unwrap()).unwrap();
                 let mut expected = json!({"kind":kind,"channelId":CHANNEL,"postId":POST,"rootId":(!root.is_empty()).then_some(root)});
                 if name == "posted" {
                     expected["audience"] = json!({"mentioned":false,"following":false});
+                    expected["notification"] = json!({"image":false,"otherFile":false});
                 }
                 assert_eq!(value, expected);
             }
@@ -171,7 +234,8 @@ mod tests {
             assert_eq!(
                 value,
                 json!({"kind":"created","channelId":CHANNEL,"postId":POST,"rootId":ROOT,
-                    "audience":{"mentioned":expected,"following":false}})
+                    "audience":{"mentioned":expected,"following":false},
+                    "notification":{"image":false,"otherFile":false}})
             );
         }
         let mut e = frame("posted", post, json!({"channel_id":CHANNEL}));
@@ -187,6 +251,89 @@ mod tests {
         assert_eq!(
             other["audience"],
             json!({"mentioned":false,"following":null})
+        );
+    }
+
+    #[test]
+    fn projects_only_confirmed_notification_fields_on_the_signed_created_post() {
+        for (kind, display_name) in [
+            ("O", "Releases"),
+            ("P", "Private room"),
+            ("D", "@author"),
+            ("G", "author, guest, reader"),
+        ] {
+            let post = json!({"id":POST,"channel_id":CHANNEL,"root_id":ROOT,
+                "message":"fixture body","file_ids":["fixture-id"],
+                "props":{"from_webhook":"true","override_username":"Build Bot",
+                "unrelated":{"href":"https://invalid.example/private"}}});
+            let mut e = frame("posted", post, json!({"channel_id":CHANNEL,"user_id":USER}));
+            for (key, value) in [
+                ("channel_type", kind),
+                ("channel_display_name", display_name),
+                ("sender_name", "@author"),
+                ("image", "true"),
+                ("otherFile", "true"),
+            ] {
+                e.data.insert(key.into(), json!(value));
+            }
+            let value = serde_json::to_value(e.channel_post_change(USER).unwrap()).unwrap();
+            assert_eq!(
+                value,
+                json!({"kind":"created","channelId":CHANNEL,"postId":POST,"rootId":ROOT,
+                "audience":{"mentioned":false,"following":false},
+                "notification":{"channelKind":kind,"channelDisplayName":display_name,
+                "senderName":"@author","image":true,"otherFile":true,
+                "overrideUsername":"Build Bot"}})
+            );
+            assert!(e.channel_post_change(ROOT).unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn invalid_notification_fields_do_not_invalidate_the_address_or_other_fields() {
+        for props in [
+            json!("unexpected"),
+            json!(["true", "Impostor"]),
+            json!({"from_webhook": true, "override_username":"Impostor"}),
+            json!({"from_webhook":"false","override_username":"Impostor"}),
+            json!({"from_webhook":"true","override_username":14}),
+            json!({"override_username":"Impostor"}),
+        ] {
+            let post = json!({"id":POST,"channel_id":CHANNEL,"props":props});
+            let mut e = frame("posted", post, json!({"channel_id":CHANNEL}));
+            for (key, value) in [
+                ("channel_type", json!("unknown")),
+                ("channel_display_name", json!(" Valid name ")),
+                ("sender_name", json!(17)),
+                ("image", json!("true")),
+                ("otherFile", json!(false)),
+                ("mentions", json!(json!([USER]).to_string())),
+            ] {
+                e.data.insert(key.into(), value);
+            }
+            let value = serde_json::to_value(e.channel_post_change(USER).unwrap()).unwrap();
+            assert_eq!(
+                value,
+                json!({"kind":"created","channelId":CHANNEL,"postId":POST,"rootId":null,
+                "audience":{"mentioned":true,"following":false},
+                "notification":{"channelDisplayName":" Valid name ","image":true}})
+            );
+        }
+    }
+
+    #[test]
+    fn ignores_nested_props_outside_the_notification_contract() {
+        let nested = format!("{}null{}", "[".repeat(150), "]".repeat(150));
+        let serialized = format!(
+            r#"{{"id":"{POST}","channel_id":"{CHANNEL}","props":{{"from_webhook":"true","override_username":"Build Bot","ignored":{nested}}}}}"#
+        );
+        let mut event = frame("posted", Value::Null, json!({"channel_id": CHANNEL}));
+        event.data.insert("post".into(), json!(serialized));
+        let value = serde_json::to_value(event.channel_post_change(USER).unwrap()).unwrap();
+        assert_eq!(value["postId"], POST);
+        assert_eq!(
+            value["notification"],
+            json!({"overrideUsername":"Build Bot","image":false,"otherFile":false})
         );
     }
 

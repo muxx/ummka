@@ -1,6 +1,15 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { PostReactionAddress } from "./live-post-reactions.ts";
 
+export type PostNotificationMetadata = {
+  channelKind?: "O" | "P" | "D" | "G";
+  channelDisplayName?: string;
+  senderName?: string;
+  image?: boolean;
+  otherFile?: boolean;
+  overrideUsername?: string;
+};
+
 export type ChannelPostChange = {
   channelId: string;
   postId: string;
@@ -12,8 +21,9 @@ export type ChannelPostChange = {
         mentioned: boolean | null;
         following: boolean | null;
       };
+      notification: PostNotificationMetadata;
     }
-  | { kind: "edited" | "deleted"; audience?: never }
+  | { kind: "edited" | "deleted"; audience?: never; notification?: never }
 );
 
 export type ChannelHistoryNotice =

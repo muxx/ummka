@@ -27,7 +27,11 @@ const change = (
   root: string | null = null,
 ): ChannelPostChange => ({
   ...(kind === "created"
-    ? { kind, audience: { mentioned: null, following: true } }
+    ? {
+        kind,
+        audience: { mentioned: null, following: true },
+        notification: { image: false, otherFile: false },
+      }
     : { kind }),
   postId: post,
   rootId: root,
