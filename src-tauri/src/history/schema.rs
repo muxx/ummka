@@ -138,8 +138,11 @@ macro_rules! directory_objects {
         directory_objects!(@pending PENDING_POST; $profiles; $sidebar_team; $posts, $deletions; $joined_teams, $sidebar_channel, $composer_draft $(, $extra)*)
     };
     (@pending $pending:expr; $profiles:expr; $sidebar_team:expr; $posts:expr, $deletions:expr; $joined_teams:expr, $sidebar_channel:expr, $composer_draft:expr $(, $extra:expr)* $(,)?) => {
+        directory_objects!(@owner CREATE_OWNER; $pending; $profiles; $sidebar_team; $posts, $deletions; $joined_teams, $sidebar_channel, $composer_draft $(, $extra)*)
+    };
+    (@owner $owner:expr; $pending:expr; $profiles:expr; $sidebar_team:expr; $posts:expr, $deletions:expr; $joined_teams:expr, $sidebar_channel:expr, $composer_draft:expr $(, $extra:expr)* $(,)?) => {
         [
-            CREATE_OWNER,
+            $owner,
             $posts,
             INDEX_REPLIES,
             $deletions,
@@ -191,8 +194,11 @@ macro_rules! card_objects {
         card_objects!(@pending PENDING_POST; $posts; $joined_teams; $profiles; $sidebar_team; $drafts $(, $extra)*)
     };
     (@pending $pending:expr; $posts:expr; $joined_teams:expr; $profiles:expr; $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
+        card_objects!(@owner CREATE_OWNER; $pending; $posts; $joined_teams; $profiles; $sidebar_team; $drafts $(, $extra)*)
+    };
+    (@owner $owner:expr; $pending:expr; $posts:expr; $joined_teams:expr; $profiles:expr; $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
         directory_objects!(
-            @pending $pending; $profiles; $sidebar_team; $posts, DELETIONS_V31;
+            @owner $owner; $pending; $profiles; $sidebar_team; $posts, DELETIONS_V31;
             $joined_teams,
             SIDEBAR_CHANNEL_V19,
             $drafts,
@@ -220,8 +226,11 @@ macro_rules! reaction_event_objects {
         reaction_event_objects!(@profiles CHANNEL_PROFILE_V39; $posts; $drafts, $pending, $files, $order; $($extra),*)
     };
     (@profiles $profiles:expr; $posts:expr; $drafts:expr, $pending:expr, $files:expr, $order:expr; $($extra:expr),* $(,)?) => {
+        reaction_event_objects!(@owner CREATE_OWNER; $profiles; $posts; $drafts, $pending, $files, $order; $($extra),*)
+    };
+    (@owner $owner:expr; $profiles:expr; $posts:expr; $drafts:expr, $pending:expr, $files:expr, $order:expr; $($extra:expr),* $(,)?) => {
         card_objects!(
-            @pending $pending; $posts; JOINED_TEAM_V41; $profiles; SIDEBAR_TEAM_V37;
+            @owner $owner; $pending; $posts; JOINED_TEAM_V41; $profiles; SIDEBAR_TEAM_V37;
             $drafts,
             $files,
             $order,
@@ -1180,7 +1189,28 @@ pub(super) const MIGRATIONS: &[Migration] = &[
             COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE
         ),
     },
+    Migration {
+        statements: &[
+            "ALTER TABLE history_owner ADD COLUMN profile_alias_floor INTEGER NOT NULL DEFAULT 0 CHECK (profile_alias_floor >= 0)",
+            "ALTER TABLE channel_profile ADD COLUMN alias_allowed INTEGER NOT NULL DEFAULT 0 CHECK (alias_allowed IN (0,1))",
+        ],
+        objects: PROFILE_ALIAS_OBJECTS,
+    },
+    Migration {
+        statements: &[include_str!(
+            "migrations/0065_backfill_profile_alias_authority.sql"
+        )],
+        objects: PROFILE_ALIAS_OBJECTS,
+    },
 ];
+
+const OWNER_V64: &str = include_str!("migrations/0064_owner_schema.sql");
+const CHANNEL_PROFILE_V64: &str = include_str!("migrations/0064_channel_profile_schema.sql");
+const PROFILE_ALIAS_OBJECTS: &[&str] = &reaction_event_objects!(
+    @owner OWNER_V64; CHANNEL_PROFILE_V64; POSTS_V60; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+    SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
+    COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE
+);
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();
 const SCHEDULE_OBJECTS: &[&str] =

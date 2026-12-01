@@ -125,9 +125,9 @@ fn updates_are_atomic_and_keep_the_latest_started_snapshot_after_reopening() {
             .collect::<BTreeMap<_, _>>(),
         BTreeMap::from([(current.id.clone(), current.clone())])
     );
-    assert_eq!(
-        total.usernames,
-        BTreeMap::from([("new-name".into(), current.id)])
+    assert!(
+        total.usernames.is_empty(),
+        "the inactive profile remains available only by ID"
     );
 }
 
@@ -633,6 +633,7 @@ fn exact_denial_removes_profile_and_username_across_connections_and_restarts() {
     assert!(first_refusal.visibility.contains_key(&bot.id));
     let query = lookup(&[&bot.id, &neighbor.id], &[&bot.username]);
     let later = open(root.path()).read_profiles(&query).unwrap();
+    assert_eq!(later.visibility, first_refusal.visibility);
     assert!(!later.profiles.contains_key(&bot.id));
     assert!(!later.usernames.contains_key(&bot.username));
     assert!(later.profiles.contains_key(&neighbor.id));
@@ -897,7 +898,14 @@ fn the_latest_started_refusal_stays_in_effect_in_all_commit_orders() {
                 &[&saved.username, &earlier.username, &second_grant.username],
             ))
             .unwrap();
-        assert_eq!(cold, ProfileLookup::default(), "{completion:?}");
+        assert!(
+            cold.profiles.is_empty() && cold.usernames.is_empty(),
+            "{completion:?}"
+        );
+        assert_eq!(
+            cold.visibility[&saved.id].denied_through, "4",
+            "{completion:?}"
+        );
     }
 }
 
@@ -944,16 +952,15 @@ fn upgrades_published_profile_and_schedule_databases_to_the_visibility_schema() 
         }).unwrap();
         assert_eq!(attempt, (true, 1800000, (version == 57).then_some(1750000)));
         let ticket = current.begin_profile_load().unwrap();
-        current.deny_profile(ticket, ME).unwrap();
+        let denied = current.deny_profile(ticket, ME).unwrap();
         drop(current);
         assert!(matches!(
             HistoryDatabase::open_with(root.path(), URL, previous),
             Err(HistoryError::UnsupportedSchema)
         ));
-        assert_eq!(
-            open(root.path()).read_profiles(&query).unwrap(),
-            ProfileLookup::default()
-        );
+        let cold = open(root.path()).read_profiles(&query).unwrap();
+        assert!(cold.profiles.is_empty() && cold.usernames.is_empty());
+        assert_eq!(cold.visibility, denied.visibility);
     }
 }
 
@@ -1109,4 +1116,212 @@ fn a_batch_without_a_shared_dm_member_preserves_the_saved_profile_and_alias() {
     assert_eq!(saved.profiles[&bot.id], known[0]);
     assert_eq!(saved.usernames[&bot.username], bot.id);
     assert!(saved.profiles.contains_key(&peer.id));
+}
+
+#[test]
+fn a_refused_replacement_does_not_restore_the_former_owner_after_reopen() {
+    let root = tempdir().unwrap();
+    let mut first = open(root.path());
+    let mut second = open(root.path());
+    let former = person(1, Some(100));
+    let neighbor = person(4, Some(100));
+    store(&mut first, &[former.clone(), neighbor.clone()]).unwrap();
+    let held = first.begin_profile_load().unwrap();
+    let mut replacement = person(2, Some(100));
+    replacement.username.clone_from(&former.username);
+    store(&mut second, &[replacement.clone()]).unwrap();
+    assert_eq!(
+        second
+            .read_profiles(&lookup(&[], &[&former.username]))
+            .unwrap()
+            .usernames[&former.username],
+        replacement.id,
+    );
+    let refused = second.begin_profile_load().unwrap();
+    second.deny_profile(refused, &replacement.id).unwrap();
+    drop(second);
+    let mut reopened = open(root.path());
+    let query = lookup(&[&former.id], &[&former.username, &neighbor.username]);
+    let after_refusal = reopened.read_profiles(&query).unwrap();
+    assert_eq!(
+        after_refusal.usernames,
+        BTreeMap::from([(neighbor.username.clone(), neighbor.id.clone())])
+    );
+    assert_eq!(fields(after_refusal.profiles[&former.id].clone()), former);
+    first.store_profiles(held, vec![former.clone()]).unwrap();
+    assert_eq!(
+        reopened.read_profiles(&query).unwrap().usernames,
+        after_refusal.usernames
+    );
+    store(&mut first, &[former.clone()]).unwrap();
+    assert_eq!(
+        reopened.read_profiles(&query).unwrap().usernames[&former.username],
+        former.id
+    );
+}
+
+#[test]
+fn a_later_inactive_profile_removes_the_alias_without_erasing_the_old_profile() {
+    let root = tempdir().unwrap();
+    let mut db = open(root.path());
+    let former = person(1, Some(100));
+    let neighbor = person(2, Some(100));
+    store(&mut db, &[former.clone(), neighbor.clone()]).unwrap();
+    let held = db.begin_profile_load().unwrap();
+    let inactive = ChannelProfile {
+        username: former.username.clone(),
+        delete_at: Some(50),
+        ..person(3, Some(100))
+    };
+    store(&mut db, &[inactive.clone()]).unwrap();
+    db.store_profiles(held, vec![former.clone()]).unwrap();
+    drop(db);
+    let mut reopened = open(root.path());
+    let saved = reopened
+        .read_profiles(&lookup(
+            &[&former.id, &inactive.id],
+            &[&former.username, &neighbor.username],
+        ))
+        .unwrap();
+    assert_eq!(
+        saved.usernames,
+        BTreeMap::from([(neighbor.username, neighbor.id)])
+    );
+    assert_eq!(fields(saved.profiles[&former.id].clone()), former);
+    assert_eq!(fields(saved.profiles[&inactive.id].clone()), inactive);
+}
+
+#[test]
+fn alias_upgrade_keeps_proven_aliases_and_rejects_legacy_writers() {
+    for with_refusal in [false, true] {
+        let root = tempdir().unwrap();
+        let previous = &MIGRATIONS[..63];
+        let mut old = HistoryDatabase::open_with(root.path(), URL, previous).unwrap();
+        let owner = old.restore(&account()).unwrap();
+        let former = person(1, Some(100));
+        let latest = person(2, Some(100));
+        let neighbor = person(3, Some(100));
+        let read_back = person(4, Some(100));
+        old.write(&owner, |tx| {
+            for (id, name, order, deleted) in [
+                (&former.id, "shared", 20, 0),
+                (&latest.id, "shared", 50, 40),
+                (&neighbor.id, "anna", 10, 0),
+                (&read_back.id, "recent", 30, 0),
+            ] {
+                tx.execute(
+                    "INSERT INTO channel_profile(id,username,first_name,last_name,nickname,position,update_at,delete_at,
+                       is_bot,is_guest,remote_username,name_observation) VALUES(?1,?2,'Synthetic','','','',100,?3,0,0,'',?4)",
+                    params![id, name, deleted, order],
+                )?;
+            }
+            if with_refusal {
+                tx.execute(
+                    "INSERT INTO channel_profile_visibility(id,denied_observation) VALUES(?1,25)",
+                    ["d".repeat(26)],
+                )?;
+            }
+            Ok(())
+        }).unwrap();
+        let query = lookup(&[&former.id], &["shared", "anna", "recent"]);
+        let mut current = open(root.path());
+        let before = current.read_profiles(&query).unwrap();
+        assert_eq!(
+            before.usernames.get("anna"),
+            (!with_refusal).then_some(&neighbor.id)
+        );
+        assert_eq!(before.usernames.get("recent"), Some(&read_back.id));
+        assert!(!before.usernames.contains_key("shared"));
+        assert_eq!(before.profiles[&former.id].username, "shared");
+        assert!(matches!(
+            HistoryDatabase::open_with(root.path(), URL, previous),
+            Err(HistoryError::UnsupportedSchema)
+        ));
+        assert_eq!(
+            old.read(&owner, |tx| tx.query_row(
+                "SELECT count(*) FROM channel_profile",
+                [],
+                |row| row.get::<_, i64>(0)
+            )),
+            Err(HistoryError::UnsupportedSchema)
+        );
+        assert_eq!(
+            old.write(&owner, |tx| tx.execute("DELETE FROM channel_profile", [])),
+            Err(HistoryError::UnsupportedSchema)
+        );
+        drop(current);
+        assert_eq!(open(root.path()).read_profiles(&query).unwrap(), before);
+    }
+}
+
+#[test]
+fn a_later_inactive_full_answer_blocks_an_earlier_first_alias_claim() {
+    let root = tempdir().unwrap();
+    let mut db = open(root.path());
+    let held = db.begin_profile_load().unwrap();
+    let former = person(1, Some(100));
+    let inactive = ChannelProfile {
+        username: former.username.clone(),
+        delete_at: Some(50),
+        ..person(2, Some(100))
+    };
+    store(&mut db, &[inactive]).unwrap();
+    db.store_profiles(held, vec![former.clone()]).unwrap();
+    let saved = db
+        .read_profiles(&lookup(&[&former.id], &[&former.username]))
+        .unwrap();
+    assert!(saved.usernames.is_empty());
+    assert_eq!(fields(saved.profiles[&former.id].clone()), former);
+}
+
+#[test]
+fn interrupted_alias_backfill_rolls_back_both_lookup_and_account_floor() {
+    let root = tempdir().unwrap();
+    let previous = &MIGRATIONS[..64];
+    let mut old = HistoryDatabase::open_with(root.path(), URL, previous).unwrap();
+    let owner = old.restore(&account()).unwrap();
+    old.write(&owner, |tx| {
+        tx.execute(
+            "INSERT INTO channel_profile(id,username,first_name,last_name,nickname,position,update_at,delete_at,
+               is_bot,is_guest,remote_username,name_observation) VALUES(?1,'build','Build','','','',100,0,0,0,'',30)",
+            [ME],
+        )?;
+        tx.execute(
+            "INSERT INTO channel_profile_visibility(id,denied_observation) VALUES(?1,25)",
+            ["d".repeat(26)],
+        )?;
+        Ok(())
+    }).unwrap();
+    let mut forced_failure: Vec<_> = previous
+        .iter()
+        .map(|prior| Migration {
+            statements: prior.statements,
+            objects: prior.objects,
+        })
+        .collect();
+    forced_failure.push(Migration {
+        objects: MIGRATIONS[64].objects,
+        statements: &[
+            include_str!("../migrations/0065_backfill_profile_alias_authority.sql"),
+            "UPDATE missing_fixture_table SET invalid = 1",
+        ],
+    });
+    assert!(matches!(
+        HistoryDatabase::open_with(root.path(), URL, &forced_failure),
+        Err(HistoryError::Storage)
+    ));
+    let unchanged: (i64, i64) = old
+        .read(&owner, |tx| {
+            tx.query_row(
+                "SELECT profile_alias_floor, alias_allowed FROM history_owner, channel_profile",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+        })
+        .unwrap();
+    assert_eq!(unchanged, (0, 0));
+    let saved = open(root.path())
+        .read_profiles(&lookup(&[], &["build"]))
+        .unwrap();
+    assert_eq!(saved.usernames["build"], ME);
 }

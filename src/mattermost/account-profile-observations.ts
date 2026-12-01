@@ -175,6 +175,9 @@ export function createWarmAuthorProfiles() {
     observeConfirmedProfiles(observer: ProfileObserver) {
       if (closed) observer.close();
       else profileObservers.add(observer);
+      return () => {
+        profileObservers.delete(observer);
+      };
     },
     select(ids: readonly string[]) {
       let seen = -1;
@@ -253,7 +256,7 @@ export function createWarmAuthorProfiles() {
         deniedThrough: new Map<string, bigint>(),
         ownEdits: undefined as Map<string, OwnProfileEdits> | undefined,
       };
-      const granted = new Map<string, bigint>();
+      const receipts = new Map<string, ProfileVisibility>();
       if (!closed) reads.add(pending);
       return {
         observeVisibility(
@@ -261,7 +264,7 @@ export function createWarmAuthorProfiles() {
         ) {
           if (!reads.has(pending)) return;
           for (const [id, observation] of Object.entries(visibility)) {
-            granted.set(id, BigInt(observation.grantedThrough));
+            receipts.set(id, observation);
             const order = BigInt(observation.deniedThrough);
             if (!order) continue;
             for (const active of reads) {
@@ -300,14 +303,14 @@ export function createWarmAuthorProfiles() {
               rememberedDenial > deliveredDenial
                 ? rememberedDenial
                 : deliveredDenial;
-            const committedGrant = granted.get(id);
+            const committed = receipts.get(id);
             const grant = wholeProfileOrder(candidate);
             const previousGrant = previous?.grantedThrough ?? 0n;
             const crossedGrant = pending.confirmedDuringRead.get(id) ?? 0n;
             const observedSource =
               candidate &&
               candidate.updateAt !== null &&
-              committedGrant !== undefined &&
+              committed !== undefined &&
               grant === 0n
                 ? "saved"
                 : source;
@@ -326,7 +329,7 @@ export function createWarmAuthorProfiles() {
             if (
               denial > 0n &&
               !candidate &&
-              (source === "exact" || committedGrant !== undefined) &&
+              (source === "exact" || committed !== undefined) &&
               (previousGrant > denial || crossedGrant > denial)
             )
               continue;
@@ -365,8 +368,19 @@ export function createWarmAuthorProfiles() {
                 prior?.verifiedBy.add(receipt);
               continue;
             }
+            // SQLite orders confirmed refusals across requests. A batch that
+            // merely returned the old saved row cannot supersede that refusal.
+            const refusalOrder = BigInt(committed?.deniedThrough ?? "0");
+            const confirmedRefusal =
+              !candidate &&
+              refusalOrder > previousGrant &&
+              refusalOrder > crossedGrant &&
+              refusalOrder > BigInt(committed?.grantedThrough ?? "0");
             if (
-              (!pending[lane].has(id) && grant <= previousGrant && !restored) ||
+              (!pending[lane].has(id) &&
+                grant <= previousGrant &&
+                !restored &&
+                !confirmedRefusal) ||
               (observedSource === "saved" &&
                 !canReplaceWithSaved(prior, candidate, pending.saved.get(id)))
             )

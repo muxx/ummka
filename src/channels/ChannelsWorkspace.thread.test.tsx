@@ -2663,15 +2663,18 @@ test("a reopened mention uses its signed current owner despite duplicate usernam
   );
   expect(screen.queryByRole("button", { name: "@vera" })).toBeNull();
   expect(screen.getByText("Ask @vera")).toBeTruthy();
-  // Both historic IDs still use vera. SQLite returns the second profile only
-  // when its exact ID is requested, and leaves the ambiguous name map empty.
-  account.readSavedProfiles.mockImplementation(async ({ ids }) => ({
+  // Both bodies survive; the alias belongs to the confirmed replacement.
+  account.readSavedProfiles.mockImplementation(async ({ ids, usernames }) => ({
     profiles: Object.fromEntries(
       [first, second]
-        .filter(({ id }) => ids.includes(id))
+        .filter(
+          ({ id }) =>
+            ids.includes(id) ||
+            (usernames.includes("vera") && id === second.id),
+        )
         .map((profile) => [profile.id, profile]),
     ),
-    usernames: {},
+    usernames: usernames.includes("vera") ? { vera: second.id } : {},
   }));
   account.refreshVisiblePerson.mockResolvedValue(second);
   await act(async () => pending.resolve([second]));
@@ -2710,13 +2713,17 @@ test("an omitted username rechecks the signed owner by ID when two saved rows sh
     threadRootText: "Ask @vera",
     additionalProfiles: [old, current],
   });
-  account.readSavedProfiles.mockImplementation(async ({ ids }) => ({
+  account.readSavedProfiles.mockImplementation(async ({ ids, usernames }) => ({
     profiles: Object.fromEntries(
       [old, current]
-        .filter(({ id }) => ids.includes(id))
+        .filter(
+          ({ id }) =>
+            ids.includes(id) ||
+            (usernames.includes("vera") && id === current.id),
+        )
         .map((profile) => [profile.id, profile]),
     ),
-    usernames: {},
+    usernames: usernames.includes("vera") ? { vera: current.id } : {},
   }));
   const usernameReads = () =>
     account.refreshSavedProfiles.mock.calls.filter(([{ usernames }]) =>
@@ -2742,7 +2749,7 @@ test("an omitted username rechecks the signed owner by ID when two saved rows sh
   expect(
     account.readSavedProfiles.mock.calls.slice(preReadCount),
   ).toContainEqual([
-    expect.objectContaining({ ids: expect.arrayContaining([current.id]) }),
+    expect.objectContaining({ usernames: expect.arrayContaining(["vera"]) }),
   ]);
   fireEvent.click(await screen.findByRole("button", { name: "@vera" }));
   await screen.findByRole("dialog", { name: "Profile" });

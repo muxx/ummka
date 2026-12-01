@@ -52,7 +52,10 @@ function deferred() {
   return { promise, resolve };
 }
 
-function nativeBoundary(initialProfiles: ChannelProfile[] = [known]) {
+function nativeBoundary(
+  initialProfiles: ChannelProfile[] = [known],
+  visibleAlias = (_owner: string, _profile: ChannelProfile) => true,
+) {
   const owners = new Map<number, string>();
   const accounts = new Map<string, ChannelProfile[]>();
   const reserved = new Map<number, string | undefined>();
@@ -85,8 +88,9 @@ function nativeBoundary(initialProfiles: ChannelProfile[] = [known]) {
     const existing = accounts.get(owner) ?? [];
     if (command === "read_saved_profiles") {
       const names = new Map<string, string | undefined>();
-      for (const { id, username } of existing) {
-        if (query.usernames.includes(username))
+      for (const profile of existing) {
+        const { id, username } = profile;
+        if (query.usernames.includes(username) && visibleAlias(owner, profile))
           names.set(username, names.has(username) ? undefined : id);
       }
       const matches = existing.filter(
@@ -99,10 +103,28 @@ function nativeBoundary(initialProfiles: ChannelProfile[] = [known]) {
           [...names].filter(([, id]) => id !== undefined),
         ),
       };
+      const visibilityRows = Object.fromEntries(
+        query.ids.flatMap((id) => {
+          const bounds = visibility.get(owner)?.get(id);
+          return bounds?.denied
+            ? [
+                [
+                  id,
+                  {
+                    grantedThrough: String(bounds.granted),
+                    deniedThrough: String(bounds.denied),
+                  },
+                ],
+              ]
+            : [];
+        }),
+      );
       const paused = delaySavedRead;
       delaySavedRead = undefined;
       await paused?.();
-      return saved;
+      return Object.keys(visibilityRows).length
+        ? { ...saved, visibility: visibilityRows }
+        : saved;
     }
     if (command === "begin_channel_profile_load") {
       reserved.set(++resources, exactId);
@@ -245,6 +267,71 @@ test.each([true, false])(
     }
   },
 );
+
+test("a saved username link commits a signed rename before rejecting navigation", async () => {
+  const { open, exact } = nativeBoundary();
+  const account = await open("a");
+  exact.mockResolvedValue(wire({ ...bot, username: "renamed" }));
+  try {
+    await expect(
+      account.readConversationRecipient({
+        kind: "username",
+        name: bot.username,
+      }),
+    ).rejects.toThrow("Unexpected Mattermost recipient identity");
+    const saved = await account.readSavedProfiles({
+      ids: [bot.id],
+      usernames: [bot.username, "renamed"],
+    });
+    expect(saved.usernames).toEqual({ renamed: bot.id });
+    expect(saved.profiles[bot.id]).toMatchObject({
+      id: bot.id,
+      username: "renamed",
+    });
+    expect(exact).toHaveBeenCalledOnce();
+  } finally {
+    await account.close();
+  }
+});
+
+test("after reopening, a partial batch cannot hide the signed refusal of a saved participant", async () => {
+  const { open, exact } = nativeBoundary();
+  const first = await open("a");
+  const saved = await first.refreshVisiblePerson(bot.id);
+  await first.close();
+  const reopened = await open("a");
+  const started = deferred();
+  const release = deferred();
+  exact.mockImplementationOnce(async () => {
+    started.resolve();
+    await release.promise;
+    throw new ResponseError(new Response(null, { status: 403 }));
+  });
+  const changed = vi.fn();
+  authorsFor(reopened).observeConfirmedProfiles({ changed, close: vi.fn() });
+  const card = present(reopened, true);
+  try {
+    await started.promise;
+    expect(card.getSnapshot().value).toEqual(saved);
+    vi.spyOn(UsersApi.prototype, "getUsersByIdsRaw").mockResolvedValue(
+      wire([{ id: bot.id, username: bot.username }]),
+    );
+    await reopened.refreshSavedProfiles({ ids: [bot.id], usernames: [] });
+    release.resolve();
+    await vi.waitFor(() =>
+      expect(card.getSnapshot()).toEqual({ status: "forbidden", value: null }),
+    );
+    expect(changed).toHaveBeenCalledWith(bot.id, null);
+    expect(await reopened.readSavedProfiles(requested)).toEqual({
+      profiles: {},
+      usernames: {},
+    });
+  } finally {
+    release.resolve();
+    card.close();
+    await reopened.close();
+  }
+});
 
 test("avatar batches keep confirmed profiles and an exact refusal clears only its account", async () => {
   const { open, exact } = nativeBoundary();
@@ -900,6 +987,40 @@ test("another connection's newer saved snapshot settles an earlier exact reply",
   }
 });
 
+test("a saved refusal from another connection supersedes a held batch receipt", async () => {
+  const { open, exact, holdPublication } = nativeBoundary();
+  const left = await open("a");
+  const right = await open("a");
+  const card = await ready(left);
+  const started = deferred(),
+    release = deferred();
+  holdPublication(async () => {
+    started.resolve();
+    await release.promise;
+  });
+  vi.spyOn(UsersApi.prototype, "getUsersByIdsRaw").mockResolvedValue(
+    wire([{ id: bot.id, username: bot.username }]),
+  );
+  const batch = left.refreshSavedProfiles({ ids: [bot.id], usernames: [] });
+  try {
+    await started.promise;
+    exact.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+    await right.refreshVisiblePerson(bot.id);
+    expect((await left.readSavedProfiles(requested)).profiles).toEqual({});
+    release.resolve();
+    await batch;
+    expect(card.getSnapshot()).toEqual({ status: "forbidden", value: null });
+    expect(authorsFor(left).refused(bot.id)).toBe(true);
+  } finally {
+    release.resolve();
+    await Promise.allSettled([batch]);
+    card.close();
+    await Promise.all([left.close(), right.close()]);
+  }
+});
+
 test("a stamped regrant saved by another connection restores a refused warm profile", async () => {
   const { open, exact } = nativeBoundary();
   const account = await open("a");
@@ -1152,10 +1273,13 @@ test("an omitted shared-DM profile stays visible after the restricted ID batch",
   }
 });
 
-test("signed username ownership can select a committed profile by ID from ambiguous history", async () => {
-  const { open, exact } = nativeBoundary();
-  const [account, other] = await Promise.all([open("a"), open("b")]);
+test("a committed alias owns online and cold mentions while displaced bodies remain readable by ID", async () => {
   const replacement = { ...bot, id: "n".repeat(26), firstName: "New owner" };
+  let aliasA = known.id;
+  const { open, exact } = nativeBoundary([known], (owner, { id }) =>
+    owner === "a".repeat(26) ? id === aliasA : id === known.id,
+  );
+  const [account, other] = await Promise.all([open("a"), open("b")]);
   const lookup = {
     ids: [],
     usernames: [bot.username],
@@ -1164,7 +1288,10 @@ test("signed username ownership can select a committed profile by ID from ambigu
   const read = { ids: [], usernames: lookup.usernames };
   const signed = vi
     .spyOn(UsersApi.prototype, "getUsersByUsernamesRaw")
-    .mockResolvedValueOnce(wire([replacement]))
+    .mockImplementationOnce(async () => {
+      aliasA = replacement.id;
+      return wire([replacement]);
+    })
     .mockResolvedValueOnce(wire([]))
     .mockResolvedValueOnce(wire([]));
   const delivered = deferred();
@@ -1186,7 +1313,9 @@ test("signed username ownership can select a committed profile by ID from ambigu
   const pane = mount(account);
   try {
     await act(() => delivered.promise);
-    expect(await saved(read)).toEqual({ profiles: {}, usernames: {} });
+    expect((await saved(read)).usernames).toEqual({
+      [bot.username]: replacement.id,
+    });
     expect(
       (await saved({ ids: [bot.id, replacement.id], usernames: [] })).profiles,
     ).toMatchObject({
@@ -1196,17 +1325,39 @@ test("signed username ownership can select a committed profile by ID from ambigu
     expect(pane.result.current.mentionUsernames).toEqual({
       [bot.username]: replacement.id,
     });
-    expect(calls.mock.calls.map(([query]) => query)).toEqual([
-      read,
-      { ...read, ids: [replacement.id] },
-    ]);
+    expect(calls.mock.calls.map(([query]) => query)).toEqual([read, read]);
     const omitted = mount(account);
     try {
       await act(() => omission.promise);
       expect(calls).toHaveBeenCalledTimes(4);
-      expect(omitted.result.current.mentionUsernames).toEqual({});
+      expect(omitted.result.current.mentionUsernames).toEqual({
+        [bot.username]: replacement.id,
+      });
     } finally {
       omitted.unmount();
+    }
+    const reopened = await open("a");
+    aliasA = "";
+    exact.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+    await account.refreshVisiblePerson(replacement.id);
+    const cold = renderHook(() =>
+      useWorkspaceProfiles(
+        reopened,
+        { ...lookup, ids: [bot.id] },
+        false,
+        sessionIssue,
+      ),
+    );
+    try {
+      await vi.waitFor(() =>
+        expect(cold.result.current.profiles[bot.id]).toBeDefined(),
+      );
+      expect(cold.result.current.mentionUsernames).toEqual({});
+    } finally {
+      cold.unmount();
+      await reopened.close();
     }
     const separate = mount(other);
     try {
@@ -1216,7 +1367,7 @@ test("signed username ownership can select a committed profile by ID from ambigu
         }),
       );
       expect(signed).toHaveBeenCalledTimes(3);
-      expect(exact).not.toHaveBeenCalled();
+      expect(exact).toHaveBeenCalledOnce();
     } finally {
       separate.unmount();
     }
