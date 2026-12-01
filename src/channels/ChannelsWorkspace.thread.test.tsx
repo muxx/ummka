@@ -2308,8 +2308,10 @@ test.each(["write", "check"] as const)(
       await screen.findByRole("dialog", { name: "Profile" }),
     );
     expect(reopened.getByRole("heading", { name: "Taylor" })).toBeTruthy();
-    await act(async () => reopen.resolve(own));
-    expect(reopened.getByRole("heading", { name: "Taylor" })).toBeTruthy();
+    await act(async () =>
+      reopen.resolve({ ...own, firstName: "Robin", updateAt: 150 }),
+    );
+    expect(reopened.getByRole("heading", { name: "Robin" })).toBeTruthy();
     const newer = accountProfilesFor(account.lifetime).begin([own.id]);
     act(() =>
       newer.publish(
