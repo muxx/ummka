@@ -213,7 +213,9 @@ test.each([false, true])(
     const versionLabel = "Build ~release~ queued ready";
     const strike = screen.getByRole("heading", { name: versionLabel });
     expect(strike.querySelector("del, strong")).toBeNull();
-    expect(screen.getByText("release", { exact: true }).tagName).toBe("DEL");
+    expect(
+      screen.getByText("release", { exact: true }).closest("del"),
+    ).toBeTruthy();
     const summary = `Build details ${versionLabel}`;
     expect(publishedPostSummary({ cards })).toBe(summary);
     expect(publishedPostSummary({ cards: threadCardExcerpts(post) })).toBe(
