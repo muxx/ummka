@@ -9,6 +9,30 @@ pub(in crate::history) const NEWER: &str = "SELECT post_id FROM history_window_p
 pub(in crate::history) const RECENT_ID: &str =
     "SELECT id FROM history_window WHERE channel_id=?1 AND collapsed=?2 AND recent=1";
 
+pub(in crate::history) const FIRST_AMONG: &str = "SELECT m.post_id,m.window_id,m.created,m.tie
+    FROM json_each(?1) c
+    CROSS JOIN history_window_post m ON m.post_id=c.value AND m.collapsed=?2
+    CROSS JOIN history_window w ON w.id=m.window_id AND w.channel_id=?3
+    ORDER BY m.created,m.tie,m.post_id LIMIT 1";
+
+type Anchor = (String, i64, i64, i64);
+
+fn around(
+    tx: &Transaction<'_>,
+    (post_id, window, stamp, tie): Anchor,
+    newer: u16,
+    older: u16,
+) -> rusqlite::Result<WindowSlice> {
+    let mut top = ids(tx, NEWER, params![window, stamp, tie, u32::from(newer) + 1])?;
+    let mut bottom = ids(tx, OLDER, params![window, stamp, tie, u32::from(older) + 1])?;
+    let newer_edge = continuation(&mut top, newer);
+    let older_edge = continuation(&mut bottom, older);
+    top.reverse();
+    top.push(post_id);
+    top.extend(bottom);
+    slice(tx, window, top, newer_edge, older_edge)
+}
+
 fn ids(tx: &Transaction<'_>, sql: &str, args: impl Params) -> rusqlite::Result<Vec<String>> {
     tx.prepare_cached(sql)?
         .query_map(args, |r| r.get(0))?
@@ -82,18 +106,36 @@ impl AccountHistory {
             return Err(HistoryError::InvalidPost);
         }
         self.read(|tx| {
-            let anchor: Option<(i64,i64,i64)> = tx.prepare_cached(
-                "SELECT m.window_id,m.created,m.tie FROM history_window_post m JOIN history_window w ON w.id=m.window_id WHERE m.post_id=?1 AND m.collapsed=?2 AND w.channel_id=?3")?
-                .query_row(params![post_id,collapsed,channel], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
-            let Some((window,stamp,tie))=anchor else {return Ok(None)};
-            let mut top=ids(tx,NEWER,params![window,stamp,tie,u32::from(newer)+1])?;
-            let mut bottom=ids(tx,OLDER,params![window,stamp,tie,u32::from(older)+1])?;
-            let newer_edge=continuation(&mut top,newer);
-            let older_edge=continuation(&mut bottom,older);
-            top.reverse();
-            top.push(post_id.to_owned());
-            top.extend(bottom);
-            slice(tx,window,top,newer_edge,older_edge).map(Some)
+            let anchor: Option<Anchor> = tx.prepare_cached(
+                "SELECT m.post_id,m.window_id,m.created,m.tie FROM history_window_post m JOIN history_window w ON w.id=m.window_id WHERE m.post_id=?1 AND m.collapsed=?2 AND w.channel_id=?3")?
+                .query_row(params![post_id,collapsed,channel], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
+            anchor.map(|row| around(tx,row,newer,older)).transpose()
+        })
+    }
+
+    pub fn read_window_around_first(
+        &mut self,
+        channel: &str,
+        collapsed: bool,
+        candidates: &[String],
+        newer: u16,
+        older: u16,
+    ) -> Result<Option<WindowSlice>, HistoryError> {
+        if !is_mattermost_id(channel) || candidates.iter().any(|id| !is_mattermost_id(id)) {
+            return Err(HistoryError::InvalidPost);
+        }
+        if candidates.is_empty() {
+            return Ok(None);
+        }
+        let encoded = serde_json::to_string(candidates).map_err(|_| HistoryError::InvalidPost)?;
+        self.read(|tx| {
+            let anchor: Option<Anchor> = tx
+                .prepare_cached(FIRST_AMONG)?
+                .query_row(params![encoded, collapsed, channel], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })
+                .optional()?;
+            anchor.map(|row| around(tx, row, newer, older)).transpose()
         })
     }
 }

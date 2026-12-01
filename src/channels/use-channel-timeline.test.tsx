@@ -1178,7 +1178,7 @@ test.each([1, 2])(
     const viewport = view.result.current.viewport;
     const localWindow = deferred<LocalChannelWindow | null>();
     first.readChannelWindow.mockReturnValueOnce(localWindow.promise);
-    const jump = view.result.current.loadUnread(newer.id);
+    const jump = view.result.current.loadUnread([newer.id]);
 
     view.rerender({ account: next });
     await waitFor(() =>
@@ -1191,7 +1191,7 @@ test.each([1, 2])(
     });
     expect(view.result.current.page?.posts).toEqual([root]);
     expect(next.readChannelWindow).not.toHaveBeenCalledWith(
-      expect.objectContaining({ postId: newer.id }),
+      expect.objectContaining({ kind: "aroundFirst" }),
     );
   },
 );
@@ -1204,16 +1204,20 @@ test("opening an unread destination reads one local window and leaves the curren
   await waitFor(() => expect(view.result.current.status).toBe("ready"));
   native.readChannelWindow.mockClear();
   native.refreshChannelHistory.mockClear();
+  await expect(view.result.current.loadUnread([])).resolves.toBe(false);
+  expect(native.readChannelWindow).not.toHaveBeenCalled();
   native.readChannelWindow.mockResolvedValueOnce(null);
   await act(async () => {
-    await expect(view.result.current.loadUnread(newer.id)).resolves.toBe(false);
+    await expect(view.result.current.loadUnread([newer.id])).resolves.toBe(
+      false,
+    );
   });
   expect(view.result.current.page).toBe(current);
   expect(native.readChannelWindow).toHaveBeenCalledExactlyOnceWith({
-    kind: "around",
+    kind: "aroundFirst",
     channelId,
     collapsedThreads: true,
-    postId: newer.id,
+    candidates: [newer.id],
     newer: 30,
     older: 30,
   });

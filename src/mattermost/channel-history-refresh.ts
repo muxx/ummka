@@ -115,7 +115,7 @@ export async function refreshChannelHistory(
   signal?: AbortSignal,
   committed?: (
     posts: readonly ChannelPostChange[],
-    order: readonly string[],
+    forwardOrder?: readonly string[],
   ) => void,
   observePosts?: (posts: Iterable<Post>) => void,
 ): Promise<ChannelRefreshResult> {
@@ -144,7 +144,14 @@ export async function refreshChannelHistory(
   const result = await writer.store(load, page);
   if (result.kind === "applied" && !signal?.aborted && observePosts)
     observePosts(currentPosts(page.changes, source));
-  if (result.kind !== "superseded") committed?.(page.changes, page.order);
+  if (result.kind !== "superseded") {
+    const forward =
+      result.kind === "applied" &&
+      (page.source.kind === "latest" ||
+        page.source.kind === "after" ||
+        (page.source.kind === "focused" && page.nextPostId === ""));
+    committed?.(page.changes, forward ? page.order : undefined);
+  }
   // An entirely inaccessible recent page can leave a populated window in SQLite.
   return result.kind === "applied" && page.firstInaccessiblePostTime
     ? { ...result, firstInaccessiblePostTime: page.firstInaccessiblePostTime }

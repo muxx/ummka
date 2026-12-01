@@ -94,7 +94,11 @@ import { draftCopy } from "./draft-copy.ts";
 import { EditTeamChannelDialog } from "./EditTeamChannelDialog.tsx";
 import { ComposerEmojiModal } from "./EmojiPaletteDialog.tsx";
 import { editTeamChannelCopy } from "./edit-team-channel-copy.ts";
-import { createLiveUnread } from "./live-unread.ts";
+import {
+  adoptPostOrder,
+  createLiveUnread,
+  unreadViewportPosition,
+} from "./live-unread.ts";
 import { MentionMark, MentionsPane, mentionCopy } from "./MentionsPane.tsx";
 import { OwnPostDeleteUpdates, OwnPostDialogs } from "./OwnPublishedPost.tsx";
 import { applyOpenChannelEvents } from "./open-channel-events.ts";
@@ -321,6 +325,23 @@ function confirmVisibleChannel(
     onVisible?.();
     request.shown(channelId);
   }
+}
+
+function signedChannelPage(
+  rows: readonly ChannelPostChange[],
+  order?: readonly string[],
+) {
+  const removed: string[] = [];
+  const saved = new Map<string, Extract<ChannelPostChange, { kind: "save" }>>();
+  for (const row of rows) {
+    if (row.kind === "remove") removed.push(row.id);
+    else if (order) saved.set(row.id, row);
+  }
+  const forward = (order?.slice().reverse() ?? []).flatMap((id) => {
+    const row = saved.get(id);
+    return row ? [row] : [];
+  });
+  return { removed, forward };
 }
 
 export function ChannelsWorkspace({
@@ -2735,6 +2756,32 @@ export function ChannelsWorkspace({
     currentMode,
     inbox.visible,
   ]);
+  const reserveSignedChannelPage = useEffectEvent(
+    (rows: readonly ChannelPostChange[], order?: readonly string[]) => {
+      const before = timeline.getSnapshot().page;
+      if (!before) return;
+      const { removed, forward } = signedChannelPage(rows, order);
+      if (order === undefined && !removed.length) return;
+      channelUnread.record(
+        { kind: "signed-page", removed },
+        forward,
+        before.posts,
+        userId,
+        unreadViewportPosition(timeline.viewport.current, "channel"),
+        order !== undefined,
+      );
+    },
+  );
+  useLayoutEffect(() => {
+    if (!eventLocation || !eventChannel || inbox.visible) return;
+    return connection.subscribeToChannelHistory(
+      eventChannel,
+      (source, rows, order) => {
+        if (source && !source.aborted && rows && !connection.lifetime.aborted)
+          reserveSignedChannelPage(rows, order);
+      },
+    );
+  }, [eventLocation, eventChannel, inbox.visible, connection]);
   const visibleReactionPosts = useEffectEvent(() => {
     if (!eventChannel) return [];
     const visible = new Set<string>();
@@ -2790,8 +2837,10 @@ export function ChannelsWorkspace({
       const firstVisibleReply = replyAnchors.find(
         (row) => row.published && row.id !== activeReader?.rootId,
       )?.id;
-      const channelBefore = inbox.visible ? null : timeline.page;
+      const channelBefore = inbox.visible ? null : timeline.getSnapshot().page;
+      let channelBaseline = channelBefore;
       const threadBefore = activeReader?.getSnapshot();
+      const reconcile = notice.kind === "reconcile";
       const addresses = notice.kind === "posts" ? notice.changes : [];
       const channelChanges = addresses.filter(
         (row) =>
@@ -2805,40 +2854,28 @@ export function ChannelsWorkspace({
           (row.rootId === activeReader.rootId ||
             (row.kind === "deleted" && row.postId === activeReader.rootId)),
       );
-      const channelAtEnd = channelBefore?.newer.kind === "end";
-      const channelAway = channelUnread.afterReading(
-        Boolean(pane?.clientHeight && (!channelAtEnd || !place?.atBottom)),
-      );
       const threadAtEnd = threadBefore?.down.status === "end";
-      const threadAway = threadUnread.afterReading(
-        Boolean(
-          replies?.clientHeight &&
-            (!threadAtEnd ||
-              replies.scrollHeight - replies.clientHeight - replies.scrollTop >=
-                8),
-        ),
-      );
-      let committed: Extract<ChannelPostChange, { kind: "save" }>[] = [];
+      const committed = new Map<
+        string,
+        Extract<ChannelPostChange, { kind: "save" }>
+      >();
+      let threadPageCommitted = false;
       // The same history read that refreshes the open timeline provides the
       // author and timestamp. Only use commits from this delivery attempt.
-      const unwatch =
-        channelBefore && channelChanges.some((row) => row.kind === "created")
-          ? connection.subscribeToChannelHistory(
-              eventChannel,
-              (source, rows, latestOrder) => {
-                if (source !== signal || !rows || !latestOrder) return;
-                const saved = new Map(
-                  rows
-                    .filter((row) => row.kind === "save")
-                    .map((row) => [row.id, row]),
-                );
-                committed = [...latestOrder].reverse().flatMap((id) => {
-                  const row = saved.get(id);
-                  return row ? [row] : [];
-                });
-              },
-            )
-          : undefined;
+      const unwatch = !inbox.visible
+        ? connection.subscribeToChannelHistory(
+            eventChannel,
+            (source, rows, order) => {
+              if (source !== signal || signal.aborted || !rows) return;
+              const { removed, forward } = signedChannelPage(rows, order);
+              for (const id of removed) committed.delete(id);
+              for (const row of forward) committed.set(row.id, row);
+              adoptPostOrder(committed, forward);
+              // A saved window can appear while the signed delivery is held.
+              channelBaseline ??= timeline.getSnapshot().page;
+            },
+          )
+        : undefined;
       let outcome: Awaited<ReturnType<typeof applyOpenChannelEvents>>;
       try {
         outcome = await applyOpenChannelEvents(
@@ -2851,6 +2888,17 @@ export function ChannelsWorkspace({
             firstVisibleReply,
             thread: activeReader,
             threadOnly: inbox.visible,
+            onThreadPage(before, received, extendsKnownTail, removed) {
+              threadPageCommitted = true;
+              threadUnread.record(
+                reconcile ? { kind: "signed-page", removed } : threadChanges,
+                received,
+                before,
+                userId,
+                unreadViewportPosition(replies, "thread"),
+                extendsKnownTail,
+              );
+            },
             onThreadDeleted(rootId) {
               const focus = timeline.focus;
               if (selection && panePost?.id === rootId)
@@ -2919,25 +2967,35 @@ export function ChannelsWorkspace({
         unwatch?.();
       }
       signal.throwIfAborted();
-      if (!outcome && channelBefore && channelChanges.length)
+      if (!outcome && channelBaseline && channelChanges.length)
         channelUnread.record(
           channelChanges,
-          committed,
-          channelBefore.posts,
+          [...committed.values()].sort(
+            (first, second) => first.createAt - second.createAt,
+          ),
+          channelBaseline.posts,
           userId,
-          channelAway(),
-          channelAtEnd,
+          unreadViewportPosition(timeline.viewport.current, "channel"),
+          committed.size > 0,
         );
-      if (!outcome && threadBefore && activeReader && threadChanges.length)
+      if (
+        !outcome &&
+        !threadPageCommitted &&
+        threadBefore &&
+        activeReader &&
+        threadChanges.length
+      )
         threadUnread.record(
           threadChanges,
           activeReader.getSnapshot().replies,
           threadBefore.replies,
           userId,
-          threadAway(),
-          threadAtEnd,
+          unreadViewportPosition(replies, "thread"),
+          threadAtEnd && threadBefore.savedAuthorsPrepared === true,
         );
       if (outcome === "forbidden") {
+        channelUnread.denyAccess();
+        threadUnread.denyAccess();
         if (inbox.visible) {
           const previous = channelHistoryAccess.get(eventChannel);
           channelHistoryAccess.set(eventChannel, {

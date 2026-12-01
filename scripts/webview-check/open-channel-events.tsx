@@ -798,9 +798,10 @@ async function checkLiveUnread(
     pane.scrollHeight - pane.clientHeight - pane.scrollTop < 20
   )
     throw Error("Could not establish an older reading position");
+  await control("unread-seed-own");
   await control("unread-replay");
-  await control("unread-own");
   await room.findByText("Own published message", {}, options);
+  await control("unread-own");
   if (
     room.queryByRole("button", { name: "New messages" }) ||
     room.queryByRole("separator", { name: "Unread messages" })
@@ -809,6 +810,11 @@ async function checkLiveUnread(
   await control("unread-batch");
   await room.findByText("New published message 1", {}, options);
   await room.findByText("New published message 3", {}, options);
+  if (room.queryByRole("button", { name: "New messages" }))
+    throw Error(
+      "A page without a signed incoming address created an unread episode",
+    );
+  await control("unread-first-address");
   const jump = await room.findByRole(
     "button",
     { name: "New messages" },
