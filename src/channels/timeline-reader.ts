@@ -804,22 +804,32 @@ export function createTimelineReader(
       publish(empty("loading", true));
       return read();
     },
-    async loadUnread(postId: string) {
-      if (!channelId || collapsedThreads === null || !state.page || pending)
+    async loadUnread(candidates: readonly string[]) {
+      if (
+        !channelId ||
+        collapsedThreads === null ||
+        !state.page ||
+        pending ||
+        !candidates.length
+      )
         return false;
       const operation = new AbortController();
       pending = operation;
       projection?.abort();
       try {
-        const result = await readCommittedTimeline(
-          account,
-          { channelId, collapsedThreads },
-          [postId],
-          operation.signal,
-        );
-        if (operation.signal.aborted || !result.page) return false;
-        const page = restrictedPage(result.page, confirmedCutoff, hides);
-        if (!page.posts.some((row) => row.id === postId)) return false;
+        const result = await account.readChannelWindow({
+          kind: "aroundFirst",
+          channelId,
+          collapsedThreads,
+          candidates,
+          newer: channelPageSize / 2,
+          older: channelPageSize / 2,
+        });
+        if (operation.signal.aborted || !result) return false;
+        const page = restrictedPage(result, confirmedCutoff, hides);
+        const visibleCandidates = new Set(candidates);
+        if (!page.posts.some((row) => visibleCandidates.has(row.id)))
+          return false;
         target = undefined;
         restored = undefined;
         returnPlace = undefined;

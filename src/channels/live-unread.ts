@@ -188,8 +188,16 @@ export function createLiveUnread() {
         read.set(id, post);
         removeCandidate(id);
       }
-      if (!episodePosts.size) atEnd = true;
-      dismissJump(read);
+      const boundary = new Map(
+        [...state.boundary].filter(([id]) => episodePosts.has(id)),
+      );
+      if (!boundary.size) atEnd = true;
+      if (boundary.size && boundary.size < state.boundary.size) {
+        publish({
+          boundary,
+          fresh: new Map([...state.fresh].filter(([id]) => boundary.has(id))),
+        });
+      } else dismissJump(read);
     },
     subscribe(listener: () => void) {
       listeners.add(listener);

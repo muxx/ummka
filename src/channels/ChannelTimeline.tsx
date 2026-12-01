@@ -111,7 +111,7 @@ export type TimelineProps = {
   localNotice?: ReactNode;
   waitingMessage?: string;
   unread?: LiveUnread;
-  onOpenUnread?: (postId: string) => Promise<boolean>;
+  onOpenUnread?: (candidates: readonly string[]) => Promise<boolean>;
 };
 
 type ScrollProps = {
@@ -408,19 +408,9 @@ export function ChannelTimeline({
   const scroller = useRef<TimelineScroller>(null);
   const positioned = useRef<number | null>(null);
   const [unreadLanding, setUnreadLanding] = useState<{
-    id: string;
     unread: LiveUnread;
     fresh: ReturnType<LiveUnread["getSnapshot"]>["fresh"];
   }>();
-  useLayoutEffect(() => {
-    if (!unreadLanding) return;
-    if (
-      unreadLanding.unread === unread &&
-      scroller.current?.focusUnread(unreadLanding.id, true)
-    )
-      unread.dismissJump(unreadLanding.fresh);
-    setUnreadLanding(undefined);
-  }, [unread, unreadLanding]);
   useEffect(() => {
     if (!address) {
       positioned.current = null;
@@ -471,7 +461,8 @@ export function ChannelTimeline({
     );
   }
   const own = useContext(OwnPublishedPost);
-  const feed = messages ?? [...(page?.posts ?? [])].reverse();
+  const feed: readonly TimelineMessage[] =
+    messages ?? [...(page?.posts ?? [])].reverse();
   const ordered = own
     ? retainPostRows(feed, own.readings, {
         channelId,
@@ -480,6 +471,20 @@ export function ChannelTimeline({
       })
     : feed;
   const live = useLiveUnread(unread, ordered);
+  useLayoutEffect(() => {
+    if (!unreadLanding) return;
+    const first = ordered.find(
+      (row) => !row.outgoing && unreadLanding.fresh.has(row.id),
+    );
+    if (
+      unreadLanding.unread === unread &&
+      first &&
+      scroller.current?.focusUnread(first.id, true)
+    )
+      unread.dismissJump(unreadLanding.fresh);
+    setUnreadLanding(undefined);
+  }, [ordered, unread, unreadLanding]);
+
   const empty =
     page?.older.kind === "end" && page.newer.kind === "end" && !limited;
   return (
@@ -508,12 +513,30 @@ export function ChannelTimeline({
               <LiveUnreadJump
                 language={locale}
                 jump={async () => {
-                  if (!live.first || !unread) return;
+                  if (!unread) return;
                   const { fresh } = unread.getSnapshot();
-                  if (scroller.current?.focusUnread(live.first)) {
+                  if (!fresh.size) return;
+                  const mounted = ordered.filter(
+                    (row) => !row.outgoing && fresh.has(row.id),
+                  );
+                  const first = mounted[0];
+                  // When every older or same-time candidate is mounted, its DOM
+                  // order already reflects the committed timeline.
+                  const mountedIds = new Set(mounted.map(({ id }) => id));
+                  const missingEarlier =
+                    first &&
+                    [...fresh].some(
+                      ([id, stamp]) =>
+                        stamp.createAt <= first.createAt && !mountedIds.has(id),
+                    );
+                  if (
+                    first &&
+                    !missingEarlier &&
+                    scroller.current?.focusUnread(first.id)
+                  ) {
                     unread.dismissJump(fresh);
-                  } else if (await onOpenUnread?.(live.first)) {
-                    setUnreadLanding({ id: live.first, unread, fresh });
+                  } else if (await onOpenUnread?.([...fresh.keys()])) {
+                    setUnreadLanding({ unread, fresh });
                   }
                 }}
               />

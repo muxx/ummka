@@ -1,12 +1,12 @@
 use super::{
-    ALICE, account,
+    ALICE, BOB, account,
     posts::{CHANNEL, ROOT},
 };
 use crate::history::{
     AccountHistory, ChannelHistoryPage, HistoryDatabase, HistoryError, PageWrite, PostChange,
     StoredPost, WindowEdge, WindowSlice, WindowSource,
     schema::MIGRATIONS,
-    windows::read::{LATEST, NEWER, OLDER},
+    windows::read::{FIRST_AMONG, LATEST, NEWER, OLDER},
 };
 use rusqlite::params;
 use std::path::Path;
@@ -417,6 +417,88 @@ fn upgrade_and_plans(root: &Path) -> Result<(), HistoryError> {
         .unwrap();
     assert_eq!(slice.posts.len(), 61);
     assert_eq!(slice.posts[30].create_at, 2048);
+    Ok(())
+}
+
+#[test]
+fn first_unread_window_uses_committed_ties_and_scoped_ids() -> Result<(), HistoryError> {
+    let root = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let identity = account(URL, ALICE);
+    let mut view = AccountHistory::open(root.path(), &identity)?;
+    apply(
+        &mut view,
+        &page(WindowSource::Latest, &[(C, 100), (B, 100), (A, 100)]),
+    )?;
+    apply(
+        &mut view,
+        &page(WindowSource::Latest, &[(A, 100), (C, 100)]),
+    )?;
+    let chosen = view
+        .read_window_around_first(CHANNEL, false, &[C.into(), A.into(), B.into()], 2, 0)?
+        .unwrap();
+    assert_eq!(ids(&chosen), [A, C, B]);
+    assert!(
+        view.read_window_around_first(CHANNEL, true, &[B.into()], 2, 0)?
+            .is_none()
+    );
+
+    view.write(|tx| {
+        let window: i64 = tx.prepare_cached(
+            "INSERT INTO history_window(channel_id,collapsed,recent) VALUES(?1,0,0) RETURNING id",
+        )?.query_row([D], |row| row.get(0))?;
+        tx.execute("WITH RECURSIVE items(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM items WHERE n < 1100)
+            INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned)
+            SELECT printf('%026d',n),?1,?2,200,200,0,'','unread','',0 FROM items", params![D, ALICE])?;
+        tx.execute("INSERT INTO history_window_post SELECT id,0,?1,create_at,CAST(id AS INTEGER) FROM history_post WHERE channel_id=?2", params![window, D])?;
+        tx.execute_batch("ANALYZE")?;
+        let mut plan = tx.prepare(&format!("EXPLAIN QUERY PLAN {FIRST_AMONG}"))?;
+        let plan = plan.query_map(params!["[]",false,D], |row| row.get::<_, String>(3))?
+            .collect::<rusqlite::Result<Vec<_>>>()?.join(" ");
+        assert!(plan.contains("SEARCH m USING PRIMARY KEY (post_id=? AND collapsed=?)") && !plan.contains("SCAN m"), "{plan}");
+        Ok(())
+    })?;
+    let expected = format!("{:026}", 1);
+    for count in [31, 201, 1100] {
+        let mut range: Vec<_> = (1..=count).rev().map(|n| format!("{n:026}")).collect();
+        range.insert(0, B.into());
+        range.insert(0, F.into());
+        let chosen = view
+            .read_window_around_first(D, false, &range, 30, 30)?
+            .unwrap();
+        assert_eq!(chosen.posts.last().map(|post| &post.id), Some(&expected));
+        assert_eq!(chosen.posts.len(), 31);
+        assert_eq!(
+            ids(&view
+                .read_window_around_first(CHANNEL, false, &range, 0, 0)?
+                .unwrap()),
+            [B]
+        );
+    }
+    assert!(
+        view.read_window_around_first(D, false, &[], 30, 30)?
+            .is_none()
+    );
+    assert!(
+        view.read_window_around_first(D, false, &[F.into()], 30, 30)?
+            .is_none()
+    );
+    assert!(matches!(
+        view.read_window_around_first(D, false, &["wrong id".into()], 30, 30),
+        Err(HistoryError::InvalidPost)
+    ));
+    drop(view);
+    let other_identity = account(URL, BOB);
+    assert!(matches!(
+        AccountHistory::open(root.path(), &other_identity),
+        Err(HistoryError::OwnerConflict)
+    ));
+    HistoryDatabase::purge_account(root.path(), &identity)?;
+    let mut other = AccountHistory::open(root.path(), &other_identity)?;
+    assert!(
+        other
+            .read_window_around_first(D, false, &[expected], 30, 30)?
+            .is_none()
+    );
     Ok(())
 }
 
