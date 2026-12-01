@@ -1,6 +1,7 @@
 //! Runs only in the disposable release instrumentation APK.
 use super::{AndroidCredentialStore, CredentialError, CredentialStore, Removal};
-use crate::sessions::{Account, SessionToken};
+use crate::rest::TransportError;
+use crate::sessions::{Account, AccountSessions, SessionToken};
 use jni::errors::ThrowRuntimeExAndDefault;
 use jni::objects::{JObject, JString};
 use rusqlite::Connection;
@@ -93,7 +94,26 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
             verify(&first, &old)?;
             let mut db = store.connect()?;
             let initial = ciphertext(&db)?;
+            let sessions =
+                AccountSessions::with_store(|| Ok(Box::new(AndroidCredentialStore::for_app()?)));
+            let stale = tauri::async_runtime::block_on(sessions.restore(BASE, FIRST))?;
             store.save(&first, &updated)?;
+            tauri::async_runtime::block_on(async {
+                assert!(matches!(
+                    sessions.open_history(stale.clone()).await,
+                    Err(TransportError::SessionUnavailable)
+                ));
+                assert!(stale.lifetime().is_cancelled());
+                let current = sessions.restore(BASE, FIRST).await?;
+                assert!(
+                    sessions
+                        .open_history(current)
+                        .await?
+                        .read(|_| Ok(()))
+                        .is_ok()
+                );
+                Ok::<(), TransportError>(())
+            })?;
             let rotated = ciphertext(&db)?;
             assert_ne!(&initial[..12], &rotated[..12]);
             reject_commits(&db)?;
@@ -191,7 +211,6 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
 // Keep A inside the session lifecycle operation after it has read a real Keystore
 // entry. B must restore its own credential and bind its own history before A resumes.
 fn independent_cold_restores() -> Result<(), Box<dyn Error>> {
-    use crate::sessions::AccountSessions;
     use std::{sync::Mutex, time::Duration};
     use tokio::sync::oneshot;
 

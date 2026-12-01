@@ -121,6 +121,17 @@ function deferred() {
   });
   return { promise, resolve };
 }
+function holdSystemInbox() {
+  const inbox = deferred();
+  const native = vi.mocked(invoke);
+  const originalInvoke = native.getMockImplementation();
+  if (!originalInvoke) throw Error("Missing system-link fixture");
+  native.mockImplementation(async (command, args) => {
+    if (command === "pending_channels_link") await inbox.promise;
+    return originalInvoke(command, args);
+  });
+  return inbox;
+}
 function closeLink() {
   fireEvent.click(screen.getByRole("button", { name: "Don’t open this link" }));
 }
@@ -414,16 +425,9 @@ test.each([
 );
 
 test("a cold link opens a peer already selected by another process during the old user lookup", async () => {
-  const inbox = deferred();
+  const inbox = holdSystemInbox();
   const lookupStarted = deferred();
   const releaseLookup = deferred();
-  const native = vi.mocked(invoke);
-  const originalInvoke = native.getMockImplementation();
-  if (!originalInvoke) throw Error("Missing system-link fixture");
-  native.mockImplementation(async (command, args) => {
-    if (command === "pending_channels_link") await inbox.promise;
-    return originalInvoke(command, args);
-  });
   const delivery = "peer-selected-during-account-lookup";
   queue.push({ id: delivery, href: href(root.id, nested) });
   vi.mocked(getCurrentAccountId).mockImplementation(async (url) => {
@@ -448,7 +452,9 @@ test("a cold link opens a peer already selected by another process during the ol
     );
     expect(open).toHaveBeenCalledExactlyOnceWith(nested, otherUser);
     expect(
-      native.mock.calls.some(([cmd]) => cmd === "select_installation"),
+      vi
+        .mocked(invoke)
+        .mock.calls.some(([cmd]) => cmd === "select_installation"),
     ).toBe(false);
   } finally {
     await act(async () => releaseLookup.resolve());
@@ -460,14 +466,7 @@ test("a cold link opens a peer already selected by another process during the ol
 test.each(["replaced user", "replaced twice", "same user on another server"])(
   "a cold link rechecks the prepared account (%s)",
   async (change) => {
-    const inbox = deferred();
-    const native = vi.mocked(invoke);
-    const originalInvoke = native.getMockImplementation();
-    if (!originalInvoke) throw Error("Missing system-link fixture");
-    native.mockImplementation(async (command, args) => {
-      if (command === "pending_channels_link") await inbox.promise;
-      return originalInvoke(command, args);
-    });
+    const inbox = holdSystemInbox();
     const replacedAgain = change === "replaced twice";
     const changedServer = change === "same user on another server";
     const latestServer = changedServer ? nested : base;
@@ -537,11 +536,41 @@ test.each(["replaced user", "replaced twice", "same user on another server"])(
     expect(readLaunch).toHaveBeenCalledTimes(2);
     expect(open).toHaveBeenCalledTimes(2);
     expect(
-      native.mock.calls.some(([cmd]) => cmd === "select_installation"),
+      vi
+        .mocked(invoke)
+        .mock.calls.some(([cmd]) => cmd === "select_installation"),
     ).toBe(false);
     expect(account.close).not.toHaveBeenCalled();
   },
 );
+
+test("a cold link survives the retirement of a rotated credential for the same account", async () => {
+  const inbox = holdSystemInbox();
+  const delivery = "cold-link-after-credential-rotation";
+  queue.push({ id: delivery, href: href(root.id) });
+  const { account } = boot();
+  const retired = {
+    ...account,
+    close: vi.fn().mockResolvedValue(undefined),
+    readJoinedTeams: vi.fn().mockRejectedValue("session_unavailable"),
+  };
+  const open = vi.mocked(openAccountRestConnection);
+  type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
+  open.mockResolvedValueOnce(retired as unknown as Connection);
+  await waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith(base, user));
+  expect(retired.readJoinedTeams).not.toHaveBeenCalled();
+  await act(async () => inbox.resolve());
+  await waitFor(() =>
+    expect(acks).toEqual([{ id: delivery, row: root.id, thread: false }]),
+  );
+  expect(open.mock.calls).toEqual([
+    [base, user],
+    [base, user],
+  ]);
+  expect(retired.readJoinedTeams).toHaveBeenCalledOnce();
+  expect(retired.close).toHaveBeenCalledOnce();
+  expect(account.close).not.toHaveBeenCalled();
+});
 
 test("archive requires the open team's joined channel and is revoked by a denied confirmation read", async () => {
   const { account } = namedPost({ cross: true });

@@ -256,9 +256,16 @@ impl AccountSessions {
             {
                 return Err(TransportError::SessionUnavailable);
             }
-            let guard = session.token.blocking_read();
-            let token = guard.as_ref().ok_or(TransportError::SessionUnavailable)?;
-            Ok((state.open_store)()?.open_history(&session.account, token)?)
+            let history = {
+                let guard = session.token.blocking_read();
+                let token = guard.as_ref().ok_or(TransportError::SessionUnavailable)?;
+                (state.open_store)()?.open_history(&session.account, token)
+            };
+            if matches!(&history, Err(CredentialError::SessionUnavailable)) {
+                // The platform store confirmed that this cached credential no longer matches.
+                state.replace(session.account.clone(), None);
+            }
+            Ok(history?)
         })
         .await
     }

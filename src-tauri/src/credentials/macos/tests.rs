@@ -1,7 +1,9 @@
 use super::*;
+use crate::{rest::TransportError, sessions::AccountSessions};
 use security_framework::os::macos::keychain::CreateOptions;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 
 const BASE: &str = "https://chat.example.test/Team";
 const PEER: &str = "https://chat.example.test/peers";
@@ -153,7 +155,17 @@ fn check_one_process() {
         }
         "held-across-rotation" => {
             let old = SessionToken::new("fixture-first").unwrap();
-            let mut history = store.open_history(&first, &old).unwrap();
+            let keyfile = PathBuf::from(&file);
+            let application_id = store.application_id.clone();
+            let sessions = AccountSessions::with_store(move || {
+                Ok(Box::new(MacCredentialStore::at_keychain(
+                    &keyfile,
+                    &application_id,
+                )?))
+            });
+            let stale = tauri::async_runtime::block_on(sessions.restore(BASE, FIRST)).unwrap();
+            let mut history =
+                tauri::async_runtime::block_on(sessions.open_history(stale.clone())).unwrap();
             run_process(Path::new(&file), "rotate");
             assert_eq!(
                 history.write(|_| Ok(())),
@@ -163,6 +175,34 @@ fn check_one_process() {
                 store.open_history(&first, &old),
                 Err(CredentialError::SessionUnavailable)
             ));
+            tauri::async_runtime::block_on(async {
+                assert!(matches!(
+                    sessions.open_history(stale.clone()).await,
+                    Err(TransportError::SessionUnavailable)
+                ));
+                let current = sessions.restore(BASE, FIRST).await.unwrap();
+                assert!(
+                    !Arc::ptr_eq(&stale, &current),
+                    "reopen returned the history-rejected session"
+                );
+                assert!(stale.lifetime().is_cancelled());
+                assert!(matches!(
+                    sessions.open_history(stale).await,
+                    Err(TransportError::SessionUnavailable)
+                ));
+                assert!(Arc::ptr_eq(
+                    &current,
+                    &sessions.restore(BASE, FIRST).await.unwrap(),
+                ));
+                assert!(
+                    sessions
+                        .open_history(current)
+                        .await
+                        .unwrap()
+                        .read(|_| Ok(()))
+                        .is_ok()
+                );
+            });
             assert_eq!(store.remove_matching(&first, &old), Ok(Removal::Superseded));
             let current = SessionToken::new("fixture-updated").unwrap();
             assert!(
