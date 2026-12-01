@@ -192,6 +192,12 @@ test("a confirmed own edit preserves unrelated fields and orders crossed profile
   });
   pending.publish([a.id], () => known, "exact");
   expect(current().get(a.id)?.firstName).toBe("Taylor");
+  pending.publish(
+    [a.id],
+    () => ({ ...known, updateAt: null, firstName: "Stale partial" }),
+    "server",
+  );
+  expect(current().get(a.id)?.firstName).toBe("Taylor");
   const newer = { ...known, updateAt: 300, firstName: "Casey" };
   pending.publish([a.id], () => newer, "exact");
   pending.stop();

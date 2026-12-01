@@ -97,6 +97,22 @@ export function ReactionParticipantProfile({
   const retryButton = useRef<HTMLButtonElement>(null);
   const focusAfterRead = useRef<"heading" | "message">(undefined);
   const [observation, setObservation] = useState<Observation>();
+  const [unavailableVisit, setUnavailableVisit] = useState<Observation>();
+  const recipient = useRecipientConversationOpening({
+    account,
+    userId,
+    language,
+    directory: destination.directory,
+    refresh: destination.refresh,
+    sessionIssue: destination.sessionIssue,
+    checkUnconfirmedDirect: true,
+    choose(room) {
+      dismiss();
+      destination.choose(room, null);
+    },
+  });
+  const { opening, stop } = recipient;
+
   const onlineAtOpen = useEffectEvent(() => online);
   useLayoutEffect(() => {
     const source = new AbortController();
@@ -106,20 +122,35 @@ export function ReactionParticipantProfile({
     return () => source.abort();
   }, [account, id]);
   const subscribe = useCallback(
-    (notify: () => void) =>
-      observation?.subscribe(() => {
-        const next = observation.getSnapshot();
+    (notify: () => void) => {
+      const visit = observation;
+      if (!visit) return () => {};
+      const update = () => {
+        const next = visit.getSnapshot();
         const focused = document.activeElement;
-        if (
-          profileUnavailable(next) &&
-          (actionButton.current === focused || retryButton.current === focused)
-        )
-          focusAfterRead.current = "heading";
-        else if (next.status === "ready" && retryButton.current === focused)
+        if (profileUnavailable(next)) {
+          // Record the denial before a second publication can restore the account's profile.
+          stop();
+          setUnavailableVisit(visit);
+          if (
+            actionButton.current === focused ||
+            retryButton.current === focused
+          )
+            focusAfterRead.current = "heading";
+        } else if (
+          focusAfterRead.current !== "heading" &&
+          next.status === "ready" &&
+          retryButton.current === focused
+        ) {
           focusAfterRead.current = "message";
+        }
         notify();
-      }) ?? (() => {}),
-    [observation],
+      };
+      const unsubscribe = visit.subscribe(update);
+      update();
+      return unsubscribe;
+    },
+    [observation, stop],
   );
   const profile = useSyncExternalStore(
     subscribe,
@@ -142,10 +173,9 @@ export function ReactionParticipantProfile({
   }, [profile.status]);
 
   const person = profile.value;
-  const denied = profileUnavailable(profile);
-  const [unavailableVisit, setUnavailableVisit] = useState<Observation>();
   const unavailable =
-    denied || (observation !== undefined && unavailableVisit === observation);
+    profileUnavailable(profile) ||
+    (observation !== undefined && unavailableVisit === observation);
   useLayoutEffect(() => {
     const next = focusAfterRead.current;
     if (
@@ -206,26 +236,6 @@ export function ReactionParticipantProfile({
       : name && slow && profile.status === "refreshing"
         ? text.refreshing
         : "";
-  const recipient = useRecipientConversationOpening({
-    account,
-    userId,
-    language,
-    directory: destination.directory,
-    refresh: destination.refresh,
-    sessionIssue: destination.sessionIssue,
-    checkUnconfirmedDirect: true,
-    choose(room) {
-      dismiss();
-      destination.choose(room, null);
-    },
-  });
-  const { opening, stop } = recipient;
-  useLayoutEffect(() => {
-    if (!denied) return;
-    stop();
-    // This visit cannot use the opener after its authorization was withdrawn.
-    if (observation) setUnavailableVisit(observation);
-  }, [denied, observation, stop]);
   const busy = opening.kind === "creating" || opening.kind === "checking";
   const actionable = Boolean(
     name && (self ? settings.workspace : online && !busy),

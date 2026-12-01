@@ -2404,6 +2404,67 @@ test.each([false, true])(
   },
 );
 
+test("a refusal immediately retires the open mention and its send even when restored in the same render", async () => {
+  const person = channelProfile({
+    id: "y".repeat(26),
+    username: "release-helper",
+    position: "Confirmed participant",
+    updateAt: 100,
+  });
+  const fresh = { ...person, position: "Restored participant", updateAt: 200 };
+  const account = mount(true, true, {
+    contents: { message: "Review @release-helper." },
+    additionalProfiles: [person],
+  });
+  account.refreshVisiblePerson.mockResolvedValue(person);
+  const write =
+    deferred<Awaited<ReturnType<Connection["openRecipientConversation"]>>>();
+  account.openRecipientConversation.mockReturnValueOnce(write.promise);
+  const source = await screen.findByRole("button", { name: "@release-helper" });
+  fireEvent.click(source);
+  const card = within(await screen.findByRole("dialog", { name: "Profile" }));
+  await card.findByText(person.position);
+  const action = card.getByRole("button", { name: "Send message" });
+  action.focus();
+  fireEvent.click(action);
+  expect(account.openRecipientConversation).toHaveBeenCalledOnce();
+  const signal = account.openRecipientConversation.mock.calls[0][1];
+  const store = accountProfilesFor(account.lifetime);
+  await act(async () => {
+    await Promise.all([
+      Promise.resolve().then(() => {
+        const denied = store.begin([person.id]);
+        denied.publish([person.id], () => undefined, "exact");
+        denied.stop();
+      }),
+      Promise.resolve().then(() => {
+        const restored = store.begin([person.id]);
+        restored.publish([person.id], () => fresh, "exact");
+        restored.stop();
+      }),
+    ]);
+  });
+  expect(store.confirmed(person.id)).toBe(fresh);
+  expect(signal?.aborted).toBe(true);
+  const unavailable = card.getByRole("heading", {
+    name: "Profile unavailable",
+  });
+  expect(document.activeElement).toBe(unavailable);
+  expect(card.queryByRole("button", { name: "Send message" })).toBeNull();
+  await act(async () => write.resolve({ kind: "unconfirmed" }));
+  fireEvent.keyDown(window, { key: "Escape" });
+  const restored = screen.getByRole("button", { name: "@release-helper" });
+  expect(document.activeElement).toBe(restored);
+  account.refreshVisiblePerson.mockResolvedValue(fresh);
+  fireEvent.click(restored);
+  const newCard = within(
+    await screen.findByRole("dialog", { name: "Profile" }),
+  );
+  await newCard.findByText(fresh.position);
+  expect(newCard.getByRole("button", { name: "Send message" })).toBeTruthy();
+  expect(account.openRecipientConversation).toHaveBeenCalledTimes(1);
+});
+
 test("a mention reopened in the same live workspace waits for the current username owner", async () => {
   const first = channelProfile({ id: "v".repeat(26), username: "vera" });
   const second = channelProfile({

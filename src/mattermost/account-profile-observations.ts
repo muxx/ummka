@@ -18,35 +18,17 @@ export function accountProfilesFor(lifetime: AbortSignal) {
   return authors;
 }
 
+type OwnProfileEdit = {
+  updateAt?: number;
+  values: Record<keyof PatchUserRequest, string | null>;
+};
+
 export function confirmOwnProfileEdit(
   lifetime: AbortSignal,
   id: string,
-  {
-    updateAt,
-    values,
-  }: {
-    updateAt?: number;
-    values: Record<keyof PatchUserRequest, string | null>;
-  },
+  edit: OwnProfileEdit,
 ) {
-  if (!isMattermostTime(updateAt, 1) || lifetime.aborted) return;
-  const profiles = accountProfilesFor(lifetime);
-  const prior = profiles.select([id])().get(id);
-  if (!prior || prior.deleteAt || (prior.updateAt ?? 0) > updateAt) return;
-  const confirmed = {
-    ...prior,
-    updateAt,
-    firstName: values.firstName ?? prior.firstName,
-    lastName: values.lastName ?? prior.lastName,
-    nickname: values.nickname ?? prior.nickname,
-    position: values.position ?? prior.position,
-  };
-  const receipt = profiles.begin([id]);
-  try {
-    receipt.publish([id], () => confirmed, "exact");
-  } finally {
-    receipt.stop();
-  }
+  if (!lifetime.aborted) accountProfilesFor(lifetime).confirmOwnEdit(id, edit);
 }
 
 // Two 60-post channel pages and two retained 120-reply thread windows.
@@ -61,6 +43,7 @@ type Entry = {
   profile: ChannelProfile;
   source: Source;
   verifiedBy: WeakSet<object>;
+  ownFieldsConfirmed?: true;
   grantedThrough: bigint;
 };
 
@@ -203,6 +186,26 @@ export function createWarmAuthorProfiles() {
     verified(id: string, receipt: object) {
       return rows.get(id)?.verifiedBy.has(receipt) === true;
     },
+    confirmOwnEdit(id: string, { updateAt, values }: OwnProfileEdit) {
+      const prior = rows.get(id);
+      if (!prior || !isMattermostTime(updateAt, 1)) return;
+      const profile = prior.profile;
+      if (profile.deleteAt || (profile.updateAt ?? 0) > updateAt) return;
+      // A receipt confirms the edited fields, leaving pending visibility checks live.
+      rows.set(id, {
+        ...prior,
+        ownFieldsConfirmed: true,
+        profile: {
+          ...profile,
+          updateAt,
+          firstName: values.firstName ?? profile.firstName,
+          lastName: values.lastName ?? profile.lastName,
+          nickname: values.nickname ?? profile.nickname,
+          position: values.position ?? profile.position,
+        },
+      });
+      changed();
+    },
     begin(ids: readonly string[] | null) {
       const pending = {
         saved: new Map(ids?.map((id) => [id, false])),
@@ -279,7 +282,7 @@ export function createWarmAuthorProfiles() {
               lane === "partial" &&
               (prior === null ||
                 (prior &&
-                  prior.source !== "saved" &&
+                  (prior.source !== "saved" || prior.ownFieldsConfirmed) &&
                   prior.profile.updateAt !== null))
             ) {
               if (receipt && pending.partial.has(id))
@@ -327,7 +330,9 @@ export function createWarmAuthorProfiles() {
                   : grant;
               next =
                 prior &&
-                (source !== "exact" || prior.source !== "saved") &&
+                (source !== "exact" ||
+                  prior.source !== "saved" ||
+                  prior.ownFieldsConfirmed) &&
                 strictlyNewer(prior.profile, candidate)
                   ? prior
                   : {

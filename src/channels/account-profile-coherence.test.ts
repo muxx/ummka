@@ -6,6 +6,7 @@ import {
   type User,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
+import { confirmOwnProfileEdit } from "../mattermost/account-profile-observations.ts";
 import {
   type ChannelProfile,
   channelProfile,
@@ -517,6 +518,53 @@ test("an unrelated username 403 leaves the successfully read ID in the workspace
   } finally {
     view.unmount();
     card.close();
+    await account.close();
+  }
+});
+
+test("a committed exact refusal takes precedence over a later own edit receipt", async () => {
+  const { open, exact } = nativeBoundary(true);
+  const account = await open("u");
+  const own = {
+    ...bot,
+    isBot: false,
+    botDescription: undefined,
+    firstName: "Morgan",
+  };
+  exact.mockResolvedValueOnce(wire(own));
+  const known = await account.refreshVisiblePerson(bot.id);
+  expect(known?.firstName).toBe("Morgan");
+  const started = deferred();
+  const release = deferred();
+  exact.mockImplementationOnce(async () => {
+    started.resolve();
+    await release.promise;
+    throw new ResponseError(new Response(null, { status: 403 }));
+  });
+  const pending = account.refreshVisiblePerson(bot.id);
+  try {
+    await started.promise;
+    confirmOwnProfileEdit(account.lifetime, bot.id, {
+      updateAt: 200,
+      values: {
+        firstName: "Taylor",
+        lastName: null,
+        nickname: null,
+        position: null,
+      },
+    });
+    expect(authorsFor(account).select([bot.id])().get(bot.id)?.firstName).toBe(
+      "Taylor",
+    );
+    release.resolve();
+    await expect(pending).resolves.toBeNull();
+    expect(authorsFor(account).select([bot.id])().get(bot.id)).toBeNull();
+    expect(
+      (await account.readSavedProfiles(requested)).profiles[bot.id],
+    ).toBeUndefined();
+  } finally {
+    release.resolve();
+    await Promise.allSettled([pending]);
     await account.close();
   }
 });
