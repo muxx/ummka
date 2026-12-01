@@ -60,6 +60,7 @@ export async function applyPostEventHistory(
         changes.push(
           channelPostChange(channelId, row.postId, post, {
             acknowledgementCoverage: "complete",
+            reminderCoverage: "complete",
           }),
         );
         if (observePosts) observed.push(post);
