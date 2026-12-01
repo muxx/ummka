@@ -1,11 +1,8 @@
 import { Lexer, Tokenizer, type Tokens } from "marked";
+import { notificationBlockRules } from "../../vendor/mattermost-marked/block-rules.ts";
 
 // WebApp 12 applies ASCII word boundaries to each Markdown text token.
 const emojiShortcodePattern = /(?<!\w):([\w+-]+):(?!\w)/gu;
-// The pinned Mattermost Marked forks share this one-line definition grammar.
-// Our block extension runs before indented code, so allow up to three spaces.
-const notificationDefinition =
-  /^ {0,3}\[([^\]]+)\]: *<?((?:\w*?:(?:\/\/)?|\/|#)[^\s>]+)>?(?: +["(]([^\n]+)[")])? *$/u;
 
 export function postEmojiShortcodes(source: string) {
   return source.matchAll(emojiShortcodePattern);
@@ -46,40 +43,8 @@ function alignment(delimiter: string): Tokens.TableCell["align"] {
 }
 
 class PostTokenizer extends Tokenizer {
-  private readonly htmlBlocks: boolean;
-
-  constructor(htmlBlocks: boolean) {
-    super();
-    this.htmlBlocks = htmlBlocks;
-  }
-
-  override html(source: string): Tokens.HTML | undefined {
-    if (this.htmlBlocks) return super.html(source);
-  }
-
-  override def(source: string): Tokens.Def | undefined {
-    if (this.htmlBlocks) return super.def(source);
-  }
-
-  notificationReference(source: string): Tokens.Def | undefined {
-    if (this.lexer.state.inBlockquote) return;
-    const end = source.indexOf("\n");
-    const raw = end < 0 ? source : source.slice(0, end);
-    const found = notificationDefinition.exec(raw);
-    if (!found) return;
-    const [, label, href, title] = found;
-    const tag = label.replace(/\s+/gu, " ").toLowerCase();
-    return { type: "def", tag, raw, href, title };
-  }
-
-  notificationReferenceStart(source: string) {
-    if (this.lexer.state.inBlockquote) return;
-    const paragraph = this.rules.block.paragraph.exec(source)?.[0] ?? "";
-    for (let end = paragraph.indexOf("\n"); end >= 0; ) {
-      const start = end + 1;
-      if (this.notificationReference(paragraph.slice(start))) return start;
-      end = paragraph.indexOf("\n", start);
-    }
+  protected tableBodyLength(body: string) {
+    return body.length;
   }
 
   override table(source: string): Tokens.Table | undefined {
@@ -95,45 +60,106 @@ class PostTokenizer extends Tokenizer {
         header,
         align: align[index] ?? null,
       }));
-    let end = match[0].length;
+    const rawBody = match[3] ?? "";
+    const bodyLength = this.tableBodyLength(rawBody);
+    let end = match[0].length - (rawBody.length - bodyLength);
     while (end > 0 && match[0][end - 1] === "\n") end--;
-    const body = match[3]?.replace(this.rules.other.tableRowBlankLine, "");
+    const body = rawBody
+      .slice(0, bodyLength)
+      .replace(this.rules.other.tableRowBlankLine, "");
     return {
       type: "table",
       raw: match[0].slice(0, end),
       align,
       header: tokenizeRow(header[1], true),
-      rows: body?.trim()
+      rows: body.trim()
         ? body.split("\n").map((line) => tokenizeRow(line, false))
         : [],
     };
   }
 }
 
-export function lexPostMarkdown(message: string, { htmlBlocks = true } = {}) {
-  const tokenizer = new PostTokenizer(htmlBlocks);
-  return Lexer.lex(message, {
+// The notification rule follows both pinned WebApps for these block edges.
+// The shared typed lexer still owns inline tokens and real table cells.
+class NotificationPostTokenizer extends PostTokenizer {
+  override html(): undefined {
+    return undefined;
+  }
+
+  override def(): undefined {
+    return undefined;
+  }
+
+  private withParagraph(raw: string): Tokens.Paragraph {
+    return {
+      type: "paragraph",
+      raw,
+      text: raw,
+      tokens: this.lexer.inline(raw),
+    };
+  }
+
+  override paragraph(source: string): Tokens.Paragraph | undefined {
+    const found = notificationBlockRules.paragraph.exec(source);
+    if (found) return this.withParagraph(found[1].replace(/\n+$/u, ""));
+  }
+
+  override list(source: string): Tokens.List | undefined {
+    const found = notificationBlockRules.list.exec(source);
+    if (found) return super.list(found[0]);
+  }
+
+  override text(source: string): Tokens.Text | undefined {
+    const raw = this.rules.block.text.exec(source)?.[0];
+    if (raw)
+      return { type: "text", raw, text: raw, tokens: this.lexer.inline(raw) };
+  }
+
+  override tableBodyLength(body: string) {
+    if (this.lexer.state.inBlockquote) return body.length;
+    let offset = 0;
+    for (const line of body.split("\n")) {
+      if (notificationBlockRules.def.test(line)) return offset;
+      offset += line.length + 1;
+    }
+    return body.length;
+  }
+
+  notificationBlock(source: string) {
+    const code = this.code(source);
+    if (code) return code;
+    const raw = notificationBlockRules.html.exec(source)?.[0];
+    if (raw) return this.withParagraph(raw);
+    if (this.lexer.state.inBlockquote) return;
+    const definition = notificationBlockRules.def.exec(source);
+    if (!definition) return;
+    const [reference, label, href, title] = definition;
+    const tag = label.replace(/\s+/gu, " ").toLowerCase();
+    this.lexer.tokens.links[tag] ??= { href, title };
+    return {
+      type: "def",
+      tag,
+      raw: reference,
+      href,
+      title,
+    } satisfies Tokens.Def;
+  }
+}
+
+export function lexPostMarkdown(
+  message: string,
+  { notificationText = false } = {},
+) {
+  if (!notificationText)
+    return Lexer.lex(message, { gfm: true, tokenizer: new PostTokenizer() });
+  const tokenizer = new NotificationPostTokenizer();
+  return Lexer.lex(message.replace(/\t/gu, "    "), {
     gfm: true,
     tokenizer,
-    ...(htmlBlocks
-      ? {}
-      : {
-          extensions: {
-            renderers: {},
-            childTokens: {},
-            block: [
-              function (source) {
-                const definition = tokenizer.notificationReference(source);
-                if (!definition) return;
-                const { tag, href, title } = definition;
-                this.lexer.tokens.links[tag] ??= { href, title };
-                return definition;
-              },
-            ],
-            startBlock: [
-              (source) => tokenizer.notificationReferenceStart(source),
-            ],
-          },
-        }),
+    extensions: {
+      renderers: {},
+      childTokens: {},
+      block: [(source) => tokenizer.notificationBlock(source)],
+    },
   });
 }

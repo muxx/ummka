@@ -103,9 +103,12 @@ export function hasExplicitGroupMessageMention(
   return [post.message, ...integrationCardMentionTexts(post)].some((source) => {
     if (!source) return false;
     // Keep HTML literal while letting Marked recognize Markdown within the block.
-    const text = Parser.parse(lexPostMarkdown(source, { htmlBlocks: false }), {
-      renderer: new MentionText(),
-    });
+    const text = Parser.parse(
+      lexPostMarkdown(source, { notificationText: true }),
+      {
+        renderer: new MentionText(),
+      },
+    );
     return patterns.some((pattern) => pattern.test(text));
   });
 }

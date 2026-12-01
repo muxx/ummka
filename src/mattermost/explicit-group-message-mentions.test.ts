@@ -68,6 +68,46 @@ test.each([
     'Update\n[r]: <https://example.org>\n   "Address @me"\n[Read][r]',
     true,
   ],
+  [
+    "a reference after a table hides the destination",
+    "| Status |\n| --- |\n| Ready |\n[r]: https://example.org/@me\n[Open][r]",
+    false,
+  ],
+  [
+    "a reference after a table preserves an authored label",
+    "| Status |\n| --- |\n| Ready |\n[r]: https://example.org\n[@me][r]",
+    true,
+  ],
+  [
+    "a reference after a table hides its title",
+    '| Status |\n| --- |\n| Ready |\n[r]: https://example.org "Address @me"\n[Open][r]',
+    false,
+  ],
+  [
+    "a tab after the colon in a real reference definition",
+    "[r]:\thttps://example.org/@me\n\n[Open][r]",
+    false,
+  ],
+  [
+    "a tab after the destination in a real reference definition",
+    "[r]: https://example.org/@me\t\n\n[Open][r]",
+    false,
+  ],
+  [
+    "indented code immediately after a paragraph",
+    "Update\n    [r]: https://example.org/@me\n[Open][r]",
+    false,
+  ],
+  [
+    "a definition inside a closed literal HTML block stays text",
+    "<div>\n[r]: https://example.org/@me\n[Open][r]\n</div>",
+    true,
+  ],
+  [
+    "a definition between inline HTML tags is still a definition",
+    "<span>\n[r]: https://example.org/@me\n[Open][r]\n</span>",
+    false,
+  ],
   ["image alt", "![hello @me](https://example.org/test.png)", true],
   ["encoded handle in image alt", "![&#64;me](image.png)", false],
   ["encoded key in image alt", "![&#x73;park](image.png)", false],
