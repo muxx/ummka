@@ -24,6 +24,12 @@ function hasImage(node: Inline): boolean {
   );
 }
 
+export function hasVisibleParagraph(children: readonly Inline[]) {
+  return (
+    children.some(hasImage) || Boolean(publishedInlineText(children).trim())
+  );
+}
+
 function hasNonTextContent(block: Document[number]): boolean {
   if (block.kind === "quote") return block.blocks.some(hasNonTextContent);
   if ("children" in block) return block.children.some(hasImage);
