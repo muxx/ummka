@@ -353,16 +353,21 @@ export function mergePostObservation<
   previous: T | null | undefined,
   received: T,
   equal: "keep" | "refresh",
-  { allowEqualPriority = false, allowEqualReactions = true } = {},
+  {
+    allowEqualPriority = false,
+    allowEqualReactions = true,
+    retainEarlierReminder = true,
+  } = {},
 ): T {
   if (!previous) return received;
   const older = received.updateAt < previous.updateAt;
   const newer = received.updateAt > previous.updateAt;
-  const row = mergePostReminder(
-    newer || (!older && equal === "refresh") ? received : previous,
-    previous,
-    received,
-  );
+  const selected =
+    newer || (!older && equal === "refresh") ? received : previous;
+  const row =
+    retainEarlierReminder || (!older && !newer)
+      ? mergePostReminder(selected, previous, received)
+      : selected;
   if (older) return row;
   const fromWebhook = newer
     ? (received.fromWebhook ?? previous.fromWebhook)
