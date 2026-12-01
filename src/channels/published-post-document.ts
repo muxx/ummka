@@ -1,6 +1,9 @@
 import { decodeHTMLStrict } from "entities/decode";
 import type { MarkedToken, Token, Tokens } from "marked";
-import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
+import {
+  lexPostHeading,
+  lexPostMarkdown,
+} from "../mattermost/post-markdown-lexer.ts";
 
 import { publishedLinkTarget } from "./published-link-target.ts";
 
@@ -391,4 +394,44 @@ export function publishedPostDocument(
   const document = blocks(lexPostMarkdown(message, projection));
   documents.set(post, { message, document });
   return document;
+}
+
+// A card heading keeps one visual text style, with inline links active.
+export function publishedHeadingDocument(message: string): PublishedInline[] {
+  const heading: PublishedInline[] = [];
+  const text = (value: string) => value.replace(/\n/gu, " ");
+  function readInlines(nodes: readonly PublishedInline[]) {
+    for (const node of nodes) {
+      if (node.kind === "linkLabel") {
+        heading.push({
+          ...node,
+          children: [
+            { kind: "text", text: text(publishedInlineText(node.children)) },
+          ],
+        });
+      } else if ("children" in node) readInlines(node.children);
+      else
+        appendText(heading, node.kind === "lineBreak" ? " " : text(node.text));
+    }
+  }
+  function readBlocks(document: readonly PublishedBlock[], tightItem = false) {
+    for (const [index, block] of document.entries()) {
+      if ("children" in block) readInlines(block.children);
+      else if (block.kind === "quote") readBlocks(block.blocks);
+      else if (block.kind === "list") {
+        for (const item of block.items) readBlocks(item.blocks, !block.loose);
+      } else if ("text" in block) appendText(heading, text(block.text));
+      else continue;
+      // WebApp appends the item separator after a nested tight list.
+      const nestedList =
+        tightItem &&
+        block.kind === "paragraph" &&
+        document[index + 1]?.kind === "list";
+      if (heading.length && !nestedList) appendText(heading, " ");
+    }
+  }
+  readBlocks(blocks(lexPostHeading(message)));
+  const last = heading.at(-1);
+  if (last?.kind === "text") last.text = last.text.trimEnd();
+  return heading;
 }

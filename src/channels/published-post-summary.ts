@@ -2,8 +2,11 @@ import type {
   CardExcerptSource,
   IntegrationCard,
 } from "../mattermost/integration-cards.ts";
+import { publishedLinkTarget } from "./published-link-target.ts";
 import {
   hasPublishedMessage,
+  type PublishedInline,
+  publishedHeadingDocument,
   publishedInlineText,
   publishedPostDocument,
 } from "./published-post-document.ts";
@@ -66,8 +69,21 @@ export function integrationCardFields(card: IntegrationCard) {
   return fields;
 }
 
-export function integrationCardTitle(card: CardExcerptSource) {
-  return card.title?.trim() ?? "";
+export function integrationCardHeading(card: CardExcerptSource) {
+  const source = card.title?.trim() ?? "";
+  const target = publishedLinkTarget(card.titleLink ?? "");
+  const nodes: PublishedInline[] = !source
+    ? []
+    : target
+      ? [
+          {
+            kind: "linkLabel",
+            target,
+            children: [{ kind: "text", text: source }],
+          },
+        ]
+      : publishedHeadingDocument(source);
+  return { nodes, text: publishedInlineText(nodes).trim() };
 }
 
 export function integrationCardBody(card: CardExcerptSource) {
@@ -95,7 +111,7 @@ export function publishedPostPreview(post: {
   }
   const blocks: Document = [];
   for (const card of post.cards ?? []) {
-    const title = integrationCardTitle(card);
+    const title = integrationCardHeading(card).text;
     if (title) blocks.push({ kind: "literal", text: title });
     else {
       const body = integrationCardBody(card);
