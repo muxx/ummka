@@ -305,31 +305,26 @@ export function observeTextTooltips(target: Window) {
     },
     { signal, capture: true },
   );
-  document.addEventListener(
-    "click",
-    (event) => {
-      if (!mousePressInTip || !event.detail) return;
-      mousePressInTip = false;
-      event.preventDefault();
-      event.stopPropagation();
-    },
-    { signal, capture: true },
-  );
-  document.addEventListener(
-    "contextmenu",
-    (event) => {
-      if (!passThrough || !containsPoint(tip, event)) return;
-      const pointer = "pointerType" in event ? event.pointerType : undefined;
-      // WebKit can deliver a legacy MouseEvent for the secondary click.
-      const mouse = pointer
-        ? pointer === "mouse"
-        : mousePressInTip && (event.button === 2 || event.ctrlKey);
-      if (!mouse) return;
-      event.preventDefault();
-      event.stopPropagation();
-    },
-    { signal, capture: true },
-  );
+  function guardMouseAction(event: MouseEvent) {
+    if (!passThrough) return;
+    const pointer = "pointerType" in event ? event.pointerType : undefined;
+    // Some WebViews report a MouseEvent without pointerType.
+    const mouse = pointer
+      ? pointer === "mouse"
+      : mousePressInTip &&
+        (event.detail > 0 ||
+          event.button > 0 ||
+          (event.type === "contextmenu" && event.ctrlKey));
+    if (!mouse || (!mousePressInTip && !containsPoint(tip, event))) return;
+    if (event.type !== "contextmenu") mousePressInTip = false;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+  for (const action of ["click", "auxclick", "contextmenu"] as const)
+    document.addEventListener(action, guardMouseAction, {
+      signal,
+      capture: true,
+    });
   document.addEventListener(
     "scroll",
     (event) => {

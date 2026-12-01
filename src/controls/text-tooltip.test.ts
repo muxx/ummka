@@ -169,6 +169,19 @@ test("mouse scrolling a keyboard hint does not take a subsequent touch on a hybr
     expect(tip.hidden).toBe(false);
   }
   expect(context).not.toHaveBeenCalled();
+  const linked = vi.fn();
+  covered.addEventListener("auxclick", linked);
+  const point = { clientX: 110, clientY: 120 };
+  pointer(covered, "pointerdown", undefined, "mouse", point);
+  const middle = new MouseEvent("auxclick", {
+    ...point,
+    button: 1,
+    detail: 1,
+    bubbles: true,
+    cancelable: true,
+  });
+  expect(covered.dispatchEvent(middle)).toBe(false);
+  expect(linked).not.toHaveBeenCalled();
   pointer(covered, "pointerdown", undefined, "touch", {
     clientX: 110,
     clientY: 120,
