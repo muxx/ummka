@@ -326,7 +326,7 @@ test.each([
   "arrives during preparation",
   "same account",
 ] as const)(
-  "cold link native synchronization when the link is %s",
+  "cold link uses the correct saved connection (%s)",
   async (timing) => {
     const inbox = deferred();
     const slowRead = deferred();
@@ -350,30 +350,22 @@ test.each([
     type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
     const discarded = { close: vi.fn().mockResolvedValue(undefined) };
     const reopen = { ...account, close: vi.fn().mockResolvedValue(undefined) };
-    const scope = process.env.UMMKA_STARTUP_SPIKE;
     let held = false,
-      startedA = false,
-      deferrals = 0,
       openedB = 0;
     lookup.mockImplementation(async (serverUrl) => {
-      if (held && (scope !== "installation" || serverUrl === base))
-        await slowRead.promise;
+      if (held && serverUrl === base) await slowRead.promise;
       return originalLookup(serverUrl);
     });
     open.mockImplementation(async (serverUrl) => {
-      if (serverUrl === base && !startedA && !deferrals) {
-        if (scope === "inbox" && queue.length) {
-          deferrals++;
-          throw "spike_inbox_pending";
-        }
-        startedA = true;
+      if (serverUrl === base) {
         held = true;
         await slowRead.promise;
         held = false;
-        return discarded as unknown as Connection;
+        return (timing === "same account"
+          ? account
+          : discarded) as unknown as Connection;
       }
       if (serverUrl === nested) {
-        if (held && scope !== "installation") await slowRead.promise;
         if (++openedB > 1) return reopen as unknown as Connection;
       }
       return account as unknown as Connection;
@@ -385,16 +377,16 @@ test.each([
         await act(() => enqueue(delivery, href(root.id, destination)));
       }
       await act(async () => inbox.resolve());
+      if (timing === "same account") {
+        expect(held).toBe(true);
+        expect(acks).toEqual([]);
+        await act(async () => slowRead.resolve());
+      }
       await waitFor(() =>
         expect(acks).toEqual([{ id: delivery, row: root.id, thread: false }]),
       );
       if (timing === "same account") {
-        expect(open.mock.calls).toEqual([
-          [base, user],
-          [base, user],
-        ]);
-        expect(deferrals).toBe(1);
-        expect(startedA).toBe(false);
+        expect(open.mock.calls).toEqual([[base, user]]);
       } else {
         expect(open.mock.calls).toEqual([
           [base, user],
@@ -404,14 +396,18 @@ test.each([
       expect(discarded.close).not.toHaveBeenCalled();
       view.unmount();
       await act(async () => slowRead.resolve());
-      expect(discarded.close).toHaveBeenCalledTimes(startedA ? 1 : 0);
+      expect(discarded.close).toHaveBeenCalledTimes(
+        timing === "same account" ? 0 : 1,
+      );
       expect(account.close).toHaveBeenCalledTimes(1);
       if (timing !== "same account") {
         render(<App language="en" />);
         await waitFor(() => expect(openedB).toBe(2));
         expect(open.mock.calls.at(-1)).toEqual([nested, otherUser]);
         expect(reopen.close).not.toHaveBeenCalled();
-        expect(discarded.close).toHaveBeenCalledTimes(startedA ? 1 : 0);
+        expect(discarded.close).toHaveBeenCalledTimes(
+          timing === "same account" ? 0 : 1,
+        );
       }
     } finally {
       await act(async () => slowRead.resolve());
