@@ -114,6 +114,56 @@ test.each<{
     body: "@author: caption",
   },
   {
+    caseName: "table delimiter ends at the end of the message",
+    message: "Status | Owner\n--- | ---",
+    body: "@author: Status | Owner --- | ---",
+  },
+  {
+    caseName: "header-only table with a terminated delimiter",
+    message: "Status | Owner\n--- | ---\n",
+    body: "@author posted a message",
+  },
+  {
+    caseName: "empty leading-pipe header",
+    message: "|\n| --- |\n| Blocked |",
+    body: "@author: | | --- | | Blocked |",
+  },
+  {
+    caseName: "table with an empty delimiter cell",
+    message: "Status | Owner\n--- || ---\nBlocked | Ada",
+    body: "@author posted a message",
+  },
+  {
+    caseName: "table-shaped text in a lazy quote continuation",
+    message: `> Deployment status:\n${table}`,
+    body: "@author: Deployment status: One | Two --- | --- left | right",
+  },
+  {
+    caseName: "table-shaped text in a fully marked quote paragraph",
+    message: `> Deployment status:\n${table.replace(/^/gmu, "> ")}`,
+    body: "@author: Deployment status: One | Two --- | --- left | right",
+  },
+  {
+    caseName: "table starts after a blank quoted line",
+    message: `> Deployment status:\n>\n${table.replace(/^/gmu, "> ")}`,
+    body: "@author: Deployment status:",
+  },
+  {
+    caseName: "unindented table ends the previous list",
+    message: `- Intro\n${table}`,
+    body: "@author: Intro",
+  },
+  {
+    caseName: "a line already indented after the list stays in the item",
+    message: `- Intro\n  Detail\n${table}`,
+    body: "@author: Intro Detail One | Two --- | --- left | right",
+  },
+  {
+    caseName: "the list hands back a table whose delimiter ends the input",
+    message: "- Intro\nStatus | Owner\n--- | ---",
+    body: "@author: Intro",
+  },
+  {
     caseName: "only a table",
     message: table,
     body: "@author posted a message",

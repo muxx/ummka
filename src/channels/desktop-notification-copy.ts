@@ -92,7 +92,7 @@ export function desktopNotificationCopy({
     }
   }
   const preview = message
-    ? publishedPostExcerpt(publishedPostDocument({ message }), {
+    ? publishedPostExcerpt(publishedPostDocument({ message }, "line"), {
         includeTableCells: false,
         includeTaskMarkers: true,
       })

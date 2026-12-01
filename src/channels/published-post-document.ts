@@ -204,10 +204,9 @@ function blocks(tokens: Token[]): PublishedBlock[] {
 }
 
 /** Takes the displayed text of a published post, including an intentionally empty body. */
-export function publishedPostDocument({
-  message,
-}: {
-  message: string;
-}): PublishedBlock[] {
-  return blocks(lexPostMarkdown(message));
+export function publishedPostDocument(
+  { message }: { message: string },
+  tableBoundary?: Parameters<typeof lexPostMarkdown>[1],
+): PublishedBlock[] {
+  return blocks(lexPostMarkdown(message, tableBoundary));
 }

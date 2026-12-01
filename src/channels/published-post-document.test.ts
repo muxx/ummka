@@ -204,7 +204,7 @@ test("lexes once per projection and skips parsing outgoing text without a mentio
   expect(lex).toHaveBeenCalledExactlyOnceWith(message);
   lex.mockClear();
   doc(message);
-  expect(lex).toHaveBeenCalledExactlyOnceWith(message);
+  expect(lex).toHaveBeenCalledExactlyOnceWith(message, undefined);
 });
 
 test.each([
@@ -341,6 +341,20 @@ test("keeps authored headings when the delimiter row is shorter, and accepts an 
   expect(doc("~~~\n| a | b |\n| - | - |\n~~~")[0]).toMatchObject({
     kind: "codeBlock",
   });
+});
+
+test("an unindented table follows a list while indented content stays in the item", () => {
+  const table = "One | Two\n--- | ---\nleft | right";
+  expect(doc(`- Intro\n${table}`)).toMatchObject([
+    { kind: "list", items: [{ blocks: [paragraph(text("Intro"))] }] },
+    { kind: "table", rows: [[[text("left")], [text("right")]]] },
+  ]);
+  expect(doc(`- Intro\n\n${table.replace(/^/gmu, "  ")}`)).toMatchObject([
+    {
+      kind: "list",
+      items: [{ blocks: [paragraph(text("Intro")), { kind: "paragraph" }] }],
+    },
+  ]);
 });
 
 test("table boundaries leave the surrounding paragraph and GFM blocks intact", () => {

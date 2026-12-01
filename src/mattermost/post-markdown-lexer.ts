@@ -30,12 +30,71 @@ function alignment(delimiter: string): Tokens.TableCell["align"] {
   return delimiter.endsWith(":") ? "right" : null;
 }
 
+type TableBoundary = "line" | "line-or-end";
+
+// The supported Mattermost clients share two table opening forms. Check each
+// line separately so a long pipe-heavy heading cannot backtrack across lines.
+function tableHeader(source: string, boundary: TableBoundary) {
+  const headingEnd = source.indexOf("\n");
+  if (headingEnd < 0) return;
+  const heading = source.slice(0, headingEnd).replace(/^ */u, "");
+  if (!heading.includes("|")) return;
+  const delimiterEnd = source.indexOf("\n", headingEnd + 1);
+  if (delimiterEnd < 0 && boundary === "line") return;
+  const delimiter = source
+    .slice(headingEnd + 1, delimiterEnd < 0 ? undefined : delimiterEnd)
+    .replace(/^ */u, "");
+  const leading = delimiter.startsWith("|");
+  const valid = leading
+    ? heading.startsWith("|") &&
+      heading.length > 1 &&
+      /^\| *[-:][-| :]*$/u.test(delimiter)
+    : /^\S/u.test(heading) &&
+      heading.includes("|", 1) &&
+      /^[-:]+ *\|[-| :]*$/u.test(delimiter);
+  if (valid)
+    return {
+      heading,
+      delimiter,
+      leading,
+      end: delimiterEnd < 0 ? source.length : delimiterEnd + 1,
+    };
+}
+
 class PostTokenizer extends Tokenizer {
   private inList = false;
+  private readonly tableBoundary: TableBoundary;
+
+  constructor(tableBoundary: TableBoundary) {
+    super();
+    this.tableBoundary = tableBoundary;
+  }
 
   override list(source: string): Tokens.List | undefined {
-    // A quote can start its own block pass inside a list item.
+    if (!this.rules.block.list.test(source)) return;
     const previous = this.inList;
+    if (!previous) {
+      // A lazy list continuation does not absorb a top-level Mattermost table.
+      let newline = source.indexOf("\n");
+      let firstContinuation = true;
+      while (newline !== -1) {
+        const offset = newline + 1;
+        const start = source[offset];
+        if (!start) break;
+        if (start === " " || start === "\t") firstContinuation = false;
+        else if (start !== "\n") {
+          const rest = source.slice(offset);
+          if (!this.rules.block.list.test(rest)) {
+            if (firstContinuation && tableHeader(rest, "line-or-end"))
+              source = source.slice(0, offset);
+            break;
+          }
+          firstContinuation = true;
+        }
+        newline = source.indexOf("\n", offset);
+      }
+    }
+    // A quote can start its own block pass inside a list item.
     this.inList = true;
     try {
       return super.list(source);
@@ -45,15 +104,14 @@ class PostTokenizer extends Tokenizer {
   }
 
   override table(source: string): Tokens.Table | undefined {
-    if (this.inList) return;
-    const header = this.rules.other.tableHeader.exec(source);
-    if (!header?.[2].includes("|")) return;
-    const leading = header[2].startsWith("|");
-    if (
-      leading ? !header[1].startsWith("|") : !header[1].slice(1).includes("|")
-    )
-      return;
-    const align = cells(header[2]).map(alignment);
+    const { lastToken } = this.lexer.state;
+    if (this.inList || lastToken?.type === "paragraph") return;
+    // The WebApp list lexer appends a newline when handing its lazy tail back.
+    const boundary =
+      lastToken?.type === "list" ? "line-or-end" : this.tableBoundary;
+    const header = tableHeader(source, boundary);
+    if (!header) return;
+    const align = cells(header.delimiter).map(alignment);
     const tokenizeRow = (line: string, header: boolean) =>
       cells(line).map((text, index) => ({
         text,
@@ -63,9 +121,9 @@ class PostTokenizer extends Tokenizer {
       }));
     // Both WebApps keep matching lines in the active table, even when a line
     // starts with another Markdown block marker.
-    const rowPattern = leading ? /^ *\|/u : /\|/u;
+    const rowPattern = header.leading ? /^ *\|/u : /\|/u;
     const rows: Tokens.TableCell[][] = [];
-    let end = header[0].length;
+    let end = header.end;
     while (end < source.length) {
       const newline = source.indexOf("\n", end);
       const lineEnd = newline === -1 ? source.length : newline;
@@ -79,14 +137,17 @@ class PostTokenizer extends Tokenizer {
       type: "table",
       raw: source.slice(0, end),
       align,
-      header: tokenizeRow(header[1], true),
+      header: tokenizeRow(header.heading, true),
       rows,
     };
   }
 }
 
-export function lexPostMarkdown(message: string) {
-  const tokenizer = new PostTokenizer();
+export function lexPostMarkdown(
+  message: string,
+  tableBoundary: TableBoundary = "line-or-end",
+) {
+  const tokenizer = new PostTokenizer(tableBoundary);
   const lexer = new Lexer({ gfm: true, tokenizer });
   // Mattermost does not start a table inside an already open paragraph.
   tokenizer.rules = {
