@@ -282,27 +282,39 @@ class TimelineScroller extends Component<ScrollProps> {
       `[data-post-id="${CSS.escape(first.id)}"]`,
     );
     if (!row) return;
+    const cards = row.querySelector(
+      ":scope > .timeline-post-body > .published-post-cards",
+    );
+    const firstCard = cards?.querySelector(":scope > [data-published-card]");
     const { top, bottom } = pane.getBoundingClientRect();
+    // Before the first card, keep the post's own reading position.
+    if (!cards || !firstCard || firstCard.getBoundingClientRect().top > top)
+      return;
     const parts: ReadingFragment["parts"] = [];
-    let passedCard = false;
-    for (const card of row.querySelectorAll("[data-published-card]")) {
-      const bounds = card.getBoundingClientRect();
-      if (bounds.bottom <= top) {
-        passedCard = true;
-        continue;
-      }
-      // Above the first card, keep the post's text. In a gap, keep the next card.
-      if (bounds.top > top && !passedCard) return;
-      if (bounds.top >= bottom) break;
-      passedCard = true;
-      for (const part of card.querySelectorAll<HTMLElement>(
-        "[data-published-card-part]",
-      )) {
-        const bounds = part.getBoundingClientRect();
-        if (bounds.height && bounds.bottom > top && bounds.top < bottom)
-          parts.push({ node: part, offset: bounds.top - top });
-      }
+    const includeVisible = (node: Element) => {
+      if (!(node instanceof HTMLElement)) return;
+      const bounds = node.getBoundingClientRect();
+      if (bounds.height && bounds.bottom > top && bounds.top < bottom)
+        parts.push({ node, offset: bounds.top - top });
+    };
+    for (const child of cards.children) {
+      if (child.hasAttribute("data-published-card")) {
+        const bounds = child.getBoundingClientRect();
+        if (bounds.bottom <= top || bounds.top >= bottom) continue;
+        for (const part of child.querySelectorAll(
+          "[data-published-card-part], [data-published-disclosure-action]",
+        ))
+          includeVisible(part);
+      } else includeVisible(child);
     }
+    // Attachments, reactions and any other sections following the cards
+    // participate in the same row's reading position.
+    for (
+      let next = cards.nextElementSibling;
+      next;
+      next = next.nextElementSibling
+    )
+      includeVisible(next);
     if (parts.length) return { row, parts };
   }
 

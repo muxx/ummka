@@ -9,6 +9,7 @@ import {
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
+import type { LocalPost } from "../mattermost/local-history.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { CardImageConnection } from "./PublishedCardImages.tsx";
 import { PublishedPostCards } from "./PublishedPostBody.tsx";
@@ -118,7 +119,13 @@ function view(connection: Connection, cards: IntegrationCard[]) {
 function timeline(
   connection: Connection,
   cards: IntegrationCard[],
-  showNextPost = false,
+  {
+    showNextPost,
+    attachments,
+  }: {
+    showNextPost?: boolean;
+    attachments?: LocalPost["attachments"];
+  } = {},
 ) {
   const integrationPost = {
     ...post,
@@ -132,6 +139,7 @@ function timeline(
     hashtags: "",
     isPinned: false,
     cards,
+    attachments,
   };
   const followingPost = {
     ...integrationPost,
@@ -365,7 +373,7 @@ test.each([
       ? { fields: [], thumbnail: { url: "https://example.invalid/thumb.png" } }
       : { ...picture("Lower"), footer: nextPost ? undefined : "Lower footer" };
     container = render(
-      timeline(connection, [upper, lower], nextPost),
+      timeline(connection, [upper, lower], { showNextPost: nextPost }),
     ).container;
     const pane = within(container).getByRole("region", {
       name: "Channel messages",
@@ -524,3 +532,82 @@ test("returning to a visible post starts a fresh observation after a successful 
   expect(reopened).toHaveBeenCalledTimes(1);
   expect(painted.mock.calls.map(([image]) => image.data[0])).toEqual([38, 60]);
 });
+
+test.each(["pretext", "attachment"] as const)(
+  "keeps the visible %s when an image above it decodes",
+  async (part) => {
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    let decode!: (frame: ReturnType<typeof sample>) => void;
+    const readFrame = vi.fn(
+      () =>
+        new Promise<ReturnType<typeof sample>>((resolve) => (decode = resolve)),
+    );
+    const connection = {
+      openCardImageView: vi
+        .fn()
+        .mockResolvedValue({ readFrame, close: vi.fn() }),
+    };
+    const target =
+      part === "pretext" ? ".published-card-pretext" : ".attachment-hidden";
+    const cards = [picture("Upper")];
+    if (part === "pretext")
+      cards.push({ fields: [], pretext: "Next introduction" });
+    const initial = 600;
+    const collapse = 272;
+    let scroll = initial;
+    let container: HTMLElement | undefined;
+    const shrinkage = () =>
+      container?.querySelector('[data-state="ready"]') ? collapse : 0;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const moved = scroll - initial;
+        if (this.matches(".timeline-scroll,.timeline-frame"))
+          return new DOMRect(0, 0, 680, 400);
+        if (this.matches(target))
+          return new DOMRect(0, -4 - moved - shrinkage(), 640, 45);
+        if (this.matches("[data-published-card]"))
+          return new DOMRect(0, -370 - moved, 640, 350 - shrinkage());
+        if (this.matches(".published-card-image"))
+          return new DOMRect(0, -350 - moved, 640, 320 - shrinkage());
+        if (this.matches("article"))
+          return new DOMRect(0, -500 - moved, 640, 580 - shrinkage());
+        return new DOMRect();
+      },
+    );
+    container = render(
+      timeline(connection, cards, {
+        attachments:
+          part === "attachment"
+            ? { fileIds: [], redactedFileCount: 2 }
+            : undefined,
+      }),
+    ).container;
+    const pane = within(container).getByRole("region", {
+      name: "Channel messages",
+    });
+    Object.defineProperties(pane, {
+      clientHeight: { value: 400 },
+      scrollHeight: { get: () => 2700 - shrinkage() },
+      scrollTop: {
+        get: () => scroll,
+        set: (value: number) => {
+          scroll = value;
+        },
+      },
+    });
+    fireEvent.scroll(pane);
+    show(true);
+    await waitFor(() => expect(readFrame).toHaveBeenCalledOnce());
+    const card = container.querySelector("[data-published-card]");
+    const anchor = container.querySelector(target);
+    if (!card || !anchor)
+      throw Error("Missing the visible integration or attachment");
+    const before = anchor.getBoundingClientRect().top;
+    await act(async () => decode(sample(123)));
+    expect(shrinkage()).toBe(collapse);
+    cardReflow(card);
+    expect(anchor.getBoundingClientRect().top).toBe(before);
+    cardReflow(card);
+    expect(pane.scrollTop).toBe(initial - collapse);
+  },
+);
