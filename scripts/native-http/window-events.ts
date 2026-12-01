@@ -18,20 +18,27 @@ export function windowEventsFixture() {
         broadcast: {},
       }),
     );
-  const post = (seq: number, event = "post_edited") =>
+  const post = (
+    seq: number,
+    event = "post_edited",
+    id = seq,
+    audience: { mentions?: unknown; followers?: unknown } = {},
+    recipient?: string,
+  ) =>
     eventTextFrame(
       JSON.stringify({
         event,
         seq,
-        broadcast: { channel_id: channel },
+        broadcast: { channel_id: channel, user_id: recipient },
         data: {
           post: JSON.stringify({
             channel_id: channel,
-            id: String(seq).padStart(26, "0"),
+            id: String(id).padStart(26, "0"),
             root_id: "",
             delete_at: 0,
             message: "fixture private content",
           }),
+          ...audience,
         },
       }),
     );
@@ -64,7 +71,20 @@ export function windowEventsFixture() {
       } else if (visits === 2) {
         socket.end(
           Buffer.concat([
-            ...Array.from({ length: 40 }, (_, index) => post(index + 1)),
+            post(1),
+            post(2, "posted", 2, {
+              mentions: ["p".repeat(26)],
+              followers: JSON.stringify(["Abc01234567890123456789012"]),
+            }),
+            post(3, "post_edited", 2),
+            post(4, "post_deleted", 2),
+            post(5, "posted", 5, {
+              mentions: JSON.stringify(["Abc01234567890123456789012"]),
+              followers: JSON.stringify(["p".repeat(26)]),
+            }),
+            post(6, "posted", 6),
+            post(7, "posted", 7, {}, "p".repeat(26)),
+            ...Array.from({ length: 33 }, (_, index) => post(index + 8)),
             Buffer.from([0x88, 2, 0x03, 0xe8]),
           ]),
         );

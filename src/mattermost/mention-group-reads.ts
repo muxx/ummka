@@ -1,6 +1,7 @@
 import {
   ChannelsApi,
   type Configuration,
+  type GetGroupsRequest,
   type Group,
   GroupsApi,
 } from "../../vendor/mattermost/index.js";
@@ -25,6 +26,61 @@ function validateGroups(rows: Group[]): (Group & { id: string })[] {
   return rows;
 }
 
+async function readGroups(
+  groups: GroupsApi,
+  query: GetGroupsRequest,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  const response = await groups
+    .getGroups({ ...query, filterAllowReference: true }, { signal })
+    .catch((error: unknown) => {
+      signal?.throwIfAborted();
+      throw error;
+    });
+  signal?.throwIfAborted();
+  return validateGroups(response);
+}
+
+async function readGroupPages(
+  groups: GroupsApi,
+  q: string,
+  signal?: AbortSignal,
+) {
+  const results = new Map<string, Group>();
+  for (let page = 0; ; page++) {
+    const rows = await readGroups(
+      groups,
+      { q, page, perPage: pageSize },
+      signal,
+    );
+    const previous = results.size;
+    for (const row of rows) results.set(row.id, row);
+    if (rows.length < pageSize) return [...results.values()];
+    if (results.size === previous)
+      throw new TypeError("Mattermost group search page did not advance.");
+  }
+}
+
+export async function readOwnMentionGroups(
+  config: Configuration,
+  userId: string,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  if (!isMattermostId(userId))
+    throw new TypeError("Invalid Mattermost account ID.");
+  // Mattermost orders only by display name, so offset pages can miss tied groups.
+  const rows = await readGroups(
+    new GroupsApi(config),
+    { filterHasMember: userId, page: 0, perPage: 0 },
+    signal,
+  );
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return [...byId.values()].flatMap(({ name, deleteAt, allowReference }) =>
+    deleteAt === 0 && allowReference && name?.trim() ? [name] : [],
+  );
+}
+
 export function accountMentionGroups(
   config: Configuration,
   whileOpen: <T>(read: () => Promise<T>) => Promise<T>,
@@ -35,24 +91,7 @@ export function accountMentionGroups(
     searchMentionGroups(q: string, signal?: AbortSignal) {
       return whileOpen(async () => {
         if (!q) throw new TypeError("Missing group search term.");
-        const results = new Map<string, Group>();
-        for (let page = 0; ; page++) {
-          signal?.throwIfAborted();
-          const rows = validateGroups(
-            await groups.getGroups(
-              { q, page, perPage: pageSize, filterAllowReference: true },
-              { signal },
-            ),
-          );
-          signal?.throwIfAborted();
-          const previous = results.size;
-          for (const row of rows) results.set(row.id, row);
-          if (rows.length < pageSize) return [...results.values()];
-          if (results.size === previous)
-            throw new TypeError(
-              "Mattermost group search page did not advance.",
-            );
-        }
+        return readGroupPages(groups, q, signal);
       });
     },
     readAssociatedMentionGroups(

@@ -26,13 +26,6 @@
   white-space: nowrap;
   color: var(--muted);
 }
-.directory-column {
-  --directory-inset: clamp(14px, 3cqi, 40px);
-  box-sizing: border-box;
-  width: min(100%, 880px);
-  margin-inline: auto;
-  padding-inline: var(--directory-inset);
-}
 .channel-directory {
   padding-block: 12px 32px;
   color: var(--text);
@@ -157,7 +150,7 @@
 }
 .directory-tabs::after {
   position: absolute;
-  inset-inline: var(--directory-inset);
+  inset-inline: var(--panel-column-inset);
   inset-block-end: 0;
   border-block-end: 1px solid var(--divider);
   content: "";

@@ -53,6 +53,14 @@ The network test builds a separate optimized APK and installs its temporary TLS 
 
 The macOS check validates the actual window that anchors AuthenticationServices. The GitHub-hosted macOS job also opens the native file picker and starts and cancels a browser session.
 
+The Apple Silicon binary targets macOS 11. Its WKWebView comes from the installed system, with Safari 14 in the initial Big Sur release. The Android package keeps `minSdk` at 24, and the installed WebView provider supplies the rendering engine. Android 7 can use Chrome 51 or a compatible standalone WebView provider. The Android native HTTP fixture exercises API 36. [Safari 14 release notes](https://developer.apple.com/documentation/safari-release-notes/safari-14-release-notes) · [Android WebView providers](https://developer.android.com/about/versions/nougat/android-7.0#webview)
+
+The reaction surface check drives the ordinary channel and thread views in both palettes. It verifies the composited fills and the contrast of the selected count at rest, on hover and while pressed. The macOS CI job downloads Chrome Headless Shell 158.0.8127.88 and verifies the arm64 archive checksum. Download the same `chrome-headless-shell` release for your platform and set `CHROME_BIN` to its executable to run that check locally. [Chrome for Testing downloads](https://googlechromelabs.github.io/chrome-for-testing/)
+
+```sh
+CHROME_BIN="/path/to/chrome-headless-shell" npm run test:reaction-surfaces
+```
+
 The frontend and its REST tests use the generated ES modules and TypeScript declarations in `vendor/mattermost/`. A native connection supplies the generated client's `basePath` and `fetchApi`. The platform checks call `SystemApi.getPing` over HTTPS at the server root and under a path prefix. After `npm ci`, run `npm test` or `npm run build`.
 
 To verify the bindings, set `JAVA_HOME` to Temurin 17 and run `make check-contract`. It selects operations from the pinned Mattermost 10.10.1 sources, applies the verified history corrections, compares the generated files and tests requests against a local HTTP server. The native connection checks each request against `contracts/mattermost/operations.json`. The verified document is written to `artifacts/mattermost-v10.10.1.openapi.json`. When updating the contract, run `make generate-bindings` with rsync installed and review the generated changes. [History corrections](../scripts/contract/history-corrections.ts)

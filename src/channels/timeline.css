@@ -454,9 +454,6 @@
 .post-actions-options svg {
   color: var(--muted);
 }
-.post-actions-options button.post-actions-save {
-  min-block-size: 54px;
-}
 .post-actions-save svg {
   flex: none;
 }

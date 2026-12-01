@@ -469,7 +469,7 @@ export function WorkingDraftsPane({
   return (
     <div className="working-drafts-viewport">
       <CollectionScroll pane={viewport} label={text.title}>
-        <div className="working-drafts-list">
+        <div className="working-drafts-list panel-column">
           {status === "loading" && (
             <PanelState
               variant="pending"
