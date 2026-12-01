@@ -75,7 +75,8 @@ export async function checkOpenChannelEvents(
   observe: (step: string, name: string) => Promise<void>,
   scenario?: "fullscreen" | "background",
 ) {
-  const control = (step: string) => observe(`event-window-${step}`, "");
+  const control = (step: string, detail = "") =>
+    observe(`event-window-${step}`, encodeURIComponent(detail));
   const previous = await readInstallationSelection();
   await connectInstallation(base);
   try {
@@ -680,13 +681,21 @@ export async function checkOpenChannelEvents(
 async function checkComposerTyping(
   account: TeamWorkspace["connection"],
   draft: HTMLTextAreaElement,
-  control: (step: string) => Promise<void>,
+  control: (step: string, detail?: string) => Promise<void>,
   openThread: () => Promise<{
     reply: HTMLTextAreaElement;
     close: () => Promise<void>;
   }>,
   messageArrived: (message: string) => Promise<HTMLElement>,
 ) {
+  const readCount = account.readChannelMemberCount;
+  const resumeReads: {
+    phase: string;
+    enabled: boolean;
+    caller: string;
+    outcome: string;
+  }[] = [];
+  let resumePhase = "offline";
   const audience = liveChannelAudience(account);
   const channelId = "typingroom0000000000000000";
   const audienceIs = (count: number | undefined, phase: string) =>
@@ -811,11 +820,38 @@ async function checkComposerTyping(
     await control("typing-user-inactive");
     await audienceIs(2, "after replacing the held read on the same socket");
     advance();
+    // The host sees HTTP traffic. Record which WebView call initiated each
+    // reconnect read and whether it was superseded before its answer arrived.
+    account.readChannelMemberCount = (id, signal) => {
+      const probe = {
+        phase: resumePhase,
+        enabled: account.composerTyping.enabled(),
+        caller: (new Error().stack ?? "")
+          .split("\n")
+          .slice(1, 5)
+          .join(" ")
+          .slice(0, 620),
+        outcome: "pending",
+      };
+      resumeReads.push(probe);
+      const result = readCount.call(account, id, signal);
+      void result.then(
+        () => {
+          probe.outcome = signal?.aborted ? "cancelled" : "completed";
+        },
+        () => {
+          probe.outcome = signal?.aborted ? "cancelled" : "failed";
+        },
+      );
+      return result;
+    };
     setOnline(false);
     await control("paused");
     edit(reply, "An offline edit");
+    resumePhase = "resuming";
     setOnline(true);
     await control("typing-online");
+    resumePhase = "socket ready";
     await audienceIs(2, "after reconnect");
     await waitFor(
       () => {
@@ -833,7 +869,8 @@ async function checkComposerTyping(
       throw Error("Reconnect changed the reply draft");
     advance();
     edit(reply, "A fresh online edit");
-    await control("typing-final");
+    await control("typing-final", JSON.stringify(resumeReads));
+    account.readChannelMemberCount = readCount;
     await control("typing-disable");
     if (account.composerTyping.enabled())
       throw Error("A held policy refresh still permits typing");
@@ -900,6 +937,7 @@ async function checkComposerTyping(
     edit(reply, "Reply edit after the replacement policy was confirmed");
     await control("typing-lost-policy-confirmed");
   } finally {
+    account.readChannelMemberCount = readCount;
     if (online) Object.defineProperty(navigator, "onLine", online);
     else Reflect.deleteProperty(navigator, "onLine");
     if (clock) Object.defineProperty(performance, "now", clock);
