@@ -5596,6 +5596,7 @@ test("adding a favorite after a cross-team system reply link preserves the ancho
         });
         this.callback();
       }
+      unobserve() {}
       disconnect() {}
     },
   );

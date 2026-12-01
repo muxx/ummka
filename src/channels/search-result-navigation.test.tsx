@@ -3826,6 +3826,7 @@ function resizeWorkspace(initialWidth: number) {
         resize = this.callback;
         resize();
       }
+      unobserve() {}
       disconnect() {}
     },
   );

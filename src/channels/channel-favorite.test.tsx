@@ -42,6 +42,7 @@ function start(width = 1180, archivedHome = false) {
         });
         this.callback();
       }
+      unobserve() {}
       disconnect() {}
     },
   );

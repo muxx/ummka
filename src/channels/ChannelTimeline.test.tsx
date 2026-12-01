@@ -482,6 +482,7 @@ test("reads the published body with native headings, labeled tasks, lists and co
     "ResizeObserver",
     class {
       observe() {}
+      unobserve() {}
       disconnect() {}
     },
   );
@@ -681,64 +682,77 @@ test.each(["older", "newer"] as const)(
   },
 );
 
-test("preserves the visible article across the compact window breakpoint", () => {
-  vi.stubGlobal("innerWidth", 680);
-  vi.stubGlobal("CSS", { escape: (id: string) => id });
-  const observers = new Map<Element, ResizeObserverCallback>();
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      constructor(private readonly callback: ResizeObserverCallback) {}
-      observe(element: Element) {
-        observers.set(element, this.callback);
-      }
-      disconnect() {}
-    },
-  );
-  const size = new DOMRect(0, 0, 800, 200);
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
-    size,
-  );
-  const earlier = post("earlier", 100);
-  const reading = post("reading", 200);
-  render(<ChannelTimeline {...base} page={page(reading, earlier)} />);
-  const pane = screen.getByRole("region", { name: "Channel messages" });
-  const taller = () => window.innerWidth > 740;
-  Object.defineProperties(pane, {
-    clientHeight: { value: 200 },
-    scrollHeight: { get: () => (taller() ? 1200 : 1000) },
-  });
-  const bounds = (height: number, top: number) =>
-    new DOMRect(0, top - pane.scrollTop, 800, height);
-  const rows = within(pane).getAllByRole("article");
-  Object.defineProperty(rows[0], "getBoundingClientRect", {
-    value: () => bounds(taller() ? 340 : 140, 50),
-  });
-  Object.defineProperty(rows[1], "getBoundingClientRect", {
-    value: () => bounds(40, taller() ? 400 : 200),
-  });
-  pane.scrollTop = 203;
-  fireEvent.scroll(pane);
-  expect(rows[1].getBoundingClientRect().top).toBe(-3);
-
-  const resizeViewport = () =>
-    observers.get(document.documentElement)?.(
-      [
-        {
-          target: document.documentElement,
-          contentRect: size,
-          borderBoxSize: [],
-          contentBoxSize: [],
-          devicePixelContentBoxSize: [],
-        },
-      ],
-      {} as ResizeObserver,
+test.each(["viewport only", "card reflow at the same scroll offset"] as const)(
+  "preserves the visible article across the compact window breakpoint (%s)",
+  (change) => {
+    vi.stubGlobal("innerWidth", 680);
+    vi.stubGlobal("CSS", { escape: (id: string) => id });
+    const observers = new Map<Element, ResizeObserverCallback>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+        observe(element: Element) {
+          observers.set(element, this.callback);
+        }
+        unobserve(element: Element) {
+          observers.delete(element);
+        }
+        disconnect() {}
+      },
     );
-  vi.stubGlobal("innerWidth", 1496);
-  resizeViewport();
-  expect(rows[1].getBoundingClientRect().top).toBe(-3);
+    const size = new DOMRect(0, 0, 800, 200);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      size,
+    );
+    const earlier = post("earlier", 100);
+    const reading = post("reading", 200);
+    render(<ChannelTimeline {...base} page={page(reading, earlier)} />);
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    const taller = () => window.innerWidth > 740;
+    const cardReflow = change !== "viewport only";
+    let placeholder = cardReflow ? 180 : 0;
+    Object.defineProperties(pane, {
+      clientHeight: { value: 200 },
+      scrollHeight: { get: () => (taller() ? 1200 : 1000) },
+    });
+    const bounds = (height: number, top: number) =>
+      new DOMRect(0, top - pane.scrollTop, 800, height);
+    const rows = within(pane).getAllByRole("article");
+    Object.defineProperty(rows[0], "getBoundingClientRect", {
+      value: () => bounds((taller() ? 340 : 140) + placeholder, 50),
+    });
+    Object.defineProperty(rows[1], "getBoundingClientRect", {
+      value: () => bounds(240, (taller() ? 400 : 200) + placeholder),
+    });
+    pane.scrollTop = cardReflow ? 316 : 203;
+    fireEvent.scroll(pane);
 
-  vi.stubGlobal("innerWidth", 680);
-  resizeViewport();
-  expect(rows[1].getBoundingClientRect().top).toBe(-3);
-});
+    const resize = (target: Element) =>
+      observers.get(target)?.(
+        [
+          {
+            target,
+            contentRect: size,
+            borderBoxSize: [],
+            contentBoxSize: [],
+            devicePixelContentBoxSize: [],
+          },
+        ],
+        {} as ResizeObserver,
+      );
+    if (cardReflow) {
+      placeholder = 0;
+      resize(rows[0]);
+      expect(pane.scrollTop).toBe(316);
+    }
+    const offset = rows[1].getBoundingClientRect().top;
+    vi.stubGlobal("innerWidth", 1496);
+    resize(document.documentElement);
+    expect(rows[1].getBoundingClientRect().top).toBe(offset);
+
+    vi.stubGlobal("innerWidth", 680);
+    resize(document.documentElement);
+    expect(rows[1].getBoundingClientRect().top).toBe(offset);
+  },
+);

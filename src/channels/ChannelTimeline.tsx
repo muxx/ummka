@@ -138,6 +138,7 @@ class TimelineScroller extends Component<ScrollProps> {
   private readonly postTouch = createTimelinePostTouch();
   private readonly frame = createRef<HTMLDivElement>();
   private resize?: ResizeObserver;
+  private observedContent = new Set<Element>();
   private clearArrival?: () => void;
   cancelArrival() {
     this.clearArrival?.();
@@ -185,17 +186,34 @@ class TimelineScroller extends Component<ScrollProps> {
     this.fitPane(pane, size);
     if (this.restoredRequest === undefined) pane.scrollTop = pane.scrollHeight;
     this.rememberReading(pane);
-    this.resize = new ResizeObserver(([entry]) => {
-      if (!this.pane.current || !entry) return;
-      this.fitPane(
-        pane,
-        entry.target === document.documentElement
-          ? frame.getBoundingClientRect()
-          : entry.contentRect,
-      );
+    this.resize = new ResizeObserver((entries) => {
+      if (!this.pane.current) return;
+      const view = entries.find((entry) => entry.target === frame);
+      if (view) this.fitPane(pane, view.contentRect);
+      else if (
+        entries.some((entry) => entry.target === document.documentElement)
+      )
+        this.fitPane(pane, frame.getBoundingClientRect());
+      this.rememberReading(pane);
     });
     this.resize.observe(frame);
     this.resize.observe(document.documentElement);
+    this.watchContent(pane);
+  }
+
+  private watchContent(pane: HTMLElement) {
+    const resize = this.resize;
+    if (!resize) return;
+    // A row can change height while the viewport and day group stay the same size.
+    const content = new Set<Element>([
+      ...pane.children,
+      ...pane.querySelectorAll(":scope > .timeline-day-group > article"),
+    ]);
+    for (const old of this.observedContent)
+      if (!content.has(old)) resize.unobserve(old);
+    for (const item of content)
+      if (!this.observedContent.has(item)) resize.observe(item);
+    this.observedContent = content;
   }
 
   private viewportChanged() {
@@ -252,7 +270,6 @@ class TimelineScroller extends Component<ScrollProps> {
       height: window.innerHeight,
     };
     this.restore(pane, place);
-    this.rememberReading(pane);
   }
 
   componentWillUnmount() {
@@ -312,6 +329,7 @@ class TimelineScroller extends Component<ScrollProps> {
       if (this.props.viewport) this.props.viewport.current = pane;
     }
     if (!pane) return;
+    this.watchContent(pane);
     if (!pane.clientHeight) {
       // The compact frame hides the channel while its thread or navigation is visible.
       if (snapshot !== "hidden") this.hiddenPlace = snapshot.place;
