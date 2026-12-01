@@ -5,7 +5,25 @@ import { type AddressInfo, connect } from "node:net";
 import { test } from "node:test";
 import { readThreadPage } from "../../src/mattermost/thread-page.ts";
 import { Configuration, PostsApi } from "../../vendor/mattermost/index.js";
-import { openChannelEventFixture } from "./open-channel-event-fixture.ts";
+import {
+  assertTypingResumeReads,
+  openChannelEventFixture,
+} from "./open-channel-event-fixture.ts";
+
+test("signed typing counts a superseded reconnect read whether or not its abort beats HTTP", () => {
+  const cancelled = { outcome: "cancelled" };
+  const completed = { outcome: "completed" };
+  const observed = [cancelled, cancelled, completed];
+  for (const arrived of [1, 2, 3])
+    assertTypingResumeReads(12, 12 + arrived, observed);
+  assert.throws(() => assertTypingResumeReads(12, 16, observed));
+  assert.throws(() =>
+    assertTypingResumeReads(12, 15, [completed, completed, completed]),
+  );
+  assert.throws(() => assertTypingResumeReads(12, 12, observed));
+  assert.throws(() => assertTypingResumeReads(12, 14, [cancelled, cancelled]));
+  assert.throws(() => assertTypingResumeReads(14, 15, [completed]));
+});
 
 async function signedSocket(port: number, path: string) {
   const socket = connect(port, "127.0.0.1");
