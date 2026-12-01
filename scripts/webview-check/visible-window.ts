@@ -1,4 +1,24 @@
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWindow, type Window } from "@tauri-apps/api/window";
+import { waitFor } from "@testing-library/dom";
+
+export async function waitForNativeMinimize(
+  window: Window,
+  minimized: boolean,
+) {
+  await waitFor(
+    async () => {
+      if (
+        (await window.isMinimized()) !== minimized ||
+        (document.visibilityState === "hidden") !== minimized ||
+        (minimized && document.hasFocus())
+      )
+        throw Error(
+          `The native workspace did not become ${minimized ? "minimized" : "visible"}`,
+        );
+    },
+    { timeout: 8000 },
+  );
+}
 
 /** Exercise real foreground visibility only for the step that needs it. */
 export async function withVisibleTestWindow(run: () => Promise<void>) {

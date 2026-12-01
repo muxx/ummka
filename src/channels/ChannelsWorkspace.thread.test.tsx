@@ -3697,6 +3697,8 @@ test("shows the cold root and returns to retained replies while the inbox revali
     clientHeight: { value: 160 },
     scrollHeight: { value: 700 },
   });
+  // The retained viewport started at its end. jsdom reports no extent at mount.
+  viewport.scrollTop = viewport.scrollHeight - viewport.clientHeight;
   await act(async () => newest.resolve());
   const newer = (await pane.findByText("Late additional answer")).closest(
     "article",
@@ -3906,6 +3908,8 @@ test("switching accounts while a check is pending discards its observation and r
 test.each([false, true])(
   "opens a followed thread with its own channel permissions and preserves both drafts (direct conversation %s)",
   async (direct) => {
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const connection = mount(true, true, { directDesign: direct });
     const channelDraft = await screen.findByRole<HTMLTextAreaElement>(
       "textbox",
@@ -3981,7 +3985,15 @@ test.each([false, true])(
       ["down", 200],
     ]);
     expect(connection.markFollowedThreadRead).not.toHaveBeenCalled();
+    visibility.mockReturnValue("hidden");
     await act(async () => finishOpening.resolve());
+    expect(connection.markFollowedThreadRead).not.toHaveBeenCalled();
+    focused.mockReturnValue(false);
+    visibility.mockReturnValue("visible");
+    fireEvent(document, new Event("visibilitychange"));
+    expect(connection.markFollowedThreadRead).not.toHaveBeenCalled();
+    focused.mockReturnValue(true);
+    fireEvent(window, new Event("focus"));
     await waitFor(() =>
       expect(connection.markFollowedThreadRead).toHaveBeenCalledOnce(),
     );
@@ -5109,7 +5121,7 @@ async function unreadWorkspace({
   if (!row || !pane) throw Error("Missing channel timeline");
   Object.defineProperties(pane, {
     clientHeight: { value: 200 },
-    scrollHeight: { value: 800 },
+    scrollHeight: { configurable: true, value: 800 },
   });
   vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
     new DOMRect(0, 0, 390, 200),
@@ -5254,6 +5266,572 @@ test.each(["rendered empty page", "no saved page"] as const)(
       );
       fireEvent.click(screen.getByRole("button", { name: "New messages" }));
       expect(document.activeElement).toBe(incoming);
+    }
+  },
+);
+
+test.each(["channel", "thread"] as const)(
+  "a hidden workspace preserves its reading row and unread state in the %s",
+  async (surface) => {
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    visibility.mockReturnValue("visible");
+    try {
+      const {
+        account,
+        openThread,
+        deliver,
+        pane: channelPane,
+        peer,
+      } = await unreadWorkspace();
+      const thread = surface === "thread" ? await openThread() : null;
+      const room = thread ? within(thread) : screen;
+      const pane = thread
+        ? room.getByRole("region", { name: "Replies" })
+        : channelPane;
+      const draft = room.getByRole<HTMLTextAreaElement>("textbox", {
+        name: thread ? "Reply in thread…" : "Message #General…",
+      });
+      fireEvent.change(draft, { target: { value: "Keep the reading draft" } });
+      const earlier = await room.findByText(
+        thread ? reply.message : root.message,
+      );
+      const row = earlier.closest("article");
+      if (!row) throw Error("Missing the previously visible reading row");
+      const threadIncoming = {
+        ...reply,
+        id: liveReply.postId,
+        createAt: peer.createAt,
+        updateAt: peer.updateAt,
+        message: peer.message,
+        userId: peer.userId,
+      };
+      const incoming = thread ? threadIncoming : peer;
+      if (thread) {
+        account.readThreadPage.mockResolvedValue({
+          ...page,
+          replies: [reply, threadIncoming],
+        });
+      }
+      let scrollTop = 600;
+      const scrollHeight = () =>
+        pane.querySelector(`[data-post-id="${incoming.id}"]`) ? 1080 : 800;
+      Object.defineProperties(pane, {
+        ...(thread && { clientHeight: { value: 200 } }),
+        scrollHeight: { configurable: true, get: scrollHeight },
+        scrollTop: {
+          get: () => scrollTop,
+          set: (top) => {
+            scrollTop = Math.min(top, scrollHeight() - pane.clientHeight);
+          },
+        },
+      });
+      vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 0, 390, 200),
+      );
+      vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+        () => new DOMRect(0, 630 - pane.scrollTop, 390, 80),
+      );
+      fireEvent.scroll(pane);
+      expect(pane.hasAttribute("data-reading-end")).toBe(true);
+      const reads = account.markFollowedThreadRead.mock.calls.length;
+      const separator = thread ? "Unread replies" : "Unread messages";
+      expect(room.queryByRole("separator", { name: separator })).toBeNull();
+      visibility.mockReturnValue("hidden");
+      fireEvent(document, new Event("visibilitychange"));
+      await deliver(thread ? liveReply : { ...liveRoot, postId: incoming.id });
+      const next = await room.findByText(incoming.message);
+      expect(pane.scrollTop).toBe(600);
+      const divider = room.getByRole("separator", { name: separator });
+      expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(
+        next.closest("article"),
+      );
+      expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(reads);
+
+      visibility.mockReturnValue("visible");
+      fireEvent(document, new Event("visibilitychange"));
+      expect(room.getByText(earlier.textContent ?? "").closest("article")).toBe(
+        row,
+      );
+      expect(pane.scrollTop).toBe(600);
+      expect(row.getBoundingClientRect().top).toBe(30);
+      expect(room.getByRole("separator", { name: separator })).toBe(divider);
+      expect(draft.value).toBe("Keep the reading draft");
+    } finally {
+      visibility.mockRestore();
+    }
+  },
+);
+
+test("a reopened inbox thread follows only its mounted end after resuming", async () => {
+  const visibility = vi.spyOn(document, "visibilityState", "get");
+  visibility.mockReturnValue("visible");
+  const { account, deliver } = liveWorkspace();
+  const first = inboxRow(account);
+  const other = { ...first, id: "y".repeat(26), message: "Another inbox row" };
+  const fixture = (
+    await account.readFollowedThreads({ teamId: team.id, unread: false })
+  ).items[0];
+  account.readFollowedThreads.mockResolvedValue({
+    items: [first, other].map((post) => ({
+      ...fixture,
+      id: post.id,
+      post,
+      unreadReplies: 0,
+    })),
+    nextBefore: null,
+  });
+  const destination = await account.readPostDestination(first.id);
+  account.readPostDestination.mockImplementation(async (id) => ({
+    ...destination,
+    postId: id,
+  }));
+  account.readPostAnchor.mockImplementation(async (id) => ({
+    postId: id,
+    channelId: design,
+    rootId: null,
+    post: id === first.id ? first : other,
+  }));
+  const start = {
+    ...reply,
+    id: "k".repeat(26),
+    rootId: first.id,
+    channelId: design,
+    userId: foreign,
+    message: "Reading line before minimization",
+  };
+  const hidden = {
+    ...start,
+    id: "l".repeat(26),
+    createAt: start.createAt + 1,
+    updateAt: start.updateAt + 1,
+    message: "Reply received while minimized",
+  };
+  const restored = {
+    ...hidden,
+    id: "m".repeat(26),
+    createAt: start.createAt + 2,
+    updateAt: start.updateAt + 2,
+    message: "Reply received after restore",
+  };
+  const following = {
+    ...restored,
+    id: "n".repeat(26),
+    createAt: start.createAt + 3,
+    updateAt: start.updateAt + 3,
+    message: "Reply after the reader follows the end",
+  };
+  let received = [start];
+  account.readThreadPage.mockImplementation(async (query) => ({
+    kind: "page",
+    root: {
+      ...(query.rootId === first.id ? first : other),
+      rootId: "",
+      messageSource: undefined,
+    },
+    replies:
+      query.rootId !== first.id
+        ? []
+        : query.direction === "up"
+          ? received.slice().reverse()
+          : received.filter(
+              ({ createAt }) => createAt > (query.cursor?.createAt ?? 0),
+            ),
+    next: null,
+  }));
+  const open = async (label: RegExp) => {
+    await userEvent.click(await screen.findByRole("button", { name: label }));
+    return within(await screen.findByRole("complementary", { name: "Thread" }));
+  };
+  function measure(feed: HTMLElement, row: HTMLElement) {
+    let top = 600;
+    const height = () =>
+      800 +
+      275 *
+        [hidden, restored, following].filter(({ id }) =>
+          feed.querySelector(`[data-post-id="${id}"]`),
+        ).length;
+    Object.defineProperties(feed, {
+      clientHeight: { value: 200 },
+      scrollHeight: { get: height },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = Math.min(value, height() - 200);
+        },
+      },
+    });
+    vi.spyOn(feed, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 800, 200),
+    );
+    vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 630 - feed.scrollTop, 800, 80),
+    );
+    fireEvent.scroll(feed);
+  }
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    const original = await open(/Review this build/);
+    const originalRow = (await original.findByText(start.message)).closest(
+      "article",
+    );
+    if (!originalRow) throw Error("Missing initial reading line");
+    measure(original.getByRole("region", { name: "Replies" }), originalRow);
+    await (await open(/Another inbox row/)).findByText(other.message);
+    const reopened = await open(/Review this build/);
+    const row = (await reopened.findByText(start.message)).closest("article");
+    if (!row) throw Error("Missing retained reading line");
+    const feed = reopened.getByRole("region", { name: "Replies" });
+    measure(feed, row);
+    await act(async () => undefined);
+    visibility.mockReturnValue("hidden");
+    fireEvent(document, new Event("visibilitychange"));
+    received = [start, hidden];
+    await deliver({
+      ...liveReply,
+      rootId: first.id,
+      channelId: design,
+      postId: hidden.id,
+    });
+    await reopened.findByText(hidden.message);
+    expect(feed.scrollTop).toBe(600);
+    visibility.mockReturnValue("visible");
+    fireEvent(document, new Event("visibilitychange"));
+    expect(feed.scrollTop).toBe(600);
+    received = [...received, restored];
+    await deliver({
+      ...liveReply,
+      rootId: first.id,
+      channelId: design,
+      postId: restored.id,
+    });
+    await reopened.findByText(restored.message);
+    expect(feed.scrollTop).toBe(600);
+    expect(row.getBoundingClientRect().top).toBe(30);
+    feed.scrollTop = feed.scrollHeight;
+    fireEvent.scroll(feed);
+    received = [...received, following];
+    await deliver({
+      ...liveReply,
+      rootId: first.id,
+      channelId: design,
+      postId: following.id,
+    });
+    expect(await reopened.findByText(following.message)).toBeTruthy();
+    expect(feed.scrollTop).toBe(1425);
+  } finally {
+    visibility.mockRestore();
+  }
+});
+
+test("a tall latest channel retains its signed tail during and after minimization", async () => {
+  const visibility = vi.spyOn(document, "visibilityState", "get");
+  visibility.mockReturnValue("visible");
+  const { account, deliver } = liveWorkspace();
+  const post = (i: number) => ({
+    ...localRoot(),
+    id: `m${i.toString(36).padStart(25, "0")}`,
+    createAt: i + 100,
+    updateAt: i + 100,
+    message: `Tall channel row ${i}`,
+    userId: foreign,
+  });
+  const visible = Array.from({ length: 35 }, (_, i) => post(i));
+  const newcomers = [post(35), post(36)];
+  const afterRestore = post(37);
+  const stored = [...visible];
+  let incoming: LocalPost | undefined;
+  const edge = (anchor: LocalPost | undefined) =>
+    anchor
+      ? { kind: "more" as const, postId: anchor.id }
+      : { kind: "end" as const };
+  account.readChannelWindow.mockImplementation(async (query) => {
+    if (query.kind === "latest")
+      return {
+        posts: stored.slice(-query.limit).reverse(),
+        newer: edge(undefined),
+        older: edge(stored.at(-query.limit - 1)),
+        firstInaccessiblePostTime: 0,
+      };
+    expect(1 + query.newer + query.older).toBeLessThanOrEqual(200);
+    const postId =
+      query.kind === "around"
+        ? query.postId
+        : query.candidates.find((id) => stored.some((post) => post.id === id));
+    const index = stored.findIndex(({ id }) => id === postId);
+    if (index < 0) return null;
+    const from = Math.max(0, index - query.older);
+    const to = index + query.newer + 1;
+    return {
+      posts: stored.slice(from, to).reverse(),
+      newer: edge(stored[to]),
+      older: edge(stored[from - 1]),
+      firstInaccessiblePostTime: 0,
+    };
+  });
+  account.refreshChannelHistory.mockImplementation(async (query, signal) => {
+    if (query.channelId === general && incoming) {
+      const accepted = incoming;
+      stored.push(accepted);
+      incoming = undefined;
+      account.notifyChannelHistoryChanged(
+        general,
+        signal,
+        [{ ...accepted, kind: "save" }],
+        [accepted.id],
+      );
+    }
+    return { kind: "applied" };
+  });
+  try {
+    const rows = new Map<string, HTMLElement>();
+    for (const [index, post] of visible.entries()) {
+      const row = (await screen.findByText(post.message)).closest("article");
+      if (!row) throw Error("Missing a visible channel row");
+      rows.set(post.id, row);
+      vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+        () => new DOMRect(0, index * 24, 800, 24),
+      );
+    }
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    Object.defineProperties(pane, {
+      clientHeight: { value: 840 },
+      scrollHeight: {
+        get: () =>
+          840 +
+          24 *
+            [...newcomers, afterRestore].filter(({ id }) =>
+              pane.querySelector(`[data-post-id="${id}"]`),
+            ).length,
+      },
+    });
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 800, 840),
+    );
+    pane.scrollTop = 0;
+    fireEvent.scroll(pane);
+    expect(pane.hasAttribute("data-reading-end")).toBe(true);
+    visibility.mockReturnValue("hidden");
+    fireEvent(document, new Event("visibilitychange"));
+    const renderedTail: LocalPost[] = [];
+    function expectTail() {
+      expect(pane.hasAttribute("data-reading-end")).toBe(true);
+      for (const original of visible)
+        expect(pane.querySelector(`[data-post-id="${original.id}"]`)).toBe(
+          rows.get(original.id),
+        );
+      for (const peer of renderedTail)
+        expect(screen.queryByText(peer.message)).not.toBeNull();
+      expect(pane.scrollTop).toBe(0);
+    }
+    for (const peer of newcomers) {
+      incoming = peer;
+      await deliver({ ...liveRoot, postId: peer.id });
+      renderedTail.push(peer);
+      expectTail();
+    }
+    visibility.mockReturnValue("visible");
+    fireEvent(document, new Event("visibilitychange"));
+    const edited = {
+      ...visible[0],
+      updateAt: 900,
+      message: "First visible row edited after restore",
+    };
+    account.applyChannelPostEvents.mockImplementationOnce(
+      async (channelId, changes, signal) => {
+        expect(channelId).toBe(general);
+        expect(changes).toEqual([
+          {
+            kind: "edited",
+            channelId: general,
+            postId: edited.id,
+            rootId: null,
+          },
+        ]);
+        stored[0] = edited;
+        const applied = [{ ...edited, kind: "save" as const }];
+        account.notifyChannelHistoryChanged(general, signal, applied);
+        return { result: { kind: "applied" }, changes: applied };
+      },
+    );
+    await deliver({
+      kind: "edited",
+      channelId: general,
+      postId: edited.id,
+      rootId: null,
+    });
+    expect(screen.getByText(edited.message).closest("article")).toBe(
+      rows.get(edited.id),
+    );
+    expectTail();
+    incoming = afterRestore;
+    await deliver({ ...liveRoot, postId: afterRestore.id });
+    renderedTail.push(afterRestore);
+    expectTail();
+  } finally {
+    visibility.mockRestore();
+  }
+});
+
+test("the first signed post enters an empty latest channel while minimized", async () => {
+  const visibility = vi.spyOn(document, "visibilityState", "get");
+  visibility.mockReturnValue("visible");
+  const { account, deliver } = liveWorkspace();
+  const peer = {
+    ...localRoot(),
+    id: "h".repeat(26),
+    message: "First post while minimized",
+    userId: foreign,
+    createAt: 300,
+    updateAt: 300,
+  };
+  let latest: LocalChannelWindow = {
+    posts: [],
+    older: { kind: "end" },
+    newer: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  };
+  account.readChannelWindow.mockImplementation(async () => latest);
+  await screen.findByText("There are no messages in this channel yet.");
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 200 },
+  });
+  await act(async () => undefined);
+  account.readChannelWindow.mockClear();
+  account.refreshChannelHistory.mockImplementation(async (query, signal) => {
+    expect(query).toMatchObject({ kind: "latest", channelId: general });
+    latest = { ...latest, posts: [peer] };
+    account.notifyChannelHistoryChanged(
+      general,
+      signal,
+      [{ ...peer, kind: "save" }],
+      [peer.id],
+    );
+    return { kind: "applied" };
+  });
+  visibility.mockReturnValue("hidden");
+  fireEvent(document, new Event("visibilitychange"));
+  await deliver({ ...liveRoot, postId: peer.id });
+  expect(account.readChannelWindow).toHaveBeenCalledExactlyOnceWith({
+    kind: "latest",
+    channelId: general,
+    collapsedThreads: true,
+    limit: 60,
+  });
+  const first = await screen.findByText(peer.message);
+  expect(pane.contains(first)).toBe(true);
+  visibility.mockReturnValue("visible");
+  fireEvent(document, new Event("visibilitychange"));
+  expect(screen.getByText(peer.message)).toBe(first);
+  expect(account.readChannelWindow).toHaveBeenCalledTimes(1);
+});
+
+test.each(["latest end", "scrolled above the end", "older window"] as const)(
+  "a hidden channel handles its only visible post being deleted at %s",
+  async (position) => {
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    visibility.mockReturnValue("visible");
+    const { account, deliver } = liveWorkspace();
+    const earlier = localRoot();
+    const tall = {
+      ...earlier,
+      id: "h".repeat(26),
+      createAt: 300,
+      updateAt: 300,
+      message: "The only visible post",
+    };
+    const recovering = position === "latest end";
+    let latest: LocalChannelWindow = {
+      posts: [tall, earlier],
+      older: { kind: "end" },
+      newer:
+        position === "older window"
+          ? { kind: "more", postId: tall.id }
+          : { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    };
+    account.readChannelWindow.mockImplementation(async (query) =>
+      query.kind === "around" &&
+      !latest.posts.some((post) => post.id === query.postId)
+        ? null
+        : latest,
+    );
+    try {
+      const tallRow = (await screen.findByText(tall.message)).closest(
+        "article",
+      );
+      const previous = screen.getByText(earlier.message).closest("article");
+      if (!tallRow || !previous) throw Error("Missing initial timeline rows");
+      const pane = screen.getByRole("region", { name: "Channel messages" });
+      Object.defineProperties(pane, {
+        clientHeight: { value: 200 },
+        scrollHeight: { value: 800 },
+      });
+      pane.scrollTop = position === "scrolled above the end" ? 400 : 600;
+      vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 0, 390, 200),
+      );
+      vi.spyOn(previous, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, -180, 390, 70),
+      );
+      vi.spyOn(tallRow, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, -95, 390, 295),
+      );
+      fireEvent.scroll(pane);
+      await act(async () => undefined);
+      account.readChannelWindow.mockClear();
+      account.applyChannelPostEvents.mockImplementation(
+        async (channelId, _posts, signal) => {
+          expect(channelId).toBe(general);
+          latest = { ...latest, posts: [earlier] };
+          const changes = [{ kind: "remove" as const, id: tall.id, channelId }];
+          account.notifyChannelHistoryChanged(channelId, signal, changes);
+          return { result: { kind: "applied" }, changes };
+        },
+      );
+      visibility.mockReturnValue("hidden");
+      fireEvent(document, new Event("visibilitychange"));
+      await deliver({
+        kind: "deleted",
+        channelId: general,
+        postId: tall.id,
+        rootId: null,
+      });
+      expect(
+        account.readChannelWindow.mock.calls.map(([query]) => query.kind),
+      ).toEqual(recovering ? ["around", "latest"] : ["around"]);
+      visibility.mockReturnValue("visible");
+      fireEvent(document, new Event("visibilitychange"));
+      if (!recovering) {
+        expect(
+          screen.getByRole("button", { name: "Go to latest messages" }),
+        ).toBeTruthy();
+        return;
+      }
+      expect(
+        screen.queryByRole("button", { name: "Go to latest messages" }),
+      ).toBeNull();
+      expect(screen.getByText(earlier.message).closest("article")).toBe(
+        previous,
+      );
+      expect(screen.queryByText(tall.message)).toBeNull();
+      const refreshed = {
+        ...earlier,
+        message: "Earlier post edited after restore",
+        updateAt: 400,
+      };
+      latest = { ...latest, posts: [refreshed] };
+      await act(async () =>
+        account.notifyChannelHistoryChanged(general, undefined, [
+          { kind: "save", ...refreshed },
+        ]),
+      );
+      expect(screen.getByText(refreshed.message).closest("article")).toBe(
+        previous,
+      );
+    } finally {
+      visibility.mockRestore();
     }
   },
 );

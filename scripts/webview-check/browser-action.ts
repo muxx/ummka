@@ -13,6 +13,7 @@ import {
 } from "../../src/mattermost/native-rest.ts";
 import { checkBrowserApp, waitForAppForeground } from "./browser-app.tsx";
 import { fixtureStep } from "./fixture-step.ts";
+import { withVisibleTestWindow } from "./visible-window.ts";
 import { checkDesktopBack } from "./workspace-back.tsx";
 
 function matches(actual: unknown, fields: Record<string, string>) {
@@ -51,7 +52,7 @@ export async function checkBrowserAction(port: string, controlPort: string) {
     );
     // A failed run exits the disposable process. Do not defer its result
     // behind more account IPC against that process.
-    await checkDesktopBack(controlPort, server);
+    await withVisibleTestWindow(() => checkDesktopBack(controlPort, server));
     await fixtureStep("remove-desktop-account", () =>
       forgetLocalAccount(server, "f".repeat(26)),
     );
