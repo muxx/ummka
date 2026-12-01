@@ -184,17 +184,37 @@ function quotedEmailAt(inlines: readonly Token[]) {
     }
   }
   collect(inlines);
-  const addresses = chunks.join("").matchAll(quotedEmail);
+  const raw = chunks.join("");
+  const rawOffsets: number[] = [];
+  let visible = "";
+  // Markdown escapes and HTML entities change offsets in the displayed domain.
+  // Keep the address scanner's ranges in the coordinate space of the lexer.
+  for (const match of raw.matchAll(
+    /&(?:#[0-9]+|#x[\da-f]+|[a-z][a-z0-9]+);|\\[!-/:-@\[-`{-~]|[\s\S]/giu,
+  )) {
+    const part = match[0];
+    const text = part.startsWith("&")
+      ? decodeHTMLStrict(part)
+      : part.startsWith("\\") &&
+          part.length === 2 &&
+          !['"', "\\"].includes(part[1])
+        ? part[1]
+        : part;
+    for (let i = 0; i < text.length; i++) rawOffsets.push(match.index);
+    visible += text;
+  }
+  rawOffsets.push(raw.length);
+  const addresses = visible.matchAll(quotedEmail);
   let address = addresses.next().value;
   return (token: MarkedToken, index: number) => {
     const offset = offsets.get(token);
     if (offset === undefined) return false;
     const start = offset + index;
-    while (address && start >= address.index + address[0].length)
+    while (address && start >= rawOffsets[address.index + address[0].length])
       address = addresses.next().value;
     return (
       !!address &&
-      start >= address.index &&
+      start >= rawOffsets[address.index] &&
       (address[1].startsWith("[") || emailDomain.test(address[1]))
     );
   };

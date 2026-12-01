@@ -1,4 +1,3 @@
-import type { Group } from "../../vendor/mattermost/index.js";
 import type { accountMentionGroups } from "../mattermost/mention-group-reads.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
 import { readDirectory } from "../mattermost/navigation-data.ts";
@@ -42,8 +41,7 @@ export function readVisibleMentionGroups(
       return { kind: scope };
 
     async function search() {
-      const rows: Group[] = [];
-      if (scope !== "directory" && !policy.customGroups) return rows;
+      if (scope !== "directory" && !policy.customGroups) return [];
       const terms = new Set<string>();
       for (const candidate of candidates) {
         let end = candidate.length;
@@ -51,18 +49,11 @@ export function readVisibleMentionGroups(
         if (end > 0 && end <= 64)
           terms.add(candidate.slice(0, end).toLowerCase());
       }
-      const unique = [...terms];
-      for (let i = 0; i < unique.length; i += 4) {
-        const lists = await Promise.all(
-          unique
-            .slice(i, i + 4)
-            .map((q) =>
-              request(({ signal }) => account.searchMentionGroups(q, signal)),
-            ),
-        );
-        for (const list of lists) for (const row of list) rows.push(row);
-      }
-      return rows;
+      if (!terms.size) return [];
+      // A single candidate can use the server's search. A message page with
+      // several candidates shares one referenceable directory in this scope.
+      const q = terms.size === 1 ? [...terms][0] : "";
+      return request(({ signal }) => account.searchMentionGroups(q, signal));
     }
 
     if (scope !== "directory" && !team)

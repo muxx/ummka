@@ -1153,7 +1153,7 @@ fn a_refused_replacement_does_not_restore_the_former_owner_after_reopen() {
         reopened.read_profiles(&query).unwrap().usernames,
         after_refusal.usernames
     );
-    store(&mut first, &[former.clone()]).unwrap();
+    store(&mut first, std::slice::from_ref(&former)).unwrap();
     assert_eq!(
         reopened.read_profiles(&query).unwrap().usernames[&former.username],
         former.id
@@ -1173,7 +1173,7 @@ fn a_later_inactive_profile_removes_the_alias_without_erasing_the_old_profile() 
         delete_at: Some(50),
         ..person(3, Some(100))
     };
-    store(&mut db, &[inactive.clone()]).unwrap();
+    store(&mut db, std::slice::from_ref(&inactive)).unwrap();
     db.store_profiles(held, vec![former.clone()]).unwrap();
     drop(db);
     let mut reopened = open(root.path());

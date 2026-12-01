@@ -77,3 +77,20 @@ test.each(["another channel", "no confirmed names"])(
     );
   },
 );
+
+test("a page of distinct unknown handles shares a single scoped directory", async () => {
+  const account = {
+    lifetime: new AbortController().signal,
+    searchMentionGroups: vi.fn().mockResolvedValue([group("c")]),
+    readAssociatedMentionGroups: vi.fn(),
+    readMentionGroupCounts: vi.fn(),
+  };
+  const page = scope("a");
+  const { result } = renderHook(() =>
+    usePublishedMentionGroups(account, page, ["one", "ops", "three", "ops"]),
+  );
+  await waitFor(() => expect([...result.current.keys()]).toEqual(["ops"]));
+  expect(account.searchMentionGroups.mock.calls).toEqual([
+    ["", expect.any(AbortSignal)],
+  ]);
+});
