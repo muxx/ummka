@@ -22,7 +22,7 @@ import {
 } from "./android-webview.ts";
 
 const exec = promisify(execFile);
-const app = "io.github.muxx.ummka.dev";
+const app = "muxx.ummka";
 const deviceProfile = "pixel_6";
 
 export function createAdb(executable: string, device: string): TimedAdb {
@@ -226,7 +226,7 @@ export async function checkAndroid(
   const apk =
     "src-tauri/gen/android/app/build/native-http-check/outputs/apk/universal/release/app-universal-release.apk";
   const activitySource =
-    "src-tauri/gen/android/app/src/main/java/io/github/muxx/ummka/dev/MainActivity.kt";
+    "src-tauri/gen/android/app/src/main/java/muxx/ummka/MainActivity.kt";
   for (const file of [apk, activitySource]) {
     const sha = createHash("sha256")
       .update(await readFile(file))

@@ -22,10 +22,10 @@ if (httpCheck) {
 android {
     compileSdk = 37
     ndkVersion = "28.2.13676358"
-    namespace = "io.github.muxx.ummka.dev"
+    namespace = "muxx.ummka"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "io.github.muxx.ummka.dev"
+        applicationId = "muxx.ummka"
         minSdk = 24
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()

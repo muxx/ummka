@@ -257,7 +257,7 @@ fn legacy_accounts(store: &AndroidCredentialStore) -> Result<(), Box<dyn Error>>
     Ok(())
 }
 
-#[jni::jni_mangle("io.github.muxx.ummka.dev.HttpCheckInstrumentation")]
+#[jni::jni_mangle("muxx.ummka.HttpCheckInstrumentation")]
 pub fn check_vault<'local>(
     mut env: jni::EnvUnowned<'local>,
     _: JObject<'local>,

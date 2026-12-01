@@ -7,7 +7,7 @@ use tokio::sync::Notify;
 static START: Notify = Notify::const_new();
 static CANCEL: Notify = Notify::const_new();
 static REOPEN: Notify = Notify::const_new();
-#[jni_mangle("io.github.muxx.ummka.dev.DocumentPickerSignal")]
+#[jni_mangle("muxx.ummka.DocumentPickerSignal")]
 pub fn signal(_: EnvUnowned<'_>, _: JObject<'_>, command: i32) {
     match command {
         0 => START.notify_one(),
@@ -19,9 +19,9 @@ pub fn signal(_: EnvUnowned<'_>, _: JObject<'_>, command: i32) {
 
 async fn verify_private_provider() -> Result<(), &'static str> {
     let uris = serde_json::json!([
-        "content://io.github.muxx.ummka.dev.httpcheck.fileprovider/my_cache_images/picker-private-canary.txt",
-        "content://io.github.muxx.ummka.dev.httpcheck.sourcecheck/range",
-        "content://0%40io.github.muxx.ummka.dev.httpcheck%2Efileprovider/my_cache_images/picker-private-canary.txt",
+        "content://muxx.ummka.httpcheck.fileprovider/my_cache_images/picker-private-canary.txt",
+        "content://muxx.ummka.httpcheck.sourcecheck/range",
+        "content://0%40muxx.ummka.httpcheck%2Efileprovider/my_cache_images/picker-private-canary.txt",
     ]);
     let items = platform::returned_documents(&uris.to_string()).map_err(|_| "mixed result")?;
     let [plain, neighbor, qualified] = items.try_into().map_err(|_| "mixed result count")?;
