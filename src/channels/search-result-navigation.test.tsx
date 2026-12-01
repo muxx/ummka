@@ -4730,7 +4730,7 @@ test.each([true, false])(
 const findChannelShortcut = {
   code: "KeyK",
   key: "k",
-  ...workspaceCommandModifier,
+  ...workspaceCommandModifier(),
 };
 
 test("refused pasted post returns to the source and its original draft", async () => {
@@ -4744,7 +4744,7 @@ test("refused pasted post returns to the source and its original draft", async (
     name: "Message #Home…",
   });
   original.focus();
-  if (workspaceCommandModifier.metaKey) {
+  if (findChannelShortcut.metaKey) {
     fireEvent.keyDown(original, { code: "KeyK", key: "k", ctrlKey: true });
     expect(screen.queryByRole("dialog", { name: "Find a channel" })).toBeNull();
   }

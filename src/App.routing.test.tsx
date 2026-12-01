@@ -722,7 +722,7 @@ test("opens a hidden known conversation offline and returns to its draft selecti
   });
   generalDraft.focus();
   generalDraft.setSelectionRange(2, 6, "backward");
-  const shortcut = { code: "KeyK", key: "л", ...workspaceCommandModifier };
+  const shortcut = { code: "KeyK", key: "л", ...workspaceCommandModifier() };
   fireEvent.keyDown(generalDraft, shortcut);
   const firstField = await screen.findByRole("combobox");
   fireEvent.keyDown(firstField, {
