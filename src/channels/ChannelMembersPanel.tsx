@@ -17,6 +17,7 @@ import { initials } from "./profile-initials.ts";
 import { useChannelListControls } from "./use-channel-list-controls.tsx";
 import { useChannelListPages } from "./use-channel-list-pages.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import { authorsFor } from "./warm-author-profiles.ts";
 
 const copy = {
   en: {
@@ -99,6 +100,14 @@ export function ChannelMembersPanel({
     sessionIssue,
   });
   const { state, rows } = reading;
+  const profileScope = useContext(PublishedMentionProfiles);
+  const authors = profileScope && authorsFor(profileScope.account);
+  const visibleMembers = useRef(null);
+  useLayoutEffect(() => () => authors?.pin(visibleMembers, []), [authors]);
+  useLayoutEffect(
+    () => authors?.pin(visibleMembers, rows.map(memberId)),
+    [authors, rows],
+  );
   const denied = state.status === "denied";
   if (denied && query) setQuery("");
   const [canFilter, setCanFilter] = useState(Boolean(term || rows.length));

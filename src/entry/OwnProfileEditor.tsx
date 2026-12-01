@@ -300,17 +300,7 @@ export function OwnProfileEditor({
         started.patch,
         signal,
       );
-      if (!signal.aborted)
-        saved({
-          username: confirmed.username,
-          updateAt: confirmed.updateAt ?? undefined,
-          values: {
-            firstName: confirmed.firstName,
-            lastName: confirmed.lastName,
-            nickname: confirmed.nickname,
-            position: confirmed.position,
-          },
-        });
+      if (!signal.aborted) saved(confirmed);
     } catch (cause) {
       if (!signal.aborted) await rejected(cause, started, signal);
     } finally {

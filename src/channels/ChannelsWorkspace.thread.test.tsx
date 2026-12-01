@@ -33,6 +33,7 @@ import type {
 } from "../mattermost/native-rest.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
 import { ConfirmedPostHistoryError } from "../mattermost/own-post.ts";
+import { patchOwnProfileFields } from "../mattermost/own-profile-fields.ts";
 import { createSavedPostState } from "../mattermost/saved-post-state.ts";
 import { findStandardEmoji } from "../mattermost/standard-emoji.ts";
 import { projectTeamSidebar } from "../mattermost/team-sidebar.ts";
@@ -2248,8 +2249,9 @@ test.each(["write", "check"] as const)(
       );
     else
       account.patchOwnProfileFields.mockResolvedValue({
-        ...own,
-        firstName: "Taylor",
+        id: own.id,
+        username: own.username,
+        values: { ...editable.values, firstName: "Taylor" },
         updateAt: 200,
       });
     fireEvent.click(
@@ -2310,6 +2312,92 @@ test.each(["write", "check"] as const)(
     );
   },
 );
+
+test("a partial own edit receipt preserves omitted fields and clears an explicit empty field", async () => {
+  const own = channelProfile({
+    id: userId,
+    username: "reader",
+    firstName: "Morgan",
+    lastName: "Reed",
+    nickname: "Mori",
+    position: "Engineer",
+    updateAt: 100,
+  });
+  const account = mount(true, true, {
+    contents: { message: "A note from @reader." },
+    directProfile: own,
+  });
+  const held = deferred<typeof own>();
+  account.refreshVisiblePerson.mockReturnValueOnce(held.promise);
+  account.readOwnProfileEditability.mockResolvedValue({
+    id: own.id,
+    updateAt: 100,
+    authService: null,
+    username: own.username,
+    values: {
+      firstName: own.firstName,
+      lastName: own.lastName,
+      nickname: own.nickname,
+      position: own.position,
+    },
+    editability: {
+      firstName: "editable",
+      lastName: "editable",
+      nickname: "editable",
+      position: "editable",
+    },
+  });
+  const wire = vi.fn(async () =>
+    Response.json({
+      id: own.id,
+      username: own.username,
+      first_name: "Taylor",
+      nickname: "",
+      update_at: 200,
+    }),
+  );
+  const config = new Configuration({
+    basePath: "https://example.test/api/v4",
+    fetchApi: wire,
+  });
+  account.patchOwnProfileFields.mockImplementation((changes, signal) =>
+    patchOwnProfileFields(config, own.id, changes, signal),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^@Morgan Reed$/u }),
+  );
+  const card = within(await screen.findByRole("dialog", { name: "Profile" }));
+  fireEvent.click(card.getByRole("button", { name: "Edit profile" }));
+  const editor = within(
+    await screen.findByRole("dialog", { name: "Edit profile" }),
+  );
+  const first = editor.getByRole("textbox", { name: "First name" });
+  await waitFor(() => expect(first).toHaveProperty("value", "Morgan"));
+  fireEvent.change(first, { target: { value: "Taylor" } });
+  fireEvent.change(editor.getByRole("textbox", { name: "Nickname" }), {
+    target: { value: "" },
+  });
+  await act(async () =>
+    fireEvent.click(editor.getByRole("button", { name: "Save" })),
+  );
+  await act(async () => held.resolve(own));
+  expect(card.getByRole("heading", { name: "Taylor Reed" })).toBeTruthy();
+  expect(
+    accountProfilesFor(account.lifetime).select([own.id])().get(own.id),
+  ).toMatchObject({
+    firstName: "Taylor",
+    lastName: "Reed",
+    nickname: "",
+    position: "Engineer",
+    updateAt: 200,
+  });
+  expect(account.patchOwnProfileFields).toHaveBeenCalledExactlyOnceWith(
+    { firstName: "Taylor", nickname: "" },
+    expect.any(AbortSignal),
+  );
+  expect(account.readOwnProfileEditability).toHaveBeenCalledOnce();
+  expect(wire).toHaveBeenCalledOnce();
+});
 
 test.each([false, true])(
   "a denied mention keeps only its existing card unavailable with a held send=%s",
@@ -6003,6 +6091,47 @@ test.each([403, 404])(
       profile.getByRole("heading", { name: "Profile unavailable" }),
     );
     expect(profile.queryByText("@known")).toBeNull();
+  },
+);
+
+test.each(["author", "mention", "reaction"] as const)(
+  "a confirmed cross-source refusal prevents the held %s trigger from reopening the profile",
+  async (source) => {
+    const person = channelProfile({
+      id: foreign,
+      username: "known",
+      firstName: "Known person",
+      updateAt: 100,
+    });
+    const account = mount(true, true, {
+      rootAuthor: foreign,
+      directProfile: person,
+      contents: { message: "Ask @known." },
+      directoryPermissions: ["add_reaction", "remove_reaction"],
+      reactions: [fixtureReaction(root.id, "heart", foreign)],
+    });
+    if (source === "reaction") {
+      fireEvent.keyDown(
+        await screen.findByRole("button", { name: /^Reaction heart/ }),
+        { key: "F10", shiftKey: true },
+      );
+    }
+    const name =
+      source === "author"
+        ? "Known person"
+        : source === "mention"
+          ? "@Known person"
+          : "Known person @known";
+    const trigger = await screen.findByRole("button", { name });
+    const denial = accountProfilesFor(account.lifetime).begin([person.id]);
+    act(() => {
+      denial.publish([person.id], () => undefined, "exact");
+      fireEvent.click(trigger);
+    });
+    denial.stop();
+    expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+    expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(account.refreshVisiblePerson).not.toHaveBeenCalled();
   },
 );
 

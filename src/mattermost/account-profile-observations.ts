@@ -142,6 +142,7 @@ export function createWarmAuthorProfiles() {
   return {
     isClosed: () => closed,
     knows: (id: string) => rows.has(id),
+    isDenied: (id: string) => closed || rows.get(id) === null,
     pin(owner: object, ids: readonly string[]) {
       if (closed) return;
       if (ids.length) active.set(owner, new Set(ids));
@@ -188,7 +189,12 @@ export function createWarmAuthorProfiles() {
     },
     confirmOwnEdit(id: string, { updateAt, values }: OwnProfileEdit) {
       const prior = rows.get(id);
-      if (!prior || !isMattermostTime(updateAt, 1)) return;
+      if (
+        !prior ||
+        !isMattermostTime(updateAt, 1) ||
+        Object.values(values).every((value) => value === null)
+      )
+        return;
       const profile = prior.profile;
       if (profile.deleteAt || (profile.updateAt ?? 0) > updateAt) return;
       // A receipt confirms the edited fields, leaving pending visibility checks live.

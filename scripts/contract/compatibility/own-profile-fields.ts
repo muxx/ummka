@@ -83,7 +83,7 @@ export async function checkOwnProfileFields(
       const confirmed = await patchOwnProfileFields(config, id, patch);
       expected = { ...expected, ...patch };
       assert.equal(confirmed.id, id);
-      assert.deepEqual(fields(confirmed), expected);
+      assert.deepEqual(confirmed.values, expected);
       const current = await read();
       assert.equal(current.id, id);
       assert.ok(
@@ -124,7 +124,7 @@ export async function checkProviderOwnProfileFields(
   const patch = { nickname: "Утро", position: "Дежурный" };
   try {
     const changed = await patchOwnProfileFields(config, id, patch);
-    assert.deepEqual(fields(changed), { ...before, ...patch });
+    assert.deepEqual(changed.values, { ...before, ...patch });
     assert.deepEqual(fields(await actor.getUser({ userId: "me" })), {
       ...before,
       ...patch,

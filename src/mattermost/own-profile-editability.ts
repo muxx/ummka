@@ -8,6 +8,7 @@ import {
   loadSystemPermission,
 } from "./channel-permissions.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
+import { observedOwnProfileFields } from "./own-profile-fields.ts";
 
 type Field = keyof PatchUserRequest;
 type Decision =
@@ -149,7 +150,7 @@ export async function prepareOwnProfileEditability(
     signal?.throwIfAborted();
     if (own?.id !== userId)
       throw TypeError("Unexpected Mattermost own profile identity.");
-    const values = fieldValues((field) => text(own[field]));
+    const values = observedOwnProfileFields(own);
     const auth = text(own.authService);
     const username = text(own.username);
     const lock = policy()?.mailLock;

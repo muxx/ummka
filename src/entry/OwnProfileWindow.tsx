@@ -10,7 +10,7 @@ import type { EntryLanguage } from "./language.ts";
 import { OwnProfileEditor } from "./OwnProfileEditor.tsx";
 import { OwnProfileHeading } from "./OwnProfileHeading.tsx";
 import { ownProfileCopy } from "./own-profile-copy.ts";
-import type { OwnProfile } from "./own-profile-edit.ts";
+import { type OwnProfile, profileFields } from "./own-profile-edit.ts";
 import "./own-profile.css";
 
 type Known = Pick<OwnProfile, "username" | "values">;
@@ -151,7 +151,10 @@ export function OwnProfileWindow({
           setLatest(next);
         }}
         saved={(next) => {
-          setLatest(next);
+          const values = { ...known.values };
+          for (const field of profileFields)
+            values[field] = next.values[field] ?? values[field];
+          setLatest({ username: next.username ?? known.username, values });
           setConfirmed(true);
           confirmOwnProfileEdit(connection.lifetime, userId, next);
           returnToProfile();

@@ -1,4 +1,11 @@
-import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import {
+  type RefObject,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { createPortal } from "react-dom";
 import { isMobile } from "../build-platform.ts";
 import { isDialogBackdrop, WindowDialog } from "../controls/WindowDialog.tsx";
@@ -16,6 +23,8 @@ export type ProfileTriggerScope = {
   destination: ReactionProfileDestination;
   dialog: (element: HTMLDialogElement | null) => void;
 };
+
+const noSubscribe = () => () => {};
 
 type ProfileTriggerSource = {
   key: string;
@@ -44,9 +53,16 @@ export function useProfileTrigger(
     opening?.account === scope.account &&
     opening.route === scope.route &&
     opening.key === key;
-  const sourceDenied =
-    inScope &&
-    authorsFor(opening.account).select([opening.id])().get(opening.id) === null;
+  const authors = scope ? authorsFor(scope.account) : undefined;
+  const observedId = id ?? (inScope ? opening.id : undefined);
+  const denied = useCallback(
+    () => !!observedId && authors?.isDenied(observedId) === true,
+    [authors, observedId],
+  );
+  const sourceDenied = useSyncExternalStore(
+    authors?.subscribe ?? noSubscribe,
+    denied,
+  );
   const canOpen =
     scope && id && !sourceDenied && (!source?.anchored || scope.online);
   const retainSource = inScope && !canOpen;
@@ -61,7 +77,7 @@ export function useProfileTrigger(
     open:
       canOpen && key
         ? (element: HTMLButtonElement) => {
-            if (!scope.account.lifetime.aborted)
+            if (!scope.account.lifetime.aborted && !denied())
               setOpening({
                 account: scope.account,
                 id,
