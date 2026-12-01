@@ -32,7 +32,10 @@ import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
 import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
 import { channelPostChange } from "../mattermost/channel-post-records.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
-import type { LocalPost } from "../mattermost/local-history.ts";
+import type {
+  LocalChannelWindow,
+  LocalPost,
+} from "../mattermost/local-history.ts";
 import type {
   ComposerDraft,
   DraftLocation,
@@ -4616,6 +4619,122 @@ async function unreadWorkspace({
   };
   return { ...live, pane, own, peer, later, past, finishAndPageBack };
 }
+
+test.each(["rendered empty page", "no saved page"] as const)(
+  "a late first peer is live only when the channel already has a baseline (%s)",
+  async (baseline) => {
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    const eventSlot: { current: OpenEventTarget | null } = { current: null };
+    const pending: PendingPost = {
+      pendingId: "local-empty-channel",
+      channelId: design,
+      rootId: null,
+      sequence: 1,
+      createdAt: 200,
+      previousLogin: false,
+      attempt: 1,
+      refusal: null,
+      confirmedPostId: null,
+      files: [],
+      message: "A long outgoing message still being read. ".repeat(90).trim(),
+    };
+    const peer = {
+      ...localRoot(),
+      channelId: design,
+      id: "h".repeat(26),
+      userId: foreign,
+      createAt: 300,
+      updateAt: 300,
+      message: "First peer in this channel",
+    };
+    const account = mount(true, true, { eventSlot, pending });
+    await screen.findByText(root.message);
+    const saved: LocalChannelWindow = {
+      posts: [],
+      older: { kind: "end" },
+      newer: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    };
+    let publishFirst = false;
+    let confirmed = false;
+    account.readChannelWindow.mockImplementation(async ({ channelId }) => {
+      if (channelId !== design) return { ...saved, posts: [localRoot()] };
+      if (confirmed) return { ...saved, posts: [peer] };
+      return baseline === "rendered empty page" ? saved : null;
+    });
+    account.refreshChannelHistory.mockImplementation(async (query, signal) => {
+      if (
+        query.channelId === design &&
+        query.kind === "latest" &&
+        publishFirst &&
+        !confirmed
+      ) {
+        confirmed = true;
+        account.notifyChannelHistoryChanged(
+          design,
+          signal,
+          [{ ...peer, kind: "save" }],
+          [peer.id],
+        );
+      }
+      return { kind: "applied" };
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+    const outgoing = (await screen.findByText(pending.message)).closest(
+      "article",
+    );
+    const pane = outgoing?.closest<HTMLElement>(".timeline-scroll");
+    if (!pane || !outgoing) throw Error("Missing the outgoing reading row");
+    await waitFor(() =>
+      expect(
+        account.readChannelWindow.mock.calls.filter(
+          ([read]) => read.channelId === design,
+        ),
+      ).toHaveLength(2),
+    );
+    Object.defineProperties(pane, {
+      clientHeight: { value: 200 },
+      scrollHeight: { value: 800 },
+    });
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 390, 200),
+    );
+    vi.spyOn(outgoing, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, -pane.scrollTop, 390, 720),
+    );
+    pane.scrollTop = 42;
+    fireEvent.scroll(pane);
+    const target = eventSlot.current;
+    if (!target) throw Error("Missing the signed channel event receiver");
+    publishFirst = true;
+    await act(async () => target.apply({ kind: "reconcile" }, target.signal));
+    const incoming = (await screen.findByText(peer.message)).closest("article");
+    expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
+    await act(async () =>
+      target.apply(
+        {
+          kind: "posts",
+          changes: [{ ...liveRoot, channelId: design, postId: peer.id }],
+        },
+        target.signal,
+      ),
+    );
+    expect(pane.scrollTop).toBe(42);
+    const divider = screen.queryByRole("separator", {
+      name: "Unread messages",
+    });
+    if (baseline === "no saved page") {
+      expect(divider).toBeNull();
+      expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
+    } else {
+      expect(divider?.closest("[data-live-unread]")?.nextElementSibling).toBe(
+        incoming,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "New messages" }));
+      expect(document.activeElement).toBe(incoming);
+    }
+  },
+);
 
 test("the timeline reserves a signed reconnect page before the socket reconciliation starts", async () => {
   const { account, target, deliver, pane, peer } = await unreadWorkspace();

@@ -2758,7 +2758,7 @@ export function ChannelsWorkspace({
   const reserveSignedChannelPage = useEffectEvent(
     (rows: readonly ChannelPostChange[], order?: readonly string[]) => {
       const before = timeline.getSnapshot().page;
-      if (!before?.posts.length) return;
+      if (!before) return;
       const { removed, forward } = signedChannelPage(rows, order);
       if (order === undefined && !removed.length) return;
       channelUnread.record(
