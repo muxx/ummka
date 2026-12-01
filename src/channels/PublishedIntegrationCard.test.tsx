@@ -114,15 +114,22 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  "bare links stop at full-width punctuation in the card heading and body in thread=%s",
+  "bare links preserve the authored URL boundary in the card heading and body in thread=%s",
   async (inThread) => {
-    const report = "https://example.com/report";
+    const examples = [
+      ["https://example.com/report", "，构建完成。"],
+      ["https://example.com/a((x))", ""],
+      ["https://example.com/summary;", "，构建完成。"],
+      ["https://example.com/a()", ");末"],
+    ];
     const explicit = "https://example.test/area，甲";
-    const source = `Release ${report}，构建完成。`;
     const post = PostFromJSON({
       props: {
         attachments: [
-          { title: source, text: source },
+          ...examples.map(([href, ending], index) => {
+            const source = `Release ${index + 1} ${href}${ending}`;
+            return { title: source, text: source };
+          }),
           { title: `[Details](${explicit})`, text: `<${explicit}>` },
         ],
       },
@@ -140,17 +147,19 @@ test.each([false, true])(
         />
       </PublishedLinkNavigation>,
     );
-    const heading = screen.getByRole("heading", { name: /^Release /u });
-    expect(heading.textContent).toBe(source);
-    const headingLink = within(heading).getByRole("link");
-    expect(headingLink.textContent).toBe(report);
-    expect(headingLink.nextSibling?.textContent).toBe("，构建完成。");
-    const bare = screen.getAllByRole("link", { name: report });
-    expect(bare).toHaveLength(2);
-    for (const link of bare) {
-      expect(link.getAttribute("href")).toBe(report);
-      await userEvent.click(link);
-      expect(open).toHaveBeenLastCalledWith(report, link);
+    for (const [index, [href, ending]] of examples.entries()) {
+      const heading = screen.getByRole("heading", {
+        name: `Release ${index + 1} ${href}${ending}`,
+      });
+      const headingLink = within(heading).getByRole("link", { name: href });
+      expect(headingLink.nextSibling?.textContent ?? "").toBe(ending);
+      const bare = screen.getAllByRole("link", { name: href });
+      expect(bare).toHaveLength(2);
+      for (const link of bare) {
+        expect(link.getAttribute("href")).toBe(href);
+        await userEvent.click(link);
+        expect(open).toHaveBeenLastCalledWith(href, link);
+      }
     }
     expect(
       screen.getByRole("link", { name: "Details" }).getAttribute("href"),

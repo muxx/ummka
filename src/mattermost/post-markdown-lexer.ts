@@ -30,37 +30,27 @@ function alignment(delimiter: string): Tokens.TableCell["align"] {
   return delimiter.endsWith(":") ? "right" : null;
 }
 
-// The Mattermost 10.10.1 and 12.1.0 Marked forks use the same full-width
-// punctuation boundaries outside balanced parentheses in a bare URL.
-const widePunctuation = String.raw`\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011`;
-const wideUrlPunctuation = new RegExp(`[${widePunctuation}]`, "u");
-const wideUrlBoundary = new RegExp(
-  String.raw`\((?:[^\s()<>]|\([^\s()<>]+\))*\)|([${widePunctuation}])`,
-  "gu",
-);
+// URL body and trailing punctuation from the Marked fork used by Mattermost
+// 10.10.1 and 12.1.0 (inline.gfm.url and InlineLexer.output in lib/marked.js).
+// Copyright (c) 2011-2014 Christopher Jeffrey, MIT licensed.
+const bareUrlBody =
+  /^(?:\[[\da-f:]+\]|[^\s`!()[\]{;:'",<>?«»“”‘’\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011]|[`![\]{;:'",<>?«»“”‘’](?=[^\s()<>])|\((?:[^\s()<>]|\([^\s()<>]+\))*\))+/u;
+const bareUrlTrailingPunctuation = /[?!.,:*_~'"]+$/u;
 
 class PostTokenizer extends Tokenizer {
   override url(source: string): Tokens.Link | undefined {
-    let token = super.url(source);
-    if (!token || !wideUrlPunctuation.test(token.raw)) return token;
-    const candidate = this.rules.inline.url.exec(source)?.[0];
-    if (!candidate) return token;
-    let groupEnd = 0;
-    for (const match of candidate.matchAll(wideUrlBoundary)) {
-      if (match[1]) {
-        token = super.url(source.slice(0, match.index));
-        break;
-      }
-      groupEnd = match.index + match[0].length;
-    }
-    // The built-in ASCII cleanup can drop the outer ')' of a nested group.
-    if (!token || groupEnd <= token.raw.length) return token;
-    const raw = candidate.slice(0, groupEnd);
+    // Keep Marked's supported prefixes and separate built-in email tokens.
+    const prefix = this.rules.inline.url.exec(source)?.[1];
+    if (!prefix) return super.url(source);
+    const body = bareUrlBody.exec(source.slice(prefix.length))?.[0];
+    if (!body) return;
+    const raw = prefix + body.replace(bareUrlTrailingPunctuation, "");
     return {
-      ...token,
+      type: "link",
       raw,
       text: raw,
-      href: token.href + raw.slice(token.raw.length),
+      href: prefix === "www." ? `http://${raw}` : raw,
+      autolink: true,
       tokens: [{ type: "text", raw, text: raw }],
     };
   }
