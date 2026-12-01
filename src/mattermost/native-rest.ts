@@ -982,7 +982,13 @@ export async function openAccountRestConnection(
             });
             // Another signed read may have changed visibility while the
             // committed result was in flight through the native bridge.
-            return accountProfilesFor(accountLifetime.signal).confirmed(id);
+            const authors = accountProfilesFor(accountLifetime.signal);
+            const profile = authors.confirmed(id);
+            if (!profile && !authors.refused(id))
+              throw TypeError(
+                "The exact profile read did not confirm a recipient.",
+              );
+            return profile;
           },
         ),
       signal,

@@ -122,6 +122,7 @@ export function createWarmAuthorProfiles() {
     server: ReturnType<typeof eligibleProfiles>;
     partial: ReturnType<typeof eligibleProfiles>;
     visible: ReturnType<typeof eligibleProfiles>;
+    confirmedDuringRead: Map<string, bigint>;
     deniedThrough: Map<string, bigint>;
     ownEdits?: Map<string, OwnProfileEdits>;
   }>();
@@ -160,6 +161,7 @@ export function createWarmAuthorProfiles() {
     knows: (id: string) => rows.has(id),
     isDenied: (id: string) => closed || rows.get(id)?.profile === null,
     deniedThrough: (id: string) => rows.get(id)?.deniedThrough ?? 0n,
+    refused: (id: string) => rows.get(id)?.profile === null,
     pin(owner: object, ids: readonly string[]) {
       if (closed) return;
       if (ids.length) active.set(owner, new Set(ids));
@@ -247,6 +249,7 @@ export function createWarmAuthorProfiles() {
         server: eligibleProfiles(ids),
         partial: eligibleProfiles(ids),
         visible: eligibleProfiles(ids),
+        confirmedDuringRead: new Map<string, bigint>(),
         deniedThrough: new Map<string, bigint>(),
         ownEdits: undefined as Map<string, OwnProfileEdits> | undefined,
       };
@@ -300,6 +303,7 @@ export function createWarmAuthorProfiles() {
             const committedGrant = granted.get(id);
             const grant = wholeProfileOrder(candidate);
             const previousGrant = previous?.grantedThrough ?? 0n;
+            const crossedGrant = pending.confirmedDuringRead.get(id) ?? 0n;
             const observedSource =
               candidate &&
               candidate.updateAt !== null &&
@@ -313,14 +317,17 @@ export function createWarmAuthorProfiles() {
               !denial
             )
               continue;
-            if (candidate && grant < previousGrant) continue;
+            if (candidate && (grant < previousGrant || grant < crossedGrant))
+              continue;
+            // A saved miss has no revision. The read could have observed
+            // SQLite before a newer grant committed, even if it started later.
+            if (source === "saved" && !candidate && crossedGrant > 0n) continue;
             if (denial > 0n && candidate && grant <= denial) continue;
             if (
               denial > 0n &&
               !candidate &&
               (source === "exact" || committedGrant !== undefined) &&
-              previous &&
-              previous.grantedThrough > denial
+              (previousGrant > denial || crossedGrant > denial)
             )
               continue;
             if (
@@ -395,6 +402,17 @@ export function createWarmAuthorProfiles() {
             }
             rows.delete(id);
             if (next !== undefined) rows.set(id, next);
+            if (candidate && grant > 0n) {
+              // Keep the accepted order for outstanding reads even if the
+              // dormant profile is evicted before one of them can publish.
+              for (const active of reads) {
+                if (
+                  active.visible.has(id) &&
+                  grant > (active.confirmedDuringRead.get(id) ?? 0n)
+                )
+                  active.confirmedDuringRead.set(id, grant);
+              }
+            }
             if (
               next !== undefined &&
               next.profile !== previousState?.profile &&
