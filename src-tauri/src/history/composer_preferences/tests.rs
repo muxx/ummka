@@ -806,7 +806,7 @@ fn populated_v59_and_published_v60_upgrade_without_losing_choices_or_reminders()
         );
         current
             .read(|tx| {
-                assert_eq!(schema::version(tx)?, 62);
+                assert_eq!(schema::version(tx)?, MIGRATIONS.len() as i64);
                 let known: i64 = tx.query_row(
                     "SELECT latest_selection_at FROM composer_recent_schedule",
                     [],

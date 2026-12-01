@@ -14,6 +14,7 @@ use tempfile::tempdir;
 const SITE: &str = "https://shared-history-formats.example.test/chat";
 const TEAM: &str = "tttttttttttttttttttttttttt";
 const CHANNEL: &str = "cccccccccccccccccccccccccc";
+const MIXED: &str = "mmmmmmmmmmmmmmmmmmmmmmmmmm";
 const POST: &str = "pppppppppppppppppppppppppp";
 const REMINDER_SOURCE: &str = "rrrrrrrrrrrrrrrrrrrrrrrrrr";
 const ATTEMPT: &str = "ssssssssssssssssssssssssss";
@@ -65,9 +66,8 @@ fn populated(root: &Path, version: usize) -> HistoryDatabase {
             )?;
         }
         if version >= 58 {
-            let mixed = "mmmmmmmmmmmmmmmmmmmmmmmmmm";
-            tx.execute("INSERT INTO channel_profile(id,username,first_name,last_name,nickname,position,update_at,is_bot,is_guest,remote_username,name_observation) VALUES (?1,'mixed-alias','Current','','','Previous',100,1,0,'',30)",[mixed])?;
-            tx.execute("INSERT INTO channel_profile_visibility(id,granted_observation,denied_observation) VALUES (?1,30,20)",[mixed])?;
+            tx.execute("INSERT INTO channel_profile(id,username,first_name,last_name,nickname,position,update_at,is_bot,is_guest,remote_username,name_observation) VALUES (?1,'mixed-alias','Current','','','Previous',100,1,0,'',30)",[MIXED])?;
+            tx.execute("INSERT INTO channel_profile_visibility(id,granted_observation,denied_observation) VALUES (?1,30,20)",[MIXED])?;
         }
         if version >= 59 {
             tx.execute("INSERT INTO pending_recent_schedule(owner,scheduled_at,updated_at,phase) VALUES (1,?1,81,1)", [PENDING])?;
@@ -182,8 +182,14 @@ fn shared_formats_populated_55_through_62_upgrade_and_reject_all_older_openers()
             assert_eq!(current.version, 63);
             assert!(current.restore(&alice).unwrap() == owner);
         }
-        assert_eq!(original.read(&owner, |_| Ok(())), Err(HistoryError::UnsupportedSchema));
-        assert_eq!(original.write(&owner, |tx| tx.execute("DELETE FROM channel_profile", [])), Err(HistoryError::UnsupportedSchema));
+        assert_eq!(
+            original.read(&owner, |_| Ok(())),
+            Err(HistoryError::UnsupportedSchema)
+        );
+        assert_eq!(
+            original.write(&owner, |tx| tx.execute("DELETE FROM channel_profile", [])),
+            Err(HistoryError::UnsupportedSchema)
+        );
         drop(original);
         let path = root.path().join("history").join(filename(SITE));
         let before = fs::read(&path).unwrap();
@@ -203,39 +209,70 @@ fn shared_formats_populated_55_through_62_upgrade_and_reject_all_older_openers()
 }
 
 #[test]
-fn shared_formats_new_visibility_writer_respects_a_persisted_denial_after_reopen() {
-    let root = tempdir().unwrap();
-    drop(populated(root.path(), 62));
-    let mut history = AccountHistory::open(root.path(), &account(SITE, ALICE)).unwrap();
-    for target in [BOB, "mmmmmmmmmmmmmmmmmmmmmmmmmm"] {
-    let load = history.begin_profile_load().unwrap();
-    let partial = ChannelProfile {
-        id: target.to_owned(),
-        username: "bob".to_owned(),
-        first_name: String::new(),
-        last_name: String::new(),
-        nickname: String::new(),
-        position: String::new(),
-        update_at: None,
-        delete_at: None,
-        last_picture_update: None,
-        is_bot: false,
-        is_guest: false,
-        remote_username: String::new(),
-        name_observation: None,
-        time_zone: None,
-        bot_description: None,
-    };
-    history.store_profiles(load, vec![partial]).unwrap();
-    let read = history
-        .read_profiles(&ProfileQuery {
+fn shared_formats_only_a_complete_reply_restores_profiles_with_legacy_refusals() {
+    let alice = account(SITE, ALICE);
+    for (target, prior_grant) in [(BOB, 0), (MIXED, 30)] {
+        let root = tempdir().unwrap();
+        drop(populated(root.path(), 62));
+        let mut history = AccountHistory::open(root.path(), &alice).unwrap();
+        let load = history.begin_profile_load().unwrap();
+        let partial = ChannelProfile {
+            id: target.to_owned(),
+            username: "partial-alias".to_owned(),
+            first_name: "Provisional".to_owned(),
+            last_name: String::new(),
+            nickname: String::new(),
+            position: String::new(),
+            update_at: None,
+            delete_at: None,
+            last_picture_update: None,
+            is_bot: true,
+            is_guest: false,
+            remote_username: String::new(),
+            name_observation: None,
+            time_zone: None,
+            bot_description: None,
+        };
+        let query = ProfileQuery {
             ids: vec![target.to_owned()],
-            usernames: vec!["bob".to_owned()],
-        })
-        .unwrap();
-    assert!(
-        read.profiles.is_empty() && read.usernames.is_empty(),
-        "migrated profile became visible without a full response for {target}: {read:?}"
-    );
+            usernames: ["partial-alias", "mixed-alias", "restored-alias"]
+                .map(str::to_owned)
+                .to_vec(),
+        };
+        let observed = history.store_profiles(load, vec![partial.clone()]).unwrap();
+        assert!(observed.profiles.is_empty(), "{target}: {observed:?}");
+        drop(history);
+        let mut history = AccountHistory::open(root.path(), &alice).unwrap();
+        let read = history.read_profiles(&query).unwrap();
+        assert!(
+            read.profiles.is_empty() && read.usernames.is_empty(),
+            "migrated profile became visible without a full response for {target}: {read:?}"
+        );
+
+        let load = history.begin_profile_load().unwrap();
+        let mut current = ChannelProfile {
+            username: "restored-alias".to_owned(),
+            first_name: "Restored".to_owned(),
+            position: "Only from the complete response".to_owned(),
+            update_at: Some(1),
+            last_picture_update: Some(17),
+            bot_description: Some("Current description".to_owned()),
+            ..partial
+        };
+        let observed = history.store_profiles(load, vec![current.clone()]).unwrap();
+        let stamp = observed.profiles[0].name_observation.clone().unwrap();
+        assert!(stamp.parse::<i64>().unwrap() > prior_grant);
+        current.name_observation = Some(stamp);
+        assert_eq!(observed.profiles, [current.clone()]);
+        drop(history);
+        let saved = AccountHistory::open(root.path(), &alice)
+            .unwrap()
+            .read_profiles(&query)
+            .unwrap();
+        assert_eq!(saved.profiles.values().collect::<Vec<_>>(), [&current]);
+        assert_eq!(
+            saved.usernames.into_iter().collect::<Vec<_>>(),
+            [(current.username, current.id)]
+        );
     }
 }

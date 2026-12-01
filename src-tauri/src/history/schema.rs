@@ -1170,8 +1170,10 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         ),
     },
     Migration {
-        statements: &["DELETE FROM channel_profile WHERE id IN (SELECT id FROM channel_profile_visibility WHERE denied_observation > 0)",
-            "UPDATE channel_profile SET name_observation = NULL WHERE name_observation IS NOT NULL"],
+        statements: &[
+            "DELETE FROM channel_profile WHERE id IN (SELECT id FROM channel_profile_visibility WHERE denied_observation > 0)",
+            "UPDATE channel_profile SET name_observation = NULL WHERE name_observation IS NOT NULL",
+        ],
         objects: &reaction_event_objects!(
             @profiles CHANNEL_PROFILE_V56; POSTS_V60; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
             SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
