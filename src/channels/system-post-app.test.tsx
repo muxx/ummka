@@ -3112,6 +3112,54 @@ test("successive published links remember the exact channel and thread origins i
 const readingBack = () =>
   screen.findByRole("button", { name: /^Back to link/ });
 
+test("returning to a link in a pinned post keeps a single action back to its row", async () => {
+  const { account, source } = publishedConversation(
+    `[Open reply](${href(reply.id)})`,
+  );
+  account.readPinnedChannelPosts.mockResolvedValue({
+    items: [
+      {
+        id: source.id,
+        channelId: source.channelId,
+        message: source.message,
+        cards: [],
+      },
+    ],
+    firstInaccessiblePostTime: 0,
+  });
+  await openSyntheticDesign();
+  fireEvent.click(await screen.findByRole("button", { name: "Channel info" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Pinned messages" }),
+  );
+  const pinnedRow = () => screen.findByRole("button", { name: /Open reply/ });
+  fireEvent.click(await pinnedRow());
+  await waitForPublishedReceipt(source.id);
+  const firstBack = await screen.findByRole("button", {
+    name: "Back to pinned messages",
+  });
+  expect(
+    firstBack
+      .closest(".collection-result-steps")
+      ?.querySelector("[data-result-step]"),
+  ).not.toBeNull();
+  const sourceLink = () => screen.getByRole("link", { name: "Open reply" });
+  fireEvent.click(sourceLink());
+  await waitForPublishedReceipt(reply.id);
+  fireEvent.click(await readingBack());
+  await waitFor(() => expect(document.activeElement).toBe(sourceLink()));
+
+  const back = await screen.findByRole("button", {
+    name: "Back to pinned messages",
+  });
+  const bar = back.closest<HTMLElement>(".collection-result-steps");
+  if (!bar) throw Error("Missing shared return bar for Pins");
+  expect(within(bar).getAllByRole("button")).toEqual([back]);
+  fireEvent.click(back);
+  const restored = await pinnedRow();
+  await waitFor(() => expect(document.activeElement).toBe(restored));
+});
+
 test.each(["published", "system"] as const)(
   "Back to link cannot use its previous source while a %s destination awaits acknowledgement",
   async (kind) => {
