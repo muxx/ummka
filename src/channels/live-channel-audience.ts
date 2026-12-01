@@ -72,6 +72,13 @@ function createChannelAudience(account: Account) {
     reading.request = undefined;
     request?.abort();
   }
+  function deny(reading: Reading) {
+    if (reading.value.status === "denied") return;
+    retireRequest(reading);
+    reading.confirmed = undefined;
+    reading.refreshAfterPause = false;
+    publish(reading, { status: "denied" });
+  }
   function invalidate(channelId: string) {
     const reading = readings.get(channelId);
     if (!reading) return;
@@ -131,20 +138,18 @@ function createChannelAudience(account: Account) {
       const reading = readings.get(channelId);
       if (!reading) return;
       if (own === "left") {
-        if (reading.value.status === "denied") return;
-        retireRequest(reading);
-        reading.confirmed = undefined;
-        reading.refreshAfterPause = false;
-        publish(reading, { status: "denied" });
+        deny(reading);
         return;
       }
       if (own === "joined" && reading.value.status === "denied")
         publish(reading, loading);
       invalidate(channelId);
     },
-    teamDeparture(teamId: string) {
+    teamDeparture(teamId: string, own: boolean) {
       for (const [id, reading] of readings) {
-        if (reading.teamId === teamId) invalidate(id);
+        if (reading.teamId !== teamId) continue;
+        if (own) deny(reading);
+        else invalidate(id);
       }
     },
     activeMembersChanged() {

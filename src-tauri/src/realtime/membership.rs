@@ -40,7 +40,10 @@ impl ServerEvent {
             && optional_id(&self.broadcast, "channel_id")?.is_none())
     }
 
-    pub(crate) fn departed_team(&self, account: &Account) -> Result<Option<&str>, StreamError> {
+    pub(crate) fn departed_team(
+        &self,
+        account: &Account,
+    ) -> Result<Option<(&str, bool)>, StreamError> {
         if self.name != "leave_team" {
             return Ok(None);
         }
@@ -58,7 +61,7 @@ impl ServerEvent {
         if !correctly_routed || optional_id(&self.broadcast, "channel_id")?.is_some() {
             return Err(StreamError::InvalidFrame);
         }
-        Ok(Some(team))
+        Ok(Some((team, recipient.is_some())))
     }
 
     /// Interpret only membership changes visible to this account. Reading never acknowledges them.

@@ -27,7 +27,7 @@ export type ChannelReactionNotice = {
 
 type ChannelAudienceChange =
   | { kind: "membership"; channelId: string; own?: "joined" | "left" }
-  | { kind: "teamDeparture"; teamId: string }
+  | { kind: "teamDeparture"; teamId: string; own: boolean }
   | { kind: "readingPaused" }
   | { kind: "activeMembersChanged" };
 

@@ -418,6 +418,73 @@ test("a conversation opened between sockets gets a fresh count without waiting f
   }
 });
 
+test("an addressed own team departure clears open counts while their old stats are held", async () => {
+  const { account, read, ready } = signedAccount();
+  const privateChannel = "p".repeat(26);
+  const group = "g".repeat(26);
+  const untouchedTeam = "y".repeat(26);
+  const audience = liveChannelAudience(account);
+  const sessionIssue = vi.fn();
+  const lostAccess = vi.fn();
+  read.mockResolvedValue(3);
+  const { result } = renderHook(() => {
+    useAccountPostObserver(account, sessionIssue);
+    return {
+      main: useLiveChannelAudience(
+        account,
+        channel,
+        true,
+        team,
+        sessionIssue,
+        lostAccess,
+      ),
+      private: useLiveChannelAudience(
+        account,
+        privateChannel,
+        true,
+        team,
+        sessionIssue,
+        lostAccess,
+      ),
+      other: useLiveChannelAudience(
+        account,
+        other,
+        true,
+        untouchedTeam,
+        sessionIssue,
+      ),
+      group: useLiveChannelAudience(account, group, true, null, sessionIssue),
+    };
+  });
+  const [, , socket, members] = await ready;
+  await act(async () => socket?.("same-socket"));
+  expect(result.current.main.value).toEqual({ status: "ready", value: 3 });
+  expect(result.current.private.value).toEqual({ status: "ready", value: 3 });
+  const held = deferred<number>();
+  read.mockReturnValueOnce(held.promise);
+  await act(async () => members?.({ kind: "membership", channelId: channel }));
+  const captured = read.mock.lastCall?.[1];
+  expect(captured?.aborted).toBe(false);
+  const reads = read.mock.calls.length;
+  const ownDeparture = {
+    kind: "teamDeparture" as const,
+    teamId: team,
+    own: true,
+  };
+  await act(async () => members?.(ownDeparture));
+  expect(result.current.main.value.status).toBe("denied");
+  expect(result.current.private.value.status).toBe("denied");
+  expect(captured?.aborted).toBe(true);
+  expect(audience.confirmed(channel)).toBeUndefined();
+  expect(audience.confirmed(privateChannel)).toBeUndefined();
+  expect(audience.confirmed(other)).toBe(3);
+  expect(audience.confirmed(group)).toBe(3);
+  expect(lostAccess).toHaveBeenCalledTimes(2);
+  await act(async () => held.resolve(99));
+  expect(result.current.main.value.status).toBe("denied");
+  expect(read).toHaveBeenCalledTimes(reads);
+});
+
 test("one signed team departure updates only its open public and private audiences on the same socket", async () => {
   const { account, read, ready } = signedAccount();
   const privateChannel = "p".repeat(26);
@@ -458,7 +525,7 @@ test("one signed team departure updates only its open public and private audienc
   read.mockReturnValueOnce(held.promise).mockResolvedValueOnce(2);
   try {
     await act(async () => {
-      members?.({ kind: "teamDeparture", teamId: team });
+      members?.({ kind: "teamDeparture", teamId: team, own: false });
       expect(audience.confirmed(channel)).toBeUndefined();
       expect(audience.confirmed(privateChannel)).toBeUndefined();
     });
