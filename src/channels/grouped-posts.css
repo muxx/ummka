@@ -1,11 +1,7 @@
 .channel-timeline .timeline-post {
   --post-avatar-width: 34px;
   grid-template-columns: var(--post-avatar-width) minmax(0, 1fr);
-  padding-inline: clamp(
-    12px,
-    min(calc(var(--timeline-viewport-inline, 100vw) * 0.021), 5%),
-    34px
-  );
+  padding-inline: clamp(12px, min(2.1vw, 5%), 34px);
 }
 .channel-timeline .timeline-post > .timeline-avatar {
   width: 34px;

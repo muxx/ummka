@@ -681,8 +681,8 @@ test.each(["older", "newer"] as const)(
   },
 );
 
-test("fits viewport-relative spacing with the pane and preserves the old line wrapping", () => {
-  vi.stubGlobal("innerWidth", 1180);
+test("preserves the visible article across the compact window breakpoint", () => {
+  vi.stubGlobal("innerWidth", 680);
   vi.stubGlobal("CSS", { escape: (id: string) => id });
   const observers = new Map<Element, ResizeObserverCallback>();
   vi.stubGlobal(
@@ -703,10 +703,7 @@ test("fits viewport-relative spacing with the pane and preserves the old line wr
   const reading = post("reading", 200);
   render(<ChannelTimeline {...base} page={page(reading, earlier)} />);
   const pane = screen.getByRole("region", { name: "Channel messages" });
-  const viewportInline = () =>
-    pane.style.getPropertyValue("--timeline-viewport-inline");
-  const taller = () =>
-    (Number.parseInt(viewportInline(), 10) || window.innerWidth) === 1496;
+  const taller = () => window.innerWidth > 740;
   Object.defineProperties(pane, {
     clientHeight: { value: 200 },
     scrollHeight: { get: () => (taller() ? 1200 : 1000) },
@@ -721,6 +718,7 @@ test("fits viewport-relative spacing with the pane and preserves the old line wr
     value: () => bounds(40, taller() ? 400 : 200),
   });
   pane.scrollTop = 203;
+  fireEvent.scroll(pane);
   expect(rows[1].getBoundingClientRect().top).toBe(-3);
 
   const resizeViewport = () =>
@@ -739,10 +737,8 @@ test("fits viewport-relative spacing with the pane and preserves the old line wr
   vi.stubGlobal("innerWidth", 1496);
   resizeViewport();
   expect(rows[1].getBoundingClientRect().top).toBe(-3);
-  expect(viewportInline()).toBe("1496px");
 
-  vi.stubGlobal("innerWidth", 1180);
+  vi.stubGlobal("innerWidth", 680);
   resizeViewport();
-  expect(viewportInline()).toBe("1180px");
   expect(rows[1].getBoundingClientRect().top).toBe(-3);
 });
