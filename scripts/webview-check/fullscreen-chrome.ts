@@ -87,6 +87,7 @@ export async function checkFullscreenChrome(
     await fixtureStep(`fullscreen-key-${label}`, async () => {
       const native = await invoke("check_system_post_window", {
         prepare: false,
+        captureKeyDowns: true,
       });
       let received = false;
       const loaded = (event: KeyboardEvent) => {
@@ -102,24 +103,24 @@ export async function checkFullscreenChrome(
       search.addEventListener("keydown", loaded);
       try {
         await pointer("fullscreen-key-check");
-        try {
-          await waitFor(
-            () => {
-              if (!received) throw Error("No trusted key reached Search");
-            },
-            { container: host, timeout: 2000 },
-          );
-        } catch {
-          const after = await invoke("check_system_post_window", {
-            prepare: false,
-          });
+        await waitFor(
+          () => {
+            if (!received) throw Error("No trusted key reached Search");
+          },
+          { container: host, timeout: 2000 },
+        ).catch(() => {});
+      } finally {
+        search.removeEventListener("keydown", loaded);
+        const after = await invoke("check_system_post_window", {
+          prepare: false,
+          captureKeyDowns: false,
+        });
+        if (!received) {
           failures.push(
             `${label} AppKit before=${JSON.stringify(native)} after=${JSON.stringify(after)} document.hasFocus=${document.hasFocus()}`,
           );
           await fixtureStep(`fullscreen-key-missing-${label}`, async () => {});
         }
-      } finally {
-        search.removeEventListener("keydown", loaded);
       }
     });
   }

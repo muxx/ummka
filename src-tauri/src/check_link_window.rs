@@ -1,8 +1,13 @@
+use block2::RcBlock;
 use dispatch2::DispatchQueue;
-use objc2::MainThreadMarker;
-use objc2_app_kit::{NSApplication, NSWindow, NSWindowOcclusionState};
+use objc2::{MainThreadMarker, rc::Retained, runtime::AnyObject};
+use objc2_app_kit::{NSApplication, NSEvent, NSEventMask, NSWindow, NSWindowOcclusionState};
 use serde::Serialize;
-use std::time::{Duration, Instant};
+use std::{
+    cell::{Cell, RefCell},
+    ptr::NonNull,
+    time::{Duration, Instant},
+};
 use tauri::{AppHandle, Manager, RunEvent, Runtime, WebviewWindow};
 use tokio::sync::oneshot;
 
@@ -62,6 +67,34 @@ pub(crate) fn observe_rejected_control<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
+thread_local! {
+    static KEY_MONITOR: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+    static KEY_RECEIVED: Cell<u16> = const { Cell::new(0) };
+}
+
+fn capture_key(start: bool, number: isize) -> Option<u16> {
+    if let Some(token) = KEY_MONITOR.with(|monitor| monitor.take()) {
+        unsafe { NSEvent::removeMonitor(&token) };
+    }
+    if !start {
+        return Some(KEY_RECEIVED.with(|count| count.take()));
+    }
+    KEY_RECEIVED.with(|count| count.set(0));
+    let block = RcBlock::new(move |event: NonNull<NSEvent>| {
+        // Observe the same native event AppKit would deliver. Return it unchanged.
+        let native = unsafe { event.as_ref() };
+        if native.keyCode() == 123 && native.windowNumber() == number {
+            KEY_RECEIVED.with(|count| count.set(count.get().saturating_add(1)));
+        }
+        event.as_ptr()
+    });
+    let token = unsafe {
+        NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &block)
+    };
+    KEY_MONITOR.with(|monitor| monitor.replace(token));
+    None
+}
+
 #[derive(Debug, Serialize)]
 pub(crate) struct Observation {
     number: isize,
@@ -71,6 +104,8 @@ pub(crate) struct Observation {
     visible: bool,
     onscreen: bool,
     key: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key_downs: Option<u16>,
 }
 
 impl Observation {
@@ -85,6 +120,7 @@ impl Observation {
                 .occlusionState()
                 .contains(NSWindowOcclusionState::Visible),
             key: window.isKeyWindow(),
+            key_downs: None,
         }
     }
 
@@ -124,21 +160,24 @@ async fn on_main<R: Runtime, T: Send + 'static>(
 pub(crate) async fn check_system_post_window<R: Runtime>(
     window: WebviewWindow<R>,
     prepare: bool,
+    capture_key_downs: Option<bool>,
 ) -> Result<Observation, String> {
     let scenario = std::env::var("UMMKA_CHECK_SCENARIO").unwrap_or_default();
     if scenario == "fullscreen-chrome" && !prepare && window.label() == "main" {
-        return on_main(window, |app, window| {
-            let state = Observation::read(app, window);
+        return on_main(window, move |app, window| {
+            let mut state = Observation::read(app, window);
+            state.key_downs = capture_key_downs.and_then(|start| capture_key(start,state.number));
             let key_number = app.keyWindow().map(|value| value.windowNumber());
             let main_number = app.mainWindow().map(|value| value.windowNumber());
             let first = window.firstResponder();
             let responder = first.as_deref().map(|value| value.class().name().to_string_lossy());
             println!(
-                "UMMKA_FULLSCREEN_FOCUS window={} active={} key={} own_main={} key_number={key_number:?} main_number={main_number:?} responder={responder:?}",
+                "UMMKA_FULLSCREEN_FOCUS window={} active={} key={} own_main={} key_number={key_number:?} main_number={main_number:?} responder={responder:?} key_downs={:?}",
                 state.number,
                 state.active,
                 state.key,
-                window.isMainWindow()
+                window.isMainWindow(),
+                state.key_downs
             );
             Ok(state)
         })
