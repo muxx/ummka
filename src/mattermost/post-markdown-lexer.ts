@@ -1,6 +1,7 @@
 import { decodeHTMLStrict } from "entities/decode";
 import { Lexer, Tokenizer, type Tokens } from "marked";
-import { headingUrlRules } from "../../vendor/mattermost-marked/heading-url-rules.ts";
+import { notificationBlockRules as mattermostBlockRules } from "../../vendor/mattermost-marked/block-rules.ts";
+import { headingInlineRules } from "../../vendor/mattermost-marked/heading-inline-rules.ts";
 
 // Mattermost preserves authored cells beyond the header. Marked's default table
 // tokenizer discards those cells before exposing tokens to the application.
@@ -62,10 +63,50 @@ class PostTokenizer extends Tokenizer {
 }
 
 class CardHeadingTokenizer extends PostTokenizer {
-  override url(source: string): Tokens.Link | undefined {
-    const match = headingUrlRules.url.exec(source);
+  private insideQuote = false;
+
+  override blockquote(source: string): Tokens.Blockquote | undefined {
+    const previous = this.insideQuote;
+    this.insideQuote = true;
+    try {
+      return super.blockquote(source);
+    } finally {
+      this.insideQuote = previous;
+    }
+  }
+
+  override def(): undefined {
+    // The pinned definition rule is handled before normal block merging.
+    return undefined;
+  }
+
+  referenceDefinition(source: string): Tokens.Def | undefined {
+    // Only outer prose defines references in LinkOnlyRenderer.
+    if (
+      this.insideQuote ||
+      !this.lexer.state.top ||
+      this.rules.block.code.test(source)
+    )
+      return;
+    const match = mattermostBlockRules.def.exec(source);
     if (!match) return;
-    const raw = match[0].replace(headingUrlRules.trailing, "");
+    const [raw, label, href, title] = match;
+    const tag = label.replace(/\s+/gu, " ").toLowerCase();
+    this.lexer.tokens.links[tag] = { href, title };
+    return { type: "def", raw, tag, href, title };
+  }
+
+  override del(source: string): Tokens.Del | undefined {
+    const match = headingInlineRules.del.exec(source);
+    if (!match) return;
+    const [raw, text] = match;
+    return { type: "del", raw, text, tokens: this.lexer.inlineTokens(text) };
+  }
+
+  override url(source: string): Tokens.Link | undefined {
+    const match = headingInlineRules.url.exec(source);
+    if (!match) return;
+    const raw = match[0].replace(headingInlineRules.trailing, "");
     const text = decodeHTMLStrict(raw);
     return {
       type: "link",
@@ -80,10 +121,24 @@ class CardHeadingTokenizer extends PostTokenizer {
 
 export function lexPostHeading(message: string) {
   const tokenizer = new CardHeadingTokenizer();
-  const lexer = new Lexer({ gfm: true, tokenizer });
+  const lexer = new Lexer({
+    gfm: true,
+    tokenizer,
+    extensions: {
+      renderers: {},
+      childTokens: {},
+      // Marked 18 normally appends a definition to an open paragraph.
+      // LinkOnlyRenderer registers the next-line definition as its own block.
+      block: [(source) => tokenizer.referenceDefinition(source)],
+    },
+  });
+  tokenizer.rules.block = {
+    ...tokenizer.rules.block,
+    paragraph: mattermostBlockRules.paragraph,
+  };
   tokenizer.rules.inline = {
     ...tokenizer.rules.inline,
-    text: headingUrlRules.text,
+    text: headingInlineRules.text,
   };
   return lexer.lex(message);
 }

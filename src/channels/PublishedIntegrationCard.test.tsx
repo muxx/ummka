@@ -178,6 +178,51 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
+  "card headings use WebApp reference definitions and strike markers in thread=%s",
+  async (inThread) => {
+    const target = "https://example.test/rc";
+    const referenced = `Build [details][report]\n[report]: https://example.test/older\n[report]: ${target}`;
+    const versions = "Build ~release~ ~~queued~~ **ready**";
+    const post = PostFromJSON({
+      props: {
+        attachments: [
+          { title: referenced },
+          { title: versions, text: "Body ~release~" },
+        ],
+      },
+      metadata: { embeds: [{ type: "message_attachment" }] },
+    });
+    const cards = receivedIntegrationCards(post, "complete");
+    const open = vi.fn();
+    render(
+      <PublishedLinkNavigation value={{ serverUrl, open }}>
+        <PublishedPostCards
+          cards={cards}
+          locale={locale}
+          authorName={authorName}
+          inThread={inThread}
+        />
+      </PublishedLinkNavigation>,
+    );
+    const reference = screen.getByRole("heading", { name: "Build details" });
+    const details = within(reference).getByRole("link", { name: "details" });
+    expect(details.getAttribute("href")).toBe(target);
+    await userEvent.click(details);
+    expect(open).toHaveBeenCalledExactlyOnceWith(target, details);
+
+    const versionLabel = "Build ~release~ queued ready";
+    const strike = screen.getByRole("heading", { name: versionLabel });
+    expect(strike.querySelector("del, strong")).toBeNull();
+    expect(screen.getByText("release", { exact: true }).tagName).toBe("DEL");
+    const summary = `Build details ${versionLabel}`;
+    expect(publishedPostSummary({ cards })).toBe(summary);
+    expect(publishedPostSummary({ cards: threadCardExcerpts(post) })).toBe(
+      summary,
+    );
+  },
+);
+
+test.each([false, true])(
   "published messages and card fields keep complete query values in thread=%s",
   async (inThread) => {
     const link = "https://example.test/report?tag=[release]";
