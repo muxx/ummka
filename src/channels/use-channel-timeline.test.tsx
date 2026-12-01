@@ -879,6 +879,46 @@ test("an outgoing row anchors scrolling without being queried as a published pos
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
 });
 
+test("a message link at the latest edge projects the next committed arrival on restore", async () => {
+  const native = account();
+  const newerPosts = Array.from({ length: 31 }, (_, i) => ({
+    ...root,
+    id: `m${String(i).padStart(25, "0")}`,
+    createAt: root.createAt + i + 1,
+  }));
+  let arrived = false;
+  native.readChannelWindow.mockImplementation(async (query) => {
+    if (query.kind !== "around" || query.postId !== root.id)
+      throw Error("Unexpected address");
+    const available = newerPosts.slice(0, arrived ? 31 : 30);
+    const visible = available.slice(0, query.newer);
+    return {
+      ...end(...visible.reverse(), root),
+      newer:
+        visible.length === available.length
+          ? { kind: "end" }
+          : { kind: "more", postId: newerPosts[30].id },
+    };
+  });
+  const reader = open(native, { request: focus(root), online: false });
+  await waitFor(() =>
+    expect(reader.result.current.page?.posts).toHaveLength(31),
+  );
+  reader.result.current.viewport.current = viewport([root.id], true);
+  arrived = true;
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("hidden");
+  try {
+    await act(async () => native.notify(channelId));
+  } finally {
+    visibility.mockRestore();
+  }
+  expect(reader.result.current.page?.posts[0]).toEqual(newerPosts[30]);
+  expect(reader.result.current.page?.newer.kind).toBe("end");
+  expect(reader.result.current.focus?.anchorId).toBe(root.id);
+});
+
 test.each([0, 30])(
   "an anchored channel retains mounted history on both sides (older rows: %i)",
   async (anchor) => {
