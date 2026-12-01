@@ -1,5 +1,3 @@
-import { tooltipText } from "./controls/tooltip-text.test-utils.ts";
-import "./empty-link-inbox.test-utils";
 import {
   act,
   cleanup,
@@ -11,10 +9,11 @@ import {
 } from "@testing-library/react";
 import { useLayoutEffect } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { emptyNavigationDrafts } from "./channels/navigation-drafts.test-utils.ts";
-import "./channels/workspace-dom.test-utils.ts";
 import { App } from "./App";
 import { isMobile } from "./build-platform";
+import { emptyNavigationDrafts } from "./channels/navigation-drafts.test-utils.ts";
+import { workspaceCommandModifier } from "./channels/workspace-dom.test-utils.ts";
+import { tooltipText } from "./controls/tooltip-text.test-utils.ts";
 import { ServerSignIn } from "./entry/ServerSignIn";
 import type { PendingPost } from "./mattermost/account-delivery.ts";
 import { signInWithBrowser } from "./mattermost/browser-sign-in";
@@ -33,9 +32,13 @@ import {
   type SavedProfiles,
 } from "./mattermost/native-rest";
 import { outgoingRowState } from "./mattermost/outgoing-row-state.ts";
+import { watchSystemChannelsLinks } from "./mattermost/system-channels-links";
 
 vi.mock("./mattermost/device-launch", () => ({
   getDeviceLaunchContext: vi.fn(),
+}));
+vi.mock("./mattermost/system-channels-links", () => ({
+  watchSystemChannelsLinks: vi.fn(),
 }));
 vi.mock("./mattermost/installation-registry", () => ({
   connectInstallation: vi.fn(),
@@ -88,6 +91,12 @@ beforeEach(() => {
     },
   );
   vi.resetAllMocks();
+  vi.mocked(watchSystemChannelsLinks).mockImplementation(
+    async (_navigate, _failure, _signal, observers) => {
+      observers?.onEmpty?.();
+      return { retry: vi.fn(), dismiss: vi.fn() };
+    },
+  );
 });
 afterEach(() => {
   cleanup();
@@ -343,6 +352,53 @@ test("retries a failed protected-store read before offering an empty address", a
   await screen.findByRole("textbox", { name: "Server address" });
   expect(inspect).not.toHaveBeenCalled();
   view.unmount();
+});
+
+function holdStartupInbox() {
+  let empty!: () => void;
+  vi.mocked(watchSystemChannelsLinks).mockImplementationOnce(
+    async (_navigate, _failure, _signal, observers) => {
+      empty = () => observers?.onEmpty?.();
+      return { retry: vi.fn(), dismiss: vi.fn() };
+    },
+  );
+  return () => act(async () => empty());
+}
+
+test("waits for the startup route on an empty installation without opening an account", async () => {
+  launch.mockResolvedValue({ status: "first_launch" });
+  const emptyInbox = holdStartupInbox();
+  render(<App language="en" />);
+  await act(async () => {});
+  expect(launch).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("textbox", { name: "Server address" })).toBeNull();
+  await emptyInbox();
+  await screen.findByRole("textbox", { name: "Server address" });
+  expect(openAccountRestConnection).not.toHaveBeenCalled();
+});
+
+test("uses the usual account error and retries only on request when preparation fails", async () => {
+  const { connection } = offlineWorkspace();
+  const emptyInbox = holdStartupInbox();
+  vi.mocked(openAccountRestConnection).mockRejectedValueOnce(
+    "credential_storage_unavailable",
+  );
+  render(<App language="en" />);
+  await act(async () => {});
+  expect(openAccountRestConnection).toHaveBeenCalledExactlyOnceWith(
+    origin,
+    user,
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
+  await emptyInbox();
+  await screen.findByText("Couldn’t read the account data on this device.");
+  expect(connection.readJoinedTeams).not.toHaveBeenCalled();
+  expect(openAccountRestConnection).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByText("Saved in General");
+  expect(openAccountRestConnection).toHaveBeenCalledTimes(2);
+  expect(openAccountRestConnection).toHaveBeenLastCalledWith(origin, user);
+  expect(connection.readJoinedTeams).toHaveBeenCalledOnce();
 });
 test("restored sign-in opens the saved list with one server and returns focus", async () => {
   launch.mockResolvedValue({
@@ -696,6 +752,54 @@ function offlineWorkspace() {
   };
 }
 
+test("restores saved and outgoing posts within seven seconds with the measured Android startup delays", async () => {
+  vi.useFakeTimers();
+  try {
+    const { connection, team, channelId } = offlineWorkspace();
+    const open = vi.mocked(openAccountRestConnection);
+    const identity = await launch();
+    const owner = await open(origin, user);
+    const sidebar = await connection.readTeamSidebar();
+    const policy = await connection.readWorkspaceSettings();
+    const history = await connection.readChannelWindow({ channelId });
+    function replyAfter<T>(value: T, ms: number) {
+      return new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
+    }
+    vi.mocked(watchSystemChannelsLinks).mockImplementation(
+      async (_navigate, _failure, _signal, observers) => {
+        await replyAfter(null, 2632);
+        observers?.onEmpty?.();
+        return { retry: vi.fn(), dismiss: vi.fn() };
+      },
+    );
+    launch.mockClear().mockImplementation(() => replyAfter(identity, 15));
+    open.mockClear().mockImplementation(() => replyAfter(owner, 3300));
+    connection.readJoinedTeams.mockImplementation(() =>
+      replyAfter({ teams: [team], selectedTeam: team.id }, 233),
+    );
+    connection.readTeamSidebar
+      .mockClear()
+      .mockImplementation(() => replyAfter(sidebar, 432));
+    connection.readWorkspaceSettings.mockImplementation(() =>
+      replyAfter(policy, 1511),
+    );
+    connection.readChannelWindow
+      .mockClear()
+      .mockImplementation(() => replyAfter(history, 31));
+    render(<App language="en" />);
+    for (let elapsed = 0; elapsed < 7000; elapsed += 50)
+      await act(async () => vi.advanceTimersByTimeAsync(50));
+    expect(screen.getByText("Saved in General")).toBeTruthy();
+    expect(screen.getByText("Offline outgoing in General")).toBeTruthy();
+    expect(open).toHaveBeenCalledExactlyOnceWith(origin, user);
+    expect(connection.readChannelWindow).toHaveBeenCalledOnce();
+    expect(connection.refreshChannelHistory).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
 test("opens a hidden known conversation offline and returns to its draft selection through the quick switcher", async () => {
   const { team, channelId, channel, rooms, connection } = offlineWorkspace();
   const peer = "e".repeat(26),
@@ -722,19 +826,18 @@ test("opens a hidden known conversation offline and returns to its draft selecti
   });
   generalDraft.focus();
   generalDraft.setSelectionRange(2, 6, "backward");
-  fireEvent.keyDown(generalDraft, { code: "KeyK", key: "л", ctrlKey: true });
+  const shortcut = { code: "KeyK", key: "л", ...workspaceCommandModifier() };
+  fireEvent.keyDown(generalDraft, shortcut);
   const firstField = await screen.findByRole("combobox");
   fireEvent.keyDown(firstField, {
-    code: "KeyK",
-    key: "л",
-    ctrlKey: true,
+    ...shortcut,
     repeat: true,
   });
   expect(document.activeElement).toBe(firstField);
-  fireEvent.keyDown(firstField, { code: "KeyK", key: "л", ctrlKey: true });
+  fireEvent.keyDown(firstField, shortcut);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(generalDraft);
-  fireEvent.keyDown(generalDraft, { code: "KeyK", key: "л", ctrlKey: true });
+  fireEvent.keyDown(generalDraft, shortcut);
   const swift = within(
     await screen.findByRole("dialog", { name: "Find a channel" }),
   );

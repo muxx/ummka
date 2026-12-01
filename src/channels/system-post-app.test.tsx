@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import {
   act,
   fireEvent,
+  render,
   screen,
   waitFor,
   within,
@@ -10,6 +11,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
+import { App } from "../App.tsx";
 import { isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import { tooltipText } from "../controls/tooltip-text.test-utils.ts";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
@@ -260,6 +262,159 @@ test("cold root waits until the focused row enters the actual viewport; the next
     reply.id,
   ]);
 });
+test.each([false, true])(
+  "cold link switches accounts and closes the unused signed connection (resolved before switch: %s)",
+  async (beforeSwitch) => {
+    const releaseInbox = deferred();
+    const releaseOld = deferred();
+    const native = vi.mocked(invoke);
+    const originalInvoke = native.getMockImplementation();
+    if (!originalInvoke) throw Error("Missing system-link fixture");
+    native.mockImplementationOnce(async (cmd, args) => {
+      expect(cmd).toBe("pending_channels_link");
+      await releaseInbox.promise;
+      return originalInvoke(cmd, args);
+    });
+    queue.push({ id: "cold-switch", href: href(root.id, nested) });
+    const { account } = boot();
+    const open = vi.mocked(openAccountRestConnection);
+    type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
+    const unused = {
+      readJoinedTeams: vi.fn(),
+      refreshJoinedTeams: vi.fn(),
+      readChannelWindow: vi.fn(),
+      close: vi.fn().mockResolvedValue(undefined),
+    };
+    open.mockImplementation(async (url) => {
+      if (url === base) {
+        await releaseOld.promise;
+        return unused as unknown as Connection;
+      }
+      expect(url).toBe(nested);
+      return account as unknown as Connection;
+    });
+    await act(async () => {});
+    expect(open).toHaveBeenCalledExactlyOnceWith(base, user);
+    if (beforeSwitch) await act(async () => releaseOld.resolve());
+    expect(account.readJoinedTeams).not.toHaveBeenCalled();
+    expect(unused.readJoinedTeams).not.toHaveBeenCalled();
+    expect(unused.close).not.toHaveBeenCalled();
+    await act(async () => releaseInbox.resolve());
+    await waitFor(() =>
+      expect(acks).toEqual([
+        { id: "cold-switch", row: root.id, thread: false },
+      ]),
+    );
+    expect(open.mock.calls).toEqual([
+      [base, user],
+      [nested, otherUser],
+    ]);
+    if (!beforeSwitch) {
+      expect(unused.close).not.toHaveBeenCalled();
+      await act(async () => releaseOld.resolve());
+    }
+    expect(unused.close).toHaveBeenCalledOnce();
+    expect(unused.readJoinedTeams).not.toHaveBeenCalled();
+    expect(unused.refreshJoinedTeams).not.toHaveBeenCalled();
+    expect(unused.readChannelWindow).not.toHaveBeenCalled();
+    expect(account.close).not.toHaveBeenCalled();
+  },
+);
+
+test.each([
+  "already queued",
+  "arrives during preparation",
+  "same account",
+] as const)(
+  "cold link uses the correct saved connection (%s)",
+  async (timing) => {
+    const inbox = deferred();
+    const slowRead = deferred();
+    const native = vi.mocked(invoke);
+    const originalInvoke = native.getMockImplementation();
+    if (!originalInvoke) throw Error("Missing native inbox");
+    native.mockImplementationOnce(async (cmd, args) => {
+      expect(cmd).toBe("pending_channels_link");
+      await inbox.promise;
+      return originalInvoke(cmd, args);
+    });
+    const delivery = "cold-link-under-lock";
+    const destination = timing === "same account" ? base : nested;
+    if (timing !== "arrives during preparation")
+      queue.push({ id: delivery, href: href(root.id, destination) });
+    const { account, view } = boot();
+    const lookup = vi.mocked(getCurrentAccountId);
+    const originalLookup = lookup.getMockImplementation();
+    if (!originalLookup) throw Error("Missing account lookup");
+    const open = vi.mocked(openAccountRestConnection);
+    type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
+    const discarded = { close: vi.fn().mockResolvedValue(undefined) };
+    const reopen = { ...account, close: vi.fn().mockResolvedValue(undefined) };
+    let held = false,
+      openedB = 0;
+    lookup.mockImplementation(async (serverUrl) => {
+      if (held && serverUrl === base) await slowRead.promise;
+      return originalLookup(serverUrl);
+    });
+    open.mockImplementation(async (serverUrl) => {
+      if (serverUrl === base) {
+        held = true;
+        await slowRead.promise;
+        held = false;
+        return (timing === "same account"
+          ? account
+          : discarded) as unknown as Connection;
+      }
+      if (serverUrl === nested) {
+        if (++openedB > 1) return reopen as unknown as Connection;
+      }
+      return account as unknown as Connection;
+    });
+    try {
+      await act(async () => {});
+      if (timing === "arrives during preparation") {
+        expect(held).toBe(true);
+        await act(() => enqueue(delivery, href(root.id, destination)));
+      }
+      await act(async () => inbox.resolve());
+      if (timing === "same account") {
+        expect(held).toBe(true);
+        expect(acks).toEqual([]);
+        await act(async () => slowRead.resolve());
+      }
+      await waitFor(() =>
+        expect(acks).toEqual([{ id: delivery, row: root.id, thread: false }]),
+      );
+      if (timing === "same account") {
+        expect(open.mock.calls).toEqual([[base, user]]);
+      } else {
+        expect(open.mock.calls).toEqual([
+          [base, user],
+          [nested, otherUser],
+        ]);
+      }
+      expect(discarded.close).not.toHaveBeenCalled();
+      view.unmount();
+      await act(async () => slowRead.resolve());
+      expect(discarded.close).toHaveBeenCalledTimes(
+        timing === "same account" ? 0 : 1,
+      );
+      expect(account.close).toHaveBeenCalledTimes(1);
+      if (timing !== "same account") {
+        render(<App language="en" />);
+        await waitFor(() => expect(openedB).toBe(2));
+        expect(open.mock.calls.at(-1)).toEqual([nested, otherUser]);
+        expect(reopen.close).not.toHaveBeenCalled();
+        expect(discarded.close).toHaveBeenCalledTimes(
+          timing === "same account" ? 0 : 1,
+        );
+      }
+    } finally {
+      await act(async () => slowRead.resolve());
+    }
+  },
+);
+
 test("archive requires the open team's joined channel and is revoked by a denied confirmation read", async () => {
   const { account } = namedPost({ cross: true });
   const readSidebar = account.readTeamSidebar.getMockImplementation();
@@ -3111,6 +3266,60 @@ test("successive published links remember the exact channel and thread origins i
 
 const readingBack = () =>
   screen.findByRole("button", { name: /^Back to link/ });
+
+test("returning to a link in a pinned post keeps a single action back to its row", async () => {
+  const { account, source } = publishedConversation(
+    `[Open reply](${href(reply.id)})`,
+  );
+  account.readPinnedChannelPosts.mockResolvedValue({
+    items: [
+      {
+        id: source.id,
+        channelId: source.channelId,
+        message: source.message,
+        cards: [],
+      },
+    ],
+    firstInaccessiblePostTime: 0,
+  });
+  await openSyntheticDesign();
+  fireEvent.click(await screen.findByRole("button", { name: "Channel info" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Pinned messages" }),
+  );
+  const pinnedRow = () => screen.findByRole("button", { name: /Open reply/ });
+  fireEvent.click(await pinnedRow());
+  await waitForPublishedReceipt(source.id);
+  const firstBack = await screen.findByRole("button", {
+    name: "Back to pinned messages",
+  });
+  const firstBar = firstBack.closest<HTMLElement>(".collection-result-steps");
+  if (!firstBar) throw Error("Missing initial Pins traversal bar");
+  const steps = within(firstBar);
+  expect(steps.getByText("1 of 1", { exact: true })).toBeTruthy();
+  expect(
+    steps.getByRole("button", { name: "Previous in list" }),
+  ).toHaveProperty("disabled", true);
+  expect(steps.getByRole("button", { name: "Next in list" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  const sourceLink = () => screen.getByRole("link", { name: "Open reply" });
+  fireEvent.click(sourceLink());
+  await waitForPublishedReceipt(reply.id);
+  fireEvent.click(await readingBack());
+  await waitFor(() => expect(document.activeElement).toBe(sourceLink()));
+
+  const back = await screen.findByRole("button", {
+    name: "Back to pinned messages",
+  });
+  const bar = back.closest<HTMLElement>(".collection-result-steps");
+  if (!bar) throw Error("Missing shared return bar for Pins");
+  expect(within(bar).getAllByRole("button")).toEqual([back]);
+  fireEvent.click(back);
+  const restored = await pinnedRow();
+  await waitFor(() => expect(document.activeElement).toBe(restored));
+});
 
 test.each(["published", "system"] as const)(
   "Back to link cannot use its previous source while a %s destination awaits acknowledgement",

@@ -70,6 +70,7 @@ function readableCount(foreground: string, background: RGB, label: string) {
 
 const browser = process.env.CHROME_BIN;
 assert.ok(browser, "Set CHROME_BIN as described in docs/build-from-source.md");
+const pen = process.argv.includes("--pen");
 const profile = await mkdtemp(join(tmpdir(), "ummka-reaction-browser-"));
 const vite = await createServer({
   cacheDir: join(profile, "vite"),
@@ -84,8 +85,8 @@ const chrome = spawn(
     "--no-default-browser-check",
     "--force-color-profile=srgb",
     "--remote-debugging-port=0",
-    // Headless Linux has no physical mouse, but this is the desktop scenario.
-    "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
+    // Both profiles use fine-pointers. Only the mouse can hover.
+    `--blink-settings=primaryHoverType=${pen ? 1 : 2},availableHoverTypes=${pen ? 1 : 2},primaryPointerType=4,availablePointerTypes=4`,
     `--user-data-dir=${profile}`,
     "about:blank",
   ],
@@ -166,6 +167,16 @@ try {
       button: "left",
       clickCount: 1,
     });
+  const key = async (value: "Tab" | "Escape", backwards = false) => {
+    const data = {
+      key: value,
+      code: value,
+      windowsVirtualKeyCode: value === "Tab" ? 9 : 27,
+      modifiers: backwards ? 8 : 0,
+    };
+    await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", ...data });
+    await cdp("Input.dispatchKeyEvent", { type: "keyUp", ...data });
+  };
   const pixels = async (positions: Point[]) => {
     await evaluate(
       () =>
@@ -223,6 +234,234 @@ try {
   const badge = (surface: string, name: string) =>
     `${surface} [data-reaction-name="${name}"]`;
   const neutral = (surface: string) => badge(surface, "tada");
+  const tool = (surface: string, selector: string) =>
+    `${surface} .timeline-post-tools ${selector}`;
+  const toolStyle = (selector: string) =>
+    evaluate((selector) => {
+      const control = document.querySelector(selector);
+      const glyph =
+        control?.querySelector("img") ??
+        control?.querySelector(".post-reaction-face, svg");
+      if (!control || !glyph) return null;
+      const box = control.getBoundingClientRect();
+      const face = glyph.getBoundingClientRect();
+      const style = getComputedStyle(control);
+      return {
+        hit: [
+          box.width,
+          box.height,
+          style.padding,
+          style.borderRadius,
+          style.backgroundColor,
+          style.borderTopColor,
+          style.color,
+        ],
+        glyph: [face.width, face.height],
+        fitted:
+          glyph instanceof HTMLImageElement &&
+          getComputedStyle(glyph).objectFit === "contain",
+        centered:
+          Math.abs(box.x + box.width / 2 - face.x - face.width / 2) <= 0.5 &&
+          Math.abs(box.y + box.height / 2 - face.y - face.height / 2) <= 0.5,
+        hovered: control.matches(":hover"),
+        focused:
+          control === document.activeElement &&
+          control.matches(":focus-visible"),
+        outline: [style.outlineWidth, style.outlineStyle, style.outlineColor],
+        pressed: control.getAttribute("aria-pressed"),
+        pixel: {
+          x: Math.floor(box.x + 4),
+          y: Math.floor(box.y + box.height / 2),
+        },
+        insetPixel: {
+          x: Math.floor(box.x + box.width / 2),
+          y: Math.floor(box.top + 1),
+        },
+      };
+    }, selector);
+  const controlHover = async (selector: string) => {
+    const at = await waitFor(() => point(selector), selector);
+    await move(at);
+    return waitFor(async () => {
+      const style = await toolStyle(selector);
+      return style?.hovered ? style : null;
+    }, `trusted hover on ${selector}`);
+  };
+  const checkToolbar = async (surface: string, label: string, own: RGB) => {
+    const selected = tool(surface, '.post-reaction-quick[aria-pressed="true"]');
+    const custom = tool(
+      surface,
+      '.post-reaction-quick[aria-label*=":aurora:"]',
+    );
+    await waitFor(() => point(`${custom} img`), `${label} custom emoji image`);
+    const more = await controlHover(tool(surface, ".timeline-post-actions"));
+    assert.deepEqual(more.hit.slice(0, 4), [27, 25, "0px", "7px"]);
+    assert.deepEqual(more.glyph, [15, 15]);
+    const [reference] = await pixels([more.pixel]);
+    for (const [selector, size] of [
+      [custom, 16],
+      [tool(surface, '.post-reaction-quick[aria-label*=":wave:"]'), 16],
+      [tool(surface, ".post-reaction-palette"), 15],
+      [tool(surface, ".timeline-post-save"), 15],
+      ...(surface === channel
+        ? [[tool(surface, ".timeline-open-thread"), 15] as const]
+        : []),
+    ] as const) {
+      const action = await controlHover(selector);
+      assert.deepEqual(action.hit, more.hit, `${label} ${selector} hover`);
+      assert.deepEqual(
+        action.glyph,
+        [size, size],
+        `${label} ${selector} glyph`,
+      );
+      assert.ok(action.centered, `${label} ${selector} glyph center`);
+      if (selector === custom) assert.ok(action.fitted, `${label} custom fit`);
+      const [paint] = await pixels([action.pixel]);
+      color(paint, reference, `${label} ${selector} hover surface`);
+    }
+    const pressed = await controlHover(selected);
+    assert.equal(pressed.pressed, "true");
+    const [selectedPaint] = await pixels([pressed.pixel]);
+    color(selectedPaint, own, `${label} selected quick reaction`);
+  };
+  const checkContinuedTools = async (label: string) => {
+    const surface = `${channel}[data-continuation]`;
+    const text = `${surface} .published-post p`;
+    await move(await waitFor(() => point(text), `${label} continuation`));
+    for (const name of [".timeline-open-thread", ".timeline-post-actions"]) {
+      const style = await controlHover(tool(surface, name));
+      assert.deepEqual(
+        style.hit.slice(0, 4),
+        [27, 25, "0px", "7px"],
+        `${label} continuation ${name}`,
+      );
+      assert.deepEqual(style.glyph, [15, 15], `${label} continuation ${name}`);
+      assert.ok(style.centered, `${label} continuation ${name} center`);
+    }
+  };
+  const checkSelectedToolbarOutline = async (
+    surface: string,
+    label: string,
+  ) => {
+    const selected = tool(surface, '.post-reaction-quick[aria-pressed="true"]');
+    await cdp("Emulation.setEmulatedMedia", {
+      features: [{ name: "forced-colors", value: "active" }],
+    });
+    const idle = await controlHover(selected);
+    const [withoutFocus] = await pixels([idle.insetPixel]);
+    await evaluate(
+      (selector) => document.querySelector<HTMLElement>(selector)?.focus(),
+      tool(surface, '.post-reaction-quick[aria-label*=":aurora:"]'),
+    );
+    await key("Tab", true);
+    const focused = await toolStyle(selected);
+    assert.ok(
+      focused?.focused,
+      `${label} Shift+Tab reaches the selected quick reaction`,
+    );
+    const [withFocus] = await pixels([focused.insetPixel]);
+    assert.notDeepEqual(
+      withFocus,
+      withoutFocus,
+      `${label} forced-colors focus pixels`,
+    );
+    assert.equal(
+      `rgb(${withFocus.join(", ")})`,
+      focused.outline[2],
+      `${label} visible HighlightText ring`,
+    );
+    await cdp("Emulation.setEmulatedMedia", { features: [] });
+  };
+  const checkSelectedMenu = async (
+    surface: string,
+    label: string,
+    own: RGB,
+  ) => {
+    const text = `${surface} .published-post p`;
+    const body = await waitFor(() => point(text), `${label} message`);
+    await move(body);
+    await button(body, "mousePressed");
+    await button(body, "mouseReleased");
+    const source = tool(surface, ".timeline-post-actions");
+    await controlHover(source);
+    const at = await waitFor(() => point(source), `${label} More`);
+    await button(at, "mousePressed");
+    await button(at, "mouseReleased");
+    const dialog = ".post-actions-dialog[open]";
+    const selected = `${dialog} .post-reaction-quick[aria-pressed="true"]`;
+    const neutral = `${dialog} .post-reaction-quick[aria-pressed="false"]`;
+    const check = () =>
+      waitFor(() => toolStyle(selected), `${label} selection`);
+
+    await move({ x: 1, y: 1 });
+    const idle = await check();
+    const [paint] = await pixels([idle.pixel]);
+    color(paint, own, `${label} selected menu rest`);
+    const hovering = await controlHover(selected);
+    assert.equal(hovering.pressed, "true", label);
+    const [hoverPaint] = await pixels([hovering.pixel]);
+    color(hoverPaint, own, `${label} selected menu hover`);
+    const neutralHover = await controlHover(neutral);
+    assert.notEqual(neutralHover.hit[4], idle.hit[4], `${label} neutral hover`);
+
+    await move({ x: 1, y: 1 });
+    for (let step = 0; step < 16 && !(await check()).focused; step++)
+      await key("Tab");
+    const focused = await check();
+    assert.ok(
+      focused.focused,
+      `${label} Tab reaches the selected quick reaction`,
+    );
+    const [focusPaint] = await pixels([focused.pixel]);
+    color(focusPaint, own, `${label} selected menu keyboard focus`);
+    assert.deepEqual(focused.outline.slice(0, 2), ["2px", "solid"], label);
+
+    await cdp("Emulation.setEmulatedMedia", {
+      features: [{ name: "forced-colors", value: "active" }],
+    });
+    const forcedFocus = await check();
+    assert.equal(
+      forcedFocus.outline[2],
+      forcedFocus.hit[6],
+      `${label} HighlightText ring`,
+    );
+    assert.notEqual(
+      forcedFocus.outline[2],
+      forcedFocus.hit[4],
+      `${label} contrasting focus`,
+    );
+    const [forcedFocusPaint] = await pixels([forcedFocus.pixel]);
+    await key("Tab");
+    const forcedRest = await check();
+    assert.equal(
+      forcedRest.focused,
+      false,
+      `${label} focus leaves the selection`,
+    );
+    const [forcedRestPaint] = await pixels([forcedRest.pixel]);
+    color(
+      forcedRestPaint,
+      forcedFocusPaint,
+      `${label} selected forced colors rest`,
+    );
+    const forcedHover = await controlHover(selected);
+    const [forcedHoverPaint] = await pixels([forcedHover.pixel]);
+    color(
+      forcedHoverPaint,
+      forcedFocusPaint,
+      `${label} selected forced colors hover`,
+    );
+    await move({ x: 1, y: 1 });
+    await cdp("Emulation.setEmulatedMedia", { features: [] });
+    await key("Escape");
+    await waitFor(
+      () => evaluate((selector) => !document.querySelector(selector), dialog),
+      `${label} Escape closes More`,
+    );
+    console.log(
+      `${label}: rest, hover and Tab retain selected menu fill, forced focus ${forcedFocus.outline[2]}`,
+    );
+  };
   const sample = (surface: string) =>
     evaluate(
       ({ neutral, own }) => {
@@ -259,26 +498,120 @@ try {
       },
       { neutral: neutral(surface), own: badge(surface, "eyes") },
     );
-  await cdp("Emulation.setDeviceMetricsOverride", {
-    width: 1180,
-    height: 790,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
+  const viewport = (width: number) =>
+    cdp("Emulation.setDeviceMetricsOverride", {
+      width,
+      height: 790,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
   const address = vite.httpServer?.address();
   assert.ok(address && typeof address !== "string");
 
+  const load = (theme: string) =>
+    cdp("Page.navigate", {
+      url: `http://127.0.0.1:${address.port}/scripts/webview-check/reaction-surface.html?theme=${theme}`,
+    });
+  const checkWideMore = async (input: "pen" | "touch", theme: string) => {
+    await viewport(900);
+    await cdp("Emulation.setTouchEmulationEnabled", {
+      enabled: input === "touch",
+      maxTouchPoints: 1,
+    });
+    await load(theme);
+    const source = tool(channel, ".timeline-post-actions");
+    const at = await waitFor(() => point(source), `${input} More`);
+    const { inline, media } = await evaluate(
+      (selector) => ({
+        inline: Boolean(
+          document.querySelector(selector)?.getClientRects().length,
+        ),
+        media: [
+          matchMedia("(hover: none)").matches,
+          matchMedia("(pointer: fine)").matches,
+          matchMedia("(pointer: coarse)").matches,
+        ],
+      }),
+      tool(channel, ".post-reaction-toolbar"),
+    );
+    assert.deepEqual(media, [true, input === "pen", input === "touch"]);
+    assert.equal(inline, false, `${theme} ${input} has one reaction entry`);
+    const idle = await toolStyle(source);
+    assert.ok(idle);
+    if (input === "touch") {
+      await cdp("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [at],
+      });
+      await cdp("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+    } else {
+      for (const type of ["mousePressed", "mouseReleased"])
+        await cdp("Input.dispatchMouseEvent", {
+          type,
+          ...at,
+          button: "left",
+          clickCount: 1,
+          pointerType: "pen",
+        });
+    }
+    const menu = ".post-actions-dialog[open] .post-reaction-menu-tools";
+    await waitFor(() => point(menu), `${input} quick reactions in More`);
+    // The local standard catalog can still be loading when More opens.
+    await Promise.all(
+      ["eyes", "aurora", "wave"].map((name) =>
+        waitFor(
+          () => point(`${menu} .post-reaction-quick[aria-label*=":${name}:"]`),
+          `${input} recent reaction :${name}:`,
+        ),
+      ),
+    );
+    const opened = await toolStyle(source);
+    assert.ok(opened);
+    assert.notEqual(
+      opened.hit[4],
+      idle.hit[4],
+      `${theme} ${input} expanded fill`,
+    );
+    assert.notEqual(
+      opened.hit[5],
+      idle.hit[5],
+      `${theme} ${input} expanded border`,
+    );
+    if (input === "touch") {
+      assert.equal(opened.hit[0], 44);
+      assert.equal(opened.hit[1], 44);
+    }
+    const hit = await evaluate(
+      (selector) =>
+        [...document.querySelectorAll(`${selector} button`)].map(
+          ({ clientWidth, clientHeight }) => [clientWidth, clientHeight],
+        ),
+      menu,
+    );
+    assert.equal(hit.length, 4);
+    assert.ok(hit.every(([width, height]) => width >= 44 && height >= 44));
+    console.log(
+      `${theme} ${input} at 900px: quick reactions in More and expanded opener fill ${opened.hit[4]}`,
+    );
+  };
   const away = { x: 1170, y: 1 };
   for (const [theme, { ink, canvas, row, own, alpha }] of Object.entries(
     tones,
   )) {
+    if (pen) {
+      await checkWideMore("pen", theme);
+      continue;
+    }
+    await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await viewport(1180);
     const composite = (base: RGB, weight: number) =>
       base.map((value, i) =>
         Math.round(value * (1 - weight) + ink[i] * weight),
       ) as RGB;
-    await cdp("Page.navigate", {
-      url: `http://127.0.0.1:${address.port}/scripts/webview-check/reaction-surface.html?theme=${theme}`,
-    });
+    await load(theme);
     await waitFor(
       () =>
         evaluate(
@@ -402,7 +735,10 @@ try {
         `${theme} ${label}: idle chip ${idleChip}, idle row ${idleRow}, neutral on hovered row ${painted}, hover ${neutralFills[0]}, press ${neutralFills[1]}, hovered row ${neighboring}, selected ${selected}, count contrast ${contrasts.join("/")}`,
       );
 
+      await move(await waitFor(() => point(text), `${label} message`));
+      await checkToolbar(surface, `${theme} ${label}`, own);
       if (surface === channel) {
+        await checkContinuedTools(theme);
         await move(await waitFor(() => point(text), "channel message"));
         const at = await waitFor(
           () => point(`${channel} .timeline-open-thread`),
@@ -412,6 +748,40 @@ try {
         await button(at, "mouseReleased");
       }
     }
+    for (const [surface, label] of [
+      [channel, "channel"],
+      [thread, "thread root"],
+    ] as const) {
+      const text = `${surface} .published-post p`;
+      const body = await waitFor(() => point(text), `${label} message`);
+      await move(body);
+      await button(body, "mousePressed");
+      await button(body, "mouseReleased");
+      await checkSelectedToolbarOutline(surface, `${theme} ${label}`);
+    }
+    const narrowWidth = 650;
+    await viewport(narrowWidth);
+    // The timelines keep their old line wrapping until ResizeObserver has
+    // carried their reading positions into the narrower frames.
+    await waitFor(
+      () =>
+        evaluate((width) => {
+          const frames = document.querySelectorAll(".timeline-frame");
+          return (
+            innerWidth === width &&
+            frames.length === 2 &&
+            [...frames].every(
+              (frame) =>
+                frame.querySelector(".timeline-scroll")?.getBoundingClientRect()
+                  .width === frame.getBoundingClientRect().width,
+            )
+          );
+        }, narrowWidth),
+      `${theme} channel and thread fitted to the narrow viewport`,
+    );
+    await checkSelectedMenu(channel, `${theme} channel`, own);
+    await checkSelectedMenu(thread, `${theme} thread root`, own);
+    await checkWideMore("touch", theme);
   }
 } finally {
   socket?.close();

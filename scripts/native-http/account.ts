@@ -27,7 +27,13 @@ export function respondToAccount(
       JSON.stringify({
         id: "f".repeat(26),
         roles: "system_user",
-        notify_props: { desktop: "mention", push: "mention" },
+        notify_props: {
+          desktop: "mention",
+          push: "mention",
+          ...(browserToken === "fixture-browser-action" && {
+            channel: "false",
+          }),
+        },
         timezone: {
           useAutomaticTimezone: "false",
           manualTimezone: "Asia/Kathmandu",

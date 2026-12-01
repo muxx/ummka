@@ -1,5 +1,22 @@
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
+import { fixtureStep } from "./fixture-step.ts";
+
+function expectHitCursor(
+  target: Element | null,
+  name: string,
+  ...allowed: string[]
+) {
+  if (!target) throw Error(`Missing cursor target: ${name}`);
+  target.scrollIntoView({ block: "nearest", inline: "nearest" });
+  const { x, y, width, height } = target.getBoundingClientRect();
+  const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+  if (!hit || !target.contains(hit))
+    throw Error(`The pointer did not hit ${name}`);
+  const cursor = getComputedStyle(hit).cursor;
+  if (!allowed.includes(cursor))
+    throw Error(`Unexpected cursor on ${name}: ${cursor}`);
+}
 
 export async function checkChannelNotificationsWindow(
   host: HTMLElement,
@@ -76,6 +93,29 @@ export async function checkChannelNotificationsWindow(
   const mute = await dialog.findByRole("checkbox", { name: /Mute channel/ });
   if (document.activeElement !== mute)
     throw Error("Notification form did not focus mute");
+  if (matchMedia("(any-hover: hover)").matches) {
+    await fixtureStep("channel-notifications-cursors", () => {
+      const desktop = within(dialog.getByRole("group", { name: "On desktop" }));
+      const blocked = dialog.getByRole("checkbox", {
+        name: /^Ignore mentions for @channel, @here and @all/,
+      });
+      if (blocked.getAttribute("aria-disabled") !== "true")
+        throw Error("The member cannot override disabled account mentions");
+      expectHitCursor(mute, "the mute checkbox", "pointer");
+      expectHitCursor(mute.nextElementSibling, "its label", "pointer");
+      expectHitCursor(
+        desktop.getByRole("radio", { name: /Nothing/ }),
+        "the desktop radio",
+        "pointer",
+      );
+      expectHitCursor(blocked, "the unavailable checkbox", "auto", "default");
+      expectHitCursor(
+        blocked.nextElementSibling?.querySelector("small") ?? null,
+        "the unavailable explanation",
+        "default",
+      );
+    });
+  }
   const sound = dialog.getByRole("button", { name: "Sound Starling" });
   const scroller = sound.closest(".notify-body");
   if (!(scroller instanceof HTMLElement))

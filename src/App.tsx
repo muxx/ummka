@@ -9,13 +9,39 @@ import type { SignedInPresentation } from "./entry/SignInMethods";
 import { sessionText } from "./entry/session-text";
 import { useSystemPermalink } from "./entry/use-system-permalink";
 import { getDeviceLaunchContext } from "./mattermost/device-launch";
+import { openAccountRestConnection } from "./mattermost/native-rest";
 import {
   createThreadReadCoordination,
   type ThreadReadCoordination,
 } from "./mattermost/thread-read-coordination";
 import "./entry/system-post-notice.css";
 
-type Launch = Awaited<ReturnType<typeof getDeviceLaunchContext>>;
+type DeviceLaunch = Awaited<ReturnType<typeof getDeviceLaunchContext>>;
+type Launch =
+  | Exclude<DeviceLaunch, { status: "ready" }>
+  | (Extract<DeviceLaunch, { status: "ready" }> & {
+      claimConnection: ReturnType<typeof prepareAccountConnection>["claim"];
+    });
+
+function prepareAccountConnection(serverUrl: string, userId: string) {
+  const pending = openAccountRestConnection(serverUrl, userId);
+  let unclaimed = true;
+  // The result can arrive before the route is ready to handle a rejection.
+  void pending.catch(() => {});
+  return {
+    claim() {
+      if (!unclaimed) throw new Error("Account preparation already consumed");
+      unclaimed = false;
+      return pending;
+    },
+    discard() {
+      if (!unclaimed) return;
+      unclaimed = false;
+      void pending.then((connection) => connection.close()).catch(() => {});
+    },
+  };
+}
+
 export function App({ language }: { language: EntryLanguage }) {
   const [threadReads] = useState(createThreadReadCoordination);
   const [entry, setEntry] = useState<{
@@ -26,15 +52,6 @@ export function App({ language }: { language: EntryLanguage }) {
     setEntry(({ attempt }) => ({ attempt: attempt + 1, signedIn }));
   }, []);
   const inbox = useSystemPermalink(language, reopen);
-  if (!inbox.ready)
-    return (
-      <>
-        <EntryWindow>
-          <p role="status">{sessionText[language].opening}</p>
-        </EntryWindow>
-        {inbox.notice(false, false)}
-      </>
-    );
   return (
     <EntryRoute
       key={entry.attempt}
@@ -64,9 +81,17 @@ function EntryRoute({
   );
   useEffect(() => {
     let active = true;
+    let preparation: ReturnType<typeof prepareAccountConnection> | undefined;
     getDeviceLaunchContext().then(
       (result) => {
-        if (active) setLaunch(result);
+        if (!active) return;
+        if (result.status === "ready") {
+          preparation = prepareAccountConnection(
+            result.serverUrl,
+            result.userId,
+          );
+          setLaunch({ ...result, claimConnection: preparation.claim });
+        } else setLaunch(result);
       },
       () => {
         if (active) setLaunch("failed");
@@ -74,6 +99,7 @@ function EntryRoute({
     );
     return () => {
       active = false;
+      preparation?.discard();
     };
   }, []);
   const text = sessionText[language];
@@ -92,6 +118,15 @@ function EntryRoute({
         : null,
     [address, inbox.openPost, inbox.openBookmark],
   );
+  if (!inbox.ready)
+    return (
+      <>
+        <EntryWindow>
+          <p role="status">{text.opening}</p>
+        </EntryWindow>
+        {inbox.notice(false, false)}
+      </>
+    );
   const request =
     inbox.request?.target.serverUrl === address ? inbox.request : undefined;
   const needsSignIn =
@@ -144,6 +179,7 @@ function EntryRoute({
           <AccountTeamWindow
             serverUrl={launch.serverUrl}
             userId={launch.userId}
+            claimPreparedConnection={launch.claimConnection}
             language={language}
             threadReads={threadReads}
             onSessionEnded={reopen}
