@@ -242,6 +242,71 @@ test.each([true, false])(
   },
 );
 
+test("a saved username link commits a signed rename before rejecting navigation", async () => {
+  const { open, exact } = nativeBoundary();
+  const account = await open("a");
+  exact.mockResolvedValue(wire({ ...bot, username: "renamed" }));
+  try {
+    await expect(
+      account.readConversationRecipient({
+        kind: "username",
+        name: bot.username,
+      }),
+    ).rejects.toThrow("Unexpected Mattermost recipient identity");
+    const saved = await account.readSavedProfiles({
+      ids: [bot.id],
+      usernames: [bot.username, "renamed"],
+    });
+    expect(saved.usernames).toEqual({ renamed: bot.id });
+    expect(saved.profiles[bot.id]).toMatchObject({
+      id: bot.id,
+      username: "renamed",
+    });
+    expect(exact).toHaveBeenCalledOnce();
+  } finally {
+    await account.close();
+  }
+});
+
+test("after reopening, a partial batch cannot hide the signed refusal of a saved participant", async () => {
+  const { open, exact } = nativeBoundary();
+  const first = await open("a");
+  const saved = await first.refreshVisiblePerson(bot.id);
+  await first.close();
+  const reopened = await open("a");
+  const started = deferred();
+  const release = deferred();
+  exact.mockImplementationOnce(async () => {
+    started.resolve();
+    await release.promise;
+    throw new ResponseError(new Response(null, { status: 403 }));
+  });
+  const changed = vi.fn();
+  authorsFor(reopened).observeConfirmedProfiles({ changed, close: vi.fn() });
+  const card = present(reopened, true);
+  try {
+    await started.promise;
+    expect(card.getSnapshot().value).toEqual(saved);
+    vi.spyOn(UsersApi.prototype, "getUsersByIdsRaw").mockResolvedValue(
+      wire([{ id: bot.id, username: bot.username }]),
+    );
+    await reopened.refreshSavedProfiles({ ids: [bot.id], usernames: [] });
+    release.resolve();
+    await vi.waitFor(() =>
+      expect(card.getSnapshot()).toEqual({ status: "forbidden", value: null }),
+    );
+    expect(changed).toHaveBeenCalledWith(bot.id, null);
+    expect(await reopened.readSavedProfiles(requested)).toEqual({
+      profiles: {},
+      usernames: {},
+    });
+  } finally {
+    release.resolve();
+    card.close();
+    await reopened.close();
+  }
+});
+
 test("avatar batches keep confirmed profiles and an exact refusal clears only its account", async () => {
   const { open, exact } = nativeBoundary();
   const [first, second] = await Promise.all([open("a"), open("b")]);
