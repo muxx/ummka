@@ -1,0 +1,381 @@
+import type { ChannelProfile } from "./channel-profiles.ts";
+
+const accounts = new WeakMap<
+  AbortSignal,
+  ReturnType<typeof createWarmAuthorProfiles>
+>();
+
+export function accountProfilesFor(lifetime: AbortSignal) {
+  let authors = accounts.get(lifetime);
+  if (!authors) {
+    authors = createWarmAuthorProfiles();
+    accounts.set(lifetime, authors);
+    if (lifetime.aborted) authors.close();
+    else lifetime.addEventListener("abort", authors.close, { once: true });
+  }
+  return authors;
+}
+
+// Two 60-post channel pages and two retained 120-reply thread windows.
+const retainedProfiles = 384;
+type Source = "saved" | "server" | "exact";
+export type ProfileVisibility = {
+  grantedThrough: string;
+  deniedThrough: string;
+};
+
+type ProfileObserver = {
+  changed: (
+    id: string,
+    profile: ChannelProfile | null,
+    restoredAfter?: bigint,
+  ) => void;
+  close: () => void;
+};
+
+type Entry = {
+  profile: ChannelProfile;
+  source: Source;
+  verifiedBy: WeakSet<object>;
+  grantedThrough: bigint;
+  deniedThrough: bigint;
+};
+type Refusal = { profile: null; deniedThrough: bigint };
+
+function wholeProfileOrder(profile: ChannelProfile | undefined) {
+  return BigInt(profile?.nameObservation ?? "0");
+}
+
+function canReplaceWithSaved(
+  prior: Entry | undefined,
+  candidate: ChannelProfile | undefined,
+  crossed: boolean | undefined,
+) {
+  if (!candidate || !prior) return !crossed;
+  if (wholeProfileOrder(candidate) > prior.grantedThrough) return true;
+  return (
+    !crossed &&
+    prior.source === "saved" &&
+    prior.grantedThrough === 0n &&
+    !(candidate.updateAt === null && prior.profile.updateAt !== null)
+  );
+}
+
+function eligibleProfiles(ids: readonly string[] | null) {
+  const entries = new Set(ids);
+  if (ids !== null) return entries;
+  // A username request learns its positive IDs on return. Earlier requests
+  // must still lose to overlapping confirmed observations for those IDs.
+  return {
+    has: (id: string) => !entries.has(id),
+    delete: (id: string) => entries.add(id),
+  };
+}
+
+export function createWarmAuthorProfiles() {
+  const rows = new Map<string, Entry | Refusal>();
+  const active = new Map<object, ReadonlySet<string>>();
+  const listeners = new Set<() => void>();
+  const reads = new Set<{
+    saved: Map<string, boolean>;
+    server: ReturnType<typeof eligibleProfiles>;
+    partial: ReturnType<typeof eligibleProfiles>;
+    visible: ReturnType<typeof eligibleProfiles>;
+    confirmedDuringRead: Map<string, bigint>;
+    deniedThrough: Map<string, bigint>;
+  }>();
+  const profileObservers = new Set<ProfileObserver>();
+  let revision = 0;
+  let closed = false;
+
+  function changed() {
+    revision++;
+    for (const listener of listeners) listener();
+  }
+
+  function trim() {
+    if (rows.size <= retainedProfiles) return false;
+    const views = [...active.values()];
+    const dormant = [...rows.keys()].filter(
+      (id) => !views.some((ids) => ids.has(id)),
+    );
+    const excess = dormant.length - retainedProfiles;
+    if (excess <= 0) return false;
+    for (const id of dormant.slice(0, excess)) rows.delete(id);
+    return true;
+  }
+
+  function observed(id: string) {
+    const entry = rows.get(id);
+    return entry?.profile &&
+      (entry.grantedThrough > 0n || entry.source !== "saved")
+      ? entry.profile
+      : null;
+  }
+
+  return {
+    isClosed: () => closed,
+    knows: (id: string) => rows.has(id),
+    refused: (id: string) => rows.get(id)?.profile === null,
+    pin(owner: object, ids: readonly string[]) {
+      if (closed) return;
+      if (ids.length) active.set(owner, new Set(ids));
+      else active.delete(owner);
+      if (trim()) changed();
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    observeConfirmedProfiles(observer: ProfileObserver) {
+      if (closed) observer.close();
+      else profileObservers.add(observer);
+      return () => {
+        profileObservers.delete(observer);
+      };
+    },
+    select(ids: readonly string[]) {
+      let seen = -1;
+      let selected = new Map<string, ChannelProfile | null>();
+      return () => {
+        if (seen !== revision) {
+          seen = revision;
+          const next = new Map<string, ChannelProfile | null>();
+          for (const id of ids) {
+            const entry = rows.get(id);
+            if (closed || entry !== undefined)
+              next.set(id, entry?.profile ?? null);
+          }
+          if (
+            next.size !== selected.size ||
+            [...next].some(([id, row]) => selected.get(id) !== row)
+          )
+            selected = next;
+        }
+        return selected;
+      };
+    },
+    observed,
+    confirmed(id: string) {
+      const profile = observed(id);
+      return profile?.updateAt == null ? null : profile;
+    },
+    verified(id: string, receipt: object) {
+      const entry = rows.get(id);
+      return !!entry?.profile && entry.verifiedBy.has(receipt);
+    },
+    begin(ids: readonly string[] | null) {
+      const pending = {
+        saved: new Map(ids?.map((id) => [id, false])),
+        server: eligibleProfiles(ids),
+        partial: eligibleProfiles(ids),
+        visible: eligibleProfiles(ids),
+        confirmedDuringRead: new Map<string, bigint>(),
+        deniedThrough: new Map<string, bigint>(),
+      };
+      const receipts = new Map<string, ProfileVisibility>();
+      if (!closed) reads.add(pending);
+      return {
+        canReadSaved(profile: ChannelProfile) {
+          const denied = pending.deniedThrough.get(profile.id) ?? 0n;
+          const granted = pending.confirmedDuringRead.get(profile.id) ?? 0n;
+          const order = wholeProfileOrder(profile);
+          return (!denied || order > denied) && order >= granted;
+        },
+        observeVisibility(
+          visibility: Readonly<Record<string, ProfileVisibility>>,
+        ) {
+          if (!reads.has(pending)) return;
+          for (const [id, observation] of Object.entries(visibility)) {
+            receipts.set(id, observation);
+            const order = BigInt(observation.deniedThrough);
+            if (!order) continue;
+            for (const active of reads) {
+              if (
+                active.visible.has(id) &&
+                order > (active.deniedThrough.get(id) ?? 0n)
+              )
+                active.deniedThrough.set(id, order);
+            }
+          }
+        },
+        publish(
+          observed: Iterable<string>,
+          profile: (id: string) => ChannelProfile | undefined,
+          source: Source,
+          receipt?: object,
+        ) {
+          if (!reads.has(pending)) return;
+          const applied = new Map<
+            string,
+            {
+              found: boolean;
+              lane: "saved" | "server" | "partial";
+            }
+          >();
+          let replaced = false;
+          for (const id of observed) {
+            const previousState = rows.get(id);
+            const previous = previousState?.profile ? previousState : undefined;
+            const candidate = profile(id);
+            const rememberedDenial = previousState?.deniedThrough ?? 0n;
+            const deliveredDenial = pending.deniedThrough.get(id) ?? 0n;
+            const denial =
+              rememberedDenial > deliveredDenial
+                ? rememberedDenial
+                : deliveredDenial;
+            const committed = receipts.get(id);
+            const grant = wholeProfileOrder(candidate);
+            const previousGrant = previous?.grantedThrough ?? 0n;
+            const crossedGrant = pending.confirmedDuringRead.get(id) ?? 0n;
+            const observedSource =
+              candidate &&
+              candidate.updateAt !== null &&
+              committed !== undefined &&
+              grant === 0n
+                ? "saved"
+                : source;
+            if (
+              source === "saved" &&
+              previousState?.profile === null &&
+              !denial
+            )
+              continue;
+            if (candidate && (grant < previousGrant || grant < crossedGrant))
+              continue;
+            // A saved miss has no revision. The read could have observed
+            // SQLite before a newer grant committed, even if it started later.
+            if (source === "saved" && !candidate && crossedGrant > 0n) continue;
+            if (denial > 0n && candidate && grant <= denial) continue;
+            if (
+              denial > 0n &&
+              !candidate &&
+              (source === "exact" || committed !== undefined) &&
+              (previousGrant > denial || crossedGrant > denial)
+            )
+              continue;
+            if (
+              candidate &&
+              previous &&
+              grant > 0n &&
+              previousGrant === grant &&
+              (previous.source !== "saved" || observedSource === "saved")
+            ) {
+              if (receipt) previous.verifiedBy.add(receipt);
+              continue;
+            }
+            // A restored grant can arrive before the refusal's reply.
+            const restored =
+              denial > 0n && grant > denial && previousGrant <= denial;
+            const prior = restored ? undefined : previous;
+            // A calling pane can attach its receipt to the result that the
+            // account has already published, without publishing it again.
+            if (receipt && candidate && prior?.profile === candidate)
+              prior.verifiedBy.add(receipt);
+            const lane =
+              observedSource === "saved"
+                ? "saved"
+                : candidate?.updateAt === null
+                  ? "partial"
+                  : "server";
+            // SQLite may have returned this partial result just before a
+            // complete signed observation cleared the description or access.
+            if (
+              lane === "partial" &&
+              (previousState?.profile === null ||
+                (prior && prior.profile.updateAt !== null))
+            ) {
+              if (receipt && pending.partial.has(id))
+                prior?.verifiedBy.add(receipt);
+              continue;
+            }
+            // SQLite orders confirmed refusals across requests. A batch that
+            // merely returned the old saved row cannot supersede that refusal.
+            const refusalOrder = BigInt(committed?.deniedThrough ?? "0");
+            const confirmedRefusal =
+              !candidate &&
+              refusalOrder > previousGrant &&
+              refusalOrder > crossedGrant &&
+              refusalOrder > BigInt(committed?.grantedThrough ?? "0");
+            if (
+              (!pending[lane].has(id) &&
+                grant <= previousGrant &&
+                !restored &&
+                !confirmedRefusal) ||
+              (observedSource === "saved" &&
+                !canReplaceWithSaved(prior, candidate, pending.saved.get(id)))
+            )
+              continue;
+            let next: Entry | Refusal | undefined;
+            if (candidate) {
+              const verifiedBy = prior?.verifiedBy ?? new WeakSet<object>();
+              next = {
+                profile: candidate,
+                source: observedSource,
+                verifiedBy,
+                grantedThrough: grant,
+                deniedThrough: denial,
+              };
+              if (receipt) verifiedBy.add(receipt);
+            } else if (lane === "server" || previousState?.profile === null)
+              next = { profile: null, deniedThrough: denial };
+            rows.delete(id);
+            if (next !== undefined) rows.set(id, next);
+            if (candidate && grant > 0n) {
+              // Keep the accepted order for outstanding reads even if the
+              // dormant profile is evicted before one of them can publish.
+              for (const active of reads) {
+                if (
+                  active.visible.has(id) &&
+                  grant > (active.confirmedDuringRead.get(id) ?? 0n)
+                )
+                  active.confirmedDuringRead.set(id, grant);
+              }
+            }
+            if (
+              next !== undefined &&
+              next.profile !== previousState?.profile &&
+              (lane !== "saved" || grant > 0n)
+            ) {
+              for (const observer of profileObservers) {
+                if (restored)
+                  observer.changed(id, next?.profile ?? null, denial);
+                else observer.changed(id, next?.profile ?? null);
+              }
+            }
+            replaced ||= next?.profile !== previousState?.profile;
+            applied.set(id, { found: candidate !== undefined, lane });
+          }
+          // A complete response supersedes earlier unstamped projections.
+          for (const earlier of reads) {
+            if (earlier === pending) break;
+            for (const [id, { found, lane }] of applied) {
+              if (!found) {
+                earlier.saved.delete(id);
+              } else if (earlier.saved.has(id)) earlier.saved.set(id, true);
+              // A versionless observation orders other partial projections,
+              // but cannot consume an earlier full profile or refusal.
+              if (lane === "server" || !found) earlier.server.delete(id);
+              if (lane !== "saved" || !found) earlier.partial.delete(id);
+            }
+          }
+          const evicted = trim();
+          if (replaced || evicted) changed();
+        },
+        stop() {
+          reads.delete(pending);
+        },
+      };
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      reads.clear();
+      rows.clear();
+      active.clear();
+      for (const observer of profileObservers) observer.close();
+      profileObservers.clear();
+      changed();
+    },
+  };
+}

@@ -3,6 +3,15 @@ import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
+import {
+  publishedLinkHref,
+  publishedLinkTarget,
+} from "./published-link-target.ts";
+import type {
+  PublishedBlock,
+  PublishedInline,
+} from "./published-post-document.ts";
+import type { integrationCardFields } from "./published-post-summary.ts";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { measureTimeline, type TimelinePlace } from "./timeline-viewport.ts";
 import type { RowOrigin } from "./use-workspace-collections.ts";
@@ -54,8 +63,7 @@ type ReadingScope = Pick<
 };
 
 type CardLinkOrigin = {
-  identity: string;
-  detail?: string;
+  signature: string;
   part: string;
   label: string;
   count: number;
@@ -63,38 +71,102 @@ type CardLinkOrigin = {
   ordered?: { version: string; position: number; signatures: string[] };
 };
 
-const renderedCards = new WeakMap<HTMLElement, IntegrationCard>();
+type RenderedCard = {
+  card: IntegrationCard;
+  heading: PublishedInline[];
+  introduction: PublishedBlock[];
+  body: PublishedBlock[];
+  fields: ReturnType<typeof integrationCardFields>;
+  color?: string;
+  serverUrl?: string;
+};
+const renderedCards = new WeakMap<HTMLElement, RenderedCard>();
+const cardOriginSelector = "[data-published-card-origin]";
 
-export function registerPublishedCard(
-  node: HTMLElement,
-  card: IntegrationCard,
-) {
-  renderedCards.set(node, card);
+export function registerPublishedCard(node: HTMLElement, data: RenderedCard) {
+  renderedCards.set(node, data);
 }
 
-function cardIdentity(card: IntegrationCard) {
-  return [card.title?.trim(), card.authorName?.trim(), card.pretext?.trim()];
-}
-
-function cardDetail(card: IntegrationCard) {
-  return JSON.stringify([
-    card.titleLink,
-    card.authorLink,
-    card.color,
-    card.text,
-    card.fields.map((field) => [field.title, field.value, field.short]),
-    card.footer,
-  ]);
+function cardSignature({
+  card,
+  heading,
+  introduction,
+  body,
+  fields,
+  color,
+  serverUrl,
+}: RenderedCard) {
+  const href = (value?: string) =>
+    publishedLinkHref(publishedLinkTarget(value ?? ""), serverUrl);
+  function visibleChildren(
+    nodes: readonly PublishedInline[],
+  ): PublishedInline[] {
+    const visible: PublishedInline[] = [];
+    function append(node: PublishedInline) {
+      if (
+        node.kind === "linkLabel" &&
+        !publishedLinkHref(node.target, serverUrl)
+      ) {
+        node.children.forEach(append);
+        return;
+      }
+      const last = visible.at(-1);
+      if (node.kind === "text" && last?.kind === "text")
+        visible[visible.length - 1] = {
+          kind: "text",
+          text: last.text + node.text,
+        };
+      else visible.push(node);
+    }
+    nodes.forEach(append);
+    return visible;
+  }
+  return JSON.stringify(
+    [
+      visibleChildren(heading),
+      card.authorName?.trim() || null,
+      card.authorName?.trim() ? href(card.authorLink) : null,
+      color?.toLowerCase(),
+      introduction,
+      body,
+      fields.map((field) => [
+        field.title.replace(/[ \t\n\r]+/gu, " ").replace(/^ | $/gu, ""),
+        field.blocks,
+        field.paired,
+      ]),
+      card.footer?.trim() || null,
+      card.image?.url,
+      card.thumbnail?.url,
+      card.authorIcon?.url,
+      card.footerIcon?.url,
+    ],
+    (key, value: unknown) => {
+      if (key === "header")
+        return (value as PublishedInline[][]).map(visibleChildren);
+      if (key === "rows")
+        return (value as PublishedInline[][][]).map((row) =>
+          row.map(visibleChildren),
+        );
+      if (key === "children")
+        return visibleChildren(value as PublishedInline[]);
+      if (key === "target")
+        return publishedLinkHref(
+          value as ReturnType<typeof publishedLinkTarget>,
+          serverUrl,
+        );
+      return value;
+    },
+  );
 }
 
 function cardNodes(row: HTMLElement) {
-  return Array.from(row.querySelectorAll<HTMLElement>("[data-published-card]"));
+  return Array.from(row.querySelectorAll<HTMLElement>(cardOriginSelector));
 }
 
 function cardSignatures(nodes: readonly HTMLElement[]) {
   return nodes.map((node) => {
     const card = renderedCards.get(node);
-    return card ? JSON.stringify([cardIdentity(card), cardDetail(card)]) : "";
+    return card ? cardSignature(card) : "";
   });
 }
 
@@ -114,17 +186,10 @@ function unchangedCard(
     return nodes[origin.position];
 }
 
-function cardMatches(
-  row: HTMLElement,
-  { identity, detail }: Pick<CardLinkOrigin, "identity" | "detail">,
-) {
+function cardMatches(row: HTMLElement, signature: string) {
   return cardNodes(row).filter((node) => {
     const card = renderedCards.get(node);
-    return (
-      card &&
-      JSON.stringify(cardIdentity(card)) === identity &&
-      (detail === undefined || cardDetail(card) === detail)
-    );
+    return card && cardSignature(card) === signature;
   });
 }
 
@@ -141,7 +206,8 @@ function cardLinkMatches(
         section.querySelectorAll<HTMLAnchorElement>("a[data-published-link]"),
       ).filter(
         (link) =>
-          link.href === href && link.textContent?.trim() === address.label,
+          link.href === href &&
+          link.dataset.publishedLinkLabel?.trim() === address.label,
       )
     : [];
 }
@@ -149,9 +215,7 @@ function cardLinkMatches(
 function postLinkMatches(row: HTMLElement, href: string) {
   return Array.from(
     row.querySelectorAll<HTMLAnchorElement>("a[data-published-link]"),
-  ).filter(
-    (link) => link.href === href && !link.closest("[data-published-card]"),
-  );
+  ).filter((link) => link.href === href && !link.closest(cardOriginSelector));
 }
 
 export type PublishedLinkLanding = "edited" | "unmatchedLink";
@@ -169,11 +233,13 @@ export function publishedOriginLink(
     const sameLink = Array.from(
       row.querySelectorAll<HTMLAnchorElement>("a[data-published-link]"),
     ).some(
-      (link) => link.href === href && link.textContent?.trim() === card?.label,
+      (link) =>
+        link.href === href &&
+        link.dataset.publishedLinkLabel?.trim() === card?.label,
     );
     return { notice: sameLink ? "unmatchedLink" : "edited" };
   }
-  const matches = cardMatches(row, card);
+  const matches = cardMatches(row, card.signature);
   const matchedCard = card.ambiguous
     ? card.ordered && unchangedCard(row, card.ordered)
     : matches.length === 1
@@ -210,29 +276,24 @@ export function capturePublishedReadingOrigin(
   if (reading.anchors.length !== 1 || !reading.anchors[0].published)
     return null;
   const href = anchor.href;
-  const cardNode = anchor.closest<HTMLElement>("[data-published-card]");
+  const cardNode = anchor.closest<HTMLElement>(cardOriginSelector);
   const data = cardNode && renderedCards.get(cardNode);
   const part = anchor.closest<HTMLElement>("[data-published-card-part]")
     ?.dataset.publishedCardPart;
   let card: CardLinkOrigin | undefined;
   let occurrence: number;
   if (cardNode && data && part) {
-    const heading = cardIdentity(data);
-    const identity = JSON.stringify(heading);
-    // Mattermost sends no stable card identifier. Prefer its authored heading
-    // when it identifies one report, and fingerprint the text when necessary.
-    const detail =
-      !heading.some(Boolean) || cardMatches(row, { identity }).length > 1
-        ? cardDetail(data)
-        : undefined;
-    const label = anchor.textContent?.trim() ?? "";
+    // The server provides no stable card ID. Retain the visible contents so a
+    // later card with the same heading and link cannot take over the return.
+    const signature = cardSignature(data);
+    const label = anchor.dataset.publishedLinkLabel?.trim();
+    if (label === undefined) return null;
     const links = cardLinkMatches(cardNode, { part, label }, href);
-    const ambiguous = cardMatches(row, { identity, detail }).length !== 1;
+    const ambiguous = cardMatches(row, signature).length !== 1;
     const version = row.dataset.postVersion;
     const nodes = ambiguous && version ? cardNodes(row) : undefined;
     card = {
-      identity,
-      detail,
+      signature,
       part,
       label,
       count: links.length,

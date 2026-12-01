@@ -99,10 +99,18 @@ function cardImage(
   };
 }
 
-export type CardExcerptSource = Pick<IntegrationCard, "title" | "text">;
+export type CardExcerptSource = Pick<
+  IntegrationCard,
+  "title" | "titleLink" | "text"
+>;
 
 function excerptSource(card: Record<string, unknown>): CardExcerptSource {
-  return { title: sourceText(card.title), text: sourceText(card.text) };
+  const titleLink = sourceText(card.title_link);
+  return {
+    title: sourceText(card.title),
+    text: sourceText(card.text),
+    ...(titleLink && { titleLink }),
+  };
 }
 
 function cardText(card: Record<string, unknown>) {
@@ -166,7 +174,6 @@ export function receivedIntegrationCards(post: Post, coverage: EmbedCoverage) {
       authorLink: sourceText(card.author_link),
       authorIcon: cardImage(card.author_icon, images),
       ...cardText(card),
-      titleLink: sourceText(card.title_link),
       fields: cardFields(card.fields),
       image: cardImage(card.image_url, images),
       thumbnail: cardImage(card.thumb_url, images),

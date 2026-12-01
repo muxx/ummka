@@ -82,6 +82,18 @@ test("coalesces visible copies, keeps warm photos offline, and avoids known defa
   expect(readProfileImage).toHaveBeenCalledOnce();
 });
 
+test("retained copies show the photo from the later confirmed profile even when the picture timestamp decreases", async () => {
+  const { store } = fixture();
+  const old = { ...person(200), nameObservation: "1" };
+  const current = { ...person(100), nameObservation: "2" };
+  store.setOnline(true);
+  store.watch(old, () => {});
+  await shown(store, 200);
+  store.observe(current);
+  await shown(store, 100);
+  expect(store.snapshot(old)).toBe("blob:100");
+});
+
 test("a reset and later upload invalidate every copy without letting old profile versions return", async () => {
   const { store, readProfileImage, release } = fixture();
   store.setOnline(true);

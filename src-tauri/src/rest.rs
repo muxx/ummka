@@ -427,7 +427,10 @@ impl RestConnection {
             .await
     }
 
-    fn check_request(&self, request: &Request) -> Result<ErrorBodyPolicy, TransportError> {
+    pub(crate) fn check_request(
+        &self,
+        request: &Request,
+    ) -> Result<ErrorBodyPolicy, TransportError> {
         let url = request.url();
         if url.scheme() != self.base.scheme()
             || url.host() != self.base.host()

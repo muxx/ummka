@@ -19,6 +19,7 @@ import {
 import { readRestoredOutgoing } from "./composer-drafts.ts";
 import { fixtureDeadline, fixtureStep } from "./fixture-step.ts";
 import { systemReply, systemRoot } from "./link-examples.ts";
+import { omittedProfileSample } from "./profile-batch-sample.ts";
 import { checkRowPermalink } from "./published-post-actions.ts";
 
 export function openChannelNavigation(element: HTMLElement, label: string) {
@@ -209,7 +210,7 @@ export async function checkSavedTeamWindow(
     const stored = await readRestoredOutgoing(observer);
     // The native host prints the URL-encoded failure on one logcat line.
     // Report only known fixture markers and counts, never a dump of the window.
-    let waiting: "saved" | "outgoing" = "saved";
+    let waiting: "workspace" | "timeline" | "saved" | "outgoing" = "workspace";
     const outgoingSelector = `article[data-post-id="${CSS.escape(stored.pendingId)}"]`;
     const restoreWait = {
       ...nativeWait,
@@ -306,27 +307,65 @@ export async function checkSavedTeamWindow(
         );
       },
     };
-    const outgoing = await waitFor(() => {
-      const feed = timeline();
+    async function restoredConversation() {
+      // Cold startup restores the account, opens its saved channel, then reads that
+      // channel's history and outgoing queue. Give each observable stage its own wait.
+      await waitFor(() => {
+        if (!element.querySelector(".channels-panes"))
+          throw Error("The saved workspace has not opened");
+      }, restoreWait);
+      waiting = "timeline";
+      await waitFor(() => {
+        if (!timeline()) throw Error("The saved channel has not opened");
+      }, restoreWait);
       waiting = "saved";
-      if (!savedRow(feed))
-        throw Error("The saved Town post is missing from its timeline");
+      await waitFor(() => {
+        if (!savedRow(timeline()))
+          throw Error("The saved Town post is missing from its timeline");
+      }, restoreWait);
       waiting = "outgoing";
-      const row = uniqueRow(feed, outgoingSelector);
+      return waitFor(() => {
+        const feed = timeline();
+        const row = uniqueRow(feed, outgoingSelector);
+        if (
+          !savedRow(feed) ||
+          !row?.hasAttribute("data-outgoing") ||
+          row.querySelector(".timeline-attempt-text")?.textContent !==
+            stored.message
+        )
+          throw Error(
+            "The restored outgoing post and saved post must share the timeline",
+          );
+        return row;
+      }, restoreWait);
+    }
+    const outgoing = await restoredConversation().catch(
+      async (error: unknown) => {
+        if (!(error instanceof OfflineRestoreTimeout)) throw error;
+        const windows = await readOfflineTownWindows(
+          observer,
+          stored.channelId,
+        );
+        throw new Error(`${error.message} sqlite=${JSON.stringify(windows)}`, {
+          cause: error,
+        });
+      },
+    );
+    await waitFor(() => {
+      const post = savedRow(timeline());
+      const labels = post?.querySelectorAll(
+        ".published-mention[data-kind=person]",
+      );
       if (
-        !row?.hasAttribute("data-outgoing") ||
-        row.querySelector(".timeline-attempt-text")?.textContent !==
-          stored.message
+        labels?.length !== 1 ||
+        labels[0].tagName !== "SPAN" ||
+        !labels[0].querySelector('[data-mention-literal="@fixture"]') ||
+        !post?.textContent?.includes(`@${omittedProfileSample.username}`)
       )
-        throw Error("The restored outgoing post is missing from its timeline");
-      return row;
-    }, restoreWait).catch(async (error: unknown) => {
-      if (!(error instanceof OfflineRestoreTimeout)) throw error;
-      const windows = await readOfflineTownWindows(observer, stored.channelId);
-      throw new Error(`${error.message} sqlite=${JSON.stringify(windows)}`, {
-        cause: error,
-      });
-    });
+        throw Error(
+          "Cold channel did not preserve the confirmed mention and show the displaced name literally",
+        );
+    }, nativeWait);
     if (!outgoing.textContent?.includes("Доставка не подтверждена"))
       throw Error(
         "Offline startup lost the saved outgoing row or suggested an active send",

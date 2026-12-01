@@ -27,6 +27,7 @@ const attempt: ScheduleAttempt = {
   ...selection.location,
   includeDirectChannels: false,
   scheduledAt: selection.scheduledAt,
+  manualSelectedAt: null,
   checkedMissing: false,
 };
 const checked = { ...attempt, checkedMissing: true };
@@ -112,6 +113,7 @@ test("reads an unknown receipt using its original ID and never sends a second PO
     .mockResolvedValueOnce({
       kind: "confirmed",
       draft: { message: "", revision: "bb".repeat(16) },
+      recentManualChoice: null,
     });
   http
     .mockRejectedValueOnce(new TypeError("connection closed after request"))
@@ -206,6 +208,71 @@ test("failed local reservation and cancellation before unknown dispatch never se
   });
 });
 
+test("reserves the exact manual selection before sending the scheduled post", async () => {
+  const { window, http } = fixture();
+  const manualSelectedAt = 1_800_000_000_005;
+  const recentManualChoice = {
+    scheduledAt: selection.scheduledAt,
+    updatedAt: manualSelectedAt,
+  };
+  ipc.mockResolvedValueOnce(prepared).mockResolvedValueOnce({
+    kind: "confirmed",
+    draft: null,
+    recentManualChoice,
+  });
+  http.mockResolvedValueOnce(Response.json(receipt, { status: 201 }));
+
+  await expect(
+    window.scheduleDraft({ ...selection, manualSelectedAt }),
+  ).resolves.toMatchObject({
+    kind: "confirmed",
+    recentManualChoice,
+  });
+  expect(ipc).toHaveBeenNthCalledWith(1, "reserve_schedule_attempt", {
+    rid: 25,
+    workspace: 9,
+    request: expect.objectContaining({ manualSelectedAt }),
+  });
+  expect(http).toHaveBeenCalledOnce();
+  const wire = JSON.parse(String(http.mock.calls[0]?.[1]?.body));
+  expect(wire).not.toHaveProperty("manualSelectedAt");
+  expect(wire).not.toHaveProperty("manual_selected_at");
+});
+
+test("returns the recovered manual choice or preset from the exact native confirmation", async () => {
+  const { nextWindow, http } = fixture();
+  for (const manualSelectedAt of [1_800_000_000_005, null]) {
+    const recentManualChoice =
+      manualSelectedAt === null
+        ? null
+        : {
+            scheduledAt: selection.scheduledAt,
+            updatedAt: manualSelectedAt,
+          };
+    ipc
+      .mockResolvedValueOnce({
+        ...verification,
+        attempt: { ...attempt, manualSelectedAt },
+      })
+      .mockResolvedValueOnce({
+        kind: "confirmed",
+        draft: null,
+        recentManualChoice,
+      });
+    http.mockResolvedValueOnce(Response.json({ [team]: [receipt] }));
+    await expect(
+      nextWindow.verifyScheduleAttempt(selection.location, identifier),
+    ).resolves.toMatchObject({
+      kind: "confirmed",
+      recentManualChoice,
+    });
+  }
+  expect(http.mock.calls.map(([, options]) => options?.method)).toEqual([
+    "GET",
+    "GET",
+  ]);
+});
+
 test("a signed permanent refusal releases only its attempt and preserves the draft", async () => {
   const { window, changed, http } = fixture();
   ipc.mockResolvedValueOnce(prepared).mockResolvedValueOnce(undefined);
@@ -240,7 +307,11 @@ test("a personal attempt uses the current visible team for the signed global dir
       ...verification,
       attempt: { ...attempt, includeDirectChannels: true },
     })
-    .mockResolvedValueOnce({ kind: "confirmed", draft: null });
+    .mockResolvedValueOnce({
+      kind: "confirmed",
+      draft: null,
+      recentManualChoice: null,
+    });
   http.mockResolvedValueOnce(
     Response.json({
       [currentTeam]: [],
@@ -261,12 +332,32 @@ test("a personal attempt uses the current visible team for the signed global dir
   expect(changed).not.toHaveBeenCalled();
 });
 
-test("an explicit new time sends a new ID after the signed empty read and ignores the old receipt", async () => {
+test("an interrupted signed read does not permit a retry at the same deadline", async () => {
+  const { window, nextWindow, http } = fixture();
+  ipc
+    .mockResolvedValueOnce(verification)
+    .mockResolvedValueOnce({ kind: "existing", attempt });
+  http.mockRejectedValueOnce(new Error("Lost verification response"));
+  await expect(
+    window.verifyScheduleAttempt(selection.location, identifier),
+  ).rejects.toThrow();
+  await expect(
+    nextWindow.scheduleDraft({ ...selection, replaceMissingId: identifier }),
+  ).resolves.toEqual({ kind: "existing", attempt });
+  expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+    "begin_schedule_verification",
+    "reserve_schedule_attempt",
+  ]);
+  expect(http.mock.calls.map(([, options]) => options?.method)).toEqual([
+    "GET",
+  ]);
+});
+
+test("an explicit retry at the same time sends a new ID after the signed empty read and ignores the old receipt", async () => {
   const { window, nextWindow, changed, http } = fixture();
   const next = {
     ...attempt,
     id: "n".repeat(26),
-    scheduledAt: attempt.scheduledAt + 60_000,
   };
   const mark = vi.fn();
   ipc.mockImplementation(async (command, args) => {

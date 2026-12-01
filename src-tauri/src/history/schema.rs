@@ -138,8 +138,11 @@ macro_rules! directory_objects {
         directory_objects!(@pending PENDING_POST; $profiles; $sidebar_team; $posts, $deletions; $joined_teams, $sidebar_channel, $composer_draft $(, $extra)*)
     };
     (@pending $pending:expr; $profiles:expr; $sidebar_team:expr; $posts:expr, $deletions:expr; $joined_teams:expr, $sidebar_channel:expr, $composer_draft:expr $(, $extra:expr)* $(,)?) => {
+        directory_objects!(@owner CREATE_OWNER; $pending; $profiles; $sidebar_team; $posts, $deletions; $joined_teams, $sidebar_channel, $composer_draft $(, $extra)*)
+    };
+    (@owner $owner:expr; $pending:expr; $profiles:expr; $sidebar_team:expr; $posts:expr, $deletions:expr; $joined_teams:expr, $sidebar_channel:expr, $composer_draft:expr $(, $extra:expr)* $(,)?) => {
         [
-            CREATE_OWNER,
+            $owner,
             $posts,
             INDEX_REPLIES,
             $deletions,
@@ -191,8 +194,11 @@ macro_rules! card_objects {
         card_objects!(@pending PENDING_POST; $posts; $joined_teams; $profiles; $sidebar_team; $drafts $(, $extra)*)
     };
     (@pending $pending:expr; $posts:expr; $joined_teams:expr; $profiles:expr; $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
+        card_objects!(@owner CREATE_OWNER; $pending; $posts; $joined_teams; $profiles; $sidebar_team; $drafts $(, $extra)*)
+    };
+    (@owner $owner:expr; $pending:expr; $posts:expr; $joined_teams:expr; $profiles:expr; $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
         directory_objects!(
-            @pending $pending; $profiles; $sidebar_team; $posts, DELETIONS_V31;
+            @owner $owner; $pending; $profiles; $sidebar_team; $posts, DELETIONS_V31;
             $joined_teams,
             SIDEBAR_CHANNEL_V19,
             $drafts,
@@ -220,8 +226,11 @@ macro_rules! reaction_event_objects {
         reaction_event_objects!(@profiles CHANNEL_PROFILE_V39; $posts; $drafts, $pending, $files, $order; $($extra),*)
     };
     (@profiles $profiles:expr; $posts:expr; $drafts:expr, $pending:expr, $files:expr, $order:expr; $($extra:expr),* $(,)?) => {
+        reaction_event_objects!(@owner CREATE_OWNER; $profiles; $posts; $drafts, $pending, $files, $order; $($extra),*)
+    };
+    (@owner $owner:expr; $profiles:expr; $posts:expr; $drafts:expr, $pending:expr, $files:expr, $order:expr; $($extra:expr),* $(,)?) => {
         card_objects!(
-            @pending $pending; $posts; JOINED_TEAM_V41; $profiles; SIDEBAR_TEAM_V37;
+            @owner $owner; $pending; $posts; JOINED_TEAM_V41; $profiles; SIDEBAR_TEAM_V37;
             $drafts,
             $files,
             $order,
@@ -1109,7 +1118,99 @@ pub(super) const MIGRATIONS: &[Migration] = &[
             COMPOSER_RECENT_SCHEDULE, SCHEDULE_ATTEMPT
         ),
     },
+    Migration {
+        statements: &["ALTER TABLE channel_profile ADD COLUMN bot_description TEXT"],
+        objects: &reaction_event_objects!(
+            @profiles CHANNEL_PROFILE_V56; POSTS_V54; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER, COMPOSER_RECENT_SCHEDULE, SCHEDULE_ATTEMPT
+        ),
+    },
+    Migration {
+        statements: &[
+            "ALTER TABLE schedule_attempt ADD COLUMN manual_selected_at INTEGER CHECK (manual_selected_at BETWEEN 1 AND 9007199254740991)",
+        ],
+        objects: &reaction_event_objects!(
+            @profiles CHANNEL_PROFILE_V56; POSTS_V54; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER, COMPOSER_RECENT_SCHEDULE, SCHEDULE_ATTEMPT_V57
+        ),
+    },
+    Migration {
+        statements: &[CHANNEL_PROFILE_VISIBILITY],
+        objects: &reaction_event_objects!(
+            @profiles CHANNEL_PROFILE_V56; POSTS_V54; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER, COMPOSER_RECENT_SCHEDULE, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY
+        ),
+    },
+    Migration {
+        statements: &[PENDING_RECENT_SCHEDULE],
+        objects: &reaction_event_objects!(
+            @profiles CHANNEL_PROFILE_V56; POSTS_V54; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER, COMPOSER_RECENT_SCHEDULE, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE
+        ),
+    },
+    Migration {
+        statements: &[
+            "ALTER TABLE history_post ADD COLUMN reminder_observation INTEGER CHECK (reminder_observation > 0)",
+            "ALTER TABLE history_post ADD COLUMN reminder_update_at INTEGER CHECK (reminder_update_at > 0)",
+            "ALTER TABLE history_post ADD COLUMN reminder_target TEXT CHECK (reminder_target IS NULL OR (reminder_observation IS NOT NULL AND reminder_update_at IS NOT NULL AND json_type(reminder_target) = 'object'))",
+        ],
+        objects: &reaction_event_objects!(
+            @profiles CHANNEL_PROFILE_V56; POSTS_V60; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
+            COMPOSER_RECENT_SCHEDULE, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE
+        ),
+    },
+    Migration {
+        statements: &[
+            "ALTER TABLE composer_recent_schedule ADD COLUMN latest_selection_at INTEGER CHECK (latest_selection_at BETWEEN 1 AND 9007199254740991)",
+        ],
+        objects: &reaction_event_objects!(
+            @profiles CHANNEL_PROFILE_V56; POSTS_V60; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
+            COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE
+        ),
+    },
+    Migration {
+        statements: &["UPDATE composer_recent_schedule SET latest_selection_at=updated_at"],
+        objects: &reaction_event_objects!(
+            @profiles CHANNEL_PROFILE_V56; POSTS_V60; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
+            COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE
+        ),
+    },
+    Migration {
+        statements: &[
+            "DELETE FROM channel_profile WHERE id IN (SELECT id FROM channel_profile_visibility WHERE denied_observation > 0)",
+            "UPDATE channel_profile SET name_observation = NULL WHERE name_observation IS NOT NULL",
+        ],
+        objects: &reaction_event_objects!(
+            @profiles CHANNEL_PROFILE_V56; POSTS_V60; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
+            COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE
+        ),
+    },
+    Migration {
+        statements: &[
+            "ALTER TABLE history_owner ADD COLUMN profile_alias_floor INTEGER NOT NULL DEFAULT 0 CHECK (profile_alias_floor >= 0)",
+            "ALTER TABLE channel_profile ADD COLUMN alias_allowed INTEGER NOT NULL DEFAULT 0 CHECK (alias_allowed IN (0,1))",
+        ],
+        objects: PROFILE_ALIAS_OBJECTS,
+    },
+    Migration {
+        statements: &[include_str!(
+            "migrations/0065_backfill_profile_alias_authority.sql"
+        )],
+        objects: PROFILE_ALIAS_OBJECTS,
+    },
 ];
+
+const OWNER_V64: &str = include_str!("migrations/0064_owner_schema.sql");
+const CHANNEL_PROFILE_V64: &str = include_str!("migrations/0064_channel_profile_schema.sql");
+const PROFILE_ALIAS_OBJECTS: &[&str] = &reaction_event_objects!(
+    @owner OWNER_V64; CHANNEL_PROFILE_V64; POSTS_V60; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+    SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
+    COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE
+);
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();
 const SCHEDULE_OBJECTS: &[&str] =
@@ -1121,6 +1222,7 @@ const ADOPTED_DRAFT_OBJECTS: &[&str] = &reaction_event_objects!(
 );
 
 const SCHEDULE_ATTEMPT: &str = include_str!("migrations/0053_schedule_attempt.sql");
+const SCHEDULE_ATTEMPT_V57: &str = include_str!("migrations/0057_schedule_attempt.sql");
 const SCHEDULE_SCOPE: &str = include_str!("migrations/0048_schedule_scope.sql");
 const SCHEDULED_POST: &str = include_str!("migrations/0048_scheduled_post.sql");
 const SCHEDULED_POST_ORDER: &str =
@@ -1133,6 +1235,7 @@ const PENDING_POST_FILE_V50: &str = include_str!("migrations/0050_pending_post_f
 const TEXT_DRAFT_ORDER_V50: &str = "CREATE INDEX composer_draft_visible_order ON composer_draft(edited_at DESC, channel_id, root_id) WHERE message <> '' OR adopted_content IS NOT NULL";
 
 const POSTS_V54: &str = include_str!("migrations/0054_posts_schema.sql");
+const POSTS_V60: &str = include_str!("migrations/0060_posts_schema.sql");
 const POSTS_V46: &str = include_str!("migrations/0046_posts_schema.sql");
 const ADD_REACTION_EVENT_OBSERVATION: &str = "ALTER TABLE history_post ADD COLUMN reaction_event_observation INTEGER CHECK (reaction_event_observation > 0)";
 const POSTS_V44: &str = include_str!("migrations/0044_posts_schema.sql");
@@ -1142,12 +1245,18 @@ const ADD_REACTION_UPDATE: &str =
 const ADD_REACTION_OBSERVATION: &str = "ALTER TABLE history_post ADD COLUMN reaction_observation INTEGER CHECK (reaction_observation > 0)";
 const COMPOSER_PREFERENCE: &str = include_str!("migrations/0043_composer_preference.sql");
 const COMPOSER_RECENT_SCHEDULE: &str = include_str!("migrations/0052_composer_recent_schedule.sql");
+const COMPOSER_RECENT_SCHEDULE_V61: &str =
+    include_str!("migrations/0061_composer_recent_schedule.sql");
+const PENDING_RECENT_SCHEDULE: &str = include_str!("migrations/0059_pending_recent_schedule.sql");
 const COMPOSER_PREFERENCE_CLOCK: &str =
     include_str!("migrations/0045_composer_preference_clock.sql");
 const RECENT_EMOJI: &str = include_str!("migrations/0042_recent_emoji.sql");
 const RECENT_EMOJI_IDENTITY: &str = "CREATE UNIQUE INDEX recent_emoji_identity ON recent_emoji(emoji_id IS NOT NULL, coalesce(emoji_id, name))";
 const JOINED_TEAM_V41: &str = include_str!("migrations/0041_joined_team_schema.sql");
 const TEAM_COMMAND_CATALOG: &str = include_str!("migrations/0040_team_command_catalog.sql");
+const CHANNEL_PROFILE_V56: &str = include_str!("migrations/0056_channel_profile_schema.sql");
+const CHANNEL_PROFILE_VISIBILITY: &str =
+    include_str!("migrations/0058_channel_profile_visibility.sql");
 const CHANNEL_PROFILE_V55: &str = include_str!("migrations/0055_channel_profile_schema.sql");
 const CHANNEL_PROFILE_V39: &str = include_str!("migrations/0039_channel_profile_schema.sql");
 const CONVERSATION_VISIBILITY: &str = include_str!("migrations/0038_conversation_visibility.sql");

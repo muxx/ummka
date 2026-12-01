@@ -58,15 +58,15 @@ export function ProfileAvatar({
 }) {
   const store = useContext(AvatarStore);
   const target = useRef<HTMLSpanElement>(null);
-  const { id, lastPictureUpdate = null } = profile ?? {};
+  const { id, lastPictureUpdate = null, nameObservation } = profile ?? {};
   const identity = useRef<ProfileAvatarIdentity | undefined>(undefined);
   // Changing the picture must not release the visible copies while their
   // shared replacement is being fetched.
   useLayoutEffect(() => {
-    const current = id ? { id, lastPictureUpdate } : undefined;
+    const current = id ? { id, lastPictureUpdate, nameObservation } : undefined;
     identity.current = current;
     if (current) store?.project(current);
-  }, [id, lastPictureUpdate, store]);
+  }, [id, lastPictureUpdate, nameObservation, store]);
   const subscribe = useCallback(
     (listener: () => void) => {
       const element = target.current;
@@ -78,7 +78,9 @@ export function ProfileAvatar({
     [id, store],
   );
   const snapshot = () =>
-    id && store ? store.snapshot({ id, lastPictureUpdate }) : undefined;
+    id && store
+      ? store.snapshot({ id, lastPictureUpdate, nameObservation })
+      : undefined;
   const url = useSyncExternalStore(subscribe, snapshot);
   if (!id || !store) return children;
   return (

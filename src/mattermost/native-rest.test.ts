@@ -990,7 +990,7 @@ test("reads only the saved profile query, preserving native storage errors", asy
   const query = { ids: ["a".repeat(26)], usernames: ["ann"] };
   const saved = { profiles: {}, usernames: {} };
   ipc.mockResolvedValueOnce(saved);
-  expect(await account.readSavedProfiles(query)).toBe(saved);
+  expect(await account.readSavedProfiles(query)).toEqual(saved);
   expect(ipc).toHaveBeenLastCalledWith("read_saved_profiles", {
     rid: 9,
     query,
@@ -1013,20 +1013,22 @@ test.each(["failure", "abort", "close"] as const)(
     const reason = new Error("read stopped");
     ipc.mockResolvedValueOnce(10);
     let done!: () => void;
-    const load = vi.spyOn(profiles, "loadVisibleProfiles").mockImplementation(
-      () =>
-        new Promise((resolve, reject) => {
-          done = () =>
-            outcome === "failure"
-              ? reject(reason)
-              : resolve([
-                  channelProfile({ id: "a".repeat(26), username: "ann" }),
-                ]);
-        }),
-    );
+    const id = "a".repeat(26);
+    const load = vi
+      .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+      .mockImplementation(async () => ({
+        raw: new Response(),
+        value: () =>
+          new Promise((resolve, reject) => {
+            done = () =>
+              outcome === "failure"
+                ? reject(reason)
+                : resolve([{ id, username: "ann" }]);
+          }),
+      }));
     try {
       const refresh = account.refreshSavedProfiles(
-        { ids: ["a".repeat(26)], usernames: [] },
+        { ids: [id], usernames: [] },
         controller.signal,
       );
       await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
@@ -1068,9 +1070,12 @@ test("a late peer timezone from a retired account cannot reach another account's
     publish = resolve;
   });
   const read = vi
-    .spyOn(UsersApi.prototype, "getUsersByIds")
-    .mockReturnValueOnce(held)
-    .mockResolvedValueOnce([calendarProfile("UTC")]);
+    .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+    .mockResolvedValueOnce({ raw: new Response(), value: () => held })
+    .mockResolvedValueOnce({
+      raw: new Response(),
+      value: async () => [calendarProfile("UTC")],
+    });
   ipc.mockResolvedValueOnce(41).mockResolvedValueOnce(51);
   const first = await openAccountRestConnection(base, firstUser);
   const query = { ids: [peer], usernames: [] };
@@ -1087,7 +1092,12 @@ test("a late peer timezone from a retired account cannot reach another account's
     ipc
       .mockResolvedValueOnce(42)
       .mockResolvedValueOnce(52)
-      .mockResolvedValueOnce([saved]);
+      .mockResolvedValueOnce({
+        profiles: [saved],
+        visibility: {
+          [saved.id]: { grantedThrough: "52", deniedThrough: "0" },
+        },
+      });
     const next = await openAccountRestConnection(base, secondUser);
     await expect(next.refreshSavedProfiles(query)).resolves.toEqual([saved]);
     expect(saved.timeZone).toBe("UTC");
@@ -1119,14 +1129,20 @@ test("reports a native write failure and cancellation after a committed profile 
     "https://chat.example.test",
     "u".repeat(26),
   );
-  const record = channelProfile({ id: "a".repeat(26), username: "ann" });
+  const person = { id: "a".repeat(26), username: "ann" };
+  const record = channelProfile(person);
   const confirmed = { ...record, nameObservation: "12" };
   const query = { ids: [record.id], usernames: [] };
   const load = vi
-    .spyOn(profiles, "loadVisibleProfiles")
-    .mockResolvedValue([record]);
+    .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+    .mockResolvedValue({ raw: new Response(), value: async () => [person] });
   try {
-    ipc.mockResolvedValueOnce(10).mockResolvedValueOnce([confirmed]);
+    ipc.mockResolvedValueOnce(10).mockResolvedValueOnce({
+      profiles: [confirmed],
+      visibility: {
+        [record.id]: { grantedThrough: "12", deniedThrough: "0" },
+      },
+    });
     await expect(account.refreshSavedProfiles(query)).resolves.toEqual([
       confirmed,
     ]);
@@ -1140,7 +1156,12 @@ test("reports a native write failure and cancellation after a committed profile 
     const reason = new Error("navigation ended");
     ipc.mockResolvedValueOnce(12).mockImplementationOnce(async () => {
       controller.abort(reason);
-      return [confirmed];
+      return {
+        profiles: [confirmed],
+        visibility: {
+          [record.id]: { grantedThrough: "12", deniedThrough: "0" },
+        },
+      };
     });
     await expect(
       account.refreshSavedProfiles(query, controller.signal),
@@ -2160,12 +2181,19 @@ test("an aborted directory refresh releases its ticket without publishing teams"
       };
     });
   try {
-    ipc.mockResolvedValueOnce(21).mockResolvedValueOnce(undefined);
+    ipc
+      .mockResolvedValueOnce(21)
+      .mockResolvedValueOnce("superseded")
+      .mockResolvedValueOnce(undefined);
     await expect(connection.refreshJoinedTeams(abort.signal)).rejects.toBe(
       reason,
     );
     expect(ipc.mock.calls.slice(1)).toEqual([
       ["begin_team_directory_load", { rid: 7 }],
+      [
+        "begin_composer_preference_write",
+        { rid: 7, change: { kind: "recoverRecentSchedule" } },
+      ],
       ["cancel_team_directory_load", { rid: 7, load: 21 }],
     ]);
     await expect(connection.refreshJoinedTeams(abort.signal)).rejects.toBe(
@@ -2198,7 +2226,10 @@ test("a directory commit notifies only its live account's workspace preference l
   peer.subscribeToWorkspacePreferences(foreign);
 
   try {
-    ipc.mockResolvedValueOnce(21).mockResolvedValueOnce(false);
+    ipc
+      .mockResolvedValueOnce(21)
+      .mockResolvedValueOnce("superseded")
+      .mockResolvedValueOnce(false);
     await expect(owner.refreshJoinedTeams()).resolves.toBe(false);
     expect(first).not.toHaveBeenCalled();
 
@@ -2206,7 +2237,10 @@ test("a directory commit notifies only its live account's workspace preference l
     const holding = new Promise<boolean>((resolve) => {
       commit = resolve;
     });
-    ipc.mockResolvedValueOnce(22).mockReturnValueOnce(holding);
+    ipc
+      .mockResolvedValueOnce(22)
+      .mockResolvedValueOnce("superseded")
+      .mockReturnValueOnce(holding);
     const changedRoute = new AbortController();
     const accepted = owner.refreshJoinedTeams(changedRoute.signal);
     await vi.waitFor(() =>
@@ -2228,7 +2262,10 @@ test("a directory commit notifies only its live account's workspace preference l
     const afterClose = new Promise<boolean>((resolve) => {
       finishRetired = resolve;
     });
-    ipc.mockResolvedValueOnce(23).mockReturnValueOnce(afterClose);
+    ipc
+      .mockResolvedValueOnce(23)
+      .mockResolvedValueOnce("superseded")
+      .mockReturnValueOnce(afterClose);
     const retired = owner.refreshJoinedTeams();
     await vi.waitFor(() =>
       expect(ipc).toHaveBeenLastCalledWith(
@@ -2241,7 +2278,10 @@ test("a directory commit notifies only its live account's workspace preference l
     await expect(retired).rejects.toBe("cancelled");
     expect(first).toHaveBeenCalledOnce();
 
-    ipc.mockResolvedValueOnce(24).mockResolvedValueOnce(true);
+    ipc
+      .mockResolvedValueOnce(24)
+      .mockResolvedValueOnce("superseded")
+      .mockResolvedValueOnce(true);
     await expect(peer.refreshJoinedTeams()).resolves.toBe(true);
     expect(foreign).toHaveBeenCalledOnce();
     expect(read).toHaveBeenCalledTimes(4);
@@ -3537,6 +3577,7 @@ test("fresh composer preferences read only the signed account endpoint and retur
   ipc
     .mockResolvedValueOnce(18)
     .mockResolvedValueOnce(27)
+    .mockResolvedValueOnce("superseded")
     .mockResolvedValueOnce(retained);
   const owner = await openAccountRestConnection(basePath, userId);
   const read = vi
@@ -3556,6 +3597,10 @@ test("fresh composer preferences read only the signed account endpoint and retur
     );
     expect(ipc.mock.calls.slice(1)).toEqual([
       ["begin_composer_preferences_read", { rid: 18 }],
+      [
+        "begin_composer_preference_write",
+        { rid: 18, change: { kind: "recoverRecentSchedule" } },
+      ],
       [
         "store_composer_preferences_read",
         {
@@ -3579,6 +3624,456 @@ test("fresh composer preferences read only the signed account endpoint and retur
     memberships.mockRestore();
   }
 });
+
+test("a known newer manual choice skips both the preference PUT and native publication", async () => {
+  const basePath = "https://chat.example.test/mm";
+  const userId = "a".repeat(26);
+  const choice = {
+    scheduledAt: 1_900_000_000_000,
+    updatedAt: 1_800_000_000_005,
+  };
+  ipc.mockResolvedValueOnce(18).mockResolvedValueOnce("superseded");
+  const owner = await openAccountRestConnection(basePath, userId);
+  const write = vi.spyOn(PreferencesApi.prototype, "updatePreferencesRaw");
+  try {
+    await expect(owner.rememberRecentManualSchedule(choice)).resolves.toBe(
+      "superseded",
+    );
+    expect(ipc.mock.calls.slice(1)).toEqual([
+      [
+        "begin_composer_preference_write",
+        {
+          rid: 18,
+          change: { kind: "recentSchedule", choice },
+        },
+      ],
+    ]);
+    expect(write).not.toHaveBeenCalled();
+  } finally {
+    write.mockRestore();
+    await owner.close();
+  }
+});
+
+test("a delayed local reservation does not send a choice the other window retired", async () => {
+  const userId = "a".repeat(26);
+  const base = "https://chat.example.test/mm";
+  const choice = {
+    scheduledAt: 1_940_000_000_000,
+    updatedAt: 1_780_000_000_001,
+  };
+  const newer = {
+    scheduledAt: 1_945_000_000_000,
+    updatedAt: 1_780_000_000_002,
+  };
+  const reservation = 31;
+  let reserved!: () => void;
+  let allowWriter!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    reserved = resolve;
+  });
+  const held = new Promise<void>((resolve) => {
+    allowWriter = resolve;
+  });
+  let windowId = 17;
+  const trace: string[] = [];
+  let pending = true;
+  let bound = false;
+  ipc.mockImplementation(async (command, args) => {
+    switch (command) {
+      case "open_rest_connection":
+        return ++windowId;
+      case "begin_composer_preference_write":
+        if ((args as { rid: number }).rid === 19) return null;
+        reserved();
+        await held;
+        return { reservation, choice, action: "write" };
+      case "begin_composer_preferences_read":
+        return 27;
+      case "store_composer_preferences_read":
+        trace.push("catalog");
+        pending = false;
+        return (args as { preferences: unknown }).preferences;
+      case "prepare_rest_request":
+        bound =
+          (args as { composerPreferenceReservation?: number })
+            .composerPreferenceReservation === reservation;
+        return 35;
+      case "send_rest_request":
+        if (bound && !pending) throw "superseded_preference";
+        trace.push("PUT");
+        return {
+          status: 200,
+          headers: [["content-type", "application/json"]],
+          hasBody: true,
+        };
+      case "read_rest_body": {
+        const ack = new TextEncoder().encode('{"status":"OK"}').buffer;
+        if (trace.at(-1) === "body") return new ArrayBuffer(0);
+        trace.push("body");
+        return ack;
+      }
+      case "store_composer_preference":
+        return true;
+    }
+  });
+  const read = vi
+    .spyOn(PreferencesApi.prototype, "getPreferences")
+    .mockResolvedValue([
+      {
+        userId,
+        category: "scheduled_posts",
+        name: "recently_used_custom_time",
+        value: JSON.stringify({
+          timestamp: newer.scheduledAt,
+          update_at: newer.updatedAt,
+        }),
+      },
+    ]);
+  const sending = await openAccountRestConnection(base, userId);
+  const catalog = await openAccountRestConnection(base, userId);
+  try {
+    const operation = sending.rememberRecentManualSchedule(choice);
+    await ready;
+    await expect(catalog.refreshComposerPreferences()).resolves.toMatchObject({
+      recentSchedule: newer,
+    });
+    allowWriter();
+    const result = await operation;
+    expect(trace).toEqual(["catalog"]);
+    expect(result).toBe("superseded");
+  } finally {
+    allowWriter();
+    await Promise.all([sending.close(), catalog.close()]);
+    read.mockRestore();
+  }
+});
+
+test.each([true, false])(
+  "an explicit manual preference check uses its observation only when native publication accepts it (%s)",
+  async (published) => {
+    const userId = "a".repeat(26);
+    const choice = {
+      scheduledAt: 1_940_000_000_000,
+      updatedAt: 1_780_000_000_001,
+    };
+    const observed = {
+      scheduledAt: choice.scheduledAt + 60_000,
+      updatedAt: choice.updatedAt + 1,
+    };
+    ipc
+      .mockResolvedValueOnce(18)
+      .mockResolvedValueOnce({ reservation: 31, choice, action: "check" })
+      .mockResolvedValueOnce(published);
+    const owner = await openAccountRestConnection(
+      "https://chat.example.test/mm",
+      userId,
+    );
+    const get = vi
+      .spyOn(PreferencesApi.prototype, "getPreferences")
+      .mockResolvedValue([
+        {
+          userId,
+          category: "scheduled_posts",
+          name: "recently_used_custom_time",
+          value: JSON.stringify({
+            timestamp: observed.scheduledAt,
+            update_at: observed.updatedAt,
+          }),
+        },
+      ]);
+    const put = vi.spyOn(PreferencesApi.prototype, "updatePreferencesRaw");
+    try {
+      await expect(owner.rememberRecentManualSchedule(choice)).resolves.toBe(
+        published ? "superseded" : "unconfirmed",
+      );
+      expect(get).toHaveBeenCalledExactlyOnceWith(
+        { userId: "me" },
+        { signal: expect.any(AbortSignal) },
+      );
+      expect(put).not.toHaveBeenCalled();
+      expect(ipc.mock.calls.slice(1)).toEqual([
+        [
+          "begin_composer_preference_write",
+          { rid: 18, change: { kind: "recentSchedule", choice } },
+        ],
+        ["store_composer_preference", { rid: 18, reservation: 31, observed }],
+        ["end_composer_preference_write", { rid: 18, reservation: 31 }],
+      ]);
+    } finally {
+      get.mockRestore();
+      put.mockRestore();
+      await owner.close();
+    }
+  },
+);
+
+test.each(["same", "tied"] as const)(
+  "a signed preference check confirms only the requested deadline (%s)",
+  async (selection) => {
+    const userId = "a".repeat(26);
+    const choice = {
+      scheduledAt: 1_940_000_000_000,
+      updatedAt: 1_780_000_000_001,
+    };
+    const wanted =
+      selection === "same"
+        ? choice
+        : { ...choice, scheduledAt: choice.scheduledAt + 60_000 };
+    ipc
+      .mockResolvedValueOnce(18)
+      .mockResolvedValueOnce({ reservation: 31, choice, action: "check" })
+      .mockResolvedValueOnce(true);
+    const owner = await openAccountRestConnection(
+      "https://chat.example.test/mm",
+      userId,
+    );
+    const get = vi
+      .spyOn(PreferencesApi.prototype, "getPreferences")
+      .mockResolvedValue([
+        {
+          userId,
+          category: "scheduled_posts",
+          name: "recently_used_custom_time",
+          value: JSON.stringify({
+            timestamp: choice.scheduledAt,
+            update_at: choice.updatedAt,
+          }),
+        },
+      ]);
+    const put = vi.spyOn(PreferencesApi.prototype, "updatePreferencesRaw");
+    try {
+      await expect(owner.rememberRecentManualSchedule(wanted)).resolves.toBe(
+        selection === "same" ? "confirmed" : "superseded",
+      );
+      expect(get).toHaveBeenCalledExactlyOnceWith(
+        { userId: "me" },
+        { signal: expect.any(AbortSignal) },
+      );
+      expect(put).not.toHaveBeenCalled();
+      expect(ipc).toHaveBeenCalledWith("store_composer_preference", {
+        rid: 18,
+        reservation: 31,
+        observed: choice,
+      });
+    } finally {
+      get.mockRestore();
+      put.mockRestore();
+      await owner.close();
+    }
+  },
+);
+
+test.each(["composer", "directory"] as const)(
+  "cold %s refresh reads the newer signed choice before any recovery PUT",
+  async (entry) => {
+    const userId = "a".repeat(26);
+    const choice = {
+      scheduledAt: 1_940_000_000_000,
+      updatedAt: 1_780_000_000_001,
+    };
+    const newer = {
+      scheduledAt: choice.scheduledAt + 60_000,
+      updatedAt: choice.updatedAt + 1,
+    };
+    const order: string[] = [];
+    ipc.mockImplementation(async (command, args) => {
+      switch (command) {
+        case "open_rest_connection":
+          return 18;
+        case "begin_composer_preferences_read":
+        case "begin_team_directory_load":
+          return 27;
+        case "begin_composer_preference_write":
+          order.push("reserve");
+          return { reservation: 31, choice, action: "readBeforeWrite" };
+        case "store_composer_preferences_read":
+        case "store_team_directory": {
+          order.push("publish");
+          const input = (args as { preferences: unknown }).preferences;
+          const preferences =
+            command === "store_team_directory"
+              ? (input as { composerPreferences: unknown }).composerPreferences
+              : input;
+          expect(preferences).toMatchObject({
+            recentSchedule: newer,
+            emojiTone: "1F3FB",
+          });
+          return command === "store_team_directory" ? true : preferences;
+        }
+        case "store_composer_preference":
+          order.push("authorize");
+          expect(args).toEqual({
+            rid: 18,
+            reservation: 31,
+            authorizeRecovery: true,
+            observed: newer,
+          });
+          return false;
+        case "end_composer_preference_write":
+          order.push("release");
+          break;
+      }
+    });
+    const owner = await openAccountRestConnection(
+      "https://chat.example.test/mm",
+      userId,
+    );
+    const read = vi
+      .spyOn(PreferencesApi.prototype, "getPreferences")
+      .mockImplementation(async () => {
+        order.push("GET");
+        return [
+          {
+            userId,
+            category: "scheduled_posts",
+            name: "recently_used_custom_time",
+            value: JSON.stringify({
+              timestamp: newer.scheduledAt,
+              update_at: newer.updatedAt,
+            }),
+          },
+          { userId, category: "emoji", name: "emoji_skintone", value: "1F3FB" },
+        ];
+      });
+    const put = vi.spyOn(PreferencesApi.prototype, "updatePreferencesRaw");
+    const teams = vi
+      .spyOn(TeamsApi.prototype, "getTeamsForUser")
+      .mockResolvedValue([]);
+    const memberships = vi
+      .spyOn(TeamsApi.prototype, "getTeamMembersForUser")
+      .mockResolvedValue([]);
+    try {
+      if (entry === "directory")
+        await expect(owner.refreshJoinedTeams()).resolves.toBe(true);
+      else
+        await expect(owner.refreshComposerPreferences()).resolves.toMatchObject(
+          {
+            recentSchedule: newer,
+            emojiTone: "1F3FB",
+          },
+        );
+      await vi.waitFor(() =>
+        expect(order).toEqual([
+          "reserve",
+          "GET",
+          "publish",
+          "authorize",
+          "release",
+        ]),
+      );
+      expect(read).toHaveBeenCalledOnce();
+      expect(put).not.toHaveBeenCalled();
+    } finally {
+      await owner.close();
+      for (const mock of [read, put, teams, memberships]) mock.mockRestore();
+    }
+  },
+);
+
+test.each(["lost", "accepted", "overtaken"] as const)(
+  "the signed catalog returns while a recovery PUT is pending (%s response)",
+  async (outcome) => {
+    const userId = "a".repeat(26);
+    const choice = {
+      scheduledAt: 1_940_000_000_000,
+      updatedAt: 1_780_000_000_001,
+    };
+    const order: string[] = [];
+    ipc.mockImplementation(async (command, args) => {
+      switch (command) {
+        case "open_rest_connection":
+          return 18;
+        case "begin_composer_preferences_read":
+          return 27;
+        case "begin_composer_preference_write":
+          order.push("reserve");
+          return { reservation: 31, choice, action: "readBeforeWrite" };
+        case "store_composer_preferences_read":
+          order.push("publish");
+          return (args as { preferences: unknown }).preferences;
+        case "store_composer_preference":
+          if (!(args as { authorizeRecovery?: boolean }).authorizeRecovery) {
+            expect(args).toEqual({ rid: 18, reservation: 31 });
+            order.push("ACK");
+            return outcome === "accepted";
+          }
+          expect(args).toEqual({
+            rid: 18,
+            reservation: 31,
+            authorizeRecovery: true,
+            observed: null,
+          });
+          order.push("authorize");
+          return true;
+        case "end_composer_preference_write":
+          order.push("release");
+          break;
+      }
+    });
+    let acceptPut!: (
+      receipt: Awaited<ReturnType<PreferencesApi["updatePreferencesRaw"]>>,
+    ) => void;
+    let rejectPut!: (error: Error) => void;
+    const read = vi
+      .spyOn(PreferencesApi.prototype, "getPreferences")
+      .mockImplementation(async () => {
+        order.push("GET");
+        return [
+          { userId, category: "emoji", name: "emoji_skintone", value: "1F3FB" },
+        ];
+      });
+    const put = vi
+      .spyOn(PreferencesApi.prototype, "updatePreferencesRaw")
+      .mockImplementation(
+        () =>
+          new Promise((resolve, reject) => {
+            order.push("PUT");
+            acceptPut = resolve;
+            rejectPut = reject;
+          }),
+      );
+    const owner = await openAccountRestConnection(
+      "https://chat.example.test/mm",
+      userId,
+    );
+    try {
+      await expect(owner.refreshComposerPreferences()).resolves.toMatchObject({
+        emojiTone: "1F3FB",
+      });
+      await vi.waitFor(() =>
+        expect(order).toEqual([
+          "reserve",
+          "GET",
+          "publish",
+          "authorize",
+          "PUT",
+        ]),
+      );
+      if (outcome === "lost")
+        rejectPut(new TypeError("Lost scheduling preference response"));
+      else
+        acceptPut({
+          raw: Response.json({ status: "OK" }),
+          value: async () => ({ status: "OK" }),
+        });
+      await vi.waitFor(() => expect(order.at(-1)).toBe("release"));
+      expect(order.slice(5)).toEqual(
+        outcome === "lost"
+          ? ["release"]
+          : outcome === "accepted"
+            ? ["ACK", "release"]
+            : ["ACK", "GET", "publish", "release"],
+      );
+      expect(put).toHaveBeenCalledOnce();
+      expect(read).toHaveBeenCalledTimes(outcome === "overtaken" ? 2 : 1);
+    } finally {
+      await owner.close();
+      put.mockRestore();
+      read.mockRestore();
+    }
+  },
+);
 
 test("a cancelled or mismatched signed composer preferences response cannot publish defaults", async () => {
   const userId = "a".repeat(26);
@@ -3605,7 +4100,10 @@ test("a cancelled or mismatched signed composer preferences response cannot publ
       },
     ]);
   try {
-    ipc.mockResolvedValueOnce(26).mockResolvedValueOnce(undefined);
+    ipc
+      .mockResolvedValueOnce(26)
+      .mockResolvedValueOnce("superseded")
+      .mockResolvedValueOnce(undefined);
     const stopped = Error("Permission context changed");
     const pending = owner
       .refreshComposerPreferences(cancellation.signal)
@@ -3614,12 +4112,23 @@ test("a cancelled or mismatched signed composer preferences response cannot publ
     cancellation.abort(stopped);
     rejectRead();
     expect(await pending).toBe(stopped);
-    ipc.mockResolvedValueOnce(27).mockResolvedValueOnce(undefined);
+    ipc
+      .mockResolvedValueOnce(27)
+      .mockResolvedValueOnce("superseded")
+      .mockResolvedValueOnce(undefined);
     await expect(owner.refreshComposerPreferences()).rejects.toThrow();
     expect(ipc.mock.calls.slice(1)).toEqual([
       ["begin_composer_preferences_read", { rid: 18 }],
+      [
+        "begin_composer_preference_write",
+        { rid: 18, change: { kind: "recoverRecentSchedule" } },
+      ],
       ["cancel_composer_preferences_read", { rid: 18, load: 26 }],
       ["begin_composer_preferences_read", { rid: 18 }],
+      [
+        "begin_composer_preference_write",
+        { rid: 18, change: { kind: "recoverRecentSchedule" } },
+      ],
       ["cancel_composer_preferences_read", { rid: 18, load: 27 }],
     ]);
   } finally {
@@ -3637,6 +4146,7 @@ test("the signed composer reader rejects an abort during native publication even
   ipc
     .mockResolvedValueOnce(18)
     .mockResolvedValueOnce(26)
+    .mockResolvedValueOnce("superseded")
     .mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -3675,5 +4185,101 @@ test("the signed composer reader rejects an abort during native publication even
     expect(read).toHaveBeenCalledOnce();
   } finally {
     read.mockRestore();
+  }
+});
+
+test("publishes a complete profile batch against the requested ID scope, independently of username hints", async () => {
+  const id = "a".repeat(26);
+  const query = { ids: [id], usernames: ["requested-name"] };
+  ipc
+    .mockResolvedValueOnce(9)
+    .mockResolvedValueOnce(33)
+    .mockResolvedValueOnce({ profiles: [], visibility: {} })
+    .mockResolvedValueOnce(34)
+    .mockResolvedValueOnce({ profiles: [], visibility: {} });
+  const read = vi
+    .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+    .mockResolvedValue({
+      raw: new Response(),
+      value: async () => [],
+    });
+  const readNames = vi
+    .spyOn(UsersApi.prototype, "getUsersByUsernamesRaw")
+    .mockResolvedValue({
+      raw: new Response(),
+      value: async () => [],
+    });
+  try {
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "u".repeat(26),
+    );
+    await expect(account.refreshSavedProfiles(query)).resolves.toEqual([]);
+    expect(ipc.mock.calls.slice(1)).toEqual([
+      ["begin_channel_profile_load", { rid: 9, ids: [id] }],
+      ["store_channel_profiles", { rid: 9, load: 33, profiles: [] }],
+      ["begin_channel_profile_load", { rid: 9, ids: [] }],
+      ["store_channel_profiles", { rid: 9, load: 34, profiles: [] }],
+    ]);
+  } finally {
+    read.mockRestore();
+    readNames.mockRestore();
+  }
+});
+
+test("only a committed signed username or an exact omission reaches the alias observer", async () => {
+  const accountId = "a".repeat(26);
+  const person = { id: "p".repeat(26), username: "previous", updateAt: 4 };
+  const next = {
+    ...channelProfile({ ...person, username: "current", updateAt: 5 }),
+    nameObservation: "12",
+  };
+  const afterCancellation = {
+    ...channelProfile(person),
+    nameObservation: "13",
+  };
+  const lookup = vi.spyOn(UsersApi.prototype, "getUsersByUsernamesRaw");
+  const observe = vi.fn();
+  const controller = new AbortController();
+  const query = { ids: [], usernames: ["previous", "absent"] };
+  const retired = new Error("switched account");
+  ipc.mockResolvedValueOnce(9);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    accountId,
+  );
+  lookup.mockImplementation(async () => ({
+    raw: new Response(),
+    value: async () => [person],
+  }));
+  try {
+    ipc.mockResolvedValueOnce(10).mockResolvedValueOnce({
+      profiles: [next],
+      visibility: { [next.id]: { grantedThrough: "12", deniedThrough: "0" } },
+    });
+    await expect(
+      account.refreshSavedProfiles(query, controller.signal, observe),
+    ).resolves.toEqual([next]);
+    expect(observe).toHaveBeenCalledExactlyOnceWith(
+      new Map([["absent", null]]),
+    );
+    observe.mockClear();
+    ipc.mockResolvedValueOnce(11).mockImplementationOnce(async () => {
+      controller.abort(retired);
+      return {
+        profiles: [afterCancellation],
+        visibility: {
+          [person.id]: { grantedThrough: "13", deniedThrough: "0" },
+        },
+      };
+    });
+    await expect(
+      account.refreshSavedProfiles(query, controller.signal, observe),
+    ).rejects.toBe(retired);
+    expect(observe).not.toHaveBeenCalled();
+  } finally {
+    lookup.mockRestore();
+    ipc.mockResolvedValueOnce(undefined);
+    await account.close();
   }
 });

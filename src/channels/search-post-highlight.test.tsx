@@ -31,3 +31,67 @@ test("highlights the loaded result across inline Markdown while leaving links an
   expect(ranges[1].startContainer.parentElement?.tagName).toBe("A");
   expect(body.innerHTML).toBe(before);
 });
+
+test("highlights a resolved name when the search matches its authored login", () => {
+  const { getByRole } = render(
+    <section aria-label="Published test result">
+      <p>
+        Check{" "}
+        <button type="button">
+          <bdi data-mention-literal="@vera">@Вера Ледовая</bdi>
+        </button>
+        , please.
+      </p>
+      <button type="button">@vera</button>
+    </section>,
+  );
+  const body = getByRole("region", { name: "Published test result" });
+  expect(
+    searchPostRanges(body, /vera/gu).map((range) => range.toString()),
+  ).toEqual(["@Вера Ледовая"]);
+  expect(
+    searchPostRanges(body, /check @vera, please/giu).map((range) =>
+      range.toString(),
+    ),
+  ).toEqual(["Check @Вера Ледовая, please"]);
+});
+
+test("keeps the authored match after a compact table mention resolves to a display name", () => {
+  const { getByRole, rerender } = render(
+    <table>
+      <tbody>
+        <tr>
+          <td>@vera</td>
+        </tr>
+      </tbody>
+    </table>,
+  );
+  const table = getByRole("table");
+  const pattern = searchResultPatterns("vera").post(undefined);
+  if (!pattern) throw Error("Missing search match");
+  expect(
+    searchPostRanges(table, pattern).map((range) => range.toString()),
+  ).toEqual(["vera"]);
+  rerender(
+    <table>
+      <tbody>
+        <tr>
+          <td>
+            <span className="published-mention" data-kind="person">
+              <bdi
+                data-mention-literal="@vera"
+                data-copy-mention-display="@Aria North"
+              >
+                @Aria North
+              </bdi>
+            </span>
+          </td>
+        </tr>
+      </tbody>
+    </table>,
+  );
+  expect(
+    searchPostRanges(table, pattern).map((range) => range.toString()),
+  ).toEqual(["@Aria North"]);
+  expect(getByRole("cell").querySelector("button")).toBeNull();
+});

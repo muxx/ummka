@@ -147,9 +147,32 @@
 .published-post a:focus-visible {
   border-radius: 2px;
 }
+.published-post .published-mention {
+  padding: 0 2px;
+  color: var(--accent);
+  background: var(--accent-tint);
+  border-radius: 4px;
+}
+.published-post button.published-mention {
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+  user-select: text;
+  text-underline-offset: 0.14em;
+}
+.published-post .published-mention[data-self] {
+  font-weight: 600;
+}
+.published-post button.published-mention:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
 @media (forced-colors: active) {
-  .published-post a:any-link {
+  .published-post a:any-link,
+  .published-post button.published-mention {
     color: LinkText;
+  }
+  .published-post button.published-mention[data-self] {
+    outline: 1px solid LinkText;
   }
 }
 

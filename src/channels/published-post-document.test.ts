@@ -1,12 +1,34 @@
 import { afterEach, expect, test, vi } from "vitest";
 import * as markdown from "../mattermost/post-markdown-lexer.ts";
 import { composerPostMentions } from "./composer-mentions.ts";
-import { publishedPostDocument } from "./published-post-document.ts";
+import {
+  publishedHeadingDocument,
+  publishedPostDocument,
+} from "./published-post-document.ts";
 
 const text = (value: string) => ({ kind: "text", text: value });
 const paragraph = (...children: unknown[]) => ({ kind: "paragraph", children });
 const doc = (message: string) => publishedPostDocument({ message });
 afterEach(() => vi.restoreAllMocks());
+
+test("full-width punctuation delimits heading URLs without cutting balanced groups", () => {
+  const grouped = "https://example.test/area((甲，乙))";
+  const other = "https://example.test/next";
+  expect(publishedHeadingDocument(`${grouped}。${other}！`)).toEqual([
+    {
+      kind: "linkLabel",
+      target: { kind: "web", href: new URL(grouped).href },
+      children: [text(grouped)],
+    },
+    text("。"),
+    {
+      kind: "linkLabel",
+      target: { kind: "web", href: other },
+      children: [text(other)],
+    },
+    text("！"),
+  ]);
+});
 
 test("uses the published display string, including empty, without touching its edit source", () => {
   for (const message of ["", "Shown 🐻‍❄️"]) {
@@ -91,6 +113,72 @@ test("preserves block hierarchy, list numbering, tasks and the distinct code blo
 test("decodes each complete character reference once, including HTML replacement code points", () => {
   expect(doc("&#128; &#x80; &#0; &#38;amp; &amp;amp;")).toEqual([
     paragraph(text("€ € � &amp; &amp;")),
+  ]);
+});
+
+test("recognizes only authored mentions in the published Markdown text", () => {
+  const mention = (literal: string) => ({
+    kind: "mention",
+    handle: literal.slice(1).toLowerCase(),
+    text: literal,
+  });
+  expect(
+    doc(
+      "(**@Vera**), @ops.queue... @all: @build:remote! " +
+        "mail@example.test admin@host \\@escaped &#64;entity `@code` " +
+        "[@linked](https://example.test/@target)\n\n```\n@block\n```",
+    ),
+  ).toEqual([
+    paragraph(
+      text("("),
+      { kind: "strong", children: [mention("@Vera")] },
+      text("), "),
+      mention("@ops.queue..."),
+      text(" "),
+      mention("@all"),
+      text(": "),
+      mention("@build:remote"),
+      text("! "),
+      {
+        kind: "linkLabel",
+        target: { kind: "mail", href: "mailto:mail@example.test" },
+        children: [text("mail@example.test")],
+      },
+      text(" admin@host @escaped @entity "),
+      { kind: "code", text: "@code" },
+      text(" "),
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: "https://example.test/@target" },
+        children: [text("@linked")],
+      },
+    ),
+    { kind: "codeBlock", language: null, text: "@block" },
+  ]);
+});
+
+test("keeps authored HTML anchor labels and code literal", () => {
+  const message =
+    '<a href="https://example.test">@vera</a> <code>@build</code>';
+  expect(doc(message)).toEqual([paragraph(text(message))]);
+});
+
+test("keeps decoded characters from creating an email action or changing the mention target", () => {
+  const authored =
+    "mail&#115;@example.test mail&#95;@example.test @ver&#97; @ver&period;team @vera&#58;org &#64;encoded";
+  expect(doc(authored)).toEqual([
+    paragraph(
+      text(
+        "mails@example.test mail_@example.test @vera @ver.team @vera:org @encoded",
+      ),
+    ),
+  ]);
+  expect(doc("(@vera&#46;) &amp; after")).toEqual([
+    paragraph(
+      text("("),
+      { kind: "mention", handle: "vera", text: "@vera" },
+      text(".) & after"),
+    ),
   ]);
 });
 
@@ -203,8 +291,14 @@ test("lexes once per projection and skips parsing outgoing text without a mentio
   composerPostMentions(message);
   expect(lex).toHaveBeenCalledExactlyOnceWith(message);
   lex.mockClear();
-  doc(message);
-  expect(lex).toHaveBeenCalledExactlyOnceWith(message, undefined);
+  const post = { message };
+  const display = publishedPostDocument(post);
+  expect(lex).toHaveBeenCalledExactlyOnceWith(message, "channels");
+  lex.mockClear();
+  publishedPostDocument(post, "notification");
+  expect(lex).toHaveBeenCalledExactlyOnceWith(message, "notification");
+  expect(publishedPostDocument(post)).toBe(display);
+  expect(lex).toHaveBeenCalledTimes(1);
 });
 
 test.each([

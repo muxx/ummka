@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import expected from "../../contracts/mattermost/fixtures/channel-post-changes.json";
 import windowPage from "../../contracts/mattermost/fixtures/channel-window-page.json";
+import teamSlugs from "../../contracts/mattermost/fixtures/team-link-slugs.json";
 import { PostListFromJSON } from "../../vendor/mattermost/index.js";
 import { channelHistoryPage } from "./channel-history-page.ts";
 import {
@@ -8,6 +9,9 @@ import {
   channelPostChanges,
   mergePostObservation,
 } from "./channel-post-records.ts";
+import { parseChannelsLink } from "./channels-link.ts";
+import { assembleFocusedHistory } from "./focused-history.ts";
+import type { LocalPost } from "./local-history.ts";
 
 const channel = "c".repeat(26);
 const root = "r".repeat(26);
@@ -60,6 +64,239 @@ function decode(postRecord: object) {
   if (!row) throw Error("Missing decoded fixture post.");
   return row;
 }
+
+describe("delivered reminder targets", () => {
+  const target = "x".repeat(26);
+  const props = {
+    post_id: target,
+    team_name: "",
+    username: "fixture.author",
+    target_time: 1900000000,
+    unsafe_url: "https://unrelated.example.test",
+  };
+  const reminder = { ...post, type: "reminder", props };
+
+  const supplementaryParent = (observation: object) => {
+    const page = PostListFromJSON({
+      order: [reply],
+      posts: {
+        [reply]: {
+          ...post,
+          id: reply,
+          root_id: root,
+          create_at: 150,
+          update_at: 150,
+        },
+        [root]: observation,
+      },
+    });
+    return channelPostChanges(channel, page).find((row) => row.id === root);
+  };
+
+  it("takes the delivered reminder target from a complete parent accompanying a newer reply", () => {
+    expect(supplementaryParent(reminder)).toHaveProperty("reminderTarget", {
+      kind: "target",
+      postId: target,
+      teamName: "",
+      username: props.username,
+    });
+  });
+
+  it.each([undefined, {}, { post_id: target }, { team_name: "" }])(
+    "keeps a supplemental parent's confirmed target when its props are incomplete (%j)",
+    (partial) => {
+      const current = supplementaryParent(reminder);
+      const incoming = supplementaryParent({
+        ...reminder,
+        props: partial,
+        update_at: 124,
+      });
+      if (current?.kind !== "save" || incoming?.kind !== "save")
+        throw Error("Expected saved supplementary posts.");
+      expect(incoming).not.toHaveProperty("reminderTarget");
+      expect(
+        mergePostObservation(current, incoming, "refresh").reminderTarget,
+      ).toEqual(current.reminderTarget);
+    },
+  );
+
+  it("recognizes explicitly invalid coordinates on a supplemental parent", () => {
+    expect(
+      supplementaryParent({ ...reminder, props: { ...props, post_id: root } }),
+    ).toHaveProperty("reminderTarget", { kind: "unavailable" });
+  });
+  it("uses the same named team addresses as the link router", () => {
+    const base = "https://chat.example.test/mm";
+    for (const [names, valid] of [
+      [teamSlugs.allowed, true],
+      [teamSlugs.rejected, false],
+    ] as const) {
+      for (const teamName of names) {
+        const path = `${base}/${encodeURIComponent(teamName)}/pl/${target}`;
+        const route = parseChannelsLink(base, path);
+        expect(route?.team === teamName, teamName).toBe(valid);
+        const row = changes({
+          [root]: { ...reminder, props: { ...props, team_name: teamName } },
+        })[0];
+        expect(row).toHaveProperty(
+          "reminderTarget",
+          valid
+            ? {
+                kind: "target",
+                postId: target,
+                teamName,
+                username: props.username,
+              }
+            : { kind: "unavailable" },
+        );
+      }
+    }
+    expect(
+      parseChannelsLink(base, `${base}/_redirect/pl/${target}`),
+    ).toMatchObject({
+      kind: "permalink",
+      team: null,
+    });
+    expect(parseChannelsLink(base, `${base}//pl/${target}`)).toBeNull();
+    expect(changes({ [root]: reminder })[0]).toHaveProperty(
+      "reminderTarget.teamName",
+      "",
+    );
+  });
+
+  it.each(["", "winter", "legacy__team"])(
+    "keeps only the target from a complete reminder (%j)",
+    (teamName) => {
+      const wire = { ...reminder, props: { ...props, team_name: teamName } };
+      expect(changes({ [root]: wire })[0]).toMatchObject({
+        kind: "save",
+        message: post.message,
+        messageSource: post.message_source,
+      });
+      expect(changes({ [root]: wire })[0]).toHaveProperty("reminderTarget", {
+        kind: "target",
+        postId: target,
+        teamName,
+        username: "fixture.author",
+      });
+    },
+  );
+
+  it.each([
+    undefined,
+    { ...props, post_id: "missing" },
+    { ...props, post_id: root },
+    { ...props, team_name: null },
+    { ...props, team_name: "winter/../../spring" },
+    { ...props, team_name: "c".repeat(65) },
+  ])(
+    "keeps a valid post visible when its target is invalid (%j)",
+    (invalid) => {
+      expect(
+        changes({ [root]: { ...reminder, props: invalid } })[0],
+      ).toMatchObject({
+        kind: "save",
+        type: "reminder",
+        message: post.message,
+        reminderTarget: { kind: "unavailable" },
+      });
+    },
+  );
+
+  it.each([
+    { targetVersion: 110, partialVersion: 124, completeFirst: true },
+    { targetVersion: 110, partialVersion: 124, completeFirst: false },
+    { targetVersion: 124, partialVersion: 124, completeFirst: true },
+    { targetVersion: 124, partialVersion: 124, completeFirst: false },
+  ])(
+    "assembles a reminder target only at its source revision ($targetVersion, $partialVersion, first=$completeFirst)",
+    ({ targetVersion, partialVersion, completeFirst }) => {
+      const neighbor = (id: string, version: number, fields: object) =>
+        PostListFromJSON({
+          order: [id],
+          posts: {
+            [id]: { ...post, id, root_id: root },
+            [root]: { ...reminder, update_at: version, props: fields },
+          },
+        });
+      const anchor = "k".repeat(26);
+      const complete = neighbor("n".repeat(26), targetVersion, props);
+      const partial = neighbor("o".repeat(26), partialVersion, {});
+      const result = assembleFocusedHistory({
+        channelId: channel,
+        collapsedThreads: false,
+        anchorId: anchor,
+        after: completeFirst ? complete : partial,
+        before: completeFirst ? partial : complete,
+        thread: PostListFromJSON({
+          order: [anchor],
+          posts: { [anchor]: { ...post, id: anchor } },
+        }),
+      });
+      const saved = result.changes.find((row) => row.id === root);
+      expect(saved).toMatchObject({ kind: "save", updateAt: partialVersion });
+      if (saved?.kind !== "save") throw Error("Missing supplementary parent");
+      expect(saved.reminderTarget).toEqual(
+        targetVersion === partialVersion
+          ? {
+              kind: "target",
+              postId: target,
+              teamName: "",
+              username: "fixture.author",
+            }
+          : undefined,
+      );
+    },
+  );
+
+  it("omits an invalid optional username and ignores other types and deleted posts", () => {
+    const wire = { ...reminder, props: { ...props, username: "invalid name" } };
+    expect(changes({ [root]: wire })[0]).toHaveProperty("reminderTarget", {
+      kind: "target",
+      postId: target,
+      teamName: "",
+    });
+    expect(changes({ [root]: { ...wire, type: "" } })[0]).not.toHaveProperty(
+      "reminderTarget",
+    );
+    expect(changes({ [root]: { ...wire, delete_at: 120 } })[0]).toEqual({
+      kind: "remove",
+      id: root,
+      channelId: channel,
+    });
+  });
+
+  it("keeps a confirmed target through partial and stale observations for the same type", () => {
+    const [confirmed] = changes({ [root]: reminder });
+    const partial = channelPostChange(
+      channel,
+      root,
+      decode({ ...reminder, props: {} }),
+    );
+    const stale = changes({
+      [root]: { ...reminder, props: {}, update_at: 109 },
+    })[0];
+    const ordinary = changes({
+      [root]: { ...reminder, type: "", update_at: 111 },
+    })[0];
+    if (
+      confirmed.kind !== "save" ||
+      partial.kind !== "save" ||
+      stale.kind !== "save" ||
+      ordinary.kind !== "save"
+    )
+      throw Error("Expected saved rows");
+    expect(partial).not.toHaveProperty("reminderTarget");
+    expect(mergePostObservation(confirmed, partial, "refresh")).toHaveProperty(
+      "reminderTarget",
+      confirmed.reminderTarget,
+    );
+    expect(mergePostObservation(confirmed, stale, "refresh")).toBe(confirmed);
+    expect(
+      mergePostObservation(confirmed, ordinary, "refresh").reminderTarget,
+    ).toBeUndefined();
+  });
+});
 
 describe("reactions from channel history", () => {
   it("keeps separate active rows for two users who chose the same emoji", () => {
@@ -463,5 +700,64 @@ describe("channel post records", () => {
         changes({ [root]: post, [reply]: { ...post, id: reply, ...broken } }),
       ).toThrow(TypeError);
     }
+  });
+});
+
+it("a later publication with an older commit cannot restore a retired reminder", () => {
+  const unavailable: Pick<
+    LocalPost,
+    "type" | "updateAt" | "reminderTarget" | "reminderObservation"
+  > = {
+    type: "reminder",
+    updateAt: 123,
+    reminderTarget: { kind: "unavailable" as const },
+    reminderObservation: "9007199254740993",
+  };
+  const target = {
+    kind: "target" as const,
+    postId: "x".repeat(26),
+    teamName: "north",
+  };
+  const late = {
+    ...unavailable,
+    updateAt: 124,
+    reminderTarget: target,
+    reminderObservation: "9007199254740992",
+  };
+  const newerTarget = { ...late, reminderUpdateAt: 124 };
+  const oldTarget = { ...unavailable, reminderUpdateAt: 123 };
+  for (const [first, second] of [
+    [oldTarget, newerTarget],
+    [newerTarget, oldTarget],
+  ]) {
+    expect(mergePostObservation(first, second, "refresh")).toMatchObject({
+      reminderTarget: target,
+      reminderUpdateAt: 124,
+      reminderObservation: late.reminderObservation,
+    });
+  }
+  const preserved = mergePostObservation(unavailable, late, "refresh");
+  expect(preserved).toMatchObject({
+    updateAt: 124,
+    reminderTarget: unavailable.reminderTarget,
+    reminderObservation: unavailable.reminderObservation,
+  });
+  expect(
+    mergePostObservation(
+      preserved,
+      { ...late, reminderObservation: undefined },
+      "refresh",
+    ),
+  ).toEqual(preserved);
+  expect(
+    mergePostObservation(
+      preserved,
+      { ...late, updateAt: 122, reminderObservation: "9007199254740994" },
+      "refresh",
+    ),
+  ).toMatchObject({
+    updateAt: 124,
+    reminderTarget: target,
+    reminderObservation: "9007199254740994",
   });
 });

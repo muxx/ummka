@@ -10,7 +10,10 @@ const textBlock =
   "address, blockquote, div, h1, h2, h3, h4, h5, h6, li, p, pre, td, th";
 
 export function searchPostRanges(body: HTMLElement, pattern: RegExp) {
-  const groups: { text: string; nodes: { node: Text; end: number }[] }[] = [];
+  const groups: {
+    text: string;
+    nodes: { node: Text; end: number; mention: boolean }[];
+  }[] = [];
   const walker = document.createTreeWalker(
     body,
     NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
@@ -26,7 +29,13 @@ export function searchPostRanges(body: HTMLElement, pattern: RegExp) {
     const node = walker.currentNode as Text;
     if (!node.data.length) continue;
     const element = node.parentElement;
-    if (element?.closest("button, [hidden], [aria-hidden=true]")) {
+    const button = element?.closest("button");
+    const literal = element?.closest<HTMLElement>("bdi[data-mention-literal]")
+      ?.dataset.mentionLiteral;
+    if (
+      element?.closest("[hidden], [aria-hidden=true]") ||
+      (button && literal === undefined)
+    ) {
       group = undefined;
       continue;
     }
@@ -36,8 +45,12 @@ export function searchPostRanges(body: HTMLElement, pattern: RegExp) {
       groups.push(group);
       previous = block;
     }
-    group.text += node.data;
-    group.nodes.push({ node, end: group.text.length });
+    group.text += literal ?? node.data;
+    group.nodes.push({
+      node,
+      end: group.text.length,
+      mention: literal !== undefined,
+    });
   }
   const ranges: Range[] = [];
   for (const { text, nodes } of groups) {
@@ -50,8 +63,16 @@ export function searchPostRanges(body: HTMLElement, pattern: RegExp) {
       end = Math.max(start, end);
       while (nodes[end].end < through) end++;
       const range = document.createRange();
-      range.setStart(nodes[start].node, from - (nodes[start - 1]?.end ?? 0));
-      range.setEnd(nodes[end].node, through - (nodes[end - 1]?.end ?? 0));
+      range.setStart(
+        nodes[start].node,
+        nodes[start].mention ? 0 : from - (nodes[start - 1]?.end ?? 0),
+      );
+      range.setEnd(
+        nodes[end].node,
+        nodes[end].mention
+          ? nodes[end].node.length
+          : through - (nodes[end - 1]?.end ?? 0),
+      );
       ranges.push(range);
     }
   }

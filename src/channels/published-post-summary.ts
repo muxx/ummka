@@ -1,5 +1,15 @@
-import type { CardExcerptSource } from "../mattermost/integration-cards.ts";
-import { publishedPostDocument } from "./published-post-document.ts";
+import type {
+  CardExcerptSource,
+  IntegrationCard,
+} from "../mattermost/integration-cards.ts";
+import { publishedLinkTarget } from "./published-link-target.ts";
+import {
+  hasPublishedMessage,
+  type PublishedInline,
+  publishedHeadingDocument,
+  publishedInlineText,
+  publishedPostDocument,
+} from "./published-post-document.ts";
 import {
   compactPostText,
   publishedPostExcerpt,
@@ -11,16 +21,24 @@ type Inline = Extract<
   { kind: "paragraph" }
 >["children"][number];
 
-function hasImage(node: Inline): boolean {
+function hasInlineStructure(node: Inline): boolean {
   return (
+    node.kind === "code" ||
     node.kind === "imageDescription" ||
-    ("children" in node && node.children.some(hasImage))
+    ("children" in node && node.children.some(hasInlineStructure))
+  );
+}
+
+export function hasVisibleParagraph(children: readonly Inline[]) {
+  return (
+    children.some(hasInlineStructure) ||
+    Boolean(publishedInlineText(children).trim())
   );
 }
 
 function hasNonTextContent(block: Document[number]): boolean {
   if (block.kind === "quote") return block.blocks.some(hasNonTextContent);
-  if ("children" in block) return block.children.some(hasImage);
+  if ("children" in block) return block.children.some(hasInlineStructure);
   return (
     block.kind === "list" || block.kind === "rule" || block.kind === "table"
   );
@@ -31,8 +49,41 @@ const cardBodies = new WeakMap<
   { blocks: Document; excerpt: string; visible: boolean }
 >();
 
-export function integrationCardTitle(card: CardExcerptSource) {
-  return card.title?.trim() ?? "";
+export function integrationCardFields(card: IntegrationCard) {
+  const fields = card.fields
+    .filter((field) => field.title?.trim() || field.value?.trim())
+    .map((field) => ({
+      title: field.title ?? "",
+      blocks: field.value
+        ? publishedPostDocument({ message: field.value })
+        : [],
+      short: field.short,
+      paired: false,
+    }));
+  for (let i = 0; i + 1 < fields.length; i++) {
+    if (fields[i].short && fields[i + 1].short) {
+      fields[i].paired = true;
+      fields[++i].paired = true;
+    }
+  }
+  return fields;
+}
+
+export function integrationCardHeading(card: CardExcerptSource) {
+  const source = card.title?.trim() ?? "";
+  const target = publishedLinkTarget(card.titleLink ?? "");
+  const nodes: PublishedInline[] = !source
+    ? []
+    : target
+      ? [
+          {
+            kind: "linkLabel",
+            target,
+            children: [{ kind: "text", text: source }],
+          },
+        ]
+      : publishedHeadingDocument(source);
+  return { nodes, text: publishedInlineText(nodes).trim() };
 }
 
 export function integrationCardBody(card: CardExcerptSource) {
@@ -49,28 +100,25 @@ export function integrationCardBody(card: CardExcerptSource) {
   return body;
 }
 
-export function publishedPostPreview({
-  message,
-  cards,
-}: {
+export function publishedPostPreview(post: {
   message?: string;
   cards?: readonly CardExcerptSource[];
 }) {
-  if (message?.trim()) {
-    const blocks = publishedPostDocument({ message });
+  if (hasPublishedMessage(post) && post.message.trim()) {
+    const blocks = publishedPostDocument(post);
     // A visible structure can take precedence without having a text excerpt.
     if (blocks.length) return compactPostText(blocks);
   }
   const blocks: Document = [];
-  for (const card of cards ?? []) {
-    const title = integrationCardTitle(card);
+  for (const card of post.cards ?? []) {
+    const title = integrationCardHeading(card).text;
     if (title) blocks.push({ kind: "literal", text: title });
     else {
       const body = integrationCardBody(card);
       if (body.excerpt) blocks.push(...body.blocks);
     }
   }
-  const preview = compactPostText(blocks);
+  const preview = compactPostText(blocks, { mentions: "literal" });
   return preview.text ? preview : undefined;
 }
 

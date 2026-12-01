@@ -225,6 +225,7 @@ test("a visible profile reserves its observation before the exact GET and return
   const pending = account.refreshVisiblePerson(id);
   expect(invoke).toHaveBeenLastCalledWith("begin_channel_profile_load", {
     rid: 12,
+    exactId: id,
   });
   expect(getUser).not.toHaveBeenCalled();
   ticket.resolve(42);
@@ -238,7 +239,10 @@ test("a visible profile reserves its observation before the exact GET and return
     }),
   );
   const accepted = { ...known, updateAt: 10, nameObservation: "43" };
-  store.resolve([accepted]);
+  store.resolve({
+    profiles: [accepted],
+    visibility: { [id]: { grantedThrough: "43", deniedThrough: "0" } },
+  });
   await expect(pending).resolves.toBe(accepted);
   expect(fetchApi).toHaveBeenCalledExactlyOnceWith(
     `${basePath}/api/v4/users/${id}`,
@@ -251,8 +255,34 @@ test("a visible profile reserves its observation before the exact GET and return
   ]);
 });
 
-test.each([403, 404, "wrong identity"] as const)(
-  "an exact visible profile %s discards its observation without storing rows",
+test.each([403, 404] as const)(
+  "an exact visible profile %s records only the requested identity as unavailable",
+  async (status) => {
+    const { users, fetchApi } = fixture({ id: "different-error" }, status);
+    const wire = users.getUserRaw.bind(users);
+    vi.spyOn(UsersApi.prototype, "getUserRaw").mockImplementation(wire);
+    vi.mocked(invoke)
+      .mockResolvedValueOnce(12)
+      .mockResolvedValueOnce(42)
+      .mockResolvedValueOnce({
+        profiles: [],
+        visibility: { [id]: { grantedThrough: "0", deniedThrough: "43" } },
+      });
+    const account = await openAccountRestConnection(basePath, id);
+    await expect(account.refreshVisiblePerson(id)).resolves.toBeNull();
+    expect(fetchApi).toHaveBeenCalledExactlyOnceWith(
+      `${basePath}/api/v4/users/${id}`,
+      expect.objectContaining({ method: "GET" }),
+    );
+    expect(vi.mocked(invoke).mock.calls.slice(1)).toEqual([
+      ["begin_channel_profile_load", { rid: 12, exactId: id }],
+      ["store_channel_profiles", { rid: 12, load: 42, profiles: [] }],
+    ]);
+  },
+);
+
+test.each([500, "wrong identity"] as const)(
+  "an exact visible profile %s discards its observation without treating it as a denial",
   async (status) => {
     const { users, fetchApi } = fixture(
       { ...row, id: "b".repeat(26) },
@@ -262,13 +292,12 @@ test.each([403, 404, "wrong identity"] as const)(
     vi.spyOn(UsersApi.prototype, "getUserRaw").mockImplementation(wire);
     vi.mocked(invoke).mockResolvedValueOnce(12).mockResolvedValueOnce(42);
     const account = await openAccountRestConnection(basePath, id);
-    const pending = account.refreshVisiblePerson(id);
-    if (status === "wrong identity")
-      await expect(pending).rejects.toThrow(TypeError);
-    else await expect(pending).resolves.toBeNull();
+    await expect(account.refreshVisiblePerson(id)).rejects.toThrow(
+      status === "wrong identity" ? TypeError : ResponseError,
+    );
     expect(fetchApi).toHaveBeenCalledOnce();
     expect(vi.mocked(invoke).mock.calls.slice(1)).toEqual([
-      ["begin_channel_profile_load", { rid: 12 }],
+      ["begin_channel_profile_load", { rid: 12, exactId: id }],
       ["cancel_channel_profile_load", { rid: 12, load: 42 }],
     ]);
   },
@@ -306,7 +335,7 @@ test.each(["source closure", "account switch", "sign-out"] as const)(
       owner === "source closure" ? "source closed" : "cancelled",
     );
     expect(vi.mocked(invoke).mock.calls.slice(1)).toEqual([
-      ["begin_channel_profile_load", { rid: 12 }],
+      ["begin_channel_profile_load", { rid: 12, exactId: id }],
       ...(owner === "source closure"
         ? []
         : [
@@ -378,6 +407,10 @@ test.each(["close", "abort"] as const)(
           return 123;
         case "read_saved_profiles":
           return saved();
+        case "begin_channel_profile_load":
+          return 42;
+        case "cancel_channel_profile_load":
+          return;
         case "close_rest_connection":
           closed = true;
           return;
@@ -408,8 +441,48 @@ test.each(["close", "abort"] as const)(
     expect(ipc.mock.calls.map(([command]) => command)).toEqual([
       "open_rest_connection",
       "read_saved_profiles",
+      "begin_channel_profile_load",
       ...(action === "close" ? ["close_rest_connection"] : []),
+      "cancel_channel_profile_load",
     ]);
     if (action === "abort") await account.close();
+  },
+);
+
+test.each(["user-id", "username"] as const)(
+  "a direct-conversation link resolved by %s durably records the exact refusal",
+  async (kind) => {
+    const { users, fetchApi } = fixture({}, 403);
+    const wire = users.getUserRaw.bind(users);
+    vi.spyOn(UsersApi.prototype, "getUserRaw").mockImplementation(wire);
+    const native = vi.mocked(invoke);
+    native.mockResolvedValueOnce(12);
+    if (kind === "username") native.mockResolvedValueOnce(await saved());
+    native.mockResolvedValueOnce(42).mockResolvedValueOnce({
+      profiles: [],
+      visibility: { [id]: { grantedThrough: "0", deniedThrough: "43" } },
+    });
+    const account = await openAccountRestConnection(basePath, id);
+    await expect(
+      account.readConversationRecipient(
+        kind === "user-id" ? { kind, id } : { kind, name },
+      ),
+    ).resolves.toBeNull();
+    expect(fetchApi).toHaveBeenCalledExactlyOnceWith(
+      `${basePath}/api/v4/users/${id}`,
+      expect.objectContaining({ method: "GET" }),
+    );
+    expect(native.mock.calls.slice(1)).toEqual([
+      ...(kind === "username"
+        ? [
+            [
+              "read_saved_profiles",
+              { rid: 12, query: { ids: [], usernames: [name] } },
+            ],
+          ]
+        : []),
+      ["begin_channel_profile_load", { rid: 12, exactId: id }],
+      ["store_channel_profiles", { rid: 12, load: 42, profiles: [] }],
+    ]);
   },
 );

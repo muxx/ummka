@@ -166,7 +166,7 @@ export function ComposerFormatRow({ language, tools, disabled }: Props) {
         </button>
       ))}
       <span className="composer-markdown-help" data-tooltip={text.help}>
-        <PublishedPostLink target={markdownHelp}>
+        <PublishedPostLink target={markdownHelp} label={text.help}>
           <Icon name="help" />
           <span className="draft-announcement">{text.help}</span>
         </PublishedPostLink>
