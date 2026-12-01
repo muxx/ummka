@@ -1,0 +1,194 @@
+// @vitest-environment jsdom
+import { cleanup, render } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { hasExplicitGroupMessageMention } from "../mattermost/explicit-group-message-mentions.ts";
+import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
+import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
+
+beforeEach(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+test.each([
+  ["ordered-list code", "1) Notes\n    ~~~text\n    @me\n    ~~~", true],
+  [
+    "ordered-list continuation",
+    "10)  Notes\n    ~~~text\n    @me\n    ~~~",
+    false,
+  ],
+  ["unordered-list continuation", "- Notes\n      ~~~text\n      @me", false],
+  ["bare quote followed by indented code", ">\n    @me", true],
+  ["ordinary lazy quote", "> Notes\n    @me", false],
+  [
+    "a table after prose followed by code",
+    "Notes\nA | B\n--- | ---\n    @me",
+    true,
+  ],
+  [
+    "a table after prose with a visible cell",
+    "Notes\nA | B\n--- | ---\nC | @me",
+    false,
+  ],
+  [
+    "an unfinished fence displayed literally in an HTML block",
+    "<div>\n~~~text\n@me",
+    false,
+  ],
+  ["an unfinished fence after ordinary prose", "Notes\n~~~text\n@me", true],
+  [
+    "a bare marker after a nested quote",
+    "- Update\n  > Notes\n>\n    Please ask @me.",
+    true,
+  ],
+  [
+    "an unfinished fence inside a literal HTML list block",
+    "- <div>\n  ~~~text\n  @me",
+    false,
+  ],
+  ["a quote fence printed inside literal HTML", "<div>\n> ~~~\n> @me", false],
+  ["a list fence printed inside literal HTML", "<div>\n- ~~~\n  @me", false],
+  [
+    "reference syntax printed inside literal HTML",
+    "<div>\n> [r]: /jobs/@me",
+    false,
+  ],
+  [
+    "reference syntax in nested quote and list markers inside literal HTML",
+    "<section>\n- > [r]: /jobs/@me",
+    false,
+  ],
+  ["code after a quoted HTML tag", "> <div>\n    @me", true],
+  ["prose after a quoted HTML tag", "> <div>\n@me", false],
+  [
+    "a fence in a quote inside a list printed inside literal HTML",
+    "<div>\n- > ```text\n  > @me",
+    false,
+  ],
+  ["a real tilde fence in a quote", "> ~~~\n> @me", true],
+  ["a real tilde fence in a list", "- ~~~\n  @me", true],
+  ["a real fence in a quote inside a list", "- > ```text\n  > @me", true],
+  [
+    "a multiline address displayed inside ordinary list text",
+    "- Notes\n  [r]:\n    https://example.test/@me\n\n  [Read][r]",
+    false,
+  ],
+  ["code inside a quote", "> ```text\n> @me", true],
+  ["prose outside a quote", "> ```text\n> sample\n@me", false],
+  [
+    "two blank lines inside a tilde fence",
+    "- Example\n  ~~~text\n  sample\n\n\n  @me\n  ~~~",
+    true,
+  ],
+  [
+    "prose after a backtick fence containing two blank lines",
+    "- Example\n  ```text\n  sample\n\n\n  other\n  ```\n\nAsk @me",
+    false,
+  ],
+  [
+    "an address displayed in a lazy quote continuation",
+    "> [r]:\n  https://example.test/@me\n\n[Read][r]",
+    false,
+  ],
+  [
+    "reference syntax displayed after a nested quote",
+    "> > Intro\n> [r]: https://example.test/@me\n\n[Read][r]",
+    false,
+  ],
+  [
+    "reference syntax displayed in a table nested in a quoted list",
+    "> - Status | Owner\n>   --- | ---\n>   Ready | First\n>   [r]: /jobs/@me",
+    false,
+  ],
+])("matches the published boundary in %s", (_name, message, isCode) => {
+  const field = { value: message, short: false };
+  const card = { fields: [field] };
+  const body = render(
+    <PublishedPostBody message={message} locale="en" authorName="Example" />,
+  );
+  const attachment = render(
+    <PublishedPostCards cards={[card]} locale="en" authorName="Example" />,
+  );
+  for (const { container } of [body, attachment]) {
+    expect(container.textContent).toContain("@me");
+    const code = Array.from(container.querySelectorAll("pre code")).some(
+      (block) => block.textContent.includes("@me"),
+    );
+    expect(code).toBe(isCode);
+  }
+  const keys = [{ key: "@me" }];
+  expect(
+    hasExplicitGroupMessageMention({ message, props: {} }, keys, false),
+  ).toBe(!isCode);
+  expect(
+    hasExplicitGroupMessageMention(
+      { message: "", props: { attachments: [card] } },
+      keys,
+      false,
+    ),
+  ).toBe(!isCode);
+});
+
+test.each(["multiline", "quoted multiline", "quoted one line"])(
+  "a %s reference checks the label in both surfaces",
+  (kind) => {
+    const destination = "https://example.test/@me";
+    const definition = `[r]:\n  ${destination}\n\n[Read][r]`;
+    const message =
+      kind === "quoted one line"
+        ? `> [r]: ${destination}\n>\n> [Read][r]`
+        : kind === "quoted multiline"
+          ? definition
+              .split("\n")
+              .map((line) => `> ${line}`)
+              .join("\n")
+          : definition;
+    const card = { fields: [{ value: message, short: false }] };
+    const { container } = render(
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://example.test/", open: vi.fn() }}
+      >
+        <PublishedPostBody
+          message={message}
+          locale="en"
+          authorName="Reporter"
+        />
+        <PublishedPostCards cards={[card]} locale="en" authorName="Reporter" />
+      </PublishedLinkNavigation>,
+    );
+    const links = Array.from(container.querySelectorAll("a"));
+    expect(links.map((link) => [link.textContent, link.href])).toEqual([
+      ["Read", destination],
+      ["Read", destination],
+    ]);
+    expect(container.textContent).toBe("ReadRead");
+    const keys = [{ key: "@me" }];
+    for (const text of [message, message.replace("[Read]", "[Read @me]")]) {
+      const matchingCard = { fields: [{ value: text, short: false }] };
+      const expected = text !== message;
+      expect(
+        hasExplicitGroupMessageMention(
+          { message: text, props: {} },
+          keys,
+          false,
+        ),
+      ).toBe(expected);
+      expect(
+        hasExplicitGroupMessageMention(
+          { message: "", props: { attachments: [matchingCard] } },
+          keys,
+          false,
+        ),
+      ).toBe(expected);
+    }
+  },
+);
