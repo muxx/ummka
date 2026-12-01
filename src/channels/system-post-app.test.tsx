@@ -413,6 +413,50 @@ test.each([
   },
 );
 
+test("a cold link opens a peer already selected by another process during the old user lookup", async () => {
+  const inbox = deferred();
+  const lookupStarted = deferred();
+  const releaseLookup = deferred();
+  const native = vi.mocked(invoke);
+  const originalInvoke = native.getMockImplementation();
+  if (!originalInvoke) throw Error("Missing system-link fixture");
+  native.mockImplementation(async (command, args) => {
+    if (command === "pending_channels_link") await inbox.promise;
+    return originalInvoke(command, args);
+  });
+  const delivery = "peer-selected-during-account-lookup";
+  queue.push({ id: delivery, href: href(root.id, nested) });
+  vi.mocked(getCurrentAccountId).mockImplementation(async (url) => {
+    if (url === base) {
+      lookupStarted.resolve();
+      await releaseLookup.promise;
+    }
+    return sessions.get(url) ?? null;
+  });
+  const { getDeviceLaunchContext } = await vi.importActual<
+    typeof import("../mattermost/device-launch.ts")
+  >("../mattermost/device-launch.ts");
+  const { account } = fixture({ launch: getDeviceLaunchContext });
+  const open = vi.mocked(openAccountRestConnection);
+  try {
+    await lookupStarted.promise;
+    expect(open).not.toHaveBeenCalled();
+    selected = nested;
+    await act(async () => inbox.resolve());
+    await waitFor(() =>
+      expect(acks).toEqual([{ id: delivery, row: root.id, thread: false }]),
+    );
+    expect(open).toHaveBeenCalledExactlyOnceWith(nested, otherUser);
+    expect(
+      native.mock.calls.some(([cmd]) => cmd === "select_installation"),
+    ).toBe(false);
+  } finally {
+    await act(async () => releaseLookup.resolve());
+  }
+  expect(open).toHaveBeenCalledExactlyOnceWith(nested, otherUser);
+  expect(account.close).not.toHaveBeenCalled();
+});
+
 test.each(["replaced user", "replaced twice", "same user on another server"])(
   "a cold link rechecks the prepared account (%s)",
   async (change) => {

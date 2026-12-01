@@ -87,6 +87,7 @@ function EntryRoute({
   signedIn?: SignedInPresentation;
   threadReads: ThreadReadCoordination;
 }) {
+  const [preparingServer, setPreparingServer] = useState<string | null>();
   const [prepared, setPrepared] = useState<{
     launch: Launch | "failed";
     routed: boolean;
@@ -94,7 +95,9 @@ function EntryRoute({
   useEffect(() => {
     let active = true;
     let preparation: ReturnType<typeof prepareAccountConnection> | undefined;
-    getDeviceLaunchContext().then(
+    getDeviceLaunchContext((serverUrl) => {
+      if (active) setPreparingServer(serverUrl);
+    }).then(
       (result) => {
         if (!active) return;
         if (result.status === "ready") {
@@ -118,23 +121,30 @@ function EntryRoute({
     };
   }, []);
   useEffect(() => {
-    if (!inbox.ready || !prepared || prepared.routed) return;
-    const { launch } = prepared;
+    if (!inbox.ready || prepared?.routed) return;
+    const launch = prepared?.launch;
     const link = inbox.request;
-    // The inbox can see a replacement saved by another process during startup.
+    // The inbox can see a new selection while the old installation is still reading its user.
     if (
       recheckPrepared &&
       launch !== "failed" &&
-      link?.expectedUserId !== undefined &&
-      (launch.status !== "ready" ||
-        launch.serverUrl !== link.target.serverUrl ||
-        launch.userId !== link.expectedUserId)
+      link?.expectedUserId !== undefined
     ) {
-      recheckPrepared();
-      return;
+      const anotherInstallation =
+        preparingServer !== undefined &&
+        preparingServer !== link.target.serverUrl;
+      const differentAccount =
+        launch !== undefined &&
+        (launch.status !== "ready" ||
+          launch.serverUrl !== link.target.serverUrl ||
+          launch.userId !== link.expectedUserId);
+      if (anotherInstallation || differentAccount) {
+        recheckPrepared();
+        return;
+      }
     }
-    setPrepared({ launch, routed: true });
-  }, [inbox.ready, inbox.request, prepared, recheckPrepared]);
+    if (launch !== undefined) setPrepared({ launch, routed: true });
+  }, [inbox.ready, inbox.request, prepared, preparingServer, recheckPrepared]);
   const launch = prepared?.routed ? prepared.launch : "reading";
   const text = sessionText[language];
   const address =
