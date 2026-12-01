@@ -311,6 +311,13 @@ export function TimelinePost({
   const priority = post.outgoing ? undefined : post.displayPriority;
   const open =
     !post.outgoing && onOpenThread ? () => onOpenThread(post) : undefined;
+  const bodyOpensThread = Boolean(
+    onOpenThread &&
+      !post.outgoing &&
+      (post.type === "system_auto_responder" ||
+        !post.type.startsWith("system_")) &&
+      post.type !== "burn_on_read",
+  );
   const summary =
     !post.outgoing && !post.rootId && collapsedThreads
       ? post.threadSummary
@@ -323,10 +330,20 @@ export function TimelinePost({
       attachments.files?.length ||
       attachments.redactedFileCount);
   return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Keyboard users open the thread with the row’s thread button.
     <article
       className="timeline-post"
       ref={postElement}
       data-post-id={post.id}
+      data-body-opens-thread={bodyOpensThread || undefined}
+      onClick={
+        bodyOpensThread
+          ? (event) => {
+              if (event.detail === 0 && event.target === event.currentTarget)
+                open?.();
+            }
+          : undefined
+      }
       data-post-version={
         !post.outgoing && post.cards?.length ? post.updateAt : undefined
       }

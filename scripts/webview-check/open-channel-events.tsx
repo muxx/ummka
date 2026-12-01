@@ -425,7 +425,9 @@ export async function checkOpenChannelEvents(
             throw Error("The live update replaced the channel draft");
           const first = item("a");
           if (!first) throw Error("Published root missing");
-          openThread(first);
+          const body = first.querySelector(".published-post p");
+          if (!body) throw Error("Published root has no message body");
+          fireEvent.click(body, { detail: 1 });
           const pane = await room.findByRole(
               "complementary",
               { name: "Thread" },

@@ -861,6 +861,41 @@ test("choosing the current channel from the quick switcher closes its thread and
   ).toBe("Reply draft");
 });
 
+test("clicking an automatic reply in a flat direct conversation opens its root thread", async () => {
+  const post = {
+    ...reply,
+    id: "y".repeat(26),
+    type: "system_auto_responder",
+    message: "Automatic reply",
+    messageSource: null,
+  };
+  const connection = mount(false, true, {
+    direct: "D",
+    additionalPosts: [post],
+  });
+  fireEvent.click(await screen.findByText(post.message), { detail: 1 });
+  const thread = await screen.findByRole("complementary", { name: "Thread" });
+  await within(thread).findByText(root.message);
+  expect(
+    connection.readThreadPage.mock.calls.some(
+      ([query]) => query.rootId === root.id,
+    ),
+  ).toBe(true);
+});
+
+test("Back from a thread opened by its message body focuses the originating row", async () => {
+  mount(true, true, { second: true });
+  for (const message of [secondRoot.message, root.message]) {
+    const body = await screen.findByText(message);
+    const row = body.closest("article");
+    expect(row).toBeTruthy();
+    fireEvent.click(body, { detail: 1 });
+    const pane = await screen.findByRole("complementary", { name: "Thread" });
+    fireEvent.click(within(pane).getByRole("button", { name: "Close thread" }));
+    expect(document.activeElement).toBe(row);
+  }
+});
+
 test("opens a root by its reply count and returns focus to the same message with its channel draft intact", async () => {
   const connection = mount(true);
   const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
@@ -3783,6 +3818,9 @@ test.each([
     mount(true, true, { type: String(type), rootAuthor: String(rootAuthor) });
     const row = (await screen.findByText(root.message)).closest("article");
     if (!row) throw Error("Missing message");
+    const body = within(row).getByText(root.message);
+    fireEvent.click(body, { detail: 1 });
+    expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
     const trigger = within(row).queryByRole("button", {
       name: "Message actions",
     });

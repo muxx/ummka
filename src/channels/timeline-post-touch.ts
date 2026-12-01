@@ -36,78 +36,206 @@ export function useTimelinePostTouchLayout() {
   return useSyncExternalStore(watchTouchLayout, touchLayout);
 }
 
-function hitRow(event: PointerEvent<HTMLElement>) {
-  // Chromium can dispatch a near-edge tap to another nearby button.
-  const hit = document.elementFromPoint(event.clientX, event.clientY);
-  const row = hit?.closest<HTMLElement>(".timeline-post");
-  if (!row || !event.currentTarget.contains(row)) return null;
-  const child = hit?.closest(interactive);
-  if (child && row.contains(child) && child !== row && !child.matches(action))
+function hitPost(element: EventTarget | null, timeline: HTMLElement) {
+  if (!(element instanceof Element)) return null;
+  const row = element.closest<HTMLElement>(".timeline-post");
+  if (
+    !row ||
+    !timeline.contains(row) ||
+    row.matches("[data-outgoing], [data-editing]")
+  )
     return null;
-  return row.querySelector(action) ? row : null;
+  const control = element.closest(interactive);
+  const more = control?.matches(action) === true;
+  if (control && row.contains(control) && control !== row && !more) return null;
+  return { row, more };
 }
 
 const selecting = () => document.getSelection()?.isCollapsed === false;
 
-export function createTimelinePostTouch() {
+function openBodyThread(row: HTMLElement) {
+  // Activate the row itself so the frame retains the actual opener.
+  row.focus({ preventScroll: true });
+  row.click();
+}
+
+function waitForSingleClick(row: HTMLElement) {
+  // Leave the text in place while the browser recognizes a second mouse press.
+  const owner = new AbortController();
+  const timer = setTimeout(() => {
+    owner.abort();
+    if (row.isConnected && !selecting()) openBodyThread(row);
+  }, 500);
+  function cancel() {
+    clearTimeout(timer);
+    owner.abort();
+  }
+  const options = { capture: true, signal: owner.signal };
+  document.addEventListener("pointerdown", cancel, options);
+  document.addEventListener("keydown", cancel, options);
+  window.addEventListener("blur", cancel, options);
+}
+
+function suppressReleaseClick() {
+  // A menu opened before pointerup can put its backdrop under the finger.
+  const owner = new AbortController();
+  document.addEventListener("pointerdown", () => owner.abort(), {
+    capture: true,
+    once: true,
+    signal: owner.signal,
+  });
+  document.addEventListener(
+    "click",
+    (event) => {
+      if (!event.detail) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      owner.abort();
+    },
+    { capture: true, signal: owner.signal },
+  );
+}
+
+export function createTimelinePostTouch(inChannel = false) {
   let press: {
-    row: HTMLElement;
+    hit: ReturnType<typeof hitPost>;
+    touch: boolean;
     pointer: number;
     x: number;
     y: number;
-    began: number;
     selected: boolean;
     blocked: boolean;
-    tap: boolean;
+    timer?: ReturnType<typeof setTimeout>;
   } | null = null;
-  const moved = (event: PointerEvent<HTMLElement>) =>
-    press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8;
-  function block() {
-    if (press) press.blocked = true;
+  function cancel() {
+    if (!press) return;
+    clearTimeout(press.timer);
+    press.blocked = true;
+  }
+  function showMenu() {
+    if (
+      !press?.touch ||
+      !press.hit ||
+      press.blocked ||
+      press.selected ||
+      press.hit.more ||
+      !press.hit.row.isConnected
+    )
+      return;
+    const button = press.hit.row.querySelector<HTMLButtonElement>(action);
+    cancel();
+    if (button && !button.disabled) {
+      suppressReleaseClick();
+      button.click();
+    }
   }
   return {
     onPointerDownCapture(event: PointerEvent<HTMLElement>) {
+      cancel();
       press = null;
-      if (event.pointerType !== "touch" || !event.isPrimary || !touchLayout())
+      const touch = event.pointerType === "touch";
+      if (
+        !event.isPrimary ||
+        (!touch &&
+          (event.pointerType !== "mouse" || event.button !== 0 || !inChannel))
+      )
         return;
-      const row = hitRow(event);
-      if (!row) return;
+      const hit = hitPost(
+        touch
+          ? document.elementFromPoint(event.clientX, event.clientY)
+          : event.target,
+        event.currentTarget,
+      );
+      if (touch && !hit) return;
       press = {
-        row,
+        hit,
+        touch,
         pointer: event.pointerId,
         x: event.clientX,
         y: event.clientY,
-        began: event.timeStamp,
         selected: selecting(),
         blocked: false,
-        tap: false,
       };
+      if (touch && hit && !hit.more && !press.selected)
+        press.timer = setTimeout(showMenu, 200);
     },
     onPointerMoveCapture(event: PointerEvent<HTMLElement>) {
-      if (press?.pointer === event.pointerId && moved(event)) block();
+      if (
+        press?.pointer === event.pointerId &&
+        Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8
+      )
+        cancel();
     },
     onPointerUpCapture(event: PointerEvent<HTMLElement>) {
       if (!press || press.pointer !== event.pointerId) return;
-      press.tap =
-        !press.blocked &&
-        !moved(event) &&
-        event.timeStamp - press.began < 500 &&
-        hitRow(event) === press.row;
-      // A browser may swallow the click while native selection handles are visible.
-      if (press.tap && press.selected)
+      clearTimeout(press.timer);
+      const hit = hitPost(
+        press.touch
+          ? document.elementFromPoint(event.clientX, event.clientY)
+          : event.target,
+        event.currentTarget,
+      );
+      if (
+        hit?.row !== press.hit?.row ||
+        hit?.more !== press.hit?.more ||
+        Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8
+      )
+        cancel();
+      if (press.touch && press.selected && !press.blocked)
         document.getSelection()?.removeAllRanges();
     },
-    onPointerCancelCapture: block,
-    onContextMenuCapture: block,
+    onPointerCancelCapture(event: PointerEvent<HTMLElement>) {
+      if (press?.pointer === event.pointerId) cancel();
+    },
+    onPointerLeave(event: PointerEvent<HTMLElement>) {
+      if (press?.pointer === event.pointerId && !press.touch) cancel();
+    },
+    onContextMenuCapture(event: MouseEvent<HTMLElement>) {
+      if (
+        press?.touch &&
+        press.hit &&
+        !press.hit.more &&
+        !press.selected &&
+        press.hit.row.querySelector(action)
+      ) {
+        event.preventDefault();
+        showMenu();
+      }
+    },
     onClickCapture(event: MouseEvent<HTMLElement>) {
       const gesture = press;
+      if (event.detail === 0) return;
       press = null;
-      // The real button still handles keyboard activation and our delegated click.
-      if (!gesture || event.detail === 0) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (gesture.tap && !gesture.blocked && !gesture.selected && !selecting())
-        gesture.row.querySelector<HTMLButtonElement>(action)?.click();
+      if (
+        event.button ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey
+      )
+        return;
+      const hit = gesture?.touch
+        ? gesture.hit
+        : hitPost(event.target, event.currentTarget);
+      if (!hit || (!gesture?.touch && hit.more)) return;
+      if (gesture && !gesture.touch && gesture.hit?.row !== hit.row) return;
+      if (gesture?.touch) {
+        clearTimeout(gesture.timer);
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      if (gesture?.blocked || gesture?.selected || selecting()) return;
+      if (hit.more) {
+        hit.row.querySelector<HTMLButtonElement>(action)?.click();
+      } else if (inChannel && hit.row.hasAttribute("data-body-opens-thread")) {
+        if (
+          !gesture?.touch &&
+          event.target instanceof Element &&
+          event.target.closest(".published-post")
+        ) {
+          if (event.detail === 1) waitForSingleClick(hit.row);
+        } else openBodyThread(hit.row);
+      }
     },
   };
 }

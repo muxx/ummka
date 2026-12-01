@@ -148,7 +148,7 @@ type ScrollSnapshot = ReadingSnapshot & {
 
 class TimelineScroller extends Component<ScrollProps> {
   private readonly pane = createRef<HTMLElement>();
-  private readonly postTouch = createTimelinePostTouch();
+  private readonly postTouch = createTimelinePostTouch(true);
   private readonly frame = createRef<HTMLDivElement>();
   private resize?: ResizeObserver;
   private observedContent = new Set<Element>();
