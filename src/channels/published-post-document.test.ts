@@ -94,6 +94,72 @@ test("decodes each complete character reference once, including HTML replacement
   ]);
 });
 
+test("recognizes only authored mentions in the published Markdown text", () => {
+  const mention = (literal: string) => ({
+    kind: "mention",
+    handle: literal.slice(1).toLowerCase(),
+    text: literal,
+  });
+  expect(
+    doc(
+      "(**@Vera**), @ops.queue... @all: @build:remote! " +
+        "mail@example.test admin@host \\@escaped &#64;entity `@code` " +
+        "[@linked](https://example.test/@target)\n\n```\n@block\n```",
+    ),
+  ).toEqual([
+    paragraph(
+      text("("),
+      { kind: "strong", children: [mention("@Vera")] },
+      text("), "),
+      mention("@ops.queue..."),
+      text(" "),
+      mention("@all"),
+      text(": "),
+      mention("@build:remote"),
+      text("! "),
+      {
+        kind: "linkLabel",
+        target: { kind: "mail", href: "mailto:mail@example.test" },
+        children: [text("mail@example.test")],
+      },
+      text(" admin@host @escaped @entity "),
+      { kind: "code", text: "@code" },
+      text(" "),
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: "https://example.test/@target" },
+        children: [text("@linked")],
+      },
+    ),
+    { kind: "codeBlock", language: null, text: "@block" },
+  ]);
+});
+
+test("keeps authored HTML anchor labels and code literal", () => {
+  const message =
+    '<a href="https://example.test">@vera</a> <code>@build</code>';
+  expect(doc(message)).toEqual([paragraph(text(message))]);
+});
+
+test("keeps decoded characters from creating an email action or changing the mention target", () => {
+  const authored =
+    "mail&#115;@example.test mail&#95;@example.test @ver&#97; @ver&period;team @vera&#58;org &#64;encoded";
+  expect(doc(authored)).toEqual([
+    paragraph(
+      text(
+        "mails@example.test mail_@example.test @vera @ver.team @vera:org @encoded",
+      ),
+    ),
+  ]);
+  expect(doc("(@vera&#46;) &amp; after")).toEqual([
+    paragraph(
+      text("("),
+      { kind: "mention", handle: "vera", text: "@vera" },
+      text(".) & after"),
+    ),
+  ]);
+});
+
 test("retains only the outer destination for an image description", () => {
   const message =
     "![a \\* b and \\&copy;](https://example.test/escaped) " +
@@ -203,8 +269,14 @@ test("lexes once per projection and skips parsing outgoing text without a mentio
   composerPostMentions(message);
   expect(lex).toHaveBeenCalledExactlyOnceWith(message);
   lex.mockClear();
-  doc(message);
-  expect(lex).toHaveBeenCalledExactlyOnceWith(message, undefined);
+  const post = { message };
+  const display = publishedPostDocument(post);
+  expect(lex).toHaveBeenCalledExactlyOnceWith(message, "channels");
+  lex.mockClear();
+  publishedPostDocument(post, "notification");
+  expect(lex).toHaveBeenCalledExactlyOnceWith(message, "notification");
+  expect(publishedPostDocument(post)).toBe(display);
+  expect(lex).toHaveBeenCalledTimes(1);
 });
 
 test.each([

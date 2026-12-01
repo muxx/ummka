@@ -111,7 +111,7 @@ test.each(["close", "sign-out cleanup"] as const)(
     const read = vi
       .spyOn(UsersApi.prototype, "getUserRaw")
       .mockImplementation(getUserRaw);
-    const { account } = fixture();
+    const { account, profileReads } = fixture();
     account.readChannelWindow.mockResolvedValue({
       posts: [post],
       newer: { kind: "end" },
@@ -125,7 +125,7 @@ test.each(["close", "sign-out cleanup"] as const)(
       ),
       preferences: sidebarPreferences(user, []),
     });
-    account.refreshSavedProfiles.mockResolvedValue([cached]);
+    profileReads.mockResolvedValue([cached]);
     const excluded = new Set([
       "rid",
       "lifetime",
@@ -191,5 +191,213 @@ test.each(["close", "sign-out cleanup"] as const)(
     }
     expect(row()?.textContent).toContain("Unknown user");
     expect(row()?.textContent).not.toContain("Exact Name");
+  },
+);
+
+test.each([403, 503])(
+  "keeps a committed mention and exact omission when the next signed username batch returns %i",
+  async (status) => {
+    const originals = await vi.importActual<
+      typeof import("../mattermost/native-rest.ts")
+    >("../mattermost/native-rest.ts");
+    const amber = channelProfile({
+      id: "a".repeat(26),
+      username: "amber",
+      firstName: "Amber Signed",
+    });
+    const stale = channelProfile({ id: "z".repeat(26), username: "zulu" });
+    const names = [
+      "amber",
+      "beta",
+      ...Array.from({ length: 98 }, (_, i) => `peer${i}`),
+      "zulu",
+    ];
+    const sent: string[][] = [];
+    const committed = new Map<string, ReturnType<typeof channelProfile>>();
+    const loads = new Map<number, string[]>();
+    let nextLoad = 100;
+    let exchange = 200;
+    const bodies = new Map<number, ArrayBuffer>();
+    let release!: () => void;
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      switch (command) {
+        case "open_rest_connection":
+          expect(args).toMatchObject({ userId: user });
+          return 9;
+        case "close_rest_connection":
+        case "cancel_rest_request":
+          return;
+        case "begin_channel_profile_load": {
+          expect(args).toMatchObject({ rid: 9 });
+          loads.set(++nextLoad, (args as { ids: string[] }).ids);
+          return nextLoad;
+        }
+        case "store_channel_profiles": {
+          const { rid, load, profiles } = args as {
+            rid: number;
+            load: number;
+            profiles: ReturnType<typeof channelProfile>[];
+          };
+          expect(rid).toBe(9);
+          expect(loads.delete(load)).toBe(true);
+          for (const profile of profiles)
+            committed.set(profile.username, profile);
+          return {
+            profiles,
+            visibility: Object.fromEntries(
+              profiles.map(({ id }) => [
+                id,
+                { grantedThrough: String(load), deniedThrough: "0" },
+              ]),
+            ),
+          };
+        }
+        case "cancel_channel_profile_load":
+          expect(loads.delete((args as { load: number }).load)).toBe(true);
+          return;
+        case "read_saved_profiles": {
+          expect(args).toMatchObject({ rid: 9 });
+          const { query } = args as { query: { usernames: string[] } };
+          const profiles = query.usernames.flatMap((name) => {
+            const value =
+              committed.get(name) ?? (name === "zulu" ? stale : undefined);
+            return value ? [value] : [];
+          });
+          return {
+            profiles: Object.fromEntries(
+              profiles.map((profile) => [profile.id, profile]),
+            ),
+            usernames: Object.fromEntries(
+              profiles.map((profile) => [profile.username, profile.id]),
+            ),
+          };
+        }
+        case "prepare_rest_request":
+          expect(args).toEqual({ connection: 9 });
+          return ++exchange;
+        case "send_rest_request": {
+          const request = args as {
+            connection: number;
+            method: string;
+            url: string;
+            body: string;
+            exchange: number;
+          };
+          expect(request.connection).toBe(9);
+          expect(request.method).toBe("POST");
+          function respond(rows: unknown[]) {
+            bodies.set(
+              request.exchange,
+              Uint8Array.from(new TextEncoder().encode(JSON.stringify(rows)))
+                .buffer,
+            );
+            return { status: 200, hasBody: true };
+          }
+          if (new URL(request.url).pathname.endsWith("/users/ids"))
+            return respond([]);
+          expect(request.url).toBe(`${url}/api/v4/users/usernames`);
+          sent.push(JSON.parse(request.body));
+          if (sent.length === 1)
+            return respond([
+              { id: amber.id, username: "amber", first_name: amber.firstName },
+            ]);
+          await held;
+          return { status, hasBody: false };
+        }
+        case "read_rest_body": {
+          const { exchange } = args as { exchange: number };
+          const body = bodies.get(exchange);
+          bodies.delete(exchange);
+          return body ?? new ArrayBuffer(0);
+        }
+        default:
+          throw Error(`Unexpected native call ${command}`);
+      }
+    });
+    const real = await originals.openAccountRestConnection(url, user);
+    const { account } = fixture();
+    account.readChannelWindow.mockResolvedValue({
+      posts: [{ ...post, message: names.map((name) => `@${name}`).join(" ") }],
+      newer: { kind: "end" },
+      older: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    });
+    account.readWorkspaceSettings.mockResolvedValue({
+      server: workspaceServerPolicy(
+        {
+          TeammateNameDisplay: "full_name",
+          CollapsedThreads: "always_off",
+          EnableCustomGroups: "true",
+          MaxNotificationsPerChannel: "1000",
+          EnableConfirmNotificationsToChannel: "false",
+        },
+        { IsLicensed: "false" },
+      ),
+      preferences: sidebarPreferences(user, []),
+    });
+    account.readSavedTeamRoles.mockResolvedValue({
+      systemRoles: "",
+      definitions: [
+        {
+          name: "writer",
+          permissions: [
+            "create_post",
+            "read_channel_content",
+            "use_group_mentions",
+          ],
+        },
+      ],
+    });
+    const groups = vi
+      .spyOn(real, "searchMentionGroups")
+      .mockImplementation(async (term) =>
+        ["beta", "zulu"]
+          .filter((name) => name.includes(term))
+          .map((name, index) => ({
+            id: (index ? "j" : "k").repeat(26),
+            name,
+            deleteAt: 0,
+            allowReference: true,
+            source: "custom",
+            remoteId: null,
+          })),
+      );
+    const excluded = new Set([
+      "rid",
+      "lifetime",
+      "close",
+      "readSavedProfiles",
+      "refreshSavedProfiles",
+    ]);
+    for (const [key, value] of Object.entries(account))
+      if (!excluded.has(key)) Object.assign(real, { [key]: value });
+    vi.mocked(openAccountRestConnection).mockResolvedValue(real);
+    try {
+      await waitFor(() => expect(sent).toHaveLength(2));
+      expect(sent[0]).toHaveLength(100);
+      expect(sent[0]).toEqual(expect.arrayContaining(["amber", "beta"]));
+      expect(sent[1]).toEqual(["zulu"]);
+      expect(committed.get("amber")).toMatchObject(amber);
+      expect(groups).not.toHaveBeenCalled();
+      await act(async () => release());
+      await waitFor(() => expect(loads.size).toBe(0));
+      expect(
+        await screen.findByRole("button", { name: "@Amber Signed" }),
+      ).toBeTruthy();
+      await waitFor(() =>
+        expect(groups).toHaveBeenCalledWith("", expect.any(AbortSignal)),
+      );
+      expect((await screen.findByText("@beta")).dataset.kind).toBe("group");
+      expect(groups).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText("@zulu")?.dataset.kind).not.toBe("group");
+      expect(screen.queryByRole("button", { name: "@zulu" })).toBeNull();
+      expect(sent).toHaveLength(2);
+    } finally {
+      await act(async () => release());
+      await act(async () => real.close());
+    }
   },
 );

@@ -23,6 +23,7 @@ describe.each(["light", "dark"] as const)("Aurora %s", (mode) => {
       4.5,
     );
     expect(contrast(p.text, p["message-link"])).toBeGreaterThanOrEqual(3);
+    expect(contrast(p.text, p["search-match"])).toBeGreaterThanOrEqual(4.5);
     expect(contrast(p["on-accent"], p.accent)).toBeGreaterThanOrEqual(4.5);
     for (const foreground of [p.focus, p["field-border"]])
       expect(contrast(foreground, p.canvas)).toBeGreaterThanOrEqual(3);

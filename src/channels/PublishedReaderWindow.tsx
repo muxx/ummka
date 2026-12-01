@@ -58,15 +58,18 @@ export type CodeSource = { language: string | null; text: string };
 type Request = ReaderOrigin & {
   locale: Locale;
   button: HTMLButtonElement;
-} & (
-    | { kind: "table"; content: ReactNode }
-    | { kind: "code"; source: CodeSource; blockId: string }
-  );
+} & ({ kind: "table" } | { kind: "code"; source: CodeSource; blockId: string });
 type Opening = Request & { scope: string };
+type TableViewport = {
+  button: HTMLButtonElement;
+  element: HTMLElement;
+  dismiss: () => void;
+};
 
 export const PublishedReaderWindow = createContext<{
   limit: number;
   open: (opening: Request) => void;
+  table?: TableViewport;
 } | null>(null);
 
 function visibleTableSize() {
@@ -78,6 +81,7 @@ export function usePublishedReaderWindow(scope: string, roomTitle: string) {
     isAndroid ? visibleTableSize() : 0,
   );
   const [opening, select] = useState<Opening | null>(null);
+  const [tableElement, setTableElement] = useState<HTMLElement | null>(null);
   const activeScope = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (!isAndroid) return;
@@ -95,17 +99,31 @@ export function usePublishedReaderWindow(scope: string, roomTitle: string) {
     };
   }, [scope]);
   if (opening && opening.scope !== scope) select(null);
+  const tableOpening = opening?.kind === "table" ? opening : null;
+  const table = useMemo(
+    () =>
+      tableOpening && tableElement
+        ? {
+            button: tableOpening.button,
+            element: tableElement,
+            dismiss: () =>
+              select((current) => (current === tableOpening ? null : current)),
+          }
+        : undefined,
+    [tableOpening, tableElement],
+  );
   const value = useMemo(
     () => ({
       limit,
       open(selection: Request) {
         select({ ...selection, scope });
       },
+      table,
     }),
-    [limit, scope],
+    [limit, scope, table],
   );
   const close = useCallback(() => select(null), []);
-  return { value, opening, close, activeScope, roomTitle };
+  return { value, opening, close, activeScope, roomTitle, setTableElement };
 }
 
 export type ReaderWindow = ReturnType<typeof usePublishedReaderWindow>;
@@ -120,9 +138,8 @@ export function PublishedTableScreen({ reader }: { reader: ReaderWindow }) {
       title={tableCopy[opening.locale].title}
       className="post-table-screen"
       regionClass="published-post post-table post-table-screen-content"
-    >
-      {opening.content}
-    </PublishedReaderDialog>
+      regionRef={reader.setTableElement}
+    />
   );
 }
 
@@ -145,6 +162,7 @@ export function PublishedReaderDialog({
   className,
   regionClass,
   regionLabel,
+  regionRef,
   clipboardNotice,
   actions,
   children,
@@ -155,13 +173,21 @@ export function PublishedReaderDialog({
   className: string;
   regionClass: string;
   regionLabel?: string;
+  regionRef?: (element: HTMLElement | null) => void;
   clipboardNotice?: string;
   actions?: (clipboard: ReaderClipboard) => ReactNode;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   const { close, activeScope, roomTitle } = reader;
   const dialog = useRef<HTMLDialogElement>(null);
   const content = useRef<HTMLElement>(null);
+  const setContent = useCallback(
+    (element: HTMLElement | null) => {
+      content.current = element;
+      regionRef?.(element);
+    },
+    [regionRef],
+  );
   const heading = useId();
   const origin = useId();
   const actionsNode = useRef<HTMLDivElement>(null);
@@ -200,12 +226,18 @@ export function PublishedReaderDialog({
     const modal = dialog.current;
     const viewport = content.current;
     if (!modal || !viewport) return;
+    // Table cells are portaled here. Copy policy follows the physical dialog.
+    const guardCopy = (event: ClipboardEvent) => {
+      if (!device.current.allowed) event.preventDefault();
+    };
+    modal.addEventListener("copy", guardCopy, true);
     const previousFocus = document.activeElement;
     modal.showModal();
     viewport.focus({ preventScroll: true });
     const stop = isAndroid ? observeClipboardAllowed(report) : undefined;
     if (!isAndroid) report(true);
     return () => {
+      modal.removeEventListener("copy", guardCopy, true);
       stop?.();
       const ownedFocus =
         modal.contains(document.activeElement) ||
@@ -240,9 +272,6 @@ export function PublishedReaderDialog({
       className={`post-reader-screen ${className}`}
       aria-labelledby={heading}
       aria-describedby={origin}
-      onCopyCapture={(event) => {
-        if (!device.current.allowed) event.preventDefault();
-      }}
       onCancel={(event) => {
         event.preventDefault();
         close();
@@ -279,7 +308,7 @@ export function PublishedReaderDialog({
         </p>
       )}
       <section
-        ref={content}
+        ref={setContent}
         className={`post-reader-region ${regionClass}`}
         aria-label={regionLabel}
         aria-labelledby={regionLabel ? undefined : heading}

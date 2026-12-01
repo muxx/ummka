@@ -8,6 +8,7 @@ type Destination = ReturnType<typeof publishedLinkTarget>;
 export type PublishedInline =
   | { kind: "text" | "code"; text: string }
   | { kind: "emoji"; name: string; text: string }
+  | { kind: "mention"; handle: string; text: string }
   | { kind: "imageDescription"; text: string; target: Destination }
   | { kind: "linkLabel"; children: PublishedInline[]; target: Destination }
   | { kind: "lineBreak" }
@@ -36,8 +37,10 @@ export type PublishedBlock =
       items: { taskMarker: string | null; blocks: PublishedBlock[] }[];
     };
 
-// WebApp 12 applies ASCII word boundaries to each Markdown text token.
-const publishedEmojiPattern = /(?<!\w):([\w+-]+):(?!\w)/gu;
+// Match the complete authored candidate, including the 12.1 remote syntax.
+// Check the visible continuation afterwards so a failed boundary cannot shorten it.
+const authoredPattern =
+  /(?<!\w):([\w+-]+):(?!\w)|@([A-Za-z0-9._-]+(?::[A-Za-z0-9._-]+)?)/gu;
 
 const emphasisKinds = {
   strong: "strong",
@@ -52,16 +55,67 @@ function appendText(nodes: PublishedInline[], text: string) {
   else nodes.push({ kind: "text", text });
 }
 
-function plainText(nodes: PublishedInline[]): string {
+export function publishedInlineText(nodes: readonly PublishedInline[]): string {
   return nodes
     .map((node) => {
-      if ("children" in node) return plainText(node.children);
+      if ("children" in node) return publishedInlineText(node.children);
       return node.kind === "lineBreak" ? "\n" : node.text;
     })
     .join("");
 }
 
-function appendAuthoredText(nodes: PublishedInline[], source: string) {
+function adjacentToWord(text: string) {
+  let end = text.length;
+  while (text[end - 1] === "_") end--;
+  return /[\p{L}\p{N}\p{M}@]$/u.test(text.slice(Math.max(0, end - 2), end));
+}
+
+// A visible dot-atom can span decoded references and Markdown escape tokens.
+// Terminal periods belong to the surrounding prose, including an ellipsis.
+const emailDomain =
+  /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.*$/iu;
+const emailLocalPart =
+  /(?:[\p{L}\p{N}\p{M}!#$%&'*+/=?^_`{|}~-]+\.)*[\p{L}\p{N}\p{M}!#$%&'*+/=?^_`{|}~-]+$/u;
+const emailQuote = '(?:"|&(?:quot|#0*34|#x0*22);)';
+const addressLiteral = String.raw`\[(?:(?:\d{1,3}\.){3}\d{1,3}|IPv6:[a-f0-9:.]+)\]`;
+const possibleEmailQuote = new RegExp(emailQuote, "iu");
+const quotedEmail = new RegExp(
+  String.raw`${emailQuote}(?:\\[^\r\n]|(?!${emailQuote})[^\\\r\n])*(?:\\)?${emailQuote}@(${addressLiteral}|[a-z0-9._-]+(?::[a-z0-9._-]+)?)`,
+  "giu",
+);
+
+function followsEmailLocalPart(prefix: string, handle: string) {
+  if (!emailDomain.test(handle)) return false;
+  // An email local part is at most 64 octets.
+  const suffix = prefix.slice(-64);
+  return emailLocalPart.test(suffix);
+}
+
+function continuesMention(
+  source: string,
+  end: number,
+  tokens: readonly MarkedToken[],
+  next: number,
+) {
+  const suffix = source.slice(end);
+  let visible = suffix.startsWith("&") ? decodeHTMLStrict(suffix) : suffix;
+  while (/^[.:_-]*$/u.test(visible)) {
+    const token = tokens[next++];
+    if (token?.type === "escape") visible = token.text;
+    else if (token?.type === "text")
+      visible = token.escaped ? token.raw : decodeHTMLStrict(token.raw);
+    else return false;
+  }
+  return /^[.:_-]*[\p{L}\p{N}\p{M}]/u.test(visible);
+}
+
+function appendAuthoredText(
+  nodes: PublishedInline[],
+  source: string,
+  insideLink: boolean,
+  continues: (end: number) => boolean,
+  inQuotedEmail: (start: number) => boolean,
+) {
   const append = (text: string) => {
     for (const [index, line] of decodeHTMLStrict(text).split("\n").entries()) {
       if (index > 0) nodes.push({ kind: "lineBreak" });
@@ -69,27 +123,135 @@ function appendAuthoredText(nodes: PublishedInline[], source: string) {
     }
   };
   let start = 0;
-  for (const { 0: text, 1: name, index } of source.matchAll(
-    publishedEmojiPattern,
+  for (const { 0: text, 1: emoji, 2: handle, index } of source.matchAll(
+    authoredPattern,
   )) {
     append(source.slice(start, index));
-    nodes.push({ kind: "emoji", name, text });
     start = index + text.length;
+    const previous = nodes.at(-1);
+    const prefix = previous?.kind === "text" ? previous.text : "";
+    if (
+      inQuotedEmail(index) ||
+      (handle &&
+        (insideLink ||
+          adjacentToWord(prefix) ||
+          followsEmailLocalPart(prefix, handle) ||
+          continues(start)))
+    ) {
+      append(text);
+      continue;
+    }
+    nodes.push(
+      emoji
+        ? { kind: "emoji", name: emoji, text }
+        : { kind: "mention", handle: handle.toLowerCase(), text },
+    );
   }
   append(source.slice(start));
 }
 
+function quotedEmailAt(inlines: readonly Token[]) {
+  if (!inlines.some(({ raw }) => possibleEmailQuote.test(raw))) return;
+  const offsets = new Map<MarkedToken, number>();
+  const chunks: string[] = [];
+  let length = 0;
+  function collect(tokens: readonly Token[]) {
+    for (const token of tokens as readonly MarkedToken[]) {
+      if (
+        token.type === "strong" ||
+        token.type === "em" ||
+        token.type === "del"
+      ) {
+        collect(token.tokens);
+        continue;
+      }
+      let raw = "\n";
+      if (
+        (token.type === "text" && !token.escaped) ||
+        (token.type === "link" && token.autolink)
+      ) {
+        // An implicit link can split the raw local part. Include its source
+        // before deciding which pieces of authored text can become actions.
+        offsets.set(token, length);
+        raw = token.raw;
+      } else if (token.type === "escape") {
+        // Keep the escape so a quoted pair cannot end an address early.
+        raw = token.raw;
+      }
+      chunks.push(raw);
+      length += raw.length;
+    }
+  }
+  collect(inlines);
+  const raw = chunks.join("");
+  const rawOffsets: number[] = [];
+  let visible = "";
+  // Markdown escapes and HTML entities change offsets in the displayed domain.
+  // Keep the address scanner's ranges in the coordinate space of the lexer.
+  for (const match of raw.matchAll(
+    /&(?:#[0-9]+|#x[\da-f]+|[a-z][a-z0-9]+);|\\[!-/:-@[-`{-~]|[\s\S]/giu,
+  )) {
+    const part = match[0];
+    const text = part.startsWith("&")
+      ? decodeHTMLStrict(part)
+      : part.startsWith("\\") &&
+          part.length === 2 &&
+          !['"', "\\"].includes(part[1])
+        ? part[1]
+        : part;
+    for (let i = 0; i < text.length; i++) rawOffsets.push(match.index);
+    visible += text;
+  }
+  rawOffsets.push(raw.length);
+  const addresses = visible.matchAll(quotedEmail);
+  let address = addresses.next().value;
+  return (token: MarkedToken, index: number) => {
+    const offset = offsets.get(token);
+    if (offset === undefined) return false;
+    const start = offset + index;
+    while (address && start >= rawOffsets[address.index + address[0].length])
+      address = addresses.next().value;
+    return (
+      !!address &&
+      start >= rawOffsets[address.index] &&
+      (address[1].startsWith("[") || emailDomain.test(address[1]))
+    );
+  };
+}
+
 // Marked also types optional extension nodes. Our shared lexer uses only its built-in grammar.
-function inline(tokens: Token[], insideLink = false): PublishedInline[] {
+function inline(
+  tokens: Token[],
+  insideLink = false,
+  inQuotedEmail = quotedEmailAt(tokens),
+): PublishedInline[] {
   const nodes: PublishedInline[] = [];
-  for (const token of tokens as MarkedToken[]) {
+  const inlines = tokens as MarkedToken[];
+  let rawLink = false;
+  for (const [index, token] of inlines.entries()) {
+    const linked = insideLink || rawLink;
+    // Escapes can split visible words across lexer tokens. Only plain text
+    // supplies those boundaries, and only authored text supplies mentions.
+    if (token.type === "text") {
+      if (token.escaped) appendText(nodes, token.raw);
+      else
+        appendAuthoredText(
+          nodes,
+          token.raw,
+          linked,
+          (end) => continuesMention(token.raw, end, inlines, index + 1),
+          (index) => inQuotedEmail?.(token, index) ?? false,
+        );
+      continue;
+    }
+    if (token.type === "escape") {
+      appendText(nodes, token.text);
+      continue;
+    }
     switch (token.type) {
-      case "text":
-        if (token.escaped) appendText(nodes, token.raw);
-        else appendAuthoredText(nodes, token.raw);
-        break;
-      case "escape":
-        appendText(nodes, token.text);
+      case "html":
+        if ("inLink" in token) rawLink = token.inLink;
+        appendText(nodes, token.raw);
         break;
       case "br":
         nodes.push({ kind: "lineBreak" });
@@ -102,24 +264,28 @@ function inline(tokens: Token[], insideLink = false): PublishedInline[] {
       case "del": {
         nodes.push({
           kind: emphasisKinds[token.type],
-          children: inline(token.tokens, insideLink),
+          children: inline(token.tokens, linked, inQuotedEmail),
         });
         break;
       }
       case "link":
-        nodes.push({
-          kind: "linkLabel",
-          target: insideLink ? null : publishedLinkTarget(token.href),
-          children: token.autolink
-            ? [{ kind: "text", text: token.text }]
-            : inline(token.tokens, true),
-        });
+        if (token.autolink && inQuotedEmail?.(token, 0)) {
+          appendText(nodes, token.text);
+        } else {
+          nodes.push({
+            kind: "linkLabel",
+            target: linked ? null : publishedLinkTarget(token.href),
+            children: token.autolink
+              ? [{ kind: "text", text: token.text }]
+              : inline(token.tokens, true),
+          });
+        }
         break;
       case "image":
         nodes.push({
           kind: "imageDescription",
-          target: insideLink ? null : publishedLinkTarget(token.href),
-          text: plainText(inline(token.tokens, true)),
+          target: linked ? null : publishedLinkTarget(token.href),
+          text: publishedInlineText(inline(token.tokens, true)),
         });
         break;
       case "checkbox":
@@ -203,10 +369,26 @@ function blocks(tokens: Token[]): PublishedBlock[] {
   return nodes;
 }
 
+type DisplayedPost = { message: string };
+export function hasPublishedMessage(post: object): post is DisplayedPost {
+  return "message" in post && typeof post.message === "string";
+}
+const documents = new WeakMap<
+  DisplayedPost,
+  { message: string; document: PublishedBlock[] }
+>();
+
 /** Takes the displayed text of a published post, including an intentionally empty body. */
 export function publishedPostDocument(
-  { message }: { message: string },
-  projection?: Parameters<typeof lexPostMarkdown>[1],
+  post: DisplayedPost,
+  projection: Parameters<typeof lexPostMarkdown>[1] = "channels",
 ): PublishedBlock[] {
-  return blocks(lexPostMarkdown(message, projection));
+  const { message } = post;
+  if (projection !== "channels")
+    return blocks(lexPostMarkdown(message, projection));
+  const cached = documents.get(post);
+  if (cached?.message === message) return cached.document;
+  const document = blocks(lexPostMarkdown(message, projection));
+  documents.set(post, { message, document });
+  return document;
 }

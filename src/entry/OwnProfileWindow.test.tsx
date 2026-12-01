@@ -16,6 +16,7 @@ import {
   useAccountPolicy,
   useDeviceOnline,
 } from "../channels/use-workspace-read.ts";
+import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import { sidebarPreferences } from "../mattermost/workspace-preferences.ts";
 import { AccountSessionWindow } from "./AccountSessionWindow.tsx";
@@ -103,6 +104,7 @@ function fixture(
   const write = vi.fn<Connection["patchOwnProfileFields"]>();
   const connection = {
     rid: 1,
+    lifetime: new AbortController().signal,
     readOwnProfileEditability: read,
     patchOwnProfileFields: write,
   } as unknown as Connection;
@@ -127,7 +129,14 @@ function fixture(
       />,
     );
   }
-  return { read, write, view, show, sessionIssue: workspace.sessionIssue };
+  return {
+    connection,
+    read,
+    write,
+    view,
+    show,
+    sessionIssue: workspace.sessionIssue,
+  };
 }
 const button = (name: string) => screen.getByRole("button", { name });
 const textBox = (name: string) =>
@@ -157,40 +166,81 @@ function refusal(code: string, message: string) {
 }
 const provider = "api.user.patch_user.login_provider_attribute_set.app_error";
 
-test("reads under Account, changes selected fields only, disables duplicate activation and updates the card", async () => {
-  const f = fixture();
-  let confirm!: (result: ChannelProfile) => void;
-  f.write.mockReturnValue(
-    new Promise((resolve) => {
-      confirm = resolve;
-    }),
-  );
-  await open();
-  expect(screen.getByText("@anna")).toBeTruthy();
-  expect(button("Save").getAttribute("aria-disabled")).toBe("true");
-  input("First name", "Vera");
-  input("Position", "");
-  click("Save");
-  click("Save");
-  expect(f.write.mock.calls.map(([fields]) => fields)).toEqual([
-    { firstName: "Vera", position: "" },
-  ]);
-  expect(textBox("First name").readOnly).toBe(true);
-  await act(async () =>
-    confirm({ ...identity, firstName: "Vera", position: "" }),
-  );
-  const card = within(
-    await screen.findByRole("dialog", { name: "My profile" }),
-  );
-  expect(card.getByText("Vera Severova")).toBeTruthy();
-  expect(card.getByRole("status").textContent).toBe("Profile saved");
-  expect(document.activeElement).toBe(
-    card.getByRole("button", { name: "Edit profile" }),
-  );
-  back();
-  expect(document.activeElement).toBe(button("My profile"));
-  expect(f.read).toHaveBeenCalledOnce();
-});
+test.each(["warm", "cold"])(
+  "reads under Account, changes selected fields only, disables duplicate activation and updates the card (%s shared profile)",
+  async (cacheState) => {
+    const f = fixture();
+    const profiles = accountProfilesFor(f.connection.lifetime);
+    if (cacheState === "warm") {
+      const initialRead = profiles.begin([owner]);
+      initialRead.publish([owner], () => identity, "exact");
+      initialRead.stop();
+    }
+    const crossed = profiles.begin([owner]);
+    let confirm!: (
+      result: Awaited<ReturnType<Connection["patchOwnProfileFields"]>>,
+    ) => void;
+    f.write.mockReturnValue(
+      new Promise((resolve) => {
+        confirm = resolve;
+      }),
+    );
+    await open();
+    expect(screen.getByText("@anna")).toBeTruthy();
+    expect(button("Save").getAttribute("aria-disabled")).toBe("true");
+    input("First name", "Vera");
+    input("Position", "");
+    click("Save");
+    click("Save");
+    expect(f.write.mock.calls.map(([fields]) => fields)).toEqual([
+      { firstName: "Vera", position: "" },
+    ]);
+    expect(textBox("First name").readOnly).toBe(true);
+    await act(async () =>
+      confirm({
+        id: owner,
+        username: identity.username,
+        updateAt: 2,
+        values: {
+          firstName: "Vera",
+          lastName: "Severova",
+          nickname: "Previous nickname",
+          position: "",
+        },
+      }),
+    );
+    const card = within(
+      await screen.findByRole("dialog", { name: "My profile" }),
+    );
+    expect(card.getByText("Vera Severova")).toBeTruthy();
+    expect(card.getByRole("status").textContent).toBe("Profile saved");
+    if (cacheState === "cold") expect(profiles.confirmed(owner)).toBeNull();
+    crossed.publish(
+      [owner],
+      () => ({
+        ...identity,
+        lastName: "North",
+        nickname: "Other signed name",
+        lastPictureUpdate: 18,
+      }),
+      "exact",
+    );
+    crossed.stop();
+    expect(profiles.confirmed(owner)).toMatchObject({
+      firstName: "Vera",
+      lastName: "North",
+      nickname: "Other signed name",
+      lastPictureUpdate: 18,
+      position: "",
+    });
+    expect(document.activeElement).toBe(
+      card.getByRole("button", { name: "Edit profile" }),
+    );
+    back();
+    expect(document.activeElement).toBe(button("My profile"));
+    expect(f.read).toHaveBeenCalledOnce();
+  },
+);
 
 test("shows cached values before confirmation and exact GitLab ownership with selectable names", async () => {
   const f = fixture({ cached: identity });
@@ -333,7 +383,9 @@ test("keeps input offline and restores the selection when dismissing discard wit
 
 test("closing or replacing the signed scope prevents a late PATCH from updating the new card", async () => {
   const f = fixture();
-  let confirm!: (result: ChannelProfile) => void;
+  let confirm!: (
+    result: Awaited<ReturnType<Connection["patchOwnProfileFields"]>>,
+  ) => void;
   f.write.mockReturnValue(
     new Promise((resolve) => {
       confirm = resolve;
@@ -346,6 +398,7 @@ test("closing or replacing the signed scope prevents a late PATCH from updating 
   f.show({
     connection: {
       rid: 2,
+      lifetime: new AbortController().signal,
       readOwnProfileEditability: async () => ({
         ...initial,
         values: { ...initial.values, lastName: "North" },
@@ -356,7 +409,19 @@ test("closing or replacing the signed scope prevents a late PATCH from updating 
   expect(signal?.aborted).toBe(true);
   click("My profile");
   await screen.findByText("Irina North");
-  await act(async () => confirm({ ...identity, lastName: "Lesnaya" }));
+  await act(async () =>
+    confirm({
+      id: owner,
+      username: identity.username,
+      updateAt: 2,
+      values: {
+        firstName: null,
+        lastName: "Lesnaya",
+        nickname: null,
+        position: null,
+      },
+    }),
+  );
   expect(screen.queryByText("Irina Lesnaya")).toBeNull();
   expect(screen.queryByText("Profile saved")).toBeNull();
 });
@@ -419,11 +484,17 @@ test.each([true, false])(
       .mockResolvedValueOnce(initial)
       .mockReturnValue(new Promise(() => {}));
     const write = vi
-      .fn()
-      .mockResolvedValue({ ...identity, lastName: "New name" });
+      .fn<Connection["patchOwnProfileFields"]>()
+      .mockResolvedValue({
+        id: owner,
+        username: identity.username,
+        updateAt: 12,
+        values: { ...initial.values, lastName: "New name" },
+      });
     const subscribe = vi.fn((_changed: () => void) => () => {});
     const connection = {
       rid: 1,
+      lifetime: new AbortController().signal,
       readWorkspaceSettings: settings,
       refreshWorkspaceServerPolicy: vi.fn().mockResolvedValue(true),
       subscribeToWorkspacePreferences: subscribe,
@@ -505,6 +576,7 @@ test.each([
     .mockReturnValue(refresh);
   const connection = {
     rid: 1,
+    lifetime: new AbortController().signal,
     readWorkspaceSettings: settings,
     refreshWorkspaceServerPolicy: refreshSettings,
     subscribeToWorkspacePreferences: () => () => {},

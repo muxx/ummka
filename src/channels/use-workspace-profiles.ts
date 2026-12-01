@@ -10,6 +10,7 @@ import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import type { SavedProfiles } from "../mattermost/native-rest.ts";
 import {
   ForbiddenProfileBatch,
+  type ObserveProfileAliases,
   type VisibleProfileQuery,
 } from "../mattermost/visible-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -20,30 +21,67 @@ type ProfileConnection = Pick<
   WorkspaceConnection,
   "lifetime" | "readSavedProfiles" | "refreshSavedProfiles"
 >;
+type ProfileQuery = VisibleProfileQuery & { mentions?: readonly string[] };
+type AliasObservation = {
+  outcome: "matched" | "omitted" | "refused";
+  id?: string;
+};
 export function useWorkspaceProfiles(
   connection: ProfileConnection,
-  query: VisibleProfileQuery,
+  query: ProfileQuery,
   online: boolean,
   sessionIssue: (issue: "session" | "unauthorized") => void,
   savedAuthorsPrepared = false,
 ) {
-  const key = JSON.stringify([query.ids, query.usernames]);
-  const keys = useMemo<VisibleProfileQuery>(() => {
-    const [ids, usernames]: [string[], string[]] = JSON.parse(key);
-    return { ids, usernames };
+  const key = JSON.stringify([
+    query.ids,
+    query.usernames,
+    query.mentions ?? [],
+  ]);
+  const { keys, labelNames, mentionNames } = useMemo(() => {
+    const [ids, usernames, mentions]: [string[], string[], string[]] =
+      JSON.parse(key);
+    return {
+      keys: { ids, usernames: [...new Set([...usernames, ...mentions])] },
+      labelNames: new Set(usernames),
+      mentionNames: new Set(mentions),
+    };
   }, [key]);
   const authors = authorsFor(connection);
   const [owner] = useState(() => ({}));
   useLayoutEffect(() => () => authors.pin(owner, []), [authors, owner]);
+  const cycle = useMemo(() => ({ connection, online }), [connection, online]);
   const [result, setResult] = useState<{
-    connection: ProfileConnection;
+    cycle: typeof cycle;
     aliases: ChannelProfile[];
+    observed: ReadonlyMap<string, AliasObservation>;
+    confirmed: ReadonlySet<string>;
   } | null>(null);
-  const aliases = useMemo(() => {
-    if (result?.connection !== connection) return [];
-    const names = new Set(keys.usernames);
-    return result.aliases.filter(({ username }) => names.has(username));
-  }, [connection, keys, result]);
+  const { aliases, mentionAliases } = useMemo(() => {
+    const mentionAliases = new Set<string>();
+    const aliases =
+      result?.cycle.connection === connection
+        ? result.aliases.filter(({ id, username }) => {
+            const known = result.observed.get(username);
+            const eligible =
+              known?.outcome !== "refused" && (!known?.id || known.id === id);
+            if (mentionNames.has(username)) {
+              // A batch can omit a previously confirmed owner. An in-flight
+              // lookup still cannot authorize a reopened online mention.
+              const verified =
+                eligible &&
+                (!online ||
+                  (result.cycle === cycle && result.confirmed.has(username)));
+              if (verified) mentionAliases.add(username);
+            }
+            return (
+              mentionAliases.has(username) ||
+              (labelNames.has(username) && eligible)
+            );
+          })
+        : [];
+    return { aliases, mentionAliases };
+  }, [connection, labelNames, result, mentionNames, online, cycle]);
   const visibleIds = useMemo(
     () => [...keys.ids, ...aliases.map(({ id }) => id)],
     [keys, aliases],
@@ -58,66 +96,115 @@ export function useWorkspaceProfiles(
   );
   const selected = useSyncExternalStore(authors.subscribe, select);
   const [refusal, setRefusal] = useState<{
-    connection: ProfileConnection;
+    cycle: typeof cycle;
     keys: VisibleProfileQuery;
-    online: boolean;
     ids: ReadonlySet<string>;
   } | null>(null);
   const refused =
-    refusal?.connection === connection &&
-    refusal.keys === keys &&
-    refusal.online === online
-      ? refusal.ids
-      : undefined;
+    refusal?.cycle === cycle && refusal.keys === keys ? refusal.ids : undefined;
   const checked = useRef<{
     connection: ProfileConnection;
     online: boolean;
     ids: Set<string>;
     names: Set<string>;
+    mentions: Set<string>;
+    observed: Map<string, AliasObservation>;
   } | null>(null);
-  useEffect(() => {
-    if (
-      !checked.current ||
-      checked.current.connection !== connection ||
-      checked.current.online !== online
-    )
-      checked.current = {
-        connection,
-        online,
-        ids: new Set<string>(),
-        names: new Set<string>(),
-      };
+  useLayoutEffect(() => {
     const seen = checked.current;
+    if (seen?.connection !== connection || seen.online !== online) return;
+    const names = new Set(keys.usernames);
+    for (const name of seen.names)
+      if (!names.has(name)) seen.names.delete(name);
+    const removed = [...seen.mentions].filter(
+      (name) => !mentionNames.has(name),
+    );
+    if (!removed.length) return;
+    // Remaining sidebar visibility does not extend an expired mention's authority.
+    for (const name of removed) seen.mentions.delete(name);
+    setResult((current) =>
+      current?.cycle === cycle
+        ? {
+            ...current,
+            confirmed: new Set(
+              [...current.confirmed].filter((name) => mentionNames.has(name)),
+            ),
+          }
+        : current,
+    );
+  }, [connection, online, keys, cycle, mentionNames]);
+  useEffect(() => {
+    const previous = checked.current;
+    const seen =
+      previous?.connection === connection && previous.online === online
+        ? previous
+        : {
+            connection,
+            online,
+            ids: new Set<string>(),
+            names: new Set<string>(),
+            mentions: new Set<string>(),
+            observed:
+              previous?.connection === connection
+                ? new Map(previous.observed)
+                : new Map<string, AliasObservation>(),
+          };
+    checked.current = seen;
     const controller = new AbortController();
     const { signal } = controller;
     const { ids, usernames } = keys;
     const present = new Set(ids);
     for (const id of seen.ids) if (!present.has(id)) seen.ids.delete(id);
     const names = new Set(usernames);
-    for (const name of seen.names)
-      if (!names.has(name)) seen.names.delete(name);
     const read = authors.begin(ids);
     let stage: "storage" | "network" = "storage";
 
-    function publishNames(rows: SavedProfiles) {
-      // Only SQLite's current, unambiguous lookup can resolve a username.
-      const aliases = usernames.flatMap((name) => {
-        const profile = rows.profiles[rows.usernames[name]];
-        return profile?.username === name ? [profile] : [];
+    function observation() {
+      return {
+        cycle,
+        observed: new Map(seen.observed),
+        confirmed: new Set(seen.mentions),
+      };
+    }
+
+    let aliasRead = 0;
+    async function readSavedProfiles(visibleIds: readonly string[]) {
+      const order = ++aliasRead;
+      const rows = await connection.readSavedProfiles({
+        ids: visibleIds,
+        usernames,
       });
-      setResult({ connection, aliases });
+      return { rows, order };
+    }
+
+    function publishNames(rows: SavedProfiles, order: number) {
+      if (order !== aliasRead) return;
+      const aliases = usernames.flatMap((name) => {
+        const match = seen.observed.get(name);
+        if (
+          match?.outcome === "refused" ||
+          !Object.hasOwn(rows.usernames, name)
+        )
+          return [];
+        // A body read by ID can remain visible after its username binding is
+        // displaced. The same saved lookup owns the published name mapping.
+        const id = rows.usernames[name];
+        const profile = rows.profiles[id];
+        if (profile?.username !== name || profile.deleteAt) return [];
+        if (match?.id !== id)
+          seen.observed.set(name, { outcome: match?.outcome ?? "matched", id });
+        return [profile];
+      });
+      setResult({ ...observation(), aliases });
     }
 
     async function load() {
       const savedIds = savedAuthorsPrepared ? [] : ids;
       if (!savedAuthorsPrepared || usernames.length) {
-        const saved = await connection.readSavedProfiles({
-          ids: savedIds,
-          usernames,
-        });
+        const { rows: saved, order } = await readSavedProfiles(savedIds);
         if (signal.aborted) return;
         read.publish(savedIds, (id) => saved.profiles[id], "saved");
-        publishNames(saved);
+        publishNames(saved, order);
       }
       if (!online) return;
 
@@ -125,85 +212,214 @@ export function useWorkspaceProfiles(
         ids: ids.filter(
           (id) => !seen.ids.has(id) && !authors.verified(id, seen),
         ),
-        usernames: usernames.filter((name) => !seen.names.has(name)),
+        usernames: usernames.filter(
+          (name) =>
+            !seen.names.has(name) ||
+            (mentionNames.has(name) && !seen.mentions.has(name)),
+        ),
       };
       if (!missing.ids.length && !missing.usernames.length) return;
       stage = "network";
-      const refreshed = await connection.refreshSavedProfiles(missing, signal);
-      if (signal.aborted) return;
-      const returned = new Map(
-        refreshed.map((profile) => [profile.id, profile]),
-      );
-      read.publish(
-        missing.ids.filter((id) => returned.has(id)),
-        (id) => returned.get(id),
-        "server",
-        seen,
-      );
-      for (const id of missing.ids) seen.ids.add(id);
-      setRefusal(null);
+      let observedAliases = false;
+      const rememberAliases: ObserveProfileAliases = (batch) => {
+        if (signal.aborted) return;
+        observedAliases = true;
+        for (const [name, id] of batch) {
+          seen.names.add(name);
+          if (mentionNames.has(name)) seen.mentions.add(name);
+          const previous = seen.observed.get(name);
+          seen.observed.delete(name);
+          seen.observed.set(name, {
+            outcome: id === null ? "omitted" : "matched",
+            id: id ?? previous?.id,
+          });
+        }
+        // Retain recent signed observations across reopening and reconnecting.
+        for (const name of seen.observed.keys()) {
+          if (seen.observed.size <= 384) break;
+          if (!names.has(name)) seen.observed.delete(name);
+        }
+      };
+      let returned: Map<string, ChannelProfile> | undefined;
+      try {
+        const refreshed = missing.usernames.length
+          ? await connection.refreshSavedProfiles(
+              missing,
+              signal,
+              rememberAliases,
+            )
+          : await connection.refreshSavedProfiles(missing, signal);
+        if (signal.aborted) return;
+        returned = new Map(refreshed.map((profile) => [profile.id, profile]));
+        const received = returned;
+        read.publish(
+          missing.ids.filter((id) => received.has(id)),
+          (id) => received.get(id),
+          "server",
+          seen,
+        );
+        for (const id of missing.ids) seen.ids.add(id);
+        setRefusal(null);
+      } catch (error) {
+        if (signal.aborted) return;
+        const issue = workspaceFailure(error, "network");
+        if (issue === "session" || issue === "unauthorized") throw error;
+        if (error instanceof ForbiddenProfileBatch) {
+          if (error.ids.length)
+            setRefusal({ cycle, keys, ids: new Set(error.ids) });
+          for (const name of error.usernames)
+            seen.observed.set(name, {
+              outcome: "refused",
+              id: seen.observed.get(name)?.id,
+            });
+          if (error.usernames.length) {
+            setResult((prior) => ({
+              ...observation(),
+              confirmed: prior?.cycle === cycle ? prior.confirmed : new Set(),
+              aliases:
+                prior?.cycle.connection === connection ? prior.aliases : [],
+            }));
+          }
+        }
+      }
+      if (!returned && !observedAliases) return;
       stage = "storage";
-      const rows = await connection.readSavedProfiles(keys);
+      const { rows, order } = await readSavedProfiles(ids);
       if (signal.aborted) return;
       // The SQLite echo may contain older fields. It can still supply a
       // newer version written by another process and resolve current aliases.
       read.publish(
         ids.filter(
-          (id) => !returned.has(id) || rows.profiles[id] !== undefined,
+          (id) => !returned?.has(id) || rows.profiles[id] !== undefined,
         ),
         (id) => rows.profiles[id],
         "saved",
       );
-      for (const name of missing.usernames) seen.names.add(name);
-      publishNames(rows);
+      publishNames(rows, order);
     }
+    const unsubscribe = authors.observeConfirmedProfiles({
+      changed(id, profile) {
+        if (!profile?.nameObservation || !names.has(profile.username)) return;
+        if (online && !seen.names.has(profile.username)) return;
+        const previous = seen.observed.get(profile.username);
+        if (!previous?.id || previous.id === id) return;
+        // Exact reads in another view may displace a still-visible name. Drop
+        // the old target while checking the committed SQLite binding.
+        setResult(
+          (current) =>
+            current && {
+              ...current,
+              aliases: current.aliases.filter(
+                (row) => row.username !== profile.username,
+              ),
+            },
+        );
+        void readSavedProfiles([])
+          .then(({ rows, order }) => {
+            if (!signal.aborted) publishNames(rows, order);
+          })
+          .catch((error: unknown) => {
+            if (signal.aborted) return;
+            const issue = workspaceFailure(error, "storage");
+            if (issue === "session" || issue === "unauthorized")
+              sessionIssue(issue);
+          });
+      },
+      close: () => controller.abort(),
+    });
     void load()
       .catch((error) => {
         if (signal.aborted) return;
         const issue = workspaceFailure(error, stage);
         if (issue === "forbidden") {
-          // A separate username batch can fail after a completed ID response.
-          const refused =
-            stage === "storage"
-              ? ids
-              : error instanceof ForbiddenProfileBatch
-                ? error.ids
-                : [];
-          if (stage === "network") {
-            if (refused.length)
-              setRefusal({ connection, keys, online, ids: new Set(refused) });
-            return;
-          }
-          read.publish(refused, () => undefined, "server");
+          read.publish(ids, () => undefined, "server");
         } else if (issue === "unauthorized" || issue === "session") {
           authors.close();
           sessionIssue(issue);
         } else return;
-        setResult(null);
+        setResult({
+          cycle,
+          aliases: [],
+          observed: new Map(seen.observed),
+          confirmed: new Set(),
+        });
       })
       .finally(read.stop);
     return () => {
+      unsubscribe();
       controller.abort();
       read.stop();
     };
-  }, [connection, authors, keys, online, sessionIssue, savedAuthorsPrepared]);
+  }, [
+    connection,
+    authors,
+    keys,
+    online,
+    sessionIssue,
+    savedAuthorsPrepared,
+    cycle,
+    mentionNames,
+  ]);
 
-  return useMemo(() => {
+  return useMemo<
+    SavedProfiles & {
+      mentionUsernames?: SavedProfiles["usernames"];
+      unmatchedMentions?: ReadonlySet<string>;
+    }
+  >(() => {
     const profiles: SavedProfiles["profiles"] = {};
     const usernames: SavedProfiles["usernames"] = {};
+    const mentionUsernames: SavedProfiles["usernames"] = {};
+    const claimedMentions = new Set<string>();
     for (const id of keys.ids) {
       if (refused?.has(id)) continue;
       const profile = selected.get(id);
       if (profile) profiles[id] = profile;
     }
     for (const alias of aliases) {
-      if (refused?.has(alias.id)) continue;
       const selectedProfile = selected.get(alias.id);
       const profile = selectedProfile === undefined ? alias : selectedProfile;
-      if (profile?.username !== alias.username) continue;
+      if (profile?.username !== alias.username || profile.deleteAt) continue;
+      const mentioned = mentionAliases.has(profile.username);
+      if (mentioned) claimedMentions.add(profile.username);
+      if (refused?.has(alias.id)) continue;
       profiles[profile.id] = profile;
       usernames[profile.username] = profile.id;
+      if (mentioned) mentionUsernames[profile.username] = profile.id;
     }
-    return { profiles, usernames };
-  }, [keys, aliases, selected, refused]);
+    const unmatchedMentions =
+      online && mentionNames.size && result?.cycle === cycle
+        ? new Set(
+            [...mentionNames].filter((name) => {
+              const observation = result.observed.get(name);
+              // An omission cannot release a known exact claim after the
+              // selected account profile is denied, renamed, or deleted.
+              return (
+                result.confirmed.has(name) &&
+                observation?.outcome === "omitted" &&
+                observation.id === undefined &&
+                !claimedMentions.has(name)
+              );
+            }),
+          )
+        : undefined;
+    return mentionNames.size
+      ? {
+          profiles,
+          usernames,
+          mentionUsernames,
+          ...(unmatchedMentions && { unmatchedMentions }),
+        }
+      : { profiles, usernames };
+  }, [
+    keys,
+    aliases,
+    mentionAliases,
+    selected,
+    online,
+    mentionNames,
+    result,
+    cycle,
+    refused,
+  ]);
 }

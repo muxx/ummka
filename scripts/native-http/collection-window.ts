@@ -453,6 +453,11 @@ export function collectionWindowFixture() {
         assert.equal(url.searchParams.get("fromCreateAt"), "561");
         send({ ...posts([root]), has_next: false });
       } else send({ ...posts([root, reply]), has_next: false });
+    } else if (path === "users/usernames") {
+      assert.equal(url.search, "");
+      assert.equal(req.headers["content-type"], "application/json");
+      assert.deepEqual(await requestJson(req), ["reader"]);
+      send([], "POST");
     } else if (path === "roles/names") {
       const names = await requestJson(req);
       assert(Array.isArray(names) && names.includes("channel_user"));

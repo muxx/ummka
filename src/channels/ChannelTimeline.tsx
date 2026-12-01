@@ -286,7 +286,7 @@ class TimelineScroller extends Component<ScrollProps> {
     const cards = row.querySelector(
       ":scope > .timeline-post-body > .published-post-cards",
     );
-    const firstCard = cards?.querySelector(":scope > [data-published-card]");
+    const firstCard = cards?.querySelector("[data-published-card]");
     const { top, bottom } = pane.getBoundingClientRect();
     // Before the first card, keep the post's own reading position.
     if (!cards || !firstCard || firstCard.getBoundingClientRect().top > top)
@@ -303,7 +303,9 @@ class TimelineScroller extends Component<ScrollProps> {
       )
         parts.push({ node, offset: bounds.top - top });
     };
-    for (const child of cards.children) {
+    for (const child of cards.querySelectorAll(
+      ":scope > [data-published-card-origin] > *",
+    )) {
       if (child.hasAttribute("data-published-card")) {
         const bounds = child.getBoundingClientRect();
         if (bounds.bottom <= top || bounds.top >= bottom) continue;

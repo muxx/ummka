@@ -241,6 +241,7 @@ import {
 import { readThreadPage, type ThreadPageRequest } from "./thread-page.ts";
 import {
   loadVisibleProfiles,
+  type ObserveProfileAliases,
   type VisibleProfileQuery,
 } from "./visible-profiles.ts";
 
@@ -1598,11 +1599,20 @@ export async function openAccountRestConnection(
     refreshVisiblePerson(id: string, signal?: AbortSignal) {
       return readAccountRecipient({ kind: "user-id", id }, signal);
     },
-    refreshSavedProfiles(query: VisibleProfileQuery, signal?: AbortSignal) {
+    refreshSavedProfiles(
+      query: VisibleProfileQuery,
+      signal?: AbortSignal,
+      observeAliases?: ObserveProfileAliases,
+    ) {
       return withAccountLifetime(
         (active) =>
-          loadVisibleProfiles(config, query, active, (ids, fetchProfiles) =>
-            refreshAccountProfiles({ ids }, active, fetchProfiles),
+          loadVisibleProfiles(
+            config,
+            query,
+            active,
+            (ids, fetchProfiles) =>
+              refreshAccountProfiles({ ids }, active, fetchProfiles),
+            observeAliases,
           ),
         signal,
       );

@@ -764,7 +764,10 @@ async function checkBrowserSearchAndChannels(
     throw Error("The saved Design post is outside its timeline row");
   await within(savedDesignPost).findByText("fixture-author");
   openChannelNavigation(host, "Channels");
-  if (ui.queryByRole("button", { name: "fixture-author" }))
+  const channelNavigation = within(
+    ui.getByRole("navigation", { name: "Channels" }),
+  );
+  if (channelNavigation.queryByRole("button", { name: "fixture-author" }))
     throw Error("The hidden personal conversation is already in the sidebar");
   flushSync(() =>
     fireEvent.click(ui.getByRole("button", { name: "Find a channel" })),
@@ -785,7 +788,11 @@ async function checkBrowserSearchAndChannels(
   flushSync(() => fireEvent.click(ui.getByRole("button", { name: "Design" })));
   await ui.findByRole("heading", { name: "Design" });
   openChannelNavigation(host, "Channels");
-  await ui.findByRole("button", { name: "fixture-author" }, { timeout: 10000 });
+  await channelNavigation.findByRole(
+    "button",
+    { name: "fixture-author" },
+    { timeout: 10000 },
+  );
   flushSync(() =>
     fireEvent.click(ui.getByRole("button", { name: "Find a channel" })),
   );

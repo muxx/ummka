@@ -7,12 +7,18 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import {
   PublishedCustomEmoji,
   PublishedEmojiAccount,
 } from "./PublishedCustomEmoji.tsx";
+import { PublishedPostCards } from "./PublishedPostBody.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
+import {
+  capturePublishedReadingOrigin,
+  publishedOriginLink,
+} from "./published-reading-history.ts";
 import { TimelinePost } from "./TimelinePost.tsx";
 
 const targets = new Map<Element, IntersectionObserverCallback>();
@@ -281,3 +287,73 @@ test("withholds a prior image when a live edit or owner change returns to the sa
   expect(screen.getByText(":aurora:")).toBeTruthy();
   expect(other.readPublishedCustomEmojiId).not.toHaveBeenCalled();
 });
+
+test.each(["pretext", "text", "field"] as const)(
+  "return matches a card link in %s before and after its emoji loads",
+  async (part) => {
+    const signed = account();
+    const href = "https://example.test/sever/pl/source";
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 240, 160),
+    );
+    function source(label: string) {
+      const markdown = `[${label}](${href})`;
+      const card: IntegrationCard = { title: "Report", fields: [] };
+      switch (part) {
+        case "field":
+          return { ...card, fields: [{ value: markdown, short: false }] };
+        case "pretext":
+          return { ...card, pretext: markdown };
+        case "text":
+          return { ...card, text: markdown };
+      }
+    }
+    function fixture(label: string) {
+      return (
+        <PublishedLinkNavigation value={{ serverUrl: href, open: vi.fn() }}>
+          <PublishedEmojiAccount value={signed}>
+            <section className="timeline-scroll">
+              <article data-post-id="post" data-post-version="1">
+                <PublishedPostCards
+                  cards={[source(label)]}
+                  locale="en"
+                  authorName="Bot"
+                />
+              </article>
+            </section>
+          </PublishedEmojiAccount>
+        </PublishedLinkNavigation>
+      );
+    }
+    const unchanged = "Build **:aurora_night:** :wave:";
+    const original = render(fixture(unchanged));
+    await waitFor(() => expect(targets.size).toBe(1));
+    enterView(":aurora_night:");
+    await screen.findByRole("img", { name: ":aurora_night:" });
+    const link = screen.getByRole<HTMLAnchorElement>("link", {
+      name: /^Build\s*:aurora_night:\s*👋$/u,
+    });
+    expect(link.textContent?.trim()).toMatch(/^Build\s+👋$/u);
+    const origin = capturePublishedReadingOrigin(link, {
+      teamId: "team",
+      channelId: "room",
+      threadRootId: null,
+    });
+    if (!origin) throw Error("Missing exact reading origin");
+    expect(origin.link.card?.label).toBe("Build :aurora_night: :wave:");
+    original.unmount();
+
+    const reopened = render(fixture(unchanged));
+    const row = reopened.container.querySelector("article");
+    if (!row) throw Error("Missing reopened post");
+    const coldLink = screen.getByRole("link", {
+      name: /^Build\s*:aurora_night:\s*👋$/u,
+    });
+    expect(coldLink.textContent).toBe("Build :aurora_night: 👋");
+    const landing = publishedOriginLink(row, origin.link);
+    expect("link" in landing ? landing.link : null).toBe(coldLink);
+    expect(screen.queryByRole("img", { name: ":aurora_night:" })).toBeNull();
+    reopened.rerender(fixture("Build **:aurora2:** :wave:"));
+    expect(publishedOriginLink(row, origin.link)).toEqual({ notice: "edited" });
+  },
+);

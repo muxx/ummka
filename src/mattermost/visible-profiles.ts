@@ -13,12 +13,22 @@ export type VisibleProfileQuery = {
 
 export class ForbiddenProfileBatch extends ResponseError {
   readonly ids: readonly string[];
+  readonly usernames: readonly string[];
 
-  constructor(error: ResponseError, ids: readonly string[]) {
+  constructor(
+    error: ResponseError,
+    ids: readonly string[],
+    usernames: readonly string[] = [],
+  ) {
     super(error.response, error.message);
     this.ids = ids;
+    this.usernames = usernames;
   }
 }
+
+export type ObserveProfileAliases = (
+  aliases: ReadonlyMap<string, string | null>,
+) => void;
 
 // Same batch size as the official client's missing-profile reader.
 const batchSize = 100;
@@ -33,6 +43,7 @@ export async function loadVisibleProfiles(
   query: VisibleProfileQuery,
   signal?: AbortSignal,
   readBatch: ReadProfileBatch = (_ids, fetchProfiles) => fetchProfiles(),
+  observeAliases?: ObserveProfileAliases,
 ): Promise<ChannelProfile[]> {
   signal?.throwIfAborted();
   const ids = [...new Set(query.ids)];
@@ -50,6 +61,7 @@ export async function loadVisibleProfiles(
       signal?.throwIfAborted();
       const batch = keys.slice(index, index + batchSize);
       const ids = kind === "id" ? batch : [];
+      const receivedAliases = new Map<string, string>();
       const observed = await readBatch(ids, async () => {
         const request = { requestBody: batch };
         const response = await (kind === "id"
@@ -57,7 +69,11 @@ export async function loadVisibleProfiles(
           : users.getUsersByUsernamesRaw(request, { signal })
         ).catch((error: unknown) => {
           if (error instanceof ResponseError && error.response.status === 403)
-            throw new ForbiddenProfileBatch(error, ids);
+            throw new ForbiddenProfileBatch(
+              error,
+              ids,
+              kind === "username" ? batch : [],
+            );
           throw error;
         });
         if (response.raw.status !== 200) {
@@ -73,10 +89,27 @@ export async function loadVisibleProfiles(
           if (!expected.delete(profile[kind]) || received.has(profile.id))
             throw new TypeError("Unexpected identity in the profile response.");
           received.add(profile.id);
-          if (kind === "id") usernames.delete(profile.username);
+          receivedAliases.set(profile.username, profile.id);
           return profile;
         });
       });
+      signal?.throwIfAborted();
+      const committed = new Map(
+        observed.map(({ id, username }) => [username, id]),
+      );
+      const aliases = new Map<string, string | null>();
+      // A newer SQLite observation may have superseded a signed name. It is
+      // neither a confirmation of the older identity nor a server omission.
+      for (const [name, id] of receivedAliases) {
+        if (committed.get(name) !== id || !usernames.has(name)) continue;
+        usernames.delete(name);
+        aliases.set(name, id);
+      }
+      if (kind === "username") {
+        for (const name of batch)
+          if (!receivedAliases.has(name)) aliases.set(name, null);
+      }
+      if (aliases.size) observeAliases?.(aliases);
       for (const profile of observed) {
         const previous = profiles.get(profile.id);
         if (
