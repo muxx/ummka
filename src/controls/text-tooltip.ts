@@ -316,6 +316,21 @@ export function observeTextTooltips(target: Window) {
     { signal, capture: true },
   );
   document.addEventListener(
+    "contextmenu",
+    (event) => {
+      if (!passThrough || !containsPoint(tip, event)) return;
+      const pointer = "pointerType" in event ? event.pointerType : undefined;
+      // WebKit can deliver a legacy MouseEvent for the secondary click.
+      const mouse = pointer
+        ? pointer === "mouse"
+        : mousePressInTip && (event.button === 2 || event.ctrlKey);
+      if (!mouse) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    { signal, capture: true },
+  );
+  document.addEventListener(
     "scroll",
     (event) => {
       if (!(event.target instanceof Node && tip.contains(event.target))) hide();
