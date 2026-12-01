@@ -27,6 +27,7 @@ export function readVisibleMentionGroups(
   candidates: readonly string[],
   policy: GroupPolicy,
   signal?: AbortSignal,
+  surface: "published" | "composer" = "published",
 ): Promise<ReferencedGroups> {
   return readDirectory(signal, async (request) => {
     if (!candidates.length) return { kind: "ready", groups: [] };
@@ -49,11 +50,20 @@ export function readVisibleMentionGroups(
         if (end > 0 && end <= 64)
           terms.add(candidate.slice(0, end).toLowerCase());
       }
-      if (!terms.size) return [];
-      // A single candidate can use the server's search. A message page with
-      // several candidates shares one referenceable directory in this scope.
-      const q = terms.size === 1 ? [...terms][0] : "";
-      return request(({ signal }) => account.searchMentionGroups(q, signal));
+      const queries =
+        surface === "published" && terms.size > 1 ? [""] : [...terms];
+      const rows = [];
+      for (let i = 0; i < queries.length; i += 4) {
+        const pages = await Promise.all(
+          queries
+            .slice(i, i + 4)
+            .map((q) =>
+              request(({ signal }) => account.searchMentionGroups(q, signal)),
+            ),
+        );
+        for (const page of pages) for (const row of page) rows.push(row);
+      }
+      return rows;
     }
 
     if (scope !== "directory" && !team)
@@ -100,6 +110,7 @@ export async function readGroupMentionAudience(
     candidates,
     policy,
     signal,
+    "composer",
   );
   if (matched.kind !== "ready") return matched;
   if (!matched.groups.length) return { kind: "ready", groups: [] };

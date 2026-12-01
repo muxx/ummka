@@ -88,8 +88,7 @@ function followsEmailLocalPart(prefix: string, handle: string) {
   if (!emailDomain.test(handle)) return false;
   // An email local part is at most 64 octets.
   const suffix = prefix.slice(-64);
-  const localPart = emailLocalPart.exec(suffix)?.[0];
-  return localPart !== undefined && /[\p{L}\p{N}]/u.test(localPart);
+  return emailLocalPart.test(suffix);
 }
 
 function continuesMention(
@@ -190,7 +189,7 @@ function quotedEmailAt(inlines: readonly Token[]) {
   // Markdown escapes and HTML entities change offsets in the displayed domain.
   // Keep the address scanner's ranges in the coordinate space of the lexer.
   for (const match of raw.matchAll(
-    /&(?:#[0-9]+|#x[\da-f]+|[a-z][a-z0-9]+);|\\[!-/:-@\[-`{-~]|[\s\S]/giu,
+    /&(?:#[0-9]+|#x[\da-f]+|[a-z][a-z0-9]+);|\\[!-/:-@[-`{-~]|[\s\S]/giu,
   )) {
     const part = match[0];
     const text = part.startsWith("&")
