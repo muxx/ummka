@@ -109,7 +109,18 @@
 }
 .inbox-row-heading {
   display: grid;
-  grid-template: "author indicator time" / minmax(0, 1fr) 16px max-content;
+  grid-template:
+    "author indicator time" / minmax(0, 1fr)
+    minmax(16px, max-content) max-content;
+}
+.inbox-row-heading::before {
+  /* Reserve the cap's actual text width, including after marking the row read. */
+  content: "99+";
+  grid-area: indicator;
+  visibility: hidden;
+  padding-inline: 2px;
+  line-height: 0;
+  pointer-events: none;
 }
 .inbox-row-heading strong {
   grid-area: author;
@@ -221,6 +232,8 @@
 .inbox-unread-dot {
   width: 8px;
   height: 8px;
+  justify-self: end;
+  margin-inline-end: 4px;
 }
 .inbox-mention-count {
   justify-self: end;
@@ -231,14 +244,18 @@
   padding-inline: 2px;
   border-radius: 999px;
   color: var(--canvas);
-  font-size: 10px;
-  font-weight: 700;
+  font-size: 0.625rem;
   line-height: 16px;
   text-align: center;
+}
+.inbox-mention-count,
+.inbox-row-heading::before {
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
-.inbox-mention-count[data-over] {
-  font-size: 8px;
+.inbox-mention-count[data-over],
+.inbox-row-heading::before {
+  font-size: 0.5rem;
 }
 .inbox-replies .timeline-participants:empty {
   display: none;

@@ -65,6 +65,42 @@ async function controlStep(
   }
 }
 
+async function checkEnlargedMentionCount(row: HTMLElement) {
+  const author = await within(row).findByText("alexandria-montgomery");
+  const badge = within(row).getByRole("img", { name: "Mentions: 125" });
+  const list = row.closest<HTMLElement>(".inbox-rows");
+  const date = row.querySelector("time");
+  if (!list || !date || badge.textContent !== "99+")
+    throw Error("Missing the capped mention row in Threads");
+  const html = document.documentElement;
+  const previousWidth = list.style.inlineSize;
+  const previousFont = html.style.fontSize;
+  try {
+    list.style.inlineSize = "min(320px, 100%)";
+    html.style.fontSize = "200%";
+    const name = author.getBoundingClientRect();
+    const time = date.getBoundingClientRect();
+    const marker = badge.getBoundingClientRect();
+    const text = document.createRange();
+    text.selectNodeContents(badge);
+    const ink = text.getBoundingClientRect();
+    if (
+      author.scrollWidth <= author.clientWidth ||
+      ink.width <= 24 ||
+      marker.left < name.right ||
+      marker.right > time.left ||
+      ink.left < marker.left + 1.99 ||
+      ink.right > marker.right - 1.99
+    )
+      throw Error(
+        `Enlarged mention count must fit between the truncated name and time: ${JSON.stringify({ name: name.toJSON(), marker: marker.toJSON(), ink: ink.toJSON(), time: time.toJSON() })}`,
+      );
+  } finally {
+    list.style.inlineSize = previousWidth;
+    html.style.fontSize = previousFont;
+  }
+}
+
 export async function checkThreadInboxWindow(url: string) {
   const original = await readInstallationSelection();
   const host = document.createElement("div");
@@ -97,6 +133,7 @@ export async function checkThreadInboxWindow(url: string) {
     await ui.findByRole("button", { name: /Release checklist/ });
     click(followed);
     const opener = await ui.findByRole("button", { name: /Release checklist/ });
+    await checkEnlargedMentionCount(opener);
     opener.focus();
     click(opener);
     const pane = await ui.findByRole("complementary", { name: "Thread" }),

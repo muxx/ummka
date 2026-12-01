@@ -402,7 +402,7 @@ export function threadInboxWindowFixture(
           {
             total: Number(following),
             total_unread_threads: unread,
-            total_unread_mentions: 0,
+            total_unread_mentions: unread ? 125 : 0,
             total_unread_urgent_mentions: 0,
             threads: null,
           },
@@ -430,7 +430,7 @@ export function threadInboxWindowFixture(
                 last_viewed_at: viewed,
                 delete_at: 0,
                 unread_replies: unread,
-                unread_mentions: 0,
+                unread_mentions: unread ? 125 : 0,
                 is_urgent: false,
                 participants: [{ id: other }],
                 post: original,
@@ -512,7 +512,7 @@ export function threadInboxWindowFixture(
       send(
         ids.map((id) => ({
           id,
-          username: id === me ? "fixture-author" : "river",
+          username: id === me ? "fixture-author" : "alexandria-montgomery",
           update_at: 100,
         })),
         "profiles",
