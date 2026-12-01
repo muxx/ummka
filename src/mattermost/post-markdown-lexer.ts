@@ -110,8 +110,16 @@ class NotificationPostTokenizer extends PostTokenizer {
   }
 
   override blockquote(source: string): Tokens.Blockquote | undefined {
-    const raw = notificationBlockRules.blockquote.exec(source)?.[0];
-    if (!raw) return;
+    const span = notificationBlockRules.blockquote.exec(source)?.[0];
+    if (!span) return;
+    // Published GFM ends a quoted code block before an unmarked continuation.
+    // Keep the pinned lazy-quote behavior for other blocks.
+    const [published] = lexPostMarkdown(span);
+    const raw =
+      published?.type === "blockquote" &&
+      lastBlock((published as Tokens.Blockquote).tokens)?.type === "code"
+        ? published.raw
+        : span;
     // Lex the complete quote body as one block, as both pinned WebApps do.
     const text = raw.replace(/^ *> ?/gmu, "");
     const { top, inBlockquote } = this.lexer.state;
@@ -125,6 +133,15 @@ class NotificationPostTokenizer extends PostTokenizer {
   override paragraph(source: string): Tokens.Paragraph | undefined {
     const text = notificationBlockRules.paragraph.exec(source)?.[1];
     if (!text) return;
+    // Use the published lexer's list boundary after a paragraph. A non-first
+    // ordered item cannot interrupt it.
+    const published = this.rules.block.paragraph.exec(source)?.[1];
+    if (
+      published &&
+      published.length < text.length &&
+      this.rules.block.list.test(source.slice(published.length + 1))
+    )
+      return this.withParagraph(published);
     // The pinned paragraph can swallow an unfinished fence that the published
     // document treats as code. Leave that block to the shared fence tokenizer.
     for (const { index } of text.matchAll(/\n/gu)) {
@@ -135,6 +152,7 @@ class NotificationPostTokenizer extends PostTokenizer {
   }
 
   override list(source: string): Tokens.List | undefined {
+    if (!this.rules.block.list.test(source)) return;
     const raw = notificationBlockRules.listSpan.exec(source)?.[0];
     if (!raw) return;
     for (const { index, 0: newlines } of raw.matchAll(/\n+/gu)) {
@@ -178,12 +196,15 @@ class NotificationPostTokenizer extends PostTokenizer {
 
   notificationBlock(source: string) {
     const code = this.code(source);
-    if (code) return code;
+    // Let the shared lexer merge an indented continuation of a list's text.
+    // Keep code ahead of the pinned HTML and definition rules.
+    if (code && this.lexer.state.lastToken?.type !== "text") return code;
     const raw = notificationBlockRules.html.exec(source)?.[0];
-    if (raw) return this.withParagraph(raw);
+    if (raw) return code ?? this.withParagraph(raw);
     if (this.lexer.state.inBlockquote) return;
     const definition = notificationBlockRules.def.exec(source);
     if (!definition) return;
+    if (code) return code;
     const [reference, label, href, title] = definition;
     const tag = label.replace(/\s+/gu, " ").toLowerCase();
     this.lexer.tokens.links[tag] ??= { href, title };

@@ -363,6 +363,70 @@ test.each([
   ["backtick fence after prose", "Build notes\n```\n@me", false],
   ["tilde fence with language after prose", "Build notes\n~~~text\n@me", false],
   ["quote with a fence", "> Build notes\n> ```\n> @me", false],
+  [
+    "parenthesis ordered item with tilde code",
+    "1) Notes\n    ~~~text\n    @me\n    ~~~",
+    false,
+  ],
+  [
+    "parenthesis ordered item with backtick code",
+    "1) Notes\n    ```text\n    @me\n```",
+    false,
+  ],
+  [
+    "parenthesis first item interrupts a paragraph",
+    "Meeting\n1) Notes\n    ~~~text\n    @me\n    ~~~",
+    false,
+  ],
+  [
+    "parenthesis nonfirst item leaves a paragraph intact",
+    "Meeting\n2) Notes\n    ~~~text\n    @me\n    ~~~",
+    true,
+  ],
+  [
+    "parenthesis nonfirst item at start",
+    "2) Notes\n    ~~~text\n    @me\n    ~~~",
+    false,
+  ],
+  [
+    "an empty parenthesis ordered item still owns its nested fence",
+    "1)\n    ~~~text\n    @me\n    ~~~",
+    false,
+  ],
+  [
+    "an underindented tilde continues a wider ordered item as text",
+    "10)  Notes\n    ~~~text\n    @me\n    ~~~",
+    true,
+  ],
+  [
+    "an indented continuation without a blank line remains list text",
+    "- Notes\n      ~~~text\n      @me\n      ~~~",
+    true,
+  ],
+  [
+    "a blank line before the same indented text allows real code",
+    "- Notes\n\n      ~~~text\n      @me\n      ~~~",
+    false,
+  ],
+  ["ordinary lazy quote remains searchable", "> Notes\n@me", true],
+  ["prose after unclosed quoted backticks", "> ```text\n> sample\n@me", true],
+  ["prose after unclosed quoted tildes", "> ~~~text\n> sample\n@me", true],
+  [
+    "prose outside a nested quote with unclosed code",
+    "> > ```text\n> > sample\n> @me",
+    true,
+  ],
+  ["marked quoted code is excluded", "> > ```text\n> > @me", false],
+  [
+    "list fence retains lazy text shown as its code",
+    "> - Notes\n>   ```text\n>   sample\n@me",
+    false,
+  ],
+  [
+    "definition after quoted code stays hidden",
+    "> ```text\n> sample\n[r]: /jobs/@me",
+    false,
+  ],
   ["list item with a fence", "- Build notes\n  ```\n  @me", false],
   ["one more space prevents a fence", "Build notes\n    ```\n    @me", true],
   [
