@@ -758,6 +758,85 @@ test.each(["viewport only", "card reflow at the same scroll offset"] as const)(
   },
 );
 
+test("keeps the title of the second card in place while the first card reflows", () => {
+  vi.stubGlobal("innerWidth", 680);
+  vi.stubGlobal("CSS", { escape: (id: string) => id });
+  let resize!: ResizeObserverCallback;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(element: Element) {
+        if (element === document.documentElement) resize = this.callback;
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const size = new DOMRect(0, 0, 680, 200);
+  let scroll = 0;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.tagName === "ARTICLE")
+        return new DOMRect(0, 100 - scroll, 680, 600);
+      const card = this.closest("[data-published-card]");
+      if (!card) return size;
+      const upperHeight = window.innerWidth > 740 ? 300 : 360;
+      if (card.getAttribute("data-published-card") === "0")
+        return new DOMRect(0, 110 - scroll, 680, upperHeight);
+      const top = 470 + upperHeight - 360 - scroll;
+      return this === card
+        ? new DOMRect(0, top, 680, 180)
+        : new DOMRect(0, top + 4, 680, 20);
+    },
+  );
+  const view = render(
+    <ChannelTimeline
+      {...base}
+      page={page({
+        ...post("reading", 100),
+        cards: [
+          { title: "First card", text: "A wrapping report", fields: [] },
+          { title: "Second card", text: "Summary", fields: [] },
+        ],
+      })}
+    />,
+  );
+  const pane = within(view.container).getByRole("region", {
+    name: "Channel messages",
+  });
+  const title = within(pane).getByRole("heading", { name: "Second card" });
+  scroll = 477;
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 1000 },
+    scrollTop: {
+      get: () => scroll,
+      set: (value: number) => {
+        scroll = value;
+      },
+    },
+  });
+  fireEvent.scroll(pane);
+  for (const width of [1496, 680]) {
+    vi.stubGlobal("innerWidth", width);
+    resize(
+      [
+        {
+          target: document.documentElement,
+          contentRect: size,
+          borderBoxSize: [],
+          contentBoxSize: [],
+          devicePixelContentBoxSize: [],
+        },
+      ],
+      {} as ResizeObserver,
+    );
+    expect(title.getBoundingClientRect().top).toBe(-3);
+  }
+  expect(pane.scrollTop).toBe(477);
+});
+
 test.each([
   "following",
   "reading below an integration card",

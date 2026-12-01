@@ -133,8 +133,12 @@ type ScrollProps = {
   unread?: LiveUnread;
   jump?: ReactNode;
 };
-type ScrollSnapshot = {
+type ReadingFragment = { row: HTMLElement; node: HTMLElement; offset: number };
+type ReadingSnapshot = {
   place: TimelinePlace | null;
+  fragment?: ReadingFragment;
+};
+type ScrollSnapshot = ReadingSnapshot & {
   edge?: TimelineDirection;
 };
 
@@ -176,12 +180,11 @@ class TimelineScroller extends Component<ScrollProps> {
     return true;
   }
   private restoredRequest?: number;
-  private hiddenPlace: TimelinePlace | null | undefined = null;
+  private hiddenPlace: ReadingSnapshot | undefined = { place: null };
   private lastCorrection?: TimelineScrollCorrection;
   private followedEndAt?: number;
   private fittedViewport?: { width: number; height: number };
-  private readingPlace?: { top: number; place: TimelinePlace | null };
-  private imageLayout?: { row: HTMLElement; top: number; delta: number };
+  private readingPlace?: ReadingSnapshot & { top: number };
 
   componentDidMount() {
     const pane = this.pane.current;
@@ -214,10 +217,12 @@ class TimelineScroller extends Component<ScrollProps> {
   private watchContent(pane: HTMLElement) {
     const resize = this.resize;
     if (!resize) return;
-    // A row can change height while the viewport and day group stay the same size.
+    // Two cards can change height while the entire row retains its size.
     const content = new Set<Element>([
       ...pane.children,
-      ...pane.querySelectorAll(":scope > .timeline-day-group > article"),
+      ...pane.querySelectorAll(
+        ":scope > .timeline-day-group > article, :scope > .timeline-day-group > article [data-published-card]",
+      ),
     ]);
     for (const old of this.observedContent)
       if (!content.has(old)) resize.unobserve(old);
@@ -252,7 +257,7 @@ class TimelineScroller extends Component<ScrollProps> {
         !this.props.historical &&
         !edgeLoading(this.props.edgeReads))
     )
-      this.restore(pane, reading.place);
+      this.restore(pane, reading.place, reading.fragment);
   }
 
   private readonly layoutScroll: TimelineLayoutScroll = {
@@ -265,49 +270,43 @@ class TimelineScroller extends Component<ScrollProps> {
       // The requested message becomes the reading position even when scrollTop stays put.
       this.readingPlace = this.measureReading(pane);
     },
-    resizeWithinRow: (pane, row, top, delta) => {
-      const pending = this.imageLayout;
-      if (pending?.row === row && pending.top === top) {
-        pending.delta += delta;
-        return;
-      }
-      const layout = { row, top, delta };
-      this.imageLayout = layout;
-      // Image layout effects for one commit share the same reading position.
-      queueMicrotask(() => {
-        if (this.imageLayout !== layout) return;
-        this.imageLayout = undefined;
-        const reading = this.readingPlace;
-        const anchor = reading?.place?.anchors[0];
-        if (
-          !layout.delta ||
-          pane !== this.pane.current ||
-          !anchor ||
-          !pane.contains(row) ||
-          anchor.id !== row.dataset.postId ||
-          reading?.top !== top ||
-          pane.scrollTop !== top ||
-          this.viewportChanged()
-        )
-          return;
-        this.lastCorrection = restoreTimelineAnchor(
-          pane,
-          row,
-          { top, offset: anchor.offset - layout.delta },
-          this.lastCorrection,
-        );
-        this.rememberReading(pane);
-      });
-    },
   };
 
-  private measureReading(pane: HTMLElement) {
+  private readingFragment(pane: HTMLElement, place: TimelinePlace | null) {
+    const first = place?.anchors[0];
+    if (!first?.published || first.offset > 0) return;
+    const row = pane.querySelector<HTMLElement>(
+      `[data-post-id="${CSS.escape(first.id)}"]`,
+    );
+    if (!row) return;
+    const top = pane.getBoundingClientRect().top;
+    for (const card of row.querySelectorAll("[data-published-card]")) {
+      const bounds = card.getBoundingClientRect();
+      if (bounds.bottom <= top) continue;
+      if (bounds.top > top) return;
+      for (const part of card.querySelectorAll<HTMLElement>(
+        "[data-published-card-part]",
+      )) {
+        const bounds = part.getBoundingClientRect();
+        if (bounds.bottom <= top) continue;
+        if (part.dataset.publishedCardPart === "image") {
+          if (bounds.top <= top) return;
+          continue;
+        }
+        return { row, node: part, offset: bounds.top - top };
+      }
+    }
+  }
+
+  private measureReading(
+    pane: HTMLElement,
+    historical = this.props.historical || edgeLoading(this.props.edgeReads),
+  ) {
+    const place = this.place(pane, historical);
     return {
       top: pane.scrollTop,
-      place: this.place(
-        pane,
-        this.props.historical || edgeLoading(this.props.edgeReads),
-      ),
+      place,
+      fragment: this.readingFragment(pane, place),
     };
   }
 
@@ -326,9 +325,9 @@ class TimelineScroller extends Component<ScrollProps> {
         (pane.scrollTop === saved.top ||
           pane.scrollTop === Math.min(saved.top, limit))
       )
-        return saved.place;
+        return saved;
     }
-    return this.place(pane, historical);
+    return this.measureReading(pane, historical);
   }
 
   private fitPane(pane: HTMLElement, { width, height }: DOMRectReadOnly) {
@@ -341,7 +340,7 @@ class TimelineScroller extends Component<ScrollProps> {
       !this.viewportChanged()
     )
       return;
-    const place = this.beforeLayout(
+    const reading = this.beforeLayout(
       pane,
       this.props.historical || edgeLoading(this.props.edgeReads),
     );
@@ -351,7 +350,7 @@ class TimelineScroller extends Component<ScrollProps> {
       width: window.innerWidth,
       height: window.innerHeight,
     };
-    this.restore(pane, place);
+    this.restore(pane, reading.place, reading.fragment);
   }
 
   componentWillUnmount() {
@@ -372,7 +371,7 @@ class TimelineScroller extends Component<ScrollProps> {
         ? focused.dataset.channelEdge
         : undefined;
     return {
-      place: this.beforeLayout(
+      ...this.beforeLayout(
         pane,
         previous.historical ||
           edgeLoading(previous.edgeReads) ||
@@ -414,15 +413,15 @@ class TimelineScroller extends Component<ScrollProps> {
     this.watchContent(pane);
     if (!pane.clientHeight) {
       // The compact frame hides the channel while its thread or navigation is visible.
-      if (snapshot !== "hidden") this.hiddenPlace = snapshot.place;
+      if (snapshot !== "hidden") this.hiddenPlace = snapshot;
       return;
     }
-    const place = snapshot === "hidden" ? this.hiddenPlace : snapshot.place;
+    const reading = snapshot === "hidden" ? this.hiddenPlace : snapshot;
     this.hiddenPlace = undefined;
-    if (place !== undefined) {
-      this.restore(pane, place);
+    if (reading) {
+      this.restore(pane, reading.place, reading.fragment);
       if (this.viewportChanged())
-        this.readingPlace = { top: pane.scrollTop, place };
+        this.readingPlace = { ...reading, top: pane.scrollTop };
     }
     if (snapshot !== "hidden" && snapshot.edge)
       this.restoreEdgeFocus(pane, snapshot.edge, previous);
@@ -477,12 +476,17 @@ class TimelineScroller extends Component<ScrollProps> {
     (row || pane).focus({ preventScroll: true });
   }
 
-  private restore(pane: HTMLElement, place: TimelinePlace | null) {
+  private restore(
+    pane: HTMLElement,
+    place: TimelinePlace | null,
+    fragment?: ReadingFragment,
+  ) {
     const restored = this.props.restoredPosition;
     const returning = restored && restored.requestId !== this.restoredRequest;
     if (returning) {
       this.restoredRequest = restored.requestId;
       place = restored.place;
+      fragment = undefined;
     }
     const correction = this.lastCorrection;
     this.lastCorrection = undefined;
@@ -498,10 +502,14 @@ class TimelineScroller extends Component<ScrollProps> {
         `[data-post-id="${CSS.escape(anchor.id)}"],[data-local-id="${CSS.escape(anchor.id)}"]`,
       );
       if (row) {
+        const reading =
+          fragment?.row === row && row.contains(fragment.node)
+            ? fragment
+            : undefined;
         this.lastCorrection = restoreTimelineAnchor(
           pane,
-          row,
-          { top: place.top, offset: anchor.offset },
+          reading?.node ?? row,
+          { top: place.top, offset: reading?.offset ?? anchor.offset },
           correction,
         );
         return;
@@ -528,8 +536,16 @@ class TimelineScroller extends Component<ScrollProps> {
           onScroll={() => {
             const pane = this.pane.current;
             if (!pane) return;
-            if (this.readingPlace?.top !== pane.scrollTop)
-              this.rememberReading(pane);
+            const top = pane.scrollTop;
+            const previous = this.readingPlace?.top;
+            // WebKit can deliver the scroll from a shrinking range before its resize notification.
+            if (
+              previous !== undefined &&
+              top < previous &&
+              top === Math.max(0, pane.scrollHeight - pane.clientHeight)
+            )
+              return;
+            if (previous !== top) this.rememberReading(pane);
             this.observeUnread();
           }}
           aria-label={this.props.label}

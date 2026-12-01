@@ -26,12 +26,6 @@ export function restoreDisclosurePosition(place: DisclosurePosition) {
 
 export type TimelineLayoutScroll = {
   disclosure(place: DisclosurePosition): void;
-  resizeWithinRow(
-    pane: HTMLElement,
-    row: HTMLElement,
-    top: number,
-    delta: number,
-  ): void;
 };
 
 export const TimelineLayoutScrollOwner = createContext<

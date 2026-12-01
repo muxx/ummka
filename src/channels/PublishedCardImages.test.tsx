@@ -14,6 +14,7 @@ import { CardImageConnection } from "./PublishedCardImages.tsx";
 import { PublishedPostCards } from "./PublishedPostBody.tsx";
 
 const observers = new Set<(visible: boolean) => void>();
+const layoutObservers = new Map<Element, ResizeObserverCallback>();
 const painted = vi.fn();
 const channelId = "c".repeat(26);
 const id = "p".repeat(26);
@@ -36,7 +37,13 @@ beforeEach(() => {
   vi.stubGlobal(
     "ResizeObserver",
     class {
-      observe() {}
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(element: Element) {
+        layoutObservers.set(element, this.callback);
+      }
+      unobserve(element: Element) {
+        layoutObservers.delete(element);
+      }
       disconnect() {}
     },
   );
@@ -71,6 +78,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   observers.clear();
+  layoutObservers.clear();
   painted.mockReset();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -80,6 +88,14 @@ function show(visible: boolean) {
   act(() => {
     for (const observe of observers) observe(visible);
   });
+}
+
+function cardReflow(card: Element) {
+  const layout = layoutObservers.get(card);
+  if (!layout) throw Error("Missing observer for the published card");
+  act(() =>
+    layout([{ target: card }] as ResizeObserverEntry[], {} as ResizeObserver),
+  );
 }
 
 type Connection = NonNullable<
@@ -195,9 +211,24 @@ test.each([
     delta: 388,
     precedingDelta: 60,
   },
+  {
+    scene: "the browser reports its clamp before resize",
+    firstTop: -340,
+    delta: 328,
+    precedingDelta: 0,
+    clamped: true,
+  },
+  {
+    scene: "the reader moves during the commit",
+    firstTop: -340,
+    delta: -70,
+    precedingDelta: 0,
+    manualMove: true,
+  },
 ])(
   "preserves reading with simultaneous image removals and $scene",
-  async ({ firstTop, delta, precedingDelta }) => {
+  async ({ firstTop, delta, precedingDelta, clamped, manualMove }) => {
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
     const replies: ((value: null) => void)[] = [];
     const readFrame = vi.fn(
       () => new Promise<null>((resolve) => replies.push(resolve)),
@@ -228,13 +259,21 @@ test.each([
             1260 - (2 - numberOfImages()) * 328,
           );
         const card = this.closest("[data-published-card]");
+        const previous = container?.querySelector('[data-published-card="0"]');
+        const second = card?.getAttribute("data-published-card") === "1";
         const top =
-          firstTop +
-          (card?.getAttribute("data-published-card") === "1" ? 400 : 0);
+          firstTop -
+          scrolled -
+          earlier +
+          (second ? 400 - (previous && removed(previous) ? 328 : 0) : 0);
         if (card && this === card)
-          return new DOMRect(0, top - scrolled, 640, removed(card) ? 72 : 400);
+          return new DOMRect(0, top, 640, removed(card) ? 72 : 400);
+        if (card && this.matches('[data-published-card-part="title"]'))
+          return new DOMRect(0, top - 21, 640, 20);
         if (this.matches(".published-card-image"))
-          return new DOMRect(0, top - scrolled, 640, 320);
+          return new DOMRect(0, top, 640, 320);
+        if (card && this.matches(".published-card-footer"))
+          return new DOMRect(0, top + (removed(card) ? 0 : 328), 640, 18);
         return new DOMRect(0, 0, 680, 400);
       },
     );
@@ -247,11 +286,18 @@ test.each([
     const pane = within(container).getByRole("region", {
       name: "Channel messages",
     });
+    const height = () => (clamped ? 2141 : 2700) - (2 - numberOfImages()) * 328;
+    let scroll = start;
     Object.defineProperties(pane, {
       clientHeight: { value: 400 },
-      scrollHeight: { get: () => 2700 - (2 - numberOfImages()) * 328 },
+      scrollHeight: { get: height },
+      scrollTop: {
+        get: () => (scroll = Math.min(scroll, height() - 400)),
+        set: (value: number) => {
+          scroll = Math.min(value, height() - 400);
+        },
+      },
     });
-    pane.scrollTop = start;
     fireEvent.scroll(pane);
     show(true);
     await waitFor(() => expect(readFrame).toHaveBeenCalledTimes(2));
@@ -259,6 +305,19 @@ test.each([
       for (const answer of replies.reverse()) answer(null);
     });
     expect(numberOfImages()).toBe(0);
+    if (clamped) {
+      expect(pane.scrollTop).toBeLessThan(start);
+      fireEvent.scroll(pane);
+    }
+    if (manualMove) {
+      pane.scrollTop = start + 70;
+      fireEvent.scroll(pane);
+    }
+    const first = container.querySelector("[data-published-card]");
+    if (!first) throw Error("Missing integration card");
+    cardReflow(first);
+    expect(pane.scrollTop).toBe(start - delta);
+    cardReflow(first);
     expect(pane.scrollTop).toBe(start - delta);
   },
 );
