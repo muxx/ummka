@@ -772,7 +772,8 @@ test.each([false, true])(
     const original: IntegrationCard = {
       title: "Build report",
       authorName: "Build agent",
-      pretext: `[Report](${url})`,
+      pretext: `[Report](${url})\n\nDetails`,
+      titleLink: url,
       text: "Original result",
       image: { url: "https://example.test/first.png" },
       fields: [],
@@ -816,8 +817,15 @@ test.each([false, true])(
 
     for (const equivalent of [
       { ...original, pretext: original.pretext + "\n" },
-      { ...original, pretext: "[Report](/sever/pl/target)" },
+      { ...original, pretext: "[Report](/sever/pl/target)\n\nDetails" },
       { ...original, footer: "  " },
+      { ...original, text: original.text + "\n" },
+      { ...original, titleLink: "/sever/pl/target" },
+      { ...original, fields: [{ title: " ", value: " ", short: false }] },
+      {
+        ...original,
+        pretext: `[Report](${url})\n\n[Details](ftp://example.test/)`,
+      },
     ]) {
       rerender(fixture([equivalent], 2));
       expect(publishedOriginLink(row, origin.link)).toEqual({ link });

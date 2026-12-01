@@ -523,12 +523,14 @@ function PublishedIntegrationCard({
       data-published-card-framed={framed ? "" : undefined}
       ref={(node) => {
         if (node)
-          registerPublishedCard(
-            node,
+          registerPublishedCard(node, {
             card,
-            hasIntroduction ? pretext : [],
-            navigation?.serverUrl,
-          );
+            introduction: hasIntroduction ? pretext : [],
+            body: body.visible ? body.blocks : [],
+            fields,
+            color,
+            serverUrl: navigation?.serverUrl,
+          });
       }}
     >
       {hasIntroduction && (
