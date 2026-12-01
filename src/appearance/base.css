@@ -42,6 +42,17 @@ a:any-link {
   text-decoration: underline;
 }
 
+@media (any-hover: hover) {
+  :where(
+    input:is([type="checkbox"], [type="radio"]):not(
+      :disabled,
+      [aria-disabled="true"]
+    )
+  ) {
+    cursor: pointer;
+  }
+}
+
 :where(:focus-visible) {
   outline: none;
 }
