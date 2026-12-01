@@ -4916,6 +4916,115 @@ test("the first signed post enters an empty latest channel while minimized", asy
   expect(account.readChannelWindow).toHaveBeenCalledTimes(1);
 });
 
+test.each(["latest end", "scrolled above the end", "older window"] as const)(
+  "a hidden channel handles its only visible post being deleted at %s",
+  async (position) => {
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    visibility.mockReturnValue("visible");
+    const { account, deliver } = liveWorkspace();
+    const earlier = localRoot();
+    const tall = {
+      ...earlier,
+      id: "h".repeat(26),
+      createAt: 300,
+      updateAt: 300,
+      message: "The only visible post",
+    };
+    const recovering = position === "latest end";
+    let latest: LocalChannelWindow = {
+      posts: [tall, earlier],
+      older: { kind: "end" },
+      newer:
+        position === "older window"
+          ? { kind: "more", postId: tall.id }
+          : { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    };
+    account.readChannelWindow.mockImplementation(async (query) =>
+      query.kind === "around" &&
+      !latest.posts.some((post) => post.id === query.postId)
+        ? null
+        : latest,
+    );
+    try {
+      const tallRow = (await screen.findByText(tall.message)).closest(
+        "article",
+      );
+      const previous = screen.getByText(earlier.message).closest("article");
+      if (!tallRow || !previous) throw Error("Missing initial timeline rows");
+      const pane = screen.getByRole("region", { name: "Channel messages" });
+      Object.defineProperties(pane, {
+        clientHeight: { value: 200 },
+        scrollHeight: { value: 800 },
+      });
+      pane.scrollTop = position === "scrolled above the end" ? 400 : 600;
+      vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 0, 390, 200),
+      );
+      vi.spyOn(previous, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, -180, 390, 70),
+      );
+      vi.spyOn(tallRow, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, -95, 390, 295),
+      );
+      fireEvent.scroll(pane);
+      await act(async () => undefined);
+      account.readChannelWindow.mockClear();
+      account.applyChannelPostEvents.mockImplementation(
+        async (channelId, _posts, signal) => {
+          expect(channelId).toBe(general);
+          latest = { ...latest, posts: [earlier] };
+          const changes = [{ kind: "remove" as const, id: tall.id, channelId }];
+          account.notifyChannelHistoryChanged(channelId, signal, changes);
+          return { result: { kind: "applied" }, changes };
+        },
+      );
+      visibility.mockReturnValue("hidden");
+      fireEvent(document, new Event("visibilitychange"));
+      await deliver({
+        kind: "deleted",
+        channelId: general,
+        postId: tall.id,
+        rootId: null,
+      });
+      expect(
+        account.readChannelWindow.mock.calls.map(([query]) => query.kind),
+      ).toEqual(recovering ? ["around", "latest"] : ["around"]);
+      visibility.mockReturnValue("visible");
+      fireEvent(document, new Event("visibilitychange"));
+      if (!recovering) {
+        expect(
+          screen.getByRole("button", { name: "Go to latest messages" }),
+        ).toBeTruthy();
+        return;
+      }
+      expect(
+        screen.queryByRole("button", { name: "Go to latest messages" }),
+      ).toBeNull();
+      expect(screen.getByText(earlier.message).closest("article")).toBe(
+        previous,
+      );
+      expect(screen.queryByText(tall.message)).toBeNull();
+      const refreshed = {
+        ...earlier,
+        message: "Earlier post edited after restore",
+        updateAt: 400,
+      };
+      latest = { ...latest, posts: [refreshed] };
+      await act(async () =>
+        account.notifyChannelHistoryChanged(general, undefined, [
+          { kind: "save", ...refreshed },
+        ]),
+      );
+      expect(screen.getByText(refreshed.message).closest("article")).toBe(
+        previous,
+      );
+    } finally {
+      visibility.mockRestore();
+    }
+  },
+);
+
 test("the timeline reserves a signed reconnect page before the socket reconciliation starts", async () => {
   const { account, target, deliver, pane, peer } = await unreadWorkspace();
   await act(async () => account.setOnline(false));

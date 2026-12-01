@@ -7,14 +7,16 @@ export function isReadingVisible(pane: HTMLElement) {
   return pane.ownerDocument.visibilityState === "visible";
 }
 
+export function isTimelineAtEnd(pane: HTMLElement) {
+  return pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2;
+}
+
 export function measureTimeline(
   pane: HTMLElement,
   followEnd = false,
   row?: HTMLElement,
 ) {
-  const atBottom =
-    isReadingVisible(pane) &&
-    pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2;
+  const atBottom = isReadingVisible(pane) && isTimelineAtEnd(pane);
   if (followEnd && atBottom)
     return { atBottom, top: pane.scrollTop, anchors: [] };
   const bounds = pane.getBoundingClientRect();
