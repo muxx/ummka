@@ -182,6 +182,27 @@ test("mouse scrolling a keyboard hint does not take a subsequent touch on a hybr
   });
   expect(covered.dispatchEvent(middle)).toBe(false);
   expect(linked).not.toHaveBeenCalled();
+  for (const detail of [1, 2]) {
+    pointer(covered, "pointerdown", undefined, "mouse", point);
+    covered.dispatchEvent(
+      new MouseEvent("click", {
+        ...point,
+        detail,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }
+  const reset = vi.fn();
+  covered.addEventListener("dblclick", reset);
+  const double = new MouseEvent("dblclick", {
+    ...point,
+    detail: 2,
+    bubbles: true,
+    cancelable: true,
+  });
+  expect(covered.dispatchEvent(double)).toBe(false);
+  expect(reset).not.toHaveBeenCalled();
   pointer(covered, "pointerdown", undefined, "touch", {
     clientX: 110,
     clientY: 120,
@@ -189,6 +210,20 @@ test("mouse scrolling a keyboard hint does not take a subsequent touch on a hybr
   expect(tip.hidden).toBe(true);
   covered.click();
   expect(clicked).toHaveBeenCalledOnce();
+
+  trigger.blur();
+  trigger.focus();
+  expect(tip.hidden).toBe(false);
+  vi.spyOn(tip, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(100, 94, 200, 46),
+  );
+  const press = vi.fn();
+  covered.addEventListener("pointerdown", press);
+  pointer(covered, "pointerdown", undefined, "mouse", {
+    clientX: 110,
+    clientY: 97,
+  });
+  expect(press).toHaveBeenCalledOnce();
 });
 
 test("shows only the innermost clipped source, clamps to viewport edges, and closes on scroll", () => {

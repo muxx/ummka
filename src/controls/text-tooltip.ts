@@ -63,7 +63,7 @@ export function observeTextTooltips(target: Window) {
   let leaving = 0;
   let warmUntil = 0;
   let overTip = false;
-  let mousePressInTip = false;
+  let coveredMousePress = false;
   const shown = () => !tip.hidden;
   const keyboard = () => tip.getAttribute(triggerAttribute) === "keyboard";
   const observer = new MutationObserver(() => {
@@ -283,11 +283,11 @@ export function observeTextTooltips(target: Window) {
     "pointerdown",
     (event) => {
       nativeScrollPress = false;
-      mousePressInTip =
+      coveredMousePress =
         passThrough &&
         event.pointerType === "mouse" &&
-        containsPoint(tip, event);
-      if (mousePressInTip) {
+        containsPoint(content, event);
+      if (coveredMousePress) {
         event.preventDefault();
         event.stopPropagation();
       } else if (
@@ -311,16 +311,22 @@ export function observeTextTooltips(target: Window) {
     // Some WebViews report a MouseEvent without pointerType.
     const mouse = pointer
       ? pointer === "mouse"
-      : mousePressInTip &&
+      : coveredMousePress &&
         (event.detail > 0 ||
           event.button > 0 ||
           (event.type === "contextmenu" && event.ctrlKey));
-    if (!mouse || (!mousePressInTip && !containsPoint(tip, event))) return;
-    if (event.type !== "contextmenu") mousePressInTip = false;
+    if (!mouse || (!coveredMousePress && !containsPoint(content, event)))
+      return;
     event.preventDefault();
     event.stopPropagation();
   }
-  for (const action of ["click", "auxclick", "contextmenu"] as const)
+  // A double-click follows both click events from the same press sequence.
+  for (const action of [
+    "click",
+    "auxclick",
+    "contextmenu",
+    "dblclick",
+  ] as const)
     document.addEventListener(action, guardMouseAction, {
       signal,
       capture: true,
