@@ -4610,7 +4610,7 @@ async function unreadWorkspace({
   if (!row || !pane) throw Error("Missing channel timeline");
   Object.defineProperties(pane, {
     clientHeight: { value: 200 },
-    scrollHeight: { value: 800 },
+    scrollHeight: { configurable: true, value: 800 },
   });
   vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
     new DOMRect(0, 0, 390, 200),
@@ -4755,6 +4755,98 @@ test.each(["rendered empty page", "no saved page"] as const)(
       );
       fireEvent.click(screen.getByRole("button", { name: "New messages" }));
       expect(document.activeElement).toBe(incoming);
+    }
+  },
+);
+
+test.each(["channel", "thread"] as const)(
+  "a hidden workspace preserves its reading row and unread state in the %s",
+  async (surface) => {
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    visibility.mockReturnValue("visible");
+    try {
+      const {
+        account,
+        openThread,
+        deliver,
+        pane: channelPane,
+        peer,
+      } = await unreadWorkspace();
+      const thread = surface === "thread" ? await openThread() : null;
+      const room = thread ? within(thread) : screen;
+      const pane = thread
+        ? room.getByRole("region", { name: "Replies" })
+        : channelPane;
+      const draft = room.getByRole<HTMLTextAreaElement>("textbox", {
+        name: thread ? "Reply in thread…" : "Message #General…",
+      });
+      fireEvent.change(draft, { target: { value: "Keep the reading draft" } });
+      const earlier = await room.findByText(
+        thread ? reply.message : root.message,
+      );
+      const row = earlier.closest("article");
+      if (!row) throw Error("Missing the previously visible reading row");
+      const threadIncoming = {
+        ...reply,
+        id: liveReply.postId,
+        createAt: peer.createAt,
+        updateAt: peer.updateAt,
+        message: peer.message,
+        userId: peer.userId,
+      };
+      const incoming = thread ? threadIncoming : peer;
+      if (thread) {
+        account.readThreadPage.mockResolvedValue({
+          ...page,
+          replies: [reply, threadIncoming],
+        });
+      }
+      let scrollTop = 600;
+      const scrollHeight = () =>
+        pane.querySelector(`[data-post-id="${incoming.id}"]`) ? 1080 : 800;
+      Object.defineProperties(pane, {
+        ...(thread && { clientHeight: { value: 200 } }),
+        scrollHeight: { configurable: true, get: scrollHeight },
+        scrollTop: {
+          get: () => scrollTop,
+          set: (top) => {
+            scrollTop = Math.min(top, scrollHeight() - pane.clientHeight);
+          },
+        },
+      });
+      vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 0, 390, 200),
+      );
+      vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+        () => new DOMRect(0, 630 - pane.scrollTop, 390, 80),
+      );
+      fireEvent.scroll(pane);
+      expect(pane.hasAttribute("data-reading-end")).toBe(true);
+      const reads = account.markFollowedThreadRead.mock.calls.length;
+      const separator = thread ? "Unread replies" : "Unread messages";
+      expect(room.queryByRole("separator", { name: separator })).toBeNull();
+      visibility.mockReturnValue("hidden");
+      fireEvent(document, new Event("visibilitychange"));
+      await deliver(thread ? liveReply : { ...liveRoot, postId: incoming.id });
+      const next = await room.findByText(incoming.message);
+      expect(pane.scrollTop).toBe(600);
+      const divider = room.getByRole("separator", { name: separator });
+      expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(
+        next.closest("article"),
+      );
+      expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(reads);
+
+      visibility.mockReturnValue("visible");
+      fireEvent(document, new Event("visibilitychange"));
+      expect(room.getByText(earlier.textContent ?? "").closest("article")).toBe(
+        row,
+      );
+      expect(pane.scrollTop).toBe(600);
+      expect(row.getBoundingClientRect().top).toBe(30);
+      expect(room.getByRole("separator", { name: separator })).toBe(divider);
+      expect(draft.value).toBe("Keep the reading draft");
+    } finally {
+      visibility.mockRestore();
     }
   },
 );

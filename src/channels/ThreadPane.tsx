@@ -55,6 +55,7 @@ import {
 import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
 import {
+  isReadingVisible,
   restoreTimelineAnchor,
   type TimelineScrollCorrection,
 } from "./timeline-viewport.ts";
@@ -1203,7 +1204,9 @@ class ThreadFeed extends Component<FeedProps> {
         : undefined;
     const place: Place = {
       top: pane.scrollTop,
-      atEnd: pane.scrollHeight - pane.clientHeight - pane.scrollTop < 8,
+      atEnd:
+        isReadingVisible(pane) &&
+        pane.scrollHeight - pane.clientHeight - pane.scrollTop < 8,
       edge: edge === "up" || edge === "down" ? edge : undefined,
     };
     if (
@@ -1241,7 +1244,10 @@ class ThreadFeed extends Component<FeedProps> {
   private followsEnd(place: Place) {
     return (
       place.atEnd ||
-      (!this.userMoved && this.props.retainedPlace?.atEnd === true)
+      (!this.userMoved &&
+        this.props.retainedPlace?.atEnd === true &&
+        this.pane.current !== null &&
+        isReadingVisible(this.pane.current))
     );
   }
   private restorePlace(pane: HTMLElement, place: Place, followEnd = false) {

@@ -107,7 +107,7 @@ async function rejected(action: Promise<unknown>) {
   throw Error("generated request unexpectedly succeeded");
 }
 
-function controlObservation(
+export function controlObservation(
   control: Awaited<ReturnType<typeof openNativeRestConnection>>,
 ) {
   return async (step: string, name: string) => {

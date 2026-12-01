@@ -355,6 +355,7 @@ pub fn run() {
                             | "formatting-preferences-cold"
                             | "workspace-back"
                             | "thread-inbox"
+                            | "desktop-background"
                             | "external-handoff"
                     ) || check_link_window
                 );

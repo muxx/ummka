@@ -71,7 +71,11 @@ export function openChannelEventFixture() {
   let awaiting = false;
   let cancelled = false;
   let separateLatest = false;
-  let scenario: "crt" | "flat" | "unread" | "emoji" = "crt";
+  let scenario: "crt" | "flat" | "unread" | "emoji" | "background" = "crt";
+  let socketConnects: number[] = [];
+  let threadMarks = 0;
+  let beforeBackgroundMarks = 0;
+  let backgroundEditReads = 0;
   const emojiRequests: string[] = [];
   let emojiReady = false;
   const expectedEmojiRequests = [
@@ -176,6 +180,7 @@ export function openChannelEventFixture() {
       });
       const queue = "e".repeat(26);
       const from = Number(url.searchParams.get("sequence_number"));
+      socketConnects.push(from);
       if (url.searchParams.get("connection_id") === queue) {
         assert(from > 0 && from <= frames.length + 1);
         if (from <= frames.length) resumed++;
@@ -206,10 +211,11 @@ export function openChannelEventFixture() {
         op === "begin" ||
         op === "flat" ||
         op === "unread" ||
-        op === "emoji"
+        op === "emoji" ||
+        op === "background"
       ) {
         active = true;
-        collapsed = op === "begin" || op === "emoji";
+        collapsed = op !== "flat" && op !== "unread";
         scenario = op === "begin" ? "crt" : op;
         rows.clear();
         removedAt.clear();
@@ -227,6 +233,25 @@ export function openChannelEventFixture() {
         threadReads = [];
         pendingRootDeletion = false;
         emojiReady = false;
+        socketConnects = [];
+        threadMarks = beforeBackgroundMarks = 0;
+        backgroundEditReads = 0;
+        if (op === "background") {
+          const first = row(
+            one,
+            `Original root seen in the signed window. ${"Baseline paragraph. ".repeat(135)}`,
+          );
+          rows.set(one, first);
+          for (let index = 1; index <= 18; index++) {
+            const id = `h${String(index).padStart(25, "0")}`;
+            const text = `Saved reply ${index}. ${"Read while in focus. ".repeat(12)}`;
+            rows.set(id, {
+              ...row(id, text, one),
+              create_at: 100 + index,
+              update_at: 100 + index,
+            });
+          }
+        }
       } else if (op === "emoji-content") {
         assert.equal(scenario, "emoji");
         assert(
@@ -324,7 +349,7 @@ export function openChannelEventFixture() {
         );
       } else if (op === "paused") {
         await until(() => !socket, "The inactive window kept its WebSocket");
-      } else if (op === "offline-edit" || op === "hidden-edit") {
+      } else if (op === "offline-edit") {
         assert(!socket);
         const post = rows.get(one);
         assert(post);
@@ -337,6 +362,55 @@ export function openChannelEventFixture() {
           () => resumed > 0 && exactReads >= resumed,
           "A resumed connection did not reapply the edit by exact ID",
         );
+      } else if (op === "background-baseline") {
+        assert.deepEqual(socketConnects, [0]);
+        assert(threadReads.length > 0);
+        beforeBackgroundMarks = threadMarks;
+      } else if (op === "background-root" || op === "background-reply") {
+        assert.equal(scenario, "background");
+        assert(socket, "The minimized workspace retired its signed observer");
+        assert.deepEqual(socketConnects, [0]);
+        const isRoot = op === "background-root";
+        const message = isRoot
+          ? "Mention received while minimized"
+          : "Reply received while minimized";
+        const post = {
+          ...row(
+            isRoot ? two : reply,
+            `${message}. ${"Background message. ".repeat(135)}`,
+            isRoot ? "" : one,
+          ),
+          create_at: isRoot ? 201 : 202,
+          update_at: isRoot ? 201 : 202,
+        };
+        rows.set(post.id, post);
+        emit(
+          "posted",
+          post,
+          isRoot ? { mentions: JSON.stringify([member]) } : {},
+        );
+      } else if (op === "background-hidden-applied") {
+        assert(socket);
+        assert.deepEqual(socketConnects, [0]);
+        assert.equal(threadMarks, beforeBackgroundMarks);
+        assert(reads > initialReads && threadReads.some(({ reply }) => reply));
+        console.log(
+          "Signed hidden root and thread visible in their views before restore",
+        );
+      } else if (op === "background-checkpoint") {
+        await until(
+          () => !socket,
+          "An offline minimized workspace retained its socket",
+        );
+        const post = rows.get(two);
+        assert(post);
+        post.message = post.message.replace(
+          "Mention received while minimized",
+          "Offline edit received after restoring network",
+        );
+        post.update_at++;
+        post.edit_at = post.update_at;
+        emit("post_edited", post);
       } else if (op === "history") {
         assert.equal(rows.size, 0);
         for (let n = 1; n <= 32; n++) {
@@ -491,6 +565,13 @@ export function openChannelEventFixture() {
             JSON.stringify(emojiRequests),
           );
         }
+        if (scenario === "background") {
+          assert(socket);
+          assert.deepEqual(socketConnects, [0, 3]);
+          assert.equal(resumed, 1);
+          assert.equal(backgroundEditReads, 1);
+          console.log("Signed background checkpoint resumed at sequence 3");
+        }
         completed.push(scenario);
         console.log("Open channel event fixture verified", completed.at(-1));
       } else if (op === "end") {
@@ -566,6 +647,22 @@ export function openChannelEventFixture() {
         return send([]);
       }
       const teamRoute = `users/me/teams/${team}`;
+      if (scenario === "background") {
+        const read = new RegExp(
+          `^${teamRoute}/threads/${one}/read/(\\d+)$`,
+          "u",
+        ).exec(path);
+        if (read) {
+          assert.equal(req.method, "PUT");
+          threadMarks++;
+          return send({
+            id: one,
+            last_viewed_at: Number(read[1]),
+            unread_replies: 0,
+            unread_mentions: 0,
+          });
+        }
+      }
       if (path === "users/me/teams")
         return send([
           { id: team, name: "polar", display_name: "Polar", delete_at: 0 },
@@ -735,6 +832,8 @@ export function openChannelEventFixture() {
       const post = rows.get(path.slice("posts/".length));
       if (path.startsWith("posts/") && post) {
         if (post.id === one) exactReads++;
+        if (scenario === "background" && post.id === two && post.edit_at > 0)
+          backgroundEditReads++;
         return send(post);
       }
       res.writeHead(404, { "content-type": "application/json" }).end(

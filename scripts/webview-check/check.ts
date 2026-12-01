@@ -18,8 +18,13 @@ import { checkEntryWindow } from "./entry-window.tsx";
 import { beginExchanges, finishExchangesAfterReload } from "./exchanges.ts";
 import { androidFixtureStep, fixtureStep } from "./fixture-step.ts";
 import { checkDesktopFormattingPreferences } from "./formatting-preferences.tsx";
-import { checkDesktopFormatting, checkGeneratedRequests } from "./generated.ts";
+import {
+  checkDesktopFormatting,
+  checkGeneratedRequests,
+  controlObservation,
+} from "./generated.ts";
 import { checkNotificationSoundAssets } from "./notification-sounds.ts";
+import { checkOpenChannelEvents } from "./open-channel-events.tsx";
 import { checkPaletteSurfaces } from "./palette.ts";
 import { checkPublishedCardImages } from "./published-card-images.tsx";
 import { checkRecipientWindow } from "./recipient-window.tsx";
@@ -136,6 +141,24 @@ async function checkResources() {
   if (scenario === "thread-inbox") {
     await inboxWindow();
     location.replace("/ipc-result.html?thread-inbox");
+    return;
+  }
+  if (scenario === "desktop-background") {
+    await fixtureStep("desktop-background", async () => {
+      const control = await openNativeRestConnection(
+        `https://127.0.0.1:${ports[1]}`,
+      );
+      try {
+        await checkOpenChannelEvents(
+          `https://127.0.0.1:${ports[0]}/team/chat/secondary`,
+          controlObservation(control),
+          true,
+        );
+      } finally {
+        await control.close();
+      }
+    });
+    location.replace("/ipc-result.html?desktop-background");
     return;
   }
   if (scenario === "workspace-back") {

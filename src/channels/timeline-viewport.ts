@@ -3,12 +3,18 @@ import type { RefObject } from "react";
 export type TimelineViewport = RefObject<HTMLElement | null>;
 type Anchor = { id: string; offset: number; published: boolean };
 
+export function isReadingVisible(pane: HTMLElement) {
+  return pane.ownerDocument.visibilityState === "visible";
+}
+
 export function measureTimeline(
   pane: HTMLElement,
   followEnd = false,
   row?: HTMLElement,
 ) {
-  const atBottom = pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2;
+  const atBottom =
+    isReadingVisible(pane) &&
+    pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2;
   if (followEnd && atBottom)
     return { atBottom, top: pane.scrollTop, anchors: [] };
   const bounds = pane.getBoundingClientRect();
