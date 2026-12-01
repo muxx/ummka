@@ -40,6 +40,8 @@ pub struct ProfileLookup {
     pub profiles: BTreeMap<String, ChannelProfile>,
     /// Only requested names with exactly one known owner appear here.
     pub usernames: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    visibility: BTreeMap<String, ProfileVisibility>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
@@ -318,7 +320,23 @@ impl AccountHistory {
             }
             let mut by_id = tx.prepare_cached(BY_ID)?;
             let ids: HashSet<_> = query.ids.iter().chain(result.usernames.values()).collect();
+            let mut visibility = tx.prepare_cached(VISIBILITY)?;
             for id in ids {
+                if let Some((granted, denied)) = visibility
+                    .query_row([id], |row| {
+                        Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+                    })
+                    .optional()?
+                    && denied > 0
+                {
+                    result.visibility.insert(
+                        id.clone(),
+                        ProfileVisibility {
+                            granted_through: granted.to_string(),
+                            denied_through: denied.to_string(),
+                        },
+                    );
+                }
                 if let Some(profile) = by_id.query_row([id], ChannelProfile::from_row).optional()? {
                     result.profiles.insert(id.clone(), profile);
                 }

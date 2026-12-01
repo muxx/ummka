@@ -78,7 +78,9 @@ export function ProfileAvatar({
     [id, store],
   );
   const snapshot = () =>
-    id && store ? store.snapshot({ id, lastPictureUpdate }) : undefined;
+    id && store
+      ? store.snapshot({ id, lastPictureUpdate, nameObservation })
+      : undefined;
   const url = useSyncExternalStore(subscribe, snapshot);
   if (!id || !store) return children;
   return (
