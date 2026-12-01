@@ -75,7 +75,7 @@ export async function readConversationRecipient(
       const profile = channelProfile(user);
       if (
         (lookup.kind === "user-id" && profile.id !== lookup.id) ||
-        (target.kind === "username" && profile.username !== target.name) ||
+        (lookup.kind === "username" && profile.username !== lookup.name) ||
         (target.kind === "email" && user.email !== target.email)
       )
         throw TypeError("Unexpected Mattermost recipient identity.");
@@ -92,8 +92,10 @@ export async function readConversationRecipient(
     }
   }
 
-  if (lookup.kind !== "user-id" || !observeExact) return read(lookup);
-  const profile = await observeExact(lookup.id, () => read(lookup));
+  const profile =
+    lookup.kind === "user-id" && observeExact
+      ? await observeExact(lookup.id, () => read(lookup))
+      : await read(lookup);
   if (target.kind === "username" && profile && profile.username !== target.name)
     throw TypeError("Unexpected Mattermost recipient identity.");
   return profile;
