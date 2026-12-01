@@ -658,6 +658,92 @@ test("a cold link stays pending when the history bind retires the captured user 
   expect(account.close).not.toHaveBeenCalled();
 });
 
+test.each([
+  { stage: "selection", outcome: "signed destination" },
+  { stage: "user", outcome: "signed destination" },
+  { stage: "selection", outcome: "sign-in" },
+  { stage: "user", outcome: "manual retry" },
+])(
+  "a cold link rechecks a failed $stage read for a $outcome",
+  async ({ stage, outcome }) => {
+    const inbox = holdSystemInbox();
+    const failed = deferred();
+    const native = vi.mocked(invoke);
+    const originalInvoke = native.getMockImplementation();
+    if (!originalInvoke) throw Error("Missing system-link fixture");
+    let selections = 0;
+    native.mockImplementation(async (command, args) => {
+      if (command === "read_installation_selection") {
+        selections++;
+        if (stage === "selection" && selections === 1) {
+          failed.resolve();
+          throw "credential_storage_unavailable";
+        }
+        if (outcome === "manual retry" && selections === 3)
+          throw "credential_storage_unavailable";
+      }
+      return originalInvoke(command, args);
+    });
+    let users = 0;
+    vi.mocked(getCurrentAccountId).mockImplementation(async (url) => {
+      if (stage === "user" && ++users === 1) {
+        failed.resolve();
+        throw "credential_storage_unavailable";
+      }
+      return sessions.get(url) ?? null;
+    });
+    const delivery = "cold-link-after-speculative-read-failure";
+    queue.push({ id: delivery, href: href(root.id) });
+    const { getDeviceLaunchContext } = await vi.importActual<
+      typeof import("../mattermost/device-launch.ts")
+    >("../mattermost/device-launch.ts");
+    const readLaunch = vi.fn(getDeviceLaunchContext);
+    fixture({ launch: readLaunch });
+    await act(async () => failed.promise);
+    if (outcome === "sign-in") {
+      sessions.delete(base);
+      vi.mocked(inspectInstallation).mockResolvedValueOnce({
+        serverUrl: base,
+        siteName: "Fixture installation",
+        version: "10.10.1",
+        passwordIdentifiers: [],
+        ssoProviders: ["gitlab"],
+        guestMagicLink: false,
+      });
+    }
+    await act(async () => inbox.resolve());
+
+    if (outcome === "sign-in") {
+      await screen.findByRole("heading", {
+        name: "Sign in to open the message",
+      });
+      expect(acks).toEqual([]);
+      expect(openAccountRestConnection).not.toHaveBeenCalled();
+      expect(readLaunch).toHaveBeenCalledTimes(2);
+      return;
+    }
+    if (outcome === "manual retry") {
+      expect((await screen.findByRole("alert")).textContent).toBe(
+        "Couldn’t read or save this device’s account data.",
+      );
+      expect(acks).toEqual([]);
+      expect(openAccountRestConnection).not.toHaveBeenCalled();
+      expect(readLaunch).toHaveBeenCalledTimes(2);
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    }
+    await waitFor(() =>
+      expect(acks).toEqual([{ id: delivery, row: root.id, thread: false }]),
+    );
+    expect(openAccountRestConnection).toHaveBeenCalledExactlyOnceWith(
+      base,
+      user,
+    );
+    expect(readLaunch).toHaveBeenCalledTimes(
+      outcome === "manual retry" ? 3 : 2,
+    );
+  },
+);
+
 test("archive requires the open team's joined channel and is revoked by a denied confirmation read", async () => {
   const { account } = namedPost({ cross: true });
   const readSidebar = account.readTeamSidebar.getMockImplementation();

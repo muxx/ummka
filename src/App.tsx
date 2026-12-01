@@ -139,7 +139,7 @@ function EntryRoute({
         launch !== undefined &&
         launch !== "failed" &&
         (launch.status !== "ready" || launch.userId !== link.expectedUserId);
-      if (anotherInstallation || differentSavedUser) {
+      if (launch === "failed" || anotherInstallation || differentSavedUser) {
         recheckPrepared();
         return;
       }
