@@ -183,24 +183,38 @@ class TimelineScroller extends Component<ScrollProps> {
     if (this.restoredRequest === undefined) pane.scrollTop = pane.scrollHeight;
     this.resize = new ResizeObserver(([entry]) => {
       if (!this.pane.current || !entry) return;
-      this.fitPane(pane, entry.contentRect);
+      this.fitPane(
+        pane,
+        entry.target === document.documentElement
+          ? frame.getBoundingClientRect()
+          : entry.contentRect,
+      );
     });
     this.resize.observe(frame);
+    this.resize.observe(document.documentElement);
   }
 
-  // Keep the old line wrapping until the reading position has been measured.
-  // The outer frame gets its bounds from layout; only its observer sizes the scroller.
+  // Keep the pane width and its viewport-relative padding fixed until the old
+  // line wrapping has been sampled for the reading position.
   private fitPane(pane: HTMLElement, { width, height }: DOMRectReadOnly) {
     if (!width || !height) return;
     const inline = `${width}px`;
     const block = `${height}px`;
-    if (pane.style.width === inline && pane.style.height === block) return;
+    const viewport = `${window.innerWidth}px`;
+    const gutter = "--timeline-viewport-inline";
+    if (
+      pane.style.width === inline &&
+      pane.style.height === block &&
+      pane.style.getPropertyValue(gutter) === viewport
+    )
+      return;
     const place = this.place(
       pane,
       this.props.historical || edgeLoading(this.props.edgeReads),
     );
     pane.style.width = inline;
     pane.style.height = block;
+    pane.style.setProperty(gutter, viewport);
     this.restore(pane, place);
   }
 

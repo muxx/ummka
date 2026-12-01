@@ -676,3 +676,69 @@ test.each(["older", "newer"] as const)(
     );
   },
 );
+
+test("fits viewport-relative spacing with the pane and preserves the old line wrapping", () => {
+  vi.stubGlobal("innerWidth", 1180);
+  vi.stubGlobal("CSS", { escape: (id: string) => id });
+  const observers = new Map<Element, ResizeObserverCallback>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(element: Element) {
+        observers.set(element, this.callback);
+      }
+      disconnect() {}
+    },
+  );
+  const size = new DOMRect(0, 0, 800, 200);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+    size,
+  );
+  const earlier = post("earlier", 100);
+  const reading = post("reading", 200);
+  render(<ChannelTimeline {...base} page={page(reading, earlier)} />);
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  const viewportInline = () =>
+    pane.style.getPropertyValue("--timeline-viewport-inline");
+  const taller = () =>
+    (Number.parseInt(viewportInline(), 10) || window.innerWidth) === 1496;
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { get: () => (taller() ? 1200 : 1000) },
+  });
+  const bounds = (height: number, top: number) =>
+    new DOMRect(0, top - pane.scrollTop, 800, height);
+  const rows = within(pane).getAllByRole("article");
+  Object.defineProperty(rows[0], "getBoundingClientRect", {
+    value: () => bounds(taller() ? 340 : 140, 50),
+  });
+  Object.defineProperty(rows[1], "getBoundingClientRect", {
+    value: () => bounds(40, taller() ? 400 : 200),
+  });
+  pane.scrollTop = 203;
+  expect(rows[1].getBoundingClientRect().top).toBe(-3);
+
+  const resizeViewport = () =>
+    observers.get(document.documentElement)?.(
+      [
+        {
+          target: document.documentElement,
+          contentRect: size,
+          borderBoxSize: [],
+          contentBoxSize: [],
+          devicePixelContentBoxSize: [],
+        },
+      ],
+      {} as ResizeObserver,
+    );
+  vi.stubGlobal("innerWidth", 1496);
+  resizeViewport();
+  expect(rows[1].getBoundingClientRect().top).toBe(-3);
+  expect(viewportInline()).toBe("1496px");
+
+  vi.stubGlobal("innerWidth", 1180);
+  resizeViewport();
+  expect(viewportInline()).toBe("1180px");
+  expect(rows[1].getBoundingClientRect().top).toBe(-3);
+});
