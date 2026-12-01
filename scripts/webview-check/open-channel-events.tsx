@@ -18,7 +18,7 @@ import {
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 import { createThreadReadCoordination } from "../../src/mattermost/thread-read-coordination.ts";
 import { checkDesktopBackground } from "./desktop-background.ts";
-import { fixtureStep } from "./fixture-step.ts";
+import { androidFixtureStep, fixtureStep } from "./fixture-step.ts";
 import { checkFullscreenChrome } from "./fullscreen-chrome.ts";
 import type { FullscreenPointer } from "./macos-fullscreen.ts";
 import { openThreadFromMessageMenu } from "./published-post-actions.ts";
@@ -86,7 +86,7 @@ export async function checkOpenChannelEvents(
         : scenario === "background"
           ? ["background"]
           : ["begin", "unread", "flat", "emoji", "typing"];
-      for (const mode of modes) {
+      async function checkMode(mode: string) {
         await control(mode);
         const host = document.createElement("div");
         host.style.cssText =
@@ -251,12 +251,12 @@ export async function checkOpenChannelEvents(
               (message) => room.findByText(message, {}, options),
             );
             await control("complete");
-            continue;
+            return;
           }
           if (mode === "background") {
             await checkDesktopBackground(host, draft, control);
             await control("complete");
-            continue;
+            return;
           }
           if (mode === "emoji") {
             await control("emoji-content");
@@ -344,7 +344,7 @@ export async function checkOpenChannelEvents(
               }, options);
             }
             await control("complete");
-            continue;
+            return;
           }
           if (item("a") || item("z"))
             throw Error("Event fixture should start with an empty channel.");
@@ -359,7 +359,7 @@ export async function checkOpenChannelEvents(
               fullscreen ? (step) => observe(step, "") : undefined,
             );
             if (!fullscreen) await control("complete");
-            continue;
+            return;
           }
           fireEvent.input(draft, {
             target: { value: "Keep this channel draft" },
@@ -664,6 +664,11 @@ export async function checkOpenChannelEvents(
           host.remove();
           await control("end");
         }
+      }
+      for (const mode of modes) {
+        await androidFixtureStep(`open-channel-events-${mode}`, () =>
+          checkMode(mode),
+        );
       }
     });
   } finally {

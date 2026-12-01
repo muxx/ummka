@@ -872,9 +872,7 @@ export async function checkGeneratedRequests(ports: string[]) {
       ),
     );
     // The account responses below retire this disposable second login.
-    await androidFixtureStep("open-channel-events", () =>
-      checkOpenChannelEvents(`${prefixed.basePath}/secondary`, observed),
-    );
+    await checkOpenChannelEvents(`${prefixed.basePath}/secondary`, observed);
     await androidFixtureStep("account-responses", () =>
       checkAccountResponses(accountPrefix, userId, observed),
     );
