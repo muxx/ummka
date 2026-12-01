@@ -3475,9 +3475,9 @@ export function webviewServers(
     }
   });
   const windowEvents = windowEventsFixture();
-  data.on("upgrade", (request, socket) => {
+  data.on("upgrade", (request, socket, head) => {
     if (syncedDrafts.upgrade(request, socket)) return;
-    if (draftEvents.upgrade(request, socket)) return;
+    if (draftEvents.upgrade(request, socket, head)) return;
     if (reminderReceipts.upgrade(request, socket)) return;
     if (openSchedule.upgrade(request, socket)) return;
     if (openWorkingDrafts.upgrade(request, socket)) return;
