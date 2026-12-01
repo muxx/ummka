@@ -879,6 +879,103 @@ test("an outgoing row anchors scrolling without being queried as a published pos
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
 });
 
+test("a message link at the latest edge projects the next committed arrival on restore", async () => {
+  const native = account();
+  const newerPosts = Array.from({ length: 260 }, (_, i) => ({
+    ...root,
+    id: `m${String(i).padStart(25, "0")}`,
+    createAt: root.createAt + i + 1,
+  }));
+  let availableCount = 30;
+  native.readChannelWindow.mockImplementation(async (query) => {
+    if (query.kind !== "around" || query.postId !== root.id)
+      throw Error("Unexpected address");
+    const available = newerPosts.slice(0, availableCount);
+    const visible = available.slice(0, query.newer);
+    return {
+      ...end(...visible.reverse(), root),
+      newer:
+        visible.length === available.length
+          ? { kind: "end" }
+          : { kind: "more", postId: newerPosts[visible.length].id },
+    };
+  });
+  const reader = open(native, { request: focus(root), online: false });
+  await waitFor(() =>
+    expect(reader.result.current.page?.posts).toHaveLength(31),
+  );
+  reader.result.current.viewport.current = viewport([root.id], true);
+
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("hidden");
+  try {
+    for (const count of [31, 91, 151, 211, 260]) {
+      availableCount = count;
+      await act(async () => native.notify(channelId));
+      const mounted = Math.min(count, 199);
+      expect(reader.result.current.page?.posts).toHaveLength(mounted + 1);
+      expect(reader.result.current.page?.posts[0]).toEqual(
+        newerPosts[mounted - 1],
+      );
+      expect(reader.result.current.page?.newer.kind).toBe(
+        count > mounted ? "more" : "end",
+      );
+    }
+  } finally {
+    visibility.mockRestore();
+  }
+  expect(reader.result.current.focus?.anchorId).toBe(root.id);
+});
+
+test.each([0, 30])(
+  "an anchored channel retains mounted history on both sides (older rows: %i)",
+  async (anchor) => {
+    const native = account();
+    const rows = Array.from({ length: 202 }, (_, index) => ({
+      ...root,
+      id: `m${index.toString(36).padStart(25, "0")}`,
+      createAt: 100 + index,
+    }));
+    let stored = rows.slice(0, 60);
+    native.readChannelWindow.mockImplementation(async (query) => {
+      if (query.kind === "latest")
+        return end(...stored.slice(-query.limit).reverse());
+      if (query.kind !== "around") throw Error("Unexpected anchor query");
+      expect(query.postId).toBe(rows[anchor].id);
+      expect(1 + query.newer + query.older).toBeLessThanOrEqual(200);
+      const next = stored[anchor + query.newer + 1];
+      return {
+        ...end(
+          ...stored
+            .slice(Math.max(0, anchor - query.older), anchor + query.newer + 1)
+            .reverse(),
+        ),
+        newer: next ? { kind: "more", postId: next.id } : { kind: "end" },
+      };
+    });
+    const view = open(native, { online: false });
+    await waitFor(() =>
+      expect(view.result.current.page?.posts).toHaveLength(60),
+    );
+    view.result.current.viewport.current = viewport([rows[anchor].id]);
+    native.readChannelWindow.mockClear();
+    for (const available of [120, 176, 176, 201, 202]) {
+      stored = rows.slice(0, available);
+      await act(async () => native.notify(channelId));
+      const mounted = rows.slice(0, Math.min(available, 200)).reverse();
+      expect(view.result.current.page?.posts.map(({ id }) => id)).toEqual(
+        mounted.map(({ id }) => id),
+      );
+      expect(view.result.current.page?.newer.kind).toBe(
+        available > mounted.length ? "more" : "end",
+      );
+    }
+    expect(native.readChannelWindow).toHaveBeenCalledTimes(5);
+    expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+  },
+);
+
 test("an edge of an older slice retains the next visible surviving post; losing every row requires explicit navigation", async () => {
   const native = account();
   const before = page(root, old),

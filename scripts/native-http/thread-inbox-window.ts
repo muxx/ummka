@@ -83,6 +83,7 @@ export function threadInboxWindowFixture(
   let currentRoom = createdRoom;
   let viewed = 561;
   let following = true;
+  let opening: ReturnType<typeof membershipGate> | undefined;
   async function serve(req: IncomingMessage, res: ServerResponse, url: URL) {
     if (!url.pathname.startsWith(prefix)) return false;
     const path = url.pathname.slice(prefix.length),
@@ -104,7 +105,22 @@ export function threadInboxWindowFixture(
         .end(JSON.stringify(body));
       requests.push(label);
     }
-    if (path === "system/ping" && query.step === "inbox-hidden") {
+    if (path === "system/ping" && query.step === "inbox-hold-open") {
+      assert(!isAndroid() && !opening);
+      assert.equal(req.headers.authorization, undefined);
+      opening = membershipGate();
+      res.writeHead(204).end();
+    } else if (path === "system/ping" && query.step === "inbox-open-started") {
+      assert(opening && !visits.includes("mark"));
+      assert.equal(req.headers.authorization, undefined);
+      await opening.arrived;
+      res.writeHead(204).end();
+    } else if (path === "system/ping" && query.step === "inbox-release-open") {
+      assert(opening && !visits.includes("mark"));
+      assert.equal(req.headers.authorization, undefined);
+      opening.release();
+      res.writeHead(204).end();
+    } else if (path === "system/ping" && query.step === "inbox-hidden") {
       assert(!isAndroid());
       assert.equal(req.headers.authorization, undefined);
       assert(!visits.includes("mark"));
@@ -473,6 +489,10 @@ export function threadInboxWindowFixture(
         perPage: "60",
         collapsedThreads: "true",
       });
+      if (!up && opening) {
+        opening.arrive();
+        await opening.released;
+      }
       const rows = up ? [old] : [own, fresh],
         posts = Object.fromEntries(
           [{ ...original, is_following: following }, ...rows].map((p) => [

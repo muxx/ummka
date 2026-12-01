@@ -31,11 +31,13 @@ function Screen({
   account,
   channelId,
   address,
+  historical,
   pending,
 }: {
   account: Account;
   channelId: string;
   address?: { requestId: number; anchorId: string };
+  historical?: LocalPost;
   pending?: PendingPost;
 }) {
   const timeline = useChannelTimeline(
@@ -46,6 +48,13 @@ function Screen({
     false,
     () => {
       throw Error("Unexpected session change");
+    },
+    historical && {
+      kind: "focus",
+      rid: account.rid,
+      teamId: "t".repeat(26),
+      post: historical,
+      requestId: 2,
     },
   );
   if (timeline.status === "positionLost")
@@ -272,6 +281,20 @@ async function checkWidth(account: Account, width: number) {
     );
     if (Math.abs(offset(id(63)) - before) > 1 || atBottom())
       throw Error("Restoring a changed hidden channel displaced the reader");
+    // Open a verified historical slice explicitly. The preceding anchored
+    // refresh is allowed to keep its connection to the newest rows.
+    const past = await account.readSavedPost(channelId, id(63));
+    if (!past) throw Error("Missing saved historical navigation target");
+    flushSync(() =>
+      root.render(
+        <Screen account={account} channelId={channelId} historical={past} />,
+      ),
+    );
+    await until(
+      () => !!button("Show later messages") && !article(id(102)),
+      "explicitly opened local historical window",
+    );
+    pane = currentScroller();
     // At the geometric bottom of a historical window, the known newer edge still wins.
     pane.scrollTop = pane.scrollHeight;
     const anchors = measureTimeline(pane).anchors;

@@ -10,6 +10,7 @@ import {
 } from "./prepare-focused-conversation.ts";
 import { readCommittedTimeline } from "./timeline-reprojection.ts";
 import {
+  isTimelineAtEnd,
   type ReadingPosition,
   readingPosition,
   type TimelinePlace,
@@ -224,16 +225,15 @@ export function createTimelineReader(
   let retryChange = false;
 
   function position(visible: HTMLElement): ReadingPosition {
+    const page = state.page;
+    const latest = !page || page.newer.kind === "end";
     if (
       !target &&
-      !state.page?.posts.length &&
-      (confirmedCutoff || unavailable.size)
+      !page?.posts.length &&
+      (latest || confirmedCutoff || unavailable.size)
     )
       return "latest";
-    return readingPosition(
-      visible,
-      !state.page || state.page.newer.kind === "end",
-    );
+    return readingPosition(visible, latest);
   }
 
   async function readChanges() {
@@ -266,20 +266,48 @@ export function createTimelineReader(
     const operation = new AbortController();
     projection = operation;
     const before = position(pane);
+    const wasLatestEnd =
+      before !== "latest" &&
+      !target &&
+      state.page?.newer.kind === "end" &&
+      isTimelineAtEnd(pane);
+    const scope = { channelId, collapsedThreads };
     try {
-      const result = await readCommittedTimeline(
+      let read = before;
+      let result = await readCommittedTimeline(
         account,
-        { channelId, collapsedThreads },
-        before,
+        scope,
+        read,
         operation.signal,
+        state.page ?? undefined,
       );
       if (operation.signal.aborted || changed) return;
       if (!pane?.clientHeight) {
         changed = true;
         return;
       }
-      const after = position(pane);
-      if (!sameReading(before, after)) {
+      if (
+        result.positionLost &&
+        wasLatestEnd &&
+        isTimelineAtEnd(pane) &&
+        sameReading(before, position(pane))
+      ) {
+        // A minimized reader keeps its visible anchors while they exist. If
+        // they all disappear at the end, the same saved latest window remains usable.
+        read = "latest";
+        result = await readCommittedTimeline(
+          account,
+          scope,
+          read,
+          operation.signal,
+        );
+        if (operation.signal.aborted || changed) return;
+      }
+      if (
+        !pane?.clientHeight ||
+        !sameReading(before, position(pane)) ||
+        (read !== before && !isTimelineAtEnd(pane))
+      ) {
         changed = true;
         return;
       }
@@ -288,7 +316,7 @@ export function createTimelineReader(
         clearPage("positionLost");
       } else {
         const { page } = result;
-        paged = before !== "latest";
+        paged = read !== "latest";
         publish({
           ...state,
           page,
