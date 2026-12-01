@@ -1,5 +1,8 @@
 import { createContext, type ReactNode, useContext } from "react";
-import type { publishedLinkTarget } from "./published-link-target.ts";
+import {
+  publishedLinkHref,
+  type publishedLinkTarget,
+} from "./published-link-target.ts";
 import type { PublishedReadingProposal } from "./published-reading-history.ts";
 
 export type BookmarkLinkTarget =
@@ -21,21 +24,21 @@ export const PublishedLinkNavigation = createContext<{
 
 export function PublishedPostLink({
   target,
+  label,
   children,
 }: {
   target: ReturnType<typeof publishedLinkTarget>;
+  label: string;
   children: ReactNode;
 }) {
   const navigation = useContext(PublishedLinkNavigation);
-  if (!target || !navigation) return children;
-  const href =
-    target.kind === "sitePath"
-      ? new URL(target.href, navigation.serverUrl).href
-      : target.href;
+  const href = publishedLinkHref(target, navigation?.serverUrl);
+  if (!href || !navigation) return children;
   return (
     <a
       href={href}
       data-published-link=""
+      data-published-link-label={label}
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();

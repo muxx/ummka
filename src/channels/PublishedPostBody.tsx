@@ -31,9 +31,14 @@ import {
   tableOpenLabel,
 } from "./PublishedReaderWindow.tsx";
 import { publishedLinkTarget } from "./published-link-target.ts";
-import { publishedPostDocument } from "./published-post-document.ts";
 import {
+  publishedInlineText,
+  publishedPostDocument,
+} from "./published-post-document.ts";
+import {
+  hasVisibleParagraph,
   integrationCardBody,
+  integrationCardFields,
   integrationCardTitle,
 } from "./published-post-summary.ts";
 import { registerPublishedCard } from "./published-reading-history.ts";
@@ -130,12 +135,14 @@ function inlineNode(
       return <code>{bodyText(node.text, clipText)}</code>;
     case "lineBreak":
       return <br />;
-    case "imageDescription":
+    case "imageDescription": {
+      const label = node.text || labels[locale].image;
       return (
-        <PublishedPostLink target={node.target}>
-          {bodyText(node.text || labels[locale].image, clipText)}
+        <PublishedPostLink target={node.target} label={label}>
+          {bodyText(label, clipText)}
         </PublishedPostLink>
       );
+    }
     case "emphasis":
       return <em>{inlines(node.children, locale, clipText)}</em>;
     case "strong":
@@ -144,7 +151,10 @@ function inlineNode(
       return <del>{inlines(node.children, locale, clipText)}</del>;
     case "linkLabel":
       return (
-        <PublishedPostLink target={node.target}>
+        <PublishedPostLink
+          target={node.target}
+          label={publishedInlineText(node.children)}
+        >
           {inlines(node.children, locale, clipText)}
         </PublishedPostLink>
       );
@@ -415,29 +425,20 @@ function CardFields({
   fields,
   locale,
 }: {
-  fields: IntegrationCard["fields"];
+  fields: ReturnType<typeof integrationCardFields>;
   locale: Locale;
 }) {
-  const paired = new Set<number>();
-  for (let index = 0; index < fields.length - 1; index++)
-    if (fields[index].short && fields[index + 1].short) {
-      paired.add(index);
-      paired.add(++index);
-    }
   return (
     <dl className="published-card-fields">
       {fields.map((field, index) => (
         <div
           // biome-ignore lint/suspicious/noArrayIndexKey: Fields have authored order and no server ID.
           key={index}
-          data-paired={paired.has(index) || undefined}
+          data-paired={field.paired || undefined}
           data-published-card-part={`field-${index}`}
         >
           <dt>{field.title}</dt>
-          <dd>
-            {field.value &&
-              blocks(publishedPostDocument({ message: field.value }), locale)}
-          </dd>
+          <dd>{blocks(field.blocks, locale)}</dd>
         </div>
       ))}
     </dl>
@@ -457,14 +458,19 @@ function PublishedIntegrationCard({
   locale: Locale;
   images: ReturnType<typeof useVisibleCardImages>;
 }) {
-  const pretext = card.pretext?.trim();
+  const navigation = useContext(PublishedLinkNavigation);
+  const pretext = card.pretext?.trim()
+    ? publishedPostDocument({ message: card.pretext })
+    : [];
+  const hasIntroduction = pretext.some(
+    (block) =>
+      block.kind !== "paragraph" || hasVisibleParagraph(block.children),
+  );
   const author = card.authorName?.trim();
   const title = integrationCardTitle(card);
   const body = integrationCardBody(card);
   const footer = card.footer?.trim();
-  const fields = card.fields.filter(
-    (field) => field.title?.trim() || field.value?.trim(),
-  );
+  const fields = integrationCardFields(card);
   const color =
     card.color && /^#[a-f\d]{6}$/iu.test(card.color) ? card.color : undefined;
   const label = title || cardLabel[locale](index, count);
@@ -489,24 +495,46 @@ function PublishedIntegrationCard({
   const footerIcon = slot("footerIcon");
   const thumbnail = slot("thumbnail");
   const image = slot("image");
+  const framed = Boolean(
+    author ||
+      title ||
+      body.visible ||
+      fields.length ||
+      footer ||
+      authorIcon ||
+      thumbnail ||
+      image ||
+      footerIcon,
+  );
+  if (!hasIntroduction && !framed) return null;
   return (
-    <>
-      {pretext && <p className="published-card-pretext">{pretext}</p>}
-      {(author ||
-        title ||
-        body.visible ||
-        fields.length > 0 ||
-        footer ||
-        authorIcon ||
-        thumbnail ||
-        image ||
-        footerIcon) && (
+    <div
+      data-published-card-origin=""
+      data-published-card-framed={framed ? "" : undefined}
+      ref={(node) => {
+        if (node)
+          registerPublishedCard(node, {
+            card,
+            introduction: hasIntroduction ? pretext : [],
+            body: body.visible ? body.blocks : [],
+            fields,
+            color,
+            serverUrl: navigation?.serverUrl,
+          });
+      }}
+    >
+      {hasIntroduction && (
+        <div
+          className="published-card-pretext"
+          data-published-card-part="pretext"
+        >
+          {blocks(pretext, locale)}
+        </div>
+      )}
+      {framed && (
         <div
           className="published-integration-card"
           data-published-card={index}
-          ref={(node) => {
-            if (node) registerPublishedCard(node, card);
-          }}
           data-published-disclosure=""
           style={color ? { borderInlineStartColor: color } : undefined}
         >
@@ -519,6 +547,7 @@ function PublishedIntegrationCard({
               {author && (
                 <PublishedPostLink
                   target={publishedLinkTarget(card.authorLink ?? "")}
+                  label={author}
                 >
                   {author}
                 </PublishedPostLink>
@@ -536,6 +565,7 @@ function PublishedIntegrationCard({
                 >
                   <PublishedPostLink
                     target={publishedLinkTarget(card.titleLink ?? "")}
+                    label={title}
                   >
                     {title}
                   </PublishedPostLink>
@@ -558,7 +588,7 @@ function PublishedIntegrationCard({
           </IntegrationCardDisclosure>
         </div>
       )}
-    </>
+    </div>
   );
 }
 
