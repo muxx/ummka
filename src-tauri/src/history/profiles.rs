@@ -76,7 +76,16 @@ pub(crate) struct ProfileLoad {
 const BY_ID: &str = "SELECT id, username, first_name, last_name, nickname, position, update_at,
     delete_at, last_picture_update, is_bot, is_guest, remote_username, name_observation, time_zone, bot_description
     FROM channel_profile WHERE id = ?1";
-const BY_NAME: &str = "SELECT id FROM channel_profile WHERE username = ?1 LIMIT 2";
+const BY_NAME: &str =
+    "SELECT id FROM channel_profile WHERE username = ?1 AND alias_allowed = 1 LIMIT 2";
+const ALLOWED_NAME: &str =
+    "SELECT username FROM channel_profile WHERE id = ?1 AND alias_allowed = 1";
+const LATEST_NAME_CLAIM: &str = "SELECT max(COALESCE(name_observation, 0)) FROM channel_profile
+    WHERE username = ?1 AND id <> ?2 AND alias_allowed = 1";
+const CLEAR_OLDER_NAME_CLAIMS: &str = "UPDATE channel_profile SET alias_allowed = 0
+    WHERE username = ?1 AND id <> ?2 AND alias_allowed = 1 AND COALESCE(name_observation, 0) < ?3";
+const RAISE_ALIAS_FLOOR: &str =
+    "UPDATE history_owner SET profile_alias_floor = max(profile_alias_floor, ?1) WHERE slot = 1";
 const VISIBILITY: &str =
     "SELECT granted_observation, denied_observation FROM channel_profile_visibility WHERE id = ?1";
 const GRANT: &str = "INSERT INTO channel_profile_visibility(id, granted_observation) VALUES (?1, ?2)
@@ -85,14 +94,14 @@ const DENY: &str = "INSERT INTO channel_profile_visibility(id, denied_observatio
     ON CONFLICT(id) DO UPDATE SET denied_observation = max(denied_observation, excluded.denied_observation)
     RETURNING granted_observation, denied_observation";
 const UPSERT: &str = "INSERT INTO channel_profile(id, username, first_name, last_name, nickname, position,
-    update_at, delete_at, last_picture_update, is_bot, is_guest, remote_username, name_observation, time_zone, bot_description)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+    update_at, delete_at, last_picture_update, is_bot, is_guest, remote_username, name_observation, time_zone, bot_description, alias_allowed)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
     ON CONFLICT(id) DO UPDATE SET username=excluded.username, first_name=excluded.first_name,
     last_name=excluded.last_name, nickname=excluded.nickname, position=excluded.position,
     update_at=excluded.update_at, delete_at=excluded.delete_at, last_picture_update=excluded.last_picture_update,
     is_bot=excluded.is_bot, is_guest=excluded.is_guest, remote_username=excluded.remote_username,
     name_observation=excluded.name_observation, time_zone=excluded.time_zone,
-    bot_description=excluded.bot_description
+    bot_description=excluded.bot_description, alias_allowed=excluded.alias_allowed
     WHERE excluded.name_observation IS NOT NULL";
 
 impl ChannelProfile {
@@ -147,6 +156,10 @@ fn deny_observation(tx: &Transaction<'_>, id: &str, order: i64) -> rusqlite::Res
                 .optional()?,
         );
     } else {
+        let named = tx.prepare_cached(ALLOWED_NAME)?.exists([id])?;
+        if named {
+            tx.prepare_cached(RAISE_ALIAS_FLOOR)?.execute([denied])?;
+        }
         tx.execute("DELETE FROM channel_profile WHERE id = ?1", [id])?;
     }
     Ok(result)
@@ -197,6 +210,15 @@ impl AccountHistory {
             let mut by_id = tx.prepare_cached(BY_ID)?;
             let mut visibility = tx.prepare_cached(VISIBILITY)?;
             let mut grant = tx.prepare_cached(GRANT)?;
+            let alias_floor: i64 = tx.query_row(
+                "SELECT profile_alias_floor FROM history_owner WHERE slot = 1",
+                [],
+                |row| row.get(0),
+            )?;
+            let mut allowed_name = tx.prepare_cached(ALLOWED_NAME)?;
+            let mut latest_claim = tx.prepare_cached(LATEST_NAME_CLAIM)?;
+            let mut clear_claims = tx.prepare_cached(CLEAR_OLDER_NAME_CLAIMS)?;
+            let mut raise_alias_floor = tx.prepare_cached(RAISE_ALIAS_FLOOR)?;
             let mut observed = ProfileCommit {
                 profiles: Vec::with_capacity(rows.len()),
                 ..ProfileCommit::default()
@@ -207,12 +229,37 @@ impl AccountHistory {
                     .query_row([&profile.id], |row| Ok((row.get(0)?, row.get(1)?)))
                     .optional()?
                     .unwrap_or_default();
-                // A full answer owns every field and the alias only when its
-                // request started after both decisions already recorded here.
+                // A full answer owns every field only when its request started
+                // after both visibility decisions already recorded for this ID.
                 let can_write = match order {
                     Some(order) => order > granted.max(denied),
                     None => granted == 0 && denied == 0,
                 };
+                let mut alias_allowed = false;
+                if let Some(order) = order.filter(|_| can_write) {
+                    let previous: Option<String> = allowed_name
+                        .query_row([&profile.id], |row| row.get(0))
+                        .optional()?;
+                    let active = profile.delete_at.unwrap_or_default() == 0;
+                    let retained = active && previous.as_deref() == Some(&profile.username);
+                    if !active || (previous.is_some() && !retained) {
+                        raise_alias_floor.execute([order])?;
+                    }
+                    if active {
+                        let rival: Option<i64> = latest_claim
+                            .query_row(params![profile.username, profile.id], |row| row.get(0))?;
+                        // Holders that still exist are compared by request start.
+                        // A missing binding cannot be restored by a reply that
+                        // predates the latest withdrawal in this account.
+                        alias_allowed = match rival {
+                            Some(rival) => order >= rival,
+                            None => retained || order > alias_floor,
+                        };
+                    }
+                    if alias_allowed || !active {
+                        clear_claims.execute(params![profile.username, profile.id, order])?;
+                    }
+                }
                 let written = can_write
                     && insert.execute(params![
                         profile.id,
@@ -230,6 +277,7 @@ impl AccountHistory {
                         order,
                         profile.time_zone,
                         profile.bot_description,
+                        alias_allowed,
                     ])? != 0;
                 if written && let Some(order) = order {
                     grant.execute(params![profile.id, order])?;

@@ -206,7 +206,7 @@ impl HistoryDatabase {
         let tx = self.transaction(TransactionBehavior::Immediate)?;
         let generation = match stored_owner(&tx)? {
             None => tx.query_row(
-                "INSERT INTO history_owner VALUES (1, ?1, ?2, randomblob(16)) RETURNING generation",
+                "INSERT INTO history_owner(slot, installation, user_id, generation) VALUES (1, ?1, ?2, randomblob(16)) RETURNING generation",
                 params![account.installation(), account.user_id()],
                 |row| row.get(0),
             )?,

@@ -11,6 +11,7 @@ import {
   systemReply as townReply,
   systemRoot as townRoot,
 } from "../webview-check/link-examples.ts";
+import { omittedProfileSample } from "../webview-check/profile-batch-sample.ts";
 import { composerFileIds } from "./composer-file-picker.ts";
 import {
   emojiCatalogIds,
@@ -226,7 +227,11 @@ export async function respondToWorkspace(
     assert.equal(req.headers.cookie, undefined);
     latest(url);
     return json(
-      postList(town, prefixedUser, "Saved fixture room message"),
+      postList(
+        town,
+        prefixedUser,
+        `Saved fixture room message\n\nNames: @fixture @${omittedProfileSample.username}`,
+      ),
       "saved-room-history",
     );
   }

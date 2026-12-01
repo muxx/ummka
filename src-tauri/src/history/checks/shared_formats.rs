@@ -179,7 +179,7 @@ fn shared_formats_populated_55_through_62_upgrade_and_reject_all_older_openers()
         let owner = original.restore(&alice).unwrap();
         {
             let mut current = HistoryDatabase::open(root.path(), SITE).unwrap();
-            assert_eq!(current.version, 63);
+            assert_eq!(current.version as usize, MIGRATIONS.len());
             assert!(current.restore(&alice).unwrap() == owner);
         }
         assert_eq!(
@@ -203,7 +203,7 @@ fn shared_formats_populated_55_through_62_upgrade_and_reject_all_older_openers()
         assert_eq!(fs::read(path).unwrap(), before);
         verify_populated(root.path(), source);
         println!(
-            "v{source} -> 63: populated and owner intact, cached reads work, all 8 older openers reject without modifying the DB"
+            "v{source} -> current: populated and owner intact, cached reads work, all 8 older openers reject without modifying the DB"
         );
     }
 }

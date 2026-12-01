@@ -1849,6 +1849,28 @@ export function webviewServers(
         );
       return;
     }
+    if (
+      url.pathname ===
+      `/team/chat/api/v4/users/${omittedProfileSample.formerId}`
+    ) {
+      assert.equal(req.method, "GET");
+      assert.equal(url.search, "");
+      assert.equal(
+        req.headers.authorization,
+        "Bearer fixture-prefixed-session",
+      );
+      assert.equal(req.headers.cookie, undefined);
+      visits.push("profile-former-alias-owner");
+      res.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          id: omittedProfileSample.formerId,
+          username: omittedProfileSample.username,
+          first_name: "Former owner",
+          update_at: 123,
+        }),
+      );
+      return;
+    }
     if (url.pathname === `/team/chat/api/v4/users/${omittedProfileSample.id}`) {
       assert.equal(req.method, "GET");
       assert.equal(url.search, "");
@@ -4410,6 +4432,7 @@ export function webviewServers(
         "user-me",
         "user-profile",
         "profiles-by-name",
+        "profile-former-alias-owner",
         "profile-batch-name-saved",
         "profile-batch-id-omitted",
         "profile-batch-name-failed",

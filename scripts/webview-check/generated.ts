@@ -441,9 +441,16 @@ export async function checkGeneratedRequests(ports: string[]) {
       "isolated-profile-store",
     );
     await fixtureStep("profile-batch-failure-scope", async () => {
-      const { id, username, description, unavailableUsername } =
+      const { id, username, formerId, description, unavailableUsername } =
         omittedProfileSample;
-      const saved = { ids: [id], usernames: [username] };
+      const former = await accountPrefix.refreshVisiblePerson(formerId);
+      check(former?.username === username, "signed former alias owner");
+      const saved = { ids: [id, formerId], usernames: [username] };
+      check(
+        (await accountPrefix.readSavedProfiles(saved)).usernames[username] ===
+          formerId,
+        "initial signed alias lookup",
+      );
       await accountPrefix.refreshSavedProfiles({
         ids: [],
         usernames: [username],
@@ -482,8 +489,9 @@ export async function checkGeneratedRequests(ports: string[]) {
         const refused = await accountPrefix.readSavedProfiles(saved);
         check(
           !Object.hasOwn(refused.profiles, id) &&
-            !Object.hasOwn(refused.usernames, username),
-          "an exact profile refusal must clear the saved profile and alias across account connections",
+            !Object.hasOwn(refused.usernames, username) &&
+            refused.profiles[formerId]?.id === formerId,
+          "an exact refusal removes the current identity and alias without bringing the former owner back",
         );
       } finally {
         await reopened.close();

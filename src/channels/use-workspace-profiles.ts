@@ -168,25 +168,25 @@ export function useWorkspaceProfiles(
     }
 
     function readSavedProfiles(visibleIds: readonly string[]) {
-      const confirmedIds = usernames.flatMap((name) => {
-        const id = seen.observed.get(name)?.id;
-        return id ? [id] : [];
-      });
-      return connection.readSavedProfiles({
-        ids: [...new Set([...visibleIds, ...confirmedIds])],
-        usernames,
-      });
+      return connection.readSavedProfiles({ ids: visibleIds, usernames });
     }
 
     function publishNames(rows: SavedProfiles) {
       const aliases = usernames.flatMap((name) => {
-        // SQLite can retain multiple rows with the same name. An omission can
-        // confirm neither a replacement nor the loss of the known owner.
         const match = seen.observed.get(name);
-        if (match?.outcome === "refused") return [];
-        const id = match?.id ?? rows.usernames[name];
+        if (
+          match?.outcome === "refused" ||
+          !Object.hasOwn(rows.usernames, name)
+        )
+          return [];
+        // A body read by ID can remain visible after its username binding is
+        // displaced. The same saved lookup owns the published name mapping.
+        const id = rows.usernames[name];
         const profile = rows.profiles[id];
-        return profile?.username === name && !profile.deleteAt ? [profile] : [];
+        if (profile?.username !== name || profile.deleteAt) return [];
+        if (match?.id !== id)
+          seen.observed.set(name, { outcome: match?.outcome ?? "matched", id });
+        return [profile];
       });
       setResult({ ...observation(), aliases });
     }

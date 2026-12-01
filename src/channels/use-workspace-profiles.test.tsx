@@ -139,6 +139,7 @@ test.each(["renamed", "refused"])(
     const old = { ...member, id: "h".repeat(26) };
     const latest =
       change === "renamed" ? { ...member, username: "renamed" } : undefined;
+    let confirmed = false;
     let replaced = false;
     const omit = deferred<(typeof member)[]>();
     const saved = deferred<void>();
@@ -151,17 +152,21 @@ test.each(["renamed", "refused"])(
               [old.id]: old,
               ...(latest && ids.includes(member.id) && { [member.id]: latest }),
             },
-            usernames: { member: old.id },
+            usernames: {},
           };
         }
         return {
-          profiles: ids.includes(member.id) ? { [member.id]: member } : {},
-          usernames: {},
+          profiles:
+            confirmed || ids.includes(member.id) ? { [member.id]: member } : {},
+          usernames: confirmed ? { member: member.id } : {},
         };
       },
     );
     connection.profileReads
-      .mockResolvedValueOnce([member])
+      .mockImplementationOnce(async () => {
+        confirmed = true;
+        return [member];
+      })
       .mockReturnValueOnce(omit.promise);
     const view = renderHook(
       ({ online, visible }) =>
