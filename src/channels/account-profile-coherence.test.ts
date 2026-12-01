@@ -95,10 +95,28 @@ function nativeBoundary(initialProfiles: ChannelProfile[] = [known]) {
             .map((p) => [p.username, p.id]),
         ),
       };
+      const visibilityRows = Object.fromEntries(
+        query.ids.flatMap((id) => {
+          const bounds = visibility.get(owner)?.get(id);
+          return bounds?.denied
+            ? [
+                [
+                  id,
+                  {
+                    grantedThrough: String(bounds.granted),
+                    deniedThrough: String(bounds.denied),
+                  },
+                ],
+              ]
+            : [];
+        }),
+      );
       const paused = delaySavedRead;
       delaySavedRead = undefined;
       await paused?.();
-      return saved;
+      return Object.keys(visibilityRows).length
+        ? { ...saved, visibility: visibilityRows }
+        : saved;
     }
     if (command === "begin_channel_profile_load") {
       reserved.set(++resources, exactId);
@@ -911,6 +929,40 @@ test("another connection's newer saved snapshot settles an earlier exact reply",
     await Promise.allSettled([earlier]);
     card.close();
     await Promise.all([account.close(), otherWindow.close()]);
+  }
+});
+
+test("a saved refusal from another connection supersedes a held batch receipt", async () => {
+  const { open, exact, holdPublication } = nativeBoundary();
+  const left = await open("a");
+  const right = await open("a");
+  const card = await ready(left);
+  const started = deferred(),
+    release = deferred();
+  holdPublication(async () => {
+    started.resolve();
+    await release.promise;
+  });
+  vi.spyOn(UsersApi.prototype, "getUsersByIdsRaw").mockResolvedValue(
+    wire([{ id: bot.id, username: bot.username }]),
+  );
+  const batch = left.refreshSavedProfiles({ ids: [bot.id], usernames: [] });
+  try {
+    await started.promise;
+    exact.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+    await right.refreshVisiblePerson(bot.id);
+    expect((await left.readSavedProfiles(requested)).profiles).toEqual({});
+    release.resolve();
+    await batch;
+    expect(card.getSnapshot()).toEqual({ status: "forbidden", value: null });
+    expect(authorsFor(left).refused(bot.id)).toBe(true);
+  } finally {
+    release.resolve();
+    await Promise.allSettled([batch]);
+    card.close();
+    await Promise.all([left.close(), right.close()]);
   }
 });
 

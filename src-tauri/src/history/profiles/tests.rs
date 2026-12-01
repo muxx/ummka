@@ -633,6 +633,7 @@ fn exact_denial_removes_profile_and_username_across_connections_and_restarts() {
     assert!(first_refusal.visibility.contains_key(&bot.id));
     let query = lookup(&[&bot.id, &neighbor.id], &[&bot.username]);
     let later = open(root.path()).read_profiles(&query).unwrap();
+    assert_eq!(later.visibility, first_refusal.visibility);
     assert!(!later.profiles.contains_key(&bot.id));
     assert!(!later.usernames.contains_key(&bot.username));
     assert!(later.profiles.contains_key(&neighbor.id));
@@ -897,7 +898,14 @@ fn the_latest_started_refusal_stays_in_effect_in_all_commit_orders() {
                 &[&saved.username, &earlier.username, &second_grant.username],
             ))
             .unwrap();
-        assert_eq!(cold, ProfileLookup::default(), "{completion:?}");
+        assert!(
+            cold.profiles.is_empty() && cold.usernames.is_empty(),
+            "{completion:?}"
+        );
+        assert_eq!(
+            cold.visibility[&saved.id].denied_through, "4",
+            "{completion:?}"
+        );
     }
 }
 
@@ -944,16 +952,15 @@ fn upgrades_published_profile_and_schedule_databases_to_the_visibility_schema() 
         }).unwrap();
         assert_eq!(attempt, (true, 1800000, (version == 57).then_some(1750000)));
         let ticket = current.begin_profile_load().unwrap();
-        current.deny_profile(ticket, ME).unwrap();
+        let denied = current.deny_profile(ticket, ME).unwrap();
         drop(current);
         assert!(matches!(
             HistoryDatabase::open_with(root.path(), URL, previous),
             Err(HistoryError::UnsupportedSchema)
         ));
-        assert_eq!(
-            open(root.path()).read_profiles(&query).unwrap(),
-            ProfileLookup::default()
-        );
+        let cold = open(root.path()).read_profiles(&query).unwrap();
+        assert!(cold.profiles.is_empty() && cold.usernames.is_empty());
+        assert_eq!(cold.visibility, denied.visibility);
     }
 }
 

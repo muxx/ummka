@@ -262,7 +262,9 @@ export function createProfileAvatarStore(
     snapshot(identity: ProfileAvatarIdentity) {
       const version = pictureVersion(identity);
       const entry = entries.get(identity.id);
-      return !closed && entry && !newer(version, entry.version)
+      const retained =
+        (entry?.profileOrder ?? 0n) > BigInt(identity.nameObservation ?? "0");
+      return !closed && entry && (retained || !newer(version, entry.version))
         ? entry.image?.url
         : undefined;
     },

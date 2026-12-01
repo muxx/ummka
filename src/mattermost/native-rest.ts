@@ -893,10 +893,30 @@ export async function openAccountRestConnection(
     }, signal);
   }
 
-  function readSavedProfiles(query: VisibleProfileQuery) {
-    return readWhileOpen(() =>
-      invoke<SavedProfiles>("read_saved_profiles", { rid, query }),
-    );
+  async function readSavedProfiles(
+    query: VisibleProfileQuery,
+  ): Promise<SavedProfiles> {
+    const authors = accountProfilesFor(accountLifetime.signal);
+    const read = authors.begin(query.usernames.length ? null : query.ids);
+    try {
+      const { profiles, usernames, visibility } = await readWhileOpen(() =>
+        invoke<
+          SavedProfiles & { visibility?: Record<string, ProfileVisibility> }
+        >("read_saved_profiles", { rid, query }),
+      );
+      // Another connection can revoke or restore a profile during this
+      // account's lifetime. SQLite reads its row and visibility atomically.
+      if (visibility) {
+        read.observeVisibility(visibility);
+        for (const id of Object.keys(visibility)) {
+          const profile = profiles[id];
+          read.publish([id], () => profile, profile ? "saved" : "exact");
+        }
+      }
+      return { profiles, usernames };
+    } finally {
+      read.stop();
+    }
   }
   const profileLoad = {
     begin: (scope: { exactId: string } | { ids: readonly string[] }) =>
