@@ -115,27 +115,40 @@ function view(connection: Connection, cards: IntegrationCard[]) {
   );
 }
 
-function timeline(connection: Connection, cards: IntegrationCard[]) {
+function timeline(
+  connection: Connection,
+  cards: IntegrationCard[],
+  showNextPost = false,
+) {
+  const integrationPost = {
+    ...post,
+    userId: "author",
+    createAt: 400,
+    editAt: 0,
+    type: "",
+    rootId: null,
+    message: "Earlier integration",
+    messageSource: null,
+    hashtags: "",
+    isPinned: false,
+    cards,
+  };
+  const followingPost = {
+    ...integrationPost,
+    id: "f".repeat(26),
+    createAt: 401,
+    updateAt: 401,
+    message: "Following message",
+    cards: [],
+  };
   return (
     <CardImageConnection value={{ connection, modal() {} }}>
       <ChannelTimeline
         channelId={channelId}
         page={{
-          posts: [
-            {
-              ...post,
-              userId: "author",
-              createAt: 400,
-              editAt: 0,
-              type: "",
-              rootId: null,
-              message: "Earlier integration",
-              messageSource: null,
-              hashtags: "",
-              isPinned: false,
-              cards,
-            },
-          ],
+          posts: showNextPost
+            ? [followingPost, integrationPost]
+            : [integrationPost],
           older: { kind: "end" },
           newer: { kind: "end" },
           firstInaccessiblePostTime: 0,
@@ -233,6 +246,20 @@ test.each([
     precedingDelta: 0,
   },
   {
+    scene: "the lower thumbnail stays at the reading line",
+    firstTop: -450,
+    delta: 328,
+    precedingDelta: 0,
+    thumbnail: true,
+  },
+  {
+    scene: "all visible parts disappear before the next visible post",
+    firstTop: -510,
+    delta: 656,
+    precedingDelta: 0,
+    nextPost: true,
+  },
+  {
     scene: "an earlier post also shrinks",
     firstTop: -340,
     delta: 388,
@@ -262,6 +289,8 @@ test.each([
     manualMove,
     gap,
     keepLower,
+    thumbnail,
+    nextPost,
   }) => {
     vi.stubGlobal("CSS", { escape: (value: string) => value });
     const replies: ((value: null) => void)[] = [];
@@ -274,10 +303,13 @@ test.each([
         .mockResolvedValue({ readFrame, close: vi.fn() }),
     };
     let container: HTMLElement | undefined;
+    const initialImageCount = thumbnail ? 1 : 2;
     const numberOfImages = () =>
-      container?.querySelectorAll(".published-card-image").length ?? 2;
+      container?.querySelectorAll(".published-card-image").length ??
+      initialImageCount;
     const removed = (card: Element) =>
-      !card.querySelector(".published-card-image");
+      !card.querySelector(".published-card-image,.published-card-thumbnail");
+    const shrinkage = () => (initialImageCount - numberOfImages()) * 328;
     const start = 1100;
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
       function (this: HTMLElement) {
@@ -286,13 +318,16 @@ test.each([
         const topNow = container?.querySelector(".timeline-scroll")?.scrollTop;
         const scrolled = (topNow ?? start) - start;
         const earlier = numberOfImages() === 0 ? precedingDelta : 0;
-        if (this.tagName === "ARTICLE")
+        if (this.tagName === "ARTICLE") {
+          if (this.dataset.postId !== id)
+            return new DOMRect(0, 245 - scrolled - shrinkage(), 640, 50);
           return new DOMRect(
             0,
             -760 - scrolled - earlier,
             640,
-            1260 - (2 - numberOfImages()) * 328,
+            (nextPost ? 1000 : 1260) - shrinkage(),
           );
+        }
         const card = this.closest("[data-published-card]");
         const previous = container?.querySelector('[data-published-card="0"]');
         const second = card?.getAttribute("data-published-card") === "1";
@@ -307,23 +342,35 @@ test.each([
           return new DOMRect(0, top, 640, removed(card) ? 72 : 400);
         if (card && this.matches('[data-published-card-part="title"]'))
           return new DOMRect(0, top + (gap ? 4 : -21), 640, 20);
+        if (
+          nextPost &&
+          card &&
+          this.matches('[data-published-card-part="body"]')
+        )
+          return new DOMRect(0, top - 24, 640, 24);
         if (this.matches(".published-card-image"))
           return new DOMRect(0, top, 640, 320);
+        if (this.matches(".published-card-thumbnail"))
+          return new DOMRect(0, top, 72, 72);
         if (card && this.matches(".published-card-footer"))
           return new DOMRect(0, top + (removed(card) ? 0 : 328), 640, 18);
         return new DOMRect(0, 0, 680, 400);
       },
     );
+    const upper = {
+      ...picture("Upper"),
+      footer: nextPost ? undefined : "Upper footer",
+    };
+    const lower = thumbnail
+      ? { fields: [], thumbnail: { url: "https://example.invalid/thumb.png" } }
+      : { ...picture("Lower"), footer: nextPost ? undefined : "Lower footer" };
     container = render(
-      timeline(connection, [
-        { ...picture("Upper"), footer: "Upper footer" },
-        { ...picture("Lower"), footer: "Lower footer" },
-      ]),
+      timeline(connection, [upper, lower], nextPost),
     ).container;
     const pane = within(container).getByRole("region", {
       name: "Channel messages",
     });
-    const height = () => (clamped ? 2141 : 2700) - (2 - numberOfImages()) * 328;
+    const height = () => (clamped ? 2141 : 2700) - shrinkage();
     let scroll = start;
     Object.defineProperties(pane, {
       clientHeight: { value: 400 },
@@ -339,7 +386,9 @@ test.each([
     show(true);
     await waitFor(() => expect(readFrame).toHaveBeenCalledTimes(2));
     await act(async () => {
-      for (const answer of keepLower ? replies.slice(0, 1) : replies.reverse())
+      for (const answer of keepLower || thumbnail
+        ? replies.slice(0, 1)
+        : replies.reverse())
         answer(null);
     });
     expect(numberOfImages()).toBe(keepLower ? 1 : 0);

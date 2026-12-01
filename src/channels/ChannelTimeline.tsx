@@ -505,31 +505,35 @@ class TimelineScroller extends Component<ScrollProps> {
       return;
     }
     this.followedEndAt = undefined;
+    let reading: ReadingFragment["parts"][number] | undefined;
+    let originalRow: ReadingFragment["parts"][number] | undefined;
     for (const anchor of place.anchors) {
       const row = pane.querySelector<HTMLElement>(
         `[data-post-id="${CSS.escape(anchor.id)}"],[data-local-id="${CSS.escape(anchor.id)}"]`,
       );
-      if (row) {
-        // A part may disappear or shrink past the line while the row survives.
-        // In that case preserve the next part that was actually in the viewport.
-        const reading =
-          fragment?.row === row
-            ? fragment.parts.find(
-                ({ node, offset }) =>
-                  row.contains(node) &&
-                  node.getBoundingClientRect().height > Math.max(0, -offset),
-              )
-            : undefined;
-        this.lastCorrection = restoreTimelineAnchor(
-          pane,
-          reading?.node ?? row,
-          { top: place.top, offset: reading?.offset ?? anchor.offset },
-          correction,
-        );
-        return;
+      if (!row) continue;
+      if (fragment?.row !== row) {
+        reading = { node: row, offset: anchor.offset };
+        break;
       }
+      reading = fragment.parts.find(
+        ({ node, offset }) =>
+          row.contains(node) &&
+          node.getBoundingClientRect().height > Math.max(0, -offset),
+      );
+      if (reading) break;
+      // When the visible fragment is gone, preserve the next visible post.
+      originalRow = { node: row, offset: anchor.offset };
     }
-    pane.scrollTop = place.top;
+    reading ??= originalRow;
+    if (reading) {
+      this.lastCorrection = restoreTimelineAnchor(
+        pane,
+        reading.node,
+        { top: place.top, offset: reading.offset },
+        correction,
+      );
+    } else pane.scrollTop = place.top;
   }
 
   render() {

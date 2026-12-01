@@ -373,6 +373,7 @@ export function PublishedCardImage({
       <span
         className={`published-card-decoration published-card-${role}`}
         data-card-role={role}
+        data-published-card-part={role === "thumbnail" ? role : undefined}
         data-ready={ready || undefined}
         aria-hidden="true"
       >
