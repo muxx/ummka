@@ -469,9 +469,19 @@ export async function checkGeneratedRequests(ports: string[]) {
       try {
         const after = await reopened.readSavedProfiles(saved);
         check(
-          !Object.hasOwn(after.profiles, id) &&
-            !Object.hasOwn(after.usernames, username),
-          "completed ID omission must persist across account connections after username 503",
+          after.profiles[id]?.botDescription === description &&
+            after.usernames[username] === id,
+          "an ID omission and a username 503 must retain the saved profile and alias across account connections",
+        );
+        check(
+          (await reopened.refreshVisiblePerson(id)) === null,
+          "an exact profile refusal must report the person unavailable",
+        );
+        const refused = await accountPrefix.readSavedProfiles(saved);
+        check(
+          !Object.hasOwn(refused.profiles, id) &&
+            !Object.hasOwn(refused.usernames, username),
+          "an exact profile refusal must clear the saved profile and alias across account connections",
         );
       } finally {
         await reopened.close();

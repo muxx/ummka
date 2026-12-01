@@ -50,9 +50,22 @@ export function useWorkspaceProfiles(
     [authors, keys, aliases],
   );
   const selected = useSyncExternalStore(authors.subscribe, select);
+  const [refusal, setRefusal] = useState<{
+    connection: ProfileConnection;
+    keys: VisibleProfileQuery;
+    online: boolean;
+    ids: ReadonlySet<string>;
+  } | null>(null);
+  const refused =
+    refusal?.connection === connection &&
+    refusal.keys === keys &&
+    refusal.online === online
+      ? refusal.ids
+      : undefined;
   const checked = useRef<{
     connection: ProfileConnection;
     online: boolean;
+    ids: Set<string>;
     names: Set<string>;
   } | null>(null);
   useEffect(() => {
@@ -61,11 +74,18 @@ export function useWorkspaceProfiles(
       checked.current.connection !== connection ||
       checked.current.online !== online
     )
-      checked.current = { connection, online, names: new Set<string>() };
+      checked.current = {
+        connection,
+        online,
+        ids: new Set<string>(),
+        names: new Set<string>(),
+      };
     const seen = checked.current;
     const controller = new AbortController();
     const { signal } = controller;
     const { ids, usernames } = keys;
+    const present = new Set(ids);
+    for (const id of seen.ids) if (!present.has(id)) seen.ids.delete(id);
     const names = new Set(usernames);
     for (const name of seen.names)
       if (!names.has(name)) seen.names.delete(name);
@@ -95,7 +115,9 @@ export function useWorkspaceProfiles(
       if (!online) return;
 
       const missing = {
-        ids: ids.filter((id) => !authors.verified(id, seen)),
+        ids: ids.filter(
+          (id) => !seen.ids.has(id) && !authors.verified(id, seen),
+        ),
         usernames: usernames.filter((name) => !seen.names.has(name)),
       };
       if (!missing.ids.length && !missing.usernames.length) return;
@@ -105,7 +127,14 @@ export function useWorkspaceProfiles(
       const returned = new Map(
         refreshed.map((profile) => [profile.id, profile]),
       );
-      read.publish(missing.ids, (id) => returned.get(id), "server", seen);
+      read.publish(
+        missing.ids.filter((id) => returned.has(id)),
+        (id) => returned.get(id),
+        "server",
+        seen,
+      );
+      for (const id of missing.ids) seen.ids.add(id);
+      setRefusal(null);
       stage = "storage";
       const rows = await connection.readSavedProfiles(keys);
       if (signal.aborted) return;
@@ -133,7 +162,11 @@ export function useWorkspaceProfiles(
               : error instanceof ForbiddenProfileBatch
                 ? error.ids
                 : [];
-          if (stage === "network" && !refused.length) return;
+          if (stage === "network") {
+            if (refused.length)
+              setRefusal({ connection, keys, online, ids: new Set(refused) });
+            return;
+          }
           read.publish(refused, () => undefined, "server");
         } else if (issue === "unauthorized" || issue === "session") {
           authors.close();
@@ -152,10 +185,12 @@ export function useWorkspaceProfiles(
     const profiles: SavedProfiles["profiles"] = {};
     const usernames: SavedProfiles["usernames"] = {};
     for (const id of keys.ids) {
+      if (refused?.has(id)) continue;
       const profile = selected.get(id);
       if (profile) profiles[id] = profile;
     }
     for (const alias of aliases) {
+      if (refused?.has(alias.id)) continue;
       const selectedProfile = selected.get(alias.id);
       const profile = selectedProfile === undefined ? alias : selectedProfile;
       if (profile?.username !== alias.username) continue;
@@ -163,5 +198,5 @@ export function useWorkspaceProfiles(
       usernames[profile.username] = profile.id;
     }
     return { profiles, usernames };
-  }, [keys, aliases, selected]);
+  }, [keys, aliases, selected, refused]);
 }

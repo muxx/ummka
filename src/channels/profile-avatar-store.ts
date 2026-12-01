@@ -359,24 +359,15 @@ export async function reconcileVisibleAvatars(
   if (authors.isClosed()) return;
   const active = AbortSignal.any([account.lifetime, signal]);
   active.throwIfAborted();
-  const read = authors.begin(ids);
   try {
-    const refreshed = await account.refreshSavedProfiles(
-      { ids, usernames: [] },
-      active,
-    );
+    await account.refreshSavedProfiles({ ids, usernames: [] }, active);
     active.throwIfAborted();
-    const profiles = new Map(refreshed.map((profile) => [profile.id, profile]));
-    read.publish(ids, (id) => profiles.get(id), "server");
   } catch (error) {
     active.throwIfAborted();
     const issue = workspaceFailure(error, "network");
-    if (issue === "forbidden") read.publish(ids, () => undefined, "server");
-    else if (issue === "session" || issue === "unauthorized") {
+    if (issue === "session" || issue === "unauthorized") {
       authors.close();
       sessionIssue(issue);
     }
-  } finally {
-    read.stop();
   }
 }

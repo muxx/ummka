@@ -30,19 +30,19 @@ import { respondToAccount } from "./account.ts";
 import { startFixture } from "./fixture.ts";
 import { respondToWorkspace } from "./workspace.ts";
 
-test("the signed WebView fixture dispatches the omission and roster profile batches separately", async (t) => {
+test("the signed WebView fixture distinguishes ID omission from exact refusal", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "ummka-fixture-profile-batches-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const fixture = await startFixture(dir);
   t.after(fixture.close);
   const base = `https://127.0.0.1:${fixture.webviewPorts[0]}/team/chat/api/v4/users/`;
-  const post = (route: string, keys: string[]) =>
+  const profileRequest = (route: string, keys?: string[]) =>
     new Promise<{ status: number | undefined; body: unknown }>(
       (resolve, reject) => {
         const req = request(
           base + route,
           {
-            method: "POST",
+            method: keys ? "POST" : "GET",
             ca: fixture.ca,
             headers: {
               authorization: "Bearer fixture-prefixed-session",
@@ -55,13 +55,13 @@ test("the signed WebView fixture dispatches the omission and roster profile batc
             }, reject),
         );
         req.once("error", reject);
-        req.end(JSON.stringify(keys));
+        req.end(keys ? JSON.stringify(keys) : undefined);
       },
     );
 
   const { id, username, description, unavailableUsername } =
     omittedProfileSample;
-  const seed = await post("usernames", [username]);
+  const seed = await profileRequest("usernames", [username]);
   assert.equal(seed.status, 200);
   assert.deepEqual(seed.body, [
     {
@@ -72,13 +72,20 @@ test("the signed WebView fixture dispatches the omission and roster profile batc
       bot_description: description,
     },
   ]);
-  assert.deepEqual(await post("ids", [id]), { status: 200, body: [] });
-  assert.deepEqual(await post("usernames", [unavailableUsername]), {
+  assert.deepEqual(await profileRequest("ids", [id]), {
+    status: 200,
+    body: [],
+  });
+  assert.deepEqual(await profileRequest("usernames", [unavailableUsername]), {
     status: 503,
     body: { status_code: 503 },
   });
+  assert.deepEqual(await profileRequest(id), {
+    status: 403,
+    body: { status_code: 403 },
+  });
   const peers = ["p".repeat(26), "q".repeat(26)];
-  const roster = await post("ids", peers);
+  const roster = await profileRequest("ids", peers);
   assert.equal(roster.status, 200);
   assert(Array.isArray(roster.body));
   assert.deepEqual(

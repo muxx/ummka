@@ -138,7 +138,7 @@ test("returns to a known author before the next SQLite read completes", async ()
   expect(view.result.current.profiles[oldAuthor.id]).toBe(changed);
 });
 
-test("a partial server result hides only the unreturned author's stale SQLite row", async () => {
+test("an ID batch can update one author while retaining the omitted cached author", async () => {
   const connection = account();
   const { ids } = initial;
   const renamed = { ...peer, firstName: "New", isBot: true };
@@ -158,17 +158,19 @@ test("a partial server result hides only the unreturned author's stale SQLite ro
     { initialProps: { query: { ids, usernames: [] }, online: true } },
   );
   await waitFor(() =>
-    expect(view.result.current.profiles).toEqual({ [peer.id]: renamed }),
+    expect(view.result.current.profiles).toEqual(saved.profiles),
   );
-  expect(connection.refreshSavedProfiles).toHaveBeenCalledTimes(1);
-  expect(connection.readSavedProfiles).toHaveBeenCalledTimes(2);
+  await waitFor(() => {
+    expect(connection.refreshSavedProfiles).toHaveBeenCalledTimes(1);
+    expect(connection.readSavedProfiles).toHaveBeenCalledTimes(2);
+  });
   await act(async () => reread.resolve(saved));
   view.rerender({ query: { ids: [], usernames: [] }, online: false });
   await act(async () => {});
   view.rerender({ query: { ids, usernames: [] }, online: false });
-  expect(view.result.current.profiles).toEqual({ [peer.id]: renamed });
+  expect(view.result.current.profiles).toEqual(saved.profiles);
   await act(async () => {});
-  expect(view.result.current.profiles).toEqual({ [peer.id]: renamed });
+  expect(view.result.current.profiles).toEqual(saved.profiles);
   expect(connection.refreshSavedProfiles).toHaveBeenCalledTimes(1);
 });
 

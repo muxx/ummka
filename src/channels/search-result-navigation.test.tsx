@@ -3195,10 +3195,10 @@ test.each(["visible", "omitted", "forbidden"] as const)(
     });
     expect(
       pane.getByText(
-        result === "visible" ? "aurora · direct message" : "direct message",
+        result === "forbidden" ? "direct message" : "aurora · direct message",
       ),
     ).toBeTruthy();
-    if (result !== "visible") expect(pane.queryByText(/aurora/)).toBeNull();
+    if (result === "forbidden") expect(pane.queryByText(/aurora/)).toBeNull();
     expect(pane.getByText("Saved outside")).toBeTruthy();
     expect(pane.queryByText(/__/)).toBeNull();
     expect(account.readChannelIdentity).toHaveBeenCalledTimes(1);
