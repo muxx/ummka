@@ -150,7 +150,10 @@ import type {
   LocalChannelWindow,
   LocalPost,
 } from "./local-history.ts";
-import { accountMentionGroups } from "./mention-group-reads.ts";
+import {
+  accountMentionGroups,
+  readOwnMentionGroups,
+} from "./mention-group-reads.ts";
 import { readMentionPeople } from "./mention-people.ts";
 import {
   type PostAnchor,
@@ -159,7 +162,7 @@ import {
   readFileAnchor,
   readPostAnchor,
 } from "./message-anchors.ts";
-import { isMattermostId } from "./model-fields.ts";
+import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import {
   readGroupLinkDestination,
   readLinkTeamDestination,
@@ -702,6 +705,7 @@ export async function openAccountRestConnection(
     commands,
     withAccountLifetime,
   );
+  const observeEvents = accountChannelEvents(rid);
   return {
     ...connection,
     lifetime: accountLifetime.signal,
@@ -730,7 +734,12 @@ export async function openAccountRestConnection(
         signal,
       );
     },
-    observeChannelEvents: accountChannelEvents(rid),
+    observeChannelEvents(
+      apply: Parameters<typeof observeEvents>[0],
+      signal: AbortSignal,
+    ) {
+      return readWhileOpen(() => observeEvents(apply, accountSignal(signal)));
+    },
     ...syncedDrafts,
     ...scheduledPosts,
     readScheduleAttempt: scheduleAttempts.readScheduleAttempt,
@@ -792,6 +801,32 @@ export async function openAccountRestConnection(
       );
     },
     ...accountPostAcknowledgements(posts, userId, withAccountLifetime),
+    setOwnPostReminder(
+      { postId, targetTime }: { postId: string; targetTime: number },
+      signal?: AbortSignal,
+    ) {
+      return withAccountLifetime(async (active) => {
+        active.throwIfAborted();
+        if (!isMattermostId(postId))
+          throw TypeError("Invalid Mattermost post ID.");
+        if (!isMattermostTime(targetTime, 1))
+          throw TypeError("Invalid Mattermost reminder time.");
+        try {
+          const reply = await posts.setPostReminderRaw(
+            { userId, postId, setPostReminderRequest: { targetTime } },
+            { signal: active },
+          );
+          if (reply.raw.status !== 200) {
+            void reply.raw.body?.cancel().catch(() => {});
+            throw TypeError("Mattermost did not confirm the reminder.");
+          }
+          if ((await reply.value())?.status !== "OK")
+            throw TypeError("Mattermost did not confirm the reminder.");
+        } finally {
+          active.throwIfAborted();
+        }
+      }, signal);
+    },
     ...postReactions,
     refreshLivePostReactions(
       addresses: readonly PostReactionAddress[],
@@ -1137,6 +1172,12 @@ export async function openAccountRestConnection(
       );
     },
     ...accountMentionGroups(config, readWhileOpen),
+    readOwnMentionGroups(signal?: AbortSignal) {
+      return withAccountLifetime(
+        (active) => readOwnMentionGroups(config, userId, active),
+        signal,
+      );
+    },
     readMentionPeople(
       teamId: string,
       channelId: string,
@@ -1893,12 +1934,12 @@ export async function openAccountRestConnection(
         historyWriter,
         query,
         signal,
-        (changes, order) =>
+        (changes, forwardOrder) =>
           historyChanges.notify(
             channelId,
             signal,
             historyChangesForNotice(changes),
-            query.kind === "latest" ? order : undefined,
+            forwardOrder,
             signedReadStartedAt,
           ),
         publishedEmoji.observePosts,

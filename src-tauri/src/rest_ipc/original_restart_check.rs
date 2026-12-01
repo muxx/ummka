@@ -4,6 +4,9 @@ mod image_variants;
 use super::open_transport;
 use crate::rest::{TransportError, file_transfer::FileRepresentation};
 use crate::sessions::AccountSessions;
+use crate::webview_check_output::finish;
+#[cfg(target_os = "android")]
+use crate::webview_check_output::receipt;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 use tauri::{Manager, Runtime, Webview};
@@ -96,15 +99,21 @@ pub(super) fn finish_online<R: Runtime>(view: &Webview<R>) {
         }
         .await;
         if let Err(error) = seed_result {
-            eprintln!("UMMKA_WEBVIEW_CHECK FAIL seed original/PDF {error}");
-            #[cfg(target_os = "macos")]
-            app.exit(1);
+            finish(
+                |status| app.exit(status),
+                format_args!("FAIL"),
+                Some(format_args!("Could not seed original/PDF: {error}")),
+            );
             return;
         }
         if let Err(error) = image_variants::seed(app).await {
-            eprintln!("UMMKA_WEBVIEW_CHECK FAIL seed image representations {error}");
-            #[cfg(target_os = "macos")]
-            app.exit(1);
+            finish(
+                |status| app.exit(status),
+                format_args!("FAIL"),
+                Some(format_args!(
+                    "Could not seed image representations: {error}"
+                )),
+            );
             return;
         }
         #[cfg(target_os = "macos")]
@@ -118,17 +127,22 @@ pub(super) fn finish_online<R: Runtime>(view: &Webview<R>) {
                 ),
                 ("viewer-other", [FileRepresentation::Original].as_slice()),
             ] {
-                if seed(&sessions, &format!("{data}/{suffix}"), representations)
-                    .await
-                    .is_err()
+                if let Err(error) =
+                    seed(&sessions, &format!("{data}/{suffix}"), representations).await
                 {
-                    println!("UMMKA_WEBVIEW_CHECK FAIL seed viewer {suffix}");
+                    finish(
+                        |status| app.exit(status),
+                        format_args!("FAIL"),
+                        Some(format_args!("Could not seed viewer {suffix}: {error}")),
+                    );
                     return;
                 }
             }
             view.eval("location.replace('/?viewer')")
                 .expect("start viewer fixture");
-            println!("UMMKA_WEBVIEW_CHECK viewer-started");
+            if receipt(format_args!("viewer-started")).is_err() {
+                app.exit(1);
+            }
         }
     });
 }
@@ -272,12 +286,18 @@ pub(super) fn finish_restart<R: Runtime>(webview: &Webview<R>) {
         }
         .await
         .and(images);
-        match &result {
-            Ok(()) => println!("UMMKA_WEBVIEW_CHECK registry-removed"),
-            Err(error) => eprintln!("UMMKA_WEBVIEW_CHECK FAIL original restart {error}"),
+        match result {
+            Ok(()) => finish(
+                |status| app.exit(status),
+                format_args!("registry-removed"),
+                None,
+            ),
+            Err(error) => finish(
+                |status| app.exit(status),
+                format_args!("FAIL"),
+                Some(format_args!("Original restart failed: {error}")),
+            ),
         }
-        #[cfg(not(target_os = "android"))]
-        app.exit(i32::from(result.is_err()));
     });
 }
 
@@ -296,8 +316,17 @@ pub(super) fn prepare_viewer<R: Runtime>(view: &Webview<R>, new_login: bool) {
         } else {
             obtain(&sessions, &site, &[FileRepresentation::Original]).await
         };
-        if result.is_err() {
-            println!("UMMKA_WEBVIEW_CHECK FAIL prepare viewer original");
+        if let Err(error) = result {
+            let phase = if new_login {
+                "viewer-reenter"
+            } else {
+                "viewer-refetch"
+            };
+            finish(
+                |status| app.exit(status),
+                format_args!("FAIL {phase}"),
+                Some(format_args!("Could not prepare viewer original: {error}")),
+            );
             return;
         }
         let destination = if new_login {

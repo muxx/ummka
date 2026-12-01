@@ -10,6 +10,12 @@ export type ChannelWindowQuery = ChannelScope &
   (
     | { kind: "latest"; limit: number }
     | { kind: "around"; postId: string; newer: number; older: number }
+    | {
+        kind: "aroundFirst";
+        candidates: readonly string[];
+        newer: number;
+        older: number;
+      }
   );
 
 type Edge = { kind: "end" | "unknown" } | { kind: "more"; postId: string };

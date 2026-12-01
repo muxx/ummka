@@ -294,7 +294,14 @@ async function checkPeerPostAddresses(
           ? "edited"
           : "deleted";
     await opened.apply(
-      { kind, channelId, postId: id, rootId: rootId || null },
+      {
+        ...(kind === "created"
+          ? { kind, audience: { mentioned: false, following: false } }
+          : { kind }),
+        channelId,
+        postId: id,
+        rootId: rootId || null,
+      },
       post.message,
     );
   };

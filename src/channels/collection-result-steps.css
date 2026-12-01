@@ -110,6 +110,9 @@
   .collection-result-steps {
     padding: 2px 4px 2px 10px;
   }
+  .collection-result-steps--wide {
+    display: none;
+  }
   .collection-result-steps .channels-icon-action {
     width: 40px;
     height: 40px;

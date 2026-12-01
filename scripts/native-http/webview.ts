@@ -53,7 +53,9 @@ import { postAcknowledgementsFixture } from "./post-acknowledgements.ts";
 import { collectionFixture } from "./post-collections.ts";
 import { respondToPostContext } from "./post-context.ts";
 import { respondToPostMutation } from "./post-mutations.ts";
+import { postReminderFixture, reminderReceiptCase } from "./post-reminder.ts";
 import { recipientWindowFixture } from "./recipient-window.ts";
+import { reminderReceiptsFixture } from "./reminder-receipts.ts";
 import { scheduleAttemptFixture } from "./schedule-attempt.ts";
 import { scheduledPostsFixture } from "./scheduled-posts.ts";
 import { storedPostAcknowledgementsFixture } from "./stored-post-acknowledgements.ts";
@@ -118,6 +120,7 @@ export function webviewServers(
     "observe-account-thread-body",
     "account-error-body",
     "account-retire",
+    reminderReceiptCase,
     ...pendingProfileImages.values(),
     ...Array.from(pendingTeamImages.values(), ([name]) => name),
     "refresh-late",
@@ -397,6 +400,7 @@ export function webviewServers(
     userId,
     "fixture-prefixed-session",
   );
+  const postReminder = postReminderFixture(userId, hold);
   const scheduledPosts = scheduledPostsFixture(
     "/team/chat",
     userId,
@@ -420,6 +424,7 @@ export function webviewServers(
   });
   const syncedDrafts = syncedDraftsFixture(events, userId);
   const draftEvents = ownDraftEventsFixture(userId, "b".repeat(26));
+  const reminderReceipts = reminderReceiptsFixture(userId);
   const channelMutationId = "teamchannelcontract".padEnd(26, "0");
   let teamChannelArchived = false;
   const remoteRecipient = "z".repeat(26);
@@ -984,6 +989,7 @@ export function webviewServers(
     if (await formattingPreferences(req, res, url)) return;
     if (await postAcknowledgements.handle(req, res, url)) return;
     if (storedAcknowledgements.handle(req, res, url)) return;
+    if (await postReminder.handle(req, res, url)) return;
     if (await scheduleAttempt.handle(req, res, url)) return;
     if (await scheduledPosts.handle(req, res, url)) return;
     if (await storedSchedule.handle(req, res, url)) return;
@@ -991,6 +997,7 @@ export function webviewServers(
     if (await openWorkingDrafts.handle(req, res, url)) return;
     if (await syncedDrafts.handle(req, res, url)) return;
     if (draftEvents.handle(req, res, url)) return;
+    if (reminderReceipts.handle(req, res, url)) return;
     const desktopExport =
       /^\/team\/chat\/desktop-export\/api\/v4\/files\/([qrzx])\1{25}$/u.exec(
         url.pathname,
@@ -3471,6 +3478,7 @@ export function webviewServers(
   data.on("upgrade", (request, socket) => {
     if (syncedDrafts.upgrade(request, socket)) return;
     if (draftEvents.upgrade(request, socket)) return;
+    if (reminderReceipts.upgrade(request, socket)) return;
     if (openSchedule.upgrade(request, socket)) return;
     if (openWorkingDrafts.upgrade(request, socket)) return;
     if (eventWindow.upgrade(request, socket)) return;
@@ -4241,12 +4249,14 @@ export function webviewServers(
       windowEvents.verify();
       postAcknowledgements.verify();
       storedAcknowledgements.verify();
+      postReminder.verify();
       scheduledPosts.verify();
       scheduleAttempt.verify();
       storedSchedule.verify();
       openSchedule.verify();
       syncedDrafts.verify();
       draftEvents.verify();
+      reminderReceipts.verify();
       eventWindow.verify();
       assert.equal(
         offlineHistoryRequests,

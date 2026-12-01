@@ -14,7 +14,7 @@ check-contract:
 generate-bindings:
 	sh scripts/check-contract.sh --write-bindings
 
-.check-tools/installed: scripts/install-check-tools.sh
+.check-tools/installed: scripts/install-check-tools.sh scripts/contract/download-verified.sh
 	sh scripts/install-check-tools.sh
 	touch $@
 
@@ -24,6 +24,7 @@ check-macos: .check-tools/installed
 	npm run lint
 	npm run unused
 	npm test
+	TAURI_ENV_PLATFORM=darwin npm exec -- vitest run --environment jsdom src/App.routing.test.tsx src/channels/search-result-navigation.test.tsx
 	npm run tauri -- build --bundles app -- --locked
 	codesign --verify --deep --strict src-tauri/target/release/bundle/macos/Ummka.app
 	codesign -d --entitlements :- src-tauri/target/release/bundle/macos/Ummka.app/Contents/XPCServices/Reader.xpc | plutil -convert json -o - - | jq -es '. == [{"com.apple.security.app-sandbox": true}]'

@@ -1,6 +1,6 @@
 //! Run with real documents returned by the system chooser in the native test fixture.
 use super::*;
-use crate::{draft_files, rest_ipc::close_rest_connection};
+use crate::{draft_files, rest_ipc::close_rest_connection, webview_check_output::stdout_line};
 use tokio::io::AsyncReadExt;
 
 pub(super) async fn verify<R: Runtime>(
@@ -21,7 +21,8 @@ pub(super) async fn verify<R: Runtime>(
             &["ummka-first.txt", "ummka-second.txt"][..],
         ),
     ] {
-        println!("UMMKA_PICKER_STAGE {stage}");
+        stdout_line(format_args!("UMMKA_PICKER_STAGE {stage}"))
+            .map_err(|_| "picker progress could not be written")?;
         let items = pick(window, mode, owner).await.map_err(|_| stage)?;
         let results = draft_files::add(
             view,
@@ -72,7 +73,8 @@ pub(super) async fn verify<R: Runtime>(
             return Err("selected documents");
         }
     }
-    println!("UMMKA_PICKER_STAGE back");
+    stdout_line(format_args!("UMMKA_PICKER_STAGE back"))
+        .map_err(|_| "picker progress could not be written")?;
     if !matches!(
         pick(window, SelectionMode::One, owner).await,
         Err(PresentationError::Cancelled)

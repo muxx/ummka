@@ -12,10 +12,7 @@
 
 .working-drafts-list {
   display: grid;
-  box-sizing: border-box;
-  width: min(100%, 440px);
-  margin-inline: auto;
-  padding: 36px clamp(14px, 3vw, 36px) 30px;
+  padding-block: 36px 30px;
   gap: 8px;
 }
 
@@ -37,6 +34,7 @@
   text-align: start;
   color: var(--text);
   background: transparent;
+  cursor: pointer;
 }
 
 @media (hover: hover) {
@@ -155,8 +153,15 @@
   margin: 4px 10px 0;
 }
 
+@media (width > 740px) and (pointer: fine) {
+  .working-drafts-viewport > .collection-rows {
+    scrollbar-gutter: stable;
+  }
+}
+
 @media (max-width: 740px), (pointer: coarse) {
-  .working-drafts-list {
+  .working-drafts-list.panel-column {
+    width: min(100%, 440px);
     padding-inline: 28px;
   }
 

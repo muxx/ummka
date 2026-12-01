@@ -1,5 +1,6 @@
 .channel-timeline .timeline-post {
-  grid-template-columns: 34px minmax(0, 1fr);
+  --post-avatar-width: 34px;
+  grid-template-columns: var(--post-avatar-width) minmax(0, 1fr);
   padding-inline: clamp(12px, min(2.1vw, 5%), 34px);
 }
 .channel-timeline .timeline-post > .timeline-avatar {
@@ -8,46 +9,64 @@
   border-radius: 10px;
 }
 .thread-feed {
-  --thread-clock-width: 1.875rem;
-  --thread-clock-glyphs: 4.75ch;
+  --post-avatar-width: 29px;
+  --post-clock-width: 1.875rem;
+  --post-clock-glyphs: 4.75ch;
 }
-.thread-feed[data-hour12] {
-  --thread-clock-width: 3.25rem;
-  --thread-clock-glyphs: 8.25ch;
+:is(.channel-timeline .timeline-scroll, .thread-feed)[data-hour12] {
+  --post-clock-width: 3.25rem;
+  --post-clock-glyphs: 8.25ch;
 }
 .thread-feed .timeline-post {
-  grid-template-columns:
-    minmax(max(29px, var(--thread-clock-width)), max-content)
-    minmax(0, 1fr);
   column-gap: 8px;
   padding-inline: 15px;
 }
+:is(.channel-timeline [data-hour12], .thread-feed) .timeline-post {
+  grid-template-columns:
+    minmax(max(var(--post-avatar-width), var(--post-clock-width)), max-content)
+    minmax(0, 1fr);
+}
+:where(.channel-timeline [data-hour12], .thread-feed) .timeline-post::before,
+.timeline-continuation-time {
+  font-size: 0.61rem;
+  font-variant-numeric: tabular-nums;
+}
 /* Android WebView text zoom scales glyph widths without scaling rem lengths. */
-.thread-feed .timeline-post::before {
+:is(.channel-timeline [data-hour12], .thread-feed) .timeline-post::before {
   content: "";
   grid-area: 1 / 1;
-  inline-size: var(--thread-clock-glyphs);
+  inline-size: var(--post-clock-glyphs);
   pointer-events: none;
 }
-.thread-feed .timeline-post > .timeline-avatar {
+:is(.channel-timeline, .thread-feed) .timeline-post > .timeline-avatar {
   grid-area: 1 / 1;
+}
+:is(.channel-timeline, .thread-feed) .timeline-post > .timeline-post-body {
+  grid-area: 1 / 2;
+}
+.thread-feed .timeline-post > .timeline-avatar {
   width: 29px;
   height: 29px;
   border-radius: 8px;
 }
-.thread-feed .timeline-post > .timeline-post-body {
-  grid-area: 1 / 2;
+@media (width > 740px) {
+  :is(.channel-timeline, .thread-feed) .timeline-post:not([data-continuation]) {
+    padding-block: 7px;
+  }
+  :is(.channel-timeline, .thread-feed)
+    .timeline-post:not([data-continuation], [data-outgoing])
+    > .timeline-post-body
+    > header
+    > strong {
+    font: inherit;
+    font-weight: 650;
+  }
 }
 .timeline-post[data-continuation] {
   padding-block: 1px 3px;
 }
 .timeline-post[data-continuation]:focus-within:not([data-post-arrival]) {
   background: var(--message-hover);
-}
-:where(.thread-feed .timeline-post)::before,
-.timeline-continuation-time {
-  font-size: 0.61rem;
-  font-variant-numeric: tabular-nums;
 }
 .timeline-continuation-time {
   grid-column: 1;
@@ -58,7 +77,8 @@
   white-space: nowrap;
   opacity: 0;
 }
-:where(.thread-feed) .timeline-continuation-time {
+:where(.channel-timeline [data-hour12], .thread-feed)
+  .timeline-continuation-time {
   justify-self: end;
 }
 :root[data-keyboard-navigation]
@@ -107,9 +127,14 @@
   > .published-post {
   margin-block-start: 0;
 }
-.timeline-post[data-continuation]
-  :is(.timeline-post-actions, .timeline-open-thread) {
-  padding-block: 1px;
+@media not all and (hover: hover) and (pointer: fine) {
+  .timeline-post-body .timeline-open-thread {
+    padding: 3px;
+  }
+  .timeline-post[data-continuation]
+    :is(.timeline-post-actions, .timeline-open-thread) {
+    padding-block: 1px;
+  }
 }
 .timeline-bot {
   color: var(--muted);
@@ -143,6 +168,16 @@
 .timeline-post-tools:empty {
   display: none;
 }
+.timeline-post-tools
+  button:is(
+    :hover,
+    :active,
+    :where([data-keyboard-navigation] :focus-visible),
+    [aria-expanded="true"]
+  ) {
+  border-color: var(--divider);
+  background: var(--row-hover);
+}
 @media (hover: hover) and (pointer: fine) {
   .timeline-post-tools:not(:empty) {
     position: absolute;
@@ -174,19 +209,21 @@
     --timeline-tools-opacity: 1;
     --timeline-tools-pointer: auto;
   }
-  .timeline-post
-    > .timeline-post-body
-    > header
-    .timeline-post-tools:not(:empty)
-    > button {
+  .timeline-post-tools button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     box-sizing: border-box;
     width: 27px;
     height: 25px;
     margin: 0;
     padding: 0;
-    opacity: 1;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    color: var(--muted);
+    background: transparent;
   }
-  .timeline-post-tools > button > svg {
+  .timeline-post-tools button > svg {
     width: 15px;
     height: 15px;
   }
@@ -216,7 +253,7 @@
 
 @media (max-width: 740px) {
   .channel-timeline .timeline-post {
-    grid-template-columns: 30px minmax(0, 1fr);
+    --post-avatar-width: 30px;
     column-gap: 8px;
     padding-inline: 12px;
   }

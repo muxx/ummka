@@ -5,6 +5,11 @@
   box-sizing: border-box;
   margin: 0;
   width: max-content;
+  pointer-events: none;
+}
+
+.text-tooltip__content {
+  box-sizing: border-box;
   padding: 6px 8px;
   border: 0;
   border-radius: 6px;
@@ -15,10 +20,16 @@
   font-size: 0.75rem;
   font-weight: 400;
   line-height: 1rem;
+  overflow: auto;
+  overscroll-behavior: contain;
   overflow-wrap: anywhere;
 }
 
-:root[data-appearance="dark"] .text-tooltip {
+.text-tooltip:not([data-tooltip-pass-through]) > .text-tooltip__content {
+  pointer-events: auto;
+}
+
+:root[data-appearance="dark"] .text-tooltip__content {
   border: 1px solid rgb(255 255 255 / 8%);
   background: #38434f;
   color: #f5f7fa;

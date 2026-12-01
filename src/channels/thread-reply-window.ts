@@ -36,6 +36,12 @@ type Account = Pick<
   "lifetime" | "readThreadPage" | "readSavedProfiles"
 >;
 type ThreadPage = Awaited<ReturnType<Account["readThreadPage"]>>;
+export type ReplyPageObserver = (
+  before: readonly LocalPost[],
+  received: readonly LocalPost[],
+  extendsKnownTail: boolean,
+  removed: readonly string[],
+) => void;
 type Scope = Pick<
   ThreadPageRequest,
   "channelId" | "rootId" | "collapsedThreads"
@@ -45,6 +51,7 @@ export type RemovedThreadRoot = Pick<
   "id" | "channelId" | "createAt"
 > & { rootId: null; deleted: true };
 type Direction = ThreadPageRequest["direction"];
+type ReadKind = "initial" | "retained" | "edge";
 type Cursor = NonNullable<ThreadPageRequest["cursor"]>;
 type Edge =
   | { status: "ready" | "end" | "loading" }
@@ -62,6 +69,7 @@ interface ReplyWindow {
     | "limited";
   firstInaccessiblePostTime?: number;
   newReply?: { id: string; source: "reopened" | "event" };
+  firstReplyPageIds?: readonly string[];
   root: LocalPost | null;
   replies: readonly LocalPost[];
   up: Edge;
@@ -200,6 +208,7 @@ export function openThreadReplyWindow(
   };
   const seen = new Set(state.replies.map(({ id }) => id));
   let observation = 0;
+  let observeForwardPage: ReplyPageObserver | undefined;
   let followingStamp = 0;
   let followingRemembered = false;
   const priorityByPost = new Map<string, number>();
@@ -411,7 +420,8 @@ export function openThreadReplyWindow(
           reactionObservation: acceptedReactionObservation,
         };
   }
-  async function read(direction: Direction, quietly: boolean) {
+  async function read(direction: Direction, kind: ReadKind) {
+    const quietly = kind === "retained";
     try {
       const { signal } = lifetime;
       signal.throwIfAborted();
@@ -457,12 +467,19 @@ export function openThreadReplyWindow(
             ? [...appended, ...state.replies]
             : [...state.replies, ...appended];
       }
+      if (direction === "down" && kind !== "initial")
+        observeForwardPage?.(state.replies, received, true, []);
       for (const row of received) seen.add(row.id);
       readReplies = true;
       cursors[direction] = visible.page.next ?? undefined;
       finish(direction, {
         ...state,
         savedAuthorsPrepared: true,
+        ...(!retained &&
+          !state.firstReplyPageIds &&
+          received.length > 0 && {
+            firstReplyPageIds: received.map(({ id }) => id),
+          }),
         ...(newReply && { newReply: { id: newReply.id, source: "reopened" } }),
         isFollowing: observedFollowing(visible.page.root.isFollowing, stamp),
         root: merge(state.root, root, "refresh", stamp),
@@ -488,13 +505,18 @@ export function openThreadReplyWindow(
       });
     }
   }
-  function load(direction: Direction, status: Edge["status"], quietly = false) {
+  function load(
+    direction: Direction,
+    status: Edge["status"],
+    kind: ReadKind = "edge",
+  ) {
     if (lifetime.signal.aborted) return Promise.resolve();
     if (requests[direction]) return requests[direction];
     if (state[direction].status !== status) return Promise.resolve();
-    const pending = Promise.resolve().then(() => read(direction, quietly));
+    const pending = Promise.resolve().then(() => read(direction, kind));
     requests[direction] = pending;
-    if (!quietly) publish({ ...state, [direction]: { status: "loading" } });
+    if (kind !== "retained")
+      publish({ ...state, [direction]: { status: "loading" } });
     return pending;
   }
   async function refreshEvents(
@@ -503,6 +525,7 @@ export function openThreadReplyWindow(
     changes: readonly ReturnType<typeof channelPostChange>[],
     attempt: AbortSignal,
     firstVisible?: string,
+    onPage?: ReplyPageObserver,
   ) {
     attempt.throwIfAborted();
     if (lifetime.signal.aborted) return;
@@ -621,6 +644,7 @@ export function openThreadReplyWindow(
       return;
     }
     const merged = new Map(state.replies.map((row) => [row.id, row]));
+    const removed: string[] = [];
     if (reconcile) {
       const returned = new Set(received.map((row) => row.id));
       for (const row of prior) {
@@ -631,6 +655,7 @@ export function openThreadReplyWindow(
         ) {
           merged.delete(row.id);
           seen.delete(row.id);
+          removed.push(row.id);
         }
       }
     }
@@ -647,6 +672,9 @@ export function openThreadReplyWindow(
     if (extendsEnd)
       cursors.down = reconcile ? (page.next ?? undefined) : undefined;
     if (!reconcile && !prior.length) cursors.up = page.next ?? undefined;
+    // Every signed forward extension can supply pending posted addresses,
+    // including the next partial page while a newer cursor is still open.
+    onPage?.(prior, received, extendsEnd, removed);
     publish({
       ...state,
       savedAuthorsPrepared: true,
@@ -830,19 +858,27 @@ export function openThreadReplyWindow(
       reason: Exclude<ReplyWindow["unavailable"], "deleted" | undefined>,
       time?: number,
     ) => stop(reason, time),
+    watchForwardPages(observer: ReplyPageObserver) {
+      observeForwardPage = observer;
+      return () => {
+        if (observeForwardPage === observer) observeForwardPage = undefined;
+      };
+    },
     open() {
       opened ??= retained
-        ? load("down", state.down.status, true)
+        ? load("down", state.down.status, "retained")
         : opensAtEnd
-          ? load("up", "ready")
-          : Promise.all([load("up", "ready"), load("down", "ready")]).then(
-              () => {},
-            );
+          ? load("up", "ready", "initial")
+          : Promise.all([
+              load("up", "ready", "initial"),
+              load("down", "ready", "initial"),
+            ]).then(() => {});
       return opened;
     },
     more: (direction: Direction) => load(direction, "ready"),
     retry: (direction: Direction) => load(direction, "error"),
     close() {
+      observeForwardPage = undefined;
       listeners.clear();
       observedUnavailable = undefined;
       stop();

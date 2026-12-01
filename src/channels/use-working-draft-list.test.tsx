@@ -316,7 +316,13 @@ test("many own notices coalesce while waiting and the shared observer still appl
       {
         kind: "posts",
         changes: [
-          { kind: "created", channelId: channel, postId: rootId, rootId: null },
+          {
+            kind: "created",
+            audience: { mentioned: false, following: false },
+            channelId: channel,
+            postId: rootId,
+            rootId: null,
+          },
         ],
       },
       owner,

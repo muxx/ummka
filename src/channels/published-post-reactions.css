@@ -15,10 +15,21 @@
   padding: 1px 7px;
   border: 1px solid transparent;
   border-radius: 12px;
-  background: var(--surface);
   color: var(--text);
   user-select: none;
   -webkit-touch-callout: none;
+}
+
+.post-reaction {
+  --reaction-base: transparent;
+  --reaction-ink: var(--reaction-ink-rest);
+  --reaction-interaction-color: var(--accent);
+  --reaction-overlay: rgba(var(--reaction-ink-rgb), var(--reaction-ink));
+  background-color: var(--reaction-base);
+  background-image: linear-gradient(
+    var(--reaction-overlay),
+    var(--reaction-overlay)
+  );
 }
 
 .post-reactions > .post-reaction,
@@ -33,30 +44,22 @@ button.post-reaction,
 }
 
 .post-reaction:is([aria-pressed="true"], [data-own]) {
+  --reaction-base: var(--accent-tint);
+  --reaction-ink: 0;
   border-color: var(--accent);
-  background: var(--accent-tint);
-  color: var(--accent);
+  color: var(--reaction-interaction-color);
 }
 
 @media (hover: hover) {
-  button.post-reaction:not(
-    [aria-pressed="true"],
-    [aria-disabled="true"]
-  ):hover {
-    background: var(--row-hover);
-  }
-
-  button.post-reaction[aria-pressed="true"]:not([aria-disabled="true"]):hover {
-    background: color-mix(in srgb, var(--accent) 13%, var(--accent-tint));
+  button.post-reaction:not([aria-disabled="true"]):hover {
+    --reaction-ink: var(--reaction-ink-hover);
+    --reaction-interaction-color: var(--text);
   }
 }
 
 button.post-reaction:not([aria-disabled="true"]):active {
-  background: color-mix(in srgb, var(--text) 10%, var(--surface));
-}
-
-button.post-reaction[aria-pressed="true"]:not([aria-disabled="true"]):active {
-  background: color-mix(in srgb, var(--accent) 22%, var(--accent-tint));
+  --reaction-ink: var(--reaction-ink-pressed);
+  --reaction-interaction-color: var(--text);
 }
 
 button.post-reaction:focus-visible {
@@ -149,6 +152,7 @@ button.post-reaction:focus-visible {
 }
 
 .post-reaction-toolbar {
+  display: none;
   margin-inline-start: auto;
 }
 
@@ -157,32 +161,41 @@ button.post-reaction:focus-visible {
   margin-inline-start: 0;
 }
 
-.post-reaction-toolbar button {
-  display: inline-grid;
-  place-items: center;
-  padding: 2px;
-  inline-size: 28px;
-  block-size: 28px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  color: var(--muted);
-  background: transparent;
-}
-
-.post-reaction-toolbar
-  button:is(:hover, :focus-visible, [aria-pressed="true"]) {
+.post-reaction-toolbar .post-reaction-quick[aria-pressed="true"] {
   border-color: var(--divider);
-  background: var(--row-hover);
-  color: var(--accent);
 }
 
-.post-reaction-toolbar button[aria-pressed="true"] {
+:is(.post-reaction-toolbar, .post-reaction-menu-tools)
+  .post-reaction-quick[aria-pressed="true"] {
   background: var(--accent-tint);
 }
 
+@media (forced-colors: active) {
+  :is(.post-reaction-toolbar, .post-reaction-menu-tools)
+    .post-reaction-quick[aria-pressed="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  :is(.post-reaction-toolbar, .post-reaction-menu-tools)
+    .post-reaction-quick[aria-pressed="true"]:focus-visible {
+    outline-color: HighlightText;
+    outline-offset: -2px;
+  }
+}
+
 .post-reaction-toolbar .post-reaction-face {
-  inline-size: 20px;
-  font-size: 1rem;
+  inline-size: 16px;
+  block-size: 16px;
+  font-size: 14px;
+}
+
+:is(.post-reaction-toolbar, .post-reaction-menu-tools)
+  :is(.composer-emoji-image, .composer-emoji-image > img) {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -193,6 +206,9 @@ button.post-reaction:focus-visible {
 }
 
 @media (min-width: 741px) and (hover: hover) and (pointer: fine) {
+  .post-reaction-toolbar {
+    display: flex;
+  }
   .post-actions-dialog .post-reaction-menu-tools {
     display: none;
   }
@@ -215,6 +231,7 @@ button.post-reaction:focus-visible {
 
 .post-reaction-menu-tools .post-reaction-face {
   inline-size: 26px;
+  block-size: 26px;
   font-size: 1.3rem;
 }
 
@@ -371,9 +388,6 @@ button.post-reaction:focus-visible {
 }
 
 @media (max-width: 740px), (pointer: coarse) {
-  .post-reaction-toolbar {
-    display: none;
-  }
   .post-reactions {
     gap: 6px;
   }
