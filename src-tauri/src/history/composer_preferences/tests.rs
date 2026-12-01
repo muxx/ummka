@@ -515,7 +515,7 @@ fn another_owner_view_cannot_overwrite_a_known_newer_handpicked_time() {
         Some((LAST_CHOICE, RecentScheduleAction::Write))
     );
     let dispatch = next_window
-        .claim_recent_schedule_write(LAST_CHOICE)
+        .claim_recent_schedule_write(LAST_CHOICE, || false)
         .unwrap()
         .unwrap();
     assert!(
@@ -559,7 +559,7 @@ fn a_lost_write_requires_one_read_and_an_older_response_preserves_the_confirmed_
     );
     assert!(
         owner
-            .claim_recent_schedule_write(LAST_CHOICE)
+            .claim_recent_schedule_write(LAST_CHOICE, || false)
             .unwrap()
             .is_some()
     );
@@ -599,7 +599,7 @@ fn a_lost_write_requires_one_read_and_an_older_response_preserves_the_confirmed_
     );
     assert!(
         reopened
-            .claim_recent_schedule_write(next)
+            .claim_recent_schedule_write(next, || false)
             .unwrap()
             .is_some()
     );
@@ -714,6 +714,15 @@ fn a_signed_deletion_does_not_revive_a_superseded_legacy_pending_choice() {
             None
         );
         assert_eq!(cold.prepare_recent_schedule(None).unwrap(), None);
+        let replay = cold.begin_composer_preferences_read().unwrap();
+        let mut stale = standalone([false; 3], json!("default"));
+        stale.recent_schedule = Some(PREVIOUS_CHOICE);
+        assert_eq!(
+            cold.store_composer_preferences_read(replay, &stale)
+                .unwrap()
+                .recent_schedule,
+            None
+        );
     }
 }
 
@@ -860,7 +869,7 @@ fn a_missing_server_preference_keeps_the_choice_until_its_owner_signs_out() {
         Some((LAST_CHOICE, RecentScheduleAction::Write))
     );
     let dispatch = original
-        .claim_recent_schedule_write(LAST_CHOICE)
+        .claim_recent_schedule_write(LAST_CHOICE, || false)
         .unwrap()
         .unwrap();
     check_recent(&mut original, LAST_CHOICE, None);
@@ -892,7 +901,7 @@ fn a_newer_directory_observation_retires_the_choice_before_a_later_deletion() {
         .unwrap();
     assert!(
         owner
-            .claim_recent_schedule_write(PREVIOUS_CHOICE)
+            .claim_recent_schedule_write(PREVIOUS_CHOICE, || false)
             .unwrap()
             .is_some()
     );
@@ -957,7 +966,7 @@ fn a_delayed_preference_check_cannot_restore_an_older_catalog_or_retire_its_choi
     );
     assert!(
         earlier
-            .claim_recent_schedule_write(PREVIOUS_CHOICE)
+            .claim_recent_schedule_write(PREVIOUS_CHOICE, || false)
             .unwrap()
             .is_some()
     );
@@ -1050,7 +1059,7 @@ fn a_fresh_signed_read_confirms_removal_after_an_overlapping_recovery_ack() {
             .unwrap()
     );
     let dispatch = sending
-        .claim_recent_schedule_write(choice)
+        .claim_recent_schedule_write(choice, || false)
         .unwrap()
         .unwrap();
 
@@ -1107,7 +1116,7 @@ fn a_catalog_started_during_the_put_cannot_erase_the_acknowledged_choice() {
         .unwrap();
     assert_eq!(action, RecentScheduleAction::Write);
     let dispatch = sending
-        .claim_recent_schedule_write(choice)
+        .claim_recent_schedule_write(choice, || false)
         .unwrap()
         .unwrap();
     let overlapping = catalog.begin_composer_preferences_read().unwrap();
@@ -1180,13 +1189,13 @@ fn closing_before_native_dispatch_leaves_direct_and_recovered_choices_unsent() {
         );
         assert!(
             restarted
-                .claim_recent_schedule_write(choice)
+                .claim_recent_schedule_write(choice, || false)
                 .unwrap()
                 .is_some()
         );
         assert!(
             restarted
-                .claim_recent_schedule_write(choice)
+                .claim_recent_schedule_write(choice, || false)
                 .unwrap()
                 .is_none()
         );
@@ -1212,7 +1221,10 @@ fn an_acknowledged_choice_survives_reopen_before_reconciliation() {
         .prepare_recent_schedule(Some(LAST_CHOICE))
         .unwrap()
         .unwrap();
-    let dispatch = writer.claim_recent_schedule_write(choice).unwrap().unwrap();
+    let dispatch = writer
+        .claim_recent_schedule_write(choice, || false)
+        .unwrap()
+        .unwrap();
     let overlapping = reader.begin_composer_preferences_read().unwrap();
     reader
         .store_composer_preferences_read(overlapping, &old)
@@ -1252,7 +1264,10 @@ fn an_acknowledgement_fences_prewrite_reads_after_an_exact_catalog_retires_the_c
         .prepare_recent_schedule(Some(LAST_CHOICE))
         .unwrap()
         .unwrap();
-    let dispatch = writer.claim_recent_schedule_write(choice).unwrap().unwrap();
+    let dispatch = writer
+        .claim_recent_schedule_write(choice, || false)
+        .unwrap()
+        .unwrap();
     let exact = reader.begin_composer_preferences_read().unwrap();
     let stale = reader.begin_composer_preferences_read().unwrap();
     let mut catalog = standalone([false; 3], json!("default"));
@@ -1301,7 +1316,10 @@ fn an_acknowledgement_cannot_replace_a_newer_local_or_signed_choice() {
             .prepare_recent_schedule(Some(PREVIOUS_CHOICE))
             .unwrap()
             .unwrap();
-        let dispatch = writer.claim_recent_schedule_write(choice).unwrap().unwrap();
+        let dispatch = writer
+            .claim_recent_schedule_write(choice, || false)
+            .unwrap()
+            .unwrap();
         if on_server {
             let load = other.begin_composer_preferences_read().unwrap();
             let mut observed = standalone([false; 3], json!("default"));
@@ -1319,6 +1337,19 @@ fn an_acknowledgement_cannot_replace_a_newer_local_or_signed_choice() {
                 .confirm_recent_schedule_write(choice, &dispatch)
                 .unwrap()
         );
+        if on_server {
+            // The late PUT ran after B. Its follow-up signed GET now echoes A.
+            let echo = other.begin_composer_preferences_read().unwrap();
+            let mut observed = standalone([false; 3], json!("default"));
+            observed.recent_schedule = Some(choice);
+            assert_eq!(
+                other
+                    .store_composer_preferences_read(echo, &observed)
+                    .unwrap()
+                    .recent_schedule,
+                Some(LAST_CHOICE)
+            );
+        }
         drop((writer, other));
         let mut cold = open(dir.path());
         assert_eq!(
@@ -1330,6 +1361,108 @@ fn an_acknowledgement_cannot_replace_a_newer_local_or_signed_choice() {
             (!on_server).then_some((LAST_CHOICE, UNSENT))
         );
     }
+}
+
+#[test]
+fn an_exact_check_settles_once_when_the_signed_choice_is_older_than_the_watermark() {
+    let dir = tempdir().unwrap();
+    let mut account = open(dir.path());
+    account
+        .store_composer_preference(recent(LAST_CHOICE))
+        .unwrap();
+    let choice = RecentSchedule::new(
+        LAST_CHOICE.scheduled_at + 60_000,
+        LAST_CHOICE.updated_at + 1,
+    );
+    let _reservation = account
+        .reserve_composer_preference(recent(choice))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        account.prepare_recent_schedule(Some(choice)).unwrap(),
+        Some((choice, RecentScheduleAction::Write))
+    );
+    assert!(
+        account
+            .claim_recent_schedule_write(choice, || false)
+            .unwrap()
+            .is_some()
+    );
+    let load = account.begin_composer_preferences_read().unwrap();
+    assert!(
+        !account
+            .settle_recent_schedule_check(choice, &load, Some(PREVIOUS_CHOICE))
+            .unwrap()
+    );
+    assert_eq!(
+        account.read(stored_recent_schedule).unwrap(),
+        Some(LAST_CHOICE)
+    );
+    assert_eq!(
+        account.read(pending_recent_schedule).unwrap(),
+        Some((choice, CHECKED_OLDER))
+    );
+    assert_eq!(account.prepare_recent_schedule(None).unwrap(), None);
+}
+
+#[test]
+fn cancelling_while_waiting_for_the_sqlite_writer_keeps_the_choice_unsent() {
+    use rusqlite::TransactionBehavior;
+    use std::{sync::mpsc, thread, time::Duration};
+    use tokio_util::sync::CancellationToken;
+
+    let dir = tempdir().unwrap();
+    let mut sending = open(dir.path());
+    let mut peer = open(dir.path());
+    let reservation = sending
+        .reserve_composer_preference(recent(LAST_CHOICE))
+        .unwrap()
+        .unwrap();
+    let (choice, action) = sending
+        .prepare_recent_schedule(Some(LAST_CHOICE))
+        .unwrap()
+        .unwrap();
+    assert_eq!(action, RecentScheduleAction::Write);
+    let held = peer
+        .database
+        .connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .unwrap();
+    let (waiting, arrived) = mpsc::channel();
+    let (resume, released) = mpsc::channel();
+    let timeout = Duration::from_secs(5);
+    sending
+        .database
+        .connection
+        .busy_handler(Some(move |attempt| {
+            attempt == 0 && waiting.send(()).is_ok() && released.recv_timeout(timeout).is_ok()
+        }))
+        .unwrap();
+
+    let cancel = CancellationToken::new();
+    thread::scope(|scope| {
+        let signal = cancel.clone();
+        let working = scope
+            .spawn(move || sending.claim_recent_schedule_write(choice, || signal.is_cancelled()));
+        arrived
+            .recv_timeout(timeout)
+            .expect("native claim reached the held SQLite writer");
+        cancel.cancel();
+        held.commit().unwrap();
+        resume.send(()).unwrap();
+        assert_eq!(working.join().unwrap().err(), Some(HistoryError::Cancelled));
+    });
+    drop((peer, reservation));
+
+    let mut cold = open(dir.path());
+    let _reservation = cold
+        .reserve_composer_preference(ComposerPreferenceChange::RecoverRecentSchedule)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        cold.prepare_recent_schedule(None).unwrap(),
+        Some((choice, RecentScheduleAction::ReadBeforeWrite))
+    );
 }
 
 #[test]
@@ -1363,7 +1496,7 @@ fn cold_recovery_uses_the_signed_catalog_before_authorizing_one_put() {
     );
     assert!(
         reopened
-            .claim_recent_schedule_write(choice)
+            .claim_recent_schedule_write(choice, || false)
             .unwrap()
             .is_some()
     );

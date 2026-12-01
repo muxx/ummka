@@ -180,10 +180,7 @@ impl Session {
         let cancel = cancel.clone();
         let dispatch = self
             .with_history(sessions, move |view| {
-                if cancel.is_cancelled() {
-                    return Ok(None);
-                }
-                view.claim_recent_schedule_write(choice)
+                view.claim_recent_schedule_write(choice, || cancel.is_cancelled())
             })
             .await?
             .ok_or(ExchangeError::SupersededPreference)?;

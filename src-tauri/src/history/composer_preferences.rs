@@ -3,7 +3,7 @@ use super::{
     file_reservation::{directory, private_file, try_exclusive},
     hex,
 };
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -227,12 +227,32 @@ impl ObservedComposerPreferences {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum RecentSchedulePublication {
+    StaleRead,
+    RetainedChoice,
+    ObservedChoice,
+}
+
 fn publish_observed_recent_schedule(
     tx: &Transaction<'_>,
     observed: Option<RecentSchedule>,
     revision: i64,
-) -> rusqlite::Result<bool> {
-    let published = publish_recent_schedule(tx, observed, revision)?;
+) -> rusqlite::Result<RecentSchedulePublication> {
+    // A delayed PUT can overwrite the server's scalar preference with an
+    // older choice. Record the signed read's revision but keep the accepted value.
+    let older = match observed {
+        Some(choice) => {
+            latest_recent_schedule_selection(tx)?.is_some_and(|latest| choice.updated_at < latest)
+        }
+        None => false,
+    };
+    let choice = if older {
+        stored_recent_schedule(tx)?
+    } else {
+        observed
+    };
+    let published = publish_recent_schedule(tx, choice, revision)?;
     if published {
         tx.prepare_cached(
             "DELETE FROM pending_recent_schedule WHERE owner=1 AND (
@@ -245,7 +265,11 @@ fn publish_observed_recent_schedule(
             observed.map(|value| value.updated_at),
         ])?;
     }
-    Ok(published)
+    Ok(match (published, older) {
+        (false, _) => RecentSchedulePublication::StaleRead,
+        (true, true) => RecentSchedulePublication::RetainedChoice,
+        (true, false) => RecentSchedulePublication::ObservedChoice,
+    })
 }
 
 fn read_preferences(tx: &Transaction<'_>) -> rusqlite::Result<SavedComposerPreferences> {
@@ -308,17 +332,21 @@ fn pending_recent_schedule(
     .optional()
 }
 
+fn latest_recent_schedule_selection(tx: &Transaction<'_>) -> rusqlite::Result<Option<i64>> {
+    tx.prepare_cached("SELECT latest_selection_at FROM composer_recent_schedule WHERE owner=1")?
+        .query_row([], |row| row.get::<_, Option<i64>>(0))
+        .optional()
+        .map(Option::flatten)
+}
+
 pub(super) fn stage_recent_schedule(
     tx: &Transaction<'_>,
     choice: RecentSchedule,
 ) -> rusqlite::Result<()> {
     // Clearing the visible preference does not reopen an earlier choice.
-    let latest: Option<i64> = tx
-        .prepare_cached("SELECT latest_selection_at FROM composer_recent_schedule WHERE owner=1")?
-        .query_row([], |row| row.get::<_, Option<i64>>(0))
-        .optional()?
-        .flatten();
-    if latest.is_some_and(|updated_at| updated_at >= choice.updated_at) {
+    if latest_recent_schedule_selection(tx)?
+        .is_some_and(|updated_at| updated_at >= choice.updated_at)
+    {
         return Ok(());
     }
     tx.prepare_cached(
@@ -506,14 +534,25 @@ impl AccountHistory {
     pub(crate) fn claim_recent_schedule_write(
         &mut self,
         choice: RecentSchedule,
+        cancelled: impl Fn() -> bool,
     ) -> Result<Option<ComposerPreferencesLoad>, HistoryError> {
-        let revision = self.write(|tx| {
-            if pending_recent_schedule(tx)? != Some((choice, UNSENT)) {
-                return Ok(None);
-            }
-            set_recent_schedule_phase(tx, choice, UNCERTAIN)?;
-            Ok(Some(next_revision(tx)?))
-        })?;
+        let revision = self
+            .database
+            .access(&self.owner, TransactionBehavior::Immediate, |tx| {
+                if pending_recent_schedule(tx)? != Some((choice, UNSENT)) {
+                    return Ok(None);
+                }
+                // BEGIN IMMEDIATE can outlive the renderer's cancelled wait.
+                if cancelled() {
+                    return Err(HistoryError::Cancelled);
+                }
+                set_recent_schedule_phase(tx, choice, UNCERTAIN)?;
+                let revision = next_revision(tx)?;
+                if cancelled() {
+                    return Err(HistoryError::Cancelled);
+                }
+                Ok(Some(revision))
+            })?;
         Ok(revision.map(|revision| ComposerPreferencesLoad {
             owner: self.owner.clone(),
             revision,
@@ -560,11 +599,11 @@ impl AccountHistory {
             return Err(HistoryError::InvalidDirectory);
         }
         self.write(|tx| {
-            let published = publish_observed_recent_schedule(tx, observed, load.revision)?;
-            if published {
+            let result = publish_observed_recent_schedule(tx, observed, load.revision)?;
+            if result != RecentSchedulePublication::StaleRead {
                 set_recent_schedule_phase(tx, choice, CHECKED_OLDER)?;
             }
-            Ok(published)
+            Ok(result == RecentSchedulePublication::ObservedChoice)
         })
     }
 }
