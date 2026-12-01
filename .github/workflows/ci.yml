@@ -9,6 +9,23 @@ permissions:
   contents: read
 
 jobs:
+  javascript:
+    concurrency:
+      group: native-host-javascript-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: make check-js
+
   mattermost:
     concurrency:
       group: native-host-mattermost-${{ matrix.version }}-${{ github.ref }}
@@ -179,6 +196,17 @@ jobs:
           key: ${{ matrix.task }}
           cache-bin: false
       - run: npm ci
+      # Cargo watches the files its Android build scripts generate. Restore them
+      # before Tauri's first Cargo pass so Gradle can reuse the resulting library.
+      - name: Cache generated Tauri Android build inputs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            src-tauri/gen/android/app/src/main/java/**/generated
+            src-tauri/gen/android/tauri.settings.gradle
+            src-tauri/gen/android/app/tauri.build.gradle.kts
+            src-tauri/gen/android/app/proguard-tauri.pro
+          key: android-tauri-inputs-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/Cargo.toml', 'src-tauri/tauri.conf.json', 'src-tauri/tauri.android.conf.json', 'package-lock.json') }}
       - name: Cache Android Maven dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -239,7 +267,7 @@ jobs:
 
   publish:
     if: github.ref_type == 'tag'
-    needs: [mattermost, macos, android]
+    needs: [javascript, mattermost, macos, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

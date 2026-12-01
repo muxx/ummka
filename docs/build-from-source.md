@@ -6,6 +6,8 @@ Use Node.js 26.13.1 with its bundled npm 11.20.0, and install Rust through rustu
 npm ci
 ```
 
+Run `make check-js` for Biome, Knip, and the platform-independent UI and REST tests. GitHub Actions runs this target on Ubuntu in parallel with the native jobs.
+
 **macOS on Apple Silicon.** Install Xcode with the macOS SDK. CI uses Xcode 26.6. Run the checks and open the release bundle.
 
 ```sh
@@ -67,4 +69,4 @@ The frontend and its REST tests use the generated ES modules and TypeScript decl
 
 To verify the bindings, set `JAVA_HOME` to Temurin 17 and run `make check-contract`. It selects operations from the pinned Mattermost 10.10.1 sources, applies the verified history corrections, compares the generated files and tests requests against a local HTTP server. The native connection checks each request against `contracts/mattermost/operations.json`. The verified document is written to `artifacts/mattermost-v10.10.1.openapi.json`. When updating the contract, run `make generate-bindings` with rsync installed and review the generated changes. [History corrections](../scripts/contract/history-corrections.ts)
 
-On a Mac with both native toolchains and Docker Compose, `make check` runs both builds and the contract and compatibility checks used in GitHub Actions. To test channel history on Mattermost 10.10.1 and 12.1.0, run `make -j2 check-mattermost` with Docker running. Each run creates its own private network, test accounts and sample messages. The dependency scan covers npm, Cargo and Gradle and writes its report to `artifacts/trivy.json`. The disposable macOS runner also opens the unpacked application twice with its network interface disabled.
+On a Mac with both native toolchains and Docker Compose, `make check` runs the JavaScript checks, both native builds, and the contract and compatibility checks used in GitHub Actions. To test channel history on Mattermost 10.10.1 and 12.1.0, run `make -j2 check-mattermost` with Docker running. Each run creates its own private network, test accounts and sample messages. The dependency scan covers npm, Cargo and Gradle and writes its report to `artifacts/trivy.json`. The disposable macOS runner also opens the unpacked application twice with its network interface disabled.

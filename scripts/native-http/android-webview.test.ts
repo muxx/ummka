@@ -247,6 +247,33 @@ const signedCheckpoint = trace("completed recipient-window");
 const browserStart = trace("started browser-workspace-back");
 const viewerReady = "UMMKA_WEBVIEW_CHECK viewer-started";
 
+test("reports the decoded fixture failure before the viewer checkpoint", async (t) => {
+  const reason =
+    "browser-workspace: browser-own-profile-editor: Unable to find an element with the text: Irina Lake.\n\n<h3>Lake</h3>";
+  const failure =
+    "12-01 13:32:34.543  125  2759 I RustStdoutStderr: UMMKA_WEBVIEW_CHECK FAIL: WebView check stopped at ";
+  await assert.rejects(
+    runBrowserTimeline(
+      t,
+      [
+        [
+          1000,
+          [
+            signedCheckpoint,
+            trace("started browser-own-profile-editor"),
+            `${failure}fail=${encodeURIComponent(reason)}`,
+            viewerReady,
+          ].join("\n"),
+        ],
+      ],
+      "viewer-started",
+    ),
+    {
+      message: `${reason}\nAndroid WebView check failed while waiting for viewer-started after 1000 ms; started browser-own-profile-editor.`,
+    },
+  );
+});
+
 test("signed account and Browser-to-viewer checks each get a bounded phase in the same process", async (t) => {
   assert.equal(
     await runBrowserTimeline(
@@ -1002,9 +1029,18 @@ test("the new document receives its control response only after the keyboard eve
   }
 });
 
-test("a wrong terminal marker fails immediately", async () => {
+test("a failure marker without details still fails immediately", async () => {
   const run = fixture(["UMMKA_WEBVIEW_CHECK FAIL"]);
-  await assert.rejects(run.launch(), /FAIL/);
+  await assert.rejects(run.launch(), /^Error: The WebView fixture failed/u);
+  assert.equal(run.reads(), 1);
+});
+
+test("a wrong terminal marker fails immediately", async () => {
+  const run = fixture(["UMMKA_WEBVIEW_CHECK viewer-started"]);
+  await assert.rejects(run.launch(), {
+    actual: "viewer-started",
+    expected: "PASS",
+  });
   assert.equal(run.reads(), 1);
 });
 
