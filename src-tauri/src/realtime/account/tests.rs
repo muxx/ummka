@@ -296,6 +296,34 @@ fn a_fresh_queue_is_reported_before_its_first_writer_and_resume_does_not_repeat_
         panic!("the first hello did not establish a cursor");
     };
     let replacement = read_frame(&hello("b"), Some(after)).unwrap();
+    let replay = read_frame(
+        &serde_json::to_vec(&json!({
+            "event": "posted", "seq": 1, "broadcast": {}, "data": {},
+        }))
+        .unwrap(),
+        Some(after),
+    )
+    .unwrap();
+    let IncomingFrame::Event { after, .. } = &replay else {
+        panic!("the first replay frame did not advance the cursor");
+    };
+    let replay_policy = read_frame(
+        &serde_json::to_vec(&json!({
+            "event": "config_changed", "seq": 2, "broadcast": {}, "data": {},
+        }))
+        .unwrap(),
+        Some(after),
+    )
+    .unwrap();
+    let wrong_pong = read_frame(
+        &serde_json::to_vec(&json!({
+            "status": "OK", "seq_reply": FIRST_ACTION_SEQUENCE + 1,
+            "data": { "text": "pong" },
+        }))
+        .unwrap(),
+        Some(after),
+    )
+    .unwrap();
     let pong = read_frame(
         &serde_json::to_vec(&json!({
             "status": "OK", "seq_reply": FIRST_ACTION_SEQUENCE,
@@ -305,11 +333,29 @@ fn a_fresh_queue_is_reported_before_its_first_writer_and_resume_does_not_repeat_
         Some(after),
     )
     .unwrap();
-    for (frame, resume, expected) in [
-        (&first, false, &["queue", "writer"][..]),
-        (&replacement, true, &["queue", "writer"][..]),
-        (&pong, true, &["writer"][..]),
-        (&pong, false, &[][..]),
+    for (frames, resume, expected) in [
+        (
+            vec![(&first, &["queue", "writer"][..])],
+            false,
+            "first queue",
+        ),
+        (
+            vec![(&replacement, &["queue", "writer"][..])],
+            true,
+            "new queue",
+        ),
+        (vec![(&pong, &["writer"][..])], true, "quiet resume"),
+        (vec![(&pong, &[][..])], false, "reply with no resume"),
+        (
+            vec![
+                (&replay, &[][..]),
+                (&wrong_pong, &[][..]),
+                (&replay_policy, &[][..]),
+                (&pong, &["writer"][..]),
+            ],
+            true,
+            "resume with replay",
+        ),
     ] {
         let observed = Observed::default();
         let mut active = ActiveConsumer {
@@ -317,9 +363,10 @@ fn a_fresh_queue_is_reported_before_its_first_writer_and_resume_does_not_repeat_
             has_identity: false,
             has_socket: false,
         };
-        active
-            .observe_frame(frame, resume, &TypingSlot::default())
-            .unwrap();
-        assert_eq!(&*observed.0.borrow(), expected, "resume={resume}");
+        let writer = TypingSlot::default();
+        for (frame, transitions) in frames {
+            active.observe_frame(frame, resume, &writer).unwrap();
+            assert_eq!(&*observed.0.borrow(), transitions, "{expected}");
+        }
     }
 }

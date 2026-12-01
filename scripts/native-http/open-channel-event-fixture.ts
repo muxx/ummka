@@ -74,6 +74,7 @@ export function openChannelEventFixture() {
   let socket: Duplex | undefined;
   let queue = "e".repeat(26);
   let lostTypingQueue: string | undefined;
+  let typingReplay: { through: number; pong?: () => void } | undefined;
   const completed: string[] = [];
   const frames: Buffer[] = [];
   let resumed = 0;
@@ -135,7 +136,6 @@ export function openChannelEventFixture() {
     socket?.write(frames[frames.length - 1]);
   }
   function typingPolicyChanged(enabled: boolean) {
-    assert(socket);
     typingEnabled = enabled;
     const change = eventTextFrame(
       JSON.stringify({
@@ -146,7 +146,7 @@ export function openChannelEventFixture() {
       }),
     );
     frames.push(change);
-    socket.write(change);
+    socket?.write(change);
   }
   function remove(post: ReturnType<typeof row>) {
     removedAt.set(post.id, post.create_at);
@@ -231,16 +231,19 @@ export function openChannelEventFixture() {
             assert.equal(binary, false);
             const message = JSON.parse(bytes.toString());
             if (message.action === "ping") {
-              assert.equal(typingConnections, lostTypingQueue ? 3 : 2);
-              assert.equal(++typingPings, lostTypingQueue ? 2 : 1);
+              assert.equal(++typingPings, typingConnections - 1);
               assert.deepEqual(message, { seq: ++actions, action: "ping" });
-              ws.send(
-                JSON.stringify({
-                  status: "OK",
-                  seq_reply: actions,
-                  data: { text: "pong" },
-                }),
-              );
+              const sequence = actions;
+              const pong = () =>
+                ws.send(
+                  JSON.stringify({
+                    status: "OK",
+                    seq_reply: sequence,
+                    data: { text: "pong" },
+                  }),
+                );
+              if (typingReplay) typingReplay.pong = pong;
+              else pong();
               return;
             }
             assert.deepEqual(message, {
@@ -261,14 +264,16 @@ export function openChannelEventFixture() {
       const requestedQueue = url.searchParams.get("connection_id");
       if (requestedQueue === queue) {
         assert(from > 0 && from <= frames.length + 1);
-        if (scenario === "typing")
+        if (scenario === "typing" && !typingReplay)
           assert.equal(
             from,
             frames.length + 1,
             "The typing test requires a quiet, lossless resume",
           );
+        if (typingReplay) assert(from <= typingReplay.through);
         if (from <= frames.length) resumed++;
-        for (const frame of frames.slice(from - 1)) peerSocket.write(frame);
+        for (const frame of frames.slice(from - 1, typingReplay?.through))
+          peerSocket.write(frame);
       } else {
         if (lostTypingQueue) {
           assert.equal(requestedQueue, lostTypingQueue);
@@ -324,6 +329,7 @@ export function openChannelEventFixture() {
         seq = 0;
         queue = "e".repeat(26);
         lostTypingQueue = undefined;
+        typingReplay = undefined;
         frames.length = 0;
         resumed = 0;
         exactReads = 0;
@@ -667,6 +673,49 @@ export function openChannelEventFixture() {
         console.log(
           "Signed live typing policy verified one refresh per change",
         );
+      } else if (op === "typing-replay-prepare") {
+        assert(socket);
+        const disconnected = socket;
+        socket = undefined;
+        assert.deepEqual(typingActions, [...finalTypingActions, ""]);
+        configReadsBeforeChange = typingConfigReads;
+        const post = rows.get(typingReply);
+        assert(post);
+        const replayed = {
+          ...post,
+          message: "Reply replayed before the typing-policy update",
+          update_at: post.update_at + 1,
+          edit_at: post.update_at + 1,
+        };
+        rows.set(replayed.id, replayed);
+        emit("post_edited", replayed);
+        typingReplay = { through: frames.length };
+        typingPolicyChanged(false);
+        disconnected.destroy();
+      } else if (op === "typing-replay-held") {
+        await until(
+          () => Boolean(typingReplay?.pong),
+          "The resumed socket did not send its signed ping during replay",
+        );
+        assert.equal(typingConnections, 3);
+        assert.equal(typingPings, 2);
+        assert.equal(typingConfigReads, configReadsBeforeChange);
+        assert.deepEqual(typingActions, [...finalTypingActions, ""]);
+      } else if (op === "typing-replay-release") {
+        assert(socket && typingReplay?.pong);
+        assert.deepEqual(typingActions, [...finalTypingActions, ""]);
+        for (const frame of frames.slice(typingReplay.through))
+          socket.write(frame);
+        typingReplay.pong();
+        typingReplay = undefined;
+      } else if (op === "typing-replay-enable") {
+        assert(socket);
+        assert.equal(typingConfigReads, configReadsBeforeChange + 1);
+        assert.deepEqual(typingActions, [...finalTypingActions, ""]);
+        typingPolicyChanged(true);
+        console.log(
+          "Signed replay reached the editor before pong without a typing action",
+        );
       } else if (op === "typing-lost-queue") {
         assert(socket);
         assert.deepEqual(typingActions, [...finalTypingActions, ""]);
@@ -680,7 +729,7 @@ export function openChannelEventFixture() {
         holdTypingConfig = true;
         socket.destroy();
         await until(
-          () => typingConnections === 3 && typingPings === 2,
+          () => typingConnections === 4 && typingPings === 3,
           "The lost typing queue did not return a replacement hello",
         );
         await until(

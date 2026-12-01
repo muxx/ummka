@@ -238,7 +238,7 @@ export async function checkOpenChannelEvents(
                   },
                 };
               },
-              () => room.findByText("History loaded while typing", {}, options),
+              (message) => room.findByText(message, {}, options),
             );
             await control("complete");
             continue;
@@ -659,7 +659,7 @@ async function checkComposerTyping(
     reply: HTMLTextAreaElement;
     close: () => Promise<void>;
   }>,
-  historyArrived: () => Promise<HTMLElement>,
+  messageArrived: (message: string) => Promise<HTMLElement>,
 ) {
   const audience = liveChannelAudience(account);
   const channelId = "typingroom0000000000000000";
@@ -738,7 +738,7 @@ async function checkComposerTyping(
     await control("typing-hold-posts");
     edit(draft, "An ordinary channel edit");
     await control("typing-main");
-    await historyArrived();
+    await messageArrived("History loaded while typing");
     const { reply } = await openThread();
     edit(reply, "Throttled across editors");
     advance();
@@ -831,6 +831,19 @@ async function checkComposerTyping(
     advance();
     edit(draft, "New channel edit after confirmed policy");
     await control("typing-policy-edited");
+    await control("typing-replay-prepare");
+    await control("typing-replay-held");
+    await messageArrived("Reply replayed before the typing-policy update");
+    await audienceIs(undefined, "during a same-queue replay before its pong");
+    advance();
+    edit(reply, "Reply edit while the signed replay is incomplete");
+    await control("typing-replay-release");
+    await policyIsDisabled("after the same-queue replay");
+    await control("typing-replay-enable");
+    await waitFor(() => {
+      if (!account.composerTyping.enabled())
+        throw Error("The replay test did not restore enabled typing");
+    });
     await control("typing-lost-queue");
     if (!navigator.onLine || account.composerTyping.enabled())
       throw Error(

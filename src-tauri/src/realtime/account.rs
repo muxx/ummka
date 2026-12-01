@@ -175,12 +175,16 @@ impl<C: EventConsumer> ActiveConsumer<'_, C> {
         ) {
             self.consumer.fresh_queue()?;
         }
-        // A lossless resume might have no event or second hello.
-        // An HTTP 101 alone doesn't prove Mattermost accepted the login.
-        if !self.has_socket
-            && (matches!(frame, IncomingFrame::Event { .. })
-                || (probe_resume && frame.confirms_ping(FIRST_ACTION_SEQUENCE)))
-        {
+        // The signed pong for a resumed queue follows its replay. An event
+        // earlier in that replay cannot authorize typing while a policy or
+        // audience change can still be queued. A new hello refreshes policy.
+        let writer_ready = match frame {
+            IncomingFrame::Event { continuity, .. } => {
+                !probe_resume || *continuity != Continuity::Continuing
+            }
+            reply => probe_resume && reply.confirms_ping(FIRST_ACTION_SEQUENCE),
+        };
+        if !self.has_socket && writer_ready {
             self.has_socket = true;
             self.consumer.socket(Some(writer));
         }
