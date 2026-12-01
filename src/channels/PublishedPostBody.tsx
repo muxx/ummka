@@ -515,6 +515,7 @@ function PublishedIntegrationCard({
         if (node)
           registerPublishedCard(node, {
             card,
+            heading: heading.nodes,
             introduction: hasIntroduction ? pretext : [],
             body: body.visible ? body.blocks : [],
             fields,

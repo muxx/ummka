@@ -65,6 +65,12 @@ class PostTokenizer extends Tokenizer {
 class CardHeadingTokenizer extends PostTokenizer {
   private insideQuote = false;
 
+  override paragraph(source: string): Tokens.Paragraph | undefined {
+    const paragraph = super.paragraph(source);
+    if (paragraph) paragraph.raw = paragraph.raw.replace(/\n+$/u, "");
+    return paragraph;
+  }
+
   override blockquote(source: string): Tokens.Blockquote | undefined {
     const quote = mattermostBlockRules.blockquote.exec(source);
     if (!quote) return;
@@ -116,6 +122,7 @@ class CardHeadingTokenizer extends PostTokenizer {
     if (
       this.insideQuote ||
       !this.lexer.state.top ||
+      mattermostBlockRules.lheading.test(source) ||
       this.rules.block.code.test(source)
     )
       return;

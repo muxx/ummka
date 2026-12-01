@@ -1,4 +1,7 @@
-import type { CardExcerptSource, IntegrationCard } from "../mattermost/integration-cards.ts";
+import type {
+  CardExcerptSource,
+  IntegrationCard,
+} from "../mattermost/integration-cards.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
 import {
   type PublishedInline,

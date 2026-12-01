@@ -238,6 +238,8 @@ test.each([false, true])(
       `Build [details][ report ]\n[ report ]: ${target}`,
       `Build [details][report v1]\n[report v1]: ${target}\n[report  v1]: https://example.test/other`,
       `- [x] [details](${target})\n- [ ] deploy`,
+      `Build [details][report]\n\n[report]: ${target}\n[report]: https://example.test/archived\n---`,
+      `Build\n\n    [details](${target})`,
     ];
     const post = PostFromJSON({
       props: { attachments: titles.map((title) => ({ title })) },
@@ -265,10 +267,15 @@ test.each([false, true])(
       "Build details",
       "Build details",
       "[x] details [ ] deploy",
+      "Build details report: https://example.test/archived",
+      `Build [details](${target})`,
     ];
     expect(headings.map((node) => node.textContent)).toEqual(labels);
     expect(within(headings[1]).getAllByRole("link")).toHaveLength(1);
-    for (const heading of headings)
+    expect(
+      within(headings.at(-1) as HTMLElement).queryByRole("link"),
+    ).toBeNull();
+    for (const heading of headings.slice(0, -1))
       expect(
         within(heading)
           .getByRole("link", { name: "details" })
@@ -872,6 +879,28 @@ test.each([false, true])(
     );
     expect(publishedOriginLink(row, tableOrigin.link)).toEqual({
       notice: "unmatchedLink",
+    });
+    const withHeading = {
+      ...original,
+      title: `**Build** [details](${url})`,
+      titleLink: undefined,
+    };
+    rerender(fixture([withHeading], 6));
+    const details = screen.getByRole<HTMLAnchorElement>("link", {
+      name: "details",
+    });
+    const headingOrigin = capturePublishedReadingOrigin(details, {
+      teamId: "team",
+      channelId: "room",
+      threadRootId: inThread ? "root" : null,
+      threadChannelId: "room",
+    });
+    if (!headingOrigin) throw Error("Missing heading origin");
+    rerender(
+      fixture([{ ...withHeading, title: `Build [details](${url})` }], 7),
+    );
+    expect(publishedOriginLink(row, headingOrigin.link)).toEqual({
+      link: screen.getByRole("link", { name: "details" }),
     });
     const footer = { ...original, footer: "Nightly" };
     rerender(fixture([footer], 2));
