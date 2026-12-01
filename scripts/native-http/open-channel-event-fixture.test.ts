@@ -3,6 +3,8 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { type AddressInfo, connect } from "node:net";
 import { test } from "node:test";
+import { readThreadPage } from "../../src/mattermost/thread-page.ts";
+import { Configuration, PostsApi } from "../../vendor/mattermost/index.js";
 import { openChannelEventFixture } from "./open-channel-event-fixture.ts";
 
 test("keeps the signed root deletion ahead of an overlapping thread read in the focus fixture", async (t) => {
@@ -152,4 +154,53 @@ test("the signed emoji fixture waits for CRT even when the new config trails the
   assert.equal(response.status, 404);
   assert.equal((await response.json()).id, "app.emoji.get_by_name.no_result");
   await step("complete");
+});
+
+test("the minimized workspace serves the ordinary latest-first reply window", async (t) => {
+  const fixture = openChannelEventFixture();
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (!(await fixture.handle(req, res, url))) res.writeHead(500).end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  const port = (server.address() as AddressInfo).port;
+  const api = new PostsApi(
+    new Configuration({
+      basePath: `http://127.0.0.1:${port}/team/chat/secondary`,
+      headers: { Authorization: "Bearer fixture-second-session" },
+    }),
+  );
+  await fixture.control("event-window-background");
+  const scope = {
+    channelId: "c".repeat(26),
+    rootId: "a".repeat(26),
+    collapsedThreads: true,
+  };
+  const latest = await readThreadPage(api, {
+    ...scope,
+    direction: "up",
+    perPage: 2,
+  });
+  assert.equal(latest.kind, "page");
+  assert.deepEqual(
+    latest.replies.map(({ createAt }) => createAt),
+    [118, 117],
+  );
+  assert(latest.next);
+  const down = await readThreadPage(api, {
+    ...scope,
+    direction: "down",
+    cursor: latest.next,
+  });
+  assert.equal(down.kind, "page");
+  assert.deepEqual(
+    down.replies.map(({ createAt }) => createAt),
+    [118],
+  );
+  assert.equal(down.next, null);
 });

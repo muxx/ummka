@@ -820,14 +820,40 @@ export function openChannelEventFixture() {
         });
       }
       if (path === `posts/${one}/thread` && rows.has(one)) {
-        const replies = [...rows.values()]
-          .filter(
-            (post) =>
-              post.root_id === one &&
-              post.id !== url.searchParams.get("fromPost"),
-          )
-          .map((post) => post.id);
-        return send({ ...list([one, ...replies]), has_next: false });
+        const fromPost = url.searchParams.get("fromPost");
+        let replies = [...rows.values()].filter(
+          (post) => post.root_id === one && post.id !== fromPost,
+        );
+        if (scenario === "background") {
+          const direction = url.searchParams.get("direction");
+          assert(direction === "up" || direction === "down");
+          const sign = direction === "up" ? -1 : 1;
+          const from = Number(url.searchParams.get("fromCreateAt"));
+          const compare = (
+            first: { create_at: number; id?: string },
+            second: typeof first,
+          ) =>
+            sign *
+            (first.create_at - second.create_at ||
+              (first.id && second.id ? first.id.localeCompare(second.id) : 0));
+          if (from)
+            replies = replies.filter(
+              (post) =>
+                compare(post, { create_at: from, id: fromPost ?? undefined }) >
+                0,
+            );
+          replies.sort(compare);
+          const count = Number(url.searchParams.get("perPage"));
+          assert(count > 0);
+          return send({
+            ...list([one, ...replies.slice(0, count).map(({ id }) => id)]),
+            has_next: replies.length > count,
+          });
+        }
+        return send({
+          ...list([one, ...replies.map(({ id }) => id)]),
+          has_next: false,
+        });
       }
       const post = rows.get(path.slice("posts/".length));
       if (path.startsWith("posts/") && post) {
