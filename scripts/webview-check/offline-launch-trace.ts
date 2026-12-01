@@ -1,6 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
 
+// Timing experiment for the first saved sidebar in the offline native fixture.
+const deferredReads = new Set([
+  "read_team_roles",
+  "read_saved_profiles",
+  "read_stored_command_catalog",
+  "read_recent_emoji",
+  "open_draft_file_workspace",
+]);
 type Trace = {
+  sidebarGate: Promise<void>;
+  releaseSidebar: () => void;
   observer: number;
   started: number;
   slot: number;
@@ -169,7 +179,13 @@ const commands: Record<string, string> = {
 export function startOfflineTrace(observer: number) {
   if (!import.meta.env.UMMKA_OFFLINE_TRACE) return;
   const started = performance.now();
+  let releaseSidebar!: () => void;
+  const sidebarGate = new Promise<void>((resolve) => {
+    releaseSidebar = resolve;
+  });
   const trace: Trace = {
+    sidebarGate,
+    releaseSidebar,
     observer,
     started,
     slot: 0,
@@ -188,7 +204,10 @@ export function startOfflineTrace(observer: number) {
 }
 
 export function stopOfflineTrace() {
-  if (active) window.clearInterval(active.timer);
+  if (active) {
+    window.clearInterval(active.timer);
+    active.releaseSidebar();
+  }
   const rows = traceRows();
   active = undefined;
   return rows;
@@ -287,8 +306,18 @@ export function traceOfflineInvoke<T>(
     name === "read_channel_window" && args?.query?.kind === "latest"
       ? `/latest/${Boolean(args.query.collapsedThreads)}`
       : "";
-  trace.rows.push(`${clock()}:${attempt}:${command}:${owner}${query}>`);
-  return forward().then(
+  const call = () => {
+    trace.rows.push(`${clock()}:${attempt}:${command}:${owner}${query}>`);
+    return forward();
+  };
+  if (deferredReads.has(name)) trace.rows.push(`${clock()}:0:held-${command}`);
+  const result = deferredReads.has(name)
+    ? trace.sidebarGate.then(call)
+    : call();
+  if (name === "read_team_sidebar") {
+    void result.then(trace.releaseSidebar, trace.releaseSidebar);
+  }
+  return result.then(
     (result) => {
       trace.rows.push(`${clock()}:${attempt}<${resultTag(command, result)}`);
       return result;
