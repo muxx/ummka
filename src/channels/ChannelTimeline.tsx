@@ -353,13 +353,21 @@ class TimelineScroller extends Component<ScrollProps> {
 
   private rememberReading(pane: HTMLElement) {
     if (!pane.clientHeight || this.viewportChanged()) return;
+    if (
+      this.lastCorrection?.clamped &&
+      this.lastCorrection.top === pane.scrollTop &&
+      this.readingPlace?.place
+    ) {
+      this.readingPlace.top = pane.scrollTop;
+      return;
+    }
     this.readingPlace = this.measureReading(pane);
   }
 
   private beforeLayout(pane: HTMLElement, historical: boolean) {
     const saved = this.readingPlace;
     // Responsive rows can already have reflowed at the old pane width.
-    if (saved && this.viewportChanged()) {
+    if (saved && (this.viewportChanged() || this.lastCorrection?.clamped)) {
       const limit = Math.max(0, pane.scrollHeight - pane.clientHeight);
       if (
         (!historical || saved.place) &&

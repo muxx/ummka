@@ -36,7 +36,11 @@ export function measureTimeline(
 
 export type TimelinePlace = ReturnType<typeof measureTimeline>;
 
-export type TimelineScrollCorrection = { top: number; remainder: number };
+export type TimelineScrollCorrection = {
+  top: number;
+  remainder: number;
+  clamped?: boolean;
+};
 
 export function restoreTimelineAnchor(
   pane: HTMLElement,
@@ -57,7 +61,11 @@ export function restoreTimelineAnchor(
   );
   if (target !== current) pane.scrollTop = target;
   const top = pane.scrollTop;
-  return { top, remainder: target - top };
+  return {
+    top,
+    remainder: target - top,
+    clamped: Math.abs(target - desired) > 1,
+  };
 }
 
 export type ReadingPosition = "latest" | readonly string[];

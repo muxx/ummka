@@ -688,3 +688,62 @@ test.each([false, true])(
     expect(pane.scrollTop).toBe(initial + wrapping);
   },
 );
+
+test.each([false, true])(
+  "fullscreen clamps the range without losing reading intent (reader moved: %s)",
+  (move) => {
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    let height = 400;
+    let scroll = 520;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (this.matches(".timeline-scroll,.timeline-frame"))
+          return new DOMRect(0, 0, 640, height);
+        if (this.matches("article"))
+          return new DOMRect(0, 500 - scroll, 640, 500);
+        return new DOMRect();
+      },
+    );
+    const { container } = render(timeline({ openCardImageView: vi.fn() }, []));
+    const pane = within(container).getByRole("region", {
+      name: "Channel messages",
+    });
+    const frame = pane.parentElement!;
+    Object.defineProperties(pane, {
+      scrollTop: {
+        get: () => scroll,
+        set: (value: number) => {
+          scroll = Math.min(Math.max(0, value), 1000 - height);
+        },
+      },
+      clientHeight: { get: () => height },
+      scrollHeight: { get: () => 1000 },
+    });
+    fireEvent.scroll(pane);
+    function resize(next: number) {
+      height = next;
+      vi.stubGlobal("innerHeight", next);
+      pane.scrollTop = scroll;
+      fireEvent.scroll(pane);
+      act(() =>
+        layoutObservers.get(frame)!(
+          [
+            {
+              target: frame,
+              contentRect: frame.getBoundingClientRect(),
+            } as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        ),
+      );
+    }
+    resize(600);
+    expect(scroll).toBe(400);
+    if (move) {
+      pane.scrollTop = 350;
+      fireEvent.scroll(pane);
+    }
+    resize(400);
+    expect(scroll).toBe(move ? 350 : 520);
+  },
+);
