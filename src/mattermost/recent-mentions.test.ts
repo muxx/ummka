@@ -8,6 +8,7 @@ function setup(
   id = userId,
   mentionKeys = "aurora,@all,@night-owl",
   firstName = "Alex",
+  channel = "false",
 ) {
   const fetchApi = vi.fn<typeof fetch>(async () =>
     Response.json({
@@ -16,7 +17,7 @@ function setup(
       first_name: firstName,
       notify_props: {
         mention_keys: mentionKeys,
-        channel: "false",
+        channel,
         first_name: "true",
       },
       timezone: {
@@ -99,6 +100,77 @@ test("skips false-positive pages and preserves the server cursor and retention b
     0, 1, 2,
   ]);
 });
+
+test.each(["false", "true"])(
+  "keeps signed search terms, page order, and broadcast scope with channel notifications %s",
+  async (channel) => {
+    const { config, search, fetchApi } = setup(
+      userId,
+      " @ALL , duty roster, @Night-Owl, alex",
+      "Alex",
+      channel,
+    );
+    const includeChannels = channel === "true";
+    const rows = [
+      { message: "Plain duty" },
+      { message: "Message @north" },
+      { message: "Plain all and here" },
+    ];
+    if (!includeChannels) rows.push({ message: "Ping @all" });
+    const matches = [
+      { message: "Ping @Night-Owl" },
+      { message: "Check the DUTY ROSTER" },
+      { message: "Check with ALEX" },
+    ];
+    if (includeChannels) matches.push({ message: "Ping @all" });
+    search.readPostSearchPage
+      .mockResolvedValueOnce({
+        items: rows,
+        isEnd: false,
+        firstInaccessiblePostTime: 9,
+      })
+      .mockResolvedValueOnce({
+        items: matches,
+        isEnd: true,
+        firstInaccessiblePostTime: 0,
+      });
+    const mentions = await openRecentMentions(config, userId, search, false);
+
+    await expect(mentions.readPage(0)).resolves.toEqual({
+      firstInaccessiblePostTime: 9,
+      items: matches,
+      nextPage: null,
+      page: 1,
+    });
+    expect(fetchApi).toHaveBeenCalledTimes(1);
+    const broadcasts = includeChannels ? ' "@channel" "@all" "@here"' : "";
+    expect(mentions.filterKey).toBe(
+      JSON.stringify([
+        [
+          "@night-owl",
+          "duty roster",
+          "alex",
+          ...(includeChannels ? ["@channel", "@all", "@here"] : []),
+        ],
+        "Alex",
+        false,
+        20700,
+      ]),
+    );
+    expect(
+      search.readPostSearchPage.mock.calls.map(([query]) => query),
+    ).toEqual(
+      [0, 1].map((page) => ({
+        includeDeletedChannels: false,
+        isOrSearch: true,
+        page,
+        teamId: null,
+        terms: `"@night-owl" "duty" "roster" "alex"${broadcasts} "Alex"`,
+        timeZoneOffsetSeconds: 20700,
+      })),
+    );
+  },
+);
 
 test("matches an addressed username before sentence punctuation without including longer handles", async () => {
   const { config, search } = setup();
