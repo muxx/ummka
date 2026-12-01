@@ -190,7 +190,10 @@ async fn configuration_invalidates_a_blocked_typing_write_before_history_advance
     {
         let observed = packets.lock().unwrap();
         assert_eq!(observed.len(), 2);
-        assert_eq!(observed[1]["change"], json!({"kind":"policyChanged"}));
+        assert_eq!(
+            observed[1]["change"],
+            json!({"kind":"policyChanged","freshQueue":false})
+        );
         assert_eq!(observed[1]["policyGeneration"], before_change + 1);
     }
     sink.socket(None);
