@@ -81,17 +81,43 @@ export async function waitForAndroidBoot(
     );
     await delay(500);
   }
-  const overlay = `com.android.internal.emulation.${deviceProfile}`;
-  for (;;) {
+}
+
+export function assertAndroidDeviceProfile(config: string) {
+  const name = /^hw\.device\.name\s*=\s*(\S+)\s*$/mu.exec(config)?.[1];
+  assert.equal(name, deviceProfile, "The AVD has a different hardware profile");
+}
+
+export async function applyAndroidDeviceProfile(
+  adb: (...args: string[]) => Promise<string>,
+  avdName: string,
+) {
+  assert.equal(
+    (await adb("emu", "avd", "name")).split(/\r?\n/u)[0],
+    avdName,
+    "ADB connected to a different AVD",
+  );
+  // Apply the emulator skin's two categories after the guest is ready.
+  for (const target of ["internal", "systemui"]) {
+    const overlay = `com.android.${target}.emulation.${deviceProfile}`;
+    await adb(
+      "shell",
+      "cmd",
+      "overlay",
+      "enable-exclusive",
+      "--user",
+      "0",
+      "--category",
+      overlay,
+    );
     const state = (
       await adb("shell", "cmd", "overlay", "list", "--user", "0", overlay)
     ).trim();
-    if (state === `[x] ${overlay}`) return;
-    assert(
-      Date.now() < deadline && emulator.exitCode === null,
-      `Android hardware profile did not activate ${overlay}: ${state || "(no overlay reported)"}`,
+    assert.equal(
+      state,
+      `[x] ${overlay}`,
+      `Android hardware profile did not activate ${overlay}`,
     );
-    await delay(500);
   }
 }
 
@@ -239,6 +265,13 @@ export async function checkAndroid(
     { input: "no\n", env },
   );
 
+  assertAndroidDeviceProfile(
+    await readFile(
+      join(env.ANDROID_AVD_HOME, `${name}.avd`, "config.ini"),
+      "utf8",
+    ),
+  );
+
   const control = createServer();
   control.listen(0, "127.0.0.1");
   await once(control, "listening");
@@ -298,11 +331,11 @@ export async function checkAndroid(
       `emulator-${reported}`,
     );
     await waitForAndroidBoot(adb, emulator, () => readFile(policyLog, "utf8"));
+    await applyAndroidDeviceProfile(adb, name);
     console.log(
       "Android HTTP check build fingerprint:",
       (await adb("shell", "getprop", "ro.build.fingerprint")).trim(),
     );
-    assert.equal((await adb("emu", "avd", "name")).split(/\r?\n/)[0], name);
     // Keep hardware key injection and explicitly enable the software keyboard
     // in this disposable AVD. A visible IME window can otherwise contain no keys.
     const settings = ["shell", "settings", "--user", "0"];
