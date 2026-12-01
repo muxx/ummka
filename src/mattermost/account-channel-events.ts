@@ -180,10 +180,11 @@ async function observe(
       return;
     }
     const attempt = new AbortController();
+    const delivery = AbortSignal.any([signal, attempt.signal]);
     current = { receipt: packet.receipt, attempt };
     // Resumption can arrive while the cancelled handler is releasing an HTTP request.
     applying = applying.then(async () => {
-      if (attempt.signal.aborted) return;
+      if (delivery.aborted) return;
       try {
         const notice = packet.notice;
         const receiptId =
@@ -191,8 +192,8 @@ async function observe(
             ? notice.receiptId
             : undefined;
         if (receiptId === undefined || !reminderReceipts.has(receiptId)) {
-          await apply(notice, attempt.signal);
-          if (!attempt.signal.aborted && receiptId !== undefined) {
+          await apply(notice, delivery);
+          if (!delivery.aborted && receiptId !== undefined) {
             reminderReceipts.add(receiptId);
             if (reminderReceipts.size > REMINDER_RECEIPT_LIMIT) {
               const oldest = reminderReceipts.values().next().value;
@@ -200,14 +201,14 @@ async function observe(
             }
           }
         }
-        if (!attempt.signal.aborted) {
+        if (!delivery.aborted) {
           await invoke<boolean>("acknowledge_channel_notice", {
             ...owner,
             receipt: packet.receipt,
           });
         }
       } catch (error) {
-        if (!attempt.signal.aborted) fail(error);
+        if (!delivery.aborted) fail(error);
       } finally {
         if (current?.receipt === packet.receipt) current = undefined;
       }

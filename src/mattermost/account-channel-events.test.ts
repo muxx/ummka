@@ -5,6 +5,7 @@ import {
   accountChannelEvents,
   type ChannelEventNotice,
 } from "./account-channel-events.ts";
+import { openAccountRestConnection } from "./native-rest.ts";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -474,5 +475,115 @@ test("a reminder packet from a previous foreground generation is discarded", asy
     await observed;
     if (before) Object.defineProperty(document, "visibilityState", before);
     else Reflect.deleteProperty(document, "visibilityState");
+  }
+});
+
+test("starting account close cancels a held receipt before native close settles", async () => {
+  const nativeClose = deferred<void>();
+  const readStarted = deferred<AbortSignal>();
+  const releaseRead = deferred<void>();
+  const readFinished = deferred<void>();
+  const subscriptions = new Map<
+    number,
+    {
+      send: (packet: unknown) => void;
+      stop: () => void;
+    }
+  >();
+  const acknowledgements: [number, string][] = [];
+  const ownId = "u".repeat(26);
+  const peerId = "v".repeat(26);
+  ipc.mockImplementation(async (command, args) => {
+    const request = args as {
+      rid: number;
+      userId: string;
+      receipt: string;
+      events: { onmessage: (packet: unknown) => void };
+    };
+    switch (command) {
+      case "open_rest_connection":
+        return request.userId === ownId ? 1 : 2;
+      case "prepare_channel_observer":
+        return `observer-${request.rid}`;
+      case "run_channel_observer":
+        return new Promise<void>((stop) =>
+          subscriptions.set(request.rid, {
+            send: request.events.onmessage,
+            stop,
+          }),
+        );
+      case "close_channel_observer":
+        subscriptions.get(request.rid)?.stop();
+        return;
+      case "close_rest_connection":
+        if (request.rid === 1) await nativeClose.promise;
+        subscriptions.get(request.rid)?.stop();
+        return;
+      case "acknowledge_channel_notice":
+        acknowledgements.push([request.rid, request.receipt]);
+        return true;
+      default:
+        throw Error(`Unexpected IPC command ${command}`);
+    }
+  });
+
+  const base = "https://chat.example.test/team";
+  const owner = await openAccountRestConnection(base, ownId);
+  const peer = await openAccountRestConnection(base, peerId);
+  const caller = new AbortController();
+  const peerCaller = new AbortController();
+  const publish = vi.fn();
+  const deliver = owner
+    .observeChannelEvents(async (_, signal) => {
+      readStarted.resolve(signal);
+      await releaseRead.promise;
+      if (!signal.aborted) publish();
+      readFinished.resolve();
+    }, caller.signal)
+    .catch((error: unknown) => error);
+  const peerApply = vi.fn().mockResolvedValue(undefined);
+  const peerDelivery = peer.observeChannelEvents(peerApply, peerCaller.signal);
+  const packet = { kind: "notice", generation: 0, notice: first };
+  let closing: Promise<void> | undefined;
+  try {
+    await vi.waitFor(() => expect(subscriptions.size).toBe(2));
+    subscriptions.get(1)?.send({ ...packet, receipt: "retiring" });
+    const signal = await readStarted.promise;
+
+    closing = owner.close();
+    expect(owner.lifetime.aborted).toBe(true);
+    expect(caller.signal.aborted).toBe(false);
+    expect(ipc).toHaveBeenCalledWith("close_rest_connection", { rid: 1 });
+    releaseRead.resolve();
+    await readFinished.promise;
+    subscriptions.get(2)?.send({ ...packet, receipt: "peer" });
+    await vi.waitFor(() => expect(peerApply).toHaveBeenCalledOnce());
+
+    expect({
+      published: publish.mock.calls.length,
+      aborted: signal.aborted,
+      acknowledgements,
+    }).toEqual({
+      published: 0,
+      aborted: true,
+      acknowledgements: [[2, "peer"]],
+    });
+    expect(peer.lifetime.aborted).toBe(false);
+    peerCaller.abort();
+    await expect(peerDelivery).resolves.toBeUndefined();
+    nativeClose.resolve();
+    await closing;
+    await expect(deliver).resolves.toBe("cancelled");
+  } finally {
+    releaseRead.resolve();
+    nativeClose.resolve();
+    caller.abort();
+    peerCaller.abort();
+    await Promise.all([
+      closing ?? owner.close(),
+      peer.close(),
+      deliver,
+      peerDelivery,
+    ]);
   }
 });

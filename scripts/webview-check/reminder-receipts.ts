@@ -109,6 +109,8 @@ export async function checkOwnReminderReceipts(origin: string, userId: string) {
   const deadline = AbortSignal.timeout(18000);
   let heldResult: Promise<unknown> | undefined;
   let retired: unknown;
+  let retiringDelivery: AbortSignal | undefined;
+  let interruptedOnClose = false;
   let interruptedByRetirement = false;
   try {
     check(
@@ -165,6 +167,7 @@ export async function checkOwnReminderReceipts(origin: string, userId: string) {
           "Unexpected signed reminder fixture notice",
         );
         if (notice.receiptId === fixture.retiring) {
+          retiringDelivery = signal;
           const abort = cancelled(signal);
           dealt.reach();
           await abort;
@@ -185,9 +188,15 @@ export async function checkOwnReminderReceipts(origin: string, userId: string) {
     compare(receipts[2], fixture.team, fixture.root, "gold__team");
     await checkHistory(owner);
   } finally {
-    await owner.close();
+    const closing = owner.close();
+    interruptedOnClose = retiringDelivery?.aborted === true;
+    await closing;
     retired = await heldResult;
   }
+  check(
+    interruptedOnClose,
+    "Starting account close left the held reminder live",
+  );
   check(
     retired === "cancelled" && interruptedByRetirement,
     "The retired account kept its held receipt alive",
