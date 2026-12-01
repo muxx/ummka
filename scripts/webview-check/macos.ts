@@ -14,6 +14,8 @@ import {
 } from "./macos-links.ts";
 
 const exec = promisify(execFile);
+// AppKit reads these from the argument domain before it attempts window restoration.
+const freshAppArgs = ["-ApplePersistenceIgnoreState", "YES"];
 
 type SendMacKey = (
   key: "right-down" | "right-up" | "escape" | "enter",
@@ -92,11 +94,15 @@ async function launch(
   stepBudget = 120_000,
   processBudget = fixture ? 300_000 : 45_000,
 ) {
-  const processRun = exec(await macWebviewExecutable(macWebviewBundle), [], {
-    // The interactive suite also has a deadline for each distinct fixture step.
-    timeout: processBudget,
-    env,
-  });
+  const processRun = exec(
+    await macWebviewExecutable(macWebviewBundle),
+    freshAppArgs,
+    {
+      // The interactive suite also has a deadline for each distinct fixture step.
+      timeout: processBudget,
+      env,
+    },
+  );
   if (fixture)
     console.log(
       `WKWebView process ${processRun.child.pid} started ${expected}.`,
@@ -359,7 +365,7 @@ export async function checkMacWebview(
       const executable = await macWebviewExecutable(bundle);
       await copyFile("src-tauri/target/release/ummka", executable);
       await exec("/usr/bin/codesign", ["--force", "--sign", "-", bundle]);
-      const picker = await exec(executable, [], {
+      const picker = await exec(executable, freshAppArgs, {
         timeout: 95_000,
         env: { ...env, UMMKA_CHECK_DOCUMENT_PICKER: "lifecycle" },
       });
@@ -367,7 +373,7 @@ export async function checkMacWebview(
       console.log(
         "AppKit attached one- and multiple-file panels, blocked duplicates, reopened and cancelled when the owner closed.",
       );
-      const { stdout } = await exec(executable, [], {
+      const { stdout } = await exec(executable, freshAppArgs, {
         timeout: 45_000,
         env: { ...env, UMMKA_CHECK_BROWSER_PRESENTATION: "start" },
       });

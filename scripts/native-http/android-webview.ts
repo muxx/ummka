@@ -5,6 +5,7 @@ import {
   postLinks,
   warmLink,
 } from "../webview-check/link-examples.ts";
+import { checkSystemLinkReceipt } from "../webview-check/system-link-receipt.ts";
 import { checkDocumentPicker } from "./android-document-picker.ts";
 import { checkAndroidViewerGrant } from "./android-original-viewer.ts";
 
@@ -583,15 +584,7 @@ async function openSystemLink(
       "RustStdoutStderr:I",
       "AndroidRuntime:E",
     );
-    if (output.includes("UMMKA_WEBVIEW_CHECK FAIL")) {
-      const line = output.match(/WebView check stopped at (fail=[^\r\n]+)/u);
-      const detail = line && new URLSearchParams(line[1]).get("fail");
-      throw Error(
-        detail?.startsWith("system-post-flow ")
-          ? detail
-          : "Android WebView rejected the system link",
-      );
-    }
+    checkSystemLinkReceipt(output);
     assert.doesNotMatch(output, /FATAL EXCEPTION/u);
     if (
       (!requireShown ||
