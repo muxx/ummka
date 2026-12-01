@@ -82,6 +82,7 @@ function cardDetail(card: IntegrationCard) {
     card.titleLink,
     card.authorLink,
     card.color,
+    card.pretext,
     card.text,
     card.fields.map((field) => [field.title, field.value, field.short]),
     card.footer,
