@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -98,6 +99,40 @@ function view(connection: Connection, cards: IntegrationCard[]) {
   );
 }
 
+function timeline(connection: Connection, cards: IntegrationCard[]) {
+  return (
+    <CardImageConnection value={{ connection, modal() {} }}>
+      <ChannelTimeline
+        channelId={channelId}
+        page={{
+          posts: [
+            {
+              ...post,
+              userId: "author",
+              createAt: 400,
+              editAt: 0,
+              type: "",
+              rootId: null,
+              message: "Earlier integration",
+              messageSource: null,
+              hashtags: "",
+              isPinned: false,
+              cards,
+            },
+          ],
+          older: { kind: "end" },
+          newer: { kind: "end" },
+          firstInaccessiblePostTime: 0,
+        }}
+        locale="en"
+        timeZone="UTC"
+        offline={false}
+        author={() => ({ name: "Build" })}
+      />
+    </CardImageConnection>
+  );
+}
+
 test("removing an image above the live viewport does not pull the reader off the end", async () => {
   let remove!: (value: null) => void;
   const delayed = new Promise<null>((resolve) => {
@@ -116,35 +151,7 @@ test("removing an image above the live viewport does not pull the reader off the
     },
   );
   const { container } = render(
-    <CardImageConnection value={{ connection, modal() {} }}>
-      <ChannelTimeline
-        channelId={channelId}
-        page={{
-          posts: [
-            {
-              ...post,
-              userId: "author",
-              createAt: 400,
-              editAt: 0,
-              type: "",
-              rootId: null,
-              message: "Earlier integration",
-              messageSource: null,
-              hashtags: "",
-              isPinned: false,
-              cards: [{ ...picture("Report"), footer: "Visible footer" }],
-            },
-          ],
-          older: { kind: "end" },
-          newer: { kind: "end" },
-          firstInaccessiblePostTime: 0,
-        }}
-        locale="en"
-        timeZone="UTC"
-        offline={false}
-        author={() => ({ name: "Build" })}
-      />
-    </CardImageConnection>,
+    timeline(connection, [{ ...picture("Report"), footer: "Visible footer" }]),
   );
   const pane = screen.getByRole("region", { name: "Channel messages" });
   const placeholder = () => container.querySelector(".published-card-image");
@@ -168,6 +175,93 @@ test("removing an image above the live viewport does not pull the reader off the
   expect(placeholder()).toBeNull();
   expect(pane.scrollTop).toBe(772);
 });
+
+test.each([
+  {
+    scene: "one image above reading and one below",
+    firstTop: -340,
+    delta: 328,
+    precedingDelta: 0,
+  },
+  {
+    scene: "both images above reading",
+    firstTop: -740,
+    delta: 656,
+    precedingDelta: 0,
+  },
+  {
+    scene: "an earlier post also shrinks",
+    firstTop: -340,
+    delta: 388,
+    precedingDelta: 60,
+  },
+])(
+  "preserves reading with simultaneous image removals and $scene",
+  async ({ firstTop, delta, precedingDelta }) => {
+    const replies: ((value: null) => void)[] = [];
+    const readFrame = vi.fn(
+      () => new Promise<null>((resolve) => replies.push(resolve)),
+    );
+    const connection = {
+      openCardImageView: vi
+        .fn()
+        .mockResolvedValue({ readFrame, close: vi.fn() }),
+    };
+    let container: HTMLElement | undefined;
+    const numberOfImages = () =>
+      container?.querySelectorAll(".published-card-image").length ?? 2;
+    const removed = (card: Element) =>
+      !card.querySelector(".published-card-image");
+    const start = 1100;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (this.matches(".timeline-scroll"))
+          return new DOMRect(0, 0, 680, 400);
+        const topNow = container?.querySelector(".timeline-scroll")?.scrollTop;
+        const scrolled = (topNow ?? start) - start;
+        const earlier = numberOfImages() === 0 ? precedingDelta : 0;
+        if (this.tagName === "ARTICLE")
+          return new DOMRect(
+            0,
+            -760 - scrolled - earlier,
+            640,
+            1260 - (2 - numberOfImages()) * 328,
+          );
+        const card = this.closest("[data-published-card]");
+        const top =
+          firstTop +
+          (card?.getAttribute("data-published-card") === "1" ? 400 : 0);
+        if (card && this === card)
+          return new DOMRect(0, top - scrolled, 640, removed(card) ? 72 : 400);
+        if (this.matches(".published-card-image"))
+          return new DOMRect(0, top - scrolled, 640, 320);
+        return new DOMRect(0, 0, 680, 400);
+      },
+    );
+    container = render(
+      timeline(connection, [
+        { ...picture("Upper"), footer: "Upper footer" },
+        { ...picture("Lower"), footer: "Lower footer" },
+      ]),
+    ).container;
+    const pane = within(container).getByRole("region", {
+      name: "Channel messages",
+    });
+    Object.defineProperties(pane, {
+      clientHeight: { value: 400 },
+      scrollHeight: { get: () => 2700 - (2 - numberOfImages()) * 328 },
+    });
+    pane.scrollTop = start;
+    fireEvent.scroll(pane);
+    show(true);
+    await waitFor(() => expect(readFrame).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      for (const answer of replies.reverse()) answer(null);
+    });
+    expect(numberOfImages()).toBe(0);
+    expect(pane.scrollTop).toBe(start - delta);
+  },
+);
 
 test("only visible cards open a view, and a reordered snapshot rejects old pixels at the same post version", async () => {
   let deliver!: (frame: ReturnType<typeof sample>) => void;

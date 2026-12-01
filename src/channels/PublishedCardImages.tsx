@@ -301,7 +301,8 @@ export function PublishedCardImage({
   const scroll = useRef<{
     pane: HTMLElement;
     top: number;
-    row: Element | null;
+    row: HTMLElement | null;
+    section: HTMLElement | null;
     before: number;
   } | null>(null);
   const owner = useContext(TimelineLayoutScrollOwner);
@@ -323,22 +324,30 @@ export function PublishedCardImage({
     const deliberate = retry !== retried.current;
     retried.current = retry;
     const commit = (status: ImageState) => {
-      if (large && box.current) {
-        const pane = box.current.closest<HTMLElement>(".timeline-scroll");
+      const image = box.current;
+      if (large && image) {
+        const pane = image.closest<HTMLElement>(".timeline-scroll");
         if (pane) {
           const viewportTop = pane.getBoundingClientRect().top;
-          const old = box.current.getBoundingClientRect();
-          const row = owner ? box.current.closest("[data-post-id]") : null;
-          const bottom = row?.getBoundingClientRect().bottom;
+          const old = image.getBoundingClientRect();
+          const row = owner
+            ? image.closest<HTMLElement>("[data-post-id]")
+            : null;
+          const section =
+            row && image.closest<HTMLElement>("[data-published-card]");
           if (
             old.bottom <= viewportTop &&
-            (!owner || (bottom !== undefined && bottom > viewportTop))
+            (!owner ||
+              (row &&
+                section &&
+                row.getBoundingClientRect().bottom > viewportTop))
           )
             scroll.current = {
               pane,
               top: pane.scrollTop,
               row,
-              before: bottom ?? old.height,
+              section,
+              before: section?.getBoundingClientRect().height ?? old.height,
             };
         }
       }
@@ -372,15 +381,19 @@ export function PublishedCardImage({
   useLayoutEffect(() => {
     const anchor = scroll.current;
     scroll.current = null;
-    if (!anchor?.pane.isConnected || (anchor.row && !anchor.row.isConnected))
+    if (
+      !anchor?.pane.isConnected ||
+      (anchor.section && !anchor.section.isConnected)
+    )
       return;
     const after =
-      anchor.row?.getBoundingClientRect().bottom ??
+      anchor.section?.getBoundingClientRect().height ??
       box.current?.getBoundingClientRect().height ??
       0;
     const delta = after - anchor.before;
     if (!delta) return;
-    if (owner) owner.resizeWithinRow(anchor.pane, anchor.top, delta);
+    if (owner && anchor.row)
+      owner.resizeWithinRow(anchor.pane, anchor.row, anchor.top, delta);
     else anchor.pane.scrollTop += delta;
   });
 

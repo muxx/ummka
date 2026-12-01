@@ -181,6 +181,7 @@ class TimelineScroller extends Component<ScrollProps> {
   private followedEndAt?: number;
   private fittedViewport?: { width: number; height: number };
   private readingPlace?: { top: number; place: TimelinePlace | null };
+  private imageLayout?: { row: HTMLElement; top: number; delta: number };
 
   componentDidMount() {
     const pane = this.pane.current;
@@ -264,19 +265,39 @@ class TimelineScroller extends Component<ScrollProps> {
       // The requested message becomes the reading position even when scrollTop stays put.
       this.readingPlace = this.measureReading(pane);
     },
-    resizeWithinRow: (pane, top, delta) => {
-      const reading = this.readingPlace;
-      if (
-        pane !== this.pane.current ||
-        !reading?.place ||
-        reading.top !== top ||
-        pane.scrollTop !== top ||
-        this.viewportChanged()
-      )
+    resizeWithinRow: (pane, row, top, delta) => {
+      const pending = this.imageLayout;
+      if (pending?.row === row && pending.top === top) {
+        pending.delta += delta;
         return;
-      // Preserve text below an image that changed above the viewport within the first visible row.
-      pane.scrollTop += delta;
-      this.rememberReading(pane);
+      }
+      const layout = { row, top, delta };
+      this.imageLayout = layout;
+      // Image layout effects for one commit share the same reading position.
+      queueMicrotask(() => {
+        if (this.imageLayout !== layout) return;
+        this.imageLayout = undefined;
+        const reading = this.readingPlace;
+        const anchor = reading?.place?.anchors[0];
+        if (
+          !layout.delta ||
+          pane !== this.pane.current ||
+          !anchor ||
+          !pane.contains(row) ||
+          anchor.id !== row.dataset.postId ||
+          reading?.top !== top ||
+          pane.scrollTop !== top ||
+          this.viewportChanged()
+        )
+          return;
+        this.lastCorrection = restoreTimelineAnchor(
+          pane,
+          row,
+          { top, offset: anchor.offset - layout.delta },
+          this.lastCorrection,
+        );
+        this.rememberReading(pane);
+      });
     },
   };
 
