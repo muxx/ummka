@@ -40,6 +40,45 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+test("an open mention follows an independent signed change of owner without a new REST lookup", async () => {
+  const connection = account();
+  const next = {
+    ...member,
+    id: "n".repeat(26),
+    updateAt: 20,
+    nameObservation: "5",
+  };
+  connection.readSavedProfiles.mockResolvedValue(rows);
+  connection.profileReads.mockResolvedValue([member]);
+  const view = renderHook(() =>
+    useWorkspaceProfiles(
+      connection,
+      { ids: [], usernames: [], mentions: ["member"] },
+      true,
+      sessionIssue,
+    ),
+  );
+  await waitFor(() =>
+    expect(view.result.current.mentionUsernames).toEqual({ member: member.id }),
+  );
+  const held = deferred<SavedProfiles>();
+  connection.readSavedProfiles.mockReturnValue(held.promise);
+  act(() => {
+    const read = accountProfilesFor(connection.lifetime).begin([next.id]);
+    read.publish([next.id], () => next, "exact");
+    read.stop();
+  });
+  expect(view.result.current.mentionUsernames).toEqual({});
+  await act(async () =>
+    held.resolve({
+      profiles: { [next.id]: next },
+      usernames: { member: next.id },
+    }),
+  );
+  expect(view.result.current.mentionUsernames).toEqual({ member: next.id });
+  expect(connection.profileReads).toHaveBeenCalledOnce();
+});
+
 test("reconnect drops the previously confirmed mention identity until the current signed lookup validates it", async () => {
   const connection = account();
   connection.readSavedProfiles.mockResolvedValue(rows);

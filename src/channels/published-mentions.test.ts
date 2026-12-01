@@ -174,6 +174,8 @@ test("quoted email local parts do not look up the address domain as a username",
 });
 
 test.each([
+  ['"first @vera"@[192.0.2.1]', '"first @vera"@[192.0.2.1]'],
+  ['"first @vera"@[IPv6:2001:db8::1]', '"first @vera"@[IPv6:2001:db8::1]'],
   ['"first @vera"@example.test', '"first @vera"@example.test'],
   ['"first :wave: @vera"@example.test', '"first :wave: @vera"@example.test'],
   ['"first a@b.test"@example.test', '"first a@b.test"@example.test'],

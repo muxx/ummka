@@ -167,11 +167,18 @@ export function useWorkspaceProfiles(
       };
     }
 
-    function readSavedProfiles(visibleIds: readonly string[]) {
-      return connection.readSavedProfiles({ ids: visibleIds, usernames });
+    let aliasRead = 0;
+    async function readSavedProfiles(visibleIds: readonly string[]) {
+      const order = ++aliasRead;
+      const rows = await connection.readSavedProfiles({
+        ids: visibleIds,
+        usernames,
+      });
+      return { rows, order };
     }
 
-    function publishNames(rows: SavedProfiles) {
+    function publishNames(rows: SavedProfiles, order: number) {
+      if (order !== aliasRead) return;
       const aliases = usernames.flatMap((name) => {
         const match = seen.observed.get(name);
         if (
@@ -194,10 +201,10 @@ export function useWorkspaceProfiles(
     async function load() {
       const savedIds = savedAuthorsPrepared ? [] : ids;
       if (!savedAuthorsPrepared || usernames.length) {
-        const saved = await readSavedProfiles(savedIds);
+        const { rows: saved, order } = await readSavedProfiles(savedIds);
         if (signal.aborted) return;
         read.publish(savedIds, (id) => saved.profiles[id], "saved");
-        publishNames(saved);
+        publishNames(saved, order);
       }
       if (!online) return;
 
@@ -261,7 +268,10 @@ export function useWorkspaceProfiles(
           if (error.ids.length)
             setRefusal({ cycle, keys, ids: new Set(error.ids) });
           for (const name of error.usernames)
-            seen.observed.set(name, { outcome: "refused" });
+            seen.observed.set(name, {
+              outcome: "refused",
+              id: seen.observed.get(name)?.id,
+            });
           if (error.usernames.length) {
             setResult((prior) => ({
               ...observation(),
@@ -274,7 +284,7 @@ export function useWorkspaceProfiles(
       }
       if (!returned && !observedAliases) return;
       stage = "storage";
-      const rows = await readSavedProfiles(ids);
+      const { rows, order } = await readSavedProfiles(ids);
       if (signal.aborted) return;
       // The SQLite echo may contain older fields. It can still supply a
       // newer version written by another process and resolve current aliases.
@@ -285,8 +295,38 @@ export function useWorkspaceProfiles(
         (id) => rows.profiles[id],
         "saved",
       );
-      publishNames(rows);
+      publishNames(rows, order);
     }
+    const unsubscribe = authors.observeConfirmedProfiles({
+      changed(id, profile) {
+        if (!profile?.nameObservation || !names.has(profile.username)) return;
+        if (online && !seen.names.has(profile.username)) return;
+        const previous = seen.observed.get(profile.username);
+        if (!previous?.id || previous.id === id) return;
+        // Exact reads in another view may displace a still-visible name. Drop
+        // the old target while checking the committed SQLite binding.
+        setResult(
+          (current) =>
+            current && {
+              ...current,
+              aliases: current.aliases.filter(
+                (row) => row.username !== profile.username,
+              ),
+            },
+        );
+        void readSavedProfiles([])
+          .then(({ rows, order }) => {
+            if (!signal.aborted) publishNames(rows, order);
+          })
+          .catch((error: unknown) => {
+            if (signal.aborted) return;
+            const issue = workspaceFailure(error, "storage");
+            if (issue === "session" || issue === "unauthorized")
+              sessionIssue(issue);
+          });
+      },
+      close: () => controller.abort(),
+    });
     void load()
       .catch((error) => {
         if (signal.aborted) return;
@@ -306,6 +346,7 @@ export function useWorkspaceProfiles(
       })
       .finally(read.stop);
     return () => {
+      unsubscribe();
       controller.abort();
       read.stop();
     };

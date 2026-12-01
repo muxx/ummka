@@ -130,6 +130,9 @@ export function createWarmAuthorProfiles() {
     observeConfirmedProfiles(observer: ProfileObserver) {
       if (closed) observer.close();
       else profileObservers.add(observer);
+      return () => {
+        profileObservers.delete(observer);
+      };
     },
     select(ids: readonly string[]) {
       let seen = -1;

@@ -77,9 +77,10 @@ const emailDomain =
 const emailLocalPart =
   /(?:[\p{L}\p{N}\p{M}!#$%&'*+/=?^_`{|}~-]+\.)*[\p{L}\p{N}\p{M}!#$%&'*+/=?^_`{|}~-]+$/u;
 const emailQuote = '(?:"|&(?:quot|#0*34|#x0*22);)';
+const addressLiteral = String.raw`\[(?:(?:\d{1,3}\.){3}\d{1,3}|IPv6:[a-f0-9:.]+)\]`;
 const possibleEmailQuote = new RegExp(emailQuote, "iu");
 const quotedEmail = new RegExp(
-  String.raw`${emailQuote}(?:\\[^\r\n]|(?!${emailQuote})[^\\\r\n])*(?:\\)?${emailQuote}@([a-z0-9._-]+(?::[a-z0-9._-]+)?)`,
+  String.raw`${emailQuote}(?:\\[^\r\n]|(?!${emailQuote})[^\\\r\n])*(?:\\)?${emailQuote}@(${addressLiteral}|[a-z0-9._-]+(?::[a-z0-9._-]+)?)`,
   "giu",
 );
 
@@ -191,7 +192,11 @@ function quotedEmailAt(inlines: readonly Token[]) {
     const start = offset + index;
     while (address && start >= address.index + address[0].length)
       address = addresses.next().value;
-    return !!address && start >= address.index && emailDomain.test(address[1]);
+    return (
+      !!address &&
+      start >= address.index &&
+      (address[1].startsWith("[") || emailDomain.test(address[1]))
+    );
   };
 }
 
