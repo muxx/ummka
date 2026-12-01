@@ -3,13 +3,14 @@ import { ProfileCard } from "../channels/ProfileCard.tsx";
 import type { OwnPresence } from "../channels/use-own-presence.ts";
 import { workspaceFailure } from "../channels/workspace-data.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
+import { confirmOwnProfileEdit } from "../mattermost/account-profile-observations.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import type { TeamWorkspace } from "./AccountTeamWindow.tsx";
 import type { EntryLanguage } from "./language.ts";
 import { OwnProfileEditor } from "./OwnProfileEditor.tsx";
 import { OwnProfileHeading } from "./OwnProfileHeading.tsx";
 import { ownProfileCopy } from "./own-profile-copy.ts";
-import type { ConfirmedOwnProfile, OwnProfile } from "./own-profile-edit.ts";
+import type { OwnProfile } from "./own-profile-edit.ts";
 import "./own-profile.css";
 
 type Known = Pick<OwnProfile, "username" | "values">;
@@ -50,7 +51,6 @@ export function OwnProfileWindow({
   back,
   close,
   editorOnly = false,
-  onSaved,
 }: {
   workspace: TeamWorkspace;
   cached?: ChannelProfile;
@@ -59,7 +59,6 @@ export function OwnProfileWindow({
   back: () => void;
   close: () => void;
   editorOnly?: boolean;
-  onSaved?: (profile: ConfirmedOwnProfile) => void;
 }) {
   const { connection, online, userId, sessionIssue, policy } = workspace;
   const { server } = policy;
@@ -154,7 +153,7 @@ export function OwnProfileWindow({
         saved={(next) => {
           setLatest(next);
           setConfirmed(true);
-          onSaved?.(next);
+          confirmOwnProfileEdit(connection.lifetime, userId, next);
           returnToProfile();
         }}
         close={returnToProfile}

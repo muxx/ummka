@@ -102,6 +102,7 @@ function fixture(
   const write = vi.fn<Connection["patchOwnProfileFields"]>();
   const connection = {
     rid: 1,
+    lifetime: new AbortController().signal,
     readOwnProfileEditability: read,
     patchOwnProfileFields: write,
   } as unknown as Connection;
@@ -345,6 +346,7 @@ test("closing or replacing the signed scope prevents a late PATCH from updating 
   f.show({
     connection: {
       rid: 2,
+      lifetime: new AbortController().signal,
       readOwnProfileEditability: async () => ({
         ...initial,
         values: { ...initial.values, lastName: "North" },
@@ -437,6 +439,7 @@ test.each([
     .mockReturnValue(refresh);
   const connection = {
     rid: 1,
+    lifetime: new AbortController().signal,
     readWorkspaceSettings: settings,
     refreshWorkspaceServerPolicy: refreshSettings,
     subscribeToWorkspacePreferences: () => () => {},

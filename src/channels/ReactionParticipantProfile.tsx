@@ -12,7 +12,6 @@ import { createPortal } from "react-dom";
 import type { EntryLanguage } from "../entry/language.ts";
 import { OwnProfileWindow } from "../entry/OwnProfileWindow.tsx";
 import { ownProfileCopy } from "../entry/own-profile-copy.ts";
-import type { ProfileValues } from "../entry/own-profile-edit.ts";
 import { teammateName } from "../mattermost/channel-profiles.ts";
 import { ProfileCard, ProfileCardSettings } from "./ProfileCard.tsx";
 import { startConversationCopy } from "./start-conversation-copy.ts";
@@ -98,11 +97,6 @@ export function ReactionParticipantProfile({
   const retryButton = useRef<HTMLButtonElement>(null);
   const focusAfterRead = useRef<"heading" | "message">(undefined);
   const [observation, setObservation] = useState<Observation>();
-  const [editResult, setEditResult] = useState<{
-    observation: Observation;
-    updateAt: number | null;
-    values: ProfileValues;
-  }>();
   const onlineAtOpen = useEffectEvent(() => online);
   useLayoutEffect(() => {
     const source = new AbortController();
@@ -147,26 +141,7 @@ export function ReactionParticipantProfile({
     return () => window.clearTimeout(timer);
   }, [profile.status]);
 
-  const current = profile.value;
-  const edited =
-    self &&
-    editResult &&
-    editResult.observation === observation &&
-    current &&
-    (current.updateAt === null ||
-      (editResult.updateAt !== null && current.updateAt <= editResult.updateAt))
-      ? editResult.values
-      : null;
-  const person =
-    current && edited
-      ? {
-          ...current,
-          firstName: edited.firstName ?? current.firstName,
-          lastName: edited.lastName ?? current.lastName,
-          nickname: edited.nickname ?? current.nickname,
-          position: edited.position ?? current.position,
-        }
-      : current;
+  const person = profile.value;
   const denied = profileUnavailable(profile);
   const [unavailableVisit, setUnavailableVisit] = useState<Observation>();
   const unavailable =
@@ -196,8 +171,7 @@ export function ReactionParticipantProfile({
       setRetrying(false);
     }
   }
-  const failed =
-    !edited && (profile.status === "storage" || profile.status === "network");
+  const failed = profile.status === "storage" || profile.status === "network";
   const name =
     person && !unavailable
       ? teammateName(person, destination.format)
@@ -229,7 +203,7 @@ export function ReactionParticipantProfile({
   const note =
     !name && !unavailable && !online
       ? text.offlineHint
-      : name && !edited && slow && profile.status === "refreshing"
+      : name && slow && profile.status === "refreshing"
         ? text.refreshing
         : "";
   const recipient = useRecipientConversationOpening({
@@ -341,14 +315,6 @@ export function ReactionParticipantProfile({
             cached={person}
             language={language}
             editorOnly
-            onSaved={({ updateAt, values }) => {
-              if (observation)
-                setEditResult({
-                  observation,
-                  updateAt: updateAt ?? current?.updateAt ?? null,
-                  values,
-                });
-            }}
             back={() => {
               afterEditing.current = true;
               setEditing(false);

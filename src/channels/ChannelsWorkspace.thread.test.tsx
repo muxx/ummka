@@ -2252,7 +2252,9 @@ test.each(["write", "check"] as const)(
         firstName: "Taylor",
         updateAt: 200,
       });
-    fireEvent.click(await screen.findByRole("button", { name: /Morgan/u }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^@(Morgan|Taylor)$/u }),
+    );
     const card = within(await screen.findByRole("dialog", { name: "Profile" }));
     const edit = card.getByRole("button", { name: "Edit profile" });
     await card.findByRole("heading", { name: "Morgan" });
@@ -2275,6 +2277,19 @@ test.each(["write", "check"] as const)(
     expect(document.activeElement).toBe(edit);
     await act(async () => held.resolve(own));
     expect(card.getByRole("heading", { name: "Taylor" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+    const reopen = deferred<typeof own>();
+    account.refreshVisiblePerson.mockReturnValueOnce(reopen.promise);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^@(Morgan|Taylor)$/u }),
+    );
+    const reopened = within(
+      await screen.findByRole("dialog", { name: "Profile" }),
+    );
+    expect(reopened.getByRole("heading", { name: "Taylor" })).toBeTruthy();
+    await act(async () => reopen.resolve(own));
+    expect(reopened.getByRole("heading", { name: "Taylor" })).toBeTruthy();
     const newer = accountProfilesFor(account.lifetime).begin([own.id]);
     act(() =>
       newer.publish(
@@ -2284,8 +2299,8 @@ test.each(["write", "check"] as const)(
       ),
     );
     newer.stop();
-    expect(card.getByRole("heading", { name: "Casey" })).toBeTruthy();
-    expect(account.refreshVisiblePerson).toHaveBeenCalledOnce();
+    expect(reopened.getByRole("heading", { name: "Casey" })).toBeTruthy();
+    expect(account.refreshVisiblePerson).toHaveBeenCalledTimes(2);
     expect(account.readOwnProfileEditability).toHaveBeenCalledTimes(
       confirmation === "check" ? 2 : 1,
     );

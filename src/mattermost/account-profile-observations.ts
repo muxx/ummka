@@ -1,4 +1,6 @@
+import type { PatchUserRequest } from "../../vendor/mattermost/index.js";
 import type { ChannelProfile } from "./channel-profiles.ts";
+import { isMattermostTime } from "./model-fields.ts";
 
 const accounts = new WeakMap<
   AbortSignal,
@@ -14,6 +16,37 @@ export function accountProfilesFor(lifetime: AbortSignal) {
     else lifetime.addEventListener("abort", authors.close, { once: true });
   }
   return authors;
+}
+
+export function confirmOwnProfileEdit(
+  lifetime: AbortSignal,
+  id: string,
+  {
+    updateAt,
+    values,
+  }: {
+    updateAt?: number;
+    values: Record<keyof PatchUserRequest, string | null>;
+  },
+) {
+  if (!isMattermostTime(updateAt, 1) || lifetime.aborted) return;
+  const profiles = accountProfilesFor(lifetime);
+  const prior = profiles.select([id])().get(id);
+  if (!prior || prior.deleteAt || (prior.updateAt ?? 0) > updateAt) return;
+  const confirmed = {
+    ...prior,
+    updateAt,
+    firstName: values.firstName ?? prior.firstName,
+    lastName: values.lastName ?? prior.lastName,
+    nickname: values.nickname ?? prior.nickname,
+    position: values.position ?? prior.position,
+  };
+  const receipt = profiles.begin([id]);
+  try {
+    receipt.publish([id], () => confirmed, "exact");
+  } finally {
+    receipt.stop();
+  }
 }
 
 // Two 60-post channel pages and two retained 120-reply thread windows.
