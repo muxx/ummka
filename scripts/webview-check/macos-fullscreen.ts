@@ -12,6 +12,8 @@ import {
   stopMacFixtureBundle,
 } from "./macos-links.ts";
 
+import { checkWebviewFailure } from "./webview-receipt.ts";
+
 const exec = promisify(execFile);
 
 export const fullscreenPointerSteps = [
@@ -23,6 +25,15 @@ export const fullscreenPointerSteps = [
 type FullscreenPointerStep = (typeof fullscreenPointerSteps)[number];
 
 export type FullscreenPointer = (step: FullscreenPointerStep) => Promise<void>;
+
+export function fullscreenReceipt(output: string) {
+  // LaunchServices can still be writing the terminal line.
+  const records = output.slice(0, output.lastIndexOf("\n") + 1);
+  checkWebviewFailure(records);
+  return records
+    .split(/\r?\n/u)
+    .includes("UMMKA_WEBVIEW_CHECK fullscreen-chrome");
+}
 
 async function prepareFullscreenPointer(directory: string) {
   const tool = join(directory, "fullscreen-pointer");
@@ -162,22 +173,12 @@ export async function checkMacFullscreen(
     let lastStep: string | undefined;
     while (Date.now() < deadline) {
       interrupted.signal.throwIfAborted();
-      const output = (await readFile(stdout, "utf8")).split("\n");
+      const output = await readFile(stdout, "utf8");
       lastStep = output
+        .split("\n")
         .filter((line) => line.startsWith("UMMKA_WEBVIEW_STEP "))
         .at(-1);
-      if (output.includes("UMMKA_WEBVIEW_CHECK FAIL")) {
-        const trace = (await readFile(stderr, "utf8")).match(
-          /^WebView check stopped at (fail=.*)$/mu,
-        );
-        const failure = new URLSearchParams(trace?.[1])
-          .get("fail")
-          ?.split("\n")[0];
-        throw Error(
-          failure ?? `Fullscreen fixture failed after ${lastStep ?? "launch"}`,
-        );
-      }
-      if (output.includes("UMMKA_WEBVIEW_CHECK fullscreen-chrome")) {
+      if (fullscreenReceipt(output)) {
         assert(driver, "No native fullscreen input was delivered");
         driver.verify();
         console.log(

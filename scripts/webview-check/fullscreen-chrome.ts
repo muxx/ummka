@@ -29,7 +29,7 @@ export async function checkFullscreenChrome(
       "read_desktop_window_chrome",
     );
   const searchBox = () => JSON.stringify(search.getBoundingClientRect());
-  const visual = (expected: ChromeMode, width?: number) =>
+  const visual = (expected: ChromeMode, width?: number, scrollTop?: number) =>
     waitFor(
       async () => {
         const state = await snapshot();
@@ -64,6 +64,10 @@ export async function checkFullscreenChrome(
           )
             throw Error("The fullscreen lockup did not paint at 74 × 22");
         }
+        if (scrollTop !== undefined && Math.abs(pane.scrollTop - scrollTop) > 1)
+          throw Error(
+            `Fullscreen exit changed the windowed scroll position at ${innerWidth}px (${scrollTop} → ${pane.scrollTop})`,
+          );
         if (
           document.activeElement !== search ||
           Math.abs(readingOffset() - offset) > 1
@@ -94,6 +98,7 @@ export async function checkFullscreenChrome(
         });
       }
       const originalScroll = pane.scrollTop;
+      const originalWidth = innerWidth;
       const transition = async (
         label: string,
         mode: ChromeMode,
@@ -103,7 +108,8 @@ export async function checkFullscreenChrome(
           await action();
           const next = await visual(
             mode,
-            mode === "windowed" ? expectedWidth : undefined,
+            mode === "windowed" ? originalWidth : undefined,
+            mode === "windowed" ? originalScroll : undefined,
           );
           if (next <= revision) throw Error(`AppKit did not publish ${mode}`);
           revision = next;
@@ -123,8 +129,6 @@ export async function checkFullscreenChrome(
       if (searchBox() !== layout || pane.scrollTop !== fullscreenScroll)
         throw Error("Hiding the system buttons moved Search or changed scroll");
       await transition("exit", "windowed", () => window.setFullscreen(false));
-      if (Math.abs(pane.scrollTop - originalScroll) > 1)
-        throw Error("Fullscreen exit changed the windowed scroll position");
     }
   } finally {
     try {

@@ -12,39 +12,37 @@ import { fixtureDeadline, fixtureStep } from "./fixture-step.ts";
 import { systemRequestChannel } from "./link-examples.ts";
 import { isGitHubHostedMac, watchWebviewSteps } from "./macos.ts";
 
+import { fullscreenReceipt } from "./macos-fullscreen.ts";
 import { matchMacLinkTrace } from "./macos-links.ts";
-import { checkSystemLinkReceipt } from "./system-link-receipt.ts";
+import { checkWebviewFailure } from "./webview-receipt.ts";
 
 test("system link failure carries its diagnostic in the first terminal record", () => {
   for (const prefix of ["", "I RustStdoutStderr: "]) {
     const record = prefix + "UMMKA_WEBVIEW_CHECK ";
     assert.throws(
       () =>
-        checkSystemLinkReceipt(
+        checkWebviewFailure(
           record + "FAIL: WebView check stopped at fail=system-channels-link\n",
         ),
       { message: "system-channels-link" },
     );
-    assert.doesNotThrow(() => checkSystemLinkReceipt(record + "PASS\n"));
+    assert.doesNotThrow(() => checkWebviewFailure(record + "PASS\n"));
     for (const result of ["missing result", "unknown-stage", "fail="]) {
       const message = `WebView check stopped at ${result}`;
-      assert.throws(
-        () => checkSystemLinkReceipt(`${record}FAIL: ${message}\n`),
-        {
-          message,
-        },
-      );
+      assert.throws(() => checkWebviewFailure(`${record}FAIL: ${message}\n`), {
+        message,
+      });
     }
     assert.throws(
       () =>
-        checkSystemLinkReceipt(
+        checkWebviewFailure(
           record + "FAIL: Could not report rejected link state: closed\n",
         ),
       { message: "Could not report rejected link state: closed" },
     );
     assert.throws(
       () =>
-        checkSystemLinkReceipt(
+        checkWebviewFailure(
           record +
             "FAIL: WebView check stopped at fail=system-post-flow%20missing%20row\n",
         ),
@@ -75,6 +73,19 @@ test("LaunchServices waits for complete stdout records while the fixture is writ
     () => matchMacLinkTrace(prior + prefix + detail + "\r\n", pattern, 2),
     { message: "system-post-flow missing row" },
   );
+});
+
+test("fullscreen reads the failure and waits for a complete terminal record", () => {
+  const prior = "UMMKA_WEBVIEW_STEP completed fullscreen-exit-light\n";
+  const failed =
+    "UMMKA_WEBVIEW_CHECK FAIL: WebView check stopped at fail=scroll%20moved";
+  const passed = "UMMKA_WEBVIEW_CHECK fullscreen-chrome";
+  assert.equal(fullscreenReceipt(prior + failed), false);
+  assert.throws(() => fullscreenReceipt(`${prior}${failed}\n`), {
+    message: "scroll moved",
+  });
+  assert.equal(fullscreenReceipt(prior + passed), false);
+  assert.equal(fullscreenReceipt(`${prior}${passed}\n`), true);
 });
 
 test("interactive presentations require a GitHub-hosted Mac", () => {

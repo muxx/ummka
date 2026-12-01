@@ -19,7 +19,7 @@ import {
   warmLink,
 } from "./link-examples.ts";
 import type { KeyDriver } from "./macos.ts";
-import { checkSystemLinkReceipt } from "./system-link-receipt.ts";
+import { checkWebviewFailure } from "./webview-receipt.ts";
 
 const exec = promisify(execFile);
 
@@ -30,7 +30,7 @@ export function matchMacLinkTrace(
 ) {
   // LaunchServices appends to a live file. An incomplete PID or failure reason may look valid.
   const records = output.slice(0, output.lastIndexOf("\n") + 1);
-  checkSystemLinkReceipt(records);
+  checkWebviewFailure(records);
   return [...records.matchAll(matches)][occurrence - 1];
 }
 
