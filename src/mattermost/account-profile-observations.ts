@@ -75,6 +75,14 @@ function withOwnEdits(profile: ChannelProfile, edits: OwnProfileEdits) {
   return edited;
 }
 
+function ownEditsAfter(edits: OwnProfileEdits | undefined, order: number) {
+  if (!edits) return;
+  const remaining = new Map(
+    [...edits].filter(([, edit]) => edit.order > order),
+  );
+  return remaining.size ? remaining : undefined;
+}
+
 function wholeProfileOrder(profile: ChannelProfile | undefined) {
   return BigInt(profile?.nameObservation ?? "0");
 }
@@ -115,6 +123,7 @@ export function createWarmAuthorProfiles() {
     partial: ReturnType<typeof eligibleProfiles>;
     visible: ReturnType<typeof eligibleProfiles>;
     deniedThrough: Map<string, bigint>;
+    ownEdits?: Map<string, OwnProfileEdits>;
   }>();
   const profileObservers = new Set<ProfileObserver>();
   let revision = 0;
@@ -198,19 +207,32 @@ export function createWarmAuthorProfiles() {
     confirmOwnEdit(id: string, { updateAt, values }: OwnProfileEdit) {
       const prior = rows.get(id);
       if (
-        !prior?.profile ||
-        prior.profile.deleteAt ||
+        closed ||
+        prior?.profile === null ||
+        prior?.profile.deleteAt ||
         !isMattermostTime(updateAt, 1) ||
         Object.values(values).every((value) => value === null)
       )
         return;
       // A receipt confirms the edited fields, leaving pending visibility checks live.
       const order = ++observationOrder;
-      const ownEdits = new Map(prior.ownEdits);
+      const newEdits: OwnProfileEdits = new Map();
       for (const field of Object.keys(values) as (keyof PatchUserRequest)[]) {
         const value = values[field];
-        if (value !== null) ownEdits.set(field, { value, updateAt, order });
+        if (value !== null) newEdits.set(field, { value, updateAt, order });
       }
+      if (!prior?.profile || observed(id)?.updateAt == null) {
+        // A PATCH cannot confirm a profile. Its fields can join an eligible signed read in flight.
+        for (const pending of reads) {
+          if (!pending.server.has(id) || pending.deniedThrough.get(id))
+            continue;
+          pending.ownEdits ??= new Map();
+          const buffered = pending.ownEdits;
+          buffered.set(id, new Map([...(buffered.get(id) ?? []), ...newEdits]));
+        }
+        return;
+      }
+      const ownEdits = new Map([...(prior.ownEdits ?? []), ...newEdits]);
       rows.set(id, {
         ...prior,
         ownEdits,
@@ -226,6 +248,7 @@ export function createWarmAuthorProfiles() {
         partial: eligibleProfiles(ids),
         visible: eligibleProfiles(ids),
         deniedThrough: new Map<string, bigint>(),
+        ownEdits: undefined as Map<string, OwnProfileEdits> | undefined,
       };
       const granted = new Map<string, bigint>();
       if (!closed) reads.add(pending);
@@ -242,8 +265,10 @@ export function createWarmAuthorProfiles() {
               if (
                 active.visible.has(id) &&
                 order > (active.deniedThrough.get(id) ?? 0n)
-              )
+              ) {
                 active.deniedThrough.set(id, order);
+                active.ownEdits?.delete(id);
+              }
             }
           }
         },
@@ -343,12 +368,15 @@ export function createWarmAuthorProfiles() {
             if (candidate) {
               const verifiedBy = prior?.verifiedBy ?? new WeakSet<object>();
               let ownEdits = candidate.deleteAt ? undefined : prior?.ownEdits;
-              if (ownEdits && lane === "server") {
+              if (lane === "server") {
                 // A complete signed read can replace fields edited before it began.
-                ownEdits = new Map(
-                  [...ownEdits].filter(([, edit]) => edit.order > readOrder),
-                );
-                if (!ownEdits.size) ownEdits = undefined;
+                const buffered = candidate.deleteAt
+                  ? undefined
+                  : pending.ownEdits?.get(id);
+                if (buffered)
+                  ownEdits = new Map([...buffered, ...(ownEdits ?? [])]);
+                ownEdits = ownEditsAfter(ownEdits, readOrder);
+                pending.ownEdits?.delete(id);
               }
               next = {
                 profile: ownEdits
@@ -361,8 +389,10 @@ export function createWarmAuthorProfiles() {
                 deniedThrough: denial,
               };
               if (receipt) verifiedBy.add(receipt);
-            } else if (lane === "server" || previousState?.profile === null)
+            } else if (lane === "server" || previousState?.profile === null) {
               next = { profile: null, deniedThrough: denial };
+              for (const active of reads) active.ownEdits?.delete(id);
+            }
             rows.delete(id);
             if (next !== undefined) rows.set(id, next);
             if (
@@ -390,6 +420,14 @@ export function createWarmAuthorProfiles() {
               // A versionless observation orders other partial projections,
               // but cannot consume an earlier full profile or refusal.
               if (lane === "server" || !found) earlier.server.delete(id);
+              if (found && lane === "server" && earlier.ownEdits) {
+                const remaining = ownEditsAfter(
+                  earlier.ownEdits.get(id),
+                  readOrder,
+                );
+                if (remaining) earlier.ownEdits.set(id, remaining);
+                else earlier.ownEdits.delete(id);
+              }
               if (lane !== "saved" || !found) earlier.partial.delete(id);
             }
           }
@@ -397,6 +435,7 @@ export function createWarmAuthorProfiles() {
           if (replaced || evicted) changed();
         },
         stop() {
+          pending.ownEdits?.clear();
           reads.delete(pending);
         },
       };
@@ -404,6 +443,7 @@ export function createWarmAuthorProfiles() {
     close() {
       if (closed) return;
       closed = true;
+      for (const pending of reads) pending.ownEdits?.clear();
       reads.clear();
       rows.clear();
       active.clear();

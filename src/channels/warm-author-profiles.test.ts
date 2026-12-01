@@ -320,3 +320,51 @@ test("a confirmed own edit cannot restore a denied or retired profile", () => {
   expect(retired.select([a.id])().get(a.id)).toBeNull();
   expect(active.select([a.id])().get(a.id)).toBe(a);
 });
+
+test.each(["partial", "refused", "superseded", "stopped", "closed"])(
+  "a cold own edit only bridges an active complete signed read (%s)",
+  (outcome) => {
+    const scope = new AbortController();
+    const store = accountProfilesFor(scope.signal);
+    const pending = store.begin([a.id]);
+    const values = {
+      firstName: "Edited",
+      lastName: null,
+      nickname: null,
+      position: null,
+    };
+    const full = {
+      ...a,
+      firstName: "Server",
+      updateAt: 10,
+      nameObservation: "3",
+    };
+    if (outcome === "partial")
+      pending.publish([a.id], () => ({ ...a, firstName: "Partial" }), "server");
+
+    confirmOwnProfileEdit(scope.signal, a.id, { updateAt: 20, values });
+    expect(store.confirmed(a.id)).toBeNull();
+
+    if (outcome === "refused") {
+      pending.observeVisibility({
+        [a.id]: { deniedThrough: "2", grantedThrough: "3" },
+      });
+    } else if (outcome === "superseded") {
+      const later = store.begin([a.id]);
+      later.publish([a.id], () => ({ ...full, nameObservation: "2" }), "exact");
+      later.stop();
+    } else if (outcome === "stopped") {
+      pending.stop();
+      const later = store.begin([a.id]);
+      later.publish([a.id], () => full, "exact");
+      later.stop();
+    } else if (outcome === "closed") {
+      scope.abort();
+    }
+    pending.publish([a.id], () => full, "exact");
+    pending.stop();
+    expect(store.confirmed(a.id)?.firstName ?? null).toBe(
+      outcome === "partial" ? "Edited" : outcome === "closed" ? null : "Server",
+    );
+  },
+);
