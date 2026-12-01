@@ -1,7 +1,13 @@
 import { type ComponentProps, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { observeKeyboardNavigation } from "../../src/appearance/keyboard-navigation.ts";
 import { applyPalette, resolvePalette } from "../../src/appearance/palette.ts";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
+import { DisplayPreferences } from "../../src/channels/display-preferences.ts";
+import {
+  PostActionScope,
+  usePostActionScope,
+} from "../../src/channels/post-action-scope.ts";
 import { ThreadPane } from "../../src/channels/ThreadPane.tsx";
 import {
   PublishedReactions,
@@ -9,12 +15,20 @@ import {
 } from "../../src/channels/use-published-reactions.ts";
 import type { WorkspaceConnection } from "../../src/channels/use-workspace-read.ts";
 import type { LocalPost } from "../../src/mattermost/local-history.ts";
+import { sidebarPreferences } from "../../src/mattermost/workspace-preferences.ts";
 import "../../src/appearance/base.css";
 
 const userId = "a".repeat(26);
 const authorId = "b".repeat(26);
 const channelId = "c".repeat(26);
 const postId = "d".repeat(26);
+const customId = "e".repeat(26);
+const customImage = new Blob(
+  [
+    '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="24"><rect width="48" height="24" fill="teal"/></svg>',
+  ],
+  { type: "image/svg+xml" },
+);
 const createAt = Date.UTC(2026, 10, 30, 12);
 const title = "Release readiness and test assignments";
 const post = {
@@ -30,6 +44,9 @@ const post = {
   message: title,
   messageSource: null,
   rootId: null,
+  fromWebhook: false,
+  displayPriority: "standard",
+  aiAttribution: { kind: "none" },
   reactions: [
     {
       channelId,
@@ -53,6 +70,14 @@ const post = {
     },
   ],
 } satisfies LocalPost;
+const continuation: LocalPost = {
+  ...post,
+  id: "f".repeat(26),
+  createAt: createAt + 1_000,
+  updateAt: createAt + 1_000,
+  message: "Following up on the same release.",
+  reactions: [],
+};
 const noChange = () => {};
 // Only account data is synthetic. Opening the reply uses the production
 // ChannelTimeline control and ThreadPane loading and rendering path.
@@ -78,13 +103,22 @@ const fixtureAccount: Partial<WorkspaceConnection> = {
     replies: [],
     next: null,
   }),
-  readRecentEmoji: async () => [],
+  readRecentEmoji: async () => [
+    { kind: "standard", name: "eyes" },
+    { kind: "custom", name: "aurora", id: customId },
+    { kind: "standard", name: "wave" },
+  ],
+  readCustomEmojiImage: async () =>
+    ({ kind: "found", image: customImage }) as const,
+  getSavedPostPresentation: () => "unsaved",
+  subscribeToSavedPostState: () => noChange,
 };
 const account = fixtureAccount as WorkspaceConnection;
+const display = sidebarPreferences(userId, []).display;
 const author = () => ({ name: "Fixture author" });
 const end = { kind: "end" as const };
 const page = {
-  posts: [post],
+  posts: [continuation, post],
   older: end,
   newer: end,
   firstInaccessiblePostTime: 0,
@@ -117,43 +151,59 @@ function Fixture() {
     },
     sessionIssue: noChange,
   });
+  const actions = usePostActionScope(
+    channelId,
+    "https://example.test",
+    "fixture",
+    userId,
+    "en",
+    true,
+    account,
+    true,
+    noChange,
+    noChange,
+  );
   return (
-    <PublishedReactions value={reactions}>
-      <main
-        style={{
-          display: "grid",
-          gridTemplateColumns: "minmax(0, 3fr) minmax(0, 2fr)",
-          height: "100vh",
-        }}
-      >
-        <ChannelTimeline
-          channelId={channelId}
-          page={page}
-          locale="en"
-          offline={false}
-          author={author}
-          onOpenThread={openThread}
-        />
-        {root && (
-          <ThreadPane
-            connection={account}
-            userId={userId}
-            post={root}
-            collapsedThreads={false}
-            teamId=""
-            controlsHost={null}
-            confirmFollowing={noChange}
-            locale="en"
-            online
-            author={author}
-            nameFormat="username"
-            sessionIssue={noChange}
-            eventReader={eventReader}
-            renderComposer={() => null}
-          />
-        )}
-      </main>
-    </PublishedReactions>
+    <DisplayPreferences value={display}>
+      <PublishedReactions value={reactions}>
+        <PostActionScope value={actions}>
+          <main
+            style={{
+              display: "grid",
+              gridTemplateColumns: "minmax(0, 3fr) minmax(0, 2fr)",
+              height: "100vh",
+            }}
+          >
+            <ChannelTimeline
+              channelId={channelId}
+              page={page}
+              locale="en"
+              offline={false}
+              author={author}
+              onOpenThread={openThread}
+            />
+            {root && (
+              <ThreadPane
+                connection={account}
+                userId={userId}
+                post={root}
+                collapsedThreads={false}
+                teamId=""
+                controlsHost={null}
+                confirmFollowing={noChange}
+                locale="en"
+                online
+                author={author}
+                nameFormat="username"
+                sessionIssue={noChange}
+                eventReader={eventReader}
+                renderComposer={() => null}
+              />
+            )}
+          </main>
+        </PostActionScope>
+      </PublishedReactions>
+    </DisplayPreferences>
   );
 }
 
@@ -162,6 +212,7 @@ const mode =
     ? "dark"
     : "light";
 applyPalette(document.documentElement, mode, resolvePalette(mode));
+observeKeyboardNavigation(window);
 const mount = document.getElementById("root");
 if (!mount) throw Error("Missing browser fixture mount");
 createRoot(mount).render(<Fixture />);
