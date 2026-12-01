@@ -1,6 +1,10 @@
-import type { CardExcerptSource } from "../mattermost/integration-cards.ts";
+import type {
+  CardExcerptSource,
+  IntegrationCard,
+} from "../mattermost/integration-cards.ts";
 import {
   hasPublishedMessage,
+  publishedInlineText,
   publishedPostDocument,
 } from "./published-post-document.ts";
 import {
@@ -14,16 +18,24 @@ type Inline = Extract<
   { kind: "paragraph" }
 >["children"][number];
 
-function hasImage(node: Inline): boolean {
+function hasInlineStructure(node: Inline): boolean {
   return (
+    node.kind === "code" ||
     node.kind === "imageDescription" ||
-    ("children" in node && node.children.some(hasImage))
+    ("children" in node && node.children.some(hasInlineStructure))
+  );
+}
+
+export function hasVisibleParagraph(children: readonly Inline[]) {
+  return (
+    children.some(hasInlineStructure) ||
+    Boolean(publishedInlineText(children).trim())
   );
 }
 
 function hasNonTextContent(block: Document[number]): boolean {
   if (block.kind === "quote") return block.blocks.some(hasNonTextContent);
-  if ("children" in block) return block.children.some(hasImage);
+  if ("children" in block) return block.children.some(hasInlineStructure);
   return (
     block.kind === "list" || block.kind === "rule" || block.kind === "table"
   );
@@ -33,6 +45,26 @@ const cardBodies = new WeakMap<
   CardExcerptSource,
   { blocks: Document; excerpt: string; visible: boolean }
 >();
+
+export function integrationCardFields(card: IntegrationCard) {
+  const fields = card.fields
+    .filter((field) => field.title?.trim() || field.value?.trim())
+    .map((field) => ({
+      title: field.title ?? "",
+      blocks: field.value
+        ? publishedPostDocument({ message: field.value })
+        : [],
+      short: field.short,
+      paired: false,
+    }));
+  for (let i = 0; i + 1 < fields.length; i++) {
+    if (fields[i].short && fields[i + 1].short) {
+      fields[i].paired = true;
+      fields[++i].paired = true;
+    }
+  }
+  return fields;
+}
 
 export function integrationCardTitle(card: CardExcerptSource) {
   return card.title?.trim() ?? "";

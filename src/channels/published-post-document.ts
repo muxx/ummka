@@ -55,10 +55,10 @@ function appendText(nodes: PublishedInline[], text: string) {
   else nodes.push({ kind: "text", text });
 }
 
-function plainText(nodes: PublishedInline[]): string {
+export function publishedInlineText(nodes: readonly PublishedInline[]): string {
   return nodes
     .map((node) => {
-      if ("children" in node) return plainText(node.children);
+      if ("children" in node) return publishedInlineText(node.children);
       return node.kind === "lineBreak" ? "\n" : node.text;
     })
     .join("");
@@ -285,7 +285,7 @@ function inline(
         nodes.push({
           kind: "imageDescription",
           target: linked ? null : publishedLinkTarget(token.href),
-          text: plainText(inline(token.tokens, true)),
+          text: publishedInlineText(inline(token.tokens, true)),
         });
         break;
       case "checkbox":

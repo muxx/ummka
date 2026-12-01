@@ -1,10 +1,18 @@
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
+import { publishedPostSummary } from "./published-post-summary.ts";
 import {
   capturePublishedReadingOrigin,
   publishedOriginLink,
@@ -43,6 +51,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+test("nonempty introduction keeps its authored leading indentation", () => {
+  const { container } = render(
+    <PublishedPostCards
+      cards={[{ pretext: "    Example code", fields: [] }]}
+      locale={locale}
+      authorName={authorName}
+    />,
+  );
+  expect(
+    container.querySelector(".published-card-pretext pre code")?.textContent,
+  ).toContain("Example code");
+});
+
 test("ordinary messages keep their text nodes without card measurement spans", () => {
   const { container } = render(
     <PublishedPostBody
@@ -60,6 +81,112 @@ test("ordinary messages keep their text nodes without card measurement spans", (
     Node.TEXT_NODE,
   );
   expect(container.querySelector("[data-card-text-fragment]")).toBeNull();
+});
+
+test.each([false, true])(
+  "renders the Markdown introduction of both cards in thread=%s",
+  async (inThread) => {
+    const open = vi.fn();
+    const cards: IntegrationCard[] = [
+      {
+        pretext: `*Staging* **verified** :+1: [Build log](${url})`,
+        title: "Report title",
+        authorName: "*CI Bot*",
+        fields: [{ title: "**Platform**", value: "*Android*", short: false }],
+        text: "**Existing body**",
+      },
+      { pretext: "**Introduction without a framed card**", fields: [] },
+      { pretext: "  \n ", fields: [] },
+      { pretext: "\u00a0", fields: [] },
+      { pretext: "&nbsp;", fields: [] },
+      { authorName: "Second bot", pretext: "&#32;", fields: [] },
+    ];
+    const { container } = render(
+      <PublishedLinkNavigation value={{ serverUrl, open }}>
+        <PublishedPostCards
+          cards={cards}
+          locale={locale}
+          authorName={authorName}
+          inThread={inThread}
+        />
+      </PublishedLinkNavigation>,
+    );
+    const introductions = Array.from(
+      container.querySelectorAll<HTMLElement>(".published-card-pretext"),
+    );
+    expect(introductions).toHaveLength(2);
+    expect(introductions[0].querySelector("em")?.textContent).toBe("Staging");
+    expect(introductions[0].querySelector("strong")?.textContent).toBe(
+      "verified",
+    );
+    await waitFor(() => expect(introductions[0].textContent).toContain("👍"));
+    const link = within(introductions[0]).getByRole("link", {
+      name: "Build log",
+    });
+    await userEvent.click(link);
+    expect(open).toHaveBeenCalledExactlyOnceWith(url, link);
+    expect(introductions[1].querySelector("strong")?.textContent).toBe(
+      "Introduction without a framed card",
+    );
+    expect(introductions[1].closest("[data-published-card]")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Report title" })).toBeTruthy();
+    expect(screen.getByText("*CI Bot*")).toBeTruthy();
+    expect(screen.getByText("Second bot")).toBeTruthy();
+    expect(screen.getByText("**Platform**")).toBeTruthy();
+    expect(screen.getByText("Android").tagName).toBe("EM");
+    expect(screen.getByText("Existing body").closest("strong")).toBeTruthy();
+    expect(publishedPostSummary({ cards })).toBe("Report title");
+    expect(publishedPostSummary({ cards: cards.slice(1) })).toBeUndefined();
+  },
+);
+
+test.each([false, true])(
+  "image-only introductions keep the message link in thread=%s",
+  (inThread) => {
+    const message = `![](${url})`;
+    render(
+      <PublishedLinkNavigation value={{ serverUrl, open: vi.fn() }}>
+        <PublishedPostCards
+          cards={[{ pretext: message, fields: [] }]}
+          locale={locale}
+          authorName={authorName}
+          inThread={inThread}
+        />
+        <PublishedPostBody
+          message={message}
+          locale={locale}
+          authorName={authorName}
+          inThread={inThread}
+        />
+      </PublishedLinkNavigation>,
+    );
+    expect(
+      screen
+        .getAllByRole("link", { name: "Image" })
+        .map((link) => link.getAttribute("href")),
+    ).toEqual([url, url]);
+  },
+);
+
+test("an introduction can show a Markdown rule and an empty fenced code block", () => {
+  const { container } = render(
+    <PublishedPostCards
+      cards={[
+        { pretext: "---", fields: [] },
+        { pretext: "`   `", fields: [] },
+        { pretext: "```\n```", fields: [] },
+      ]}
+      locale={locale}
+      authorName={authorName}
+    />,
+  );
+  expect(
+    container.querySelector(".published-card-pretext p code")?.textContent,
+  ).toBe("   ");
+  expect(container.querySelector(".published-card-pretext hr")).toBeTruthy();
+  expect(
+    container.querySelector(".published-card-pretext pre code"),
+  ).toBeTruthy();
 });
 
 test("renders ordered, structured, linked card text from the cached data", async () => {
@@ -290,13 +417,13 @@ test("returns to a repeated link in its card section after an edit and rejects a
     fields: [],
     text: `[Same](${url}) · [Same](${url})`,
   };
-  function fixture(cards: IntegrationCard[], version = 1) {
+  function fixture(cards: IntegrationCard[], version = 1, prefix = "") {
     return (
       <PublishedLinkNavigation value={{ serverUrl, open: vi.fn() }}>
         <section className="timeline-scroll">
           <article data-post-id="post" data-post-version={version}>
             <PublishedPostBody
-              message={`[Same](${url})`}
+              message={`${prefix}[Same](${url})`}
               locale={locale}
               authorName={authorName}
             />
@@ -321,15 +448,20 @@ test("returns to a repeated link in its card section after an edit and rejects a
   });
   if (!origin) throw Error("Origin is missing");
 
-  const amended = { ...first, text: `Edited: ${first.text}` };
-  rerender(fixture([amended, second]));
+  rerender(fixture([first, second], 2, "Edited: "));
   expect(publishedOriginLink(row, origin.link)).toEqual({
     link: row.querySelectorAll("a")[2],
   });
 
-  rerender(fixture([second, amended]));
+  rerender(fixture([second, first], 3, "Edited: "));
   expect(publishedOriginLink(row, origin.link)).toEqual({
     link: row.querySelectorAll("a")[4],
+  });
+
+  const amended = { ...first, text: `Edited: ${first.text}` };
+  rerender(fixture([second, amended], 3, "Edited: "));
+  expect(publishedOriginLink(row, origin.link)).toEqual({
+    notice: "unmatchedLink",
   });
 
   rerender(fixture([second]));
@@ -358,3 +490,241 @@ test("returns to a repeated link in its card section after an edit and rejects a
     notice: "unmatchedLink",
   });
 });
+
+test.each([false, true])(
+  "returns to the original introduction when a duplicate appears after capture in thread=%s",
+  (inThread) => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 240, 160),
+    );
+    const original: IntegrationCard = {
+      title: "Build report",
+      authorName: "Build agent",
+      pretext: `[Report](${url})\n\nDetails`,
+      titleLink: url,
+      text: "Original result",
+      image: { url: "https://example.test/first.png" },
+      fields: [],
+    };
+    const added = {
+      ...original,
+      text: "Second result",
+      image: { url: "https://example.test/second.png" },
+    };
+    const fixture = (cards: IntegrationCard[], version: number) => (
+      <PublishedLinkNavigation value={{ serverUrl, open: vi.fn() }}>
+        <section
+          className={
+            inThread ? "timeline-scroll thread-feed" : "timeline-scroll"
+          }
+        >
+          <article data-post-id="post" data-post-version={version}>
+            <PublishedPostCards
+              cards={cards}
+              locale={locale}
+              authorName={authorName}
+              inThread={inThread}
+            />
+          </article>
+        </section>
+      </PublishedLinkNavigation>
+    );
+    const { container, rerender } = render(fixture([original], 1));
+    const link = screen.getByRole<HTMLAnchorElement>("link", {
+      name: "Report",
+    });
+    const origin = capturePublishedReadingOrigin(link, {
+      teamId: "team",
+      channelId: "room",
+      threadChannelId: "room",
+      threadRootId: inThread ? "root" : null,
+    });
+    const row = container.querySelector("article");
+    if (!origin || !row) throw Error("Missing initial reading origin");
+    expect(publishedOriginLink(row, origin.link)).toEqual({ link });
+
+    for (const equivalent of [
+      { ...original, pretext: original.pretext + "\n" },
+      { ...original, pretext: "[Report](/sever/pl/target)\n\nDetails" },
+      { ...original, footer: "  " },
+      { ...original, text: original.text + "\n" },
+      { ...original, titleLink: "/sever/pl/target" },
+      { ...original, fields: [{ title: " ", value: " ", short: false }] },
+      {
+        ...original,
+        pretext: `[Report](${url})\n\n[Details](ftp://example.test/)`,
+      },
+    ]) {
+      rerender(fixture([equivalent], 2));
+      expect(publishedOriginLink(row, origin.link)).toEqual({ link });
+    }
+    const table = {
+      ...original,
+      pretext: `[Report](${url})\n\n|Label|\n|---|\n|Details|`,
+      fields: [{ title: "Build", value: "Nightly", short: true }],
+    };
+    rerender(fixture([table], 3));
+    const tableOrigin = capturePublishedReadingOrigin(link, {
+      teamId: "team",
+      channelId: "room",
+      threadChannelId: "room",
+      threadRootId: inThread ? "root" : null,
+    });
+    if (!tableOrigin) throw Error("Missing table origin");
+    rerender(
+      fixture(
+        [
+          {
+            ...table,
+            pretext: table.pretext.replace(
+              "|Details|",
+              "|[Details](ftp://example.test/)|",
+            ),
+            fields: [{ ...table.fields[0], title: "  Build  ", short: false }],
+          },
+        ],
+        4,
+      ),
+    );
+    expect(publishedOriginLink(row, tableOrigin.link)).toEqual({ link });
+    rerender(
+      fixture(
+        [{ ...table, fields: [{ ...table.fields[0], title: "Release" }] }],
+        5,
+      ),
+    );
+    expect(publishedOriginLink(row, tableOrigin.link)).toEqual({
+      notice: "unmatchedLink",
+    });
+    const footer = { ...original, footer: "Nightly" };
+    rerender(fixture([footer], 2));
+    const withFooter = capturePublishedReadingOrigin(link, {
+      teamId: "team",
+      channelId: "room",
+      threadChannelId: "room",
+      threadRootId: inThread ? "root" : null,
+    });
+    if (!withFooter) throw Error("Missing footer origin");
+    rerender(fixture([{ ...footer, footer: "  Nightly  " }], 3));
+    expect(publishedOriginLink(row, withFooter.link)).toEqual({ link });
+
+    rerender(fixture([added, original], 2));
+    expect(publishedOriginLink(row, origin.link)).toEqual({
+      link: screen.getAllByRole("link", { name: "Report" })[1],
+    });
+    rerender(fixture([added], 3));
+    expect(publishedOriginLink(row, origin.link)).toEqual({
+      notice: "unmatchedLink",
+    });
+    rerender(fixture([original, { ...original }], 3));
+    expect(publishedOriginLink(row, origin.link)).toEqual({
+      notice: "unmatchedLink",
+    });
+  },
+);
+
+test.each([
+  "heading",
+  "pretext",
+  "image",
+  "thumbnail",
+  "authorIcon",
+  "footerIcon",
+] as const)(
+  "an introduction link belongs to its card when reports differ by %s",
+  (difference) => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 240, 160),
+    );
+    const pretext = `${difference === "pretext" ? "    Build details\n\n" : ""}[Repeat](${url}) [Repeat](${url})`;
+    const first: IntegrationCard = {
+      title: "First report",
+      ...(difference !== "heading" &&
+        difference !== "pretext" && {
+          [difference]: { url: "https://example.test/first.png" },
+        }),
+      pretext,
+      text: `[Repeat](${url})`,
+      fields: [],
+    };
+    const second =
+      difference === "heading"
+        ? { ...first, title: "Second report" }
+        : difference === "pretext"
+          ? { ...first, pretext: pretext.trimStart() }
+          : {
+              ...first,
+              [difference]: { url: "https://example.test/second.png" },
+            };
+    function fixture(cards: IntegrationCard[], version: number) {
+      return (
+        <PublishedLinkNavigation value={{ serverUrl, open: vi.fn() }}>
+          <section className="timeline-scroll thread-feed">
+            <article data-post-id="reply" data-post-version={version}>
+              <PublishedPostBody
+                message={first.text ?? ""}
+                locale={locale}
+                authorName={authorName}
+                inThread
+              />
+              <PublishedPostCards
+                cards={cards}
+                locale={locale}
+                authorName={authorName}
+                inThread
+              />
+            </article>
+          </section>
+        </PublishedLinkNavigation>
+      );
+    }
+    const { container, rerender } = render(fixture([first, second], 1));
+    const row = container.querySelector("article");
+    function introduction(cardIndex: number) {
+      const pretext = container.querySelector(
+        `[data-published-card="${cardIndex}"]`,
+      )?.previousElementSibling;
+      if (!(pretext instanceof HTMLElement))
+        throw Error("Missing introduction of the first report");
+      return pretext;
+    }
+    const introductionLink = (cardIndex: number) =>
+      within(introduction(cardIndex)).getAllByRole("link", {
+        name: "Repeat",
+      })[1];
+    if (difference === "pretext") {
+      expect(introduction(0).querySelector("pre code")?.textContent).toBe(
+        "Build details",
+      );
+      expect(introduction(1).querySelector("p")?.textContent).toBe(
+        "Build details",
+      );
+    }
+    const origin = capturePublishedReadingOrigin(
+      introductionLink(0) as HTMLAnchorElement,
+      {
+        teamId: "team",
+        channelId: "other-room",
+        threadChannelId: "room",
+        threadRootId: "root",
+      },
+    );
+    if (!row || !origin) throw Error("Missing exact thread reading origin");
+    rerender(fixture([second, first], 2));
+    const landing = publishedOriginLink(row, origin.link);
+    expect(landing && "link" in landing ? landing.link : null).toBe(
+      introductionLink(1),
+    );
+    expect(origin).toMatchObject({
+      postId: "reply",
+      channelId: "room",
+      rootId: "root",
+      link: { occurrence: 1, card: { part: "pretext", count: 2 } },
+    });
+
+    rerender(fixture([second], 3));
+    expect(publishedOriginLink(row, origin.link)).toEqual({
+      notice: "unmatchedLink",
+    });
+  },
+);

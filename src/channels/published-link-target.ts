@@ -5,6 +5,16 @@ type PublishedLinkTarget = {
   href: string;
 };
 
+export function publishedLinkHref(
+  target: PublishedLinkTarget | null,
+  serverUrl?: string,
+) {
+  if (!target || !serverUrl) return null;
+  return target.kind === "sitePath"
+    ? new URL(target.href, serverUrl).href
+    : target.href;
+}
+
 /** Describes a Markdown destination without resolving it against the WebView. */
 export function publishedLinkTarget(
   source: string,
