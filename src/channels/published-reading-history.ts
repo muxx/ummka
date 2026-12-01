@@ -54,8 +54,7 @@ type ReadingScope = Pick<
 };
 
 type CardLinkOrigin = {
-  identity: string;
-  detail?: string;
+  signature: string;
   part: string;
   label: string;
   count: number;
@@ -73,12 +72,10 @@ export function registerPublishedCard(
   renderedCards.set(node, card);
 }
 
-function cardIdentity(card: IntegrationCard) {
-  return [card.title?.trim(), card.authorName?.trim(), card.pretext?.trim()];
-}
-
-function cardDetail(card: IntegrationCard) {
+function cardSignature(card: IntegrationCard) {
   return JSON.stringify([
+    card.title?.trim(),
+    card.authorName?.trim(),
     card.titleLink,
     card.authorLink,
     card.color,
@@ -100,7 +97,7 @@ function cardNodes(row: HTMLElement) {
 function cardSignatures(nodes: readonly HTMLElement[]) {
   return nodes.map((node) => {
     const card = renderedCards.get(node);
-    return card ? JSON.stringify([cardIdentity(card), cardDetail(card)]) : "";
+    return card ? cardSignature(card) : "";
   });
 }
 
@@ -120,17 +117,10 @@ function unchangedCard(
     return nodes[origin.position];
 }
 
-function cardMatches(
-  row: HTMLElement,
-  { identity, detail }: Pick<CardLinkOrigin, "identity" | "detail">,
-) {
+function cardMatches(row: HTMLElement, signature: string) {
   return cardNodes(row).filter((node) => {
     const card = renderedCards.get(node);
-    return (
-      card &&
-      JSON.stringify(cardIdentity(card)) === identity &&
-      (detail === undefined || cardDetail(card) === detail)
-    );
+    return card && cardSignature(card) === signature;
   });
 }
 
@@ -180,7 +170,7 @@ export function publishedOriginLink(
     );
     return { notice: sameLink ? "unmatchedLink" : "edited" };
   }
-  const matches = cardMatches(row, card);
+  const matches = cardMatches(row, card.signature);
   const matchedCard = card.ambiguous
     ? card.ordered && unchangedCard(row, card.ordered)
     : matches.length === 1
@@ -224,23 +214,17 @@ export function capturePublishedReadingOrigin(
   let card: CardLinkOrigin | undefined;
   let occurrence: number;
   if (cardNode && data && part) {
-    const heading = cardIdentity(data);
-    const identity = JSON.stringify(heading);
-    // Mattermost sends no stable card identifier. Prefer its authored heading
-    // when it identifies one report, and fingerprint the text when necessary.
-    const detail =
-      !heading.some(Boolean) || cardMatches(row, { identity }).length > 1
-        ? cardDetail(data)
-        : undefined;
+    // The server provides no stable card ID. Retain the visible contents so a
+    // later card with the same heading and link cannot take over the return.
+    const signature = cardSignature(data);
     const label = anchor.dataset.publishedLinkLabel?.trim();
     if (label === undefined) return null;
     const links = cardLinkMatches(cardNode, { part, label }, href);
-    const ambiguous = cardMatches(row, { identity, detail }).length !== 1;
+    const ambiguous = cardMatches(row, signature).length !== 1;
     const version = row.dataset.postVersion;
     const nodes = ambiguous && version ? cardNodes(row) : undefined;
     card = {
-      identity,
-      detail,
+      signature,
       part,
       label,
       count: links.length,

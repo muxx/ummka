@@ -468,6 +468,10 @@ function PublishedIntegrationCard({
   const pretext = card.pretext?.trim()
     ? publishedPostDocument({ message: card.pretext })
     : [];
+  const hasIntroduction = pretext.some(
+    (block) =>
+      block.kind !== "paragraph" || publishedInlineText(block.children).trim(),
+  );
   const author = card.authorName?.trim();
   const heading = integrationCardHeading(card);
   const body = integrationCardBody(card);
@@ -510,15 +514,16 @@ function PublishedIntegrationCard({
       image ||
       footerIcon,
   );
-  if (!pretext.length && !framed) return null;
+  if (!hasIntroduction && !framed) return null;
   return (
     <div
       data-published-card-origin=""
+      data-published-card-framed={framed ? "" : undefined}
       ref={(node) => {
         if (node) registerPublishedCard(node, card);
       }}
     >
-      {pretext.length > 0 && (
+      {hasIntroduction && (
         <div
           className="published-card-pretext"
           data-published-card-part="pretext"
