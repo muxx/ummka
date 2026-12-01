@@ -743,7 +743,12 @@ export async function openAccountRestConnection(
       onAudience?: Parameters<typeof channelEvents.observeChannelEvents>[3],
     ) {
       return readWhileOpen(() =>
-        channelEvents.observeChannelEvents(apply, accountSignal(signal), onSocket, onAudience),
+        channelEvents.observeChannelEvents(
+          apply,
+          accountSignal(signal),
+          onSocket,
+          onAudience,
+        ),
       );
     },
     composerTyping: {

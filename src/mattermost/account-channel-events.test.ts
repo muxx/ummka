@@ -6,6 +6,7 @@ import {
   type ChannelEventNotice,
 } from "./account-channel-events.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
+import * as workspace from "./workspace-server.ts";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -382,7 +383,7 @@ function fixture() {
 
 test("abandoned applications can replay while a completed reminder is deduplicated per account", async () => {
   const native = fixture();
-  const observe = accountChannelEvents(1);
+  const { observeChannelEvents: observe } = accountChannelEvents(1);
   const cancelled = new AbortController();
   let abandonedSignal: AbortSignal | undefined;
   const applying = observe(async (_, signal) => {
@@ -424,7 +425,10 @@ test("abandoned applications can replay while a completed reminder is deduplicat
 
   const peer = new AbortController();
   const peerApply = vi.fn().mockResolvedValue(undefined);
-  const peerObserved = accountChannelEvents(2)(peerApply, peer.signal);
+  const peerObserved = accountChannelEvents(2).observeChannelEvents(
+    peerApply,
+    peer.signal,
+  );
   try {
     await native.send("3", "peer", first);
     await vi.waitFor(() => expect(peerApply).toHaveBeenCalledOnce());
@@ -444,7 +448,10 @@ test("a reminder packet from a previous foreground generation is discarded", asy
     configurable: true,
     get: () => visibility,
   });
-  const observed = accountChannelEvents(1)(apply, controller.signal);
+  const observed = accountChannelEvents(1).observeChannelEvents(
+    apply,
+    controller.signal,
+  );
   try {
     await vi.waitFor(() =>
       expect(ipc).toHaveBeenCalledWith(
@@ -479,6 +486,21 @@ test("a reminder packet from a previous foreground generation is discarded", asy
 });
 
 test("starting account close cancels a held receipt before native close settles", async () => {
+  vi.spyOn(workspace, "loadWorkspaceConfiguration").mockResolvedValue({
+    server: {
+      collapsedThreads: "disabled",
+      separateUnreads: false,
+      nameFormat: "username",
+      lockNameFormat: false,
+      userStatusesEnabled: true,
+      fileUpload: { kind: "disabled" },
+    },
+    eventAddress: { url: "", securePort: "443" },
+    typing: { enabled: true, intervalMs: "0", maxMembers: "200" },
+  });
+  const typingCalls: unknown[] = [];
+  const ownSockets = vi.fn();
+  const ownAudience = vi.fn();
   const nativeClose = deferred<void>();
   const readStarted = deferred<AbortSignal>();
   const releaseRead = deferred<void>();
@@ -501,6 +523,13 @@ test("starting account close cancels a held receipt before native close settles"
       events: { onmessage: (packet: unknown) => void };
     };
     switch (command) {
+      case "begin_workspace_policy_load":
+        return 1;
+      case "store_workspace_policy":
+        return "sameInstallation";
+      case "send_channel_typing":
+        typingCalls.push(args);
+        return true;
       case "open_rest_connection":
         return request.userId === ownId ? 1 : 2;
       case "prepare_channel_observer":
@@ -534,12 +563,17 @@ test("starting account close cancels a held receipt before native close settles"
   const peerCaller = new AbortController();
   const publish = vi.fn();
   const deliver = owner
-    .observeChannelEvents(async (_, signal) => {
-      readStarted.resolve(signal);
-      await releaseRead.promise;
-      if (!signal.aborted) publish();
-      readFinished.resolve();
-    }, caller.signal)
+    .observeChannelEvents(
+      async (_, signal) => {
+        readStarted.resolve(signal);
+        await releaseRead.promise;
+        if (!signal.aborted) publish();
+        readFinished.resolve();
+      },
+      caller.signal,
+      ownSockets,
+      ownAudience,
+    )
     .catch((error: unknown) => error);
   const peerApply = vi.fn().mockResolvedValue(undefined);
   const peerDelivery = peer.observeChannelEvents(peerApply, peerCaller.signal);
@@ -547,10 +581,40 @@ test("starting account close cancels a held receipt before native close settles"
   let closing: Promise<void> | undefined;
   try {
     await vi.waitFor(() => expect(subscriptions.size).toBe(2));
+    await owner.refreshWorkspaceServerPolicy();
+    const channelId = "c".repeat(26);
+    const location = { channelId, rootId: "" };
+    const physicalSocket = {
+      kind: "socket",
+      socket: "active-socket",
+      generation: 0,
+    };
+    subscriptions.get(1)?.send(physicalSocket);
+    const membership = { kind: "membership", channelId };
+    subscriptions.get(1)?.send({
+      ...physicalSocket,
+      kind: "audience",
+      revision: 1,
+      change: membership,
+    });
+    expect(ownAudience).toHaveBeenLastCalledWith(membership);
     subscriptions.get(1)?.send({ ...packet, receipt: "retiring" });
     const signal = await readStarted.promise;
 
+    await owner.composerTyping.signal(location, 1, null);
+    expect(typingCalls).toEqual([
+      expect.objectContaining({
+        rid: 1,
+        socket: "active-socket",
+        revision: 1,
+        channelId,
+      }),
+    ]);
     closing = owner.close();
+    expect(ownSockets.mock.calls).toEqual([["active-socket"], [null]]);
+    expect(owner.composerTyping.enabled()).toBe(false);
+    await owner.composerTyping.signal(location, 1, null);
+    expect(typingCalls).toHaveLength(1);
     expect(owner.lifetime.aborted).toBe(true);
     expect(caller.signal.aborted).toBe(false);
     expect(ipc).toHaveBeenCalledWith("close_rest_connection", { rid: 1 });
