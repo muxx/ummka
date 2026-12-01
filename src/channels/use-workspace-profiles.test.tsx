@@ -314,7 +314,20 @@ test.each(["denied", "renamed", "deleted"])(
       member.id,
     );
     expect(target()).toBeUndefined();
-    expect(connection.profileReads).toHaveBeenCalledTimes(2);
+    connection.profileReads.mockRejectedValueOnce(
+      new ForbiddenProfileBatch(
+        new ResponseError(new Response(null, { status: 403 })),
+        [], [exact.username],
+      ),
+    ).mockResolvedValueOnce([member]);
+    for (const calls of [3, 4]) {
+      view.rerender(false);
+      await act(async () => {});
+      view.rerender(true);
+      await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(calls));
+      await act(async () => {});
+      expect(target()).toBeUndefined();
+    }
   },
 );
 
