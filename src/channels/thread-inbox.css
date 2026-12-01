@@ -94,7 +94,7 @@
   width: 100%;
   min-width: 0;
   gap: 5px;
-  padding: 12px 20px 12px 24px;
+  padding: 12px 20px 12px 15px;
   text-align: start;
 }
 .inbox-entry:not([aria-current="true"]):hover {
@@ -106,6 +106,13 @@
   align-items: baseline;
   gap: 8px;
   min-width: 0;
+}
+.inbox-row-heading {
+  display: grid;
+  grid-template: "author indicator time" / minmax(0, 1fr) 16px max-content;
+}
+.inbox-row-heading strong {
+  grid-area: author;
 }
 .inbox-row-heading strong,
 .inbox-channel {
@@ -127,7 +134,7 @@
   max-block-size: 2lh;
 }
 .inbox-row-heading time {
-  margin-inline-start: auto;
+  grid-area: time;
   white-space: nowrap;
 }
 .inbox-channel,
@@ -200,12 +207,10 @@
   grid-column: 1 / -1;
 }
 .inbox-row-indicator {
-  position: absolute;
-  inset-inline-start: 0;
-  top: 12px;
+  grid-area: indicator;
   display: grid;
-  width: 24px;
-  height: 20px;
+  grid-template-columns: minmax(0, 1fr);
+  align-self: center;
   place-items: center;
 }
 .inbox-mention-count,
@@ -218,8 +223,13 @@
   height: 8px;
 }
 .inbox-mention-count {
-  width: 16px;
+  justify-self: end;
+  box-sizing: border-box;
+  min-width: 16px;
+  width: max-content;
   height: 16px;
+  padding-inline: 2px;
+  border-radius: 999px;
   color: var(--canvas);
   font-size: 10px;
   font-weight: 700;
@@ -320,7 +330,7 @@
   }
   .inbox-entry {
     grid-template-columns: 18px minmax(0, 1fr);
-    padding: 12px 39px 12px 24px;
+    padding-inline-end: 39px;
     gap: 4px 6px;
   }
   .inbox-author {
