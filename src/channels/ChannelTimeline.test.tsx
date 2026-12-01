@@ -756,3 +756,65 @@ test.each(["viewport only", "card reflow at the same scroll offset"] as const)(
     expect(rows[1].getBoundingClientRect().top).toBe(offset);
   },
 );
+
+test.each(["following", "scrolled away"] as const)(
+  "a later row layout respects the reader %s from the live end",
+  (reader) => {
+    vi.stubGlobal("innerWidth", 680);
+    const observers = new Map<Element, ResizeObserverCallback>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+        observe(element: Element) {
+          observers.set(element, this.callback);
+        }
+        unobserve(element: Element) {
+          observers.delete(element);
+        }
+        disconnect() {}
+      },
+    );
+    const size = new DOMRect(0, 0, 800, 200);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      size,
+    );
+    render(<ChannelTimeline {...base} page={page(post("last", 100))} />);
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    let contentHeight = 1000;
+    let scroll = 800;
+    Object.defineProperties(pane, {
+      clientHeight: { value: 200 },
+      scrollHeight: { get: () => contentHeight },
+      scrollTop: {
+        get: () => scroll,
+        set: (value: number) => {
+          scroll = Math.min(value, contentHeight - 200);
+        },
+      },
+    });
+    fireEvent.scroll(pane);
+    const resize = (target: Element) =>
+      observers.get(target)?.(
+        [{ target, contentRect: size }] as ResizeObserverEntry[],
+        {} as ResizeObserver,
+      );
+
+    vi.stubGlobal("innerWidth", 1496);
+    contentHeight = 800;
+    scroll = 600;
+    resize(document.documentElement);
+    expect(pane.scrollTop).toBe(600);
+
+    vi.stubGlobal("innerWidth", 680);
+    contentHeight = 980;
+    resize(document.documentElement);
+    expect(pane.scrollTop).toBe(780);
+
+    // The fold action commits after the viewport was already fitted.
+    if (reader === "scrolled away") scroll = 700;
+    contentHeight = 1000;
+    resize(within(pane).getByRole("article"));
+    expect(pane.scrollTop).toBe(reader === "following" ? 800 : 700);
+  },
+);

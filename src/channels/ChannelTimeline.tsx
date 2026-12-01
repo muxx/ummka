@@ -195,6 +195,20 @@ class TimelineScroller extends Component<ScrollProps> {
         entries.some((entry) => entry.target === document.documentElement)
       )
         this.fitPane(pane, frame.getBoundingClientRect());
+      const reading = this.readingPlace;
+      if (
+        reading?.place === null &&
+        pane.clientHeight &&
+        pane.scrollTop === reading.top &&
+        pane.scrollHeight - pane.clientHeight - pane.scrollTop > 2 &&
+        this.props.page?.newer.kind === "end" &&
+        !this.props.historical &&
+        !edgeLoading(this.props.edgeReads) &&
+        entries.some((entry) => this.observedContent.has(entry.target))
+      ) {
+        // The last row can grow after the viewport fit, for example when it gains a disclosure.
+        this.restore(pane, null);
+      }
       this.rememberReading(pane);
       this.observeUnread();
     });
