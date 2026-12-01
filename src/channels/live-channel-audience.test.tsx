@@ -298,6 +298,27 @@ test.each(["channel", "team"])(
     expect(audience.confirmed(channel)).toBe(2);
   },
 );
+test("a fresh queue checks an audience denied by an abandoned replay", async () => {
+  const { account, ready, read } = signedAccount();
+  const issue = vi.fn();
+  const audience = liveChannelAudience(account);
+  renderHook(() => {
+    useAccountPostObserver(account, issue);
+    return useLiveChannelAudience(account, channel, true, team, issue);
+  });
+  const [, , socket, members] = await ready;
+  await act(async () => socket?.("before"));
+  await act(async () => socket?.(null));
+  const baseline = read.mock.calls.length;
+  await act(async () => {
+    members?.({ kind: "membership", channelId: channel, own: "left" });
+    members?.({ kind: "policyChanged", freshQueue: true, policyGeneration: 2 });
+    expect(audience.confirmed(channel)).toBeUndefined();
+    socket?.("replacement");
+  });
+  expect(read).toHaveBeenCalledTimes(baseline + 1);
+  expect(audience.confirmed(channel)).toBe(2);
+});
 test("a replacement socket confirms the count before a stalled old request settles", async () => {
   const { account, read, ready } = signedAccount();
   const sessionIssue = vi.fn();

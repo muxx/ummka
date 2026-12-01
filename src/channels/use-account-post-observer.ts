@@ -145,6 +145,7 @@ export function useAccountPostObserver(
               case "policyChanged":
                 if (change.policyGeneration <= policyGeneration) break;
                 policyGeneration = change.policyGeneration;
+                if (change.freshQueue) audience.freshQueue();
                 if (!policyQueued) {
                   policyQueued = true;
                   queueMicrotask(() => {

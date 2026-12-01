@@ -41,7 +41,7 @@ type MembershipAudienceChange =
   | { kind: "activeMembersChanged" };
 type ChannelAudienceChange =
   | MembershipAudienceChange
-  | { kind: "policyChanged"; policyGeneration: number };
+  | { kind: "policyChanged"; freshQueue?: boolean; policyGeneration: number };
 
 export type ChannelEventNotice =
   | ChannelHistoryNotice
@@ -96,7 +96,9 @@ type Packet =
       generation: number;
       socket: string | null;
       revision: number;
-      change: MembershipAudienceChange | { kind: "policyChanged" };
+      change:
+        | MembershipAudienceChange
+        | { kind: "policyChanged"; freshQueue?: boolean };
       policyGeneration?: number;
     };
 type Apply = (
@@ -210,7 +212,7 @@ async function observe(
             throw new Error("Missing workspace policy generation");
           onAudience?.(
             {
-              kind: "policyChanged",
+              ...packet.change,
               policyGeneration: packet.policyGeneration,
             },
             packet.revision,

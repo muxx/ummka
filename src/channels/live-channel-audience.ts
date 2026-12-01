@@ -171,6 +171,13 @@ function createChannelAudience(account: Account) {
         }
       }
     },
+    freshQueue() {
+      // A replacement queue cannot replay the join following an old departure.
+      for (const reading of readings.values()) {
+        reading.leftBeforeWriter = false;
+        if (reading.value.status === "denied") publish(reading, loading);
+      }
+    },
     socketChanged(next: string | null) {
       if (socket === next) return;
       const resumedReading = readingPaused;

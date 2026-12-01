@@ -439,7 +439,7 @@ impl WindowSink {
         let packet = {
             let mut window = self.owner.events.lock().unwrap();
             let allowed = window.allowed;
-            let policy_generation = if matches!(change, ChannelAudienceChange::PolicyChanged)
+            let policy_generation = if matches!(change, ChannelAudienceChange::PolicyChanged { .. })
                 && window.current(&self.observer).is_some()
             {
                 window.policy_generation = window.policy_generation.checked_add(1).ok_or(
@@ -518,7 +518,7 @@ impl crate::realtime::EventConsumer for WindowSink {
     }
     fn fresh_queue(&self) -> Result<(), EventConnectionError> {
         // A fresh queue cannot replay configuration changes before its subscription.
-        self.audience_changed(ChannelAudienceChange::PolicyChanged)
+        self.audience_changed(ChannelAudienceChange::PolicyChanged { fresh_queue: true })
     }
     fn suspend_typing(&self) -> Result<(), EventConnectionError> {
         self.audience_changed(ChannelAudienceChange::ReadingPaused)
@@ -535,7 +535,7 @@ impl crate::realtime::EventConsumer for WindowSink {
             .workspace_policy_changed()
             .map_err(EventConnectionError::Protocol)?
         {
-            self.audience_changed(ChannelAudienceChange::PolicyChanged)?;
+            self.audience_changed(ChannelAudienceChange::PolicyChanged { fresh_queue: false })?;
             return Ok(None);
         }
         if let Some(membership) = event

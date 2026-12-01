@@ -238,6 +238,7 @@ async fn a_lost_queue_revokes_policy_before_the_replacement_socket_can_type() {
     sink.socket(Some(&replacement));
     let socket = {
         let packets = packets.lock().unwrap();
+        assert_eq!(packets[packets.len() - 2]["change"]["freshQueue"], true);
         let packet = packets.last().unwrap();
         assert_eq!(packet["policyGeneration"], generation + 1);
         packet["socket"].as_str().unwrap().to_owned()
