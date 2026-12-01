@@ -8,6 +8,27 @@ const paragraph = (...children: unknown[]) => ({ kind: "paragraph", children });
 const doc = (message: string) => publishedPostDocument({ message });
 afterEach(() => vi.restoreAllMocks());
 
+test("full-width punctuation delimits bare URLs without cutting balanced groups", () => {
+  const grouped = "https://example.test/area((甲，乙))";
+  const other = "https://example.test/next";
+  expect(doc(`${grouped}。${other}！`)).toEqual([
+    paragraph(
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: new URL(grouped).href },
+        children: [text(grouped)],
+      },
+      text("。"),
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: other },
+        children: [text(other)],
+      },
+      text("！"),
+    ),
+  ]);
+});
+
 test("uses the published display string, including empty, without touching its edit source", () => {
   for (const message of ["", "Shown 🐻‍❄️"]) {
     const post = Object.freeze({

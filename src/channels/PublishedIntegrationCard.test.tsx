@@ -113,6 +113,54 @@ test.each([false, true])(
   },
 );
 
+test.each([false, true])(
+  "bare links stop at full-width punctuation in the card heading and body in thread=%s",
+  async (inThread) => {
+    const report = "https://example.com/report";
+    const explicit = "https://example.test/area，甲";
+    const source = `Release ${report}，构建完成。`;
+    const post = PostFromJSON({
+      props: {
+        attachments: [
+          { title: source, text: source },
+          { title: `[Details](${explicit})`, text: `<${explicit}>` },
+        ],
+      },
+      metadata: { embeds: [{ type: "message_attachment" }] },
+    });
+    const cards = receivedIntegrationCards(post, "complete");
+    const open = vi.fn();
+    render(
+      <PublishedLinkNavigation value={{ serverUrl, open }}>
+        <PublishedPostCards
+          cards={cards}
+          locale={locale}
+          authorName={authorName}
+          inThread={inThread}
+        />
+      </PublishedLinkNavigation>,
+    );
+    const heading = screen.getByRole("heading", { name: /^Release /u });
+    expect(heading.textContent).toBe(source);
+    const headingLink = within(heading).getByRole("link");
+    expect(headingLink.textContent).toBe(report);
+    expect(headingLink.nextSibling?.textContent).toBe("，构建完成。");
+    const bare = screen.getAllByRole("link", { name: report });
+    expect(bare).toHaveLength(2);
+    for (const link of bare) {
+      expect(link.getAttribute("href")).toBe(report);
+      await userEvent.click(link);
+      expect(open).toHaveBeenLastCalledWith(report, link);
+    }
+    expect(
+      screen.getByRole("link", { name: "Details" }).getAttribute("href"),
+    ).toBe(new URL(explicit).href);
+    expect(
+      screen.getByRole("link", { name: explicit }).getAttribute("href"),
+    ).toBe(new URL(explicit).href);
+  },
+);
+
 test("nonempty introduction keeps its authored leading indentation", () => {
   const { container } = render(
     <PublishedPostCards
