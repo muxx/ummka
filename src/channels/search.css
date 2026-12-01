@@ -325,16 +325,10 @@
   font-size: 0.76rem;
   line-height: 1.42;
 }
-:root {
-  --search-match: #f5cf96;
-}
-:root[data-appearance="dark"] {
-  --search-match: #6b5426;
-}
 .search-result-card mark {
   border-radius: 2px;
   background: var(--search-match);
-  color: inherit;
+  color: var(--text);
 }
 ::highlight(ummka-search-result) {
   background: var(--search-match);

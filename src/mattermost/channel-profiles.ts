@@ -49,6 +49,8 @@ export function channelProfile(user: User) {
   if (user.isBot !== undefined && typeof user.isBot !== "boolean")
     throw new TypeError("Invalid Mattermost bot flag.");
   const timeZone = visibleProfileTimezone(user);
+  const isBot = user.isBot === true;
+  const botDescription = isBot ? textField(user.botDescription) : undefined;
   return {
     ...names,
     position: textField(user.position),
@@ -59,7 +61,8 @@ export function channelProfile(user: User) {
       user.lastPictureUpdate,
       Number.MIN_SAFE_INTEGER,
     ),
-    isBot: user.isBot === true,
+    isBot,
+    ...(botDescription && { botDescription }),
     isGuest: textField(user.roles).split(" ").includes("system_guest"),
     ...(timeZone && { timeZone }),
   };

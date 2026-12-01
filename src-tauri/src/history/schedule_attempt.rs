@@ -1,6 +1,7 @@
 //! The current account's unanswered create for one composer address.
 use super::{
     AccountHistory, ComposerDraft, HistoryError,
+    composer_preferences::RecentSchedule,
     drafts::{self, DraftContentChange, DraftWrite},
     file_reservation::{directory, private_file, try_exclusive},
     pending::{self, PublicationFields},
@@ -14,7 +15,11 @@ use crate::{
 use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
-use std::{fs::File, path::Path};
+use std::{
+    fs::File,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
 use uuid::Uuid;
 
 #[derive(Debug, Eq, PartialEq, Serialize)]
@@ -26,6 +31,7 @@ pub(crate) struct ScheduleAttempt {
     pub root_id: Option<String>,
     pub include_direct_channels: bool,
     pub scheduled_at: i64,
+    pub manual_selected_at: Option<i64>,
     pub checked_missing: bool,
 }
 
@@ -65,9 +71,16 @@ pub(crate) enum ScheduleReservation<R> {
 }
 
 #[derive(Debug, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub(crate) enum ScheduleConfirmation {
-    Confirmed { draft: Option<ComposerDraft> },
+    Confirmed {
+        draft: Option<ComposerDraft>,
+        recent_manual_choice: Option<RecentSchedule>,
+    },
     Changed,
 }
 
@@ -77,6 +90,7 @@ pub(crate) struct ScheduleSource<'a> {
     pub root: Option<&'a str>,
     pub revision: Option<&'a str>,
     pub scheduled_at: i64,
+    pub manual_selected_at: Option<i64>,
     pub replace_missing_id: Option<&'a str>,
     pub selected: &'a [Uuid],
     pub files: &'a [UploadedFile],
@@ -92,11 +106,11 @@ pub(crate) struct ScheduleReceipt {
 }
 
 const READ: &str = "SELECT id, team_id, channel_id, NULLIF(root_id, ''), direct,
-    scheduled_at, draft_revision, selected, file_ids, checked_missing
+    scheduled_at, draft_revision, selected, file_ids, checked_missing, manual_selected_at
     FROM schedule_attempt WHERE channel_id=?1 AND root_id=?2";
 const INSERT: &str = "INSERT INTO schedule_attempt(channel_id, root_id, id, team_id, direct,
-    scheduled_at, draft_revision, selected, file_ids)
-    VALUES (?1, ?2, lower(hex(randomblob(13))), ?3, ?4, ?5, ?6, ?7, ?8) RETURNING id";
+    scheduled_at, draft_revision, selected, file_ids, manual_selected_at)
+    VALUES (?1, ?2, lower(hex(randomblob(13))), ?3, ?4, ?5, ?6, ?7, ?8, ?9) RETURNING id";
 const DIRECT_CHANNEL: &str = "SELECT EXISTS (
     SELECT 1 FROM sidebar_channel AS channel
     JOIN sidebar_team AS sidebar USING (team_id)
@@ -130,6 +144,7 @@ fn read_attempt(
                     include_direct_channels: row.get(4)?,
                     scheduled_at: row.get(5)?,
                     checked_missing: row.get(9)?,
+                    manual_selected_at: row.get(10)?,
                 },
                 revision: row.get(6)?,
                 selected: json(row, 7)?,
@@ -190,6 +205,9 @@ impl AccountHistory {
         let root = drafts::root_key(source.channel, source.root)?;
         if !is_mattermost_id(source.team)
             || !(1..=(1_i64 << 53) - 1).contains(&source.scheduled_at)
+            || source.manual_selected_at.is_some_and(|updated_at| {
+                !RecentSchedule::new(source.scheduled_at, updated_at).valid()
+            })
             || source.selected.len() != source.files.len()
             || source
                 .replace_missing_id
@@ -214,8 +232,7 @@ impl AccountHistory {
                         Some(pending)
                             if pending.attempt.checked_missing
                                 && Some(pending.attempt.id.as_str())
-                                    == source.replace_missing_id
-                                && pending.attempt.scheduled_at != source.scheduled_at =>
+                                    == source.replace_missing_id =>
                         {
                             Some(pending.attempt.id)
                         }
@@ -251,6 +268,15 @@ impl AccountHistory {
                     else {
                         return Ok((ScheduleReservation::Changed, claim));
                     };
+                    if replace.is_some()
+                        && SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map_err(|_| HistoryError::Storage)?
+                            .as_millis()
+                            >= source.scheduled_at as u128
+                    {
+                        return Ok((ScheduleReservation::Changed, claim));
+                    }
                     let include_direct_channels: bool = tx
                         .prepare_cached(DIRECT_CHANNEL)?
                         .query_row([source.channel], |row| row.get(0))?;
@@ -271,7 +297,8 @@ impl AccountHistory {
                             source.scheduled_at,
                             source.revision,
                             selected,
-                            stored_file_ids
+                            stored_file_ids,
+                            source.manual_selected_at,
                         ],
                         |row| row.get(0),
                     )?;
@@ -282,6 +309,7 @@ impl AccountHistory {
                         root_id: source.root.map(str::to_owned),
                         include_direct_channels,
                         scheduled_at: source.scheduled_at,
+                        manual_selected_at: source.manual_selected_at,
                         checked_missing: false,
                     };
                     Ok((
@@ -437,9 +465,22 @@ impl AccountHistory {
                             },
                         )?);
                     }
+                    let recent_manual_choice =
+                        pending.attempt.manual_selected_at.map(|updated_at| {
+                            RecentSchedule::new(pending.attempt.scheduled_at, updated_at)
+                        });
+                    if let Some(choice) = recent_manual_choice {
+                        super::composer_preferences::stage_recent_schedule(tx, choice)?;
+                    }
                     tx.prepare_cached("DELETE FROM schedule_attempt WHERE id=?1")?
                         .execute([&receipt.id])?;
-                    Ok((ScheduleConfirmation::Confirmed { draft: cleared }, claim))
+                    Ok((
+                        ScheduleConfirmation::Confirmed {
+                            draft: cleared,
+                            recent_manual_choice,
+                        },
+                        claim,
+                    ))
                 })?;
         Ok(confirmation)
     }

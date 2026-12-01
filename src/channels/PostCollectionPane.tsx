@@ -58,7 +58,7 @@ function CollectionExcerpt({
   return (
     <span className="collection-excerpt">
       {body?.text ? (
-        <PublishedCompactText content={body} />
+        <PublishedCompactText content={body} resolveMentions />
       ) : (
         files || emptyLabel
       )}

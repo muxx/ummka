@@ -11,6 +11,7 @@ import {
   PostsApi,
   ResponseError,
 } from "../../vendor/mattermost/index.js";
+import { isAndroid } from "../build-platform.ts";
 import { accountPostCollections } from "../mattermost/account-post-collections.ts";
 import { accountSearch } from "../mattermost/account-search.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
@@ -22,6 +23,8 @@ import { readPostAnchor } from "../mattermost/message-anchors.ts";
 import { getCurrentAccountId } from "../mattermost/native-rest.ts";
 import { createOriginalObservations } from "../mattermost/observed-original.ts";
 import { watchSystemChannelsLinks } from "../mattermost/system-channels-links.ts";
+import { ForbiddenProfileBatch } from "../mattermost/visible-profiles.ts";
+import { sidebarPreferences } from "../mattermost/workspace-preferences.ts";
 import {
   bookmark,
   design,
@@ -37,6 +40,7 @@ import {
   user,
   winter,
 } from "./navigation-app.test-utils.tsx";
+import { searchHighlightName } from "./search-post-highlight.ts";
 import { workspaceCommandModifier } from "./workspace-dom.test-utils.ts";
 
 vi.mock("../mattermost/device-launch.ts", () => ({
@@ -353,6 +357,81 @@ test("the compact destination keeps a visible way back when its channel disappea
     online.mockRestore();
   }
 });
+test.skipIf(!isAndroid)(
+  "a search for a login highlights the confirmed name in the Android table preview",
+  async () => {
+    const highlights = new Map<string, Set<Range>>();
+    vi.stubGlobal("Highlight", Set);
+    vi.stubGlobal("CSS", { ...globalThis.CSS, highlights });
+    const vera = channelProfile({
+      id: "v".repeat(26),
+      username: "vera",
+      firstName: "Aria",
+      lastName: "North",
+    });
+    const message = "| Owner |\n| --- |\n| **@vera** confirmed |";
+    const post = { ...root, message };
+    const { account, profileReads, view } = fixture({
+      preferences: { ...sidebarPreferences(user, []), nameFormat: "full_name" },
+    });
+    profileReads.mockResolvedValue([vera]);
+    account.readSavedProfiles.mockResolvedValue({
+      profiles: { [vera.id]: vera },
+      usernames: { vera: vera.id },
+    });
+    account.readPostSearchPage.mockResolvedValue({
+      items: [
+        { id: post.id, channelId: design, userId: user, message, cards: [] },
+      ],
+      isEnd: true,
+      firstInaccessiblePostTime: 0,
+      matches: { [post.id]: ["vera"] },
+    });
+    account.readPostAnchor.mockResolvedValue({
+      channelId: design,
+      postId: post.id,
+      rootId: null,
+      post,
+    });
+    account.readChannelWindow.mockImplementation(async ({ kind }) => ({
+      posts: kind === "around" ? [post] : [],
+      newer: { kind: "end" },
+      older: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    }));
+    try {
+      const results = await search(false, "vera");
+      const result = await results.findByRole("button", {
+        name: /@Aria North confirmed/,
+      });
+      expect(result.querySelector("mark")?.textContent).toBe("@Aria North");
+      fireEvent.click(result);
+      const opener = await screen.findByRole("button", {
+        name: /^Open table:/u,
+      });
+      const article = opener.closest("article");
+      if (!article) throw Error("The table is outside the addressed post");
+      await waitFor(() => expect(document.activeElement).toBe(article));
+      expect(article.dataset.postId).toBe(post.id);
+      const table = within(article).getByRole("table");
+      expect(within(table).queryByRole("button")).toBeNull();
+      expect(
+        [...(highlights.get(searchHighlightName) ?? [])].map(String),
+      ).toEqual(["@Aria North"]);
+      fireEvent.click(opener);
+      const reader = within(
+        await screen.findByRole("dialog", { name: "Table" }),
+      );
+      expect(reader.getByRole("button", { name: "@Aria North" })).toBeTruthy();
+      fireEvent.click(reader.getByRole("button", { name: "Back" }));
+      await waitFor(() => expect(document.activeElement).toBe(opener));
+    } finally {
+      view.unmount();
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
 test("restores the second file for one post and keeps bookmarks without a post action", async () => {
   const { account } = fixture();
   const results = await search();
@@ -1904,7 +1983,7 @@ test.each([
   "pins use the display name for conversation kind %s",
   async (homeKind, caption) => {
     const peer = "z".repeat(26);
-    const { account } = fixture({
+    const { account, profileReads } = fixture({
       homeKind,
       homeName: [user, peer].join("__"),
     });
@@ -1913,7 +1992,7 @@ test.each([
       profiles: { [peer]: profile },
       usernames: {},
     });
-    account.refreshSavedProfiles.mockImplementation(async ({ ids }) =>
+    profileReads.mockImplementation(async ({ ids }) =>
       ids.includes(peer) ? [profile] : [],
     );
     const name = homeKind === "D" ? "aurora" : "Home";
@@ -1986,7 +2065,7 @@ test.each(["saved", "pins"] as const)(
 );
 
 test("a saved direct message keeps its known location when absent from the sidebar", async () => {
-  const { account } = fixture({ direct: true });
+  const { account, profileReads } = fixture({ direct: true });
   const trigger = await screen.findByRole("button", { name: "Saved messages" });
   const peer = "z".repeat(26);
   const profile = channelProfile({ id: peer, username: "aurora" });
@@ -1994,7 +2073,7 @@ test("a saved direct message keeps its known location when absent from the sideb
     profiles: { [peer]: profile },
     usernames: {},
   });
-  account.refreshSavedProfiles.mockImplementation(async ({ ids }) =>
+  profileReads.mockImplementation(async ({ ids }) =>
     ids.includes(peer) ? [profile] : [],
   );
   fireEvent.click(trigger);
@@ -3131,7 +3210,7 @@ test("mentions paint immediately, resolve a repeated outside channel once and fo
 test.each(["visible", "omitted", "forbidden"] as const)(
   "saved messages label an unlisted direct conversation after its peer profile is %s",
   async (result) => {
-    const { account } = fixture();
+    const { account, profileReads } = fixture();
     const outside = "v".repeat(26),
       peer = "z".repeat(26);
     account.readChannelIdentity.mockResolvedValue({
@@ -3157,7 +3236,7 @@ test.each(["visible", "omitted", "forbidden"] as const)(
         refuse = reject;
       },
     );
-    account.refreshSavedProfiles.mockImplementation(async ({ ids }) =>
+    profileReads.mockImplementation(async ({ ids }) =>
       ids.includes(peer) ? refresh : [],
     );
     account.readSavedPosts.mockResolvedValue({
@@ -3179,22 +3258,27 @@ test.each(["visible", "omitted", "forbidden"] as const)(
     );
     await pane.findByText("aurora · direct message");
     await waitFor(() =>
-      expect(account.refreshSavedProfiles).toHaveBeenCalledWith(
+      expect(profileReads).toHaveBeenCalledWith(
         expect.objectContaining({ ids: expect.arrayContaining([peer]) }),
         expect.any(AbortSignal),
       ),
     );
     await act(async () => {
       if (result === "forbidden")
-        refuse(new ResponseError(new Response(null, { status: 403 })));
+        refuse(
+          new ForbiddenProfileBatch(
+            new ResponseError(new Response(null, { status: 403 })),
+            [peer],
+          ),
+        );
       else finish(result === "visible" ? [profile] : []);
     });
     expect(
       pane.getByText(
-        result === "visible" ? "aurora · direct message" : "direct message",
+        result === "forbidden" ? "direct message" : "aurora · direct message",
       ),
     ).toBeTruthy();
-    if (result !== "visible") expect(pane.queryByText(/aurora/)).toBeNull();
+    if (result === "forbidden") expect(pane.queryByText(/aurora/)).toBeNull();
     expect(pane.getByText("Saved outside")).toBeTruthy();
     expect(pane.queryByText(/__/)).toBeNull();
     expect(account.readChannelIdentity).toHaveBeenCalledTimes(1);

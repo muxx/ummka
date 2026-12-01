@@ -4,6 +4,7 @@ import type {
 } from "../mattermost/integration-cards.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
 import {
+  hasPublishedMessage,
   type PublishedInline,
   publishedHeadingDocument,
   publishedInlineText,
@@ -99,20 +100,17 @@ export function integrationCardBody(card: CardExcerptSource) {
   return body;
 }
 
-export function publishedPostPreview({
-  message,
-  cards,
-}: {
+export function publishedPostPreview(post: {
   message?: string;
   cards?: readonly CardExcerptSource[];
 }) {
-  if (message?.trim()) {
-    const blocks = publishedPostDocument({ message });
+  if (hasPublishedMessage(post) && post.message.trim()) {
+    const blocks = publishedPostDocument(post);
     // A visible structure can take precedence without having a text excerpt.
     if (blocks.length) return compactPostText(blocks);
   }
   const blocks: Document = [];
-  for (const card of cards ?? []) {
+  for (const card of post.cards ?? []) {
     const title = integrationCardHeading(card).text;
     if (title) blocks.push({ kind: "literal", text: title });
     else {
@@ -120,7 +118,7 @@ export function publishedPostPreview({
       if (body.excerpt) blocks.push(...body.blocks);
     }
   }
-  const preview = compactPostText(blocks);
+  const preview = compactPostText(blocks, { mentions: "literal" });
   return preview.text ? preview : undefined;
 }
 

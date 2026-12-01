@@ -69,12 +69,14 @@ import { checkPostContext } from "./post-context.ts";
 import { checkPostMutations } from "./post-mutations.ts";
 import { checkPostReactions } from "./post-reactions.ts";
 import { checkPostReminder } from "./post-reminder.ts";
+import { omittedProfileSample } from "./profile-batch-sample.ts";
 import { checkOwnReminderReceipts } from "./reminder-receipts.ts";
 import { checkResultTraversal } from "./result-traversal.ts";
 import { checkScheduleAttempt } from "./schedule-attempt.ts";
 import { checkScheduledPosts } from "./scheduled-posts.ts";
 import { checkSidebarDisplaySettings } from "./sidebar-display-settings.ts";
 import { checkStoredPostAcknowledgements } from "./stored-post-acknowledgements.ts";
+import { checkStoredPostReminders } from "./stored-post-reminders.ts";
 import {
   checkRetainedSchedule,
   checkStoredSchedule,
@@ -438,6 +440,63 @@ export async function checkGeneratedRequests(ports: string[]) {
         .length,
       "isolated-profile-store",
     );
+    await fixtureStep("profile-batch-failure-scope", async () => {
+      const { id, username, formerId, description, unavailableUsername } =
+        omittedProfileSample;
+      const former = await accountPrefix.refreshVisiblePerson(formerId);
+      check(former?.username === username, "signed former alias owner");
+      const saved = { ids: [id, formerId], usernames: [username] };
+      check(
+        (await accountPrefix.readSavedProfiles(saved)).usernames[username] ===
+          formerId,
+        "initial signed alias lookup",
+      );
+      await accountPrefix.refreshSavedProfiles({
+        ids: [],
+        usernames: [username],
+      });
+      const initial = await accountPrefix.readSavedProfiles(saved);
+      check(
+        initial.profiles[id]?.botDescription === description &&
+          initial.usernames[username] === id,
+        "profile omission fixture must seed both native SQLite lookups",
+      );
+      const failure = await rejected(
+        accountPrefix.refreshSavedProfiles({
+          ids: [id],
+          usernames: [unavailableUsername],
+        }),
+      );
+      check(
+        failure instanceof ResponseError && failure.response.status === 503,
+        "separate username failure after a complete ID response",
+      );
+      const reopened = await openAccountRestConnection(
+        prefixed.basePath,
+        userId,
+      );
+      try {
+        const after = await reopened.readSavedProfiles(saved);
+        check(
+          after.profiles[id]?.botDescription === description &&
+            after.usernames[username] === id,
+          "an ID omission and a username 503 must retain the saved profile and alias across account connections",
+        );
+        check(
+          (await reopened.refreshVisiblePerson(id)) === null,
+          "an exact profile refusal must report the person unavailable",
+        );
+        const refused = await accountPrefix.readSavedProfiles(saved);
+        check(
+          !Object.hasOwn(refused.profiles, id) &&
+            !Object.hasOwn(refused.usernames, username) &&
+            refused.profiles[formerId]?.id === formerId,
+          "an exact refusal removes the current identity and alias without bringing the former owner back",
+        );
+      } finally {
+        await reopened.close();
+      }
+    });
     check(
       (await rejected(
         invoke("store_channel_profiles", {
@@ -512,6 +571,13 @@ export async function checkGeneratedRequests(ports: string[]) {
         })
       )?.username === "fixture",
       "own recipient ID",
+    );
+    const afterExactRead = await accountPrefix.readSavedProfiles(lookup);
+    check(
+      afterExactRead.profiles[userId]?.timeZone === picture.timeZone &&
+        afterExactRead.profiles[userId]?.lastPictureUpdate ===
+          picture.lastPictureUpdate,
+      "exact recipient retains the fixture timezone and picture",
     );
     const remoteId = "z".repeat(26);
     await invoke("store_channel_profiles", {
@@ -1224,6 +1290,14 @@ export async function checkGeneratedRequests(ports: string[]) {
         accountPrefix,
         () => openAccountRestConnection(accountPrefix.basePath, userId),
         observed,
+      ),
+    );
+    await fixtureStep("signed-stored-post-reminders", () =>
+      checkStoredPostReminders(
+        accountPrefix,
+        accountRoot,
+        () => openAccountRestConnection(accountPrefix.basePath, userId),
+        () => observed("reminder-history-complete", ""),
       ),
     );
     await fixtureStep("signed-post-reminder", () =>
