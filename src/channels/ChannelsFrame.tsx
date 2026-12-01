@@ -7,7 +7,7 @@ import {
   useRef,
 } from "react";
 import smallMark from "../../src-tauri/icons/symbols/ummka-small.svg?no-inline";
-import { isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import compactLockup from "../entry/brand/lockup-small.svg?no-inline";
 import type { EntryLanguage } from "../entry/language.ts";
 import { PanelState } from "./PanelState.tsx";
@@ -410,6 +410,7 @@ export function ChannelsFrame({
     <div
       ref={root}
       className="channels-frame"
+      data-android={isAndroid || undefined}
       style={widthStyles || undefined}
       data-macos-overlay={overlay || undefined}
       onFocusCapture={(event) => {

@@ -2,6 +2,7 @@ import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App.tsx";
+import { isAndroid } from "../../src/build-platform.ts";
 import {
   connectInstallation,
   forgetInstallation,
@@ -765,6 +766,23 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     const mentioned = await mentionPane.findByRole("button", {
       name: /for @reader/,
     });
+    if (isAndroid && matchMedia("(width <= 740px)").matches) {
+      const avatar = mentioned.querySelector(".mention-avatar");
+      const heading = mentioned.querySelector(".collection-result__heading");
+      const excerpt = mentioned.querySelector("small");
+      if (
+        !avatar ||
+        !heading ||
+        !excerpt ||
+        getComputedStyle(excerpt).webkitLineClamp !== "3"
+      )
+        throw Error("Missing compact mention preview");
+      checkPixels(
+        "Mention avatar beside author",
+        avatar.getBoundingClientRect().top,
+        heading.getBoundingClientRect().top,
+      );
+    }
     await mentionPane.findByText(/# Outside releases/);
     click(mentioned);
     await (await findPane("Thread")).findByText(
@@ -796,6 +814,17 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     const actions = within(timeline).getByRole("button", {
       name: /^Message actions(?: · .+)?$/,
     });
+    if (
+      isAndroid &&
+      matchMedia("(max-width: 740px) and (pointer: coarse)").matches
+    ) {
+      const box = actions.getBoundingClientRect();
+      checkPixels("Message actions width", box.width, 44);
+      checkPixels("Message actions height", box.height, 32);
+      const body = timeline.querySelector(".published-post");
+      if (!body || body.getBoundingClientRect().right <= box.left)
+        throw Error("Message text lost its space below the action");
+    }
     async function toggleBookmark(name: string, notice: string) {
       click(actions);
       const dialog = await within(document.body).findByRole("dialog", {
