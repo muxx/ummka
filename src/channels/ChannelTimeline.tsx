@@ -306,10 +306,26 @@ class TimelineScroller extends Component<ScrollProps> {
       if (child.hasAttribute("data-published-card")) {
         const bounds = child.getBoundingClientRect();
         if (bounds.bottom <= top || bounds.top >= bottom) continue;
+        const start = parts.length;
         for (const part of child.querySelectorAll(
           "[data-published-card-part], [data-published-disclosure-action]",
         ))
           includeVisible(part);
+        // A floating thumbnail spans several lines. At the reading line,
+        // restore the adjacent text before falling back to the image.
+        const thumbnail = parts.findIndex(
+          ({ node, offset }, i) =>
+            i >= start &&
+            node.dataset.publishedCardPart === "thumbnail" &&
+            offset <= 0,
+        );
+        if (thumbnail >= 0) {
+          const adjacent = parts.findIndex(
+            ({ offset }, i) => i > thumbnail && offset <= 0,
+          );
+          if (adjacent > thumbnail)
+            parts.splice(adjacent, 0, ...parts.splice(thumbnail, 1));
+        }
       } else includeVisible(child);
     }
     // Attachments, reactions and any other sections following the cards
