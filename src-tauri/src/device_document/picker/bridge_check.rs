@@ -122,6 +122,6 @@ fn document(name: &str) -> Result<PickedDocument, PresentationError> {
 #[cfg(target_os = "android")]
 fn document(name: &str) -> Result<PickedDocument, PresentationError> {
     Ok(PickedDocument(format!(
-        "content://io.github.muxx.ummka.dev.httpcheck.sourcecheck/draft-{name}"
+        "content://muxx.ummka.httpcheck.sourcecheck/draft-{name}"
     )))
 }

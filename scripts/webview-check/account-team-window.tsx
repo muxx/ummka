@@ -225,6 +225,19 @@ export async function checkSavedTeamWindow(
         );
         const main = element.querySelector("main.channels-conversation");
         const heading = main?.querySelector("h1");
+        const sidebar = element.querySelector(".channels-sidebar");
+        const sidebarNotices = Array.from(
+          sidebar?.querySelectorAll(".workspace-notice > span") ?? [],
+          (node) =>
+            fixtureStatus(node, {
+              listLoading: workspaceCopy.ru.loading,
+              settingsLoading: workspaceCopy.ru.policy,
+              settingsMissing: workspaceCopy.ru.noPolicy,
+            }),
+        );
+        const sidebarTown = Array.from(
+          sidebar?.querySelectorAll(".sidebar-conversation-row__label") ?? [],
+        ).some((node) => node.textContent === "Town Square");
         const timeline = main?.querySelector(".timeline-scroll");
         const offline = main?.querySelector(
           ".channel-timeline > .timeline-status",
@@ -247,6 +260,9 @@ export async function checkSavedTeamWindow(
             `launch=${removeOutgoing ? 2 : 1}`,
             `view=${page ?? (element.querySelector(".entry-window") ? "entry" : "unknown")}`,
             `town=${(heading?.getAttribute("aria-label") ?? heading?.textContent) === "Town Square"}`,
+            `sidebarLoading=${sidebarNotices.includes("listLoading")}`,
+            `sidebarTown=${sidebarTown}`,
+            `sidebarSettings=${sidebarNotices.includes("settingsLoading") ? "pending" : sidebarNotices.includes("settingsMissing") ? "missing" : "none"}`,
             `timeline=${Boolean(timeline)}`,
             `latestMarker=${Boolean(timeline?.hasAttribute("data-latest"))}`,
             `offline=${Boolean(offline)}`,

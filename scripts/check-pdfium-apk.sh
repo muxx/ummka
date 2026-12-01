@@ -82,9 +82,9 @@ for abi do
     printf '%s\n' libc.so libdl.so libpdfium.so > "$stage/system"
     diff -u "$stage/system" "$stage/needed"
     "$readelf" --dyn-syms --wide "$stage/member" |
-        awk '$7 != "UND" && $8 ~ /^Java_io_github_muxx_ummka_dev_IsolatedPdf_/ { print $8 }' | sort > "$stage/methods"
+        awk '$7 != "UND" && $8 ~ /^Java_muxx_ummka_IsolatedPdf_/ { print $8 }' | sort > "$stage/methods"
     for method in close open read render; do
-        printf 'Java_io_github_muxx_ummka_dev_IsolatedPdf_%s\n' "$method"
+        printf 'Java_muxx_ummka_IsolatedPdf_%s\n' "$method"
     done > "$stage/expected-methods"
     diff -u "$stage/expected-methods" "$stage/methods"
     check_segments "$abi"
@@ -99,7 +99,7 @@ for abi do
     diff -u "$stage/system" "$stage/needed"
     "$readelf" --dyn-syms --wide "$stage/member" |
         awk '$5 == "GLOBAL" && $6 == "DEFAULT" && $7 != "UND" && $4 == "FUNC" { print $8 }' > "$stage/methods"
-    printf '%s\n' Java_io_github_muxx_ummka_dev_CardWebp_render > "$stage/expected-methods"
+    printf '%s\n' Java_muxx_ummka_CardWebp_render > "$stage/expected-methods"
     diff -u "$stage/expected-methods" "$stage/methods"
     check_segments "$abi"
 done
