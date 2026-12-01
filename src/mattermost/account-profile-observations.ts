@@ -115,6 +115,7 @@ export function createWarmAuthorProfiles() {
   return {
     isClosed: () => closed,
     knows: (id: string) => rows.has(id),
+    refused: (id: string) => rows.get(id)?.profile === null,
     pin(owner: object, ids: readonly string[]) {
       if (closed) return;
       if (ids.length) active.set(owner, new Set(ids));

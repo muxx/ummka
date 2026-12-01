@@ -1357,3 +1357,26 @@ test("a partial username response preserves an open saved card without confirmin
     await account.close();
   }
 });
+
+test("an inconclusive exact read cannot hide a retained migrated profile", async () => {
+  const { open, exact } = nativeBoundary();
+  exact.mockResolvedValue(wire({ id: bot.id, username: bot.username }));
+  const account = await open("a");
+  const card = present(account, true);
+  try {
+    await vi.waitFor(() =>
+      expect(card.getSnapshot()).toEqual({ status: "network", value: known }),
+    );
+    expect((await account.readSavedProfiles(requested)).profiles[bot.id]).toBe(
+      known,
+    );
+    await expect(
+      account.readConversationRecipient({ kind: "user-id", id: bot.id }),
+    ).rejects.toThrow("did not confirm");
+    expect(card.getSnapshot().value).toBe(known);
+    expect(exact).toHaveBeenCalledTimes(2);
+  } finally {
+    card.close();
+    await account.close();
+  }
+});
