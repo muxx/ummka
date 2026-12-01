@@ -49,6 +49,36 @@ test.each([
     false,
   ],
   [
+    "a reference destination after a quote",
+    "> Intro\n[r]: https://example.test/@me\n\n[Open][r]",
+    false,
+  ],
+  [
+    "a reference title after a quote",
+    '> Intro\n[r]: https://example.test "Address @me"\n\n[Open][r]',
+    false,
+  ],
+  [
+    "a reference label with a mention after a quote",
+    "> Intro\n[r]: https://example.test\n\n[Open @me][r]",
+    true,
+  ],
+  [
+    "indented text continues a quote paragraph",
+    "> Intro\n    Thanks @me",
+    true,
+  ],
+  [
+    "indented code after a quote and blank line",
+    "> Intro\n\n    Thanks @me",
+    false,
+  ],
+  [
+    "indented task syntax after an empty quote remains code",
+    "- Quote from review\n  > Meeting notes\n>\n    - [ ] Ask @me.",
+    false,
+  ],
+  [
     "reference syntax inside quoted prose remains visible",
     "> Update\n> [r]: https://example.org/@me\n> [Read][r]",
     true,

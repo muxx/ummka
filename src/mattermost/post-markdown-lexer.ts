@@ -100,6 +100,19 @@ class NotificationPostTokenizer extends PostTokenizer {
     };
   }
 
+  override blockquote(source: string): Tokens.Blockquote | undefined {
+    const raw = notificationBlockRules.blockquote.exec(source)?.[0];
+    if (!raw) return;
+    // Lex the complete quote body as one block, as both pinned WebApps do.
+    const text = raw.replace(/^ *> ?/gmu, "");
+    const { top, inBlockquote } = this.lexer.state;
+    this.lexer.state.inBlockquote = true;
+    const tokens = this.lexer.blockTokens(text);
+    this.lexer.state.top = top;
+    this.lexer.state.inBlockquote = inBlockquote;
+    return { type: "blockquote", raw, text, tokens };
+  }
+
   override paragraph(source: string): Tokens.Paragraph | undefined {
     const found = notificationBlockRules.paragraph.exec(source);
     if (found) return this.withParagraph(found[1].replace(/\n+$/u, ""));
