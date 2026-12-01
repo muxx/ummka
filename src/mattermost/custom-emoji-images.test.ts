@@ -74,11 +74,35 @@ test("retiring the account cancels all viewers and does not publish its late byt
   await expect(present).resolves.toEqual({ kind: "missing" });
 });
 
+test("reopening two pages of small custom emoji reuses every image", async () => {
+  const fetch = vi.fn(async () => ready);
+  const read = shareCustomEmojiImages(fetch, new AbortController().signal);
+  const ids = Array.from({ length: 96 }, (_, index) => String(index));
+  for (const id of ids) await read(id);
+  expect(fetch).toHaveBeenCalledTimes(ids.length);
+  for (const id of ids) await read(id);
+  expect(fetch).toHaveBeenCalledTimes(ids.length);
+});
+
+test("retains 1024 small images and evicts the least recently used at 1025", async () => {
+  const fetch = vi.fn(async () => ready);
+  const read = shareCustomEmojiImages(fetch, new AbortController().signal);
+  for (let i = 0; i < 1024; i++) await read(String(i));
+  for (let i = 0; i < 1024; i++) await read(String(i));
+  expect(fetch).toHaveBeenCalledTimes(1024);
+  await read("0");
+  await read("1024");
+  await read("0");
+  expect(fetch).toHaveBeenCalledTimes(1025);
+  await read("1");
+  expect(fetch).toHaveBeenCalledTimes(1026);
+});
+
 test("only successful images are retained and the byte budget releases older images", async () => {
   const local = new AbortController();
   const large: CustomEmojiImage = {
     kind: "found",
-    image: new Blob([new Uint8Array(3 * 1024 * 1024)]),
+    image: new Blob([new Uint8Array(7 * 1024 * 1024)]),
   };
   const fetch = vi
     .fn<(id: string, signal: AbortSignal) => Promise<CustomEmojiImage>>()
@@ -111,7 +135,7 @@ test("reuses a displayed image URL and revokes it after eviction or account reti
   );
   try {
     const owner = new AbortController();
-    const image = new Blob([new Uint8Array(3 * 1024 * 1024)]);
+    const image = new Blob([new Uint8Array(7 * 1024 * 1024)]);
     const read = shareCustomEmojiImages(
       async () => ({ kind: "found", image }),
       owner.signal,
