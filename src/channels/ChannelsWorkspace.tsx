@@ -59,6 +59,10 @@ import {
 } from "./CollectionChannelMenu.tsx";
 import { CollectionResultSteps } from "./CollectionResultSteps.tsx";
 import {
+  CollectionReturnBar,
+  CollectionReturnButton,
+} from "./CollectionReturnBar.tsx";
+import {
   type CollectionReadingPlace,
   collectionReadingPlace,
 } from "./CollectionScroll.tsx";
@@ -4053,9 +4057,7 @@ export function ChannelsWorkspace({
   const savedLinkReturn = readingSource && readingReturn?.saved;
   const readingInThread = readingShown && Boolean(panePost);
   const savedLinkButton = savedLinkReturn && (
-    <button
-      type="button"
-      className="collection-step-back"
+    <CollectionReturnButton
       onClick={(event) => {
         if (
           savedLinkReturn.source.teamId === team.id &&
@@ -4067,7 +4069,7 @@ export function ChannelsWorkspace({
       }}
     >
       {collectionLabels.savedBack}
-    </button>
+    </CollectionReturnButton>
   );
   const readingBar = readingShown && !statusInCollection && (
     <PublishedReadingReturn
@@ -4083,13 +4085,13 @@ export function ChannelsWorkspace({
   );
   const readingMainBar =
     readingInThread && !compact && savedLinkButton ? (
-      <div className="collection-result-steps">
+      <CollectionReturnBar>
         <span className="collection-step-source" aria-hidden="true">
           <CollectionMark kind="all" />
           <span>{collectionLabels.saved}</span>
         </span>
         {savedLinkButton}
-      </div>
+      </CollectionReturnBar>
     ) : null;
   const content = (
     <div
@@ -4579,25 +4581,19 @@ export function ChannelsWorkspace({
         threadReturn={readingInThread ? readingBar : undefined}
         resultReturn={
           draftSection?.kind === "editor" ? (
-            !compact && (
-              <button
-                type="button"
-                className="search-return"
-                onClick={returnToDrafts}
-              >
+            <CollectionReturnBar className="collection-result-steps--wide">
+              <CollectionReturnButton onClick={returnToDrafts}>
                 {draftsText.back}
-              </button>
-            )
+              </CollectionReturnButton>
+            </CollectionReturnBar>
           ) : fileDestination && chosen ? (
-            <button
-              type="button"
-              className="search-return"
-              onClick={() => returnToFiles(chosen)}
-            >
-              {language === "ru"
-                ? "Назад к файлам канала"
-                : "Back to channel files"}
-            </button>
+            <CollectionReturnBar>
+              <CollectionReturnButton onClick={() => returnToFiles(chosen)}>
+                {language === "ru"
+                  ? "Назад к файлам канала"
+                  : "Back to channel files"}
+              </CollectionReturnButton>
+            </CollectionReturnBar>
           ) : readingShown && !statusInCollection ? (
             readingInThread ? (
               readingMainBar
@@ -4670,13 +4666,11 @@ export function ChannelsWorkspace({
                   collectionOrigin &&
                   collectionDestination &&
                   (collectionDestination.kind === "pins" ? (
-                    <button
-                      type="button"
-                      className="search-return"
-                      onClick={returnToCollection}
-                    >
-                      {collectionLabels.pinsBack}
-                    </button>
+                    <CollectionReturnBar>
+                      <CollectionReturnButton onClick={returnToCollection}>
+                        {collectionLabels.pinsBack}
+                      </CollectionReturnButton>
+                    </CollectionReturnBar>
                   ) : (
                     <CollectionResultSteps
                       name={
