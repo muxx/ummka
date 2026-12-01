@@ -174,6 +174,53 @@ test.each<{
     body: "@author posted a message",
   },
   {
+    caseName: "list marker starts a table after prose",
+    message: "Deployment status:\n- Status | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: Deployment status:",
+  },
+  {
+    caseName: "ordered marker starts a table after prose",
+    message: "Deployment status:\n2. Status | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: Deployment status:",
+  },
+  {
+    caseName: "quote marker starts a table after prose",
+    message: "Deployment status:\n> Status | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: Deployment status:",
+  },
+  {
+    caseName: "a parenthesized number does not start a table after prose",
+    message: "Deployment status:\n2) Status | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: Deployment status: 2) Status | Owner --- | --- Blocked | Ada",
+  },
+  {
+    caseName: "nested quote marker starts a table after quoted prose",
+    message:
+      "> Deployment status:\n> > Status | Owner\n> --- | ---\n> Blocked | Ada",
+    body: "@author: Deployment status:",
+  },
+  {
+    caseName: "one-space continuation belongs to the loose list",
+    message: "- Intro\n\n Status | Owner\n --- | ---\n Blocked | Ada",
+    body: "@author: Intro Status | Owner --- | --- Blocked | Ada",
+  },
+  {
+    caseName: "leading pipes belong to the indented loose list continuation",
+    message:
+      "- Intro\n\n | Status | Owner |\n | --- | --- |\n | Blocked | Ada |",
+    body: "@author: Intro | Status | Owner | | --- | --- | | Blocked | Ada |",
+  },
+  {
+    caseName: "a dedented bullet can start a table after an indented list",
+    message: " - Intro\n+ Status | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: Intro",
+  },
+  {
+    caseName: "an indented table starts on its own after two blank lines",
+    message: "- Intro\n\n\n Status | Owner\n --- | ---\n Blocked | Ada",
+    body: "@author: Intro",
+  },
+  {
     caseName: "tab in a table delimiter",
     message: "Status | Owner\n---\t| ---\nReady | Ada",
     body: "@author posted a message",

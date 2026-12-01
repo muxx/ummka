@@ -63,6 +63,12 @@ function tableHeader(source: string, boundary: TableBoundary) {
 }
 
 const webAppListBullet = /^( *)(?:[*+-]|\d+\.) +/u;
+// The pinned WebApps recognize numbered list boundaries from any value.
+const paragraph = Lexer.rules.block.normal.paragraph;
+const notificationParagraph = new RegExp(
+  paragraph.source.replace("1[.)]", "\\d+\\."),
+  paragraph.flags,
+);
 
 function listContentIndent(item: RegExpExecArray) {
   const marker = item[1].length;
@@ -139,53 +145,52 @@ class PostTokenizer extends Tokenizer {
     return source;
   }
 
-  private readTableHeader(source: string) {
-    const { lastToken } = this.lexer.state;
-    if (
-      lastToken?.type === "paragraph" ||
-      (this.projection === "notification" && this.inList)
-    )
-      return;
-    // The WebApp list lexer appends a newline when handing its lazy tail back.
-    const boundary =
-      this.projection === "channels" || lastToken?.type === "list"
-        ? "line-or-end"
-        : "line";
-    return tableHeader(source, boundary);
-  }
-
-  earlyNotificationTable(
-    source: string,
-    tokens: Token[],
-  ): Tokens.Table | undefined {
-    const header = this.readTableHeader(source);
-    if (!header || header.leading) return;
-    // WebApp keeps different bullet styles in one list at the same indentation.
-    const bullet = webAppListBullet.exec(source);
+  notificationTable(source: string, tokens: Token[]): Tokens.Table | undefined {
+    if (this.inList) return;
     const last = tokens.at(-1);
     const gap = last?.type === "space" ? last : undefined;
     const previous = gap ? tokens.at(-2) : last;
-    const previousBullet =
-      previous?.type === "list" ? webAppListBullet.exec(previous.raw) : null;
+    // The WebApp list lexer appends a newline when handing its lazy tail back.
+    const header = tableHeader(
+      source,
+      last?.type === "list" ? "line-or-end" : "line",
+    );
+    if (!header) return;
+    if (previous?.type === "list" && !gap?.raw.includes("\n\n\n")) {
+      // A loose list owns indented continuations after one blank line. The
+      // WebApp also keeps different bullet styles in one list.
+      if (source.startsWith(" ")) return;
+      const bullet = webAppListBullet.exec(source);
+      const previousBullet = webAppListBullet.exec(previous.raw);
+      if (
+        bullet &&
+        previousBullet &&
+        bullet[1].length >= previousBullet[1].length
+      )
+        return;
+    }
+    const { blockquote, code, fences, heading } = this.rules.block;
+    // Quote reparsing can revisit a table-shaped lazy paragraph continuation.
+    // A real list or quote marker can interrupt the paragraph in the WebApp.
     if (
-      bullet &&
-      previousBullet &&
-      bullet[1].length >= previousBullet[1].length &&
-      !gap?.raw.includes("\n\n\n")
+      last?.type === "paragraph" &&
+      !webAppListBullet.test(source) &&
+      !blockquote.test(source)
     )
       return;
-    // WebApp checks this form after code and ATX headings, before lists and quotes.
-    const { code, fences, heading } = this.rules.block;
     if (code.test(source) || fences.test(source) || heading.test(source))
       return;
     return this.readTable(source, header);
   }
 
   override table(source: string): Tokens.Table | undefined {
-    const header = this.readTableHeader(source);
-    if (!header || (this.projection === "notification" && !header.leading))
+    if (
+      this.projection === "notification" ||
+      this.lexer.state.lastToken?.type === "paragraph"
+    )
       return;
-    return this.readTable(source, header);
+    const header = tableHeader(source, "line-or-end");
+    if (header) return this.readTable(source, header);
   }
 
   private readTable(
@@ -235,7 +240,7 @@ export function lexPostMarkdown(
     ...(projection === "notification" && {
       extensions: {
         block: [
-          (source, tokens) => tokenizer.earlyNotificationTable(source, tokens),
+          (source, tokens) => tokenizer.notificationTable(source, tokens),
         ],
         renderers: {},
         childTokens: {},
@@ -247,7 +252,8 @@ export function lexPostMarkdown(
     ...tokenizer.rules,
     block: {
       ...tokenizer.rules.block,
-      paragraph: Lexer.rules.block.normal.paragraph,
+      paragraph:
+        projection === "notification" ? notificationParagraph : paragraph,
     },
   };
   // The pinned WebApp lexers normalize these three characters before parsing.
