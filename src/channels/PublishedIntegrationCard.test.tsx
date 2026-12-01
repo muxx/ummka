@@ -229,6 +229,8 @@ test.each([false, true])(
   (inThread) => {
     const target = "https://example.test/rc";
     const titles = [
+      `<div>\nBuild [details][report]\n</div>\n[report]: ${target}`,
+      `Build _https://example.test/rc _www2.example.com/build [details](${target})`,
       `> Build [details][report]\n[report]: ${target}`,
       `- Build [details][report]\n[report]: ${target}`,
       `<div>Build [details](${target})</div>`,
@@ -254,6 +256,8 @@ test.each([false, true])(
     );
     const headings = screen.getAllByRole("heading");
     const labels = [
+      "<div> Build details </div>",
+      "Build _https://example.test/rc _www2.example.com/build details",
       "Build details",
       "Build details",
       "<div>Build details</div>",
@@ -263,6 +267,7 @@ test.each([false, true])(
       "[x] details [ ] deploy",
     ];
     expect(headings.map((node) => node.textContent)).toEqual(labels);
+    expect(within(headings[1]).getAllByRole("link")).toHaveLength(1);
     for (const heading of headings)
       expect(
         within(heading)

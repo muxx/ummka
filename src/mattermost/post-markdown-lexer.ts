@@ -84,11 +84,20 @@ class CardHeadingTokenizer extends PostTokenizer {
 
   literalHtml(source: string): Tokens.Paragraph | undefined {
     if (this.rules.block.code.test(source)) return;
-    const html =
-      mattermostBlockRules.html.exec(source) ??
-      this.rules.block.html.exec(source);
-    if (!html) return;
-    const raw = html[0];
+    const legacy = mattermostBlockRules.html.exec(source)?.[0];
+    const modern = legacy ?? this.rules.block.html.exec(source)?.[0];
+    if (!modern) return;
+    let raw = modern;
+    if (!legacy && this.lexer.state.top && !this.insideQuote) {
+      // The WebApp treats unmatched block tags as literal prose and lets
+      // the next reference definition end it.
+      for (const { index } of modern.matchAll(/\n(?= *\[)/gu)) {
+        if (mattermostBlockRules.def.test(source.slice(index + 1))) {
+          raw = source.slice(0, index + 1);
+          break;
+        }
+      }
+    }
     return {
       type: "paragraph",
       raw,
@@ -178,6 +187,21 @@ export function lexPostHeading(message: string) {
       childTokens: {},
       // Marked 18 normally appends a definition to an open paragraph.
       // LinkOnlyRenderer registers the next-line definition as its own block.
+      inline: [
+        (source, tokens) => {
+          // Marked can dispatch again just after an unmatched underscore.
+          // Keep the text consumed by the WebApp across that boundary.
+          const last = tokens.at(-1);
+          if (
+            last?.type !== "text" ||
+            !last.raw.endsWith("_") ||
+            !headingInlineRules.url.test(source)
+          )
+            return;
+          const text = headingInlineRules.text.exec("_" + source)?.[0].slice(1);
+          if (text) return { type: "text", raw: text, text };
+        },
+      ],
       block: [
         (source) =>
           tokenizer.referenceDefinition(source) ??
