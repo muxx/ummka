@@ -14,6 +14,7 @@ import {
   systemRoot,
 } from "../webview-check/link-examples.ts";
 import type { KeyDriver } from "../webview-check/macos.ts";
+import { omittedProfileSample } from "../webview-check/profile-batch-sample.ts";
 import { respondToAccount } from "./account.ts";
 import {
   type AndroidIme,
@@ -59,6 +60,7 @@ import { reminderReceiptsFixture } from "./reminder-receipts.ts";
 import { scheduleAttemptFixture } from "./schedule-attempt.ts";
 import { scheduledPostsFixture } from "./scheduled-posts.ts";
 import { storedPostAcknowledgementsFixture } from "./stored-post-acknowledgements.ts";
+import { storedPostRemindersFixture } from "./stored-post-reminders.ts";
 import { storedScheduleFixture } from "./stored-schedule.ts";
 import { submissionFixture } from "./submit-post.ts";
 import { syncedDraftsFixture } from "./synced-drafts.ts";
@@ -152,6 +154,14 @@ export function webviewServers(
     "schedule-attempt-empty",
     "schedule-attempt-late",
     "schedule-attempt-next",
+    "schedule-attempt-recovery-put",
+    "schedule-attempt-reconcile",
+    "schedule-attempt-held-ack",
+    "schedule-attempt-ack-refresh",
+    "schedule-attempt-overlapping-put",
+    "schedule-attempt-overlapping-catalog",
+    "schedule-attempt-stale-directory",
+    "schedule-attempt-stale-standalone",
     "synced-draft-user-abort",
     "synced-draft-owner-close",
     "synced-draft-storage-race",
@@ -395,6 +405,16 @@ export function webviewServers(
   const settings = new Map<string, ServerResponse>();
   const entrySettings = new Map<string, ServerResponse>();
   const userId = "Abc01234567890123456789012";
+  const fixtureProfile = {
+    id: userId,
+    username: "fixture",
+    last_picture_update: -23,
+    timezone: {
+      useAutomaticTimezone: "true",
+      automaticTimezone: "Asia/Tokyo",
+      manualTimezone: "UTC",
+    },
+  };
   const postAcknowledgements = postAcknowledgementsFixture(
     "/team/chat",
     userId,
@@ -408,6 +428,11 @@ export function webviewServers(
     true,
   );
   const storedAcknowledgements = storedPostAcknowledgementsFixture(
+    "/team/chat",
+    userId,
+    "fixture-prefixed-session",
+  );
+  const storedReminders = storedPostRemindersFixture(
     "/team/chat",
     userId,
     "fixture-prefixed-session",
@@ -454,6 +479,7 @@ export function webviewServers(
         body: {
           id: remoteRecipient,
           username: "fixture:remote",
+          update_at: 234,
           remote_id: "r".repeat(26),
           props: { RemoteUsername: "fixture" },
         },
@@ -989,8 +1015,17 @@ export function webviewServers(
     if (await formattingPreferences(req, res, url)) return;
     if (await postAcknowledgements.handle(req, res, url)) return;
     if (storedAcknowledgements.handle(req, res, url)) return;
+    if (storedReminders.handle(req, res, url)) return;
     if (await postReminder.handle(req, res, url)) return;
-    if (await scheduleAttempt.handle(req, res, url)) return;
+    if (
+      await scheduleAttempt.handle(
+        req,
+        res,
+        url,
+        (path) => teamReads.get(path)?.body,
+      )
+    )
+      return;
     if (await scheduledPosts.handle(req, res, url)) return;
     if (await storedSchedule.handle(req, res, url)) return;
     if (await openSchedule.handle(req, res, url)) return;
@@ -1814,6 +1849,19 @@ export function webviewServers(
         );
       return;
     }
+    if (url.pathname === `/team/chat/api/v4/users/${omittedProfileSample.id}`) {
+      assert.equal(req.method, "GET");
+      assert.equal(url.search, "");
+      assert.equal(
+        req.headers.authorization,
+        "Bearer fixture-prefixed-session",
+      );
+      visits.push("profile-exact-refused");
+      res
+        .writeHead(403, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ status_code: 403 }));
+      return;
+    }
     if (url.pathname === "/team/chat/api/v4/users/usernames") {
       assert.equal(req.method, "POST");
       assert.equal(
@@ -1823,25 +1871,36 @@ export function webviewServers(
       assert.equal(req.headers["content-type"], "application/json");
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk);
-      assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString()), [
-        "unknown",
-        "fixture",
-      ]);
-      visits.push("profiles-by-name");
-      res.writeHead(200, { "Content-Type": "application/json" }).end(
-        JSON.stringify([
-          {
-            id: userId,
-            username: "fixture",
-            last_picture_update: -23,
-            timezone: {
-              useAutomaticTimezone: "true",
-              automaticTimezone: "Asia/Tokyo",
-              manualTimezone: "UTC",
+      const names = JSON.parse(Buffer.concat(chunks).toString());
+      if (Array.isArray(names) && names.length === 1) {
+        const [name] = names;
+        if (name === omittedProfileSample.unavailableUsername) {
+          visits.push("profile-batch-name-failed");
+          res
+            .writeHead(503, { "Content-Type": "application/json" })
+            .end(JSON.stringify({ status_code: 503 }));
+          return;
+        }
+        assert.equal(name, omittedProfileSample.username);
+        visits.push("profile-batch-name-saved");
+        res.writeHead(200, { "Content-Type": "application/json" }).end(
+          JSON.stringify([
+            {
+              id: omittedProfileSample.id,
+              username: name,
+              update_at: 123,
+              is_bot: true,
+              bot_description: omittedProfileSample.description,
             },
-          },
-        ]),
-      );
+          ]),
+        );
+        return;
+      }
+      assert.deepEqual(names, ["unknown", "fixture"]);
+      visits.push("profiles-by-name");
+      res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify([fixtureProfile]));
       return;
     }
     if (url.pathname === `/team/chat/api/v4/users/${userId}/image`) {
@@ -3289,7 +3348,11 @@ export function webviewServers(
       assert.equal(req.headers.cookie, undefined);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
-        JSON.stringify({ id: userId, username: "fixture", first_name: "Ada" }),
+        JSON.stringify({
+          ...fixtureProfile,
+          first_name: "Ada",
+          update_at: 123,
+        }),
       );
       return;
     }
@@ -3521,6 +3584,7 @@ export function webviewServers(
     }
     if (
       (await storedAcknowledgements.control(step)) ||
+      storedReminders.control(step) ||
       (await openSchedule.control(step, url.searchParams.get("case") ?? "")) ||
       (await openWorkingDrafts.control(step)) ||
       (await eventWindow.control(step, url.searchParams.get("case")))
@@ -4249,6 +4313,7 @@ export function webviewServers(
       windowEvents.verify();
       postAcknowledgements.verify();
       storedAcknowledgements.verify();
+      storedReminders.verify();
       postReminder.verify();
       scheduledPosts.verify();
       scheduleAttempt.verify();
@@ -4345,6 +4410,10 @@ export function webviewServers(
         "user-me",
         "user-profile",
         "profiles-by-name",
+        "profile-batch-name-saved",
+        "profile-batch-id-omitted",
+        "profile-batch-name-failed",
+        "profile-exact-refused",
         "exact-username",
         "remote-username",
         "exact-email",

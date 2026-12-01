@@ -1358,3 +1358,206 @@ test("a newer full thread page disconnected from the prior end leaves a real for
   });
   expect(messages(view)).toEqual(["a", "f", "z"]);
 });
+
+test("opens reminders in the root and replies with the committed targets of the signed page", async () => {
+  const target = {
+    kind: "target" as const,
+    postId: "x".repeat(26),
+    teamName: "north",
+  };
+  const replyTarget = { ...target, teamName: "" };
+  const signed = {
+    ...page([
+      { ...local("p", 121), type: "reminder", reminderTarget: replyTarget },
+    ]),
+    root: { ...root, type: "reminder", reminderTarget: target },
+  };
+  const reader = openThreadReplyWindow(
+    { readThreadPage: async () => signed },
+    scope,
+  );
+  await reader.open();
+  expect(reader.getSnapshot().root?.reminderTarget).toEqual(target);
+  expect(reader.getSnapshot().replies[0]?.reminderTarget).toEqual(replyTarget);
+});
+
+test.each([
+  [120, { kind: "unavailable" as const }],
+  [124, { kind: "unavailable" as const }],
+  [124, undefined],
+] as const)(
+  "merges a committed reminder target at version %i with observation %j",
+  async (updateAt, observed) => {
+    const target = {
+      kind: "target" as const,
+      postId: "x".repeat(26),
+      teamName: "north",
+    };
+    const signed = {
+      ...page([]),
+      root: {
+        ...root,
+        type: "reminder",
+        updateAt,
+        ...(observed !== undefined && { reminderTarget: observed }),
+      },
+    };
+    const reader = openThreadReplyWindow(
+      { readThreadPage: async () => signed },
+      scope,
+    );
+    reader.confirmRoot({
+      ...local("r", 120),
+      rootId: null,
+      type: "reminder",
+      reminderTarget: target,
+    });
+    expect(reader.getSnapshot().root?.reminderTarget).toEqual(target);
+    await reader.open();
+    expect(reader.getSnapshot().root?.reminderTarget).toEqual(
+      observed ?? target,
+    );
+  },
+);
+
+test.each(["visible", "waiting for author labels"])(
+  "edit receipts order reminder targets while root and reply are %s",
+  async (timing) => {
+    const target = {
+      kind: "target" as const,
+      postId: "x".repeat(26),
+      teamName: "north",
+    };
+    const make = (id: string, parent: string | null) => ({
+      ...local(id, 120),
+      rootId: parent,
+      type: "reminder",
+      reminderTarget: target,
+      reminderObservation: "19",
+    });
+    const rows = [make("r", null), make("p", rootId)];
+    const readThreadPage = vi.fn(async () => ({
+      ...page([rows[1]]),
+      root: wire(rows[0]),
+    }));
+    const labels = pendingPage<typeof savedProfiles>();
+    const readSavedProfiles = vi.fn(() => labels.promise);
+    const reader = openThreadReplyWindow(
+      { readThreadPage, readSavedProfiles },
+      scope,
+    );
+    const opening = reader.open();
+    await vi.waitFor(() => expect(readSavedProfiles).toHaveBeenCalledOnce());
+    if (timing === "visible") {
+      labels.resolve(savedProfiles);
+      await opening;
+    } else {
+      expect(reader.getSnapshot().root).toBeNull();
+      expect(reader.getSnapshot().replies).toHaveLength(0);
+    }
+    const addresses = rows.map((row) => ({
+      kind: "edited" as const,
+      channelId,
+      postId: row.id,
+      rootId: row.rootId,
+    }));
+    const signal = new AbortController().signal;
+    const committed = rows.map((row) => ({
+      ...row,
+      kind: "save" as const,
+      message: "same-revision text",
+      reminderTarget: { kind: "unavailable" as const },
+      reminderObservation: "20",
+    }));
+    await reader.refreshEvents(false, addresses, committed, signal);
+    const stale = rows.map((row) => ({ ...row, kind: "save" as const }));
+    await reader.refreshEvents(false, addresses, stale, signal);
+    if (timing !== "visible") {
+      labels.resolve(savedProfiles);
+      await opening;
+    }
+    const snapshot = reader.getSnapshot();
+    for (const [index, post] of [
+      snapshot.root,
+      ...snapshot.replies,
+    ].entries()) {
+      expect(post).toMatchObject({
+        id: rows[index].id,
+        message: rows[index].message,
+        reminderTarget: { kind: "unavailable" },
+        reminderObservation: "20",
+      });
+    }
+    expect(snapshot.replies).toHaveLength(1);
+    expect(readThreadPage).toHaveBeenCalledTimes(1);
+  },
+);
+
+test("late author labels cannot restore a retired reminder link at the same post revision", async () => {
+  const held = pendingPage<typeof savedProfiles>();
+  const next =
+    pendingPage<Awaited<ReturnType<ThreadAccount["readThreadPage"]>>>();
+  const target = {
+    kind: "target" as const,
+    postId: "x".repeat(26),
+    teamName: "north",
+  };
+  const wentFirst = { ...local("a", 97), userId: diskAuthor };
+  const account = {
+    readThreadPage: vi.fn(async ({ direction }: ThreadPageRequest) =>
+      direction === "up"
+        ? {
+            ...page([wentFirst]),
+            root: {
+              ...root,
+              type: "reminder",
+              reminderTarget: target,
+              reminderObservation: "19",
+            },
+          }
+        : next.promise,
+    ),
+    readSavedProfiles: vi.fn(async ({ ids }: { ids: readonly string[] }) =>
+      ids.includes(diskAuthor) ? held.promise : { profiles: {}, usernames: {} },
+    ),
+  };
+  const reader = openThreadReplyWindow(account, scope, focus);
+  const opening = reader.open();
+  try {
+    await vi.waitFor(() =>
+      expect(
+        account.readSavedProfiles.mock.calls.some(([query]) =>
+          query.ids.includes(diskAuthor),
+        ),
+      ).toBe(true),
+    );
+    next.resolve({
+      ...page([local("z", 101)]),
+      root: {
+        ...root,
+        type: "reminder",
+        reminderTarget: { kind: "unavailable" },
+        reminderObservation: "20",
+      },
+    });
+    await vi.waitFor(() =>
+      expect(reader.getSnapshot().root?.reminderTarget).toEqual({
+        kind: "unavailable",
+      }),
+    );
+    held.resolve(savedProfiles);
+    await opening;
+    expect(reader.getSnapshot().replies.map((post) => post.message)).toEqual([
+      "a",
+      "m",
+      "z",
+    ]);
+    expect(reader.getSnapshot().root).toMatchObject({
+      reminderTarget: { kind: "unavailable" },
+      reminderObservation: "20",
+    });
+  } finally {
+    held.resolve(savedProfiles);
+    reader.close();
+  }
+});

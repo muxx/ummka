@@ -81,26 +81,27 @@ test.each([false, true])(
     const older = store.begin([a.id, b.id]);
     const newer = store.begin([b.id]);
     newer.publish([b.id], () => b, "saved");
-    if (confirmed) newer.publish([b.id], () => b, "server");
+    const full = { ...b, updateAt: 10 };
+    if (confirmed) newer.publish([b.id], () => full, "server");
     newer.stop();
     older.publish([a.id, b.id], () => undefined, "server");
     const shown = store.select([a.id, b.id])();
     expect(shown.get(a.id)).toBeNull();
-    expect(shown.get(b.id)).toBe(confirmed ? b : null);
+    expect(shown.get(b.id)).toBe(confirmed ? full : null);
   },
 );
 
-test("a pending SQLite read can supply a strictly newer version after a positive server response", () => {
+test("a delayed SQLite read needs a newer complete observation to replace a signed response", () => {
   const store = createWarmAuthorProfiles();
   const saved = store.begin([a.id]);
   const server = store.begin([a.id]);
-  const old = { ...a, updateAt: 1, firstName: "Visible" };
-  const hidden = { ...old, firstName: "" };
+  const old = { ...a, updateAt: 7, firstName: "Visible", nameObservation: "2" };
+  const hidden = { ...old, firstName: "", nameObservation: "3" };
   server.publish([a.id], () => hidden, "server");
   server.stop();
   saved.publish([a.id], () => old, "saved");
   expect(store.select([a.id])().get(a.id)).toBe(hidden);
-  const revised = { ...old, updateAt: 2 };
+  const revised = { ...old, updateAt: 2, nameObservation: "4" };
   saved.publish([a.id], () => revised, "saved");
   expect(store.select([a.id])().get(a.id)).toBe(revised);
 });
@@ -116,6 +117,8 @@ test("uses the device's profile observation order across crossed reads at the sa
     position: "Server",
     nameObservation: "8",
     timeZone: "Asia/Tokyo",
+    isBot: true,
+    botDescription: "Сборка\n**Запуск**",
   };
   const hidden = {
     ...named,
@@ -123,15 +126,16 @@ test("uses the device's profile observation order across crossed reads at the sa
     position: "Earlier view",
     nameObservation: "9",
     timeZone: undefined,
+    botDescription: undefined,
   };
   laterView.publish([a.id], () => named, "server");
   earlierView.publish([a.id], () => hidden, "server");
   const shown = store.select([a.id]);
-  expect(shown().get(a.id)).toEqual({ ...hidden, position: "Server" });
+  expect(shown().get(a.id)).toBe(hidden);
 
   const laterRead = store.begin([a.id]);
   laterRead.publish([a.id], () => named, "server");
-  expect(shown().get(a.id)).toEqual({ ...hidden, position: "Server" });
+  expect(shown().get(a.id)).toBe(hidden);
   laterRead.publish(
     [a.id],
     () => ({
@@ -146,6 +150,7 @@ test("uses the device's profile observation order across crossed reads at the sa
   expect(shown().get(a.id)).toEqual({
     ...named,
     firstName: "Allowed again",
+    position: "SQLite",
     nameObservation: "10",
     timeZone: "UTC",
   });

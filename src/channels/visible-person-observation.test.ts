@@ -89,11 +89,10 @@ test("uses the current account's known profile immediately and refreshes exactly
 
 test("exact read applies full-name privacy at the same user version", async () => {
   const cached = { ...first, updateAt: 10, nameObservation: "10" };
-  const redacted = channelProfile({
-    id: first.id,
-    username: first.username,
-    updateAt: 10,
-  });
+  const redacted = {
+    ...channelProfile({ id: first.id, username: first.username, updateAt: 10 }),
+    nameObservation: "11",
+  };
   const { account, open } = fixture([cached]);
   account.refreshVisiblePerson.mockResolvedValue(redacted);
   const old = authorsFor(account).begin([first.id]);
@@ -328,3 +327,48 @@ test("an already retired account and a malformed ID perform no reads", () => {
   expect(account.readSavedProfiles).not.toHaveBeenCalled();
   expect(account.refreshVisiblePerson).not.toHaveBeenCalled();
 });
+
+test.each(["clear", "deny"] as const)(
+  "a versionless batch cannot hide the confirmed exact %s in either completion order",
+  async (outcome) => {
+    for (const partialFirst of [true, false]) {
+      const bot = {
+        ...first,
+        isBot: true,
+        updateAt: 10,
+        botDescription: "Cached",
+      };
+      const change =
+        outcome === "deny"
+          ? null
+          : { ...bot, botDescription: undefined, nameObservation: "31" };
+      const { account, open } = fixture([bot]);
+      publishBatch(account, [bot]);
+      const exact = deferred<ChannelProfile | null>();
+      account.refreshVisiblePerson.mockReturnValue(exact.promise);
+      const card = open(bot);
+      expect(card.getSnapshot()).toEqual({ status: "refreshing", value: bot });
+      const batch = authorsFor(account).begin([bot.id]);
+      const publishPartial = () => {
+        batch.publish([bot.id], () => ({ ...bot, updateAt: null }), "server");
+        batch.stop();
+      };
+      if (partialFirst) publishPartial();
+      exact.resolve(change);
+      const settled = {
+        status: outcome === "deny" ? "forbidden" : "ready",
+        value: change,
+      };
+      await waitFor(() => expect(card.getSnapshot()).toEqual(settled));
+      if (!partialFirst) publishPartial();
+      expect(card.getSnapshot()).toEqual(settled);
+      card.close();
+      const offline = open(bot, false);
+      expect(offline.getSnapshot()).toEqual({
+        status: outcome === "deny" ? "forbidden" : "offline",
+        value: change,
+      });
+      offline.close();
+    }
+  },
+);

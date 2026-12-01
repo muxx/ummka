@@ -56,6 +56,10 @@ import {
   readProfileImage,
 } from "./account-profile-image.ts";
 import {
+  accountProfilesFor,
+  type ProfileVisibility,
+} from "./account-profile-observations.ts";
+import {
   canonicalRecentEmoji,
   type RecentEmoji,
 } from "./account-recent-emoji.ts";
@@ -111,6 +115,7 @@ import {
 import {
   channelPostChange,
   type PostAcknowledgements,
+  type StoredPostReminder,
 } from "./channel-post-records.ts";
 import type { ChannelProfile } from "./channel-profiles.ts";
 import type { ChannelsTarget } from "./channels-link.ts";
@@ -361,34 +366,256 @@ export async function openAccountRestConnection(
     const active = accountSignal(signal);
     return readWhileOpen(() => read(active), active);
   }
-  async function writeComposerPreference(
+  type RecentScheduleLease = {
+    reservation: number;
+    choice: RecentSchedulePreference;
+    action: "write" | "check" | "readBeforeWrite";
+  };
+  type PreferenceChange =
+    | ComposerPreferenceChange
+    | { kind: "recoverRecentSchedule" };
+  const reserveComposerPreference = (change: PreferenceChange) =>
+    invoke<number | RecentScheduleLease | "superseded" | null>(
+      "begin_composer_preference_write",
+      { rid, change },
+    );
+  const releaseComposerPreference = (reservation: number) =>
+    invoke<void>("end_composer_preference_write", { rid, reservation });
+  async function withComposerPreferenceWrite<T>(
     change: ComposerPreferenceChange,
-    write: (signal: AbortSignal) => Promise<"confirmed">,
+    run: (
+      lease: number | RecentScheduleLease,
+      signal: AbortSignal,
+    ) => Promise<T>,
     signal?: AbortSignal,
   ) {
     if (retired) throw retired;
     const active = accountSignal(signal);
     active.throwIfAborted();
-    const reservation = await invoke<number | null>(
-      "begin_composer_preference_write",
-      { rid, change },
-    );
+    const lease = await reserveComposerPreference(change);
+    const reservation =
+      typeof lease === "number"
+        ? lease
+        : lease && typeof lease === "object"
+          ? lease.reservation
+          : undefined;
     try {
       active.throwIfAborted();
-      if (reservation === null) throw new ComposerPreferenceBusyError();
-      const confirmed = await readWhileOpen(() => write(active), active);
-      active.throwIfAborted();
-      // After handoff, the acknowledged change belongs to this account transaction.
-      await readWhileOpen(() =>
-        invoke<void>("store_composer_preference", { rid, reservation }),
-      );
-      return confirmed;
+      if (lease === null) throw new ComposerPreferenceBusyError();
+      if (lease === "superseded") return lease;
+      return await run(lease, active);
     } finally {
-      if (reservation !== null)
-        await invoke<void>("end_composer_preference_write", {
+      if (reservation !== undefined)
+        await releaseComposerPreference(reservation);
+    }
+  }
+
+  async function writeComposerPreference(
+    change: ComposerPreferenceChange,
+    write: (signal: AbortSignal) => Promise<"confirmed">,
+    signal?: AbortSignal,
+  ) {
+    return withComposerPreferenceWrite(
+      change,
+      async (lease, active) => {
+        if (typeof lease !== "number")
+          throw new TypeError("Unexpected composer preference lease");
+        const confirmed = await readWhileOpen(() => write(active), active);
+        active.throwIfAborted();
+        await readWhileOpen(() =>
+          invoke<void>("store_composer_preference", {
+            rid,
+            reservation: lease,
+          }),
+        );
+        return confirmed;
+      },
+      signal,
+    );
+  }
+
+  async function readComposerPreferences(active: AbortSignal) {
+    return projectComposerPreferences(
+      await readOwnPreferences(config, userId, { signal: active }),
+    );
+  }
+
+  function refreshPreferenceCatalog(
+    active: AbortSignal,
+    reserve?: () => Promise<number | undefined>,
+    observe?: (preference: RecentSchedulePreference | null) => void,
+  ) {
+    return refreshNavigation(
+      active,
+      () => invoke<number>("begin_composer_preferences_read", { rid }),
+      async () => {
+        const recoveryCheck = await reserve?.();
+        const preferences = await readComposerPreferences(active);
+        observe?.(preferences.recentSchedule);
+        return {
+          preferences,
+          ...(recoveryCheck !== undefined && { recoveryCheck }),
+        };
+      },
+      (load, data) =>
+        invoke<SavedComposerPreferences>("store_composer_preferences_read", {
           rid,
-          reservation,
-        });
+          load,
+          ...data,
+        }),
+      (load) => invoke<void>("cancel_composer_preferences_read", { rid, load }),
+    );
+  }
+  async function confirmRecentScheduleWrite(
+    reservation: number,
+    active: AbortSignal,
+  ) {
+    const settled = await readWhileOpen(
+      () => invoke<boolean>("store_composer_preference", { rid, reservation }),
+      active,
+    );
+    if (!settled) {
+      // Resolve an overlapping observation with a read after the ACK, without recovery.
+      await refreshPreferenceCatalog(active).catch(() =>
+        active.throwIfAborted(),
+      );
+      active.throwIfAborted();
+    }
+  }
+
+  function synchronizeRecentSchedule(
+    wanted: RecentSchedulePreference,
+    signal?: AbortSignal,
+  ) {
+    return withComposerPreferenceWrite(
+      { kind: "recentSchedule", choice: wanted },
+      async (lease, active) => {
+        if (typeof lease === "number" || lease.action === "readBeforeWrite")
+          throw new TypeError("Unexpected recent schedule lease");
+        const { reservation, choice, action } = lease;
+        if (action === "write") {
+          const outcome = await readWhileOpen(
+            () =>
+              updateRecentSchedulePreference(
+                config,
+                userId,
+                choice,
+                active,
+                reservation,
+              ),
+            active,
+          );
+          if (outcome === "confirmed")
+            await confirmRecentScheduleWrite(reservation, active);
+          return outcome;
+        }
+        const preferences = await readWhileOpen(
+          () => readComposerPreferences(active),
+          active,
+        );
+        const published = await readWhileOpen(
+          () =>
+            invoke<boolean>("store_composer_preference", {
+              rid,
+              reservation,
+              observed: preferences.recentSchedule,
+            }),
+          active,
+        );
+        const observed = published ? preferences.recentSchedule : undefined;
+        if (
+          observed?.updatedAt === wanted.updatedAt &&
+          observed?.scheduledAt === wanted.scheduledAt
+        )
+          return "confirmed";
+        const superseded =
+          choice.updatedAt > wanted.updatedAt ||
+          (choice.updatedAt === wanted.updatedAt &&
+            choice.scheduledAt !== wanted.scheduledAt) ||
+          Boolean(observed && observed.updatedAt > choice.updatedAt);
+        return superseded ? "superseded" : "unconfirmed";
+      },
+      signal,
+    );
+  }
+  async function finishRecentScheduleRecovery(
+    { reservation, choice, action }: RecentScheduleLease,
+    observed: RecentSchedulePreference | null | undefined,
+    active: AbortSignal,
+  ) {
+    let sending = false;
+    try {
+      if (action !== "readBeforeWrite" || observed === undefined) return;
+      active.throwIfAborted();
+      const authorized = await readWhileOpen(
+        () =>
+          invoke<boolean>("store_composer_preference", {
+            rid,
+            reservation,
+            authorizeRecovery: true,
+            observed,
+          }),
+        active,
+      );
+      if (!authorized) return;
+      sending = true;
+      void (async () => {
+        const outcome = await readWhileOpen(
+          () =>
+            updateRecentSchedulePreference(
+              config,
+              userId,
+              choice,
+              active,
+              reservation,
+            ),
+          active,
+        );
+        if (outcome === "confirmed")
+          await confirmRecentScheduleWrite(reservation, active);
+      })()
+        .finally(() => releaseComposerPreference(reservation))
+        .catch(() => undefined);
+    } finally {
+      if (!sending) await releaseComposerPreference(reservation);
+    }
+  }
+  async function refreshWithRecentScheduleRecovery<T>(
+    active: AbortSignal,
+    refresh: (
+      reserve: () => Promise<number | undefined>,
+      observe: (preference: RecentSchedulePreference | null) => void,
+    ) => Promise<T>,
+    accepted: (result: T) => boolean,
+  ) {
+    let lease: RecentScheduleLease | undefined;
+    let observed: RecentSchedulePreference | null | undefined;
+    let published = false;
+    try {
+      const result = await refresh(
+        async () => {
+          // Reserve before the signed GET so other local writers cannot race the read.
+          const reserved = await reserveComposerPreference({
+            kind: "recoverRecentSchedule",
+          }).catch(() => null);
+          if (reserved && typeof reserved === "object") lease = reserved;
+          active.throwIfAborted();
+          return lease?.action === "check" ? lease.reservation : undefined;
+        },
+        (preference) => {
+          observed = preference;
+        },
+      );
+      published = accepted(result);
+      return result;
+    } finally {
+      // The catalog read has its own outcome, even when the optional PUT fails.
+      if (lease)
+        await finishRecentScheduleRecovery(
+          lease,
+          published ? observed : undefined,
+          active,
+        ).catch(() => undefined);
     }
   }
   function assertKnownConversationIdentity(teamId: string, channelId: string) {
@@ -520,12 +747,14 @@ export async function openAccountRestConnection(
       if (
         change.kind === "remove" ||
         (change.reactions === undefined &&
-          change.acknowledgements === undefined)
+          change.acknowledgements === undefined &&
+          change.reminderTarget === undefined)
       )
         return change;
       const {
         reactions: _reactions,
         acknowledgements: _acknowledgements,
+        reminderTarget: _reminderTarget,
         ...post
       } = change;
       return post;
@@ -664,15 +893,63 @@ export async function openAccountRestConnection(
     }, signal);
   }
 
-  function readSavedProfiles(query: VisibleProfileQuery) {
-    return readWhileOpen(() =>
-      invoke<SavedProfiles>("read_saved_profiles", { rid, query }),
-    );
+  async function readSavedProfiles(
+    query: VisibleProfileQuery,
+  ): Promise<SavedProfiles> {
+    const authors = accountProfilesFor(accountLifetime.signal);
+    const read = authors.begin(query.usernames.length ? null : query.ids);
+    try {
+      const { profiles, usernames, visibility } = await readWhileOpen(() =>
+        invoke<
+          SavedProfiles & { visibility?: Record<string, ProfileVisibility> }
+        >("read_saved_profiles", { rid, query }),
+      );
+      // Another connection can revoke or restore a profile during this
+      // account's lifetime. SQLite reads its row and visibility atomically.
+      if (visibility) {
+        read.observeVisibility(visibility);
+        for (const id of Object.keys(visibility)) {
+          const profile = profiles[id];
+          read.publish([id], () => profile, profile ? "saved" : "exact");
+        }
+      }
+      const visible = Object.entries(profiles).filter(([, p]) =>
+        read.canReadSaved(p),
+      );
+      const aliases = new Set(Object.values(usernames));
+      read.publish(
+        visible
+          .filter(
+            ([id, profile]) =>
+              aliases.has(id) && profile.nameObservation !== undefined,
+          )
+          .map(([id]) => id),
+        (id) => profiles[id],
+        "saved",
+      );
+      if (visible.length === Object.keys(profiles).length)
+        return { profiles, usernames };
+      const accepted = Object.fromEntries(visible);
+      return {
+        profiles: accepted,
+        usernames: Object.fromEntries(
+          Object.entries(usernames).filter(([, id]) =>
+            Object.hasOwn(accepted, id),
+          ),
+        ),
+      };
+    } finally {
+      read.stop();
+    }
   }
   const profileLoad = {
-    begin: () => invoke<number>("begin_channel_profile_load", { rid }),
+    begin: (scope: { exactId: string } | { ids: readonly string[] }) =>
+      invoke<number>("begin_channel_profile_load", { rid, ...scope }),
     store: (load: number, profiles: ChannelProfile[]) =>
-      invoke<ChannelProfile[]>("store_channel_profiles", {
+      invoke<{
+        profiles: ChannelProfile[];
+        visibility: Record<string, ProfileVisibility>;
+      }>("store_channel_profiles", {
         rid,
         load,
         profiles,
@@ -680,6 +957,86 @@ export async function openAccountRestConnection(
     cancel: (load: number) =>
       invoke<void>("cancel_channel_profile_load", { rid, load }),
   };
+  async function refreshAccountProfiles(
+    scope: Parameters<typeof profileLoad.begin>[0],
+    signal: AbortSignal,
+    fetchProfiles: () => Promise<ChannelProfile[]>,
+  ) {
+    const ids = "exactId" in scope ? [scope.exactId] : [...new Set(scope.ids)];
+    const authors = accountProfilesFor(accountLifetime.signal);
+    const publication = authors.begin(ids.length ? ids : null);
+    try {
+      return await refreshNavigation(
+        signal,
+        () => profileLoad.begin(scope),
+        fetchProfiles,
+        async (load, profiles) => {
+          const { profiles: stored, visibility } = await profileLoad.store(
+            load,
+            profiles,
+          );
+          const addressed = Object.keys(visibility);
+          if (
+            stored.some(({ id }) => !Object.hasOwn(visibility, id)) ||
+            ("exactId" in scope &&
+              (addressed.length !== 1 ||
+                addressed[0] !== scope.exactId ||
+                stored.length > 1))
+          )
+            throw "invalid_directory";
+          const accepted = new Map(
+            stored.map((profile) => [profile.id, profile]),
+          );
+          // A view can close while SQLite commits. The account still owns the
+          // result until it retires and closes the common observation store.
+          publication.observeVisibility(visibility);
+          publication.publish(
+            addressed,
+            (id) => accepted.get(id),
+            "exactId" in scope ? "exact" : "server",
+          );
+          return stored.flatMap(({ id }) => {
+            const current = authors.observed(id);
+            return current ? [current] : [];
+          });
+        },
+        profileLoad.cancel,
+      );
+    } finally {
+      publication.stop();
+    }
+  }
+
+  function readAccountRecipient(
+    target: ConversationRecipientTarget,
+    signal?: AbortSignal,
+  ) {
+    return withAccountLifetime(
+      (active) =>
+        readConversationRecipient(
+          new UsersApi(config),
+          target,
+          readSavedProfiles,
+          active,
+          async (id, read): Promise<ChannelProfile | null> => {
+            await refreshAccountProfiles({ exactId: id }, active, async () => {
+              const profile = await read();
+              return profile ? [profile] : [];
+            });
+            // Another signed read may have changed visibility while the
+            // committed result was in flight through the native bridge.
+            const authors = accountProfilesFor(accountLifetime.signal);
+            const profile = authors.confirmed(id);
+            if (!profile && !authors.refused(id))
+              throw TypeError(
+                "The exact profile read did not confirm a recipient.",
+              );
+            return profile;
+          },
+        ),
+      signal,
+    );
+  }
   const { readListForStorage, ...syncedDrafts } = accountSyncedDrafts(
     config,
     userId,
@@ -924,6 +1281,7 @@ export async function openAccountRestConnection(
               channelPostChange(channelId, post.id, post, {
                 reactionCoverage: "complete",
                 acknowledgementCoverage: "complete",
+                reminderCoverage: "complete",
               }),
             );
           }
@@ -941,6 +1299,7 @@ export async function openAccountRestConnection(
               cards: (CardSnapshot | null)[];
               reactions: (ReactionSnapshot | null)[];
               acknowledgements: (PostAcknowledgements | null)[];
+              reminders?: (StoredPostReminder | null)[];
             }
           | { kind: "superseded" }
         >(load, {
@@ -954,7 +1313,8 @@ export async function openAccountRestConnection(
         if (
           stored.cards.length !== changes.length ||
           stored.reactions.length !== changes.length ||
-          stored.acknowledgements.length !== changes.length
+          stored.acknowledgements.length !== changes.length ||
+          (stored.reminders && stored.reminders.length !== changes.length)
         )
           throw new TypeError("Incomplete cached thread observations.");
         if (!signal?.aborted)
@@ -967,7 +1327,7 @@ export async function openAccountRestConnection(
           cardRevision?: CardRevision;
           reactionObservation?: string;
           acknowledgements?: PostAcknowledgements;
-        } => {
+        } & Partial<StoredPostReminder> => {
           const snapshot = stored.cards[index];
           const reactions = stored.reactions[index];
           return {
@@ -975,6 +1335,7 @@ export async function openAccountRestConnection(
             reactions: reactions?.reactions,
             reactionObservation: reactions?.observation,
             acknowledgements: stored.acknowledgements[index] ?? undefined,
+            ...(post.type === "reminder" && stored.reminders?.[index]),
             cards: snapshot?.cards,
             cardRevision: snapshot
               ? {
@@ -1058,12 +1419,12 @@ export async function openAccountRestConnection(
           | { kind: "uncached" }
           | { kind: "unavailable" }
           | { kind: "superseded" }
-          | {
+          | ({
               kind: "cached";
               changed: boolean;
               cards: CardSnapshot | null;
               acknowledgements: PostAcknowledgements | null;
-            }
+            } & Partial<StoredPostReminder>)
         >("finish_cached_post_observation", {
           rid,
           load,
@@ -1074,6 +1435,9 @@ export async function openAccountRestConnection(
             aiAttribution: post.aiAttribution,
             cards: post.cards,
             acknowledgements: post.acknowledgements,
+            ...(post.reminderTarget !== undefined && {
+              reminderTarget: post.reminderTarget,
+            }),
           },
         });
         if (
@@ -1097,6 +1461,11 @@ export async function openAccountRestConnection(
                 ...post,
                 cards: accepted.cards?.cards,
                 acknowledgements: accepted.acknowledgements ?? undefined,
+                ...(post.type === "reminder" && {
+                  reminderTarget: accepted.reminderTarget,
+                  reminderObservation: accepted.reminderObservation,
+                  reminderUpdateAt: accepted.reminderUpdateAt,
+                }),
               },
             };
         }
@@ -1197,57 +1566,15 @@ export async function openAccountRestConnection(
       }, signal);
     },
     readSavedProfiles,
-    readConversationRecipient(
-      target: ConversationRecipientTarget,
-      signal?: AbortSignal,
-    ) {
-      return withAccountLifetime(
-        (active) =>
-          readConversationRecipient(
-            new UsersApi(config),
-            target,
-            readSavedProfiles,
-            active,
-          ),
-        signal,
-      );
-    },
+    readConversationRecipient: readAccountRecipient,
     refreshVisiblePerson(id: string, signal?: AbortSignal) {
-      return withAccountLifetime((active) => {
-        if (!isMattermostId(id))
-          throw TypeError("Invalid Mattermost profile ID.");
-        return refreshNavigation(
-          active,
-          profileLoad.begin,
-          () =>
-            readConversationRecipient(
-              new UsersApi(config),
-              { kind: "user-id", id },
-              readSavedProfiles,
-              active,
-            ),
-          async (load, profile) => {
-            if (!profile) {
-              await profileLoad.cancel(load);
-              return null;
-            }
-            const [stored] = await profileLoad.store(load, [profile]);
-            if (stored?.id !== id) throw "invalid_directory";
-            return stored;
-          },
-          profileLoad.cancel,
-        );
-      }, signal);
+      return readAccountRecipient({ kind: "user-id", id }, signal);
     },
     refreshSavedProfiles(query: VisibleProfileQuery, signal?: AbortSignal) {
       return withAccountLifetime(
         (active) =>
-          refreshNavigation(
-            active,
-            profileLoad.begin,
-            () => loadVisibleProfiles(config, query, active),
-            profileLoad.store,
-            profileLoad.cancel,
+          loadVisibleProfiles(config, query, active, (ids, fetchProfiles) =>
+            refreshAccountProfiles({ ids }, active, fetchProfiles),
           ),
         signal,
       );
@@ -1458,44 +1785,58 @@ export async function openAccountRestConnection(
       let ticket: number | undefined;
       let membership: SavedPostMembership | undefined;
       try {
+        const active = accountSignal(signal);
         const accepted = await readWhileOpen(() =>
-          refreshNavigation(
-            signal,
-            () =>
-              atDirectoryStep("begin", () =>
-                invoke<number>("begin_team_directory_load", { rid }),
-              ),
-            async () => {
-              ticket = savedPosts.beginRead();
-              const directory = await loadAccountDirectory(
-                config,
-                userId,
-                signal,
-                atDirectoryStep,
-              );
-              membership = projectSavedPostMembership(
-                userId,
-                directory.preferences,
-              );
-              return {
-                teams: projectJoinedTeams(directory),
-                preferences: {
-                  ...(await atDirectoryStep("sidebar", () =>
-                    signedSidebarPreferences(userId, directory.preferences),
-                  )),
-                  composerPreferences: {
-                    formattingBarHidden: directory.formattingBarHidden,
-                    emojiTone: directory.emojiTone,
-                    recentSchedule: directory.recentSchedule,
-                  },
+          refreshWithRecentScheduleRecovery(
+            active,
+            (reserve, observe) =>
+              refreshNavigation(
+                active,
+                () =>
+                  atDirectoryStep("begin", () =>
+                    invoke<number>("begin_team_directory_load", { rid }),
+                  ),
+                async () => {
+                  const recoveryCheck = await reserve();
+                  ticket = savedPosts.beginRead();
+                  const directory = await loadAccountDirectory(
+                    config,
+                    userId,
+                    active,
+                    atDirectoryStep,
+                  );
+                  observe(directory.recentSchedule);
+                  membership = projectSavedPostMembership(
+                    userId,
+                    directory.preferences,
+                  );
+                  return {
+                    teams: projectJoinedTeams(directory),
+                    ...(recoveryCheck !== undefined && { recoveryCheck }),
+                    preferences: {
+                      ...(await atDirectoryStep("sidebar", () =>
+                        signedSidebarPreferences(userId, directory.preferences),
+                      )),
+                      composerPreferences: {
+                        formattingBarHidden: directory.formattingBarHidden,
+                        emojiTone: directory.emojiTone,
+                        recentSchedule: directory.recentSchedule,
+                      },
+                    },
+                  };
                 },
-              };
-            },
-            (load, data) =>
-              atDirectoryStep("publish", () =>
-                invoke<boolean>("store_team_directory", { rid, load, ...data }),
+                (load, data) =>
+                  atDirectoryStep("publish", () =>
+                    invoke<boolean>("store_team_directory", {
+                      rid,
+                      load,
+                      ...data,
+                    }),
+                  ),
+                (load) =>
+                  invoke<void>("cancel_team_directory_load", { rid, load }),
               ),
-            (load) => invoke<void>("cancel_team_directory_load", { rid, load }),
+            (published) => published,
           ),
         );
         if (accepted) {
@@ -1623,20 +1964,11 @@ export async function openAccountRestConnection(
     refreshComposerPreferences(signal?: AbortSignal) {
       return withAccountLifetime(
         (active) =>
-          refreshNavigation(
+          refreshWithRecentScheduleRecovery(
             active,
-            () => invoke<number>("begin_composer_preferences_read", { rid }),
-            async () =>
-              projectComposerPreferences(
-                await readOwnPreferences(config, userId, { signal: active }),
-              ),
-            (load, preferences) =>
-              invoke<SavedComposerPreferences>(
-                "store_composer_preferences_read",
-                { rid, load, preferences },
-              ),
-            (load) =>
-              invoke<void>("cancel_composer_preferences_read", { rid, load }),
+            (reserve, observe) =>
+              refreshPreferenceCatalog(active, reserve, observe),
+            () => true,
           ),
         signal,
       );
@@ -1679,12 +2011,7 @@ export async function openAccountRestConnection(
       signal?.throwIfAborted();
       if (!isRecentSchedulePreference(choice))
         throw new TypeError("Invalid Mattermost recent schedule preference.");
-      return writeComposerPreference(
-        { kind: "recentSchedule", choice },
-        (active) =>
-          updateRecentSchedulePreference(config, userId, choice, active),
-        signal,
-      );
+      return synchronizeRecentSchedule(choice, signal);
     },
     updateSidebarDisplaySetting(
       setting: SidebarDisplaySetting,

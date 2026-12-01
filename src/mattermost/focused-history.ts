@@ -101,7 +101,10 @@ export function assembleFocusedHistory({
         row.id,
         row.kind === "remove"
           ? row
-          : mergePostObservation(previous, row, "refresh"),
+          : mergePostObservation(previous, row, "refresh", {
+              // This page goes to SQLite. Its reminder must come from the selected version.
+              retainEarlierReminder: false,
+            }),
       );
     }
   }

@@ -21,8 +21,8 @@ mod command_catalog;
 pub(crate) use command_catalog::{CommandCatalogLoad, CommandCatalogRow};
 mod composer_preferences;
 pub(crate) use composer_preferences::{
-    ComposerPreferenceChange, ComposerPreferencesLoad, ObservedComposerPreferences,
-    SavedComposerPreferences,
+    ComposerPreferenceChange, ComposerPreferencesLoad, ObservedComposerPreferences, RecentSchedule,
+    RecentScheduleAction, SavedComposerPreferences,
 };
 mod file_reservation;
 pub use attempts::{PostRefusal, RefusalScope, RetryPost};
@@ -44,13 +44,14 @@ mod pending;
 pub(crate) use pending::has_text;
 pub use pending::{PendingCursor, PendingPost, PendingPostFile, StagePost};
 mod post_acknowledgements;
+mod post_reminders;
 mod posts;
 mod profiles;
 mod reactions;
 pub(crate) use reactions::{PostReaction, ReactionLoad, ReactionRead, ReactionSnapshot};
 mod thread_summary;
-pub(crate) use profiles::ProfileLoad;
 pub use profiles::{ChannelProfile, ProfileLookup, ProfileQuery};
+pub(crate) use profiles::{ProfileCommit, ProfileLoad};
 mod reclamation;
 pub use lifecycle::AccountHistory;
 pub use post_acknowledgements::PostAcknowledgements;

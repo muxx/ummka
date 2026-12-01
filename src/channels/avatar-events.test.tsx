@@ -1,41 +1,40 @@
+import { invoke } from "@tauri-apps/api/core";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { UsersApi } from "../../vendor/mattermost/index.js";
 import type { ChannelEventNotice } from "../mattermost/account-channel-events.ts";
-import { channelProfile } from "../mattermost/channel-profiles.ts";
+import {
+  type ChannelProfile,
+  channelProfile,
+} from "../mattermost/channel-profiles.ts";
+import { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import { ProfileAvatar, ProfileAvatars } from "./ProfileAvatar.tsx";
 import { useAccountPostObserver } from "./use-account-post-observer.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
 
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+
 afterEach(() => {
   cleanup();
+  vi.mocked(invoke).mockReset();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-function fixture() {
-  const owner = new AbortController();
+async function fixture(user: string) {
+  const account = await openAccountRestConnection("https://chat.test", user);
   const observeChannelEvents = vi
-    .fn<WorkspaceConnection["observeChannelEvents"]>()
+    .spyOn(account, "observeChannelEvents")
     .mockResolvedValue();
-  const readProfileImage = vi.fn<WorkspaceConnection["readProfileImage"]>(
-    () => new Promise(() => {}),
-  );
-  const refreshSavedProfiles = vi
-    .fn<WorkspaceConnection["refreshSavedProfiles"]>()
-    .mockResolvedValue([]);
-  const account = {
-    lifetime: owner.signal,
-    observeChannelEvents,
-    readProfileImage,
-    refreshSavedProfiles,
-    readSavedProfiles: vi.fn(),
-  } as unknown as WorkspaceConnection;
+  const readProfileImage = vi
+    .spyOn(account, "readProfileImage")
+    .mockImplementation(() => new Promise(() => {}));
   return {
     account,
-    owner,
     observeChannelEvents,
     readProfileImage,
-    refreshSavedProfiles,
+    refreshSavedProfiles: vi.spyOn(account, "refreshSavedProfiles"),
   };
 }
 
@@ -65,6 +64,45 @@ function Scene({ account }: { account: WorkspaceConnection }) {
 }
 
 test("signed picture delivery follows the open account and reconciles one batch of visible owners", async () => {
+  let resource = 0;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    switch (command) {
+      case "open_rest_connection":
+      case "begin_channel_profile_load":
+        return ++resource;
+      case "read_saved_profiles":
+        expect(args).toMatchObject({
+          query: {
+            ids: expect.arrayContaining([own.id, peer.id]),
+            usernames: [],
+          },
+        });
+        return { profiles: {}, usernames: {}, visibility: {} };
+      case "store_channel_profiles": {
+        const { load, profiles } = args as {
+          load: number;
+          profiles: ChannelProfile[];
+        };
+        const publication = String(load);
+        return {
+          profiles: profiles.map((profile) => ({
+            ...profile,
+            nameObservation: publication,
+          })),
+          visibility: Object.fromEntries(
+            profiles.map(({ id }) => [
+              id,
+              { grantedThrough: publication, deniedThrough: "0" },
+            ]),
+          ),
+        };
+      }
+      case "close_rest_connection":
+        return;
+      default:
+        throw Error(`Unexpected command ${command}`);
+    }
+  });
   let notify!: (
     entries: { target: Element; isIntersecting: boolean }[],
   ) => void;
@@ -92,8 +130,10 @@ test("signed picture delivery follows the open account and reconciles one batch 
         })),
       ),
     );
-  const first = fixture();
-  const second = fixture();
+  const [first, second] = await Promise.all([
+    fixture(own.id),
+    fixture("s".repeat(26)),
+  ]);
   const { rerender } = render(<Scene account={first.account} />);
   expose();
 
@@ -115,16 +155,32 @@ test("signed picture delivery follows the open account and reconciles one batch 
     { id: own.id, lastPictureUpdate: 12 },
   ]);
 
-  first.refreshSavedProfiles.mockResolvedValueOnce([
-    { ...own, lastPictureUpdate: 12 },
-    { ...peer, lastPictureUpdate: -15 },
-  ]);
+  const signedProfiles = vi
+    .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+    .mockResolvedValueOnce({
+      raw: new Response(),
+      value: async () => [
+        {
+          id: own.id,
+          username: own.username,
+          lastPictureUpdate: 12,
+          updateAt: 12,
+        },
+        {
+          id: peer.id,
+          username: peer.username,
+          lastPictureUpdate: -15,
+          updateAt: 15,
+        },
+      ],
+    });
   await send({ kind: "reconcile" });
   expect(first.refreshSavedProfiles).toHaveBeenCalledExactlyOnceWith(
     { ids: expect.arrayContaining([own.id, peer.id]), usernames: [] },
     expect.any(AbortSignal),
   );
   expect(first.refreshSavedProfiles.mock.calls[0][0].ids).toHaveLength(2);
+  expect(signedProfiles).toHaveBeenCalledOnce();
   expect(first.readProfileImage).toHaveBeenCalledTimes(2);
   expect(first.readProfileImage.mock.calls[0][1]?.aborted).toBe(true);
 
@@ -135,8 +191,7 @@ test("signed picture delivery follows the open account and reconciles one batch 
   });
   expect(second.readProfileImage).not.toHaveBeenCalled();
   expect(first.readProfileImage).toHaveBeenCalledTimes(2);
-  act(() => {
-    first.owner.abort();
-    second.owner.abort();
+  await act(async () => {
+    await Promise.all([first.account.close(), second.account.close()]);
   });
 });

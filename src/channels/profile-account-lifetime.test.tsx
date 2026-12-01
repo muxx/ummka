@@ -65,7 +65,19 @@ test.each(["close", "sign-out cleanup"] as const)(
       if (command === "begin_channel_profile_load") return 10;
       if (command === "store_channel_profiles") {
         expect(args).toMatchObject({ rid: 9, load: 10 });
-        return (args as { profiles: unknown }).profiles;
+        const { profiles } = args as { profiles: Array<{ id: string }> };
+        return {
+          profiles: profiles.map((profile) => ({
+            ...profile,
+            nameObservation: "10",
+          })),
+          visibility: Object.fromEntries(
+            profiles.map(({ id }) => [
+              id,
+              { grantedThrough: "10", deniedThrough: "0" },
+            ]),
+          ),
+        };
       }
       if (command === "sign_out_account") {
         expect(args).toEqual({ rid: 9 });
