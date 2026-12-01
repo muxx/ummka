@@ -73,6 +73,7 @@ type CardLinkOrigin = {
 
 type RenderedCard = {
   card: IntegrationCard;
+  heading: PublishedInline[];
   introduction: PublishedBlock[];
   body: PublishedBlock[];
   fields: ReturnType<typeof integrationCardFields>;
@@ -88,6 +89,7 @@ export function registerPublishedCard(node: HTMLElement, data: RenderedCard) {
 
 function cardSignature({
   card,
+  heading,
   introduction,
   body,
   fields,
@@ -121,9 +123,8 @@ function cardSignature({
   }
   return JSON.stringify(
     [
-      card.title?.trim() || null,
+      visibleChildren(heading),
       card.authorName?.trim() || null,
-      card.title?.trim() ? href(card.titleLink) : null,
       card.authorName?.trim() ? href(card.authorLink) : null,
       color?.toLowerCase(),
       introduction,

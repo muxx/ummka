@@ -46,7 +46,7 @@ import {
   hasVisibleParagraph,
   integrationCardBody,
   integrationCardFields,
-  integrationCardTitle,
+  integrationCardHeading,
 } from "./published-post-summary.ts";
 import { registerPublishedCard } from "./published-reading-history.ts";
 import {
@@ -492,13 +492,13 @@ function PublishedIntegrationCard({
       block.kind !== "paragraph" || hasVisibleParagraph(block.children),
   );
   const author = card.authorName?.trim();
-  const title = integrationCardTitle(card);
+  const heading = integrationCardHeading(card);
   const body = integrationCardBody(card);
   const footer = card.footer?.trim();
   const fields = integrationCardFields(card);
   const color =
     card.color && /^#[a-f\d]{6}$/iu.test(card.color) ? card.color : undefined;
-  const label = title || cardLabel[locale](index, count);
+  const label = heading.text || cardLabel[locale](index, count);
   function slot(role: "image" | "thumbnail" | "authorIcon" | "footerIcon") {
     const resource = card[role];
     return (
@@ -522,7 +522,7 @@ function PublishedIntegrationCard({
   const image = slot("image");
   const framed = Boolean(
     author ||
-      title ||
+      heading.text ||
       body.visible ||
       fields.length ||
       footer ||
@@ -540,6 +540,7 @@ function PublishedIntegrationCard({
         if (node)
           registerPublishedCard(node, {
             card,
+            heading: heading.nodes,
             introduction: hasIntroduction ? pretext : [],
             body: body.visible ? body.blocks : [],
             fields,
@@ -583,17 +584,12 @@ function PublishedIntegrationCard({
             locale={locale}
             label={label}
             heading={
-              title && (
+              heading.text && (
                 <h3
                   className="published-integration-card-title"
                   data-published-card-part="title"
                 >
-                  <PublishedPostLink
-                    target={publishedLinkTarget(card.titleLink ?? "")}
-                    label={title}
-                  >
-                    {title}
-                  </PublishedPostLink>
+                  {inlines(heading.nodes, locale)}
                 </h3>
               )
             }

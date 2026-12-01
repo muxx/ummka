@@ -8,7 +8,12 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { IntegrationCard } from "../mattermost/integration-cards.ts";
+import { PostFromJSON } from "../../vendor/mattermost/index.js";
+import {
+  type IntegrationCard,
+  receivedIntegrationCards,
+  threadCardExcerpts,
+} from "../mattermost/integration-cards.ts";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
@@ -50,6 +55,285 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+test.each([false, true])(
+  "published card headings use link-only Markdown in thread=%s",
+  async (inThread) => {
+    const report = "Deployment of **release** completed **successfully**.";
+    const inner = "[**Details**](/sever/pl/target)";
+    const outer = "https://example.test/report";
+    const linked = `${inner} &amp; build`;
+    const post = PostFromJSON({
+      props: {
+        attachments: [
+          { title: report, fallback: report, text: "**Job result**" },
+          { title: `Report ${inner}`, title_link: "javascript:alert(1)" },
+          { title: linked, title_link: outer },
+        ],
+      },
+      metadata: { embeds: [{ type: "message_attachment" }] },
+    });
+    const cards = receivedIntegrationCards(post, "complete");
+    const open = vi.fn();
+    render(
+      <PublishedLinkNavigation value={{ serverUrl, open }}>
+        <PublishedPostCards
+          cards={cards}
+          locale={locale}
+          authorName={authorName}
+          inThread={inThread}
+        />
+      </PublishedLinkNavigation>,
+    );
+    const title = screen.getByRole("heading", {
+      name: "Deployment of release completed successfully.",
+    });
+    expect(title.querySelector("strong")).toBeNull();
+    expect(screen.getByText("Job result").closest("strong")).toBeTruthy();
+    const reportHeading = screen.getByRole("heading", {
+      name: "Report Details",
+    });
+    const details = within(reportHeading).getByRole("link", {
+      name: "Details",
+    });
+    expect(details.querySelector("strong")).toBeNull();
+    await userEvent.click(details);
+    expect(open).toHaveBeenLastCalledWith(url, details);
+    const linkedTitle = screen.getByRole("heading", { name: linked });
+    const titleLink = within(linkedTitle).getByRole("link", { name: linked });
+    expect(titleLink.querySelector("a")).toBeNull();
+    await userEvent.click(titleLink);
+    expect(open).toHaveBeenLastCalledWith(outer, titleLink);
+    expect(open).toHaveBeenCalledTimes(2);
+    const summary = `Deployment of release completed successfully. Report Details ${linked}`;
+    expect(publishedPostSummary({ cards })).toBe(summary);
+    expect(publishedPostSummary({ cards: threadCardExcerpts(post) })).toBe(
+      summary,
+    );
+  },
+);
+
+test.each([false, true])(
+  "bare links use the WebApp heading boundary in thread=%s",
+  async (inThread) => {
+    const examples = [
+      { url: "https://example.com/report", ending: "，构建完成。" },
+      { url: "https://example.com/a((x))", ending: "" },
+      { url: "https://example.com/summary;", ending: "，构建完成。" },
+      { url: "https://example.com/a()", ending: ");末" },
+      {
+        url: "www2.example.com/build",
+        ending: "",
+        href: "http://www2.example.com/build",
+      },
+      { url: "https://example.test/report?tag=[release", ending: "]" },
+    ];
+    const explicit = "https://example.test/area，甲";
+    const post = PostFromJSON({
+      props: {
+        attachments: [
+          ...examples.map(({ url, ending }, index) => ({
+            title: `Release ${index + 1} ${url}${ending}`,
+          })),
+          { title: `[Details](${explicit})`, text: `<${explicit}>` },
+          { title: "Script javascript:alert(1)" },
+        ],
+      },
+      metadata: { embeds: [{ type: "message_attachment" }] },
+    });
+    const cards = receivedIntegrationCards(post, "complete");
+    const open = vi.fn();
+    render(
+      <PublishedLinkNavigation value={{ serverUrl, open }}>
+        <PublishedPostCards
+          cards={cards}
+          locale={locale}
+          authorName={authorName}
+          inThread={inThread}
+        />
+      </PublishedLinkNavigation>,
+    );
+    for (const [index, { url, ending, href = url }] of examples.entries()) {
+      const heading = screen.getByRole("heading", {
+        name: `Release ${index + 1} ${url}${ending}`,
+      });
+      const link = within(heading).getByRole("link", { name: url });
+      expect(link.nextSibling?.textContent ?? "").toBe(ending);
+      expect(link.getAttribute("href")).toBe(href);
+      await userEvent.click(link);
+      expect(open).toHaveBeenLastCalledWith(href, link);
+    }
+    expect(
+      screen.getByRole("link", { name: "Details" }).getAttribute("href"),
+    ).toBe(new URL(explicit).href);
+    expect(
+      screen.getByRole("link", { name: explicit }).getAttribute("href"),
+    ).toBe(new URL(explicit).href);
+    expect(
+      within(
+        screen.getByRole("heading", { name: "Script javascript:alert(1)" }),
+      ).queryByRole("link"),
+    ).toBeNull();
+  },
+);
+
+test.each([false, true])(
+  "card headings use WebApp reference definitions and strike markers in thread=%s",
+  async (inThread) => {
+    const target = "https://example.test/rc";
+    const referenced = `Build [details][report]\n[report]: https://example.test/older\n[report]: ${target}`;
+    const versions = "Build ~release~ ~~queued~~ **ready**";
+    const post = PostFromJSON({
+      props: {
+        attachments: [
+          { title: referenced },
+          { title: versions, text: "Body ~release~" },
+        ],
+      },
+      metadata: { embeds: [{ type: "message_attachment" }] },
+    });
+    const cards = receivedIntegrationCards(post, "complete");
+    const open = vi.fn();
+    render(
+      <PublishedLinkNavigation value={{ serverUrl, open }}>
+        <PublishedPostCards
+          cards={cards}
+          locale={locale}
+          authorName={authorName}
+          inThread={inThread}
+        />
+      </PublishedLinkNavigation>,
+    );
+    const reference = screen.getByRole("heading", { name: "Build details" });
+    const details = within(reference).getByRole("link", { name: "details" });
+    expect(details.getAttribute("href")).toBe(target);
+    await userEvent.click(details);
+    expect(open).toHaveBeenCalledExactlyOnceWith(target, details);
+
+    const versionLabel = "Build ~release~ queued ready";
+    const strike = screen.getByRole("heading", { name: versionLabel });
+    expect(strike.querySelector("del, strong")).toBeNull();
+    expect(
+      screen.getByText("release", { exact: true }).closest("del"),
+    ).toBeTruthy();
+    const summary = `Build details ${versionLabel}`;
+    expect(publishedPostSummary({ cards })).toBe(summary);
+    expect(publishedPostSummary({ cards: threadCardExcerpts(post) })).toBe(
+      summary,
+    );
+  },
+);
+
+test.each([false, true])(
+  "heading links survive quote, list and literal HTML boundaries in thread=%s",
+  (inThread) => {
+    const target = "https://example.test/rc";
+    const titles = [
+      `<div>\nBuild [details][report]\n</div>\n[report]: ${target}`,
+      `Build _https://example.test/rc _www2.example.com/build [details](${target})`,
+      `> Build [details][report]\n[report]: ${target}`,
+      `- Build [details][report]\n[report]: ${target}`,
+      `<div>Build [details](${target})</div>`,
+      `<div>Build [details](${target})</div>\nDone`,
+      `Build [details][ report ]\n[ report ]: ${target}`,
+      `Build [details][report v1]\n[report v1]: ${target}\n[report  v1]: https://example.test/other`,
+      `- [x] [details](${target})\n- [ ] deploy`,
+      `Build [details][report]\n\n[report]: ${target}\n[report]: https://example.test/archived\n---`,
+      `Build\n\n    [details](${target})`,
+    ];
+    const post = PostFromJSON({
+      props: { attachments: titles.map((title) => ({ title })) },
+      metadata: { embeds: [{ type: "message_attachment" }] },
+    });
+    const cards = receivedIntegrationCards(post, "complete");
+    render(
+      <PublishedLinkNavigation value={{ serverUrl, open: vi.fn() }}>
+        <PublishedPostCards
+          cards={cards}
+          locale={locale}
+          authorName={authorName}
+          inThread={inThread}
+        />
+      </PublishedLinkNavigation>,
+    );
+    const headings = screen.getAllByRole("heading");
+    const labels = [
+      "<div> Build details </div>",
+      "Build _https://example.test/rc _www2.example.com/build details",
+      "Build details",
+      "Build details",
+      "<div>Build details</div>",
+      "<div>Build details</div> Done",
+      "Build details",
+      "Build details",
+      "[x] details [ ] deploy",
+      "Build details report: https://example.test/archived",
+      `Build [details](${target})`,
+    ];
+    expect(headings.map((node) => node.textContent)).toEqual(labels);
+    expect(within(headings[1]).getAllByRole("link")).toHaveLength(1);
+    expect(
+      within(headings.at(-1) as HTMLElement).queryByRole("link"),
+    ).toBeNull();
+    for (const heading of headings.slice(0, -1))
+      expect(
+        within(heading)
+          .getByRole("link", { name: "details" })
+          .getAttribute("href"),
+      ).toBe(target);
+    expect(headings[2].querySelector("div")).toBeNull();
+    const expected = labels.join(" ");
+    expect(publishedPostSummary({ cards })).toBe(expected);
+    expect(publishedPostSummary({ cards: threadCardExcerpts(post) })).toBe(
+      expected,
+    );
+  },
+);
+
+test.each([false, true])(
+  "published messages and card fields keep complete query values in thread=%s",
+  async (inThread) => {
+    const link = "https://example.test/report?tag=[release]";
+    const post = PostFromJSON({
+      props: {
+        attachments: [
+          {
+            title: "Report",
+            pretext: `Introduction ${link}`,
+            text: `Report details ${link}`,
+            fields: [{ title: "Build", value: `Query ${link}` }],
+          },
+        ],
+      },
+      metadata: { embeds: [{ type: "message_attachment" }] },
+    });
+    const cards = receivedIntegrationCards(post, "complete");
+    const open = vi.fn();
+    render(
+      <PublishedLinkNavigation value={{ serverUrl, open }}>
+        <PublishedPostCards
+          cards={cards}
+          locale={locale}
+          authorName={authorName}
+          inThread={inThread}
+        />
+        <PublishedPostBody
+          message={`Published message ${link}`}
+          locale={locale}
+          authorName={authorName}
+          inThread={inThread}
+        />
+      </PublishedLinkNavigation>,
+    );
+    const matches = screen.getAllByRole("link", { name: link });
+    expect(matches).toHaveLength(4);
+    for (const target of matches) {
+      expect(target.getAttribute("href")).toBe(link);
+      await userEvent.click(target);
+      expect(open).toHaveBeenLastCalledWith(link, target);
+    }
+  },
+);
 
 test("nonempty introduction keeps its authored leading indentation", () => {
   const { container } = render(
@@ -288,7 +572,7 @@ test("uses the last complete line, exposes buried links, and keeps the post and 
     },
   );
   const cards = [
-    { title: "First", text: `A report\n\n[Buried](${url})`, fields: [] },
+    { title: "**First**", text: `A report\n\n[Buried](${url})`, fields: [] },
     { title: "Next", text: "Another report", fields: [] },
   ];
   render(
@@ -595,6 +879,28 @@ test.each([false, true])(
     );
     expect(publishedOriginLink(row, tableOrigin.link)).toEqual({
       notice: "unmatchedLink",
+    });
+    const withHeading = {
+      ...original,
+      title: `**Build** [details](${url})`,
+      titleLink: undefined,
+    };
+    rerender(fixture([withHeading], 6));
+    const details = screen.getByRole<HTMLAnchorElement>("link", {
+      name: "details",
+    });
+    const headingOrigin = capturePublishedReadingOrigin(details, {
+      teamId: "team",
+      channelId: "room",
+      threadRootId: inThread ? "root" : null,
+      threadChannelId: "room",
+    });
+    if (!headingOrigin) throw Error("Missing heading origin");
+    rerender(
+      fixture([{ ...withHeading, title: `Build [details](${url})` }], 7),
+    );
+    expect(publishedOriginLink(row, headingOrigin.link)).toEqual({
+      link: screen.getByRole("link", { name: "details" }),
     });
     const footer = { ...original, footer: "Nightly" };
     rerender(fixture([footer], 2));
