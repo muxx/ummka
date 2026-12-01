@@ -708,7 +708,8 @@ test.each([false, true])(
     const pane = within(container).getByRole("region", {
       name: "Channel messages",
     });
-    const frame = pane.parentElement!;
+    const frame = pane.parentElement;
+    if (!frame) throw Error("Timeline frame missing");
     Object.defineProperties(pane, {
       scrollTop: {
         get: () => scroll,
@@ -720,13 +721,15 @@ test.each([false, true])(
       scrollHeight: { get: () => 1000 },
     });
     fireEvent.scroll(pane);
-    function resize(next: number) {
+    const resize = (next: number) => {
       height = next;
       vi.stubGlobal("innerHeight", next);
       pane.scrollTop = scroll;
       fireEvent.scroll(pane);
+      const observer = layoutObservers.get(frame);
+      if (!observer) throw Error("Missing frame observer");
       act(() =>
-        layoutObservers.get(frame)!(
+        observer(
           [
             {
               target: frame,
@@ -739,7 +742,7 @@ test.each([false, true])(
           {} as ResizeObserver,
         ),
       );
-    }
+    };
     resize(600);
     expect(scroll).toBe(400);
     if (move) {
