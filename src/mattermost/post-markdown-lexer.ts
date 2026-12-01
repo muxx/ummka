@@ -110,16 +110,19 @@ class NotificationPostTokenizer extends PostTokenizer {
   }
 
   override blockquote(source: string): Tokens.Blockquote | undefined {
-    const span = notificationBlockRules.blockquote.exec(source)?.[0];
+    const legacy = notificationBlockRules.blockquote.exec(source)?.[0];
+    const span = legacy ?? this.rules.block.blockquote.exec(source)?.[0];
     if (!span) return;
-    // Published GFM ends a quoted code block before an unmarked continuation.
-    // Keep the pinned lazy-quote behavior for other blocks.
     const [published] = lexPostMarkdown(span);
+    // Bare markers and the end of quoted code use the published boundary.
+    // Other continuations retain the pinned quote grammar.
     const raw =
       published?.type === "blockquote" &&
-      lastBlock((published as Tokens.Blockquote).tokens)?.type === "code"
+      (!legacy ||
+        lastBlock((published as Tokens.Blockquote).tokens)?.type === "code")
         ? published.raw
-        : span;
+        : legacy;
+    if (!raw) return;
     // Lex the complete quote body as one block, as both pinned WebApps do.
     const text = raw.replace(/^ *> ?/gmu, "");
     const { top, inBlockquote } = this.lexer.state;
@@ -133,20 +136,18 @@ class NotificationPostTokenizer extends PostTokenizer {
   override paragraph(source: string): Tokens.Paragraph | undefined {
     const text = notificationBlockRules.paragraph.exec(source)?.[1];
     if (!text) return;
-    // Use the published lexer's list boundary after a paragraph. A non-first
-    // ordered item cannot interrupt it.
-    const published = this.rules.block.paragraph.exec(source)?.[1];
-    if (
-      published &&
-      published.length < text.length &&
-      this.rules.block.list.test(source.slice(published.length + 1))
-    )
-      return this.withParagraph(published);
-    // The pinned paragraph can swallow an unfinished fence that the published
-    // document treats as code. Leave that block to the shared fence tokenizer.
-    for (const { index } of text.matchAll(/\n/gu)) {
-      if (this.rules.block.fences.test(source.slice(index + 1)))
-        return this.withParagraph(text.slice(0, index));
+    const boundary = this.rules.block.paragraph.exec(source)?.[1];
+    if (boundary && boundary.length < text.length) {
+      // A raw marker can belong to a literal HTML or an already active block.
+      // Interrupt only at a block that the published document actually starts.
+      const [paragraph, next] = lexPostMarkdown(source);
+      if (
+        paragraph?.type === "paragraph" &&
+        (next?.type === "code" ||
+          next?.type === "list" ||
+          next?.type === "table")
+      )
+        return this.withParagraph(paragraph.raw.replace(/\n+$/u, ""));
     }
     return this.withParagraph(text.replace(/\n+$/u, ""));
   }
@@ -194,27 +195,53 @@ class NotificationPostTokenizer extends PostTokenizer {
     return body.length;
   }
 
+  private notificationDefinition(source: string): Tokens.Def | undefined {
+    const legacy = notificationBlockRules.def.exec(source);
+    // The pinned one-line definition keeps unmatched URL punctuation and
+    // leaves a quoted title on the following line in visible prose.
+    if (legacy) {
+      if (this.lexer.state.inBlockquote) return;
+      const [raw, label, href, title] = legacy;
+      return {
+        type: "def",
+        tag: label.replace(/\s+/gu, " ").toLowerCase(),
+        raw,
+        href,
+        title,
+      };
+    }
+    // A definition that continues an existing paragraph is displayed as text.
+    const previous = this.lexer.state.lastToken?.type;
+    if (previous === "paragraph" || previous === "text") return;
+    return super.def(source);
+  }
+
+  private notificationHtml(source: string) {
+    const legacy = notificationBlockRules.html.exec(source)?.[0];
+    if (legacy) return legacy;
+    const published = this.rules.block.html.exec(source)?.[0];
+    if (!published) return;
+    // An apparent fence inside literal HTML is part of the displayed block,
+    // including under lists where Marked consumes text instead of paragraphs.
+    for (const { index } of published.matchAll(/\n/gu)) {
+      if (this.rules.block.fences.test(published.slice(index + 1)))
+        return published;
+    }
+  }
+
   notificationBlock(source: string) {
     const code = this.code(source);
     // Let the shared lexer merge an indented continuation of a list's text.
     // Keep code ahead of the pinned HTML and definition rules.
     if (code && this.lexer.state.lastToken?.type !== "text") return code;
-    const raw = notificationBlockRules.html.exec(source)?.[0];
+    const raw = this.notificationHtml(source);
     if (raw) return code ?? this.withParagraph(raw);
-    if (this.lexer.state.inBlockquote) return;
-    const definition = notificationBlockRules.def.exec(source);
+    const definition = this.notificationDefinition(source);
     if (!definition) return;
     if (code) return code;
-    const [reference, label, href, title] = definition;
-    const tag = label.replace(/\s+/gu, " ").toLowerCase();
+    const { tag, href, title } = definition;
     this.lexer.tokens.links[tag] ??= { href, title };
-    return {
-      type: "def",
-      tag,
-      raw: reference,
-      href,
-      title,
-    } satisfies Tokens.Def;
+    return definition;
   }
 }
 

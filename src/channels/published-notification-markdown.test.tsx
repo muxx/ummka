@@ -3,6 +3,7 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { hasExplicitGroupMessageMention } from "../mattermost/explicit-group-message-mentions.ts";
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
+import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -26,6 +27,39 @@ test.each([
     false,
   ],
   ["unordered-list continuation", "- Notes\n      ~~~text\n      @me", false],
+  ["bare quote followed by indented code", ">\n    @me", true],
+  ["ordinary lazy quote", "> Notes\n    @me", false],
+  [
+    "a table after prose followed by code",
+    "Notes\nA | B\n--- | ---\n    @me",
+    true,
+  ],
+  [
+    "a table after prose with a visible cell",
+    "Notes\nA | B\n--- | ---\nC | @me",
+    false,
+  ],
+  [
+    "an unfinished fence displayed literally in an HTML block",
+    "<div>\n~~~text\n@me",
+    false,
+  ],
+  ["an unfinished fence after ordinary prose", "Notes\n~~~text\n@me", true],
+  [
+    "a bare marker after a nested quote",
+    "- Update\n  > Notes\n>\n    Please ask @me.",
+    true,
+  ],
+  [
+    "an unfinished fence inside a literal HTML list block",
+    "- <div>\n  ~~~text\n  @me",
+    false,
+  ],
+  [
+    "a multiline address displayed inside ordinary list text",
+    "- Notes\n  [r]:\n    https://example.test/@me\n\n  [Read][r]",
+    false,
+  ],
   ["code inside a quote", "> ```text\n> @me", true],
   ["prose outside a quote", "> ```text\n> sample\n@me", false],
 ])("matches the published boundary in %s", (_name, message, isCode) => {
@@ -56,3 +90,55 @@ test.each([
     ),
   ).toBe(!isCode);
 });
+
+test.each([false, true])(
+  "a standalone multiline reference in quote=%s checks the label in both surfaces",
+  (quote) => {
+    const destination = "https://example.test/@me";
+    const definition = `[r]:\n  ${destination}\n\n[Read][r]`;
+    const message = quote
+      ? definition
+          .split("\n")
+          .map((line) => `> ${line}`)
+          .join("\n")
+      : definition;
+    const card = { fields: [{ value: message, short: false }] };
+    const { container } = render(
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://example.test/", open: vi.fn() }}
+      >
+        <PublishedPostBody
+          message={message}
+          locale="en"
+          authorName="Reporter"
+        />
+        <PublishedPostCards cards={[card]} locale="en" authorName="Reporter" />
+      </PublishedLinkNavigation>,
+    );
+    const links = Array.from(container.querySelectorAll("a"));
+    expect(links.map((link) => [link.textContent, link.href])).toEqual([
+      ["Read", destination],
+      ["Read", destination],
+    ]);
+    expect(container.textContent).toBe("ReadRead");
+    const keys = [{ key: "@me" }];
+    for (const text of [message, message.replace("[Read]", "[Read @me]")]) {
+      const matchingCard = { fields: [{ value: text, short: false }] };
+      const expected = text !== message;
+      expect(
+        hasExplicitGroupMessageMention(
+          { message: text, props: {} },
+          keys,
+          false,
+        ),
+      ).toBe(expected);
+      expect(
+        hasExplicitGroupMessageMention(
+          { message: "", props: { attachments: [matchingCard] } },
+          keys,
+          false,
+        ),
+      ).toBe(expected);
+    }
+  },
+);
