@@ -23,6 +23,55 @@ static BOOL near(CGPoint a, CGPoint b) {
     return hypot(a.x - b.x, a.y - b.y) <= 3;
 }
 
+static CGRect window_frame(pid_t pid) {
+    CFArrayRef rows = CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+        kCGNullWindowID);
+    CGRect selected = CGRectZero;
+    for (NSDictionary *row in (__bridge NSArray *)rows) {
+        if ([row[(__bridge NSString *)kCGWindowOwnerPID] intValue] != pid ||
+            [row[(__bridge NSString *)kCGWindowLayer] intValue] != 0) continue;
+        CGRect frame;
+        CFDictionaryRef bounds = (__bridge CFDictionaryRef)row[(__bridge NSString *)kCGWindowBounds];
+        if (bounds && CGRectMakeWithDictionaryRepresentation(bounds, &frame) &&
+            frame.size.width * frame.size.height > selected.size.width * selected.size.height) {
+            selected = frame;
+        }
+    }
+    if (rows) CFRelease(rows);
+    return selected;
+}
+
+static void drag(CGEventType type, CGPoint point) {
+    CGEventRef event = CGEventCreateMouseEvent(NULL, type, point, kCGMouseButtonLeft);
+    CGEventPost(kCGHIDEventTap, event);
+    CFRelease(event);
+}
+
+static int compact(pid_t pid, CGPoint inside) {
+    CGRect frame = window_frame(pid);
+    if (frame.size.width <= 680 || frame.size.height <= 0) return 4;
+    CGPoint edge = CGPointMake(CGRectGetMaxX(frame) - 1, CGRectGetMidY(frame));
+    move(edge);
+    usleep(65000);
+    if (!frontmost(pid)) return 3;
+    drag(kCGEventLeftMouseDown, edge);
+    const double distance = frame.size.width - 680;
+    CGPoint point = edge;
+    for (int step = 1; step <= 20; step++) {
+        if (!frontmost(pid)) {
+            drag(kCGEventLeftMouseUp, point);
+            return 3;
+        }
+        point.x = edge.x - distance * step / 20;
+        drag(kCGEventLeftMouseDragged, point);
+        usleep(22000);
+    }
+    drag(kCGEventLeftMouseUp, point);
+    move(inside);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc != 3 && argc != 5) return 2;
@@ -52,6 +101,9 @@ int main(int argc, char **argv) {
             move(inside);
             printf("%.2f %.2f\n", current.x, current.y);
             return 0;
+        }
+        if (strcmp(argv[2], "compact") == 0 && argc == 3 && near(current, inside)) {
+            return compact(pid, inside);
         }
         if (strcmp(argv[2], "reveal") == 0 && argc == 3 && near(current, inside)) {
             move(top);

@@ -106,7 +106,6 @@ export async function buildWebviewFixture(
                   ? [
                       "core:window:allow-set-fullscreen",
                       "core:window:allow-is-fullscreen",
-                      "core:window:allow-set-size",
                     ]
                   : []),
               ],

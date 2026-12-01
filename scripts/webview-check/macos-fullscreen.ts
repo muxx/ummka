@@ -18,6 +18,7 @@ const exec = promisify(execFile);
 
 export const fullscreenPointerSteps = [
   "fullscreen-pointer-start",
+  "fullscreen-pointer-compact",
   "fullscreen-pointer-reveal",
   "fullscreen-pointer-hide",
   "fullscreen-pointer-restore",
@@ -83,6 +84,10 @@ async function prepareFullscreenPointer(directory: string) {
           );
           expected = "fullscreen-pointer-reveal";
           break;
+        case "fullscreen-pointer-compact":
+          await move("compact");
+          expected = "fullscreen-pointer-reveal";
+          break;
         case "fullscreen-pointer-reveal":
           await move("reveal");
           expected = "fullscreen-pointer-hide";
@@ -90,7 +95,7 @@ async function prepareFullscreenPointer(directory: string) {
         case "fullscreen-pointer-hide":
           await move("hide");
           if (++cycles === 2) expected = "fullscreen-pointer-restore";
-          else expected = "fullscreen-pointer-reveal";
+          else expected = "fullscreen-pointer-compact";
           break;
       }
     }

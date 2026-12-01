@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import { LogicalSize } from "@tauri-apps/api/dpi";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { waitFor, within } from "@testing-library/dom";
 import { applyPalette, resolvePalette } from "../../src/appearance/palette.ts";
@@ -21,9 +20,7 @@ export async function checkFullscreenChrome(
   const style = html.getAttribute("style");
   const appearance = html.dataset.appearance;
   const offset = readingOffset();
-  const windowedSize = new LogicalSize(innerWidth, innerHeight);
   const compactWidth = 680;
-  let resized = false;
   const snapshot = () =>
     invoke<{ mode: ChromeMode; revision: number }>(
       "read_desktop_window_chrome",
@@ -90,10 +87,8 @@ export async function checkFullscreenChrome(
       const expectedWidth = theme === "dark" ? compactWidth : undefined;
       if (expectedWidth) {
         await fixtureStep("fullscreen-compact-window", async () => {
-          await window.setSize(
-            new LogicalSize(expectedWidth, windowedSize.height),
-          );
-          resized = true;
+          // A real resize updates AppKit's saved frame after leaving a zoomed Space.
+          await pointer("fullscreen-pointer-compact");
           revision = await visual("windowed", expectedWidth);
         });
       }
@@ -133,7 +128,6 @@ export async function checkFullscreenChrome(
   } finally {
     try {
       if (await window.isFullscreen()) await window.setFullscreen(false);
-      if (resized) await window.setSize(windowedSize);
     } finally {
       if (style === null) html.removeAttribute("style");
       else html.setAttribute("style", style);

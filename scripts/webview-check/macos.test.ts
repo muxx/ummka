@@ -334,8 +334,8 @@ test("fullscreen pointer commands belong to the current native fixture", async (
         },
       ).on("error", reject);
     });
-  const reveal = () => observe("fullscreen-pointer-reveal");
-  assert.equal(await reveal(), 409);
+  const steps = ["fullscreen-pointer-compact", "fullscreen-pointer-reveal"];
+  for (const step of steps) assert.equal(await observe(step), 409);
   assert.throws(
     () => fixture.onMacFullscreenPointerReady(async () => {}),
     /before the zero-connection acknowledgement/u,
@@ -345,10 +345,10 @@ test("fullscreen pointer commands belong to the current native fixture", async (
   const release = fixture.onMacFullscreenPointerReady(async (step) => {
     commands.push(step);
   });
-  assert.equal(await reveal(), 204);
+  for (const step of steps) assert.equal(await observe(step), 204);
   release();
-  assert.equal(await reveal(), 409);
-  assert.deepEqual(commands, ["fullscreen-pointer-reveal"]);
+  for (const step of steps) assert.equal(await observe(step), 409);
+  assert.deepEqual(commands, steps);
 });
 
 test("system link Back uses the current fixture and waits for native key dispatch", async (t) => {
