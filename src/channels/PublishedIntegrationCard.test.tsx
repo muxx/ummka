@@ -558,6 +558,35 @@ test.each([false, true])(
       rerender(fixture([equivalent], 2));
       expect(publishedOriginLink(row, origin.link)).toEqual({ link });
     }
+    const table = {
+      ...original,
+      pretext: `[Report](${url})\n\n|Label|\n|---|\n|Details|`,
+      fields: [{ title: "Build", value: "Nightly", short: true }],
+    };
+    rerender(fixture([table], 3));
+    const tableOrigin = capturePublishedReadingOrigin(link, {
+      teamId: "team",
+      channelId: "room",
+      threadChannelId: "room",
+      threadRootId: inThread ? "root" : null,
+    });
+    if (!tableOrigin) throw Error("Missing table origin");
+    rerender(
+      fixture(
+        [
+          {
+            ...table,
+            pretext: table.pretext.replace(
+              "|Details|",
+              "|[Details](ftp://example.test/)|",
+            ),
+            fields: [{ ...table.fields[0], short: false }],
+          },
+        ],
+        4,
+      ),
+    );
+    expect(publishedOriginLink(row, tableOrigin.link)).toEqual({ link });
     const footer = { ...original, footer: "Nightly" };
     rerender(fixture([footer], 2));
     const withFooter = capturePublishedReadingOrigin(link, {
