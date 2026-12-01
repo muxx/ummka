@@ -1,6 +1,6 @@
 export PATH := $(CURDIR)/.check-tools:$(PATH)
 
-.PHONY: check check-macos package-macos check-android check-android-package check-android-http check-contract generate-bindings check-mattermost check-mattermost-10.10.1 check-mattermost-12.1.0
+.PHONY: check check-macos check-macos-fullscreen-pointer package-macos check-android check-android-package check-android-http check-contract generate-bindings check-mattermost check-mattermost-10.10.1 check-mattermost-12.1.0
 check: check-macos check-android check-contract check-mattermost
 
 check-mattermost: check-mattermost-10.10.1 check-mattermost-12.1.0
@@ -18,7 +18,10 @@ generate-bindings:
 	sh scripts/install-check-tools.sh
 	touch $@
 
-check-macos: .check-tools/installed
+check-macos-fullscreen-pointer:
+	xcrun clang --analyze -Xanalyzer -analyzer-werror -Xanalyzer -analyzer-output=text -fobjc-arc -Wall -Wextra -Werror scripts/webview-check/macos-fullscreen-pointer.m
+
+check-macos: .check-tools/installed check-macos-fullscreen-pointer
 	.check-tools/actionlint -shellcheck .check-tools/shellcheck
 	.check-tools/shellcheck scripts/*.sh
 	npm run lint
