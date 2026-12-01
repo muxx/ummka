@@ -129,6 +129,78 @@ test("an open account owns and releases its channel commit listeners", async () 
   await account.close();
 });
 
+test("an account history listener receives the order from a focused channel tail", async () => {
+  const { channelId, collapsedThreads } = localQuery;
+  const author = "u".repeat(26);
+  const base = "https://chat.example.test";
+  const root = "r".repeat(26);
+  const peer = "p".repeat(26);
+  const post = (id: string, createAt: number) => ({
+    id,
+    channelId,
+    userId: author,
+    rootId: "",
+    createAt,
+    updateAt: createAt,
+    editAt: 0,
+    deleteAt: 0,
+    type: "",
+    message: id,
+    hashtags: "",
+    isPinned: false,
+  });
+  const neighbors = vi.spyOn(PostsApi.prototype, "getPostsForChannel");
+  const thread = vi.spyOn(PostsApi.prototype, "getPostThread");
+  neighbors.mockImplementation(async ({ after }) =>
+    after
+      ? {
+          order: [peer],
+          posts: { [peer]: post(peer, 20) },
+          nextPostId: "",
+          prevPostId: root,
+        }
+      : { order: [], posts: {}, nextPostId: root, prevPostId: "" },
+  );
+  thread.mockResolvedValue({
+    order: [root],
+    posts: { [root]: post(root, 10) },
+  });
+  ipc
+    .mockResolvedValueOnce(27)
+    .mockResolvedValueOnce(18)
+    .mockResolvedValueOnce({ kind: "applied" });
+  const account = await openAccountRestConnection(base, author);
+  const committed = vi.fn();
+  account.subscribeToChannelHistory(channelId, committed);
+  const { signal } = new AbortController();
+  try {
+    await expect(
+      account.refreshChannelHistory(
+        {
+          kind: "focused",
+          postId: root,
+          perPage: 1,
+          channelId,
+          collapsedThreads,
+        },
+        signal,
+      ),
+    ).resolves.toEqual({ kind: "applied" });
+    expect(committed).toHaveBeenCalledExactlyOnceWith(
+      signal,
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "save", id: peer }),
+      ]),
+      [peer, root],
+      expect.any(Number),
+    );
+  } finally {
+    neighbors.mockRestore();
+    thread.mockRestore();
+    await account.close();
+  }
+});
+
 test("a local read uses only this account's native resource and keeps an unknown window distinct", async () => {
   ipc.mockResolvedValueOnce(27);
   const account = await openAccountRestConnection(

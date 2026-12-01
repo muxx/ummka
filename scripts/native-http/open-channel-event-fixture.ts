@@ -84,6 +84,8 @@ export function openChannelEventFixture() {
   let channelDenied = false;
   let threadReads: { query: string; root: boolean; reply: boolean }[] = [];
   let pendingRootDeletion = false;
+  let holdUnreadOwn = false;
+  let releaseUnreadOwn: (() => void) | undefined;
   function emit(
     kind: string,
     post: ReturnType<typeof row>,
@@ -355,7 +357,7 @@ export function openChannelEventFixture() {
         post.update_at++;
         post.edit_at = post.update_at;
         emit("post_edited", post);
-      } else if (op === "unread-own") {
+      } else if (op === "unread-own" || op === "unread-seed-own") {
         const post = {
           ...row("w".repeat(26), "Own published message"),
           user_id: member,
@@ -363,7 +365,14 @@ export function openChannelEventFixture() {
           update_at: 180,
         };
         rows.set(post.id, post);
-        emit("posted", post);
+        if (op === "unread-own") {
+          holdUnreadOwn = true;
+          emit("posted", post);
+          await until(
+            () => Boolean(releaseUnreadOwn),
+            "Own latest request did not reach the server",
+          );
+        }
       } else if (op === "unread-replay") {
         const existing = rows.get(`h${(32).toString(36).padStart(25, "0")}`);
         assert(existing);
@@ -385,13 +394,25 @@ export function openChannelEventFixture() {
             `${group.prefix}${String(n).padStart(25, "0")}`,
             `${group.text} published message ${n}`,
           );
-          post.create_at = group.at + n;
+          post.create_at = op === "unread-batch" && n < 3 ? 180 : group.at + n;
           post.update_at = post.create_at;
           rows.set(post.id, post);
-          if (op !== "unread-batch" || n === 1) emit("posted", post);
+          if (op !== "unread-batch") emit("posted", post);
         }
+        if (op === "unread-batch") {
+          assert(
+            releaseUnreadOwn,
+            "The earlier own history request was not held",
+          );
+          releaseUnreadOwn();
+          releaseUnreadOwn = undefined;
+        }
+      } else if (op === "unread-first-address") {
+        const post = rows.get(`n${"1".padStart(25, "0")}`);
+        assert(post);
+        emit("posted", post);
       } else if (op === "unread-followup-addresses") {
-        // The first latest read already returned all three rows.
+        // The first address has now been observed, and its latest read returned all three rows.
         for (const n of [2, 3]) {
           const post = rows.get(`n${String(n).padStart(25, "0")}`);
           assert(post);
@@ -665,6 +686,17 @@ export function openChannelEventFixture() {
         } else if (!q.has("since")) {
           reads++;
           lastMode = requestedMode;
+          if (holdUnreadOwn) {
+            holdUnreadOwn = false;
+            releaseUnreadOwn = () => {
+              const observed = [...rows.values()]
+                .filter((post) => !requestedMode || !post.root_id)
+                .reverse()
+                .map(({ id }) => id);
+              send(list(observed));
+            };
+            return true;
+          }
           if (separateLatest) ids = ids.filter((id) => id.startsWith("g"));
           if (awaiting) {
             awaiting = false;

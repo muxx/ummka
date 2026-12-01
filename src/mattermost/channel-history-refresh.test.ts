@@ -163,6 +163,51 @@ test("failed focus cancels the two sibling HTTP reads and stores no part of the 
   expect(writer.store).not.toHaveBeenCalled();
 });
 
+test.each(
+  (["focused", "after"] as const).flatMap((kind) => [
+    { kind, newer: "", extendsTail: true },
+    { kind, newer: "h".repeat(26), extendsTail: false },
+    { kind, newer: undefined, extendsTail: false },
+  ]),
+)(
+  "a committed $kind page publishes forward order ($newer)",
+  async ({ kind, newer, extendsTail }) => {
+    const newest = "z".repeat(26);
+    const observe = vi.fn();
+    const { api, writer } = setup(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/thread")) return response();
+      if (url.searchParams.has("after"))
+        return Response.json({
+          order: [newest],
+          posts: {
+            [newest]: { ...wire(newest), create_at: 20, update_at: 20 },
+          },
+          prev_post_id: id,
+          next_post_id: newer,
+        });
+      expect(url.searchParams.get("before")).toBe(id);
+      return Response.json({ order: [], posts: {}, next_post_id: id });
+    });
+    await expect(
+      refreshChannelHistory(
+        api,
+        writer,
+        { ...request, kind, postId: id, perPage: 1 },
+        undefined,
+        observe,
+      ),
+    ).resolves.toEqual({ kind: "applied" });
+    expect(writer.store).toHaveBeenCalledOnce();
+    expect(observe).toHaveBeenCalledExactlyOnceWith(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "save", id: newest }),
+      ]),
+      kind === "after" ? [newest] : extendsTail ? [newest, id] : undefined,
+    );
+  },
+);
+
 test("focus combines versioned observations before submitting a single history window", async () => {
   const reply = "r".repeat(26);
   const malformed = "m".repeat(26);
