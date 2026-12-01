@@ -205,3 +205,38 @@ export function publishedPostDocument({
 }): PublishedBlock[] {
   return blocks(lexPostMarkdown(message));
 }
+
+// A card heading keeps one visual text style, with inline links active.
+export function publishedHeadingDocument(message: string): PublishedInline[] {
+  const heading: PublishedInline[] = [];
+  const text = (value: string) => value.replace(/\n/gu, " ");
+  function readInlines(nodes: readonly PublishedInline[]) {
+    for (const node of nodes) {
+      if (node.kind === "linkLabel") {
+        heading.push({
+          ...node,
+          children: [
+            { kind: "text", text: text(publishedInlineText(node.children)) },
+          ],
+        });
+      } else if ("children" in node) readInlines(node.children);
+      else
+        appendText(heading, node.kind === "lineBreak" ? " " : text(node.text));
+    }
+  }
+  function readBlocks(document: readonly PublishedBlock[]) {
+    for (const block of document) {
+      if ("children" in block) readInlines(block.children);
+      else if (block.kind === "quote") readBlocks(block.blocks);
+      else if (block.kind === "list") {
+        for (const item of block.items) readBlocks(item.blocks);
+      } else if ("text" in block) appendText(heading, text(block.text));
+      else continue;
+      if (heading.length) appendText(heading, " ");
+    }
+  }
+  readBlocks(publishedPostDocument({ message }));
+  const last = heading.at(-1);
+  if (last?.kind === "text") last.text = last.text.trimEnd();
+  return heading;
+}

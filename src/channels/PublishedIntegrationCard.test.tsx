@@ -8,7 +8,12 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { IntegrationCard } from "../mattermost/integration-cards.ts";
+import { PostFromJSON } from "../../vendor/mattermost/index.js";
+import {
+  type IntegrationCard,
+  receivedIntegrationCards,
+  threadCardExcerpts,
+} from "../mattermost/integration-cards.ts";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
@@ -50,6 +55,63 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+test.each([false, true])(
+  "published card headings use link-only Markdown in thread=%s",
+  async (inThread) => {
+    const report = "Deployment of **release** completed **successfully**.";
+    const inner = "[**Details**](/sever/pl/target)";
+    const outer = "https://example.test/report";
+    const linked = `${inner} &amp; build`;
+    const post = PostFromJSON({
+      props: {
+        attachments: [
+          { title: report, fallback: report, text: "**Job result**" },
+          { title: `Report ${inner}`, title_link: "javascript:alert(1)" },
+          { title: linked, title_link: outer },
+        ],
+      },
+      metadata: { embeds: [{ type: "message_attachment" }] },
+    });
+    const cards = receivedIntegrationCards(post, "complete");
+    const open = vi.fn();
+    render(
+      <PublishedLinkNavigation value={{ serverUrl, open }}>
+        <PublishedPostCards
+          cards={cards}
+          locale={locale}
+          authorName={authorName}
+          inThread={inThread}
+        />
+      </PublishedLinkNavigation>,
+    );
+    const title = screen.getByRole("heading", {
+      name: "Deployment of release completed successfully.",
+    });
+    expect(title.querySelector("strong")).toBeNull();
+    expect(screen.getByText("Job result").closest("strong")).toBeTruthy();
+    const reportHeading = screen.getByRole("heading", {
+      name: "Report Details",
+    });
+    const details = within(reportHeading).getByRole("link", {
+      name: "Details",
+    });
+    expect(details.querySelector("strong")).toBeNull();
+    await userEvent.click(details);
+    expect(open).toHaveBeenLastCalledWith(url, details);
+    const linkedTitle = screen.getByRole("heading", { name: linked });
+    const titleLink = within(linkedTitle).getByRole("link", { name: linked });
+    expect(titleLink.querySelector("a")).toBeNull();
+    await userEvent.click(titleLink);
+    expect(open).toHaveBeenLastCalledWith(outer, titleLink);
+    expect(open).toHaveBeenCalledTimes(2);
+    const summary = `Deployment of release completed successfully. Report Details ${linked}`;
+    expect(publishedPostSummary({ cards })).toBe(summary);
+    expect(publishedPostSummary({ cards: threadCardExcerpts(post) })).toBe(
+      summary,
+    );
+  },
+);
 
 test("nonempty introduction keeps its authored leading indentation", () => {
   const { container } = render(
@@ -236,7 +298,7 @@ test("uses the last complete line, exposes buried links, and keeps the post and 
     },
   );
   const cards = [
-    { title: "First", text: `A report\n\n[Buried](${url})`, fields: [] },
+    { title: "**First**", text: `A report\n\n[Buried](${url})`, fields: [] },
     { title: "Next", text: "Another report", fields: [] },
   ];
   render(
