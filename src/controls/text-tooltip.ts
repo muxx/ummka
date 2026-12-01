@@ -41,7 +41,7 @@ export function observeTextTooltips(target: Window) {
 
   const lifetime = new AbortController();
   const { signal } = lifetime;
-  let nativeScrollPress = false;
+  let nativeScrollOrigin: Element | null = null;
   // Keep the content click from taking focus and leave the native gutter alone.
   tip.addEventListener(
     "mousedown",
@@ -49,11 +49,13 @@ export function observeTextTooltips(target: Window) {
       const x = event.clientX - content.getBoundingClientRect().left;
       const inContent =
         x >= content.clientLeft && x < content.clientLeft + content.clientWidth;
-      nativeScrollPress =
+      if (
         event.target === content &&
         !inContent &&
-        content.scrollHeight > content.clientHeight;
-      if (!nativeScrollPress) event.preventDefault();
+        content.scrollHeight > content.clientHeight
+      )
+        nativeScrollOrigin = document.activeElement ?? document.body;
+      else event.preventDefault();
     },
     { signal },
   );
@@ -84,7 +86,7 @@ export function observeTextTooltips(target: Window) {
     }
     source = null;
     overTip = false;
-    nativeScrollPress = false;
+    nativeScrollOrigin = null;
     tip.removeAttribute(triggerAttribute);
     observer.disconnect();
   }
@@ -232,11 +234,17 @@ export function observeTextTooltips(target: Window) {
   document.addEventListener(
     "focusin",
     (event) => {
-      if (nativeScrollPress && event.target === content && source) {
-        nativeScrollPress = false;
-        source.focus({ preventScroll: true });
+      if (nativeScrollOrigin && event.target === content) {
+        if (
+          nativeScrollOrigin instanceof HTMLElement ||
+          nativeScrollOrigin instanceof SVGElement
+        )
+          nativeScrollOrigin.focus({ preventScroll: true });
+        if (document.activeElement === content) content.blur();
+        nativeScrollOrigin = null;
         return;
       }
+      if (event.target === nativeScrollOrigin) return;
       if (!document.documentElement.hasAttribute("data-keyboard-navigation"))
         return;
       if (
@@ -250,7 +258,11 @@ export function observeTextTooltips(target: Window) {
   document.addEventListener(
     "focusout",
     (event) => {
-      if (nativeScrollPress && event.relatedTarget === content) return;
+      if (
+        nativeScrollOrigin &&
+        (event.relatedTarget === content || event.target === content)
+      )
+        return;
       const next = anchor(event.relatedTarget);
       if (next !== suppressed) suppressed = null;
       if (next !== source) hide();
@@ -282,7 +294,7 @@ export function observeTextTooltips(target: Window) {
   document.addEventListener(
     "pointerdown",
     (event) => {
-      nativeScrollPress = false;
+      nativeScrollOrigin = null;
       coveredMousePress =
         passThrough &&
         event.pointerType === "mouse" &&
@@ -301,7 +313,7 @@ export function observeTextTooltips(target: Window) {
   document.addEventListener(
     "pointerup",
     () => {
-      nativeScrollPress = false;
+      nativeScrollOrigin = null;
     },
     { signal, capture: true },
   );

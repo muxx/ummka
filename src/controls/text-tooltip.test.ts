@@ -226,6 +226,51 @@ test("mouse scrolling a keyboard hint does not take a subsequent touch on a hybr
   expect(press).toHaveBeenCalledOnce();
 });
 
+test("native scrollbar focus returns to the previous control for a pointer-only source", () => {
+  const previous = button("Previous control");
+  const source = document.createElement("span");
+  source.dataset.tooltip = "A read-only reaction";
+  const rect = new DOMRect(120, 160, 24, 24);
+  vi.spyOn(source, "getBoundingClientRect").mockReturnValue(rect);
+  vi.spyOn(source, "getClientRects").mockReturnValue(
+    Object.assign([rect], {
+      item: (index: number) => (index === 0 ? rect : null),
+    }),
+  );
+  document.body.append(source);
+  vi.spyOn(content, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(100, 100, 200, 40),
+  );
+  vi.spyOn(content, "clientWidth", "get").mockReturnValue(185);
+  vi.spyOn(content, "clientHeight", "get").mockReturnValue(40);
+  vi.spyOn(content, "scrollHeight", "get").mockReturnValue(280);
+
+  previous.focus();
+  pointer(source, "pointerover");
+  vi.advanceTimersByTime(500);
+  expect(tip.hidden).toBe(false);
+  const gutter = new MouseEvent("mousedown", {
+    clientX: 295,
+    clientY: 120,
+    bubbles: true,
+    cancelable: true,
+  });
+  expect(content.dispatchEvent(gutter)).toBe(true);
+  content.focus();
+  expect(document.activeElement).toBe(previous);
+  expect(tip.hidden).toBe(false);
+
+  previous.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+  expect(tip.hidden).toBe(true);
+  expect(document.activeElement).toBe(previous);
+});
+
 test("shows only the innermost clipped source, clamps to viewport edges, and closes on scroll", () => {
   const parent = button("Outer");
   const child = document.createElement("span");
