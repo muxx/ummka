@@ -26,6 +26,12 @@ test("system link failure carries its diagnostic in the first terminal record", 
       { message: "system-channels-link" },
     );
     assert.doesNotThrow(() => checkSystemLinkReceipt(record + "PASS\n"));
+    for (const result of ["missing result", "unknown-stage", "fail="]) {
+      const message = `WebView check stopped at ${result}`;
+      assert.throws(() => checkSystemLinkReceipt(`${record}FAIL: ${message}\n`), {
+        message,
+      });
+    }
     assert.throws(
       () =>
         checkSystemLinkReceipt(

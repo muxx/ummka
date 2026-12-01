@@ -7,8 +7,6 @@ export function checkSystemLinkReceipt(output: string) {
   if (detail.startsWith(prefix)) {
     const reason = new URLSearchParams(detail.slice(prefix.length)).get("fail");
     if (reason) throw Error(reason);
-  } else if (detail) {
-    throw Error(detail);
   }
-  throw Error("The WebView rejected the system link");
+  throw Error(detail || "The WebView rejected the system link");
 }
