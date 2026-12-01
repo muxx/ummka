@@ -2,6 +2,10 @@ import { Lexer, Tokenizer, type Tokens } from "marked";
 
 // WebApp 12 applies ASCII word boundaries to each Markdown text token.
 const emojiShortcodePattern = /(?<!\w):([\w+-]+):(?!\w)/gu;
+// The pinned Mattermost Marked forks share this one-line definition grammar.
+// Our block extension runs before indented code, so allow up to three spaces.
+const notificationDefinition =
+  /^ {0,3}\[([^\]]+)\]: *<?((?:\w*?:(?:\/\/)?|\/|#)[^\s>]+)>?(?: +["(]([^\n]+)[")])? *$/u;
 
 export function postEmojiShortcodes(source: string) {
   return source.matchAll(emojiShortcodePattern);
@@ -51,20 +55,30 @@ class PostTokenizer extends Tokenizer {
 
   override html(source: string): Tokens.HTML | undefined {
     if (this.htmlBlocks) return super.html(source);
-    // Keep tag-only lines literal and separate so a following Markdown link
-    // definition is recognized before any inline parsing of its address.
-    let rest = source;
-    while (rest) {
-      const candidate = rest.trimStart();
-      const tag = this.rules.inline.tag.exec(candidate)?.[0];
-      if (!tag) return;
-      rest = candidate.slice(tag.length);
-      const newline = rest.indexOf("\n");
-      const lineEnd = newline < 0 ? rest.length : newline;
-      if (rest.slice(0, lineEnd).trim()) continue;
-      const end = source.length - rest.length + lineEnd;
-      const raw = source.slice(0, newline < 0 ? end : end + 1);
-      return { type: "html", block: true, pre: false, raw, text: raw };
+  }
+
+  override def(source: string): Tokens.Def | undefined {
+    if (this.htmlBlocks) return super.def(source);
+  }
+
+  notificationReference(source: string): Tokens.Def | undefined {
+    if (this.lexer.state.inBlockquote) return;
+    const end = source.indexOf("\n");
+    const raw = end < 0 ? source : source.slice(0, end);
+    const found = notificationDefinition.exec(raw);
+    if (!found) return;
+    const [, label, href, title] = found;
+    const tag = label.replace(/\s+/gu, " ").toLowerCase();
+    return { type: "def", tag, raw, href, title };
+  }
+
+  notificationReferenceStart(source: string) {
+    if (this.lexer.state.inBlockquote) return;
+    const paragraph = this.rules.block.paragraph.exec(source)?.[0] ?? "";
+    for (let end = paragraph.indexOf("\n"); end >= 0; ) {
+      const start = end + 1;
+      if (this.notificationReference(paragraph.slice(start))) return start;
+      end = paragraph.indexOf("\n", start);
     }
   }
 
@@ -97,8 +111,29 @@ class PostTokenizer extends Tokenizer {
 }
 
 export function lexPostMarkdown(message: string, { htmlBlocks = true } = {}) {
+  const tokenizer = new PostTokenizer(htmlBlocks);
   return Lexer.lex(message, {
     gfm: true,
-    tokenizer: new PostTokenizer(htmlBlocks),
+    tokenizer,
+    ...(htmlBlocks
+      ? {}
+      : {
+          extensions: {
+            renderers: {},
+            childTokens: {},
+            block: [
+              function (source) {
+                const definition = tokenizer.notificationReference(source);
+                if (!definition) return;
+                const { tag, href, title } = definition;
+                this.lexer.tokens.links[tag] ??= { href, title };
+                return definition;
+              },
+            ],
+            startBlock: [
+              (source) => tokenizer.notificationReferenceStart(source),
+            ],
+          },
+        }),
   });
 }

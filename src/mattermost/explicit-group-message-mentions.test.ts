@@ -26,6 +26,48 @@ test.each([
   ["inline code inside literal HTML", "<div>\n`@me`\n</div>", false],
   ["fenced code inside literal HTML", "<div>\n```\n@me\n```\n</div>", false],
   ["explicit text inside literal HTML", "<div>\nRead this @me\n</div>", true],
+  ["indented text inside literal HTML", "<div>\n    Thanks @me\n</div>", true],
+  ["indented code outside surrounding text", "    Thanks @me", false],
+  [
+    "reference destination after prose",
+    "Update\n[r]: https://example.org/@me\n[Open the review][r]",
+    false,
+  ],
+  [
+    "reference title after prose",
+    'Update\n[r]: https://example.org "Address @me"\n[Open the review][r]',
+    false,
+  ],
+  [
+    "authored reference label after prose",
+    "Update\n[r]: https://example.org\n[From @me][r]",
+    true,
+  ],
+  [
+    "reference definition after its label",
+    "Update [Read][r]\n[r]: https://example.org/@me",
+    false,
+  ],
+  [
+    "reference syntax inside quoted prose remains visible",
+    "> Update\n> [r]: https://example.org/@me\n> [Read][r]",
+    true,
+  ],
+  [
+    "reference definition in listed prose",
+    "- Update\n  [r]: https://example.org/@me\n  [Read][r]",
+    false,
+  ],
+  [
+    "an unmatched parenthesis in a reference destination remains hidden",
+    "Update\n[r]: https://example.org/@me)\n[Read][r]",
+    false,
+  ],
+  [
+    "a quoted line below a definition remains visible",
+    'Update\n[r]: <https://example.org>\n   "Address @me"\n[Read][r]',
+    true,
+  ],
   ["image alt", "![hello @me](https://example.org/test.png)", true],
   ["encoded handle in image alt", "![&#64;me](image.png)", false],
   ["encoded key in image alt", "![&#x73;park](image.png)", false],
@@ -110,6 +152,7 @@ test.each([
   [{ fallback: "@me" }, false],
   [{ author_name: "@me" }, false],
   [{ fields: [{ value: "`@me`" }] }, false],
+  [{ text: "Note\n[r]: https://example.org/@me\n[Read][r]" }, false],
   [
     {
       text: "[read](https://example.org/@me)",
