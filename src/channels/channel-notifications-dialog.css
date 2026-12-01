@@ -102,7 +102,15 @@
   border-radius: 6px;
   font-size: 0.88rem;
   line-height: 1.4;
-  cursor: pointer;
+  cursor: default;
+}
+@media (any-hover: hover) {
+  .channel-notifications-dialog
+    :is(.notify-check, .notify-option):has(
+      > input:not(:disabled, [aria-disabled="true"])
+    ) {
+    cursor: pointer;
+  }
 }
 .channel-notifications-dialog :is(.notify-check, .notify-option):hover {
   background: var(--row-hover);

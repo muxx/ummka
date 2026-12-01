@@ -37,6 +37,7 @@ import {
   user,
   winter,
 } from "./navigation-app.test-utils.tsx";
+import { workspaceCommandModifier } from "./workspace-dom.test-utils.ts";
 
 vi.mock("../mattermost/device-launch.ts", () => ({
   getDeviceLaunchContext: vi.fn(),
@@ -3705,6 +3706,9 @@ test("opens scoped files from channel info and returns from the message to the s
   const back = await screen.findByRole("button", {
     name: "Back to channel files",
   });
+  const returnBar = back.closest<HTMLElement>(".collection-result-steps");
+  if (!returnBar) throw Error("Missing shared outcomes bar for Files");
+  expect(within(returnBar).getAllByRole("button")).toEqual([back]);
   expect(
     screen.queryByRole("complementary", { name: "Channel files" }),
   ).toBeNull();
@@ -4726,6 +4730,12 @@ test.each([true, false])(
   },
 );
 
+const findChannelShortcut = {
+  code: "KeyK",
+  key: "k",
+  ...workspaceCommandModifier(),
+};
+
 test("refused pasted post returns to the source and its original draft", async () => {
   const { account } = fixture();
   vi.mocked(listInstallations).mockResolvedValue(["https://example.test"]);
@@ -4737,7 +4747,11 @@ test("refused pasted post returns to the source and its original draft", async (
     name: "Message #Home…",
   });
   original.focus();
-  fireEvent.keyDown(original, { code: "KeyK", key: "k", ctrlKey: true });
+  if (findChannelShortcut.metaKey) {
+    fireEvent.keyDown(original, { code: "KeyK", key: "k", ctrlKey: true });
+    expect(screen.queryByRole("dialog", { name: "Find a channel" })).toBeNull();
+  }
+  fireEvent.keyDown(original, findChannelShortcut);
   const picker = within(
     await screen.findByRole("dialog", { name: "Find a channel" }),
   );
@@ -4768,7 +4782,7 @@ test("a pasted post keeps the active search source until it has a destination", 
   });
   async function paste() {
     source.focus();
-    fireEvent.keyDown(source, { code: "KeyK", key: "k", ctrlKey: true });
+    fireEvent.keyDown(source, findChannelShortcut);
     const picker = within(
       await screen.findByRole("dialog", { name: "Find a channel" }),
     );

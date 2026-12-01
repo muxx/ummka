@@ -246,7 +246,7 @@ export async function launchWebview(
           "am",
           "broadcast",
           "-n",
-          `${app}/io.github.muxx.ummka.dev.ClipboardPolicyCheckReceiver`,
+          `${app}/muxx.ummka.ClipboardPolicyCheckReceiver`,
           "--es",
           "value",
           step,
@@ -284,7 +284,7 @@ export async function launchWebview(
               "broadcast",
               "--receiver-foreground",
               "-n",
-              `${app}/io.github.muxx.ummka.dev.ImeLayoutCheckReceiver`,
+              `${app}/muxx.ummka.ImeLayoutCheckReceiver`,
             ],
           },
           {

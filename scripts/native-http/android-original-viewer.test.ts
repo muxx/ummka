@@ -10,7 +10,7 @@ const header = "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>";
 const node =
   '<node package="com.android.intentresolver" text="Ummka &amp; viewer" content-desc="" bounds="[1,2][9,10]"/>';
 const xml = `${header}<hierarchy rotation="0">${node}</hierarchy>`;
-const app = "io.github.muxx.ummka.dev.httpcheck";
+const app = "muxx.ummka.httpcheck";
 const back = Error("Observed Android Back");
 const pid = "21";
 const stopping = `INSTRUMENTATION_STATUS: viewerAutomation=stopping:${pid}\nINSTRUMENTATION_STATUS_CODE: -1`;

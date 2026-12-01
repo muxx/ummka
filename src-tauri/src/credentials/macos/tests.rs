@@ -1,11 +1,14 @@
 use super::*;
+use crate::{rest::TransportError, sessions::AccountSessions};
 use security_framework::os::macos::keychain::CreateOptions;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 
 const BASE: &str = "https://chat.example.test/Team";
 const PEER: &str = "https://chat.example.test/peers";
 const RACE: &str = "https://chat.example.test/race";
+const REPLACEMENT: &str = "https://chat.example.test/replaced-user";
 const PREFIX: &str = "https://chat.example.test/team";
 const FIRST: &str = "Abc01234567890123456789012";
 const CASE_PEER: &str = "abc01234567890123456789012";
@@ -59,6 +62,7 @@ fn accounts_survive_processes_in_an_explicit_disposable_keychain() {
     });
     run("race-confirm");
     run("held-across-rotation");
+    run("held-across-replacement");
     keychain_command(&["lock-keychain", keyfile]);
     run("locked");
     keychain_command(&["unlock-keychain", "-p", password, keyfile]);
@@ -129,6 +133,16 @@ fn check_one_process() {
             "unexpected fixture credential"
         );
     };
+    let reopen_sessions = || {
+        let keyfile = PathBuf::from(&file);
+        let application_id = store.application_id.clone();
+        AccountSessions::with_store(move || {
+            Ok(Box::new(MacCredentialStore::at_keychain(
+                &keyfile,
+                &application_id,
+            )?))
+        })
+    };
     match phase.as_str() {
         "cut-first" => {
             let _guard = store.write_guard().unwrap();
@@ -153,7 +167,10 @@ fn check_one_process() {
         }
         "held-across-rotation" => {
             let old = SessionToken::new("fixture-first").unwrap();
-            let mut history = store.open_history(&first, &old).unwrap();
+            let sessions = reopen_sessions();
+            let stale = tauri::async_runtime::block_on(sessions.restore(BASE, FIRST)).unwrap();
+            let mut history =
+                tauri::async_runtime::block_on(sessions.open_history(stale.clone())).unwrap();
             run_process(Path::new(&file), "rotate");
             assert_eq!(
                 history.write(|_| Ok(())),
@@ -163,6 +180,34 @@ fn check_one_process() {
                 store.open_history(&first, &old),
                 Err(CredentialError::SessionUnavailable)
             ));
+            tauri::async_runtime::block_on(async {
+                assert!(matches!(
+                    sessions.open_history(stale.clone()).await,
+                    Err(TransportError::SessionUnavailable)
+                ));
+                let current = sessions.restore(BASE, FIRST).await.unwrap();
+                assert!(
+                    !Arc::ptr_eq(&stale, &current),
+                    "reopen returned the history-rejected session"
+                );
+                assert!(stale.lifetime().is_cancelled());
+                assert!(matches!(
+                    sessions.open_history(stale).await,
+                    Err(TransportError::SessionUnavailable)
+                ));
+                assert!(Arc::ptr_eq(
+                    &current,
+                    &sessions.restore(BASE, FIRST).await.unwrap(),
+                ));
+                assert!(
+                    sessions
+                        .open_history(current)
+                        .await
+                        .unwrap()
+                        .read(|_| Ok(()))
+                        .is_ok()
+                );
+            });
             assert_eq!(store.remove_matching(&first, &old), Ok(Removal::Superseded));
             let current = SessionToken::new("fixture-updated").unwrap();
             assert!(
@@ -172,6 +217,56 @@ fn check_one_process() {
                     .read(|_| Ok(()))
                     .is_ok()
             );
+        }
+        "held-across-replacement" => {
+            let original = Account::new(REPLACEMENT, FIRST).unwrap();
+            let replacement = Account::new(REPLACEMENT, SECOND).unwrap();
+            save(&store, &original, "fixture-replaced-user").unwrap();
+            let sessions = reopen_sessions();
+            let stale =
+                tauri::async_runtime::block_on(sessions.restore(REPLACEMENT, FIRST)).unwrap();
+            run_process(Path::new(&file), "replace-active-user");
+            tauri::async_runtime::block_on(async {
+                assert!(matches!(
+                    sessions.open_history(stale.clone()).await,
+                    Err(TransportError::SessionUnavailable)
+                ));
+                assert!(stale.lifetime().is_cancelled());
+                assert!(matches!(
+                    sessions.restore(REPLACEMENT, FIRST).await,
+                    Err(TransportError::SessionUnavailable)
+                ));
+                assert_eq!(
+                    sessions
+                        .current_account_id(REPLACEMENT)
+                        .await
+                        .unwrap()
+                        .as_deref(),
+                    Some(SECOND)
+                );
+                let current = sessions.restore(REPLACEMENT, SECOND).await.unwrap();
+                assert!(
+                    sessions
+                        .open_history(current)
+                        .await
+                        .unwrap()
+                        .read(|_| Ok(()))
+                        .is_ok()
+                );
+            });
+            verify(&store, &replacement, "fixture-replacement-user");
+            store.remove(&replacement).unwrap();
+        }
+        "replace-active-user" => {
+            store
+                .remove(&Account::new(REPLACEMENT, FIRST).unwrap())
+                .unwrap();
+            save(
+                &store,
+                &Account::new(REPLACEMENT, SECOND).unwrap(),
+                "fixture-replacement-user",
+            )
+            .unwrap();
         }
         "seed" => {
             assert!(store.account_ids(BASE).unwrap().is_empty());

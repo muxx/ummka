@@ -296,7 +296,11 @@ async function checkPeerPostAddresses(
     await opened.apply(
       {
         ...(kind === "created"
-          ? { kind, audience: { mentioned: false, following: false } }
+          ? {
+              kind,
+              audience: { mentioned: false, following: false },
+              notification: { image: false, otherFile: false },
+            }
           : { kind }),
         channelId,
         postId: id,

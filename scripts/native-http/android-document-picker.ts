@@ -88,8 +88,7 @@ export async function checkDocumentPicker(
   const title = (name: string) => (node: string) =>
     node.includes(`text="${name}"`);
   const returnedToApp = (xml: string) =>
-    xml.includes('package="io.github.muxx.ummka.dev.httpcheck"') &&
-    !documents.test(xml);
+    xml.includes('package="muxx.ummka.httpcheck"') && !documents.test(xml);
   async function openDownloads() {
     const xml = await waitUi((x) => documents.test(x), "DocumentsUI");
     if (nodeCenter(xml, title("ummka-first.txt"))) return;

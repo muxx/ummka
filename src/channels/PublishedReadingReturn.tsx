@@ -2,6 +2,10 @@ import { type ReactNode, useEffect, useEffectEvent, useId } from "react";
 import { isAndroid, usesMacOSOverlay } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { MessageNavigation } from "../entry/use-message-navigation.tsx";
+import {
+  CollectionReturnBar,
+  CollectionReturnButton,
+} from "./CollectionReturnBar.tsx";
 import "./published-reading-return.css";
 
 type Notice = NonNullable<MessageNavigation["readingReturn"]>["notice"];
@@ -100,12 +104,11 @@ export function PublishedReadingReturn({
     return () => window.removeEventListener("keydown", handle);
   }, [previous]);
   return (
-    <div className="collection-result-steps published-reading-return">
+    <CollectionReturnBar className="published-reading-return">
       {previous && (
         <>
-          <button
-            type="button"
-            className="collection-step-back published-reading-back"
+          <CollectionReturnButton
+            className="published-reading-back"
             aria-label={
               !notice && source
                 ? text.source(source.replace(" · ", ", "))
@@ -134,12 +137,12 @@ export function PublishedReadingReturn({
               <path d="M5 12h14M5 12l6 6m-6-6 6-6" />
             </svg>
             {busy ? text.busy : retry ? text.retry : text.back}
-          </button>
+          </CollectionReturnButton>
           {source && <span className="published-reading-source">{source}</span>}
         </>
       )}
       {children}
       <PublishedReadingStatus notice={notice} language={language} id={status} />
-    </div>
+    </CollectionReturnBar>
   );
 }

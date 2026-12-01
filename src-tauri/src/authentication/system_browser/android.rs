@@ -68,7 +68,7 @@ pub(super) fn dismiss<R: Runtime>(app: &AppHandle<R>, id: Uuid) {
     }
 }
 
-#[jni_mangle("io.github.muxx.ummka.dev.BrowserSignInActivity")]
+#[jni_mangle("muxx.ummka.BrowserSignInActivity")]
 pub fn native_is_waiting<'local>(
     mut env: EnvUnowned<'local>,
     _: JObject<'local>,
@@ -81,7 +81,7 @@ pub fn native_is_waiting<'local>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-#[jni_mangle("io.github.muxx.ummka.dev.BrowserSignInActivity")]
+#[jni_mangle("muxx.ummka.BrowserSignInActivity")]
 pub fn native_browser_result<'local>(
     mut env: EnvUnowned<'local>,
     _: JObject<'local>,
