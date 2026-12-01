@@ -65,6 +65,7 @@ jobs:
         with:
           path: .check-tools/macos-release-inputs
           key: ${{ steps.macos-check-inputs.outputs.cache-primary-key }}
+      - run: sh scripts/test-macos-check-tool-cache.sh
       - name: Install pinned Chrome Headless Shell
         working-directory: ${{ runner.temp }}
         run: |
