@@ -2,6 +2,7 @@ import type {
   ChannelNotifyProps,
   UserNotifyProps,
 } from "../../vendor/mattermost/index.js";
+import { desktopNotificationSound } from "../mattermost/desktop-notification-sound.ts";
 
 type Device = "desktop" | "push";
 type Level = "all" | "mention" | "none";
@@ -105,16 +106,14 @@ export class ChannelNotificationForm {
   }
 
   get sound() {
-    const enabled = this.read("desktopSound");
-    const melody = this.read("desktopNotificationSound");
-    const accountMelody = this.account.desktopNotificationSound || "Bing";
-    const accountEnabled = this.account.desktopSound !== "false";
-    const active =
-      enabled === "on" || (enabled === "default" && accountEnabled);
+    const sound = desktopNotificationSound(this.account, {
+      desktopSound: this.read("desktopSound"),
+      desktopNotificationSound: this.read("desktopNotificationSound"),
+    });
     return {
-      value: active ? (melody === "default" ? accountMelody : melody) : "off",
-      account: accountEnabled ? accountMelody : "off",
-      inherited: enabled === "default" && melody === "default",
+      value: sound.enabled ? sound.melody : "off",
+      account: sound.account.enabled ? sound.account.melody : "off",
+      inherited: sound.inherited,
     };
   }
 

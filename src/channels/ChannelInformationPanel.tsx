@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef } from "react";
-import type { ChannelNotifyProps } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
+import { desktopNotificationSound } from "../mattermost/desktop-notification-sound.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { BookmarkIcon } from "./BookmarkIcon.tsx";
 import { bookmarkCopy } from "./ChannelBookmarksPanel.tsx";
@@ -81,7 +81,10 @@ type Props = {
   sessionIssue: (reason: "session" | "unauthorized") => void;
 };
 function summary(
-  p: ChannelNotifyProps,
+  {
+    account,
+    channel: p,
+  }: Awaited<ReturnType<WorkspaceConnection["readChannelNotifications"]>>,
   group: boolean,
   language: EntryLanguage,
 ) {
@@ -93,11 +96,10 @@ function summary(
     "desktopThreads",
     "pushThreads",
     "ignoreChannelMentions",
-    "desktopSound",
-    "desktopNotificationSound",
   ] as const;
   const custom =
     p.channelAutoFollowThreads === "on" ||
+    !desktopNotificationSound(account, p).inherited ||
     fields.some((key) => p[key] !== undefined && p[key] !== "default");
   return custom ? (group ? t.customGroup : t.custom) : t.defaults;
 }
@@ -343,7 +345,7 @@ export function ChannelInformationPanel({
                   <small>
                     {rule.value.status === "ready"
                       ? summary(
-                          rule.value.value.channel,
+                          rule.value.value,
                           channel.kind === "G",
                           language,
                         )
