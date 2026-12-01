@@ -538,6 +538,11 @@ test.each([false, true])(
     if (!origin || !row) throw Error("Missing initial reading origin");
     expect(publishedOriginLink(row, origin.link)).toEqual({ link });
 
+    rerender(fixture([{ ...original, pretext: original.pretext + "\n" }], 2));
+    expect(publishedOriginLink(row, origin.link)).toEqual({
+      link: screen.getByRole("link", { name: "Report" }),
+    });
+
     rerender(fixture([added, original], 2));
     expect(publishedOriginLink(row, origin.link)).toEqual({
       link: screen.getAllByRole("link", { name: "Report" })[1],

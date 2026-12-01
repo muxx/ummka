@@ -3,6 +3,7 @@ import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
+import type { PublishedBlock } from "./published-post-document.ts";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { measureTimeline, type TimelinePlace } from "./timeline-viewport.ts";
 import type { RowOrigin } from "./use-workspace-collections.ts";
@@ -62,24 +63,26 @@ type CardLinkOrigin = {
   ordered?: { version: string; position: number; signatures: string[] };
 };
 
-const renderedCards = new WeakMap<HTMLElement, IntegrationCard>();
+type RenderedCard = { card: IntegrationCard; introduction: PublishedBlock[] };
+const renderedCards = new WeakMap<HTMLElement, RenderedCard>();
 const cardOriginSelector = "[data-published-card-origin]";
 
 export function registerPublishedCard(
   node: HTMLElement,
   card: IntegrationCard,
+  introduction: PublishedBlock[],
 ) {
-  renderedCards.set(node, card);
+  renderedCards.set(node, { card, introduction });
 }
 
-function cardSignature(card: IntegrationCard) {
+function cardSignature({ card, introduction }: RenderedCard) {
   return JSON.stringify([
     card.title?.trim(),
     card.authorName?.trim(),
     card.titleLink,
     card.authorLink,
     card.color,
-    card.pretext,
+    introduction,
     card.text,
     card.fields.map((field) => [field.title, field.value, field.short]),
     card.footer,

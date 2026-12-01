@@ -521,7 +521,8 @@ function PublishedIntegrationCard({
       data-published-card-origin=""
       data-published-card-framed={framed ? "" : undefined}
       ref={(node) => {
-        if (node) registerPublishedCard(node, card);
+        if (node)
+          registerPublishedCard(node, card, hasIntroduction ? pretext : []);
       }}
     >
       {hasIntroduction && (
