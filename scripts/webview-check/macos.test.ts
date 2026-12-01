@@ -12,6 +12,7 @@ import { fixtureDeadline, fixtureStep } from "./fixture-step.ts";
 import { systemRequestChannel } from "./link-examples.ts";
 import { isGitHubHostedMac, watchWebviewSteps } from "./macos.ts";
 
+import { matchMacLinkTrace } from "./macos-links.ts";
 import { checkSystemLinkReceipt } from "./system-link-receipt.ts";
 
 test("system link failure carries its diagnostic in the first terminal record", () => {
@@ -41,6 +42,30 @@ test("system link failure carries its diagnostic in the first terminal record", 
       { message: "system-post-flow missing row" },
     );
   }
+});
+
+test("LaunchServices waits for complete stdout records while the fixture is writing", () => {
+  const pattern = /^UMMKA_LINK_ACK 2 (\d+)$/gmu;
+  const prior = "UMMKA_LINK_ACK 2 17\n";
+  const ack = "UMMKA_LINK_ACK 2 284";
+  assert.equal(
+    matchMacLinkTrace(prior + ack.slice(0, -1), pattern, 2),
+    undefined,
+  );
+  assert.equal(matchMacLinkTrace(prior + ack + "\n", pattern, 2)?.[1], "284");
+  const prefix = "UMMKA_WEBVIEW_CHECK FAIL: WebView check stopped at ";
+  const detail = "fail=system-post-flow%20missing%20row";
+  for (const fragment of [
+    prefix,
+    prefix + detail.slice(0, -2),
+    prefix + detail,
+  ]) {
+    assert.equal(matchMacLinkTrace(prior + fragment, pattern, 2), undefined);
+  }
+  assert.throws(
+    () => matchMacLinkTrace(prior + prefix + detail + "\r\n", pattern, 2),
+    { message: "system-post-flow missing row" },
+  );
 });
 
 test("interactive presentations require a GitHub-hosted Mac", () => {

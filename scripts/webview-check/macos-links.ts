@@ -23,6 +23,17 @@ import { checkSystemLinkReceipt } from "./system-link-receipt.ts";
 
 const exec = promisify(execFile);
 
+export function matchMacLinkTrace(
+  output: string,
+  matches: RegExp,
+  occurrence: number,
+) {
+  // LaunchServices appends to a live file. An incomplete PID or failure reason may look valid.
+  const records = output.slice(0, output.lastIndexOf("\n") + 1);
+  checkSystemLinkReceipt(records);
+  return [...records.matchAll(matches)][occurrence - 1];
+}
+
 export const macWebviewBundle =
   "src-tauri/target/release/bundle/macos/ummka-http-check.app";
 
@@ -127,8 +138,7 @@ export async function checkMacSystemLinks(
     while (Date.now() < deadline) {
       interrupted.signal.throwIfAborted();
       const text = await readFile(output, "utf8");
-      checkSystemLinkReceipt(text);
-      const match = [...text.matchAll(matches)][occurrence - 1];
+      const match = matchMacLinkTrace(text, matches, occurrence);
       if (match) return match;
       await delay(100);
     }
