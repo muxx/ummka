@@ -53,7 +53,9 @@ pub(super) async fn verify_then_remove<R: Runtime>(
         .map_err(|_| "remove image account");
     result?;
     cleanup?;
-    println!("Verified three cached image representations with the HTTPS fixture stopped.");
+    let _ = crate::webview_check_output::stdout_line(format_args!(
+        "Verified three cached image representations with the HTTPS fixture stopped."
+    ));
     Ok(())
 }
 

@@ -736,7 +736,21 @@ export async function openAccountRestConnection(
         signal,
       );
     },
-    observeChannelEvents: channelEvents.observeChannelEvents,
+    observeChannelEvents(
+      apply: Parameters<typeof channelEvents.observeChannelEvents>[0],
+      signal: AbortSignal,
+      onSocket?: Parameters<typeof channelEvents.observeChannelEvents>[2],
+      onAudience?: Parameters<typeof channelEvents.observeChannelEvents>[3],
+    ) {
+      return readWhileOpen(() =>
+        channelEvents.observeChannelEvents(
+          apply,
+          accountSignal(signal),
+          onSocket,
+          onAudience,
+        ),
+      );
+    },
     composerTyping: {
       enabled: () => !retired && liveTyping?.enabled === true,
       signal: composerTyping(

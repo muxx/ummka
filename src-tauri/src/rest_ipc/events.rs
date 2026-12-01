@@ -1,8 +1,8 @@
 use super::{Session, exchange::ExchangeError, session};
 use crate::realtime::{
     ChannelPostChange, Continuity, EventActivity, EventAvailability, EventConnectionError,
-    EventRoute, EventSettings, OwnDraftChange, OwnScheduledPostChange, PostReactionAddress,
-    ProfilePictureChange, TypingSlot,
+    EventRoute, EventSettings, OwnDraftChange, OwnPostReminderReceipt, OwnScheduledPostChange,
+    PostReactionAddress, ProfilePictureChange, TypingSlot,
 };
 use crate::sessions::{Account, AccountSessions};
 use serde::Serialize;
@@ -22,6 +22,7 @@ pub(crate) enum Notice {
     OwnChannelMembership(OwnChannelMembership),
     OwnDraftChange(OwnDraftChange),
     OwnScheduledPostChange(OwnScheduledPostChange),
+    OwnPostReminderReceipt(OwnPostReminderReceipt),
     ProfilePicture(ProfilePictureChange),
     Reconcile,
 }
@@ -396,6 +397,7 @@ enum Address {
     Membership(OwnChannelMembership),
     Draft(OwnDraftChange),
     ScheduledPost(OwnScheduledPostChange),
+    ReminderReceipt(OwnPostReminderReceipt),
     ProfilePicture(ProfilePictureChange),
     Reconcile,
 }
@@ -515,6 +517,9 @@ impl crate::realtime::EventConsumer for WindowSink {
         if let Some(change) = event.own_scheduled_post_change(self.account.user_id())? {
             return Ok(Some(Address::ScheduledPost(change)));
         }
+        if let Some(receipt) = event.own_post_reminder_receipt(self.account.user_id()) {
+            return Ok(Some(Address::ReminderReceipt(receipt)));
+        }
         if let Some(user) = event.updated_user(self.account.user_id())? {
             if let Some(active) = user.active()?
                 && self.active_members.lock().unwrap().record(user.id, active)
@@ -574,6 +579,7 @@ impl crate::realtime::EventConsumer for WindowSink {
                 Address::Membership(change) => Notice::OwnChannelMembership(change),
                 Address::Draft(change) => Notice::OwnDraftChange(change),
                 Address::ScheduledPost(change) => Notice::OwnScheduledPostChange(change),
+                Address::ReminderReceipt(receipt) => Notice::OwnPostReminderReceipt(receipt),
                 Address::ProfilePicture(change) => Notice::ProfilePicture(change),
                 Address::Reconcile => Notice::Reconcile,
             };

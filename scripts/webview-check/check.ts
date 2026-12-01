@@ -28,6 +28,7 @@ import {
   resumeRegistryCheck,
   seedRegistry,
 } from "./registry.ts";
+import { checkColdReminderReceiptHistory } from "./reminder-receipts.ts";
 import { checkThreadInboxWindow } from "./thread-inbox-window.tsx";
 
 const fetch = window.fetch.bind(window);
@@ -120,6 +121,13 @@ async function checkResources() {
       ports[0],
       scenario === "formatting-preferences-cold",
     );
+    if (scenario === "formatting-preferences-cold")
+      await fixtureStep("cold-reminder-receipt-history", () =>
+        checkColdReminderReceiptHistory(
+          `https://127.0.0.1:${ports[0]}`,
+          "Abc01234567890123456789012",
+        ),
+      );
     location.replace(`/ipc-result.html?${scenario}`);
     return;
   }
