@@ -54,6 +54,15 @@ export type ChannelEventNotice =
       scheduledPostId: string;
       channelId: string;
       rootId: string | null;
+    }
+  | {
+      kind: "ownPostReminderReceipt";
+      receiptId: string;
+      channelId: string;
+      postId: string;
+      teamName: string;
+      username?: string;
+      targetTime: number;
     };
 
 type Packet =
@@ -77,6 +86,9 @@ type Apply = (
   attemptSignal: AbortSignal,
 ) => Promise<void>;
 
+// Both supported Mattermost versions retain at most 128 sent events for replay.
+const REMINDER_RECEIPT_LIMIT = 256;
+
 function available() {
   return navigator.onLine !== false && document.visibilityState !== "hidden";
 }
@@ -85,6 +97,7 @@ async function observe(
   rid: number,
   apply: Apply,
   signal: AbortSignal,
+  reminderReceipts: Set<string>,
   onSocket?: (socket: string | null) => void,
   onAudience?: (change: ChannelAudienceChange, revision: number) => void,
 ) {
@@ -172,7 +185,21 @@ async function observe(
     applying = applying.then(async () => {
       if (attempt.signal.aborted) return;
       try {
-        await apply(packet.notice, attempt.signal);
+        const notice = packet.notice;
+        const receiptId =
+          notice.kind === "ownPostReminderReceipt"
+            ? notice.receiptId
+            : undefined;
+        if (receiptId === undefined || !reminderReceipts.has(receiptId)) {
+          await apply(notice, attempt.signal);
+          if (!attempt.signal.aborted && receiptId !== undefined) {
+            reminderReceipts.add(receiptId);
+            if (reminderReceipts.size > REMINDER_RECEIPT_LIMIT) {
+              const oldest = reminderReceipts.values().next().value;
+              if (oldest !== undefined) reminderReceipts.delete(oldest);
+            }
+          }
+        }
         if (!attempt.signal.aborted) {
           await invoke<boolean>("acknowledge_channel_notice", {
             ...owner,
@@ -213,6 +240,8 @@ export function accountChannelEvents(rid: number) {
   let activeSocket: string | null = null;
   let appliedAudienceRevision = 0;
   let current: { signal: AbortSignal; done: Promise<void> } | undefined;
+  // Keep recent applications across an observer restart for this signed window.
+  const reminderReceipts = new Set<string>();
   function observeChannelEvents(
     apply: Apply,
     signal: AbortSignal,
@@ -234,6 +263,7 @@ export function accountChannelEvents(rid: number) {
         rid,
         apply,
         signal,
+        reminderReceipts,
         (socket) => {
           activeSocket = socket;
           appliedAudienceRevision = 0;

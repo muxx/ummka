@@ -21,12 +21,14 @@ mod post_reaction;
 pub(crate) use post_reaction::PostReactionAddress;
 mod profile_picture;
 pub(crate) use profile_picture::ProfilePictureChange;
+mod reminder_receipt;
 mod scheduled_post_change;
 mod typing;
 pub use connection::{EventConnectionError, EventReader, EventSettings};
 pub use draft_change::OwnDraftChange;
 pub use membership::{ChannelMembershipEvent, MembershipChange};
 pub use post_change::{ChannelPostChange, PostChangeKind};
+pub use reminder_receipt::OwnPostReminderReceipt;
 pub use scheduled_post_change::OwnScheduledPostChange;
 pub use typing::TypingEvent;
 
