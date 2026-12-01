@@ -223,6 +223,85 @@ try {
   const badge = (surface: string, name: string) =>
     `${surface} [data-reaction-name="${name}"]`;
   const neutral = (surface: string) => badge(surface, "tada");
+  const tool = (surface: string, selector: string) =>
+    `${surface} .timeline-post-tools ${selector}`;
+  const toolStyle = (selector: string) =>
+    evaluate((selector) => {
+      const control = document.querySelector(selector);
+      const glyph =
+        control?.querySelector("img") ??
+        control?.querySelector(".post-reaction-face, svg");
+      if (!control || !glyph) return null;
+      const box = control.getBoundingClientRect();
+      const face = glyph.getBoundingClientRect();
+      const style = getComputedStyle(control);
+      return {
+        hit: [
+          box.width,
+          box.height,
+          style.padding,
+          style.borderRadius,
+          style.backgroundColor,
+          style.borderTopColor,
+          style.color,
+        ],
+        glyph: [face.width, face.height],
+        fitted:
+          glyph instanceof HTMLImageElement &&
+          getComputedStyle(glyph).objectFit === "contain",
+        centered:
+          Math.abs(box.x + box.width / 2 - face.x - face.width / 2) <= 0.5 &&
+          Math.abs(box.y + box.height / 2 - face.y - face.height / 2) <= 0.5,
+        hovered: control.matches(":hover"),
+        pressed: control.getAttribute("aria-pressed"),
+        pixel: {
+          x: Math.floor(box.x + 4),
+          y: Math.floor(box.y + box.height / 2),
+        },
+      };
+    }, selector);
+  const controlHover = async (selector: string) => {
+    const at = await waitFor(() => point(selector), selector);
+    await move(at);
+    return waitFor(async () => {
+      const style = await toolStyle(selector);
+      return style?.hovered ? style : null;
+    }, `trusted hover on ${selector}`);
+  };
+  const checkToolbar = async (surface: string, label: string, own: RGB) => {
+    const selected = tool(surface, '.post-reaction-quick[aria-pressed="true"]');
+    const custom = tool(
+      surface,
+      '.post-reaction-quick[aria-label*=":aurora:"]',
+    );
+    await waitFor(() => point(`${custom} img`), `${label} custom emoji image`);
+    const more = await controlHover(tool(surface, ".timeline-post-actions"));
+    assert.deepEqual(more.hit.slice(0, 4), [27, 25, "0px", "7px"]);
+    assert.deepEqual(more.glyph, [15, 15]);
+    const [reference] = await pixels([more.pixel]);
+    for (const [selector, size] of [
+      [custom, 16],
+      [tool(surface, '.post-reaction-quick[aria-label*=":wave:"]'), 16],
+      [tool(surface, ".post-reaction-palette"), 15],
+      [tool(surface, ".timeline-post-save"), 15],
+    ] as const) {
+      const action = await controlHover(selector);
+      assert.deepEqual(action.hit, more.hit, `${label} ${selector} hover`);
+      assert.deepEqual(
+        action.glyph,
+        [size, size],
+        `${label} ${selector} glyph`,
+      );
+      assert.ok(action.centered, `${label} ${selector} glyph center`);
+      if (selector === custom) assert.ok(action.fitted, `${label} custom fit`);
+      const [paint] = await pixels([action.pixel]);
+      color(paint, reference, `${label} ${selector} hover surface`);
+    }
+    const pressed = await controlHover(selected);
+    assert.equal(pressed.pressed, "true");
+    const [selectedPaint] = await pixels([pressed.pixel]);
+    color(selectedPaint, own, `${label} selected quick reaction`);
+  };
   const sample = (surface: string) =>
     evaluate(
       ({ neutral, own }) => {
@@ -402,6 +481,8 @@ try {
         `${theme} ${label}: idle chip ${idleChip}, idle row ${idleRow}, neutral on hovered row ${painted}, hover ${neutralFills[0]}, press ${neutralFills[1]}, hovered row ${neighboring}, selected ${selected}, count contrast ${contrasts.join("/")}`,
       );
 
+      await move(await waitFor(() => point(text), `${label} message`));
+      await checkToolbar(surface, `${theme} ${label}`, own);
       if (surface === channel) {
         await move(await waitFor(() => point(text), "channel message"));
         const at = await waitFor(

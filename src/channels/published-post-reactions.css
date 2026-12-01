@@ -160,32 +160,35 @@ button.post-reaction:focus-visible {
   margin-inline-start: 0;
 }
 
-.post-reaction-toolbar button {
-  display: inline-grid;
-  place-items: center;
-  padding: 2px;
-  inline-size: 28px;
-  block-size: 28px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  color: var(--muted);
-  background: transparent;
-}
-
-.post-reaction-toolbar
-  button:is(:hover, :focus-visible, [aria-pressed="true"]) {
+.post-reaction-toolbar .post-reaction-quick[aria-pressed="true"] {
   border-color: var(--divider);
-  background: var(--row-hover);
-  color: var(--accent);
 }
 
-.post-reaction-toolbar button[aria-pressed="true"] {
+:is(.post-reaction-toolbar, .post-reaction-menu-tools)
+  .post-reaction-quick[aria-pressed="true"] {
   background: var(--accent-tint);
 }
 
+@media (forced-colors: active) {
+  :is(.post-reaction-toolbar, .post-reaction-menu-tools)
+    .post-reaction-quick[aria-pressed="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+}
+
 .post-reaction-toolbar .post-reaction-face {
-  inline-size: 20px;
-  font-size: 1rem;
+  inline-size: 16px;
+  block-size: 16px;
+  font-size: 14px;
+}
+
+:is(.post-reaction-toolbar, .post-reaction-menu-tools)
+  :is(.composer-emoji-image, .composer-emoji-image > img) {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -218,6 +221,7 @@ button.post-reaction:focus-visible {
 
 .post-reaction-menu-tools .post-reaction-face {
   inline-size: 26px;
+  block-size: 26px;
   font-size: 1.3rem;
 }
 
