@@ -1795,7 +1795,7 @@ export function ChannelsWorkspace({
       ? text.forbidden
       : kind === "storage"
         ? text.storage
-        : kind === "network"
+        : kind === "network" || kind === "unconfirmed"
           ? text.network
           : null;
   const directoryIssue = error(status);
@@ -1806,10 +1806,7 @@ export function ChannelsWorkspace({
     policyStatus === "ready" || policyStatus === "offline"
       ? text.noPolicy
       : text.policy;
-  const policyFeedback =
-    !settings || policyStatus === "storage" || policy.userReadFailed
-      ? (policyIssue ?? missingPolicy)
-      : null;
+  const policyFeedback = policyIssue ?? (!settings ? missingPolicy : null);
   function hiddenPreference(room: typeof channel | undefined) {
     if (!settings || !room) return false;
     if (room.kind === "G") return !settings.groupShown[room.id];

@@ -108,7 +108,11 @@ type PolicyConnection = Pick<
   | "refreshWorkspaceServerPolicy"
   | "subscribeToWorkspacePreferences"
 >;
-type PolicyState = WorkspaceRead<AccountSettings> & { userReadFailed: boolean };
+type PolicyState = {
+  value: AccountSettings | null;
+  status: WorkspaceRead<AccountSettings>["status"] | "unconfirmed";
+  userReadFailed: boolean;
+};
 const initialPolicy: PolicyState = {
   value: null,
   status: "loading",
@@ -147,7 +151,8 @@ export function useAccountPolicy(
     let issued = 0;
     let localRead: "pending" | "ready" | "storage" = "pending";
     let observedRead: number | undefined;
-    let observationStatus: PolicyState["status"] = "loading";
+    let signedConfirmed = false;
+    let observationStatus: WorkspaceRead<AccountSettings>["status"] = "loading";
     let sessionLoss: "session" | "unauthorized" | undefined;
     let accepted: {
       ticket: number;
@@ -177,12 +182,17 @@ export function useAccountPolicy(
       if (sessionLoss) return sessionLoss;
       if (policyDenied(observationStatus)) return observationStatus;
       if (accepted.denial) return accepted.denial;
+      if (observationStatus === "ready" && !signedConfirmed)
+        return "unconfirmed";
       if (observationStatus === "storage") {
         // A new local attempt owns the read error. A failed signed refresh
         // has no local read ticket and still requires its own retry.
         if (observedRead !== undefined && observedRead < issued) {
           if (localRead === "pending") return "refreshing";
-          if (localRead === "ready") return online ? "ready" : "offline";
+          if (localRead === "ready") {
+            if (!online) return "offline";
+            return signedConfirmed ? "ready" : "unconfirmed";
+          }
         }
         if (!online && accepted.value) return "offline";
       }
@@ -250,7 +260,8 @@ export function useAccountPolicy(
       read,
       refresh: async (active) => {
         observedRead = undefined;
-        if (!sessionLoss) await account.refreshWorkspaceServerPolicy(active);
+        if (!sessionLoss)
+          signedConfirmed = await account.refreshWorkspaceServerPolicy(active);
       },
       publish: ({ status }) => {
         observationStatus = status;

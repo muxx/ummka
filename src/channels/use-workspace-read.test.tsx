@@ -309,6 +309,60 @@ test("an offline observer settles when a preference reread recovers local settin
   expect(account.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
 });
 
+test("recovering the initial online settings read does not confirm the skipped signed refresh", async () => {
+  const cached = snapshot("default_off", false, true);
+  const confirmed = snapshot("always_on", true, false);
+  const signed = deferred<boolean>();
+  const account = signedAccount(cached);
+  account.readWorkspaceSettings.mockRejectedValueOnce(
+    "history_storage_unavailable",
+  );
+  account.refreshWorkspaceServerPolicy.mockReturnValueOnce(signed.promise);
+  const { result } = renderHook(() => useAccountPolicy(account, true));
+  await waitFor(() => expect(result.current.server.status).toBe("storage"));
+  await act(async () => account.changed());
+  expect(result.current.userReadFailed).toBe(false);
+  expect(result.current.user).toBe(cached.preferences);
+  expect(result.current.server).toEqual({
+    value: { ...cached.server, syncedDraftsAllowed: true },
+    status: "unconfirmed",
+  });
+  expect(account.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
+
+  act(result.current.retry);
+  await waitFor(() =>
+    expect(account.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce(),
+  );
+  expect(result.current.server.status).toBe("refreshing");
+  expect(result.current.user).toBe(cached.preferences);
+  account.readWorkspaceSettings.mockResolvedValueOnce(confirmed);
+  await act(async () => signed.resolve(true));
+  expect(result.current.server).toEqual({
+    value: { ...confirmed.server, syncedDraftsAllowed: false },
+    status: "ready",
+  });
+  expect(result.current.user).toBe(confirmed.preferences);
+  expect(account.readWorkspaceSettings).toHaveBeenCalledTimes(4);
+  expect(account.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+});
+
+test("a signed refresh that did not publish cannot confirm the cached policy", async () => {
+  const cached = snapshot("default_off", false, true);
+  const account = signedAccount(cached);
+  account.refreshWorkspaceServerPolicy.mockResolvedValueOnce(false);
+  const { result } = renderHook(() => useAccountPolicy(account, true));
+  await waitFor(() =>
+    expect(result.current.server).toEqual({
+      value: { ...cached.server, syncedDraftsAllowed: true },
+      status: "unconfirmed",
+    }),
+  );
+  expect(result.current.user).toBe(cached.preferences);
+  expect(result.current.userReadFailed).toBe(false);
+  expect(account.readWorkspaceSettings).toHaveBeenCalledTimes(2);
+  expect(account.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+});
+
 test("a superseded local failure does not resurface while the latest preference read is pending", async () => {
   const saved = snapshot("default_on", false);
   const account = signedAccount(saved);
