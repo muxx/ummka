@@ -46,17 +46,16 @@ export function restoreTimelineAnchor(
 ): TimelineScrollCorrection {
   // WebKit quantizes scrollTop. Carry the unapplied fraction while the reader stays put.
   const remainder = correction?.top === place.top ? correction.remainder : 0;
-  const desired =
-    pane.scrollTop +
-    row.getBoundingClientRect().top -
-    pane.getBoundingClientRect().top -
-    place.offset +
-    remainder;
+  const offset =
+    row.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+  const current = pane.scrollTop;
+  if (offset === place.offset) return { top: current, remainder };
+  const desired = current + offset - place.offset + remainder;
   const target = Math.min(
     Math.max(0, desired),
     pane.scrollHeight - pane.clientHeight,
   );
-  pane.scrollTop = target;
+  if (target !== current) pane.scrollTop = target;
   const top = pane.scrollTop;
   return { top, remainder: target - top };
 }

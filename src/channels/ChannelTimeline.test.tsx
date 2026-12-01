@@ -758,8 +758,13 @@ test.each(["viewport only", "card reflow at the same scroll offset"] as const)(
   },
 );
 
-test.each(["following", "scrolled away", "expanded the last post"] as const)(
-  "a later row layout respects the reader who is %s",
+test.each([
+  "following",
+  "reading below an integration card",
+  "scrolled away",
+  "expanded the last post",
+] as const)(
+  "late row layout preserves the reader's position when %s",
   (reader) => {
     vi.stubGlobal("innerWidth", 680);
     const observers = new Map<Element, ResizeObserverCallback>();
@@ -777,29 +782,44 @@ test.each(["following", "scrolled away", "expanded the last post"] as const)(
       },
     );
     const size = new DOMRect(0, 0, 800, 200);
+    const readingCard = reader === "reading below an integration card";
     let refold = false;
+    let scroll = 800;
+    if (readingCard) {
+      const createRange = document.createRange.bind(document);
+      vi.spyOn(document, "createRange").mockImplementation(() => {
+        const range = createRange();
+        range.getClientRects = () =>
+          [new DOMRect(0, 330, 100, 20)] as unknown as DOMRectList;
+        return range;
+      });
+    }
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
       function (this: HTMLElement) {
         const row = this.closest<HTMLElement>("article[data-post-id]");
+        if (this.matches(".published-card-body"))
+          return new DOMRect(0, 0, 680, refold ? 410 : 340);
         if (this.matches(".post-body-disclosure-content"))
           return new DOMRect(
             0,
             0,
             680,
-            row?.dataset.postId === "last" || refold ? 900 : 600,
+            row?.dataset.postId === "last" || (!readingCard && refold)
+              ? 900
+              : 600,
           );
         if (this === row)
           return row.dataset.postId === "earlier"
             ? new DOMRect(0, -900, 680, 720)
             : new DOMRect(
                 0,
-                document
-                  .querySelector(
-                    '[data-post-id="earlier"] .post-body-disclosure-viewport',
+                800 +
+                  (document.querySelector(
+                    '[data-post-id="earlier"] [data-folded]',
                   )
-                  ?.hasAttribute("data-folded")
-                  ? 40
-                  : 30,
+                    ? 10
+                    : 0) -
+                  scroll,
                 680,
                 900,
               );
@@ -809,19 +829,25 @@ test.each(["following", "scrolled away", "expanded the last post"] as const)(
     render(
       <ChannelTimeline
         {...base}
-        page={page(post("last", 100), post("earlier", 50))}
+        page={page(post("last", 100), {
+          ...post("earlier", 50),
+          ...(readingCard && {
+            cards: [{ title: "Integration", text: "Content", fields: [] }],
+          }),
+        })}
       />,
     );
     const pane = screen.getByRole("region", { name: "Channel messages" });
     const [earlier, last] = within(pane).getAllByRole("article");
     let contentHeight = 1000;
-    let scroll = 800;
+    let scrollWrites = 0;
     Object.defineProperties(pane, {
       clientHeight: { value: 200 },
       scrollHeight: { get: () => contentHeight },
       scrollTop: {
         get: () => scroll,
         set: (value: number) => {
+          scrollWrites++;
           scroll = Math.min(value, contentHeight - 200);
         },
       },
@@ -846,7 +872,8 @@ test.each(["following", "scrolled away", "expanded the last post"] as const)(
 
     // The resize has already fitted the pane. A body can change its folded state
     // in the following commit, before the row ResizeObserver notification.
-    if (reader === "scrolled away") scroll = 700;
+    if (reader === "scrolled away" || readingCard) scroll = 700;
+    if (readingCard) fireEvent.scroll(pane);
     contentHeight = 1000;
     if (reader === "expanded the last post") {
       const action = within(last).getByRole("button", {
@@ -856,7 +883,9 @@ test.each(["following", "scrolled away", "expanded the last post"] as const)(
       expect(action.getAttribute("aria-expanded")).toBe("true");
       expect(document.activeElement).toBe(action);
     } else {
-      const body = earlier.querySelector(".post-body-disclosure-content");
+      const body = earlier.querySelector(
+        readingCard ? ".published-card-body" : ".post-body-disclosure-content",
+      );
       if (!body) throw Error("The earlier message body is missing");
       refold = true;
       act(() => resize(body));
@@ -865,7 +894,16 @@ test.each(["following", "scrolled away", "expanded the last post"] as const)(
     }
     resize(last);
     expect(pane.scrollTop).toBe(
-      reader === "following" ? 800 : reader === "scrolled away" ? 710 : 780,
+      reader === "following"
+        ? 800
+        : readingCard
+          ? 710
+          : reader === "scrolled away"
+            ? 700
+            : 780,
     );
+    const afterLayout = scrollWrites;
+    resize(last);
+    expect(scrollWrites).toBe(afterLayout);
   },
 );

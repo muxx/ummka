@@ -17,6 +17,7 @@ import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { DraftFileIcon } from "./DraftAttachmentList.tsx";
 import { restorePostBodyFocus } from "./PostBodyDisclosure.tsx";
+import { TimelineLayoutScrollOwner } from "./reading-disclosure.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./published-card-images.css";
 
@@ -297,7 +298,13 @@ export function PublishedCardImage({
   const large = role === "image";
   const canvas = useRef<HTMLCanvasElement>(null);
   const box = useRef<HTMLDivElement>(null);
-  const scroll = useRef<{ pane: HTMLElement; height: number } | null>(null);
+  const scroll = useRef<{
+    pane: HTMLElement;
+    top: number;
+    row: Element | null;
+    before: number;
+  } | null>(null);
+  const owner = useContext(TimelineLayoutScrollOwner);
   const [state, setState] = useState<ImageState>({ kind: "loading" });
   const [retry, setRetry] = useState(0);
   const retried = useRef(0);
@@ -318,9 +325,22 @@ export function PublishedCardImage({
     const commit = (status: ImageState) => {
       if (large && box.current) {
         const pane = box.current.closest<HTMLElement>(".timeline-scroll");
-        const old = box.current.getBoundingClientRect();
-        if (pane && old.bottom <= pane.getBoundingClientRect().top)
-          scroll.current = { pane, height: old.height };
+        if (pane) {
+          const viewportTop = pane.getBoundingClientRect().top;
+          const old = box.current.getBoundingClientRect();
+          const row = owner ? box.current.closest("[data-post-id]") : null;
+          const bottom = row?.getBoundingClientRect().bottom;
+          if (
+            old.bottom <= viewportTop &&
+            (!owner || (bottom !== undefined && bottom > viewportTop))
+          )
+            scroll.current = {
+              pane,
+              top: pane.scrollTop,
+              row,
+              before: bottom ?? old.height,
+            };
+        }
       }
       setState(status);
     };
@@ -347,14 +367,21 @@ export function PublishedCardImage({
       element.width = 0;
       element.height = 0;
     };
-  }, [read, retry, role, card, large, canLoad]);
+  }, [read, retry, role, card, large, canLoad, owner]);
 
   useLayoutEffect(() => {
     const anchor = scroll.current;
     scroll.current = null;
-    if (anchor?.pane.isConnected)
-      anchor.pane.scrollTop +=
-        (box.current?.getBoundingClientRect().height ?? 0) - anchor.height;
+    if (!anchor?.pane.isConnected || (anchor.row && !anchor.row.isConnected))
+      return;
+    const after =
+      anchor.row?.getBoundingClientRect().bottom ??
+      box.current?.getBoundingClientRect().height ??
+      0;
+    const delta = after - anchor.before;
+    if (!delta) return;
+    if (owner) owner.resizeWithinRow(anchor.pane, anchor.top, delta);
+    else anchor.pane.scrollTop += delta;
   });
 
   if (state.kind === "absent") return null;

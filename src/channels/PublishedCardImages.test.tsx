@@ -8,6 +8,7 @@ import {
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
+import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { CardImageConnection } from "./PublishedCardImages.tsx";
 import { PublishedPostCards } from "./PublishedPostBody.tsx";
 
@@ -96,6 +97,77 @@ function view(connection: Connection, cards: IntegrationCard[]) {
     </CardImageConnection>
   );
 }
+
+test("removing an image above the live viewport does not pull the reader off the end", async () => {
+  let remove!: (value: null) => void;
+  const delayed = new Promise<null>((resolve) => {
+    remove = resolve;
+  });
+  const readFrame = vi.fn().mockReturnValue(delayed);
+  const connection = {
+    openCardImageView: vi.fn().mockResolvedValue({ readFrame, close: vi.fn() }),
+  };
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.matches(".published-card-image"))
+        return new DOMRect(0, -340, 640, 320);
+      if (this.matches("article")) return new DOMRect(0, -400, 640, 450);
+      return new DOMRect(0, 0, 680, 400);
+    },
+  );
+  const { container } = render(
+    <CardImageConnection value={{ connection, modal() {} }}>
+      <ChannelTimeline
+        channelId={channelId}
+        page={{
+          posts: [
+            {
+              ...post,
+              userId: "author",
+              createAt: 400,
+              editAt: 0,
+              type: "",
+              rootId: null,
+              message: "Earlier integration",
+              messageSource: null,
+              hashtags: "",
+              isPinned: false,
+              cards: [{ ...picture("Report"), footer: "Visible footer" }],
+            },
+          ],
+          older: { kind: "end" },
+          newer: { kind: "end" },
+          firstInaccessiblePostTime: 0,
+        }}
+        locale="en"
+        timeZone="UTC"
+        offline={false}
+        author={() => ({ name: "Build" })}
+      />
+    </CardImageConnection>,
+  );
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  const placeholder = () => container.querySelector(".published-card-image");
+  const height = () => (placeholder() ? 1500 : 1172);
+  let scroll = 1100;
+  Object.defineProperties(pane, {
+    clientHeight: { value: 400 },
+    scrollHeight: { get: height },
+    scrollTop: {
+      get: () => (scroll = Math.min(scroll, height() - 400)),
+      set: (value: number) => {
+        scroll = Math.max(0, Math.min(value, height() - 400));
+      },
+    },
+  });
+  fireEvent.scroll(pane);
+  show(true);
+  await waitFor(() => expect(readFrame).toHaveBeenCalledTimes(1));
+  expect(pane.scrollTop).toBe(1100);
+  await act(async () => remove(null));
+  expect(placeholder()).toBeNull();
+  expect(pane.scrollTop).toBe(772);
+});
 
 test("only visible cards open a view, and a reordered snapshot rejects old pixels at the same post version", async () => {
   let deliver!: (frame: ReturnType<typeof sample>) => void;

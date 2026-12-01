@@ -24,14 +24,14 @@ export function restoreDisclosurePosition(place: DisclosurePosition) {
       place.anchor.getBoundingClientRect().top - place.top;
 }
 
-export type DisclosureScroll = (
-  place: DisclosurePosition,
-  source: "action" | "measurement",
-) => void;
+export type TimelineLayoutScroll = {
+  disclosure(place: DisclosurePosition): void;
+  resizeWithinRow(pane: HTMLElement, top: number, delta: number): void;
+};
 
-export const DisclosureScrollOwner = createContext<DisclosureScroll>(
-  restoreDisclosurePosition,
-);
+export const TimelineLayoutScrollOwner = createContext<
+  TimelineLayoutScroll | undefined
+>(undefined);
 
 export function useDisclosureTransition(
   expanded: boolean,
@@ -40,7 +40,9 @@ export function useDisclosureTransition(
   clipped: string,
   setExpanded: (expanded: boolean) => void,
 ) {
-  const restore = useContext(DisclosureScrollOwner);
+  const restore =
+    useContext(TimelineLayoutScrollOwner)?.disclosure ??
+    restoreDisclosurePosition;
   const next = useRef<HTMLElement | undefined>(undefined);
   const position = useRef<(DisclosurePosition & { expanded: boolean }) | null>(
     null,
@@ -50,7 +52,7 @@ export function useDisclosureTransition(
     const place = position.current;
     if (place?.expanded !== expanded) return;
     position.current = null;
-    restore(place, "action");
+    restore(place);
   }, [expanded, restore]);
 
   return {

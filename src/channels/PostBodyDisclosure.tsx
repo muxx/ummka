@@ -11,8 +11,9 @@ import { isAndroid } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   type DisclosurePosition,
-  DisclosureScrollOwner,
   disclosureControls,
+  restoreDisclosurePosition,
+  TimelineLayoutScrollOwner,
   useDisclosureTransition,
 } from "./reading-disclosure.ts";
 import { measureTimeline } from "./timeline-viewport.ts";
@@ -124,7 +125,7 @@ export function PostBodyDisclosure({
   const button = useRef<HTMLButtonElement>(null);
   const contentChanges = useRef<MutationObserver | null>(null);
   const position = useRef<DisclosurePosition | null>(null);
-  const restore = useContext(DisclosureScrollOwner);
+  const owner = useContext(TimelineLayoutScrollOwner);
   const [expanded, setExpanded] = useState(false);
   const [measured, setMeasured] = useState(() => ({
     limit: heightLimit(),
@@ -160,7 +161,7 @@ export function PostBodyDisclosure({
       // The pending disclosure change and its scroll correction were superseded.
       position.current = null;
       reconcileClippedControls();
-    } else if (viewport.current) {
+    } else if (!owner && viewport.current) {
       position.current ??= readingAnchor(viewport.current);
     }
     // A second observation can arrive before React commits the first one.
@@ -223,7 +224,7 @@ export function PostBodyDisclosure({
   useLayoutEffect(() => {
     const place = position.current;
     position.current = null;
-    if (place) restore(place, "measurement");
+    if (place) restoreDisclosurePosition(place);
   });
   const transition = useDisclosureTransition(
     expanded,

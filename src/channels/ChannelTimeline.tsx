@@ -26,9 +26,9 @@ import {
 import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
 import { showPostArrival } from "./post-arrival.ts";
 import {
-  type DisclosureScroll,
-  DisclosureScrollOwner,
   restoreDisclosurePosition,
+  type TimelineLayoutScroll,
+  TimelineLayoutScrollOwner,
 } from "./reading-disclosure.ts";
 import { TimelineDays } from "./TimelineDays.tsx";
 import {
@@ -200,14 +200,8 @@ class TimelineScroller extends Component<ScrollProps> {
         entries.some((entry) => entry.target === document.documentElement)
       )
         this.fitPane(pane, frame.getBoundingClientRect());
-      if (
-        this.holdsLiveEnd(pane) &&
-        pane.scrollHeight - pane.clientHeight - pane.scrollTop > 2 &&
-        entries.some((entry) => this.observedContent.has(entry.target))
-      ) {
-        // The last row can grow after the viewport fit, for example when it gains a disclosure.
-        this.restore(pane, null);
-      }
+      if (entries.some((entry) => this.observedContent.has(entry.target)))
+        this.restoreContentLayout(pane);
       this.rememberReading(pane);
       this.observeUnread();
     });
@@ -238,33 +232,52 @@ class TimelineScroller extends Component<ScrollProps> {
     );
   }
 
-  private holdsLiveEnd(pane: HTMLElement) {
+  private restoreContentLayout(pane: HTMLElement) {
     const reading = this.readingPlace;
-    return (
-      reading?.place === null &&
-      pane.clientHeight > 0 &&
-      this.props.page?.newer.kind === "end" &&
-      !this.props.historical &&
-      !edgeLoading(this.props.edgeReads) &&
-      pane.scrollTop ===
-        Math.min(
-          reading.top,
-          Math.max(0, pane.scrollHeight - pane.clientHeight),
-        )
-    );
+    const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
+    if (
+      !reading ||
+      !pane.clientHeight ||
+      pane.scrollTop !== Math.min(reading.top, end)
+    )
+      return;
+    // Measure after restoring the last rendered position. A card or message
+    // can change height in a commit after the viewport already reached its size.
+    if (
+      reading.place?.anchors.length ||
+      (!reading.place &&
+        end - pane.scrollTop > 2 &&
+        this.props.page?.newer.kind === "end" &&
+        !this.props.historical &&
+        !edgeLoading(this.props.edgeReads))
+    )
+      this.restore(pane, reading.place);
   }
 
-  private scrollDisclosure: DisclosureScroll = (place, source) => {
-    const pane = this.pane.current;
-    if (place.pane !== pane) return;
-    if (source === "measurement" && this.holdsLiveEnd(pane)) return;
-    restoreDisclosurePosition(place);
-    if (source === "action") {
+  private readonly layoutScroll: TimelineLayoutScroll = {
+    disclosure: (place) => {
+      const pane = this.pane.current;
+      if (place.pane !== pane) return;
+      restoreDisclosurePosition(place);
       this.lastCorrection = undefined;
       this.followedEndAt = undefined;
-      // The requested message becomes the reading position, even if opening it did not move scrollTop.
+      // The requested message becomes the reading position even when scrollTop stays put.
       this.readingPlace = this.measureReading(pane);
-    }
+    },
+    resizeWithinRow: (pane, top, delta) => {
+      const reading = this.readingPlace;
+      if (
+        pane !== this.pane.current ||
+        !reading?.place ||
+        reading.top !== top ||
+        pane.scrollTop !== top ||
+        this.viewportChanged()
+      )
+        return;
+      // Preserve text below an image that changed above the viewport within the first visible row.
+      pane.scrollTop += delta;
+      this.rememberReading(pane);
+    },
   };
 
   private measureReading(pane: HTMLElement) {
@@ -500,9 +513,9 @@ class TimelineScroller extends Component<ScrollProps> {
           }}
           aria-label={this.props.label}
         >
-          <DisclosureScrollOwner value={this.scrollDisclosure}>
+          <TimelineLayoutScrollOwner value={this.layoutScroll}>
             {this.props.children}
-          </DisclosureScrollOwner>
+          </TimelineLayoutScrollOwner>
         </section>
         {this.props.jump}
       </div>
