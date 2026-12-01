@@ -85,6 +85,10 @@ function cardDetail(card: IntegrationCard) {
     card.text,
     card.fields.map((field) => [field.title, field.value, field.short]),
     card.footer,
+    card.image?.url,
+    card.thumbnail?.url,
+    card.authorIcon?.url,
+    card.footerIcon?.url,
   ]);
 }
 
@@ -142,7 +146,8 @@ function cardLinkMatches(
         section.querySelectorAll<HTMLAnchorElement>("a[data-published-link]"),
       ).filter(
         (link) =>
-          link.href === href && link.textContent?.trim() === address.label,
+          link.href === href &&
+          link.dataset.publishedLinkLabel?.trim() === address.label,
       )
     : [];
 }
@@ -168,7 +173,9 @@ export function publishedOriginLink(
     const sameLink = Array.from(
       row.querySelectorAll<HTMLAnchorElement>("a[data-published-link]"),
     ).some(
-      (link) => link.href === href && link.textContent?.trim() === card?.label,
+      (link) =>
+        link.href === href &&
+        link.dataset.publishedLinkLabel?.trim() === card?.label,
     );
     return { notice: sameLink ? "unmatchedLink" : "edited" };
   }
@@ -224,7 +231,8 @@ export function capturePublishedReadingOrigin(
       !heading.some(Boolean) || cardMatches(row, { identity }).length > 1
         ? cardDetail(data)
         : undefined;
-    const label = anchor.textContent?.trim() ?? "";
+    const label = anchor.dataset.publishedLinkLabel?.trim();
+    if (label === undefined) return null;
     const links = cardLinkMatches(cardNode, { part, label }, href);
     const ambiguous = cardMatches(row, { identity, detail }).length !== 1;
     const version = row.dataset.postVersion;

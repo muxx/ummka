@@ -21,9 +21,11 @@ export const PublishedLinkNavigation = createContext<{
 
 export function PublishedPostLink({
   target,
+  label,
   children,
 }: {
   target: ReturnType<typeof publishedLinkTarget>;
+  label: string;
   children: ReactNode;
 }) {
   const navigation = useContext(PublishedLinkNavigation);
@@ -36,6 +38,7 @@ export function PublishedPostLink({
     <a
       href={href}
       data-published-link=""
+      data-published-link-label={label}
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();

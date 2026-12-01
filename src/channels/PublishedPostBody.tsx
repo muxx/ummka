@@ -31,7 +31,10 @@ import {
   tableOpenLabel,
 } from "./PublishedReaderWindow.tsx";
 import { publishedLinkTarget } from "./published-link-target.ts";
-import { publishedPostDocument } from "./published-post-document.ts";
+import {
+  publishedInlineText,
+  publishedPostDocument,
+} from "./published-post-document.ts";
 import {
   integrationCardBody,
   integrationCardTitle,
@@ -130,12 +133,14 @@ function inlineNode(
       return <code>{bodyText(node.text, clipText)}</code>;
     case "lineBreak":
       return <br />;
-    case "imageDescription":
+    case "imageDescription": {
+      const label = node.text || labels[locale].image;
       return (
-        <PublishedPostLink target={node.target}>
-          {bodyText(node.text || labels[locale].image, clipText)}
+        <PublishedPostLink target={node.target} label={label}>
+          {bodyText(label, clipText)}
         </PublishedPostLink>
       );
+    }
     case "emphasis":
       return <em>{inlines(node.children, locale, clipText)}</em>;
     case "strong":
@@ -144,7 +149,10 @@ function inlineNode(
       return <del>{inlines(node.children, locale, clipText)}</del>;
     case "linkLabel":
       return (
-        <PublishedPostLink target={node.target}>
+        <PublishedPostLink
+          target={node.target}
+          label={publishedInlineText(node.children)}
+        >
           {inlines(node.children, locale, clipText)}
         </PublishedPostLink>
       );
@@ -457,7 +465,7 @@ function PublishedIntegrationCard({
   locale: Locale;
   images: ReturnType<typeof useVisibleCardImages>;
 }) {
-  const pretext = card.pretext
+  const pretext = card.pretext?.trim()
     ? publishedPostDocument({ message: card.pretext })
     : [];
   const author = card.authorName?.trim();
@@ -534,6 +542,7 @@ function PublishedIntegrationCard({
               {author && (
                 <PublishedPostLink
                   target={publishedLinkTarget(card.authorLink ?? "")}
+                  label={author}
                 >
                   {author}
                 </PublishedPostLink>
@@ -551,6 +560,7 @@ function PublishedIntegrationCard({
                 >
                   <PublishedPostLink
                     target={publishedLinkTarget(card.titleLink ?? "")}
+                    label={title}
                   >
                     {title}
                   </PublishedPostLink>
