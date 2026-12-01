@@ -1,6 +1,9 @@
 import { decodeHTMLStrict } from "entities/decode";
 import type { MarkedToken, Token, Tokens } from "marked";
-import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
+import {
+  lexPostHeading,
+  lexPostMarkdown,
+} from "../mattermost/post-markdown-lexer.ts";
 
 import { publishedLinkTarget } from "./published-link-target.ts";
 
@@ -235,7 +238,7 @@ export function publishedHeadingDocument(message: string): PublishedInline[] {
       if (heading.length) appendText(heading, " ");
     }
   }
-  readBlocks(publishedPostDocument({ message }));
+  readBlocks(blocks(lexPostHeading(message)));
   const last = heading.at(-1);
   if (last?.kind === "text") last.text = last.text.trimEnd();
   return heading;

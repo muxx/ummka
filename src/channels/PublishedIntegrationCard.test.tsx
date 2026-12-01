@@ -114,23 +114,29 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  "bare links preserve the authored URL boundary in the card heading and body in thread=%s",
+  "bare links use the WebApp heading boundary in thread=%s",
   async (inThread) => {
     const examples = [
-      ["https://example.com/report", "，构建完成。"],
-      ["https://example.com/a((x))", ""],
-      ["https://example.com/summary;", "，构建完成。"],
-      ["https://example.com/a()", ");末"],
+      { url: "https://example.com/report", ending: "，构建完成。" },
+      { url: "https://example.com/a((x))", ending: "" },
+      { url: "https://example.com/summary;", ending: "，构建完成。" },
+      { url: "https://example.com/a()", ending: ");末" },
+      {
+        url: "www2.example.com/build",
+        ending: "",
+        href: "http://www2.example.com/build",
+      },
+      { url: "https://example.test/report?tag=[release", ending: "]" },
     ];
     const explicit = "https://example.test/area，甲";
     const post = PostFromJSON({
       props: {
         attachments: [
-          ...examples.map(([href, ending], index) => {
-            const source = `Release ${index + 1} ${href}${ending}`;
-            return { title: source, text: source };
-          }),
+          ...examples.map(({ url, ending }, index) => ({
+            title: `Release ${index + 1} ${url}${ending}`,
+          })),
           { title: `[Details](${explicit})`, text: `<${explicit}>` },
+          { title: "Script javascript:alert(1)" },
         ],
       },
       metadata: { embeds: [{ type: "message_attachment" }] },
@@ -147,19 +153,15 @@ test.each([false, true])(
         />
       </PublishedLinkNavigation>,
     );
-    for (const [index, [href, ending]] of examples.entries()) {
+    for (const [index, { url, ending, href = url }] of examples.entries()) {
       const heading = screen.getByRole("heading", {
-        name: `Release ${index + 1} ${href}${ending}`,
+        name: `Release ${index + 1} ${url}${ending}`,
       });
-      const headingLink = within(heading).getByRole("link", { name: href });
-      expect(headingLink.nextSibling?.textContent ?? "").toBe(ending);
-      const bare = screen.getAllByRole("link", { name: href });
-      expect(bare).toHaveLength(2);
-      for (const link of bare) {
-        expect(link.getAttribute("href")).toBe(href);
-        await userEvent.click(link);
-        expect(open).toHaveBeenLastCalledWith(href, link);
-      }
+      const link = within(heading).getByRole("link", { name: url });
+      expect(link.nextSibling?.textContent ?? "").toBe(ending);
+      expect(link.getAttribute("href")).toBe(href);
+      await userEvent.click(link);
+      expect(open).toHaveBeenLastCalledWith(href, link);
     }
     expect(
       screen.getByRole("link", { name: "Details" }).getAttribute("href"),
@@ -167,6 +169,56 @@ test.each([false, true])(
     expect(
       screen.getByRole("link", { name: explicit }).getAttribute("href"),
     ).toBe(new URL(explicit).href);
+    expect(
+      within(
+        screen.getByRole("heading", { name: "Script javascript:alert(1)" }),
+      ).queryByRole("link"),
+    ).toBeNull();
+  },
+);
+
+test.each([false, true])(
+  "published messages and card fields keep complete query values in thread=%s",
+  async (inThread) => {
+    const link = "https://example.test/report?tag=[release]";
+    const post = PostFromJSON({
+      props: {
+        attachments: [
+          {
+            title: "Report",
+            pretext: `Introduction ${link}`,
+            text: `Report details ${link}`,
+            fields: [{ title: "Build", value: `Query ${link}` }],
+          },
+        ],
+      },
+      metadata: { embeds: [{ type: "message_attachment" }] },
+    });
+    const cards = receivedIntegrationCards(post, "complete");
+    const open = vi.fn();
+    render(
+      <PublishedLinkNavigation value={{ serverUrl, open }}>
+        <PublishedPostCards
+          cards={cards}
+          locale={locale}
+          authorName={authorName}
+          inThread={inThread}
+        />
+        <PublishedPostBody
+          message={`Published message ${link}`}
+          locale={locale}
+          authorName={authorName}
+          inThread={inThread}
+        />
+      </PublishedLinkNavigation>,
+    );
+    const matches = screen.getAllByRole("link", { name: link });
+    expect(matches).toHaveLength(4);
+    for (const target of matches) {
+      expect(target.getAttribute("href")).toBe(link);
+      await userEvent.click(target);
+      expect(open).toHaveBeenLastCalledWith(link, target);
+    }
   },
 );
 

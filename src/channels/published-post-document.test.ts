@@ -1,31 +1,32 @@
 import { afterEach, expect, test, vi } from "vitest";
 import * as markdown from "../mattermost/post-markdown-lexer.ts";
 import { composerPostMentions } from "./composer-mentions.ts";
-import { publishedPostDocument } from "./published-post-document.ts";
+import {
+  publishedHeadingDocument,
+  publishedPostDocument,
+} from "./published-post-document.ts";
 
 const text = (value: string) => ({ kind: "text", text: value });
 const paragraph = (...children: unknown[]) => ({ kind: "paragraph", children });
 const doc = (message: string) => publishedPostDocument({ message });
 afterEach(() => vi.restoreAllMocks());
 
-test("full-width punctuation delimits bare URLs without cutting balanced groups", () => {
+test("full-width punctuation delimits heading URLs without cutting balanced groups", () => {
   const grouped = "https://example.test/area((甲，乙))";
   const other = "https://example.test/next";
-  expect(doc(`${grouped}。${other}！`)).toEqual([
-    paragraph(
-      {
-        kind: "linkLabel",
-        target: { kind: "web", href: new URL(grouped).href },
-        children: [text(grouped)],
-      },
-      text("。"),
-      {
-        kind: "linkLabel",
-        target: { kind: "web", href: other },
-        children: [text(other)],
-      },
-      text("！"),
-    ),
+  expect(publishedHeadingDocument(`${grouped}。${other}！`)).toEqual([
+    {
+      kind: "linkLabel",
+      target: { kind: "web", href: new URL(grouped).href },
+      children: [text(grouped)],
+    },
+    text("。"),
+    {
+      kind: "linkLabel",
+      target: { kind: "web", href: other },
+      children: [text(other)],
+    },
+    text("！"),
   ]);
 });
 

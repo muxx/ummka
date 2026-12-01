@@ -1,4 +1,6 @@
+import { decodeHTMLStrict } from "entities/decode";
 import { Lexer, Tokenizer, type Tokens } from "marked";
+import { headingUrlRules } from "../../vendor/mattermost-marked/heading-url-rules.ts";
 
 // Mattermost preserves authored cells beyond the header. Marked's default table
 // tokenizer discards those cells before exposing tokens to the application.
@@ -30,31 +32,7 @@ function alignment(delimiter: string): Tokens.TableCell["align"] {
   return delimiter.endsWith(":") ? "right" : null;
 }
 
-// URL body and trailing punctuation from the Marked fork used by Mattermost
-// 10.10.1 and 12.1.0 (inline.gfm.url and InlineLexer.output in lib/marked.js).
-// Copyright (c) 2011-2014 Christopher Jeffrey, MIT licensed.
-const bareUrlBody =
-  /^(?:\[[\da-f:]+\]|[^\s`!()[\]{;:'",<>?«»“”‘’\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011]|[`![\]{;:'",<>?«»“”‘’](?=[^\s()<>])|\((?:[^\s()<>]|\([^\s()<>]+\))*\))+/u;
-const bareUrlTrailingPunctuation = /[?!.,:*_~'"]+$/u;
-
 class PostTokenizer extends Tokenizer {
-  override url(source: string): Tokens.Link | undefined {
-    // Keep Marked's supported prefixes and separate built-in email tokens.
-    const prefix = this.rules.inline.url.exec(source)?.[1];
-    if (!prefix) return super.url(source);
-    const body = bareUrlBody.exec(source.slice(prefix.length))?.[0];
-    if (!body) return;
-    const raw = prefix + body.replace(bareUrlTrailingPunctuation, "");
-    return {
-      type: "link",
-      raw,
-      text: raw,
-      href: prefix === "www." ? `http://${raw}` : raw,
-      autolink: true,
-      tokens: [{ type: "text", raw, text: raw }],
-    };
-  }
-
   override table(source: string): Tokens.Table | undefined {
     const header = this.rules.other.tableHeader.exec(source);
     if (!header || !this.rules.other.tableDelimiter.test(header[2])) return;
@@ -81,6 +59,33 @@ class PostTokenizer extends Tokenizer {
         : [],
     };
   }
+}
+
+class CardHeadingTokenizer extends PostTokenizer {
+  override url(source: string): Tokens.Link | undefined {
+    const match = headingUrlRules.url.exec(source);
+    if (!match) return;
+    const raw = match[0].replace(headingUrlRules.trailing, "");
+    const text = decodeHTMLStrict(raw);
+    return {
+      type: "link",
+      raw,
+      text,
+      href: /^[a-z][a-z0-9+.-]*:/iu.test(raw) ? raw : `http://${raw}`,
+      autolink: true,
+      tokens: [{ type: "text", raw, text }],
+    };
+  }
+}
+
+export function lexPostHeading(message: string) {
+  const tokenizer = new CardHeadingTokenizer();
+  const lexer = new Lexer({ gfm: true, tokenizer });
+  tokenizer.rules.inline = {
+    ...tokenizer.rules.inline,
+    text: headingUrlRules.text,
+  };
+  return lexer.lex(message);
 }
 
 export function lexPostMarkdown(message: string) {
