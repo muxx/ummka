@@ -102,7 +102,7 @@ export function openWorkingDraftsFixture(
         () =>
           finish(
             new Error(
-              `Expected draft fixture step (upgrades=${upgrades}, draft GETs=${reads}, retained GETs=${retainedReads}, posts=${retainedPosts})`,
+              `Expected draft fixture step (upgrades=${upgrades}, draft GETs=${reads}, config GETs=${configReads}, retained GETs=${retainedReads}, posts=${retainedPosts})`,
             ),
           ),
         6000,
@@ -186,6 +186,7 @@ export function openWorkingDraftsFixture(
       }
       if (path === "config/client") {
         configReads++;
+        turn.dispatchEvent(new Event("change"));
         return respond({
           AllowSyncedDrafts: String(sync),
           CollapsedThreads: "always_on",
@@ -468,11 +469,12 @@ export function openWorkingDraftsFixture(
       if (!step?.startsWith("working-drafts-")) return false;
       switch (step.slice("working-drafts-".length)) {
         case "local":
+          await until(() => configReads >= 3);
           assert.equal(reads, 1);
           assert.equal(
             configReads,
-            2,
-            "Only workspace policy and managed categories read config at initial entry",
+            3,
+            "Workspace policy, the first signed socket refresh and managed categories read config at initial entry",
           );
           break;
         case "saved":
