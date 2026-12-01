@@ -717,10 +717,12 @@ async function checkComposerTyping(
     await audienceIs(2, "after bulk guest deactivation");
     edit(reply, "Typing after guests are deactivated");
     await control("typing-active-recovered");
-    await control("typing-user-active");
-    await audienceIs(3, "after a previously seen member reactivates");
+    await control("typing-user-active-held");
+    await audienceIs(undefined, "during a held read after member reactivation");
+    advance();
+    edit(reply, "No typing while the obsolete statistics response is held");
     await control("typing-user-inactive");
-    await audienceIs(2, "before disconnecting");
+    await audienceIs(2, "after replacing the held read on the same socket");
     advance();
     setOnline(false);
     await control("paused");

@@ -470,12 +470,19 @@ export function openChannelEventFixture() {
         releaseTypingStats = undefined;
       } else if (
         op === "typing-user-active" ||
+        op === "typing-user-active-held" ||
         op === "typing-user-rename" ||
         op === "typing-user-inactive"
       ) {
         assert(socket);
         const deactivated = op === "typing-user-inactive";
         const rename = op === "typing-user-rename";
+        const hold = op === "typing-user-active-held";
+        const obsolete = deactivated && releaseTypingStats;
+        if (hold) {
+          assert(!releaseTypingStats);
+          holdTypingStats = true;
+        }
         const before = typingReads;
         if (deactivated) assert.equal(before, typingReadsAfterActivation);
         typingMembers = deactivated ? 2 : 3;
@@ -497,10 +504,19 @@ export function openChannelEventFixture() {
         socket.write(updated);
         if (!rename) {
           await until(
-            () => typingReads > before,
-            "Active member did not refresh typing stats",
+            () =>
+              typingReads > before && (!hold || Boolean(releaseTypingStats)),
+            "Active member did not refresh typing stats while the older reply remained held",
           );
           assert.equal(typingReads, before + 1);
+          if (obsolete) {
+            assert.equal(typingConnections, 1);
+            assert.equal(releaseTypingStats, obsolete);
+            releaseTypingStats = undefined;
+            console.log(
+              "Signed audience replaced the held count on the same socket",
+            );
+          }
           if (!deactivated) typingReadsAfterActivation = typingReads;
         }
       } else if (op === "typing-guests-disabled") {

@@ -82,22 +82,31 @@ test("one signed audience is shared, held values cannot outlive membership or th
   rerender({ open: false });
   await waitFor(() => expect(audience.confirmed(other)).toBe(2));
   const count = read.mock.calls.length;
-  read.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(3);
+  const fresh = deferred<number>();
+  read.mockReturnValueOnce(pending.promise).mockReturnValueOnce(fresh.promise);
+  await act(async () => members?.({ kind: "membership", channelId: channel }));
+  expect(read.mock.calls.slice(count).map(([id]) => id)).toEqual([channel]);
+  const obsolete = read.mock.lastCall?.[1];
   await act(async () => {
     members?.({ kind: "membership", channelId: channel });
     members?.({ kind: "membership", channelId: channel });
     expect(audience.confirmed(channel)).toBeUndefined();
     expect(audience.confirmed(other)).toBe(2);
   });
-  expect(read.mock.calls.slice(count).map(([id]) => id)).toEqual([channel]);
-  expect(result.current.main.value).toEqual({ status: "ready", value: 2 });
-  await act(async () => pending.resolve(99));
-  expect(result.current.main.value).toEqual({ status: "ready", value: 3 });
-  expect(audience.confirmed(channel)).toBe(3);
   expect(read.mock.calls.slice(count).map(([id]) => id)).toEqual([
     channel,
     channel,
   ]);
+  expect(obsolete?.aborted).toBe(true);
+  expect(read.mock.lastCall?.[1]?.aborted).toBe(false);
+  expect(result.current.main.value).toEqual({ status: "ready", value: 2 });
+  await act(async () => fresh.resolve(3));
+  expect(result.current.main.value).toEqual({ status: "ready", value: 3 });
+  expect(audience.confirmed(channel)).toBe(3);
+  await act(async () => pending.resolve(99));
+  expect(read).toHaveBeenCalledTimes(count + 2);
+  expect(result.current.main.value).toEqual({ status: "ready", value: 3 });
+  expect(audience.confirmed(channel)).toBe(3);
   await act(async () => {
     socket?.(null);
     expect(audience.confirmed(channel)).toBeUndefined();
@@ -137,10 +146,10 @@ test("self-departure and a retired account suppress late counts while a real den
   const [, , socket, members] = await first.ready;
   const firstSignal = first.read.mock.calls[0][1];
   first.read.mockReturnValueOnce(held.promise);
-  await act(async () => {
-    socket?.("session1");
-    members?.({ kind: "membership", own: "left", channelId: channel });
-  });
+  await act(async () => socket?.("session1"));
+  await act(async () =>
+    members?.({ kind: "membership", own: "left", channelId: channel }),
+  );
   expect(firstSignal?.aborted).toBe(true);
   expect(first.read.mock.lastCall?.[1]?.aborted).toBe(true);
   expect(result.current.value.status).toBe("denied");

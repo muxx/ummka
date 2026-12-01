@@ -12,7 +12,7 @@ type Reading = {
   value: AudienceValue;
   // A visible value can survive background refresh; a typing decision cannot.
   confirmed: number | undefined;
-  revision: number;
+  refreshQueued: boolean;
   request: AbortController | undefined;
   refreshAfterPause: boolean;
   listeners: Set<() => void>;
@@ -42,14 +42,11 @@ function createChannelAudience(account: Account) {
     reading.refreshAfterPause = false;
     const request = new AbortController();
     reading.request = request;
-    const revision = reading.revision;
     const signal = AbortSignal.any([request.signal, account.lifetime]);
     function finish() {
       if (signal.aborted) return false;
       reading.request = undefined;
-      if (reading.revision === revision) return true;
-      refresh(channelId, reading);
-      return false;
+      return true;
     }
     void account.readChannelMemberCount(channelId, signal).then(
       (count) => {
@@ -70,12 +67,22 @@ function createChannelAudience(account: Account) {
       },
     );
   }
+  function retireRequest(reading: Reading) {
+    const request = reading.request;
+    reading.request = undefined;
+    request?.abort();
+  }
   function invalidate(channelId: string) {
     const reading = readings.get(channelId);
     if (!reading) return;
     reading.confirmed = undefined;
-    reading.revision++;
-    refresh(channelId, reading);
+    retireRequest(reading);
+    if (reading.refreshQueued) return;
+    reading.refreshQueued = true;
+    queueMicrotask(() => {
+      reading.refreshQueued = false;
+      if (readings.get(channelId) === reading) refresh(channelId, reading);
+    });
   }
 
   return {
@@ -91,7 +98,7 @@ function createChannelAudience(account: Account) {
               teamId,
               value: loading,
               confirmed: undefined,
-              revision: 0,
+              refreshQueued: false,
               request: undefined,
               refreshAfterPause: false,
               listeners: new Set(),
@@ -104,7 +111,7 @@ function createChannelAudience(account: Account) {
           return () => {
             entry.listeners.delete(notify);
             if (entry.listeners.size > 0) return;
-            entry.request?.abort();
+            retireRequest(entry);
             readings.delete(channelId);
           };
         },
@@ -125,8 +132,7 @@ function createChannelAudience(account: Account) {
       if (!reading) return;
       if (own === "left") {
         if (reading.value.status === "denied") return;
-        reading.request?.abort();
-        reading.request = undefined;
+        retireRequest(reading);
         reading.confirmed = undefined;
         reading.refreshAfterPause = false;
         publish(reading, { status: "denied" });
@@ -151,8 +157,7 @@ function createChannelAudience(account: Account) {
         reading.confirmed = undefined;
         if (reading.request) {
           reading.refreshAfterPause = true;
-          reading.request.abort();
-          reading.request = undefined;
+          retireRequest(reading);
         }
       }
     },
@@ -168,8 +173,6 @@ function createChannelAudience(account: Account) {
           if (reading.refreshAfterPause) refresh(id, reading);
           continue;
         }
-        reading.request?.abort();
-        reading.request = undefined;
         if (!resumedReading && reading.value.status === "denied")
           publish(reading, loading);
         invalidate(id);
