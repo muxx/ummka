@@ -53,12 +53,18 @@ function sourceText(value: unknown) {
   if (typeof value === "string" && value !== "") return value;
 }
 
+function records(value: unknown): Record<string, unknown>[] | undefined {
+  if (!Array.isArray(value)) return;
+  return value.flatMap<Record<string, unknown>>((item) => record(item) ?? []);
+}
+
+function attachmentRecords(post: Pick<Post, "props">) {
+  return records(record(post.props)?.attachments);
+}
+
 function cardFields(value: unknown): readonly IntegrationCardField[] {
-  if (!Array.isArray(value)) return [];
   const fields: IntegrationCardField[] = [];
-  for (const item of value) {
-    const field = record(item);
-    if (!field) continue;
+  for (const field of records(value) ?? []) {
     const title = sourceText(field.title);
     // Web clients stringify numeric values. Keep text in its authored form for Markdown.
     const text =
@@ -107,16 +113,36 @@ function excerptSource(card: Record<string, unknown>): CardExcerptSource {
   };
 }
 
+function cardText(card: Record<string, unknown>) {
+  return {
+    pretext: sourceText(card.pretext),
+    ...excerptSource(card),
+    footer: sourceText(card.footer),
+  };
+}
+
+/** Use authored card text before display conversion of numeric values. */
+export function integrationCardMentionTexts(post: Pick<Post, "props">) {
+  return (attachmentRecords(post) ?? []).flatMap((card) => {
+    const { pretext, title, text, footer } = cardText(card);
+    return [
+      pretext,
+      title,
+      text,
+      footer,
+      ...(records(card.fields) ?? []).flatMap((field) => [
+        sourceText(field.title),
+        sourceText(field.value),
+      ]),
+    ].filter((value) => value !== undefined);
+  });
+}
+
 /** The thread list sends these display fields even when the root has no embed metadata. */
 export function threadCardExcerpts(
   post: Post,
 ): CardExcerptSource[] | undefined {
-  const attachments = record(post.props)?.attachments;
-  if (!Array.isArray(attachments)) return undefined;
-  return attachments.flatMap((item) => {
-    const card = record(item);
-    return card ? [excerptSource(card)] : [];
-  });
+  return attachmentRecords(post)?.map(excerptSource);
 }
 
 /** A read without complete embed metadata can leave the card list unobserved. */
@@ -135,27 +161,22 @@ export function receivedIntegrationCards(post: Post, coverage: EmbedCoverage) {
   )
     return coverage === "complete" ? emptyCards : undefined;
 
-  const attachments = record(post.props)?.attachments;
-  if (!Array.isArray(attachments) || attachments.length === 0)
-    return emptyCards;
+  const attachments = attachmentRecords(post);
+  if (!attachments?.length) return emptyCards;
 
   const images = post.metadata.images;
   const cards: IntegrationCard[] = [];
-  for (const item of attachments) {
-    const card = record(item);
-    if (!card) continue;
+  for (const card of attachments) {
     cards.push({
       fallback: sourceText(card.fallback),
       color: sourceText(card.color),
-      pretext: sourceText(card.pretext),
       authorName: sourceText(card.author_name),
       authorLink: sourceText(card.author_link),
       authorIcon: cardImage(card.author_icon, images),
-      ...excerptSource(card),
+      ...cardText(card),
       fields: cardFields(card.fields),
       image: cardImage(card.image_url, images),
       thumbnail: cardImage(card.thumb_url, images),
-      footer: sourceText(card.footer),
       footerIcon: cardImage(card.footer_icon, images),
     });
   }
