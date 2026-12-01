@@ -207,9 +207,10 @@ fn shared_formats_new_visibility_writer_respects_a_persisted_denial_after_reopen
     let root = tempdir().unwrap();
     drop(populated(root.path(), 62));
     let mut history = AccountHistory::open(root.path(), &account(SITE, ALICE)).unwrap();
+    for target in [BOB, "mmmmmmmmmmmmmmmmmmmmmmmmmm"] {
     let load = history.begin_profile_load().unwrap();
     let partial = ChannelProfile {
-        id: BOB.to_owned(),
+        id: target.to_owned(),
         username: "bob".to_owned(),
         first_name: String::new(),
         last_name: String::new(),
@@ -228,12 +229,13 @@ fn shared_formats_new_visibility_writer_respects_a_persisted_denial_after_reopen
     history.store_profiles(load, vec![partial]).unwrap();
     let read = history
         .read_profiles(&ProfileQuery {
-            ids: vec![BOB.to_owned()],
+            ids: vec![target.to_owned()],
             usernames: vec!["bob".to_owned()],
         })
         .unwrap();
     assert!(
         read.profiles.is_empty() && read.usernames.is_empty(),
-        "schema-only v62 accepted a partial profile for a persisted denied ID: {read:?}"
+        "migrated profile became visible without a full response for {target}: {read:?}"
     );
+    }
 }
