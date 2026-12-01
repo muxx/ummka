@@ -24,6 +24,7 @@ function post(number: number): ChannelEventNotice {
       {
         kind: "created",
         audience: { mentioned: false, following: false },
+        notification: { image: false, otherFile: false },
         channelId,
         postId: String(number).padStart(26, "0"),
         rootId: null,

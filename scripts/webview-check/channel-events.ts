@@ -1,24 +1,75 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { ChannelPostChange } from "../../src/mattermost/account-channel-events.ts";
+import type {
+  ChannelPostChange,
+  PostNotificationMetadata,
+} from "../../src/mattermost/account-channel-events.ts";
 import type { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 
 type Account = Awaited<ReturnType<typeof openAccountRestConnection>>;
 const channelId = "b".repeat(26);
 const firstPost = "1".padStart(26, "0");
-const expectedReplay = [
+const noAudience = { mentioned: false, following: false };
+const noFiles = { image: false, otherFile: false };
+const expectedReplay: {
+  kind: ChannelPostChange["kind"];
+  id: number;
+  audience?: Extract<ChannelPostChange, { kind: "created" }>["audience"];
+  notification?: PostNotificationMetadata;
+}[] = [
   { kind: "edited", id: 1 },
   {
     kind: "created",
     id: 2,
     audience: { mentioned: null, following: true },
+    notification: {
+      ...noFiles,
+      channelKind: "O",
+      channelDisplayName: "Releases",
+      senderName: "Build Bot",
+    },
   },
   { kind: "edited", id: 2 },
   { kind: "deleted", id: 2 },
-  { kind: "created", id: 5, audience: { mentioned: true, following: false } },
-  { kind: "created", id: 6, audience: { mentioned: false, following: false } },
-  ...Array.from({ length: 33 }, (_, index) => ({
-    kind: "edited",
+  {
+    kind: "created",
+    id: 5,
+    audience: { mentioned: true, following: false },
+    notification: {
+      channelDisplayName: "Untrusted partial fields",
+      image: true,
+    },
+  },
+  { kind: "created", id: 6, audience: noAudience, notification: noFiles },
+  ...(
+    [
+      { channelKind: "O", channelDisplayName: "Releases" },
+      { channelKind: "P", channelDisplayName: "Private room" },
+      { channelKind: "D", channelDisplayName: "@sender" },
+      { channelKind: "G", channelDisplayName: "alpha, reader, sender" },
+      { otherFile: true },
+      { image: true, otherFile: true },
+      { image: true, otherFile: true },
+    ] satisfies PostNotificationMetadata[]
+  ).map((metadata, index) => ({
+    kind: "created" as const,
     id: index + 8,
+    audience: noAudience,
+    notification: { ...noFiles, senderName: "@sender", ...metadata },
+  })),
+  {
+    kind: "created",
+    id: 15,
+    audience: noAudience,
+    notification: {
+      ...noFiles,
+      channelKind: "O",
+      channelDisplayName: "Releases",
+      senderName: "@webhook-owner",
+    },
+  },
+  ...Array.from({ length: 25 }, (_, index) => ({
+    kind: "edited" as const,
+    id: index + 16,
   })),
 ];
 type Write = { kind: "applied" | "superseded" };
@@ -81,7 +132,7 @@ function checkAddress(change: ChannelPostChange) {
   if (
     Object.keys(change).sort().join() !==
       (change.kind === "created"
-        ? "audience,channelId,kind,postId,rootId"
+        ? "audience,channelId,kind,notification,postId,rootId"
         : "channelId,kind,postId,rootId") ||
     change.channelId !== channelId ||
     change.rootId !== null
@@ -169,7 +220,7 @@ export async function checkWindowEvents(
         )
           throw Error("lost, unordered or duplicate replayed post");
         if (change.kind === "created") {
-          const audience = "audience" in expected ? expected.audience : null;
+          const audience = expected.audience;
           if (
             !audience ||
             Object.keys(change.audience).sort().join() !==
@@ -178,6 +229,21 @@ export async function checkWindowEvents(
             change.audience.following !== audience.following
           )
             throw Error("wrong signed recipient audience");
+          const metadata = expected.notification;
+          if (!metadata || !change.notification)
+            throw Error("missing signed notification metadata");
+          const fields = Object.keys(
+            metadata,
+          ) as (keyof PostNotificationMetadata)[];
+          if (
+            Object.keys(change.notification).length !== fields.length ||
+            fields.some(
+              (field) => change.notification[field] !== metadata[field],
+            )
+          )
+            throw Error(
+              `wrong signed notification metadata for fixture ${expected.id}`,
+            );
         }
       }
     } finally {
