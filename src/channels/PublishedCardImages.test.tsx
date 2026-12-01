@@ -206,6 +206,20 @@ test.each([
     precedingDelta: 0,
   },
   {
+    scene: "the reading line between the cards",
+    firstTop: -405,
+    delta: 328,
+    precedingDelta: 0,
+    gap: true,
+  },
+  {
+    scene: "the reading line above both cards",
+    firstTop: 5,
+    delta: 0,
+    precedingDelta: 0,
+    gap: true,
+  },
+  {
     scene: "an earlier post also shrinks",
     firstTop: -340,
     delta: 388,
@@ -227,7 +241,7 @@ test.each([
   },
 ])(
   "preserves reading with simultaneous image removals and $scene",
-  async ({ firstTop, delta, precedingDelta, clamped, manualMove }) => {
+  async ({ firstTop, delta, precedingDelta, clamped, manualMove, gap }) => {
     vi.stubGlobal("CSS", { escape: (value: string) => value });
     const replies: ((value: null) => void)[] = [];
     const readFrame = vi.fn(
@@ -265,11 +279,13 @@ test.each([
           firstTop -
           scrolled -
           earlier +
-          (second ? 400 - (previous && removed(previous) ? 328 : 0) : 0);
+          (second
+            ? 400 + (gap ? 10 : 0) - (previous && removed(previous) ? 328 : 0)
+            : 0);
         if (card && this === card)
           return new DOMRect(0, top, 640, removed(card) ? 72 : 400);
         if (card && this.matches('[data-published-card-part="title"]'))
-          return new DOMRect(0, top - 21, 640, 20);
+          return new DOMRect(0, top + (gap ? 4 : -21), 640, 20);
         if (this.matches(".published-card-image"))
           return new DOMRect(0, top, 640, 320);
         if (card && this.matches(".published-card-footer"))

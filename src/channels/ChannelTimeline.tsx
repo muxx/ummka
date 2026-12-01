@@ -280,10 +280,15 @@ class TimelineScroller extends Component<ScrollProps> {
     );
     if (!row) return;
     const top = pane.getBoundingClientRect().top;
+    let passedCard = false;
     for (const card of row.querySelectorAll("[data-published-card]")) {
       const bounds = card.getBoundingClientRect();
-      if (bounds.bottom <= top) continue;
-      if (bounds.top > top) return;
+      if (bounds.bottom <= top) {
+        passedCard = true;
+        continue;
+      }
+      // Above the first card, keep the post's text. In a gap, keep the next card.
+      if (bounds.top > top && !passedCard) return;
       for (const part of card.querySelectorAll<HTMLElement>(
         "[data-published-card-part]",
       )) {
