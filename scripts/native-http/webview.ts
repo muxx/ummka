@@ -4211,7 +4211,7 @@ export function webviewServers(
   return {
     servers: [data, control, foreign, cacheRestart.server, pixels.server],
     progress: () =>
-      `control=${controlProgress}, window data=${windowDataProgress}, data visits=${visits.length} [${visits.slice(-6).join(", ")}], completed Back steps=${stepIndex}`,
+      `control=${controlProgress}, window data=${windowDataProgress}, data visits=${visits.length} [${visits.slice(-6).join(", ")}], completed Back steps=${stepIndex}, favorite writes=${liveVisibility.favoriteWrites ?? 0}, Town Square favorite=${Boolean(liveVisibility.townFavorite)}`,
     onMacFullscreenPointerReady(pointer: FullscreenPointer) {
       assert(
         before,
