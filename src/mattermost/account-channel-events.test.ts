@@ -272,6 +272,40 @@ test("ordered subscribers receive the same receipts with or without early audien
   );
   try {
     await vi.waitFor(() => expect(receivers.size).toBe(2));
+    const departure = {
+      kind: "teamDeparture",
+      teamId: "t".repeat(26),
+      own: true,
+    };
+    for (const receive of receivers.values()) {
+      receive({
+        kind: "audience",
+        generation: 0,
+        socket: null,
+        revision: 0,
+        change: departure,
+      });
+      receive({
+        kind: "audience",
+        generation: 0,
+        socket: null,
+        revision: 0,
+        change: { kind: "policyChanged" },
+        policyGeneration: 1,
+      });
+      receive({
+        kind: "audience",
+        generation: 1,
+        socket: null,
+        revision: 0,
+        change: departure,
+      });
+    }
+    expect(onAudience.mock.calls).toEqual([
+      [departure],
+      [{ kind: "policyChanged", policyGeneration: 1 }],
+    ]);
+    onAudience.mockClear();
     const channelId = "a".repeat(26);
     const posts = { kind: "posts", changes: [] };
     for (const [rid, receive] of receivers) {

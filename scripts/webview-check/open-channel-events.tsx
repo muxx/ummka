@@ -831,10 +831,25 @@ async function checkComposerTyping(
     advance();
     edit(draft, "New channel edit after confirmed policy");
     await control("typing-policy-edited");
-    await control("typing-replay-prepare");
-    await control("typing-replay-held");
-    await messageArrived("Reply replayed before the typing-policy update");
-    await audienceIs(undefined, "during a same-queue replay before its pong");
+    // Keep an audience consumer mounted across the policy change. A phone
+    // normally unmounts the header count while the thread covers the channel.
+    const replayAudience = audience.view(channelId, true, "t".repeat(26));
+    const unsubscribe = replayAudience.subscribe(() => {});
+    try {
+      await control("typing-replay-prepare");
+      await control("typing-replay-held");
+      await messageArrived("Reply replayed before the typing-policy update");
+      await audienceIs(undefined, "during a same-queue replay before its pong");
+      await waitFor(() => {
+        const status = replayAudience.snapshot().status;
+        if (status !== "denied")
+          throw Error(
+            `The replayed team departure left audience status ${status} before pong`,
+          );
+      });
+    } finally {
+      unsubscribe();
+    }
     advance();
     edit(reply, "Reply edit while the signed replay is incomplete");
     await control("typing-replay-release");

@@ -46,7 +46,7 @@ pub(crate) enum EventPacket {
     },
     Audience {
         generation: u32,
-        socket: String,
+        socket: Option<String>,
         revision: u32,
         change: ChannelAudienceChange,
         #[serde(rename = "policyGeneration", skip_serializing_if = "Option::is_none")]
@@ -438,6 +438,7 @@ impl WindowSink {
     fn audience_changed(&self, change: ChannelAudienceChange) -> Result<(), EventConnectionError> {
         let packet = {
             let mut window = self.owner.events.lock().unwrap();
+            let allowed = window.allowed;
             let policy_generation = if matches!(change, ChannelAudienceChange::PolicyChanged)
                 && window.current(&self.observer).is_some()
             {
@@ -448,26 +449,29 @@ impl WindowSink {
             } else {
                 None
             };
-            if let Some(listener) = window.current(&self.observer)
-                && let Some(output) = listener.output.as_mut()
-            {
-                Some(EventPacket::Audience {
-                    generation: listener.generation,
-                    socket: output.socket.clone(),
-                    revision: output.invalidate(&change)?,
-                    change,
-                    policy_generation,
-                })
-            } else {
-                None
+            let Some(listener) = window.current(&self.observer) else {
+                return Ok(());
+            };
+            if !allowed || !listener.foreground {
+                return Ok(());
+            }
+            // Authentication and replay do not depend on the availability of
+            // the outgoing writer. Generation still scopes these notices.
+            let (socket, revision) = match listener.output.as_mut() {
+                Some(output) => (Some(output.socket.clone()), output.invalidate(&change)?),
+                None => (None, 0),
+            };
+            EventPacket::Audience {
+                generation: listener.generation,
+                socket,
+                revision,
+                change,
+                policy_generation,
             }
         };
-        if let Some(packet) = packet {
-            self.events
-                .send(packet)
-                .map_err(|_| EventConnectionError::ConsumerUnavailable)?;
-        }
-        Ok(())
+        self.events
+            .send(packet)
+            .map_err(|_| EventConnectionError::ConsumerUnavailable)
     }
 }
 

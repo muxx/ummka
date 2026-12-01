@@ -122,7 +122,7 @@ export function useAccountPostObserver(
     }
     function start() {
       resume.current = null;
-      // The native stream publishes a new socket before replay or reconciliation.
+      // Replay invalidations can arrive before the signed writer is available.
       void current
         .observeChannelEvents(
           apply,

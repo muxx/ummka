@@ -94,7 +94,7 @@ type Packet =
   | {
       kind: "audience";
       generation: number;
-      socket: string;
+      socket: string | null;
       revision: number;
       change: MembershipAudienceChange | { kind: "policyChanged" };
       policyGeneration?: number;
@@ -194,9 +194,11 @@ async function observe(
       return;
     }
     if (packet.kind === "audience") {
-      if (packet.socket !== socket || packet.revision <= audienceRevision)
-        return;
-      if (packet.revision !== audienceRevision + 1) {
+      if (packet.socket !== socket) return;
+      if (packet.socket !== null && packet.revision <= audienceRevision) return;
+      const expectedRevision =
+        packet.socket === null ? 0 : audienceRevision + 1;
+      if (packet.revision !== expectedRevision) {
         fail(new Error("Missing channel audience revision"));
         return;
       }

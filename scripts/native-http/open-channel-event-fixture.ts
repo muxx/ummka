@@ -689,8 +689,18 @@ export function openChannelEventFixture() {
         };
         rows.set(replayed.id, replayed);
         emit("post_edited", replayed);
-        typingReplay = { through: frames.length };
+        frames.push(
+          eventTextFrame(
+            JSON.stringify({
+              event: "leave_team",
+              seq: ++seq,
+              data: { user_id: member, team_id: team },
+              broadcast: { user_id: member },
+            }),
+          ),
+        );
         typingPolicyChanged(false);
+        typingReplay = { through: frames.length };
         disconnected.destroy();
       } else if (op === "typing-replay-held") {
         await until(
@@ -699,7 +709,10 @@ export function openChannelEventFixture() {
         );
         assert.equal(typingConnections, 3);
         assert.equal(typingPings, 2);
-        assert.equal(typingConfigReads, configReadsBeforeChange);
+        await until(
+          () => typingConfigReads === configReadsBeforeChange + 1,
+          "The replayed config event did not start its signed refresh before pong",
+        );
         assert.deepEqual(typingActions, [...finalTypingActions, ""]);
       } else if (op === "typing-replay-release") {
         assert(socket && typingReplay?.pong);
