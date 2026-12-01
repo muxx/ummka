@@ -11,6 +11,7 @@ import {
   PostsApi,
   ResponseError,
 } from "../../vendor/mattermost/index.js";
+import { usesMacOSOverlay } from "../build-platform.ts";
 import { accountPostCollections } from "../mattermost/account-post-collections.ts";
 import { accountSearch } from "../mattermost/account-search.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
@@ -4726,6 +4727,13 @@ test.each([true, false])(
   },
 );
 
+const findChannelShortcut = {
+  code: "KeyK",
+  key: "k",
+  metaKey: usesMacOSOverlay,
+  ctrlKey: !usesMacOSOverlay,
+};
+
 test("refused pasted post returns to the source and its original draft", async () => {
   const { account } = fixture();
   vi.mocked(listInstallations).mockResolvedValue(["https://example.test"]);
@@ -4737,7 +4745,11 @@ test("refused pasted post returns to the source and its original draft", async (
     name: "Message #Home…",
   });
   original.focus();
-  fireEvent.keyDown(original, { code: "KeyK", key: "k", ctrlKey: true });
+  if (usesMacOSOverlay) {
+    fireEvent.keyDown(original, { code: "KeyK", key: "k", ctrlKey: true });
+    expect(screen.queryByRole("dialog", { name: "Find a channel" })).toBeNull();
+  }
+  fireEvent.keyDown(original, findChannelShortcut);
   const picker = within(
     await screen.findByRole("dialog", { name: "Find a channel" }),
   );
@@ -4768,7 +4780,7 @@ test("a pasted post keeps the active search source until it has a destination", 
   });
   async function paste() {
     source.focus();
-    fireEvent.keyDown(source, { code: "KeyK", key: "k", ctrlKey: true });
+    fireEvent.keyDown(source, findChannelShortcut);
     const picker = within(
       await screen.findByRole("dialog", { name: "Find a channel" }),
     );
