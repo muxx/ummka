@@ -43,6 +43,7 @@ fn save(id: &str, stamp: i64) -> PostChange {
         acknowledgements: None,
         reminder_target: None,
         reminder_observation: None,
+        reminder_update_at: None,
         reaction_observation: None,
     }))
 }

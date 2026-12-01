@@ -724,6 +724,18 @@ it("a later publication with an older commit cannot restore a retired reminder",
     reminderTarget: target,
     reminderObservation: "9007199254740992",
   };
+  const newerTarget = { ...late, reminderUpdateAt: 124 };
+  const oldTarget = { ...unavailable, reminderUpdateAt: 123 };
+  for (const [first, second] of [
+    [oldTarget, newerTarget],
+    [newerTarget, oldTarget],
+  ]) {
+    expect(mergePostObservation(first, second, "refresh")).toMatchObject({
+      reminderTarget: target,
+      reminderUpdateAt: 124,
+      reminderObservation: late.reminderObservation,
+    });
+  }
   const preserved = mergePostObservation(unavailable, late, "refresh");
   expect(preserved).toMatchObject({
     updateAt: 124,

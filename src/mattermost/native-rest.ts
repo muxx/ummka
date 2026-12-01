@@ -914,7 +914,20 @@ export async function openAccountRestConnection(
           read.publish([id], () => profile, profile ? "saved" : "exact");
         }
       }
-      return { profiles, usernames };
+      const visible = Object.entries(profiles).filter(([, p]) =>
+        read.canReadSaved(p),
+      );
+      if (visible.length === Object.keys(profiles).length)
+        return { profiles, usernames };
+      const accepted = Object.fromEntries(visible);
+      return {
+        profiles: accepted,
+        usernames: Object.fromEntries(
+          Object.entries(usernames).filter(([, id]) =>
+            Object.hasOwn(accepted, id),
+          ),
+        ),
+      };
     } finally {
       read.stop();
     }
@@ -1441,6 +1454,7 @@ export async function openAccountRestConnection(
                 ...(post.type === "reminder" && {
                   reminderTarget: accepted.reminderTarget,
                   reminderObservation: accepted.reminderObservation,
+                  reminderUpdateAt: accepted.reminderUpdateAt,
                 }),
               },
             };
