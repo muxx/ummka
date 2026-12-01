@@ -466,6 +466,7 @@ function PublishedIntegrationCard({
   locale: Locale;
   images: ReturnType<typeof useVisibleCardImages>;
 }) {
+  const navigation = useContext(PublishedLinkNavigation);
   const pretext = card.pretext?.trim()
     ? publishedPostDocument({ message: card.pretext })
     : [];
@@ -522,7 +523,12 @@ function PublishedIntegrationCard({
       data-published-card-framed={framed ? "" : undefined}
       ref={(node) => {
         if (node)
-          registerPublishedCard(node, card, hasIntroduction ? pretext : []);
+          registerPublishedCard(
+            node,
+            card,
+            hasIntroduction ? pretext : [],
+            navigation?.serverUrl,
+          );
       }}
     >
       {hasIntroduction && (

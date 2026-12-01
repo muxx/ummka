@@ -3,6 +3,10 @@ import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
+import {
+  publishedLinkHref,
+  type publishedLinkTarget,
+} from "./published-link-target.ts";
 import type { PublishedBlock } from "./published-post-document.ts";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { measureTimeline, type TimelinePlace } from "./timeline-viewport.ts";
@@ -63,7 +67,11 @@ type CardLinkOrigin = {
   ordered?: { version: string; position: number; signatures: string[] };
 };
 
-type RenderedCard = { card: IntegrationCard; introduction: PublishedBlock[] };
+type RenderedCard = {
+  card: IntegrationCard;
+  introduction: PublishedBlock[];
+  serverUrl?: string;
+};
 const renderedCards = new WeakMap<HTMLElement, RenderedCard>();
 const cardOriginSelector = "[data-published-card-origin]";
 
@@ -71,26 +79,37 @@ export function registerPublishedCard(
   node: HTMLElement,
   card: IntegrationCard,
   introduction: PublishedBlock[],
+  serverUrl?: string,
 ) {
-  renderedCards.set(node, { card, introduction });
+  renderedCards.set(node, { card, introduction, serverUrl });
 }
 
-function cardSignature({ card, introduction }: RenderedCard) {
-  return JSON.stringify([
-    card.title?.trim(),
-    card.authorName?.trim(),
-    card.titleLink,
-    card.authorLink,
-    card.color,
-    introduction,
-    card.text,
-    card.fields.map((field) => [field.title, field.value, field.short]),
-    card.footer,
-    card.image?.url,
-    card.thumbnail?.url,
-    card.authorIcon?.url,
-    card.footerIcon?.url,
-  ]);
+function cardSignature({ card, introduction, serverUrl }: RenderedCard) {
+  return JSON.stringify(
+    [
+      card.title?.trim(),
+      card.authorName?.trim(),
+      card.titleLink,
+      card.authorLink,
+      card.color,
+      introduction,
+      card.text,
+      card.fields.map((field) => [field.title, field.value, field.short]),
+      card.footer?.trim() || null,
+      card.image?.url,
+      card.thumbnail?.url,
+      card.authorIcon?.url,
+      card.footerIcon?.url,
+    ],
+    (key, value: unknown) =>
+      // Every target in the parsed introduction uses the shared Markdown destination type.
+      key === "target"
+        ? publishedLinkHref(
+            value as ReturnType<typeof publishedLinkTarget>,
+            serverUrl,
+          )
+        : value,
+  );
 }
 
 function cardNodes(row: HTMLElement) {
