@@ -130,6 +130,68 @@ test("an omitted alias stays interactive until a confirmed rename or a replaceme
   );
 });
 
+test.each(["renamed", "refused"])(
+  "an omission does not reuse an older duplicate after the signed owner was %s",
+  async (change) => {
+    const connection = account();
+    const old = { ...member, id: "h".repeat(26) };
+    const latest =
+      change === "renamed" ? { ...member, username: "renamed" } : undefined;
+    let replaced = false;
+    const omit = deferred<(typeof member)[]>();
+    const saved = deferred<void>();
+    connection.readSavedProfiles.mockImplementation(async ({ ids }) => {
+      if (replaced) {
+        await saved.promise;
+        return {
+          profiles: {
+            [old.id]: old,
+            ...(latest && ids.includes(member.id) && { [member.id]: latest }),
+          },
+          usernames: { member: old.id },
+        };
+      }
+      return {
+        profiles: ids.includes(member.id) ? { [member.id]: member } : {},
+        usernames: {},
+      };
+    });
+    connection.profileReads
+      .mockResolvedValueOnce([member])
+      .mockReturnValueOnce(omit.promise);
+    const view = renderHook(
+      ({ online, visible }) =>
+        useWorkspaceProfiles(
+          connection,
+          {
+            ids: [],
+            usernames: [],
+            mentions: visible ? [member.username] : [],
+          },
+          online,
+          sessionIssue,
+        ),
+      { initialProps: { online: true, visible: true } },
+    );
+    await waitFor(() =>
+      expect(view.result.current.mentionUsernames).toEqual({
+        member: member.id,
+      }),
+    );
+    view.rerender({ online: false, visible: false });
+    view.rerender({ online: true, visible: true });
+    await waitFor(() =>
+      expect(connection.profileReads).toHaveBeenCalledTimes(2),
+    );
+    replaced = true;
+    await act(async () => omit.resolve([]));
+    expect(view.result.current.mentionUsernames).toEqual({});
+    await act(async () => saved.resolve());
+    expect(view.result.current.mentionUsernames).toEqual({});
+    expect(connection.profileReads).toHaveBeenCalledTimes(2);
+  },
+);
+
 test("a late signed username result cannot appear under another account", async () => {
   const first = account();
   const second = account();

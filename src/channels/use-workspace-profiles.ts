@@ -22,8 +22,10 @@ type ProfileConnection = Pick<
   "lifetime" | "readSavedProfiles" | "refreshSavedProfiles"
 >;
 type ProfileQuery = VisibleProfileQuery & { mentions?: readonly string[] };
-const refusedAlias = Symbol("refused alias");
-type AliasObservation = string | null | typeof refusedAlias;
+type AliasObservation = {
+  outcome: "matched" | "omitted" | "refused";
+  id?: string;
+};
 export function useWorkspaceProfiles(
   connection: ProfileConnection,
   query: ProfileQuery,
@@ -61,19 +63,20 @@ export function useWorkspaceProfiles(
       result?.cycle.connection === connection
         ? result.aliases.filter(({ id, username }) => {
             const known = result.observed.get(username);
+            const eligible =
+              known?.outcome !== "refused" && (!known?.id || known.id === id);
             if (mentionNames.has(username)) {
-              // A completed batch can omit a previously confirmed alias
-              // without revoking it. An in-flight lookup cannot open it.
-              const verified = online
-                ? result.cycle === cycle &&
-                  result.confirmed.has(username) &&
-                  (known === id || known === null)
-                : known === id || known === null || known === undefined;
+              // A batch can omit a previously confirmed owner. An in-flight
+              // lookup still cannot authorize a reopened online mention.
+              const verified =
+                eligible &&
+                (!online ||
+                  (result.cycle === cycle && result.confirmed.has(username)));
               if (verified) mentionAliases.add(username);
             }
             return (
               mentionAliases.has(username) ||
-              (labelNames.has(username) && known !== refusedAlias)
+              (labelNames.has(username) && eligible)
             );
           })
         : [];
@@ -143,11 +146,7 @@ export function useWorkspaceProfiles(
             mentions: new Set<string>(),
             observed:
               previous?.connection === connection
-                ? new Map(
-                    [...previous.observed].filter(
-                      ([, value]) => !online || typeof value !== "string",
-                    ),
-                  )
+                ? new Map(previous.observed)
                 : new Map<string, AliasObservation>(),
           };
     checked.current = seen;
@@ -170,8 +169,8 @@ export function useWorkspaceProfiles(
 
     function readSavedProfiles(visibleIds: readonly string[]) {
       const confirmedIds = usernames.flatMap((name) => {
-        const match = seen.observed.get(name);
-        return typeof match === "string" ? [match] : [];
+        const id = seen.observed.get(name)?.id;
+        return id ? [id] : [];
       });
       return connection.readSavedProfiles({
         ids: [...new Set([...visibleIds, ...confirmedIds])],
@@ -181,13 +180,13 @@ export function useWorkspaceProfiles(
 
     function publishNames(rows: SavedProfiles) {
       const aliases = usernames.flatMap((name) => {
-        // A signed match names the current owner even if older SQLite rows
-        // still share the username. An omission needs an unambiguous lookup.
+        // SQLite can retain multiple rows with the same name. An omission can
+        // confirm neither a replacement nor the loss of the known owner.
         const match = seen.observed.get(name);
-        if (match === refusedAlias) return [];
-        const id = typeof match === "string" ? match : rows.usernames[name];
+        if (match?.outcome === "refused") return [];
+        const id = match?.id ?? rows.usernames[name];
         const profile = rows.profiles[id];
-        return profile?.username === name ? [profile] : [];
+        return profile?.username === name && !profile.deleteAt ? [profile] : [];
       });
       setResult({ ...observation(), aliases });
     }
@@ -215,29 +214,25 @@ export function useWorkspaceProfiles(
       if (!missing.ids.length && !missing.usernames.length) return;
       stage = "network";
       let observedAliases = false;
-      function publishObservations() {
-        const signed = observation();
-        setResult((prior) => ({
-          ...signed,
-          aliases: prior?.cycle.connection === connection ? prior.aliases : [],
-        }));
-      }
       const rememberAliases: ObserveProfileAliases = (batch) => {
         if (signal.aborted) return;
         observedAliases = true;
         for (const [name, id] of batch) {
           seen.names.add(name);
           if (mentionNames.has(name)) seen.mentions.add(name);
+          const previous = seen.observed.get(name);
           seen.observed.delete(name);
-          seen.observed.set(name, id);
+          seen.observed.set(name, {
+            outcome: id === null ? "omitted" : "matched",
+            id: id ?? previous?.id,
+          });
         }
-        // Retain recent negative confirmations across reopening and network changes.
+        // Retain recent signed observations across reopening and reconnecting.
         for (const name of seen.observed.keys()) {
           if (seen.observed.size <= 384) break;
           if (!names.has(name)) seen.observed.delete(name);
         }
       };
-      let refusedAliases = false;
       let returned: Map<string, ChannelProfile> | undefined;
       try {
         const refreshed = missing.usernames.length
@@ -266,12 +261,17 @@ export function useWorkspaceProfiles(
           if (error.ids.length)
             setRefusal({ cycle, keys, ids: new Set(error.ids) });
           for (const name of error.usernames)
-            seen.observed.set(name, refusedAlias);
-          refusedAliases = error.usernames.length > 0;
+            seen.observed.set(name, { outcome: "refused" });
+          if (error.usernames.length) {
+            setResult((prior) => ({
+              ...observation(),
+              confirmed: prior?.cycle === cycle ? prior.confirmed : new Set(),
+              aliases:
+                prior?.cycle.connection === connection ? prior.aliases : [],
+            }));
+          }
         }
       }
-      // Publish once per refresh so successive batches do not restart group lookups.
-      if (observedAliases || refusedAliases) publishObservations();
       if (!returned && !observedAliases) return;
       stage = "storage";
       const rows = await readSavedProfiles(ids);
@@ -352,7 +352,7 @@ export function useWorkspaceProfiles(
             [...mentionNames].filter(
               (name) =>
                 result.confirmed.has(name) &&
-                result.observed.get(name) === null &&
+                result.observed.get(name)?.outcome === "omitted" &&
                 !claimedMentions.has(name),
             ),
           )
