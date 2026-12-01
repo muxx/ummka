@@ -59,18 +59,30 @@ export async function checkFullscreenChrome(
           )
             throw Error("The fullscreen lockup did not paint at 74 × 22");
         }
-        if (
-          document.activeElement !== search ||
-          Math.abs(readingOffset() - offset) > 1
-        )
-          throw Error(
-            `Fullscreen changed Search focus or the reading line (${offset} → ${readingOffset()})`,
-          );
         return state.revision;
       },
       { container: host, timeout: 8500 },
     );
-  const missingKeys: string[] = [];
+  const failures: string[] = [];
+  async function readingGeometry(label: string) {
+    try {
+      await waitFor(
+        () => {
+          if (
+            document.activeElement !== search ||
+            Math.abs(readingOffset() - offset) > 1
+          )
+            throw Error("Search or reading line is still settling");
+        },
+        { container: host, timeout: 2000 },
+      );
+    } catch {
+      failures.push(
+        `${label} reading=${offset}→${readingOffset()} scroll=${originalScroll}→${pane.scrollTop} document.hasFocus=${document.hasFocus()} search=${document.activeElement === search}`,
+      );
+      await fixtureStep(`fullscreen-reading-changed-${label}`, async () => {});
+    }
+  }
   async function physicalKeyboard(label: string) {
     await fixtureStep(`fullscreen-key-${label}`, async () => {
       const native = await invoke("check_system_post_window", {
@@ -101,7 +113,7 @@ export async function checkFullscreenChrome(
           const after = await invoke("check_system_post_window", {
             prepare: false,
           });
-          missingKeys.push(
+          failures.push(
             `${label} AppKit before=${JSON.stringify(native)} after=${JSON.stringify(after)} document.hasFocus=${document.hasFocus()}`,
           );
           await fixtureStep(`fullscreen-key-missing-${label}`, async () => {});
@@ -118,6 +130,7 @@ export async function checkFullscreenChrome(
     search.focus({ preventScroll: true });
     let revision = await visual("windowed");
     await physicalKeyboard("initial");
+    await readingGeometry("initial");
     for (const theme of ["light", "dark"] as const) {
       applyPalette(html, theme, resolvePalette(theme));
       const transition = async (
@@ -131,6 +144,7 @@ export async function checkFullscreenChrome(
           if (next <= revision) throw Error(`AppKit did not publish ${mode}`);
           revision = next;
           await physicalKeyboard(`${label}-${theme}`);
+          await readingGeometry(`${label}-${theme}`);
         });
       };
       await transition("enter", "fullscreen", () => window.setFullscreen(true));
@@ -140,20 +154,18 @@ export async function checkFullscreenChrome(
         pointer("fullscreen-pointer-reveal"),
       );
       if (searchBox() !== layout || pane.scrollTop !== fullscreenScroll)
-        throw Error("System buttons moved Search or changed scroll");
+        failures.push(`reveal-${theme} system buttons moved Search or scroll`);
       await transition("hide", "fullscreen", () =>
         pointer("fullscreen-pointer-hide"),
       );
       if (searchBox() !== layout || pane.scrollTop !== fullscreenScroll)
-        throw Error("Hiding the system buttons moved Search or changed scroll");
+        failures.push(`hide-${theme} system buttons moved Search or scroll`);
       await transition("exit", "windowed", () => window.setFullscreen(false));
       if (Math.abs(pane.scrollTop - originalScroll) > 1)
-        throw Error("Fullscreen exit changed the windowed scroll position");
+        failures.push(`exit-${theme} changed the windowed scroll position`);
     }
-    if (missingKeys.length)
-      throw Error(
-        `Trusted keys did not reach Search: ${missingKeys.join(" | ")}`,
-      );
+    if (failures.length)
+      throw Error(`Fullscreen diagnostics: ${failures.join(" | ")}`);
   } finally {
     try {
       if (await window.isFullscreen()) await window.setFullscreen(false);
