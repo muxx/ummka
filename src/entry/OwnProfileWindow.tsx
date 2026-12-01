@@ -169,9 +169,12 @@ export function OwnProfileWindow({
             userId,
           );
           setLatest(
-            current || !accepted
-              ? cachedProfile(current ?? undefined, userId)
-              : { username: next.username ?? known.username, values },
+            accepted
+              ? {
+                  username: next.username ?? known.username,
+                  values: { ...values, ...receipt.laterValues() },
+                }
+              : cachedProfile(current ?? undefined, userId),
           );
           setConfirmed(accepted);
           returnToProfile();
