@@ -424,6 +424,18 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
           post,
           isRoot ? { mentions: JSON.stringify([member]) } : {},
         );
+      } else if (op === "background-root-edited") {
+        assert(socket);
+        assert.deepEqual(socketConnects, [0]);
+        const root = rows.get(one);
+        assert(root);
+        root.message = root.message.replace(
+          "while minimized.",
+          "while minimized and updated.",
+        );
+        root.update_at++;
+        root.edit_at = root.update_at;
+        emit("post_edited", root);
       } else if (op === "background-hidden-applied") {
         assert(socket);
         assert.deepEqual(socketConnects, [0]);
@@ -601,10 +613,10 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         }
         if (scenario === "background") {
           assert(socket);
-          assert.deepEqual(socketConnects, [0, 3]);
+          assert.deepEqual(socketConnects, [0, 4]);
           assert.equal(resumed, 1);
           assert.equal(backgroundEditReads, 1);
-          console.log("Signed background checkpoint resumed at sequence 3");
+          console.log("Signed background checkpoint resumed at sequence 4");
         }
         completed.push(scenario);
         console.log("Open channel event fixture verified", completed.at(-1));
@@ -883,7 +895,11 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
       const post = rows.get(path.slice("posts/".length));
       if (path.startsWith("posts/") && post) {
         if (post.id === one) exactReads++;
-        if (scenario === "background" && post.id === one && post.edit_at > 0)
+        if (
+          scenario === "background" &&
+          post.id === one &&
+          post.message.startsWith("Offline edit received")
+        )
           backgroundEditReads++;
         return send(post);
       }

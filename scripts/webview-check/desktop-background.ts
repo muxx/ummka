@@ -30,7 +30,13 @@ export async function checkDesktopBackground(
   const notice = /^Mention received while minimized/;
   const first = await minimized(async () => {
     await control("background-root");
-    const first = await room.findByText(notice, {}, options);
+    await room.findByText(notice, {}, options);
+    await control("background-root-edited");
+    const first = await room.findByText(
+      /^Mention received while minimized and updated/,
+      {},
+      options,
+    );
     await waitForNativeMinimize(native, true);
     return first;
   });
