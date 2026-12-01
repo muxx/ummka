@@ -41,14 +41,15 @@ pub(crate) fn measure(label: &'static str) -> Option<Command> {
 impl Drop for Command {
     fn drop(&mut self) {
         let end = Instant::now();
-        if let Some(trace) = TRACE.lock().unwrap().as_mut() {
-            if trace.origin == self.origin && trace.samples.len() < 128 {
-                trace.samples.push((
-                    self.label,
-                    self.start.duration_since(self.origin).as_millis(),
-                    end.duration_since(self.origin).as_millis(),
-                ));
-            }
+        if let Some(trace) = TRACE.lock().unwrap().as_mut()
+            && trace.origin == self.origin
+            && trace.samples.len() < 128
+        {
+            trace.samples.push((
+                self.label,
+                self.start.duration_since(self.origin).as_millis(),
+                end.duration_since(self.origin).as_millis(),
+            ));
         }
     }
 }
