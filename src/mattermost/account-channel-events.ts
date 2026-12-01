@@ -7,7 +7,6 @@ export type PostNotificationMetadata = {
   senderName?: string;
   image?: boolean;
   otherFile?: boolean;
-  overrideUsername?: string;
 };
 
 export type ChannelPostChange = {

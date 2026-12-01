@@ -24,27 +24,30 @@ export function windowEventsFixture() {
     id = seq,
     detail: Record<string, unknown> = {},
     recipient?: string,
-    props?: Record<string, unknown>,
-  ) =>
-    eventTextFrame(
+    props?: Record<string, unknown> | string,
+  ) => {
+    const body = JSON.stringify({
+      channel_id: channel,
+      id: String(id).padStart(26, "0"),
+      root_id: "",
+      delete_at: 0,
+      message: "fixture private content",
+      file_ids: ["f".repeat(26)],
+      props: typeof props === "string" ? undefined : props,
+    });
+    return eventTextFrame(
       JSON.stringify({
         event,
         seq,
         broadcast: { channel_id: channel, user_id: recipient },
         data: {
-          post: JSON.stringify({
-            channel_id: channel,
-            id: String(id).padStart(26, "0"),
-            root_id: "",
-            delete_at: 0,
-            message: "fixture private content",
-            file_ids: ["f".repeat(26)],
-            props,
-          }),
+          post:
+            typeof props === "string" ? `${body.slice(0, -1)},${props}}` : body,
           ...detail,
         },
       }),
     );
+  };
   return {
     upgrade(req: IncomingMessage, socket: Duplex) {
       const url = new URL(req.url ?? "/", "https://localhost");
@@ -95,15 +98,22 @@ export function windowEventsFixture() {
             ),
             post(3, "post_edited", 2, { sender_name: "ignored edit" }),
             post(4, "post_deleted", 2, { image: "true" }),
-            post(5, "posted", 5, {
-              mentions: JSON.stringify(["Abc01234567890123456789012"]),
-              followers: JSON.stringify(["p".repeat(26)]),
-              channel_type: "invalid",
-              channel_display_name: "Untrusted partial fields",
-              sender_name: 17,
-              image: "true",
-              otherFile: false,
-            }),
+            post(
+              5,
+              "posted",
+              5,
+              {
+                mentions: JSON.stringify(["Abc01234567890123456789012"]),
+                followers: JSON.stringify(["p".repeat(26)]),
+                channel_type: "invalid",
+                channel_display_name: "Untrusted partial fields",
+                sender_name: 17,
+                image: "true",
+                otherFile: false,
+              },
+              undefined,
+              '"props":false,"props":[1]',
+            ),
             post(6, "posted", 6),
             post(7, "posted", 7, { sender_name: "@other" }, "p".repeat(26)),
             ...[

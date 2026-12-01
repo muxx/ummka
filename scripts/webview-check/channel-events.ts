@@ -26,7 +26,6 @@ const expectedReplay: {
       channelKind: "O",
       channelDisplayName: "Releases",
       senderName: "Build Bot",
-      overrideUsername: "Build Bot",
     },
   },
   { kind: "edited", id: 2 },

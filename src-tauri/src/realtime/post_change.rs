@@ -1,7 +1,7 @@
 use super::{EventConnectionError, ServerEvent, StreamError};
 use crate::rest::is_mattermost_id;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, value::RawValue};
+use serde_json::Value;
 
 /// An authenticated invalidation of published history. Carries no server-controlled diagnostics.
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -36,8 +36,6 @@ pub struct PostNotificationMetadata {
     image: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     other_file: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    override_username: Option<String>,
 }
 
 fn file_flag(value: Option<&Value>) -> Option<bool> {
@@ -76,23 +74,6 @@ struct Address {
     root_id: String,
     #[serde(default, rename = "type")]
     post_type: String,
-    #[serde(default)]
-    props: Option<Box<RawValue>>,
-}
-
-fn webhook_name(raw: &RawValue) -> Option<String> {
-    #[derive(Deserialize)]
-    struct WebhookProps {
-        from_webhook: String,
-        override_username: String,
-    }
-
-    let raw = raw.get();
-    if !raw.trim_start().starts_with('{') {
-        return None;
-    }
-    let props: WebhookProps = serde_json::from_str(raw).ok()?;
-    (props.from_webhook == "true").then_some(props.override_username)
 }
 
 fn malformed() -> EventConnectionError {
@@ -100,7 +81,7 @@ fn malformed() -> EventConnectionError {
 }
 
 impl ServerEvent {
-    fn post_notification_metadata(&self, props: Option<&RawValue>) -> PostNotificationMetadata {
+    fn post_notification_metadata(&self) -> PostNotificationMetadata {
         let text = |key| self.data.get(key).and_then(Value::as_str);
         PostNotificationMetadata {
             channel_kind: text("channel_type")
@@ -110,7 +91,6 @@ impl ServerEvent {
             sender_name: text("sender_name").map(str::to_owned),
             image: file_flag(self.data.get("image")),
             other_file: file_flag(self.data.get("otherFile")),
-            override_username: props.and_then(webhook_name),
         }
     }
 
@@ -157,7 +137,7 @@ impl ServerEvent {
                 mentioned: includes_account(self.data.get("mentions"), account_user),
                 following: includes_account(self.data.get("followers"), account_user),
             }),
-            notification: created.then(|| self.post_notification_metadata(post.props.as_deref())),
+            notification: created.then(|| self.post_notification_metadata()),
         }))
     }
 }
@@ -282,8 +262,7 @@ mod tests {
                 json!({"kind":"created","channelId":CHANNEL,"postId":POST,"rootId":ROOT,
                 "audience":{"mentioned":false,"following":false},
                 "notification":{"channelKind":kind,"channelDisplayName":display_name,
-                "senderName":"@author","image":true,"otherFile":true,
-                "overrideUsername":"Build Bot"}})
+                "senderName":"@author","image":true,"otherFile":true}})
             );
             assert!(e.channel_post_change(ROOT).unwrap().is_none());
         }
@@ -321,6 +300,41 @@ mod tests {
         }
     }
 
+    fn assert_display_independent_of_props(props: &str) {
+        let post = format!(r#"{{"id":"{POST}","channel_id":"{CHANNEL}",{props}}}"#);
+        let mut event = frame("posted", Value::Null, json!({"channel_id":CHANNEL}));
+        event.data.insert("post".into(), json!(post));
+        event.data.insert("sender_name".into(), json!("Build Bot"));
+        event.data.insert("image".into(), json!("true"));
+        event
+            .data
+            .insert("mentions".into(), json!(json!([USER]).to_string()));
+        let value = serde_json::to_value(event.channel_post_change(USER).unwrap()).unwrap();
+        assert_eq!(value["postId"], POST);
+        assert_eq!(
+            value["audience"],
+            json!({"mentioned":true,"following":false})
+        );
+        assert_eq!(
+            value["notification"],
+            json!({"senderName":"Build Bot","image":true,"otherFile":false})
+        );
+    }
+
+    #[test]
+    fn signed_display_fields_do_not_establish_webhook_authority() {
+        assert_display_independent_of_props(
+            r#""props":{"from_webhook":"true","override_username":"Build Bot"}"#,
+        );
+    }
+
+    #[test]
+    fn duplicate_props_do_not_invalidate_a_signed_post_address() {
+        assert_display_independent_of_props(
+            r#""props":{"from_webhook":"true","override_username":"Build Bot"},"props":false"#,
+        );
+    }
+
     #[test]
     fn ignores_nested_props_outside_the_notification_contract() {
         let nested = format!("{}null{}", "[".repeat(150), "]".repeat(150));
@@ -333,7 +347,7 @@ mod tests {
         assert_eq!(value["postId"], POST);
         assert_eq!(
             value["notification"],
-            json!({"overrideUsername":"Build Bot","image":false,"otherFile":false})
+            json!({"image":false,"otherFile":false})
         );
     }
 
