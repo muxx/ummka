@@ -748,15 +748,35 @@ async function checkComposerTyping(
     edit(reply, "A fresh online edit");
     await control("typing-final");
     await control("typing-disable");
-    if (
-      !(await account.refreshWorkspaceServerPolicy()) ||
-      account.composerTyping.enabled()
-    )
-      throw Error(
-        "The signed workspace did not apply the disabled typing policy",
-      );
+    if (account.composerTyping.enabled())
+      throw Error("A held policy refresh still permits typing");
     advance();
-    edit(reply, "Editing with typing disabled");
+    edit(draft, "Writing to the channel while policy is unconfirmed");
+    edit(reply, "Writing a reply while policy is unconfirmed");
+    await control("typing-disabled-release");
+    await waitFor(async () => {
+      const { server } = await account.readWorkspaceSettings();
+      if (
+        server?.nameFormat !== "full_name" ||
+        account.composerTyping.enabled()
+      )
+        throw Error("The signed replacement policy was not stored as disabled");
+    });
+    await control("typing-enable");
+    await waitFor(() => {
+      if (!account.composerTyping.enabled())
+        throw Error("The signed event did not restore enabled typing");
+    });
+    await control("typing-policy-confirmed");
+    if (
+      String(draft.value) !==
+        "Writing to the channel while policy is unconfirmed" ||
+      String(reply.value) !== "Writing a reply while policy is unconfirmed"
+    )
+      throw Error("A policy refresh altered a composer draft");
+    advance();
+    edit(draft, "New channel edit after confirmed policy");
+    await control("typing-policy-edited");
   } finally {
     if (online) Object.defineProperty(navigator, "onLine", online);
     else Reflect.deleteProperty(navigator, "onLine");

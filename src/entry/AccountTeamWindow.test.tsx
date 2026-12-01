@@ -57,7 +57,11 @@ function fixture(snapshot: JoinedTeams | null) {
     readSavedProfiles: vi
       .fn()
       .mockResolvedValue({ profiles: {}, usernames: {} }),
-    observeChannelEvents: vi.fn(async () => {}),
+    observeChannelEvents: vi.fn<
+      Awaited<
+        ReturnType<typeof openAccountRestConnection>
+      >["observeChannelEvents"]
+    >(async () => {}),
     readWorkspaceSettings: vi
       .fn()
       .mockResolvedValue({ server: null, preferences: null }),
@@ -157,6 +161,51 @@ test("opens the saved team with ordered choices before the network replies", asy
   );
   mounted.unmount();
   expect(connection.close).toHaveBeenCalledTimes(1);
+});
+
+test("live configuration changes share the account policy reader and supersede a held confirmation", async () => {
+  const connection = fixture({ teams: [first], selectedTeam: first.id });
+  const held = deferred<boolean>();
+  const fresh = deferred<boolean>();
+  connection.refreshWorkspaceServerPolicy
+    .mockReturnValueOnce(held.promise)
+    .mockReturnValueOnce(fresh.promise);
+  const mounted = render(view());
+  await screen.findByRole("button", { name: "Открыта Альфа" });
+  await waitFor(() =>
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce(),
+  );
+  const change = connection.observeChannelEvents.mock.calls[0]?.[3];
+  expect(change).toBeTypeOf("function");
+  const original = connection.refreshWorkspaceServerPolicy.mock.calls[0]?.[0];
+  await act(async () => {
+    change?.({ kind: "policyChanged", policyGeneration: 1 });
+    change?.({ kind: "policyChanged", policyGeneration: 2 });
+  });
+  expect(original?.aborted).toBe(true);
+  expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(2);
+  const pending = connection.refreshWorkspaceServerPolicy.mock.calls[1]?.[0];
+  expect(pending?.aborted).toBe(false);
+  await act(async () =>
+    change?.({ kind: "policyChanged", policyGeneration: 2 }),
+  );
+  expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(2);
+  await act(async () =>
+    change?.({ kind: "policyChanged", policyGeneration: 3 }),
+  );
+  expect(pending?.aborted).toBe(true);
+  expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(3);
+  await act(async () => {
+    held.resolve(true);
+    fresh.resolve(true);
+  });
+  expect(connection.observeChannelEvents).toHaveBeenCalledOnce();
+  expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(3);
+  await act(async () => {
+    change?.({ kind: "policyChanged", policyGeneration: 4 });
+    mounted.unmount();
+  });
+  expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(3);
 });
 
 test("explains an offline cold cache and retries the same account", async () => {

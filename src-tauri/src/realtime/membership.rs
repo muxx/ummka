@@ -30,14 +30,15 @@ fn optional_id<'a>(
 }
 
 impl ServerEvent {
-    pub(crate) fn guests_deactivated(&self) -> Result<bool, StreamError> {
-        if self.name != "guests_deactivated" {
-            return Ok(false);
-        }
-        // Both supported servers publish one installation-wide notice.
+    pub(super) fn installation_broadcast(&self) -> Result<bool, StreamError> {
         Ok(optional_id(&self.broadcast, "user_id")?.is_none()
             && optional_id(&self.broadcast, "team_id")?.is_none()
             && optional_id(&self.broadcast, "channel_id")?.is_none())
+    }
+
+    pub(crate) fn guests_deactivated(&self) -> Result<bool, StreamError> {
+        // Both supported servers publish one installation-wide notice.
+        Ok(self.name == "guests_deactivated" && self.installation_broadcast()?)
     }
 
     pub(crate) fn departed_team(

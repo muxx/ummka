@@ -3,6 +3,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
 } from "react";
@@ -38,6 +39,7 @@ export const ChannelEventTargetContext = createContext<{
 export function useAccountPostObserver(
   account: WorkspaceConnection | null,
   sessionIssue: (issue: "session" | "unauthorized") => void,
+  onPolicyChanged?: () => void,
 ) {
   const active = useRef<OpenEventTarget | null>(null);
   const [scheduledPosts] = useState(() =>
@@ -46,11 +48,14 @@ export function useAccountPostObserver(
   const [workingDrafts] = useState(() => createWorkingDraftList(sessionIssue));
   const resume = useRef<(() => void) | null>(null);
   const retry = useCallback(() => resume.current?.(), []);
+  const refreshPolicy = useEffectEvent(() => onPolicyChanged?.());
   useEffect(() => {
     if (!account) return;
     const owner = new AbortController();
     const current = account;
     const audience = liveChannelAudience(current);
+    let policyQueued = false;
+    let policyGeneration = 0;
     async function apply(notice: ChannelEventNotice, delivery: AbortSignal) {
       owner.signal.throwIfAborted();
       delivery.throwIfAborted();
@@ -136,6 +141,18 @@ export function useAccountPostObserver(
                 break;
               case "readingPaused":
                 audience.pauseReading();
+                break;
+              case "policyChanged":
+                if (change.policyGeneration <= policyGeneration) break;
+                policyGeneration = change.policyGeneration;
+                if (!policyQueued) {
+                  policyQueued = true;
+                  queueMicrotask(() => {
+                    policyQueued = false;
+                    if (!owner.signal.aborted && !current.lifetime.aborted)
+                      refreshPolicy();
+                  });
+                }
                 break;
             }
           },

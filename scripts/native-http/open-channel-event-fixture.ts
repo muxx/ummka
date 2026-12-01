@@ -96,6 +96,10 @@ export function openChannelEventFixture() {
     holdTypingStats = false,
     typingEnabled = true;
   let releaseTypingStats: (() => void) | undefined;
+  let typingConfigReads = 0;
+  let configReadsBeforeChange = 0;
+  let holdTypingConfig = false;
+  let releaseTypingConfig: (() => void) | undefined;
   const emojiRequests: string[] = [];
   let emojiReady = false;
   const expectedEmojiRequests = [
@@ -126,6 +130,20 @@ export function openChannelEventFixture() {
       ),
     );
     socket?.write(frames[frames.length - 1]);
+  }
+  function typingPolicyChanged(enabled: boolean) {
+    assert(socket);
+    typingEnabled = enabled;
+    const change = eventTextFrame(
+      JSON.stringify({
+        event: "config_changed",
+        seq: ++seq,
+        data: { config: { EnableUserTypingMessages: String(enabled) } },
+        broadcast: { user_id: "", team_id: "", channel_id: "" },
+      }),
+    );
+    frames.push(change);
+    socket.write(change);
   }
   function remove(post: ReturnType<typeof row>) {
     removedAt.set(post.id, post.create_at);
@@ -578,7 +596,36 @@ export function openChannelEventFixture() {
           JSON.stringify({ typingActions, typingReads, typingConnections }),
         );
       } else if (op === "typing-disable") {
-        typingEnabled = false;
+        configReadsBeforeChange = typingConfigReads;
+        holdTypingConfig = true;
+        typingPolicyChanged(false);
+        await until(
+          () => Boolean(releaseTypingConfig),
+          "Configuration event did not start a signed policy refresh",
+        );
+        assert.equal(typingConfigReads, configReadsBeforeChange + 1);
+      } else if (op === "typing-disabled-release") {
+        assert(releaseTypingConfig);
+        assert.deepEqual(typingActions, finalTypingActions);
+        assert.equal(typingConfigReads, configReadsBeforeChange + 1);
+        releaseTypingConfig();
+        releaseTypingConfig = undefined;
+      } else if (op === "typing-enable") {
+        assert.deepEqual(typingActions, finalTypingActions);
+        typingPolicyChanged(true);
+      } else if (op === "typing-policy-confirmed") {
+        assert.equal(typingConfigReads, configReadsBeforeChange + 2);
+        assert.equal(typingConnections, 2);
+        assert.deepEqual(typingActions, finalTypingActions);
+      } else if (op === "typing-policy-edited") {
+        await until(
+          () => typingActions.length > finalTypingActions.length,
+          "An edit after fresh signed enablement did not send typing",
+        );
+        assert.deepEqual(typingActions, [...finalTypingActions, ""]);
+        console.log(
+          "Signed live typing policy verified one refresh per change",
+        );
       } else if (op === "emoji-content") {
         assert.equal(scenario, "emoji");
         assert(
@@ -837,7 +884,7 @@ export function openChannelEventFixture() {
           "A deleted reply draft reached POST /posts",
         );
         if (scenario === "typing")
-          assert.deepEqual(typingActions, finalTypingActions);
+          assert.deepEqual(typingActions, [...finalTypingActions, ""]);
         if (scenario === "emoji") {
           assert.deepEqual([...emojiRequests].sort(), expectedEmojiRequests);
           console.log(
@@ -973,10 +1020,13 @@ export function openChannelEventFixture() {
             },
           ],
         });
-      if (path === "config/client")
-        return send({
+      if (path === "config/client") {
+        assert.equal(req.method, "GET");
+        if (scenario === "typing") typingConfigReads++;
+        const config = {
           CollapsedThreads: collapsed ? "always_on" : "disabled",
-          TeammateNameDisplay: "username",
+          TeammateNameDisplay:
+            scenario === "typing" && !typingEnabled ? "full_name" : "username",
           EnableUserStatuses: "false",
           WebsocketURL: "",
           WebsocketSecurePort: "443",
@@ -985,7 +1035,14 @@ export function openChannelEventFixture() {
             TimeBetweenUserTypingUpdatesMilliseconds: "3000",
             MaxNotificationsPerChannel: "3",
           }),
-        });
+        };
+        if (scenario === "typing" && holdTypingConfig) {
+          holdTypingConfig = false;
+          releaseTypingConfig = () => send(config);
+          return true;
+        }
+        return send(config);
+      }
       if (scenario === "typing" && path === `channels/${channel}/stats`) {
         assert.equal(req.method, "GET");
         assert.equal(url.search, "?exclude_files_count=true");

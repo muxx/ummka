@@ -25,11 +25,14 @@ export type ChannelReactionNotice = {
   addresses: PostReactionAddress[];
 };
 
-type ChannelAudienceChange =
+type MembershipAudienceChange =
   | { kind: "membership"; channelId: string; own?: "joined" | "left" }
   | { kind: "teamDeparture"; teamId: string; own: boolean }
   | { kind: "readingPaused" }
   | { kind: "activeMembersChanged" };
+type ChannelAudienceChange =
+  | MembershipAudienceChange
+  | { kind: "policyChanged"; policyGeneration: number };
 
 export type ChannelEventNotice =
   | ChannelHistoryNotice
@@ -73,13 +76,19 @@ type Packet =
       notice: ChannelEventNotice;
     }
   | { kind: "cancel"; receipt: string }
-  | { kind: "socket"; generation: number; socket: string | null }
+  | {
+      kind: "socket";
+      generation: number;
+      socket: string | null;
+      policyGeneration?: number;
+    }
   | {
       kind: "audience";
       generation: number;
       socket: string;
       revision: number;
-      change: ChannelAudienceChange;
+      change: MembershipAudienceChange | { kind: "policyChanged" };
+      policyGeneration?: number;
     };
 type Apply = (
   notice: ChannelEventNotice,
@@ -161,6 +170,18 @@ async function observe(
       return;
     if (packet.kind === "socket") {
       publishSocket(packet.socket);
+      try {
+        if (packet.socket !== null && packet.policyGeneration !== undefined)
+          onAudience?.(
+            {
+              kind: "policyChanged",
+              policyGeneration: packet.policyGeneration,
+            },
+            audienceRevision,
+          );
+      } catch (error) {
+        fail(error);
+      }
       return;
     }
     if (packet.kind === "audience") {
@@ -173,7 +194,17 @@ async function observe(
       // Audience invalidation cannot wait for an earlier history receipt.
       try {
         audienceRevision = packet.revision;
-        onAudience?.(packet.change, packet.revision);
+        if (packet.change.kind === "policyChanged") {
+          if (packet.policyGeneration === undefined)
+            throw new Error("Missing workspace policy generation");
+          onAudience?.(
+            {
+              kind: "policyChanged",
+              policyGeneration: packet.policyGeneration,
+            },
+            packet.revision,
+          );
+        } else onAudience?.(packet.change, packet.revision);
       } catch (error) {
         fail(error);
       }

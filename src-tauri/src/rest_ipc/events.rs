@@ -41,12 +41,16 @@ pub(crate) enum EventPacket {
     Socket {
         generation: u32,
         socket: Option<String>,
+        #[serde(rename = "policyGeneration", skip_serializing_if = "Option::is_none")]
+        policy_generation: Option<u32>,
     },
     Audience {
         generation: u32,
         socket: String,
         revision: u32,
         change: ChannelAudienceChange,
+        #[serde(rename = "policyGeneration", skip_serializing_if = "Option::is_none")]
+        policy_generation: Option<u32>,
     },
 }
 
@@ -147,17 +151,31 @@ impl Listener {
 pub(super) struct WindowEvents {
     allowed: bool,
     listener: Option<Listener>,
+    policy_generation: u32,
+    confirmed_policy_generation: u32,
 }
 
 impl WindowEvents {
-    pub(super) fn set_route(&mut self, route: &EventRoute) {
+    pub(super) fn policy_generation(&self) -> u32 {
+        self.policy_generation
+    }
+
+    pub(super) fn confirm_policy(&mut self, generation: u32, route: &EventRoute) -> bool {
+        if self.policy_generation != generation {
+            return false;
+        }
+        self.confirmed_policy_generation = generation;
         self.allowed = matches!(route, EventRoute::SameInstallation);
         if let Some(listener) = &mut self.listener {
             listener.set_running(self.allowed && listener.foreground);
         }
+        true
     }
 
     fn typing_output(&mut self, socket: &str) -> Option<&mut EventOutput> {
+        if self.unconfirmed_policy().is_some() {
+            return None;
+        }
         self.listener
             .as_mut()?
             .output
@@ -167,6 +185,11 @@ impl WindowEvents {
 
     fn current(&mut self, id: &str) -> Option<&mut Listener> {
         self.listener.as_mut().filter(|listener| listener.id == id)
+    }
+
+    fn unconfirmed_policy(&self) -> Option<u32> {
+        (self.policy_generation != self.confirmed_policy_generation)
+            .then_some(self.policy_generation)
     }
 }
 
@@ -415,6 +438,16 @@ impl WindowSink {
     fn audience_changed(&self, change: ChannelAudienceChange) -> Result<(), EventConnectionError> {
         let packet = {
             let mut window = self.owner.events.lock().unwrap();
+            let policy_generation = if matches!(change, ChannelAudienceChange::PolicyChanged)
+                && window.current(&self.observer).is_some()
+            {
+                window.policy_generation = window.policy_generation.checked_add(1).ok_or(
+                    EventConnectionError::Protocol(crate::realtime::StreamError::InvalidFrame),
+                )?;
+                Some(window.policy_generation)
+            } else {
+                None
+            };
             if let Some(listener) = window.current(&self.observer)
                 && let Some(output) = listener.output.as_mut()
             {
@@ -423,6 +456,7 @@ impl WindowSink {
                     socket: output.socket.clone(),
                     revision: output.invalidate(&change)?,
                     change,
+                    policy_generation,
                 })
             } else {
                 None
@@ -457,6 +491,7 @@ impl crate::realtime::EventConsumer for WindowSink {
         let packet = {
             let mut window = self.owner.events.lock().unwrap();
             let allowed = window.allowed;
+            let policy_generation = window.unconfirmed_policy();
             let Some(listener) = window.current(&self.observer) else {
                 return;
             };
@@ -472,6 +507,7 @@ impl crate::realtime::EventConsumer for WindowSink {
             EventPacket::Socket {
                 generation: listener.generation,
                 socket: listener.output.as_ref().map(|output| output.socket.clone()),
+                policy_generation: listener.output.as_ref().and(policy_generation),
             }
         };
         let _ = self.events.send(packet);
@@ -486,6 +522,13 @@ impl crate::realtime::EventConsumer for WindowSink {
     ) -> Result<Option<Address>, EventConnectionError> {
         if continuity == Continuity::ReplacedConnection {
             return Ok(Some(Address::Reconcile));
+        }
+        if event
+            .workspace_policy_changed()
+            .map_err(EventConnectionError::Protocol)?
+        {
+            self.audience_changed(ChannelAudienceChange::PolicyChanged)?;
+            return Ok(None);
         }
         if let Some(membership) = event
             .channel_membership(&self.account)

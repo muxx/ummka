@@ -36,6 +36,7 @@ pub(crate) enum ChannelAudienceChange {
     },
     ReadingPaused,
     ActiveMembersChanged,
+    PolicyChanged,
 }
 
 impl ChannelAudienceChange {
@@ -48,7 +49,7 @@ impl ChannelAudienceChange {
             Self::TeamDeparture {
                 team_id: changed, ..
             } => team_id == Some(changed.as_str()),
-            Self::ReadingPaused | Self::ActiveMembersChanged => true,
+            Self::ReadingPaused | Self::ActiveMembersChanged | Self::PolicyChanged => true,
         }
     }
 }

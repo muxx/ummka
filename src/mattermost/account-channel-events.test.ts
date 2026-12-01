@@ -330,6 +330,114 @@ const first: Notice = {
   targetTime: 1_817_000_123,
 };
 
+test("an obsolete signed policy cannot reopen typing on a new socket or interfere with a new account", async () => {
+  vi.spyOn(workspace, "loadWorkspaceConfiguration").mockResolvedValue({
+    server: {
+      collapsedThreads: "disabled",
+      separateUnreads: false,
+      nameFormat: "username",
+      lockNameFormat: false,
+      userStatusesEnabled: true,
+      fileUpload: { kind: "disabled" },
+    },
+    eventAddress: { url: "", securePort: "443" },
+    typing: { enabled: true, intervalMs: "0", maxMembers: "200" },
+  });
+  const receipts = deferred<"sameInstallation">();
+  const heldStore = deferred<void>();
+  const sockets = new Map<number, (packet: unknown) => void>();
+  const streams = new Map<number, () => void>();
+  const sends: number[] = [];
+  const own = "u".repeat(26);
+  let loads = 0;
+  ipc.mockImplementation(async (command, args) => {
+    const request = args as {
+      rid: number;
+      load: number;
+      userId: string;
+      events: { onmessage: (packet: unknown) => void };
+    };
+    switch (command) {
+      case "open_rest_connection":
+        return request.userId === own ? 1 : 2;
+      case "prepare_channel_observer":
+        return String(request.rid);
+      case "run_channel_observer":
+        return new Promise<void>((end) => {
+          streams.set(request.rid, end);
+          sockets.set(request.rid, request.events.onmessage);
+        });
+      case "close_channel_observer":
+        streams.get(request.rid)?.();
+        return;
+      case "close_rest_connection":
+        return;
+      case "begin_workspace_policy_load":
+        return ++loads;
+      case "store_workspace_policy":
+        if (request.load === 2) {
+          heldStore.resolve();
+          return receipts.promise;
+        }
+        return "sameInstallation";
+      case "send_channel_typing":
+        sends.push(request.rid);
+        return true;
+      default:
+        throw Error(`Unexpected IPC command ${command}`);
+    }
+  });
+  const base = "https://chat.example.test/team";
+  const controller = new AbortController();
+  const firstAccount = await openAccountRestConnection(base, own);
+  const secondAccount = await openAccountRestConnection(base, "v".repeat(26));
+  const observe = (account: typeof firstAccount) =>
+    account.observeChannelEvents(async () => {}, controller.signal);
+  const observations = [observe(firstAccount), observe(secondAccount)];
+  const socket = (name: string | null) => ({
+    kind: "socket",
+    generation: 0,
+    socket: name,
+  });
+  const location = { channelId: "c".repeat(26), rootId: "" };
+  try {
+    await vi.waitFor(() => expect(sockets.size).toBe(2));
+    await firstAccount.refreshWorkspaceServerPolicy();
+    const old = firstAccount.refreshWorkspaceServerPolicy();
+    await heldStore.promise;
+    sockets.get(1)?.(socket("one"));
+    sockets.get(1)?.(socket(null));
+    sockets.get(1)?.({ ...socket("replacement"), policyGeneration: 1 });
+    // The earlier condition was decoded during disconnect but only delivered
+    // to JavaScript on the replacement socket.
+    sockets.get(1)?.({
+      ...socket("one"),
+      kind: "audience",
+      revision: 1,
+      change: { kind: "policyChanged" },
+      policyGeneration: 1,
+    });
+    sockets.get(2)?.(socket("two"));
+    await secondAccount.refreshWorkspaceServerPolicy();
+    // The old IPC completed before the event; its reply is only arriving now.
+    receipts.resolve("sameInstallation");
+    await expect(old).resolves.toBe(false);
+    expect(firstAccount.composerTyping.enabled()).toBe(false);
+    await firstAccount.composerTyping.signal(location, 2);
+    await secondAccount.composerTyping.signal(location, 2);
+    expect(sends).toEqual([2]);
+    await firstAccount.refreshWorkspaceServerPolicy();
+    expect(firstAccount.composerTyping.enabled()).toBe(true);
+    await firstAccount.composerTyping.signal(location, 2);
+    expect(sends).toEqual([2, 1]);
+  } finally {
+    receipts.resolve("sameInstallation");
+    controller.abort();
+    await Promise.all(observations);
+    await Promise.all([firstAccount.close(), secondAccount.close()]);
+  }
+});
+
 function fixture() {
   const subscriptions = new Map<
     string,

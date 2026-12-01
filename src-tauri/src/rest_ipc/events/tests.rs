@@ -36,6 +36,7 @@ async fn fixture() -> (WindowSink, TypingSlot, Arc<Mutex<Vec<Value>>>) {
             connection_id: None,
             output: None,
         }),
+        ..WindowEvents::default()
     };
     let packets = Arc::new(Mutex::new(Vec::new()));
     let records = packets.clone();
@@ -127,6 +128,104 @@ async fn projection_revokes_only_the_pending_write_for_its_audience() {
         )
         .await;
     }
+}
+
+#[tokio::test]
+async fn configuration_invalidates_a_blocked_typing_write_before_history_advances() {
+    let (sink, typing, packets) = fixture().await;
+    let socket = packets.lock().unwrap()[0]["socket"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let before_change = sink.owner.events.lock().unwrap().policy_generation();
+    for (data, address) in [
+        (json!({"config":"false"}), json!({})),
+        (
+            json!({"config":{"EnableUserTypingMessages":"false"}}),
+            json!({"team_id":"t".repeat(26)}),
+        ),
+    ] {
+        assert!(
+            sink.project(
+                frame("config_changed", data, address),
+                Continuity::Continuing
+            )
+            .unwrap()
+            .is_none()
+        );
+    }
+    assert_eq!(
+        sink.owner.events.lock().unwrap().policy_generation(),
+        before_change
+    );
+    check_blocked_typing(
+        &typing,
+        || {
+            sink.owner
+                .events
+                .lock()
+                .unwrap()
+                .typing_output(&socket)
+                .unwrap()
+                .offer(0, "c".repeat(26), None, None)
+                .unwrap()
+        },
+        || {
+            assert!(
+                sink.project(
+                    frame(
+                        "config_changed",
+                        json!({"config":{"EnableUserTypingMessages":"false"}}),
+                        json!({"team_id":"","channel_id":"","user_id":""}),
+                    ),
+                    Continuity::Continuing,
+                )
+                .unwrap()
+                .is_none()
+            );
+        },
+        false,
+    )
+    .await;
+    {
+        let observed = packets.lock().unwrap();
+        assert_eq!(observed.len(), 2);
+        assert_eq!(observed[1]["change"], json!({"kind":"policyChanged"}));
+        assert_eq!(observed[1]["policyGeneration"], before_change + 1);
+    }
+    sink.socket(None);
+    let replacement = TypingSlot::default();
+    sink.socket(Some(&replacement));
+    let new_socket = {
+        let packets = packets.lock().unwrap();
+        let latest = packets.last().unwrap();
+        assert_eq!(latest["policyGeneration"], before_change + 1);
+        latest["socket"].as_str().unwrap().to_owned()
+    };
+    {
+        let mut state = sink.owner.events.lock().unwrap();
+        assert!(!state.confirm_policy(before_change, &EventRoute::SameInstallation));
+        assert!(state.typing_output(&new_socket).is_none());
+        let fresh = state.policy_generation();
+        assert!(state.confirm_policy(fresh, &EventRoute::SameInstallation));
+        assert!(state.typing_output(&socket).is_none());
+    }
+    check_blocked_typing(
+        &replacement,
+        || {
+            sink.owner
+                .events
+                .lock()
+                .unwrap()
+                .typing_output(&new_socket)
+                .unwrap()
+                .offer(0, "c".repeat(26), None, Some("r".repeat(26)))
+                .unwrap()
+        },
+        || {},
+        true,
+    )
+    .await;
 }
 
 #[tokio::test]

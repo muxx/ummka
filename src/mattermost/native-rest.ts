@@ -533,6 +533,7 @@ export async function openAccountRestConnection(
     });
   }
   let latestPolicyRead: symbol | undefined;
+  let policyGeneration = 0;
   let liveFileUpload: ServerPolicy["fileUpload"];
   let liveSyncedDrafts: ServerPolicy["syncedDraftsAllowed"];
   let liveOwnProfilePolicy: OwnProfilePolicy | undefined;
@@ -747,7 +748,16 @@ export async function openAccountRestConnection(
           apply,
           accountSignal(signal),
           onSocket,
-          onAudience,
+          (change) => {
+            if (change.kind === "policyChanged") {
+              if (change.policyGeneration < policyGeneration) return;
+              if (change.policyGeneration > policyGeneration) {
+                policyGeneration = change.policyGeneration;
+                liveTyping = null;
+              }
+            }
+            onAudience?.(change);
+          },
         ),
       );
     },
@@ -1745,6 +1755,7 @@ export async function openAccountRestConnection(
     ) {
       signal?.throwIfAborted();
       const read = Symbol();
+      const generation = policyGeneration;
       latestPolicyRead = read;
       liveOwnProfilePolicy = undefined;
       liveTyping = null;
@@ -1794,7 +1805,7 @@ export async function openAccountRestConnection(
           ),
         signal,
       );
-      if (!published) return false;
+      if (!published || generation !== policyGeneration) return false;
       if (!retired && latestPolicyRead === read && !signal?.aborted) {
         liveFileUpload = published.fileUpload;
         liveSyncedDrafts = published.syncedDraftsAllowed;
