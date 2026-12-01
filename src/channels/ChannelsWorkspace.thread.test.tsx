@@ -7116,7 +7116,7 @@ test("an off-screen unread jump follows committed order after a partial overlap 
   expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(
     firstInDatabase,
   );
-  expect(document.activeElement).toBe(firstInDatabase);
+  await waitFor(() => expect(document.activeElement).toBe(firstInDatabase));
   expect(pane.contains(firstInDatabase)).toBe(true);
   expect(
     account.readChannelWindow.mock.calls.filter(
