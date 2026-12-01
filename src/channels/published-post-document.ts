@@ -76,11 +76,14 @@ const emailDomain =
   /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.*$/iu;
 const emailLocalPart =
   /(?:[\p{L}\p{N}\p{M}!#$%&'*+/=?^_`{|}~-]+\.)*[\p{L}\p{N}\p{M}!#$%&'*+/=?^_`{|}~-]+$/u;
+const quotedEmailLocalPart = /"(?:\\[^\r\n]|[^"\\\r\n])*"$/u;
 
 function followsEmailLocalPart(prefix: string, handle: string) {
   if (!emailDomain.test(handle)) return false;
   // An email local part is at most 64 octets.
-  const localPart = emailLocalPart.exec(prefix.slice(-64))?.[0];
+  const suffix = prefix.slice(-64);
+  if (quotedEmailLocalPart.test(suffix)) return true;
+  const localPart = emailLocalPart.exec(suffix)?.[0];
   return localPart !== undefined && /[\p{L}\p{N}]/u.test(localPart);
 }
 

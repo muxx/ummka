@@ -1810,7 +1810,7 @@ test("the selected platform owns Back only while its thread is open", async () =
 test("published mentions batch signed identities before looking up a group and open the same profile in channel and thread", async () => {
   const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
   const message =
-    "**@vera**, @ops.team. @vera! @ops.team @here. `@code` [@label](https://example.test) name@example.test";
+    "**@vera**, @ops.team. @vera! @ops.team @here `@code` [@label](https://example.test) name@example.test";
   const pendingProfiles = deferred<ReturnType<typeof channelProfile>[]>();
   const account = mount(true, true, {
     contents: { message },
@@ -1886,6 +1886,47 @@ test("published mentions batch signed identities before looking up a group and o
   ]);
   await act(() => account.retire());
   expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+});
+
+test("channel and thread wait for a punctuated username before treating it as a special mention", async () => {
+  const person = channelProfile({ id: "h".repeat(26), username: "here-" });
+  const message = 'Ask @here- or @all_. Email "first last"@example.test';
+  const pending = deferred<ReturnType<typeof channelProfile>[]>();
+  const account = mount(true, true, {
+    contents: { message },
+    threadRootText: message,
+    additionalProfiles: [person],
+  });
+  account.refreshSavedProfiles.mockImplementation(({ usernames }) =>
+    usernames.length ? pending.promise : Promise.resolve([]),
+  );
+  const opener = await screen.findByRole("button", {
+    name: /Open thread, 1 reply/,
+  });
+  const row = opener.closest("article");
+  if (!row) throw Error("Missing published row");
+  const usernameQueries = () =>
+    account.refreshSavedProfiles.mock.calls
+      .map(([{ usernames }]) => usernames)
+      .filter((names) => names.length);
+  await waitFor(() =>
+    expect(usernameQueries()).toEqual([["all_", "all_.", "here-"]]),
+  );
+  expect(row.querySelector("[data-kind=special]")).toBeNull();
+  expect(within(row).queryByRole("button", { name: "@here-" })).toBeNull();
+
+  await act(async () => pending.resolve([person]));
+  expect(
+    await within(row).findByRole("button", { name: "@here-" }),
+  ).toBeTruthy();
+  expect(row.querySelector("[data-kind=special]")?.textContent).toBe("@all");
+  fireEvent.click(opener);
+  const thread = await screen.findByRole("complementary", { name: "Thread" });
+  expect(
+    (await within(thread).findAllByRole("button", { name: "@here-" })).length,
+  ).toBeGreaterThan(0);
+  expect(thread.querySelector("[data-kind=special]")?.textContent).toBe("@all");
+  expect(usernameQueries()).toHaveLength(1);
 });
 
 test("a reopened mention uses its signed current owner despite duplicate usernames in history", async () => {

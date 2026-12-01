@@ -62,6 +62,8 @@ test("matches the full confirmed username first and keeps groups and special men
   });
   expect(target("vera-else")).toBeUndefined();
   expect(target("vera:remote")).toBeUndefined();
+  expect(target("here_")).toBeUndefined();
+  unmatched.add("here_");
   expect(target("here_")).toEqual({ kind: "special", handle: "here" });
   people.set("vera", { ...person, deleteAt: 42 });
   expect(target("vera-.")).toBeUndefined();
@@ -69,6 +71,49 @@ test("matches the full confirmed username first and keeps groups and special men
   unmatched.add("vera");
   expect(target("vera-.")).toEqual({ kind: "group", handle: "vera-", group });
 });
+
+test.each([
+  ["here", "-"],
+  ["channel", "."],
+  ["all", "_"],
+])(
+  "checks the exact username before trimming to the special mention @%s%s",
+  (special, suffix) => {
+    const handle = special + suffix;
+    const person = channelProfile({ id: "p".repeat(26), username: handle });
+    const node = { kind: "mention", handle, text: `@${handle}` } as const;
+    expect(
+      visibleMentionNames([{ message: `@${handle} @${special}` }]),
+    ).toEqual({
+      usernames: [handle],
+      handles: [handle],
+    });
+    expect(
+      publishedMentionTarget(
+        node,
+        () => undefined,
+        () => undefined,
+        () => false,
+      ),
+    ).toBeUndefined();
+    expect(
+      publishedMentionTarget(
+        node,
+        (name) => (name === handle ? person : undefined),
+        () => undefined,
+        () => false,
+      ),
+    ).toEqual({ kind: "person", handle, profile: person });
+    expect(
+      publishedMentionTarget(
+        node,
+        () => undefined,
+        () => undefined,
+        (name) => name === handle,
+      ),
+    ).toEqual({ kind: "special", handle: special });
+  },
+);
 
 test("Markdown escapes preserve an email and split handle as literals", () => {
   const literal = {
@@ -111,6 +156,20 @@ test("email ellipses stay literal without changing mention suffixes", () => {
   });
   expect(publishedPostExcerpt(publishedPostDocument(post))).toBe(
     "Contact mail+@example.test... or mail+@example.test... Ask @vera...",
+  );
+});
+
+test("quoted email local parts do not look up the address domain as a username", () => {
+  const post = {
+    message:
+      '"first last"@example.test &quot;legal team&quot;@example.net "Ping"@vera',
+  };
+  expect(visibleMentionNames([post])).toEqual({
+    usernames: ["vera"],
+    handles: ["vera"],
+  });
+  expect(publishedPostExcerpt(publishedPostDocument(post))).toBe(
+    '"first last"@example.test "legal team"@example.net "Ping"@vera',
   );
 });
 
