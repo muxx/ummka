@@ -81,12 +81,13 @@ test.each([false, true])(
     const older = store.begin([a.id, b.id]);
     const newer = store.begin([b.id]);
     newer.publish([b.id], () => b, "saved");
-    if (confirmed) newer.publish([b.id], () => b, "server");
+    const full = { ...b, updateAt: 10 };
+    if (confirmed) newer.publish([b.id], () => full, "server");
     newer.stop();
     older.publish([a.id, b.id], () => undefined, "server");
     const shown = store.select([a.id, b.id])();
     expect(shown.get(a.id)).toBeNull();
-    expect(shown.get(b.id)).toBe(confirmed ? b : null);
+    expect(shown.get(b.id)).toBe(confirmed ? full : null);
   },
 );
 
@@ -116,6 +117,8 @@ test("uses the device's profile observation order across crossed reads at the sa
     position: "Server",
     nameObservation: "8",
     timeZone: "Asia/Tokyo",
+    isBot: true,
+    botDescription: "Сборка\n**Запуск**",
   };
   const hidden = {
     ...named,
@@ -123,6 +126,7 @@ test("uses the device's profile observation order across crossed reads at the sa
     position: "Earlier view",
     nameObservation: "9",
     timeZone: undefined,
+    botDescription: undefined,
   };
   laterView.publish([a.id], () => named, "server");
   earlierView.publish([a.id], () => hidden, "server");

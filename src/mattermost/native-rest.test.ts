@@ -1013,20 +1013,22 @@ test.each(["failure", "abort", "close"] as const)(
     const reason = new Error("read stopped");
     ipc.mockResolvedValueOnce(10);
     let done!: () => void;
-    const load = vi.spyOn(profiles, "loadVisibleProfiles").mockImplementation(
-      () =>
-        new Promise((resolve, reject) => {
-          done = () =>
-            outcome === "failure"
-              ? reject(reason)
-              : resolve([
-                  channelProfile({ id: "a".repeat(26), username: "ann" }),
-                ]);
-        }),
-    );
+    const id = "a".repeat(26);
+    const load = vi
+      .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+      .mockImplementation(async () => ({
+        raw: new Response(),
+        value: () =>
+          new Promise((resolve, reject) => {
+            done = () =>
+              outcome === "failure"
+                ? reject(reason)
+                : resolve([{ id, username: "ann" }]);
+          }),
+      }));
     try {
       const refresh = account.refreshSavedProfiles(
-        { ids: ["a".repeat(26)], usernames: [] },
+        { ids: [id], usernames: [] },
         controller.signal,
       );
       await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
@@ -1068,9 +1070,12 @@ test("a late peer timezone from a retired account cannot reach another account's
     publish = resolve;
   });
   const read = vi
-    .spyOn(UsersApi.prototype, "getUsersByIds")
-    .mockReturnValueOnce(held)
-    .mockResolvedValueOnce([calendarProfile("UTC")]);
+    .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+    .mockResolvedValueOnce({ raw: new Response(), value: () => held })
+    .mockResolvedValueOnce({
+      raw: new Response(),
+      value: async () => [calendarProfile("UTC")],
+    });
   ipc.mockResolvedValueOnce(41).mockResolvedValueOnce(51);
   const first = await openAccountRestConnection(base, firstUser);
   const query = { ids: [peer], usernames: [] };
@@ -1087,7 +1092,12 @@ test("a late peer timezone from a retired account cannot reach another account's
     ipc
       .mockResolvedValueOnce(42)
       .mockResolvedValueOnce(52)
-      .mockResolvedValueOnce([saved]);
+      .mockResolvedValueOnce({
+        profiles: [saved],
+        visibility: {
+          [saved.id]: { grantedThrough: "52", deniedThrough: "0" },
+        },
+      });
     const next = await openAccountRestConnection(base, secondUser);
     await expect(next.refreshSavedProfiles(query)).resolves.toEqual([saved]);
     expect(saved.timeZone).toBe("UTC");
@@ -1119,14 +1129,20 @@ test("reports a native write failure and cancellation after a committed profile 
     "https://chat.example.test",
     "u".repeat(26),
   );
-  const record = channelProfile({ id: "a".repeat(26), username: "ann" });
+  const person = { id: "a".repeat(26), username: "ann" };
+  const record = channelProfile(person);
   const confirmed = { ...record, nameObservation: "12" };
   const query = { ids: [record.id], usernames: [] };
   const load = vi
-    .spyOn(profiles, "loadVisibleProfiles")
-    .mockResolvedValue([record]);
+    .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+    .mockResolvedValue({ raw: new Response(), value: async () => [person] });
   try {
-    ipc.mockResolvedValueOnce(10).mockResolvedValueOnce([confirmed]);
+    ipc.mockResolvedValueOnce(10).mockResolvedValueOnce({
+      profiles: [confirmed],
+      visibility: {
+        [record.id]: { grantedThrough: "12", deniedThrough: "0" },
+      },
+    });
     await expect(account.refreshSavedProfiles(query)).resolves.toEqual([
       confirmed,
     ]);
@@ -1140,7 +1156,12 @@ test("reports a native write failure and cancellation after a committed profile 
     const reason = new Error("navigation ended");
     ipc.mockResolvedValueOnce(12).mockImplementationOnce(async () => {
       controller.abort(reason);
-      return [confirmed];
+      return {
+        profiles: [confirmed],
+        visibility: {
+          [record.id]: { grantedThrough: "12", deniedThrough: "0" },
+        },
+      };
     });
     await expect(
       account.refreshSavedProfiles(query, controller.signal),
@@ -3675,5 +3696,44 @@ test("the signed composer reader rejects an abort during native publication even
     expect(read).toHaveBeenCalledOnce();
   } finally {
     read.mockRestore();
+  }
+});
+
+test("publishes a complete profile batch against the requested ID scope, independently of username hints", async () => {
+  const id = "a".repeat(26);
+  const query = { ids: [id], usernames: ["requested-name"] };
+  ipc
+    .mockResolvedValueOnce(9)
+    .mockResolvedValueOnce(33)
+    .mockResolvedValueOnce({ profiles: [], visibility: {} })
+    .mockResolvedValueOnce(34)
+    .mockResolvedValueOnce({ profiles: [], visibility: {} });
+  const read = vi
+    .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+    .mockResolvedValue({
+      raw: new Response(),
+      value: async () => [],
+    });
+  const readNames = vi
+    .spyOn(UsersApi.prototype, "getUsersByUsernamesRaw")
+    .mockResolvedValue({
+      raw: new Response(),
+      value: async () => [],
+    });
+  try {
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "u".repeat(26),
+    );
+    await expect(account.refreshSavedProfiles(query)).resolves.toEqual([]);
+    expect(ipc.mock.calls.slice(1)).toEqual([
+      ["begin_channel_profile_load", { rid: 9, ids: [id] }],
+      ["store_channel_profiles", { rid: 9, load: 33, profiles: [] }],
+      ["begin_channel_profile_load", { rid: 9, ids: [] }],
+      ["store_channel_profiles", { rid: 9, load: 34, profiles: [] }],
+    ]);
+  } finally {
+    read.mockRestore();
+    readNames.mockRestore();
   }
 });

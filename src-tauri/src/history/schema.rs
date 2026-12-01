@@ -1109,6 +1109,29 @@ pub(super) const MIGRATIONS: &[Migration] = &[
             COMPOSER_RECENT_SCHEDULE, SCHEDULE_ATTEMPT
         ),
     },
+    Migration {
+        statements: &["ALTER TABLE channel_profile ADD COLUMN bot_description TEXT"],
+        objects: &reaction_event_objects!(
+            @profiles CHANNEL_PROFILE_V56; POSTS_V54; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER, COMPOSER_RECENT_SCHEDULE, SCHEDULE_ATTEMPT
+        ),
+    },
+    Migration {
+        statements: &[
+            "ALTER TABLE schedule_attempt ADD COLUMN manual_selected_at INTEGER CHECK (manual_selected_at BETWEEN 1 AND 9007199254740991)",
+        ],
+        objects: &reaction_event_objects!(
+            @profiles CHANNEL_PROFILE_V56; POSTS_V54; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER, COMPOSER_RECENT_SCHEDULE, SCHEDULE_ATTEMPT_V57
+        ),
+    },
+    Migration {
+        statements: &[CHANNEL_PROFILE_VISIBILITY],
+        objects: &reaction_event_objects!(
+            @profiles CHANNEL_PROFILE_V56; POSTS_V54; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER, COMPOSER_RECENT_SCHEDULE, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY
+        ),
+    },
 ];
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();
@@ -1121,6 +1144,7 @@ const ADOPTED_DRAFT_OBJECTS: &[&str] = &reaction_event_objects!(
 );
 
 const SCHEDULE_ATTEMPT: &str = include_str!("migrations/0053_schedule_attempt.sql");
+const SCHEDULE_ATTEMPT_V57: &str = include_str!("migrations/0057_schedule_attempt.sql");
 const SCHEDULE_SCOPE: &str = include_str!("migrations/0048_schedule_scope.sql");
 const SCHEDULED_POST: &str = include_str!("migrations/0048_scheduled_post.sql");
 const SCHEDULED_POST_ORDER: &str =
@@ -1148,6 +1172,9 @@ const RECENT_EMOJI: &str = include_str!("migrations/0042_recent_emoji.sql");
 const RECENT_EMOJI_IDENTITY: &str = "CREATE UNIQUE INDEX recent_emoji_identity ON recent_emoji(emoji_id IS NOT NULL, coalesce(emoji_id, name))";
 const JOINED_TEAM_V41: &str = include_str!("migrations/0041_joined_team_schema.sql");
 const TEAM_COMMAND_CATALOG: &str = include_str!("migrations/0040_team_command_catalog.sql");
+const CHANNEL_PROFILE_V56: &str = include_str!("migrations/0056_channel_profile_schema.sql");
+const CHANNEL_PROFILE_VISIBILITY: &str =
+    include_str!("migrations/0058_channel_profile_visibility.sql");
 const CHANNEL_PROFILE_V55: &str = include_str!("migrations/0055_channel_profile_schema.sql");
 const CHANNEL_PROFILE_V39: &str = include_str!("migrations/0039_channel_profile_schema.sql");
 const CONVERSATION_VISIBILITY: &str = include_str!("migrations/0038_conversation_visibility.sql");

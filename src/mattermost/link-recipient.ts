@@ -1,5 +1,5 @@
 import { ResponseError, type UsersApi } from "../../vendor/mattermost/index.js";
-import { channelProfile } from "./channel-profiles.ts";
+import { type ChannelProfile, channelProfile } from "./channel-profiles.ts";
 import { isMattermostId } from "./model-fields.ts";
 import type { SavedProfiles } from "./native-rest.ts";
 import type { VisibleProfileQuery } from "./visible-profiles.ts";
@@ -9,11 +9,17 @@ export type ConversationRecipientTarget =
   | { kind: "username"; name: string }
   | { kind: "email"; email: string };
 
+type ObserveExactProfile = (
+  id: string,
+  read: () => Promise<ChannelProfile | null>,
+) => Promise<ChannelProfile | null>;
+
 export async function readConversationRecipient(
   users: UsersApi,
   target: ConversationRecipientTarget,
   readSaved: (query: VisibleProfileQuery) => Promise<SavedProfiles>,
   signal?: AbortSignal,
+  observeExact?: ObserveExactProfile,
 ) {
   signal?.throwIfAborted();
   let lookup = target;
@@ -48,39 +54,47 @@ export async function readConversationRecipient(
     throw TypeError("Invalid recipient email.");
   }
 
-  const options = { signal };
-  try {
-    const response =
-      lookup.kind === "user-id"
-        ? await users.getUserRaw({ userId: lookup.id }, options)
-        : lookup.kind === "email"
-          ? await users.getUserByEmailRaw({ email: lookup.email }, options)
-          : await users.getUserByUsernameRaw(
-              { username: lookup.name },
-              options,
-            );
-    if (response.raw.status !== 200) {
-      void response.raw.body?.cancel().catch(() => {});
-      throw TypeError("Incomplete Mattermost recipient response.");
+  async function read(lookup: ConversationRecipientTarget) {
+    const options = { signal };
+    try {
+      const response =
+        lookup.kind === "user-id"
+          ? await users.getUserRaw({ userId: lookup.id }, options)
+          : lookup.kind === "email"
+            ? await users.getUserByEmailRaw({ email: lookup.email }, options)
+            : await users.getUserByUsernameRaw(
+                { username: lookup.name },
+                options,
+              );
+      if (response.raw.status !== 200) {
+        void response.raw.body?.cancel().catch(() => {});
+        throw TypeError("Incomplete Mattermost recipient response.");
+      }
+      const user = await response.value();
+      signal?.throwIfAborted();
+      const profile = channelProfile(user);
+      if (
+        (lookup.kind === "user-id" && profile.id !== lookup.id) ||
+        (target.kind === "username" && profile.username !== target.name) ||
+        (target.kind === "email" && user.email !== target.email)
+      )
+        throw TypeError("Unexpected Mattermost recipient identity.");
+      return profile;
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (
+        !(error instanceof ResponseError) ||
+        (error.response.status !== 403 && error.response.status !== 404)
+      )
+        throw error;
+      void error.response.body?.cancel().catch(() => {});
+      return null;
     }
-    const user = await response.value();
-    signal?.throwIfAborted();
-    const profile = channelProfile(user);
-    if (
-      (lookup.kind === "user-id" && profile.id !== lookup.id) ||
-      (target.kind === "username" && profile.username !== target.name) ||
-      (target.kind === "email" && user.email !== target.email)
-    )
-      throw TypeError("Unexpected Mattermost recipient identity.");
-    return profile;
-  } catch (error) {
-    signal?.throwIfAborted();
-    if (
-      !(error instanceof ResponseError) ||
-      (error.response.status !== 403 && error.response.status !== 404)
-    )
-      throw error;
-    void error.response.body?.cancel().catch(() => {});
-    return null;
   }
+
+  if (lookup.kind !== "user-id" || !observeExact) return read(lookup);
+  const profile = await observeExact(lookup.id, () => read(lookup));
+  if (target.kind === "username" && profile && profile.username !== target.name)
+    throw TypeError("Unexpected Mattermost recipient identity.");
+  return profile;
 }

@@ -201,3 +201,11 @@ test("reads a DM participant's optional zone in the existing batch and transfers
     { year: 2026, month: 3, day: 8, hour: 3, minute: 0 },
   ]);
 });
+
+test("rejects partial HTTP content for an exact ID batch before publishing any missing IDs", async () => {
+  const { config, visits } = fixture(() => Response.json([], { status: 206 }));
+  await expect(
+    loadVisibleProfiles(config, { ids: [id(0)], usernames: [] }),
+  ).rejects.toThrow(TypeError);
+  expect(visits).toHaveLength(1);
+});

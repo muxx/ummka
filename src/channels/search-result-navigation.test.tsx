@@ -22,6 +22,7 @@ import { readPostAnchor } from "../mattermost/message-anchors.ts";
 import { getCurrentAccountId } from "../mattermost/native-rest.ts";
 import { createOriginalObservations } from "../mattermost/observed-original.ts";
 import { watchSystemChannelsLinks } from "../mattermost/system-channels-links.ts";
+import { ForbiddenProfileBatch } from "../mattermost/visible-profiles.ts";
 import {
   bookmark,
   design,
@@ -3186,15 +3187,20 @@ test.each(["visible", "omitted", "forbidden"] as const)(
     );
     await act(async () => {
       if (result === "forbidden")
-        refuse(new ResponseError(new Response(null, { status: 403 })));
+        refuse(
+          new ForbiddenProfileBatch(
+            new ResponseError(new Response(null, { status: 403 })),
+            [peer],
+          ),
+        );
       else finish(result === "visible" ? [profile] : []);
     });
     expect(
       pane.getByText(
-        result === "visible" ? "aurora · direct message" : "direct message",
+        result === "forbidden" ? "direct message" : "aurora · direct message",
       ),
     ).toBeTruthy();
-    if (result !== "visible") expect(pane.queryByText(/aurora/)).toBeNull();
+    if (result === "forbidden") expect(pane.queryByText(/aurora/)).toBeNull();
     expect(pane.getByText("Saved outside")).toBeTruthy();
     expect(pane.queryByText(/__/)).toBeNull();
     expect(account.readChannelIdentity).toHaveBeenCalledTimes(1);

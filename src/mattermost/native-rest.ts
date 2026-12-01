@@ -56,6 +56,10 @@ import {
   readProfileImage,
 } from "./account-profile-image.ts";
 import {
+  accountProfilesFor,
+  type ProfileVisibility,
+} from "./account-profile-observations.ts";
+import {
   canonicalRecentEmoji,
   type RecentEmoji,
 } from "./account-recent-emoji.ts";
@@ -670,9 +674,13 @@ export async function openAccountRestConnection(
     );
   }
   const profileLoad = {
-    begin: () => invoke<number>("begin_channel_profile_load", { rid }),
+    begin: (scope: { exactId: string } | { ids: readonly string[] }) =>
+      invoke<number>("begin_channel_profile_load", { rid, ...scope }),
     store: (load: number, profiles: ChannelProfile[]) =>
-      invoke<ChannelProfile[]>("store_channel_profiles", {
+      invoke<{
+        profiles: ChannelProfile[];
+        visibility: Record<string, ProfileVisibility>;
+      }>("store_channel_profiles", {
         rid,
         load,
         profiles,
@@ -680,6 +688,78 @@ export async function openAccountRestConnection(
     cancel: (load: number) =>
       invoke<void>("cancel_channel_profile_load", { rid, load }),
   };
+  async function refreshAccountProfiles(
+    scope: Parameters<typeof profileLoad.begin>[0],
+    signal: AbortSignal,
+    fetchProfiles: () => Promise<ChannelProfile[]>,
+  ) {
+    const ids = "exactId" in scope ? [scope.exactId] : [...new Set(scope.ids)];
+    const publication = accountProfilesFor(accountLifetime.signal).begin(
+      ids.length ? ids : null,
+    );
+    try {
+      return await refreshNavigation(
+        signal,
+        () => profileLoad.begin(scope),
+        fetchProfiles,
+        async (load, profiles) => {
+          const { profiles: stored, visibility } = await profileLoad.store(
+            load,
+            profiles,
+          );
+          const addressed = Object.keys(visibility);
+          if (
+            stored.some(({ id }) => !Object.hasOwn(visibility, id)) ||
+            ("exactId" in scope &&
+              (addressed.length !== 1 ||
+                addressed[0] !== scope.exactId ||
+                stored.length > 1))
+          )
+            throw "invalid_directory";
+          const accepted = new Map(
+            stored.map((profile) => [profile.id, profile]),
+          );
+          // A view can close while SQLite commits. The account still owns the
+          // result until it retires and closes the common observation store.
+          publication.observeVisibility(visibility);
+          publication.publish(
+            addressed,
+            (id) => accepted.get(id),
+            "exactId" in scope ? "exact" : "server",
+          );
+          return stored;
+        },
+        profileLoad.cancel,
+      );
+    } finally {
+      publication.stop();
+    }
+  }
+
+  function readAccountRecipient(
+    target: ConversationRecipientTarget,
+    signal?: AbortSignal,
+  ) {
+    return withAccountLifetime(
+      (active) =>
+        readConversationRecipient(
+          new UsersApi(config),
+          target,
+          readSavedProfiles,
+          active,
+          async (id, read): Promise<ChannelProfile | null> => {
+            await refreshAccountProfiles({ exactId: id }, active, async () => {
+              const profile = await read();
+              return profile ? [profile] : [];
+            });
+            // Another signed read may have changed visibility while the
+            // committed result was in flight through the native bridge.
+            return accountProfilesFor(accountLifetime.signal).confirmed(id);
+          },
+        ),
+      signal,
+    );
+  }
   const { readListForStorage, ...syncedDrafts } = accountSyncedDrafts(
     config,
     userId,
@@ -1197,57 +1277,15 @@ export async function openAccountRestConnection(
       }, signal);
     },
     readSavedProfiles,
-    readConversationRecipient(
-      target: ConversationRecipientTarget,
-      signal?: AbortSignal,
-    ) {
-      return withAccountLifetime(
-        (active) =>
-          readConversationRecipient(
-            new UsersApi(config),
-            target,
-            readSavedProfiles,
-            active,
-          ),
-        signal,
-      );
-    },
+    readConversationRecipient: readAccountRecipient,
     refreshVisiblePerson(id: string, signal?: AbortSignal) {
-      return withAccountLifetime((active) => {
-        if (!isMattermostId(id))
-          throw TypeError("Invalid Mattermost profile ID.");
-        return refreshNavigation(
-          active,
-          profileLoad.begin,
-          () =>
-            readConversationRecipient(
-              new UsersApi(config),
-              { kind: "user-id", id },
-              readSavedProfiles,
-              active,
-            ),
-          async (load, profile) => {
-            if (!profile) {
-              await profileLoad.cancel(load);
-              return null;
-            }
-            const [stored] = await profileLoad.store(load, [profile]);
-            if (stored?.id !== id) throw "invalid_directory";
-            return stored;
-          },
-          profileLoad.cancel,
-        );
-      }, signal);
+      return readAccountRecipient({ kind: "user-id", id }, signal);
     },
     refreshSavedProfiles(query: VisibleProfileQuery, signal?: AbortSignal) {
       return withAccountLifetime(
         (active) =>
-          refreshNavigation(
-            active,
-            profileLoad.begin,
-            () => loadVisibleProfiles(config, query, active),
-            profileLoad.store,
-            profileLoad.cancel,
+          loadVisibleProfiles(config, query, active, (ids, fetchProfiles) =>
+            refreshAccountProfiles({ ids }, active, fetchProfiles),
           ),
         signal,
       );

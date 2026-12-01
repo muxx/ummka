@@ -14,6 +14,7 @@ import {
   systemRoot,
 } from "../webview-check/link-examples.ts";
 import type { KeyDriver } from "../webview-check/macos.ts";
+import { omittedProfileSample } from "../webview-check/profile-batch-sample.ts";
 import { respondToAccount } from "./account.ts";
 import {
   type AndroidIme,
@@ -1814,6 +1815,19 @@ export function webviewServers(
         );
       return;
     }
+    if (url.pathname === `/team/chat/api/v4/users/${omittedProfileSample.id}`) {
+      assert.equal(req.method, "GET");
+      assert.equal(url.search, "");
+      assert.equal(
+        req.headers.authorization,
+        "Bearer fixture-prefixed-session",
+      );
+      visits.push("profile-exact-refused");
+      res
+        .writeHead(403, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ status_code: 403 }));
+      return;
+    }
     if (url.pathname === "/team/chat/api/v4/users/usernames") {
       assert.equal(req.method, "POST");
       assert.equal(
@@ -1823,10 +1837,32 @@ export function webviewServers(
       assert.equal(req.headers["content-type"], "application/json");
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk);
-      assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString()), [
-        "unknown",
-        "fixture",
-      ]);
+      const names = JSON.parse(Buffer.concat(chunks).toString());
+      if (Array.isArray(names) && names.length === 1) {
+        const [name] = names;
+        if (name === omittedProfileSample.unavailableUsername) {
+          visits.push("profile-batch-name-failed");
+          res
+            .writeHead(503, { "Content-Type": "application/json" })
+            .end(JSON.stringify({ status_code: 503 }));
+          return;
+        }
+        assert.equal(name, omittedProfileSample.username);
+        visits.push("profile-batch-name-saved");
+        res.writeHead(200, { "Content-Type": "application/json" }).end(
+          JSON.stringify([
+            {
+              id: omittedProfileSample.id,
+              username: name,
+              update_at: 123,
+              is_bot: true,
+              bot_description: omittedProfileSample.description,
+            },
+          ]),
+        );
+        return;
+      }
+      assert.deepEqual(names, ["unknown", "fixture"]);
       visits.push("profiles-by-name");
       res.writeHead(200, { "Content-Type": "application/json" }).end(
         JSON.stringify([
@@ -4345,6 +4381,10 @@ export function webviewServers(
         "user-me",
         "user-profile",
         "profiles-by-name",
+        "profile-batch-name-saved",
+        "profile-batch-id-omitted",
+        "profile-batch-name-failed",
+        "profile-exact-refused",
         "exact-username",
         "remote-username",
         "exact-email",

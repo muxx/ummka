@@ -34,6 +34,7 @@ fn person(index: usize, time: Option<i64>) -> ChannelProfile {
         remote_username: String::new(),
         name_observation: None,
         time_zone: None,
+        bot_description: None,
     }
 }
 fn lookup(ids: &[&str], names: &[&str]) -> ProfileQuery {
@@ -49,6 +50,7 @@ fn store(
 ) -> Result<Vec<ChannelProfile>, HistoryError> {
     let load = db.begin_profile_load()?;
     db.store_profiles(load, rows.to_vec())
+        .map(|result| result.profiles)
 }
 
 fn fields(mut profile: ChannelProfile) -> ChannelProfile {
@@ -178,7 +180,11 @@ fn names_follow_dispatch_order_per_author_across_two_connections_and_restarts() 
     hidden.time_zone = None;
     hidden.position.clear();
     hidden.username = "discarded-same-revision-change".into();
-    let accepted = b.store_profiles(later, vec![hidden]).unwrap().remove(0);
+    let accepted = b
+        .store_profiles(later, vec![hidden])
+        .unwrap()
+        .profiles
+        .remove(0);
     assert!(accepted.name_observation.is_some());
     let mut still_visible = neighbor.clone();
     still_visible.first_name = "Changed neighbor".into();
@@ -187,6 +193,7 @@ fn names_follow_dispatch_order_per_author_across_two_connections_and_restarts() 
     let published = a
         .store_profiles(earlier, vec![author.clone(), still_visible, unversioned])
         .unwrap();
+    let published = published.profiles;
     assert_eq!(published[0].first_name, "");
     assert_eq!(published[0].last_name, "");
     assert_eq!(published[0].time_zone, None);
@@ -262,6 +269,7 @@ fn reports_the_accepted_row_when_an_older_revision_arrives_late() {
     let returned = first
         .store_profiles(delayed, vec![old.clone(), neighbor.clone()])
         .unwrap();
+    let returned = returned.profiles;
     assert_eq!(returned[0], accepted);
     assert_eq!(fields(returned[1].clone()), neighbor);
     assert_eq!(
@@ -281,6 +289,7 @@ fn reports_the_accepted_row_when_an_older_revision_arrives_late() {
     let same_result = first
         .store_profiles(earlier_same, vec![same.clone()])
         .unwrap()
+        .profiles
         .remove(0);
     assert_eq!(same_result.first_name, "");
     assert_eq!(same_result.last_name, "");
@@ -529,6 +538,345 @@ fn migrates_populated_format_54_without_inventing_a_timezone() {
 }
 
 #[test]
+fn bot_description_follows_full_observations_and_survives_reopening() {
+    let root = tempdir().unwrap();
+    let mut a = open(root.path());
+    let mut b = open(root.path());
+    let mut bot = person(1, Some(100));
+    bot.is_bot = true;
+    let text = "Сборка и проверка\n**Запуск** на следующей строке.";
+    bot.bot_description = Some(text.to_owned());
+    let query = lookup(&[&bot.id], &[&bot.username]);
+    let confirmed = store(&mut a, std::slice::from_ref(&bot)).unwrap().remove(0);
+    let partial = ChannelProfile {
+        update_at: None,
+        is_bot: false,
+        bot_description: None,
+        ..bot.clone()
+    };
+    let published = store(&mut b, &[partial]).unwrap().remove(0);
+    assert_eq!(published.update_at, None);
+    assert_eq!(published.bot_description, confirmed.bot_description);
+    assert!(published.is_bot);
+    assert_eq!(
+        b.read_profiles(&query).unwrap().profiles[&bot.id]
+            .bot_description
+            .as_deref(),
+        Some(text)
+    );
+
+    let stale = a.begin_profile_load().unwrap();
+    let requested = b.begin_profile_load().unwrap();
+    let cleared = ChannelProfile {
+        bot_description: None,
+        ..bot.clone()
+    };
+    let accepted = b
+        .store_profiles(requested, vec![cleared])
+        .unwrap()
+        .profiles
+        .remove(0);
+    let delayed = a
+        .store_profiles(stale, vec![bot.clone()])
+        .unwrap()
+        .profiles
+        .remove(0);
+    assert_eq!(delayed, accepted);
+    assert_eq!(accepted.bot_description, None);
+    let partial = ChannelProfile {
+        update_at: None,
+        ..bot.clone()
+    };
+    let partial = store(&mut a, &[partial]).unwrap().remove(0);
+    assert_eq!(partial.bot_description, None);
+    assert_eq!(a.read_profiles(&query).unwrap().profiles[&bot.id], accepted);
+    let restored = store(&mut a, std::slice::from_ref(&bot)).unwrap().remove(0);
+    drop((a, b));
+    let mut cold = open(root.path());
+    let snapshot = cold.read_profiles(&query).unwrap();
+    assert_eq!(snapshot.usernames[&bot.username], bot.id);
+    assert_eq!(snapshot.profiles[&bot.id], restored);
+    assert_eq!(
+        snapshot.profiles[&bot.id].bot_description.as_deref(),
+        Some(text)
+    );
+    let abandoned = cold.begin_profile_load().unwrap();
+    HistoryDatabase::purge_account(root.path(), &account()).unwrap();
+    let next = Account::new(URL, "nnnnnnnnnnnnnnnnnnnnnnnnnn").unwrap();
+    let mut other = AccountHistory::open(root.path(), &next).unwrap();
+    assert_eq!(
+        other.read_profiles(&query).unwrap(),
+        ProfileLookup::default()
+    );
+    assert_eq!(
+        cold.store_profiles(abandoned, vec![bot]),
+        Err(HistoryError::StaleOwner)
+    );
+    assert_eq!(
+        other.read_profiles(&query).unwrap(),
+        ProfileLookup::default()
+    );
+}
+
+#[test]
+fn exact_denial_removes_profile_and_username_across_connections_and_restarts() {
+    let root = tempdir().unwrap();
+    let mut first = open(root.path());
+    let mut second = open(root.path());
+    let mut bot = person(1, Some(100));
+    bot.is_bot = true;
+    bot.bot_description = Some("Confirmed description".into());
+    let neighbor = person(2, Some(100));
+    store(&mut first, &[bot.clone(), neighbor.clone()]).unwrap();
+    let older_success = first.begin_profile_load().unwrap();
+    let later_denial = second.begin_profile_load().unwrap();
+    let first_refusal = second.deny_profile(later_denial, &bot.id).unwrap();
+    assert!(first_refusal.profiles.is_empty());
+    assert!(first_refusal.visibility.contains_key(&bot.id));
+    let query = lookup(&[&bot.id, &neighbor.id], &[&bot.username]);
+    let later = open(root.path()).read_profiles(&query).unwrap();
+    assert!(!later.profiles.contains_key(&bot.id));
+    assert!(!later.usernames.contains_key(&bot.username));
+    assert!(later.profiles.contains_key(&neighbor.id));
+
+    // A later completion can carry a higher server revision and still predate the refusal.
+    let mut stale = bot.clone();
+    stale.update_at = Some(200);
+    let profile = first
+        .store_profiles(older_success, vec![stale.clone()])
+        .unwrap();
+    assert!(profile.profiles.is_empty());
+    assert_eq!(profile.visibility, first_refusal.visibility);
+    let mut partial = bot.clone();
+    partial.update_at = None;
+    assert!(store(&mut first, &[partial]).unwrap().is_empty());
+    assert_eq!(open(root.path()).read_profiles(&query).unwrap(), later);
+
+    // Restoring visibility requires a new versioned observation. Its server
+    // revision is deliberately lower than the stale request's response.
+    let later_visible = first.begin_profile_load().unwrap();
+    let before_restore = second.begin_profile_load().unwrap();
+    let second_denial = first.begin_profile_load().unwrap();
+    let refusal = first.deny_profile(second_denial, &bot.id).unwrap();
+    assert!(refusal.profiles.is_empty());
+    let mut restored = bot.clone();
+    restored.bot_description = Some("Currently visible description".into());
+    let fresh = second.begin_profile_load().unwrap();
+    let mut restoration = second.store_profiles(fresh, vec![restored]).unwrap();
+    assert_eq!(
+        restoration.visibility[&bot.id].denied_through,
+        refusal.visibility[&bot.id].denied_through
+    );
+    assert!(
+        restoration.visibility[&bot.id]
+            .granted_through
+            .parse::<i64>()
+            .unwrap()
+            > refusal.visibility[&bot.id]
+                .denied_through
+                .parse::<i64>()
+                .unwrap()
+    );
+    let accepted = restoration.profiles.remove(0);
+    assert_eq!(
+        first
+            .store_profiles(later_visible, vec![stale.clone()])
+            .unwrap()
+            .profiles,
+        vec![accepted.clone()]
+    );
+    assert_eq!(
+        first
+            .store_profiles(before_restore, vec![stale])
+            .unwrap()
+            .profiles,
+        vec![accepted.clone()]
+    );
+    assert_eq!(
+        open(root.path()).read_profiles(&query).unwrap().profiles[&bot.id],
+        accepted
+    );
+
+    let outsider = Account::new(URL, "nnnnnnnnnnnnnnnnnnnnnnnnnn").unwrap();
+    let other_directory = tempdir().unwrap();
+    let mut outside = AccountHistory::open(other_directory.path(), &outsider).unwrap();
+    let visible = store(&mut outside, &[bot.clone()]).unwrap().remove(0);
+    let goodbye = first.begin_profile_load().unwrap();
+    first.deny_profile(goodbye, &bot.id).unwrap();
+    assert_eq!(
+        outside.read_profiles(&query).unwrap().profiles[&bot.id],
+        visible
+    );
+}
+
+#[test]
+fn a_delayed_denial_cannot_erase_a_newer_grant_even_with_an_older_server_revision() {
+    let root = tempdir().unwrap();
+    let mut first = open(root.path());
+    let mut second = open(root.path());
+    let initial = person(1, Some(200));
+    let accepted = store(&mut first, std::slice::from_ref(&initial))
+        .unwrap()
+        .remove(0);
+    let denial = first.begin_profile_load().unwrap();
+    let mut newer = initial.clone();
+    newer.update_at = Some(100);
+    assert_eq!(
+        store(&mut second, &[newer]).unwrap(),
+        vec![accepted.clone()]
+    );
+    assert_eq!(
+        first.deny_profile(denial, &initial.id).unwrap().profiles,
+        vec![accepted.clone()]
+    );
+    assert_eq!(
+        first
+            .read_profiles(&lookup(&[&initial.id], &[]))
+            .unwrap()
+            .profiles[&initial.id],
+        accepted
+    );
+}
+
+#[test]
+fn upgrades_published_profile_and_schedule_databases_to_the_visibility_schema() {
+    let attempted = "g".repeat(26);
+    for version in [55, 56, 57] {
+        let root = tempdir().unwrap();
+        let previous = &MIGRATIONS[..version];
+        let mut old = HistoryDatabase::open_with(root.path(), URL, previous).unwrap();
+        let owner = old.restore(&account()).unwrap();
+        old.write(&owner, |tx| {
+            tx.execute(
+                "INSERT INTO channel_profile(id,username,first_name,last_name,nickname,position,update_at,is_bot,is_guest,remote_username)
+                 VALUES(?1,'build','Build','Bot','','',100,1,0,'')",
+                [ME],
+            )?;
+            if version >= 56 {
+                tx.execute("UPDATE channel_profile SET bot_description='Stored description' WHERE id=?1", [ME])?;
+            }
+            tx.execute(
+                "INSERT INTO schedule_attempt(channel_id,root_id,id,team_id,direct,scheduled_at,selected,file_ids,checked_missing)
+                 VALUES (lower(hex(randomblob(13))),'',?1,lower(hex(randomblob(13))),0,1800000,'[]','[]',1)",
+                [&attempted],
+            )?;
+            if version == 57 {
+                tx.execute("UPDATE schedule_attempt SET manual_selected_at=1750000 WHERE id=?1", [&attempted])?;
+            }
+            Ok(())
+        }).unwrap();
+        drop(old);
+        let query = lookup(&[ME], &["build"]);
+        let mut current = open(root.path());
+        assert_eq!(current.owner.generation, owner.generation);
+        let row = current.read_profiles(&query).unwrap();
+        assert_eq!(row.usernames["build"], ME);
+        assert_eq!(
+            row.profiles[ME].bot_description.as_deref(),
+            (version >= 56).then_some("Stored description")
+        );
+        let attempt = current.read(|tx| {
+            tx.query_row("SELECT checked_missing,scheduled_at,manual_selected_at FROM schedule_attempt WHERE id=?1",
+                [&attempted], |row| Ok((row.get::<_, bool>(0)?, row.get::<_, i64>(1)?, row.get::<_, Option<i64>>(2)?)))
+        }).unwrap();
+        assert_eq!(attempt, (true, 1800000, (version == 57).then_some(1750000)));
+        let ticket = current.begin_profile_load().unwrap();
+        current.deny_profile(ticket, ME).unwrap();
+        drop(current);
+        assert!(matches!(
+            HistoryDatabase::open_with(root.path(), URL, previous),
+            Err(HistoryError::UnsupportedSchema)
+        ));
+        assert_eq!(
+            open(root.path()).read_profiles(&query).unwrap(),
+            ProfileLookup::default()
+        );
+    }
+}
+
+#[test]
+fn migrates_populated_profiles_through_format_56_and_preserves_new_values_from_old_clients() {
+    for version in [54, 55] {
+        let root = tempdir().unwrap();
+        let previous = &MIGRATIONS[..version];
+        let mut old = HistoryDatabase::open_with(root.path(), URL, previous).unwrap();
+        let owner = old.restore(&account()).unwrap();
+        old.write(&owner, |tx| {
+            tx.execute(
+                "INSERT INTO channel_profile(id,username,first_name,last_name,nickname,position,update_at,is_bot,is_guest,remote_username,name_observation)
+                 VALUES(?1,'build','Build','Bot','Runner','Engineer',100,1,0,'',NULL)",
+                [ME],
+            )?;
+            if version == 55 {
+                tx.execute("UPDATE channel_profile SET time_zone='Asia/Tokyo'", [])?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        drop(old);
+        if version == 55 {
+            let mut faulty: Vec<_> = previous
+                .iter()
+                .map(|migration| Migration {
+                    statements: migration.statements,
+                    objects: migration.objects,
+                })
+                .collect();
+            faulty.push(Migration {
+                statements: &[
+                    "ALTER TABLE channel_profile ADD COLUMN bot_description TEXT",
+                    "CREATE INDEX invalid_description ON missing_table(id)",
+                ],
+                objects: MIGRATIONS[55].objects,
+            });
+            assert!(matches!(
+                HistoryDatabase::open_with(root.path(), URL, &faulty),
+                Err(HistoryError::Storage)
+            ));
+            let mut old = HistoryDatabase::open_with(root.path(), URL, previous).unwrap();
+            assert_eq!(
+                old.restore(&account()).unwrap().generation,
+                owner.generation
+            );
+        }
+
+        let query = lookup(&[ME], &["build"]);
+        let mut upgraded = open(root.path());
+        assert_eq!(upgraded.owner.generation, owner.generation);
+        let original = upgraded.read_profiles(&query).unwrap();
+        let previous_profile = &original.profiles[ME];
+        assert_eq!(original.usernames["build"], ME);
+        assert_eq!(previous_profile.first_name, "Build");
+        assert_eq!(previous_profile.position, "Engineer");
+        assert_eq!(
+            previous_profile.time_zone.as_deref(),
+            (version == 55).then_some("Asia/Tokyo")
+        );
+        assert_eq!(previous_profile.bot_description, None);
+        let serialized = serde_json::to_value(previous_profile).unwrap();
+        assert!(serialized.get("botDescription").is_none());
+        assert_eq!(
+            serde_json::from_value::<ChannelProfile>(serialized).unwrap(),
+            *previous_profile
+        );
+        let described = ChannelProfile {
+            bot_description: Some("first\nsecond".to_owned()),
+            ..previous_profile.clone()
+        };
+        let saved = store(&mut upgraded, &[described]).unwrap().remove(0);
+        drop(upgraded);
+        assert!(matches!(
+            HistoryDatabase::open_with(root.path(), URL, previous),
+            Err(HistoryError::UnsupportedSchema)
+        ));
+        assert_eq!(
+            open(root.path()).read_profiles(&query).unwrap().profiles[ME],
+            saved
+        );
+    }
+}
+
+#[test]
 fn indexed_reads_cover_the_visible_subset_at_workspace_sizes() {
     let root = tempdir().unwrap();
     let mut db = open(root.path());
@@ -554,9 +902,10 @@ fn indexed_reads_cover_the_visible_subset_at_workspace_sizes() {
         );
     }
     db.read(|tx| {
-        for (sql, index) in [
-            (BY_ID, "PRIMARY KEY"),
-            (BY_NAME, "channel_profile_by_username"),
+        for (sql, table, index) in [
+            (BY_ID, "channel_profile", "PRIMARY KEY"),
+            (BY_NAME, "channel_profile", "channel_profile_by_username"),
+            (VISIBILITY, "channel_profile_visibility", "PRIMARY KEY"),
         ] {
             let mut query = tx.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
             let plan = query
@@ -564,7 +913,7 @@ fn indexed_reads_cover_the_visible_subset_at_workspace_sizes() {
                 .collect::<rusqlite::Result<Vec<_>>>()?
                 .join(" ");
             assert!(
-                plan.contains("SEARCH channel_profile USING") && plan.contains(index),
+                plan.contains(&format!("SEARCH {table} USING")) && plan.contains(index),
                 "{plan}"
             );
             assert!(!plan.contains("TEMP B-TREE"), "{plan}");
@@ -572,4 +921,29 @@ fn indexed_reads_cover_the_visible_subset_at_workspace_sizes() {
         Ok(())
     })
     .unwrap();
+}
+
+#[test]
+fn a_batch_without_a_shared_dm_member_preserves_the_saved_profile_and_alias() {
+    let root = tempdir().unwrap();
+    let mut db = open(root.path());
+    let mut exact_window = open(root.path());
+    let mut bot = person(1, Some(10));
+    bot.is_bot = true;
+    bot.bot_description = Some("Shared DM bot".into());
+    let peer = person(2, Some(10));
+    let known = store(&mut exact_window, std::slice::from_ref(&bot)).unwrap();
+    let partial = db.begin_profile_load().unwrap();
+    let batch = db.store_profiles(partial, vec![peer.clone()]).unwrap();
+    assert_eq!(
+        batch.profiles.iter().map(|p| &p.id).collect::<Vec<_>>(),
+        vec![&peer.id]
+    );
+    assert_eq!(batch.visibility[&peer.id].denied_through, "0");
+    assert!(!batch.visibility.contains_key(&bot.id));
+    let query = lookup(&[&bot.id, &peer.id], &[&bot.username]);
+    let saved = open(root.path()).read_profiles(&query).unwrap();
+    assert_eq!(saved.profiles[&bot.id], known[0]);
+    assert_eq!(saved.usernames[&bot.username], bot.id);
+    assert!(saved.profiles.contains_key(&peer.id));
 }

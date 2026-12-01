@@ -557,3 +557,45 @@ fn old_database_migrates_without_writing_a_new_attempt_and_stale_claims_do_not_r
         None
     );
 }
+
+#[test]
+fn schedule_schema_57_keeps_existing_attempts_readable_by_the_current_runtime() {
+    let directory = tempdir().unwrap();
+    let mut previous =
+        HistoryDatabase::open_with(directory.path(), SITE, &MIGRATIONS[..56]).unwrap();
+    let owner = previous.restore(&account()).unwrap();
+    let id = "g".repeat(26);
+    previous.write(&owner, |tx| {
+        tx.execute(
+            "INSERT INTO schedule_attempt(channel_id,root_id,id,team_id,direct,scheduled_at,selected,file_ids,checked_missing)
+             VALUES (?1,?2,?3,?4,0,?5,'[]','[]',1)",
+            params![CHANNEL, THREAD, id, TEAM, TIME],
+        )?;
+        Ok(())
+    }).unwrap();
+    drop(previous);
+
+    let mut upgraded = open(directory.path());
+    seed(&mut upgraded);
+    let attempt = upgraded
+        .read_schedule_attempt(TEAM, CHANNEL, Some(THREAD))
+        .unwrap()
+        .unwrap();
+    assert_eq!(attempt.id, id);
+    assert_eq!(attempt.scheduled_at, TIME);
+    assert!(attempt.checked_missing);
+    let manual: Option<i64> = upgraded
+        .read(|tx| {
+            tx.query_row(
+                "SELECT manual_selected_at FROM schedule_attempt WHERE id=?1",
+                [&id],
+                |row| row.get(0),
+            )
+        })
+        .unwrap();
+    assert_eq!(manual, None);
+    assert!(matches!(
+        HistoryDatabase::open_with(directory.path(), SITE, &MIGRATIONS[..56]),
+        Err(HistoryError::UnsupportedSchema)
+    ));
+}

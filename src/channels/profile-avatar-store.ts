@@ -10,7 +10,7 @@ import { workspaceFailure } from "./workspace-data.ts";
 
 export type ProfileAvatarIdentity = Pick<
   ChannelProfile,
-  "id" | "lastPictureUpdate"
+  "id" | "lastPictureUpdate" | "nameObservation"
 >;
 export type ProfileAvatarAccount = Pick<
   WorkspaceConnection,
@@ -31,6 +31,7 @@ type Entry = {
   listeners: Set<() => void>;
   visible: number;
   denied: boolean;
+  restoredAfter?: bigint;
   attempted: boolean;
   request?: AbortController;
   image?: PreparedAvatar;
@@ -191,16 +192,35 @@ export function createProfileAvatarStore(
     }
   }
 
-  function accept(entry: Entry, version: number, confirmed: boolean) {
+  function accept(
+    entry: Entry,
+    version: number,
+    confirmed: boolean,
+    restoredAfter?: bigint,
+  ) {
     if (entry.denied && !confirmed) return;
-    if (entry.version !== version && !newer(version, entry.version)) return;
-    if (version === entry.version && !(confirmed && entry.denied)) return;
+    const restored =
+      restoredAfter !== undefined &&
+      restoredAfter > (entry.restoredAfter ?? 0n);
+    if (!restored) {
+      if (entry.version !== version && !newer(version, entry.version)) return;
+      if (version === entry.version && !(confirmed && entry.denied)) return;
+    } else entry.restoredAfter = restoredAfter;
     drop(entry);
     entry.version = version;
     entry.denied = false;
     entry.attempted = false;
     changed(entry);
     queue(entry);
+  }
+
+  function project(entry: Entry, identity: ProfileAvatarIdentity) {
+    if (
+      entry.restoredAfter !== undefined &&
+      BigInt(identity.nameObservation ?? "0") <= entry.restoredAfter
+    )
+      return;
+    accept(entry, pictureVersion(identity), false);
   }
 
   function close() {
@@ -248,7 +268,7 @@ export function createProfileAvatarStore(
       };
       entries.delete(id);
       entries.set(id, entry);
-      accept(entry, version, false);
+      project(entry, identity);
       entry.listeners.add(listener);
       let visible = false;
       let subscribed = true;
@@ -284,11 +304,12 @@ export function createProfileAvatarStore(
     },
     project(identity: ProfileAvatarIdentity) {
       const entry = entries.get(identity.id);
-      if (entry && !closed) accept(entry, pictureVersion(identity), false);
+      if (entry && !closed) project(entry, identity);
     },
-    observe(identity: ProfileAvatarIdentity) {
+    observe(identity: ProfileAvatarIdentity, restoredAfter?: bigint) {
       const entry = entries.get(identity.id);
-      if (entry && !closed) accept(entry, pictureVersion(identity), true);
+      if (entry && !closed)
+        accept(entry, pictureVersion(identity), true, restoredAfter);
     },
     pictureChanged(identity: ProfileAvatarIdentity) {
       const entry = entries.get(identity.id);
@@ -331,8 +352,8 @@ export function avatarsFor(account: ProfileAvatarConnection) {
     avatars = store;
     avatarStores.set(account, store);
     authorsFor(account).observeConfirmedProfiles({
-      changed(id, profile) {
-        if (profile) store.observe(profile);
+      changed(id, profile, restoredAfter) {
+        if (profile) store.observe(profile, restoredAfter);
         else store.revoke(id);
       },
       close: store.close,
@@ -359,24 +380,15 @@ export async function reconcileVisibleAvatars(
   if (authors.isClosed()) return;
   const active = AbortSignal.any([account.lifetime, signal]);
   active.throwIfAborted();
-  const read = authors.begin(ids);
   try {
-    const refreshed = await account.refreshSavedProfiles(
-      { ids, usernames: [] },
-      active,
-    );
+    await account.refreshSavedProfiles({ ids, usernames: [] }, active);
     active.throwIfAborted();
-    const profiles = new Map(refreshed.map((profile) => [profile.id, profile]));
-    read.publish(ids, (id) => profiles.get(id), "server");
   } catch (error) {
     active.throwIfAborted();
     const issue = workspaceFailure(error, "network");
-    if (issue === "forbidden") read.publish(ids, () => undefined, "server");
-    else if (issue === "session" || issue === "unauthorized") {
+    if (issue === "session" || issue === "unauthorized") {
       authors.close();
       sessionIssue(issue);
     }
-  } finally {
-    read.stop();
   }
 }
