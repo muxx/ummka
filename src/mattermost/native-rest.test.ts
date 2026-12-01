@@ -4230,7 +4230,14 @@ test("publishes a complete profile batch against the requested ID scope, indepen
 test("only a committed signed username or an exact omission reaches the alias observer", async () => {
   const accountId = "a".repeat(26);
   const person = { id: "p".repeat(26), username: "previous", updateAt: 4 };
-  const next = channelProfile({ ...person, username: "current", updateAt: 5 });
+  const next = {
+    ...channelProfile({ ...person, username: "current", updateAt: 5 }),
+    nameObservation: "12",
+  };
+  const afterCancellation = {
+    ...channelProfile(person),
+    nameObservation: "13",
+  };
   const lookup = vi.spyOn(UsersApi.prototype, "getUsersByUsernamesRaw");
   const observe = vi.fn();
   const controller = new AbortController();
@@ -4260,9 +4267,9 @@ test("only a committed signed username or an exact omission reaches the alias ob
     ipc.mockResolvedValueOnce(11).mockImplementationOnce(async () => {
       controller.abort(retired);
       return {
-        profiles: [channelProfile(person)],
+        profiles: [afterCancellation],
         visibility: {
-          [person.id]: { grantedThrough: "12", deniedThrough: "0" },
+          [person.id]: { grantedThrough: "13", deniedThrough: "0" },
         },
       };
     });
