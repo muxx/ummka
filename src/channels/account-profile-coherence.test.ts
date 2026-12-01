@@ -327,7 +327,11 @@ test("after reopening, a partial batch cannot hide the signed refusal of a saved
 
 test("avatar batches keep confirmed profiles and an exact refusal clears only its account", async () => {
   const { open, exact } = nativeBoundary();
-  const [first, second] = await Promise.all([open("a"), open("b")]);
+  const [first, second, peer] = await Promise.all([
+    open("a"),
+    open("b"),
+    open("a"),
+  ]);
   const [firstView, secondView] = await Promise.all([
     ready(first),
     ready(second),
@@ -387,7 +391,9 @@ test("avatar batches keep confirmed profiles and an exact refusal clears only it
     exact.mockRejectedValueOnce(
       new ResponseError(new Response(null, { status: 403 })),
     );
-    await first.refreshVisiblePerson(bot.id);
+    await peer.refreshVisiblePerson(bot.id);
+    batch.mockResolvedValueOnce(wire([]));
+    await reconcileVisibleAvatars(first, source, vi.fn());
     expect(firstView.getSnapshot()).toEqual({
       status: "forbidden",
       value: null,
@@ -409,7 +415,7 @@ test("avatar batches keep confirmed profiles and an exact refusal clears only it
   } finally {
     firstView.close();
     secondView.close();
-    await Promise.all([first.close(), second.close()]);
+    await Promise.all([first.close(), second.close(), peer.close()]);
   }
 });
 
