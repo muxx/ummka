@@ -229,6 +229,45 @@ async fn configuration_invalidates_a_blocked_typing_write_before_history_advance
 }
 
 #[tokio::test]
+async fn a_lost_queue_revokes_policy_before_the_replacement_socket_can_type() {
+    let (sink, _, packets) = fixture().await;
+    let generation = sink.owner.events.lock().unwrap().policy_generation();
+    sink.socket(None);
+    sink.replaced_queue().unwrap();
+    let replacement = TypingSlot::default();
+    sink.socket(Some(&replacement));
+    let socket = {
+        let packets = packets.lock().unwrap();
+        let packet = packets.last().unwrap();
+        assert_eq!(packet["policyGeneration"], generation + 1);
+        packet["socket"].as_str().unwrap().to_owned()
+    };
+    {
+        let mut state = sink.owner.events.lock().unwrap();
+        assert!(state.typing_output(&socket).is_none());
+        assert!(!state.confirm_policy(generation, &EventRoute::SameInstallation));
+        assert!(state.typing_output(&socket).is_none());
+        assert!(state.confirm_policy(generation + 1, &EventRoute::SameInstallation));
+    }
+    check_blocked_typing(
+        &replacement,
+        || {
+            sink.owner
+                .events
+                .lock()
+                .unwrap()
+                .typing_output(&socket)
+                .unwrap()
+                .offer(0, "c".repeat(26), None, Some("r".repeat(26)))
+                .unwrap()
+        },
+        || {},
+        true,
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn typing_requires_the_projected_revision_on_the_current_socket() {
     let (sink, typing, packets) = fixture().await;
     let old_socket = packets.lock().unwrap()[0]["socket"]

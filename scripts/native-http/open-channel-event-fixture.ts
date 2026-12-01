@@ -72,6 +72,8 @@ export function openChannelEventFixture() {
     initialReads = 0;
   let channel = liveChannel;
   let socket: Duplex | undefined;
+  let queue = "e".repeat(26);
+  let lostTypingQueue: string | undefined;
   const completed: string[] = [];
   const frames: Buffer[] = [];
   let resumed = 0;
@@ -219,8 +221,8 @@ export function openChannelEventFixture() {
             assert.equal(binary, false);
             const message = JSON.parse(bytes.toString());
             if (message.action === "ping") {
-              assert.equal(typingConnections, 2);
-              assert.equal(++typingPings, 1);
+              assert.equal(typingConnections, lostTypingQueue ? 3 : 2);
+              assert.equal(++typingPings, lostTypingQueue ? 2 : 1);
               assert.deepEqual(message, { seq: ++actions, action: "ping" });
               ws.send(
                 JSON.stringify({
@@ -245,9 +247,9 @@ export function openChannelEventFixture() {
       peerSocket.once("close", () => {
         if (socket === peerSocket) socket = undefined;
       });
-      const queue = "e".repeat(26);
       const from = Number(url.searchParams.get("sequence_number"));
-      if (url.searchParams.get("connection_id") === queue) {
+      const requestedQueue = url.searchParams.get("connection_id");
+      if (requestedQueue === queue) {
         assert(from > 0 && from <= frames.length + 1);
         if (scenario === "typing")
           assert.equal(
@@ -258,7 +260,10 @@ export function openChannelEventFixture() {
         if (from <= frames.length) resumed++;
         for (const frame of frames.slice(from - 1)) peerSocket.write(frame);
       } else {
-        assert.equal(from, 0);
+        if (lostTypingQueue) {
+          assert.equal(requestedQueue, lostTypingQueue);
+          assert(from > 0);
+        } else assert.equal(from, 0);
         assert.equal(frames.length, 0);
         peerSocket.write(
           eventTextFrame(
@@ -307,6 +312,8 @@ export function openChannelEventFixture() {
         initialReads = 0;
         lastMode = undefined;
         seq = 0;
+        queue = "e".repeat(26);
+        lostTypingQueue = undefined;
         frames.length = 0;
         resumed = 0;
         exactReads = 0;
@@ -625,6 +632,38 @@ export function openChannelEventFixture() {
         assert.deepEqual(typingActions, [...finalTypingActions, ""]);
         console.log(
           "Signed live typing policy verified one refresh per change",
+        );
+      } else if (op === "typing-lost-queue") {
+        assert(socket);
+        assert.deepEqual(typingActions, [...finalTypingActions, ""]);
+        configReadsBeforeChange = typingConfigReads;
+        lostTypingQueue = queue;
+        queue = "z".repeat(26);
+        frames.length = 0;
+        seq = 0;
+        // This change never reaches the old socket or the replacement queue.
+        typingEnabled = false;
+        holdTypingConfig = true;
+        socket.destroy();
+        await until(
+          () => typingConnections === 3 && typingPings === 2,
+          "The lost typing queue did not return a replacement hello",
+        );
+        await until(
+          () => Boolean(releaseTypingConfig),
+          "A replacement hello did not start a signed policy refresh",
+        );
+        assert.equal(typingConfigReads, configReadsBeforeChange + 1);
+      } else if (op === "typing-lost-policy-release") {
+        assert(releaseTypingConfig);
+        assert.deepEqual(typingActions, [...finalTypingActions, ""]);
+        releaseTypingConfig();
+        releaseTypingConfig = undefined;
+      } else if (op === "typing-lost-policy-confirmed") {
+        assert.equal(typingConfigReads, configReadsBeforeChange + 1);
+        assert.deepEqual(typingActions, [...finalTypingActions, ""]);
+        console.log(
+          "Signed replacement queue verified one policy refresh and no typing",
         );
       } else if (op === "emoji-content") {
         assert.equal(scenario, "emoji");

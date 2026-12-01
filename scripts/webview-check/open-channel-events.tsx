@@ -777,6 +777,27 @@ async function checkComposerTyping(
     advance();
     edit(draft, "New channel edit after confirmed policy");
     await control("typing-policy-edited");
+    await control("typing-lost-queue");
+    if (!navigator.onLine || account.composerTyping.enabled())
+      throw Error(
+        "Replacing a lost queue did not suspend typing while REST is online",
+      );
+    advance();
+    edit(draft, "Channel edit while the replacement policy is held");
+    edit(reply, "Reply edit while the replacement policy is held");
+    await control("typing-lost-policy-release");
+    await waitFor(async () => {
+      const { server } = await account.readWorkspaceSettings();
+      if (
+        server?.nameFormat !== "full_name" ||
+        account.composerTyping.enabled()
+      )
+        throw Error("The lost queue policy was not confirmed as disabled");
+    });
+    advance();
+    edit(draft, "Channel edit after the replacement policy was confirmed");
+    edit(reply, "Reply edit after the replacement policy was confirmed");
+    await control("typing-lost-policy-confirmed");
   } finally {
     if (online) Object.defineProperty(navigator, "onLine", online);
     else Reflect.deleteProperty(navigator, "onLine");
