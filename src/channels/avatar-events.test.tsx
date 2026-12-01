@@ -70,6 +70,14 @@ test("signed picture delivery follows the open account and reconciles one batch 
       case "open_rest_connection":
       case "begin_channel_profile_load":
         return ++resource;
+      case "read_saved_profiles":
+        expect(args).toMatchObject({
+          query: {
+            ids: expect.arrayContaining([own.id, peer.id]),
+            usernames: [],
+          },
+        });
+        return { profiles: {}, usernames: {}, visibility: {} };
       case "store_channel_profiles": {
         const { load, profiles } = args as {
           load: number;
