@@ -606,6 +606,22 @@ test("passive opening shares the fresh workspace installation policy; an explici
   expect(account.refresh.mock.calls[1]?.[2]?.installation).toBeUndefined();
 });
 
+test.each([true, false])(
+  "reconciliation shares the pending workspace policy when installation resolves to %s",
+  async (installation) => {
+    const { account, state, change } = open();
+    await waitFor(() => expect(state()?.status).toBe("ready"));
+    account.refresh.mockClear();
+    change({ installation: undefined });
+    const [receive, owner] = account.observe.mock.calls[0];
+    await act(async () => receive({ kind: "reconcile" }, owner));
+    expect(account.refresh).not.toHaveBeenCalled();
+    change({ installation });
+    await waitFor(() => expect(account.refresh).toHaveBeenCalledOnce());
+    expect(account.refresh.mock.calls[0]?.[2]?.installation).toBe(installation);
+  },
+);
+
 test("confirming the same installation policy does not reopen the signed draft list", async () => {
   const { account, state, change } = open();
   await waitFor(() => expect(state()?.status).toBe("ready"));

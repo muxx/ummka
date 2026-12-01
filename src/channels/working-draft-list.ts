@@ -378,11 +378,13 @@ export function createWorkingDraftList(
     invalidate(account: Account, reconcile: boolean) {
       if (active?.scope.account !== account) return;
       if (reconcile) recheckAccess(active);
-      // A workspace refresh already checks the current signed settings.
+      // A replacement queue can reconcile while its workspace policy read is pending.
+      const installation = active.availability.installation;
       const mode =
         reconcile &&
         (active.refreshNeeded === "workspace" ||
-          active.availability.installation === false)
+          installation === undefined ||
+          installation === false)
           ? "workspace"
           : "signed";
       refreshAgain(active, mode);
