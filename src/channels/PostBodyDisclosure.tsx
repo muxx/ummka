@@ -58,18 +58,41 @@ function focusDisclosureAction(button: HTMLButtonElement | null | undefined) {
     button.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-export function restorePostBodyFocus(control: HTMLElement) {
-  if (control.closest(`[${clippedControl}], [data-card-disclosure-clipped]`)) {
-    focusDisclosureAction(
-      control
+// A native dialog may scroll the timeline back to its original opener while
+// closing. Capture the visible return control before the browser restores focus.
+export function capturePostBodyFocus(control: HTMLElement) {
+  const clipped = control.closest(
+    `[${clippedControl}], [data-card-disclosure-clipped]`,
+  );
+  const target = clipped
+    ? control
         .closest("[data-published-disclosure]")
-        ?.querySelector<HTMLButtonElement>(
-          "[data-published-disclosure-action]",
-        ),
-    );
-  } else if (!control.closest("[inert], [hidden]")) {
-    control.focus({ preventScroll: true });
-  }
+        ?.querySelector<HTMLButtonElement>("[data-published-disclosure-action]")
+    : control;
+  const pane = target?.closest<HTMLElement>(".timeline-scroll");
+  const rect = target?.getBoundingClientRect();
+  const bounds = pane?.getBoundingClientRect();
+  const place =
+    target &&
+    pane &&
+    rect &&
+    bounds &&
+    rect.height > 0 &&
+    rect.top >= Math.max(0, bounds.top) &&
+    rect.bottom <= Math.min(window.innerHeight, bounds.bottom)
+      ? { pane, anchor: target, top: rect.top }
+      : undefined;
+  return () => {
+    if (!target?.isConnected || target.closest("[inert], [hidden]")) return;
+    if (place) {
+      target.focus({ preventScroll: true });
+      restoreDisclosurePosition(place);
+    } else if (clipped && target instanceof HTMLButtonElement) {
+      focusDisclosureAction(target);
+    } else {
+      target.focus({ preventScroll: true });
+    }
+  };
 }
 
 function keepAuthoredInert(changes: MutationRecord[]) {

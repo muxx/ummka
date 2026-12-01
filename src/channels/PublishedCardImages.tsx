@@ -16,7 +16,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { DraftFileIcon } from "./DraftAttachmentList.tsx";
-import { restorePostBodyFocus } from "./PostBodyDisclosure.tsx";
+import { capturePostBodyFocus } from "./PostBodyDisclosure.tsx";
 import { TimelineLayoutScrollOwner } from "./reading-disclosure.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./published-card-images.css";
@@ -226,6 +226,7 @@ function CardImageViewer({
       const owned =
         view.contains(document.activeElement) ||
         document.activeElement === document.body;
+      const restoreFocus = capturePostBodyFocus(origin);
       view.close();
       report?.(null);
       if (owned)
@@ -235,7 +236,7 @@ function CardImageViewer({
             (document.activeElement === document.body ||
               document.activeElement === previous)
           )
-            restorePostBodyFocus(origin);
+            restoreFocus();
         });
     };
   }, [source, origin, report]);

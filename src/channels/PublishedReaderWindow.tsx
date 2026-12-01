@@ -12,7 +12,7 @@ import { isAndroid } from "../build-platform.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import { observeClipboardAllowed } from "../device/clipboard-policy.ts";
 import { Chevron } from "./ChannelsFrame.tsx";
-import { restorePostBodyFocus } from "./PostBodyDisclosure.tsx";
+import { capturePostBodyFocus } from "./PostBodyDisclosure.tsx";
 import "./published-table-mobile.css";
 
 type Locale = "en" | "ru";
@@ -210,8 +210,9 @@ export function PublishedReaderDialog({
       const ownedFocus =
         modal.contains(document.activeElement) ||
         document.activeElement === document.body;
-      modal.close();
       const button = opening.button;
+      const restoreFocus = capturePostBodyFocus(button);
+      modal.close();
       if (!ownedFocus) return;
       queueMicrotask(() => {
         if (
@@ -222,7 +223,7 @@ export function PublishedReaderDialog({
           (document.activeElement === document.body ||
             document.activeElement === previousFocus)
         )
-          restorePostBodyFocus(button);
+          restoreFocus();
       });
     };
   }, [opening, activeScope, report]);
