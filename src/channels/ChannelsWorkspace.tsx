@@ -2807,9 +2807,17 @@ export function ChannelsWorkspace({
       );
       const channelAtEnd = channelBefore?.newer.kind === "end";
       function channelReading() {
-        if (!pane?.clientHeight) return "inactive";
+        const latest = timeline.getSnapshot().page?.newer.kind === "end";
+        if (!pane?.clientHeight || timeline.viewport.current !== pane)
+          return { latest, position: "inactive" as const };
         const distance = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
-        return channelAtEnd && distance <= 2 ? "following" : "away";
+        return {
+          latest,
+          position:
+            latest && distance <= 2
+              ? ("following" as const)
+              : ("away" as const),
+        };
       }
       const threadAtEnd = threadBefore?.down.status === "end";
       function threadReading(latest: boolean) {
@@ -2848,13 +2856,14 @@ export function ChannelsWorkspace({
               // The tail transaction can reach the reader before the rest of
               // this delivery finishes. Reserve its tail before the reader can
               // reach the end of that page and retire the pending IDs.
+              const reading = channelReading();
               channelUnread.record(
                 { kind: "signed-page", removed },
                 tail,
                 channelBefore.posts,
                 userId,
-                channelReading(),
-                channelAtEnd && tailOrder !== undefined,
+                reading.position,
+                (channelAtEnd || reading.latest) && tailOrder !== undefined,
               );
             },
           )
@@ -2950,7 +2959,8 @@ export function ChannelsWorkspace({
         unwatch?.();
       }
       signal.throwIfAborted();
-      if (!outcome && channelBefore && channelChanges.length)
+      if (!outcome && channelBefore && channelChanges.length) {
+        const reading = channelReading();
         channelUnread.record(
           channelChanges,
           [...committed.values()].sort(
@@ -2958,9 +2968,10 @@ export function ChannelsWorkspace({
           ),
           channelBefore.posts,
           userId,
-          channelReading(),
-          channelAtEnd,
+          reading.position,
+          channelAtEnd || reading.latest,
         );
+      }
       if (
         !outcome &&
         !threadPageCommitted &&

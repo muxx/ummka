@@ -4440,6 +4440,47 @@ test.each(["before", "during"] as const)(
   },
 );
 
+test("the bottom of an older window cannot mark a pending signed channel tail as read", async () => {
+  const { account, target, deliver, pane, peer, past, finishAndPageBack } =
+    await unreadWorkspace({ gap: 23 });
+  await act(async () => account.notifyChannelHistoryChanged(general));
+  await screen.findByRole("button", { name: "Show earlier messages" });
+  const refresh = account.refreshChannelHistory.getMockImplementation();
+  if (!refresh) throw Error("Missing signed history fixture");
+  const release = deferred<void>();
+  account.refreshChannelHistory.mockImplementationOnce(
+    async (query, signal) => {
+      await release.promise;
+      return refresh(query, signal);
+    },
+  );
+  const owner = target();
+  let pending!: Promise<void>;
+  await act(async () => {
+    pending = owner.apply({ kind: "reconcile" }, owner.signal);
+  });
+  expect(account.refreshChannelHistory.mock.calls.map(([q]) => q.kind)).toEqual(
+    ["latest"],
+  );
+  await finishAndPageBack();
+  const olderRow = screen.getByText(past.message).closest("article");
+  if (!olderRow) throw Error("Missing older row");
+  vi.spyOn(olderRow, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 100, 390, 40),
+  );
+  pane.scrollTop = pane.scrollHeight - pane.clientHeight;
+  fireEvent.scroll(pane);
+  expect(pane.hasAttribute("data-latest")).toBe(false);
+  await act(async () => {
+    release.resolve();
+    await pending;
+  });
+  expect(screen.getByText(past.message)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
+  await deliver({ ...liveRoot, postId: peer.id });
+  expect(screen.getByRole("button", { name: "New messages" })).toBeTruthy();
+});
+
 test("a delayed posted event stays read after using the ordinary earlier page control", async () => {
   const { account, deliver, peer, own, past, finishAndPageBack } =
     await unreadWorkspace();
