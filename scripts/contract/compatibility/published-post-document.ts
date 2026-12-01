@@ -13,7 +13,8 @@ export async function checkPublishedPostDocument(
   const imageUrl = "https://example.test/image";
   const table =
     "| Name | Score |\n| :--- | ---: |\n| [**Aurora**](https://example.test/aurora) | 17 | surplus |";
-  const message = `# Release notes\n\n> **Ready** &amp; tested\n\n- [x] Read the [notes](https://example.test/notes)\n\nCost &#128; ![**price** \\&copy;](${imageUrl})\n\n${table}`;
+  const adjacentTable = "Work | Score\n--- | ---\n- Follow up | 9\nNext step";
+  const message = `# Release notes\n\n> **Ready** &amp; tested\n\n- [x] Read the [notes](https://example.test/notes)\n\nCost &#128; ![**price** \\&copy;](${imageUrl})\n\n${table}\n\n${adjacentTable}`;
   const created = await account.createPost({
     createPostRequest: { channelId, message },
   });
@@ -55,7 +56,7 @@ export async function checkPublishedPostDocument(
       loose: false,
       items: [
         {
-          checked: true,
+          taskMarker: "[x]",
           blocks: [
             {
               kind: "paragraph",
@@ -109,10 +110,25 @@ export async function checkPublishedPostDocument(
         ],
       ],
     },
+    {
+      kind: "table",
+      align: [null, null],
+      header: [
+        [{ kind: "text", text: "Work" }],
+        [{ kind: "text", text: "Score" }],
+      ],
+      rows: [
+        [
+          [{ kind: "text", text: "- Follow up" }],
+          [{ kind: "text", text: "9" }],
+        ],
+      ],
+    },
+    { kind: "paragraph", children: [{ kind: "text", text: "Next step" }] },
   ]);
   assert.equal(
     publishedPostExcerpt(document),
-    "Release notes Ready & tested Read the notes Cost € price &copy; Name Score Aurora 17 surplus",
+    "Release notes Ready & tested Read the notes Cost € price &copy; Name Score Aurora 17 surplus Work Score - Follow up 9 Next step",
   );
   console.log(
     `Mattermost ${version} returned the published Markdown post in channel history and preserved its document structure.`,
