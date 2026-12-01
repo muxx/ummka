@@ -759,7 +759,26 @@ try {
       await button(body, "mouseReleased");
       await checkSelectedToolbarOutline(surface, `${theme} ${label}`);
     }
-    await viewport(650);
+    const narrowWidth = 650;
+    await viewport(narrowWidth);
+    // The timelines keep their old line wrapping until ResizeObserver has
+    // carried their reading positions into the narrower frames.
+    await waitFor(
+      () =>
+        evaluate((width) => {
+          const frames = document.querySelectorAll(".timeline-frame");
+          return (
+            innerWidth === width &&
+            frames.length === 2 &&
+            [...frames].every(
+              (frame) =>
+                frame.querySelector(".timeline-scroll")?.getBoundingClientRect()
+                  .width === frame.getBoundingClientRect().width,
+            )
+          );
+        }, narrowWidth),
+      `${theme} channel and thread fitted to the narrow viewport`,
+    );
     await checkSelectedMenu(channel, `${theme} channel`, own);
     await checkSelectedMenu(thread, `${theme} thread root`, own);
     await checkWideMore("touch", theme);
