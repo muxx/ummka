@@ -1,16 +1,16 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { ProfileCardIdentity } from "../channels/ProfileCard.tsx";
+import { ProfileCard } from "../channels/ProfileCard.tsx";
 import type { OwnPresence } from "../channels/use-own-presence.ts";
-import { workspaceCopy } from "../channels/workspace-copy.ts";
 import { workspaceFailure } from "../channels/workspace-data.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
+import { confirmOwnProfileEdit } from "../mattermost/account-profile-observations.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import type { TeamWorkspace } from "./AccountTeamWindow.tsx";
 import type { EntryLanguage } from "./language.ts";
 import { OwnProfileEditor } from "./OwnProfileEditor.tsx";
 import { OwnProfileHeading } from "./OwnProfileHeading.tsx";
 import { ownProfileCopy } from "./own-profile-copy.ts";
-import type { OwnProfile } from "./own-profile-edit.ts";
+import { type OwnProfile, profileFields } from "./own-profile-edit.ts";
 import "./own-profile.css";
 
 type Known = Pick<OwnProfile, "username" | "values">;
@@ -50,6 +50,7 @@ export function OwnProfileWindow({
   language,
   back,
   close,
+  editorOnly = false,
 }: {
   workspace: TeamWorkspace;
   cached?: ChannelProfile;
@@ -57,6 +58,7 @@ export function OwnProfileWindow({
   language: EntryLanguage;
   back: () => void;
   close: () => void;
+  editorOnly?: boolean;
 }) {
   const { connection, online, userId, sessionIssue, policy } = workspace;
   const { server } = policy;
@@ -66,7 +68,7 @@ export function OwnProfileWindow({
   const edit = useRef<HTMLButtonElement>(null);
   const returning = useRef(false);
   const viewedEditor = useRef(false);
-  const [editor, setEditor] = useState(false);
+  const [editor, setEditor] = useState(editorOnly);
   const [attempt, setAttempt] = useState(0);
   const [observation, setObservation] = useState<Observation>();
   const [latest, setLatest] = useState<Known>();
@@ -126,6 +128,10 @@ export function OwnProfileWindow({
   }, [editor]);
 
   function returnToProfile() {
+    if (editorOnly) {
+      back();
+      return;
+    }
     returning.current = true;
     setEditor(false);
   }
@@ -145,8 +151,12 @@ export function OwnProfileWindow({
           setLatest(next);
         }}
         saved={(next) => {
-          setLatest(next);
+          const values = { ...known.values };
+          for (const field of profileFields)
+            values[field] = next.values[field] ?? values[field];
+          setLatest({ username: next.username ?? known.username, values });
           setConfirmed(true);
+          confirmOwnProfileEdit(connection.lifetime, userId, next);
           returnToProfile();
         }}
         close={returnToProfile}
@@ -180,19 +190,16 @@ export function OwnProfileWindow({
         backLabel={copy.back}
         closeLabel={copy.close}
       />
-      <div className="directory-join-body own-profile-card-body modal-scroll">
-        <ProfileCardIdentity
-          name={name}
-          profile={cached?.id === userId ? cached : undefined}
-          title={name ?? copy.mine}
-          username={known.username ?? undefined}
-          note={note}
-        />
-        {presence && online && (
-          <p className="own-profile-presence">
-            {workspaceCopy[language].presence[presence]}
-          </p>
-        )}
+      <ProfileCard
+        className="own-profile-card-body modal-scroll"
+        name={name}
+        profile={cached?.id === userId ? cached : undefined}
+        title={name ?? copy.mine}
+        username={known.username ?? undefined}
+        note={note}
+        language={language}
+        presence={online ? presence : undefined}
+      >
         <button
           type="button"
           className="entry-secondary"
@@ -209,7 +216,7 @@ export function OwnProfileWindow({
         <p role="status" className="own-profile-saved">
           {confirmed ? copy.saved : ""}
         </p>
-      </div>
+      </ProfileCard>
     </WindowDialog>
   );
 }

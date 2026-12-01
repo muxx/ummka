@@ -28,6 +28,7 @@ import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
 import { accountPresence } from "../mattermost/account-presence.ts";
+import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
 import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
 import { channelPostChange } from "../mattermost/channel-post-records.ts";
@@ -42,6 +43,7 @@ import type {
 } from "../mattermost/native-rest.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
 import { ConfirmedPostHistoryError } from "../mattermost/own-post.ts";
+import { patchOwnProfileFields } from "../mattermost/own-profile-fields.ts";
 import { createSavedPostState } from "../mattermost/saved-post-state.ts";
 import { findStandardEmoji } from "../mattermost/standard-emoji.ts";
 import { projectTeamSidebar } from "../mattermost/team-sidebar.ts";
@@ -399,6 +401,8 @@ function mount(
     }),
     refreshSavedProfiles: profileRefresh.read,
     refreshVisiblePerson: vi.fn<Connection["refreshVisiblePerson"]>(),
+    readOwnProfileEditability: vi.fn<Connection["readOwnProfileEditability"]>(),
+    patchOwnProfileFields: vi.fn<Connection["patchOwnProfileFields"]>(),
     searchMentionGroups: vi.fn<Connection["searchMentionGroups"]>(async (q) =>
       (options.mentionGroups ?? [])
         .filter((name) => name.includes(q))
@@ -1852,6 +1856,15 @@ test("published mentions batch signed identities before looking up a group and o
   expect(account.readMentionGroupCounts).not.toHaveBeenCalled();
   expect(row.querySelector("a button, button button")).toBeNull();
 
+  const finger = { pointerType: "touch", isPrimary: true };
+  fireEvent.pointerDown(mention, finger);
+  expect(mention.hasAttribute("data-touch-pressed")).toBe(true);
+  fireEvent.pointerCancel(mention, finger);
+  expect(mention.hasAttribute("data-touch-pressed")).toBe(false);
+  expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+  fireEvent.pointerDown(mention, finger);
+  fireEvent.pointerUp(mention, finger);
+  expect(mention.hasAttribute("data-touch-pressed")).toBe(false);
   fireEvent.click(mention);
   const card = await screen.findByRole("dialog", { name: "Profile" });
   await within(card).findByRole("heading", { level: 3, name: "vera" });
@@ -1886,6 +1899,669 @@ test("published mentions batch signed identities before looking up a group and o
   ]);
   await act(() => account.retire());
   expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+});
+
+test("a mention and the published author show the same literal bot description and local time", async () => {
+  const bot = channelProfile({
+    id: foreign,
+    username: "release-helper",
+    botDescription: "Build ready\n**Published** to staging",
+    isBot: true,
+    timezone: {
+      useAutomaticTimezone: "false",
+      manualTimezone: "Asia/Kathmandu",
+    },
+    updateAt: 10,
+  });
+  const own = channelProfile({
+    id: userId,
+    username: "reader",
+    timezone: {
+      useAutomaticTimezone: "false",
+      manualTimezone: "Europe/Moscow",
+    },
+  });
+  const account = mount(true, true, {
+    contents: { message: "Review @release-helper." },
+    rootAuthor: foreign,
+    directProfile: bot,
+    additionalProfiles: [own],
+  });
+  account.refreshVisiblePerson.mockResolvedValue(bot);
+  const row = (await screen.findByText(/Review/u)).closest("article");
+  expect(row).not.toBeNull();
+  const post = within(row as HTMLElement);
+  const author = await post.findByRole("button", { name: "release-helper" });
+  const mention = await post.findByRole("button", { name: "@release-helper" });
+  for (const source of [mention, author]) {
+    fireEvent.click(source);
+    const dialog = await screen.findByRole("dialog", { name: "Profile" });
+    const content = within(dialog);
+    await content.findByRole("heading", {
+      level: 3,
+      name: "release-helper Bot",
+    });
+    const description = dialog.querySelector(".profile-card-description");
+    expect(description?.textContent).toBe(
+      "Build ready\n**Published** to staging",
+    );
+    expect(description?.children).toHaveLength(0);
+    expect(
+      content.getByText("Difference from your time +2 h 45 min").textContent,
+    ).toBe("Difference from your time +2 h 45 min");
+    expect(dialog.hasAttribute("data-profile-anchor")).toBe(
+      source === mention && !isMobile,
+    );
+    expect(content.getByRole("button", { name: "Send message" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+    expect(document.activeElement).toBe(source);
+  }
+  expect(account.refreshVisiblePerson.mock.calls.map(([id]) => id)).toEqual([
+    foreign,
+    foreign,
+  ]);
+});
+
+test.each(["dismiss", "change RID"] as const)(
+  "a published mention clears a warm card after a confirmed denial, then %s",
+  async (next) => {
+    const bot = channelProfile({
+      id: foreign,
+      username: "release-helper",
+      botDescription: "Build ready\nPublished to staging",
+      isBot: true,
+    });
+    const account = mount(true, true, {
+      contents: { message: "Review @release-helper." },
+      rootAuthor: foreign,
+      directProfile: bot,
+    });
+    const olderRead = deferred<typeof bot>();
+    account.refreshVisiblePerson.mockReturnValueOnce(olderRead.promise);
+    const mention = await screen.findByRole("button", {
+      name: "@release-helper",
+    });
+    const row = mention.closest("article");
+    if (!row) throw Error("Missing published row");
+    fireEvent.click(mention);
+    const dialog = await screen.findByRole("dialog", { name: "Profile" });
+    const card = within(dialog);
+    const message = card.getByRole("button", { name: "Send message" });
+    expect(dialog.querySelector(".profile-card-description")?.textContent).toBe(
+      bot.botDescription,
+    );
+    message.focus();
+
+    const confirmation = accountProfilesFor(account.lifetime).begin([foreign]);
+    act(() => confirmation.publish([foreign], () => undefined, "exact"));
+    confirmation.stop();
+    expect(dialog.isConnected).toBe(true);
+    const unavailable = card.getByRole("heading", {
+      name: "Profile unavailable",
+    });
+    expect(document.activeElement).toBe(unavailable);
+    expect(dialog.querySelector(".profile-card-description")).toBeNull();
+    expect(card.queryByRole("button", { name: "Send message" })).toBeNull();
+    await act(async () => olderRead.resolve(bot));
+    expect(card.getByRole("heading", { name: "Profile unavailable" })).toBe(
+      unavailable,
+    );
+    expect(account.openRecipientConversation).not.toHaveBeenCalled();
+
+    if (next === "dismiss") {
+      const literal = within(row).getByText("@release-helper.", {
+        exact: true,
+      });
+      expect(
+        within(row).queryByRole("button", { name: "@release-helper" }),
+      ).toBeNull();
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(document.activeElement).toBe(literal);
+      act(() => account.setOnline(false));
+      fireEvent.click(literal);
+    } else {
+      act(() => account.setDirectoryScope({ rid: account.rid + 1 }));
+    }
+    expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+    expect(account.refreshVisiblePerson).toHaveBeenCalledOnce();
+  },
+);
+
+test("a denied author card stays open and Escape focuses the anonymous author", async () => {
+  const author = channelProfile({
+    id: foreign,
+    username: "warm-author",
+    firstName: "Visible Author",
+    position: "Confirmed author description",
+    updateAt: 100,
+  });
+  const account = mount(true, true, {
+    rootAuthor: foreign,
+    directProfile: author,
+  });
+  const held = deferred<typeof author>();
+  account.refreshVisiblePerson.mockReturnValueOnce(held.promise);
+  const source = await screen.findByRole("button", { name: "Visible Author" });
+  const row = source.closest("article");
+  if (!row) throw Error("Missing author row");
+  fireEvent.click(source);
+  const dialog = await screen.findByRole("dialog", { name: "Profile" });
+  const card = within(dialog);
+  await card.findByText(author.position);
+  card.getByRole("button", { name: "Send message" }).focus();
+  const denied = accountProfilesFor(account.lifetime).begin([author.id]);
+  act(() => denied.publish([author.id], () => undefined, "exact"));
+  denied.stop();
+  expect(dialog.isConnected).toBe(true);
+  const unavailable = card.getByRole("heading", {
+    name: "Profile unavailable",
+  });
+  expect(document.activeElement).toBe(unavailable);
+  expect(card.queryByText(author.position)).toBeNull();
+  expect(card.queryByRole("button", { name: "Send message" })).toBeNull();
+  await act(async () => held.resolve(author));
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(document.activeElement).toBe(within(row).getByText("Unknown user"));
+  expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+});
+
+test("a denied visit remains open when its confirmed account uses a different username", async () => {
+  const person = channelProfile({
+    id: foreign,
+    username: "release-helper",
+    position: "Original profile",
+    updateAt: 100,
+  });
+  const account = mount(true, true, {
+    rootAuthor: foreign,
+    contents: { message: "Review @release-helper." },
+    directProfile: person,
+  });
+  const held = deferred<typeof person>();
+  account.refreshVisiblePerson.mockReturnValueOnce(held.promise);
+  const source = await screen.findByRole("button", { name: "@release-helper" });
+  const row = source.closest("article");
+  if (!row) throw Error("Missing published mention row");
+  fireEvent.click(source);
+  const dialog = await screen.findByRole("dialog", { name: "Profile" });
+  const card = within(dialog);
+  card.getByRole("button", { name: "Send message" }).focus();
+  const authors = accountProfilesFor(account.lifetime);
+  const denied = authors.begin([person.id]);
+  act(() => denied.publish([person.id], () => undefined, "exact"));
+  denied.stop();
+  const unavailable = await card.findByRole("heading", {
+    name: "Profile unavailable",
+  });
+  const confirmed = authors.begin([person.id]);
+  act(() =>
+    confirmed.publish(
+      [person.id],
+      () => ({ ...person, username: "pipeline-builder", updateAt: 200 }),
+      "exact",
+    ),
+  );
+  confirmed.stop();
+  expect(dialog.isConnected).toBe(true);
+  expect(document.activeElement).toBe(unavailable);
+  expect(card.queryByRole("button", { name: "Send message" })).toBeNull();
+  await act(async () => held.resolve(person));
+  fireEvent.keyDown(window, { key: "Escape" });
+  const literal = within(row).getByText("@release-helper.", { exact: true });
+  expect(document.activeElement).toBe(literal);
+  expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+  expect(
+    within(row).queryByRole("button", { name: "@release-helper" }),
+  ).toBeNull();
+});
+
+test("denying a confirmed mention cannot open a shorter username", async () => {
+  const exact = channelProfile({
+    id: foreign,
+    username: "vera-",
+    position: "Only the exact member",
+  });
+  const shorter = channelProfile({ id: "v".repeat(26), username: "vera" });
+  const previous = deferred<typeof exact>();
+  const account = mount(true, true, {
+    contents: { message: "Review @vera-!" },
+    additionalProfiles: [exact, shorter],
+  });
+  account.refreshVisiblePerson.mockReturnValueOnce(previous.promise);
+  const source = await screen.findByRole("button", { name: "@vera-" });
+  const row = source.closest("article");
+  if (!row) throw Error("Missing published row");
+  fireEvent.click(source);
+  const dialog = await screen.findByRole("dialog", { name: "Profile" });
+  const card = within(dialog);
+  await card.findByText("Only the exact member");
+  card.getByRole("button", { name: "Send message" }).focus();
+  const confirmation = accountProfilesFor(account.lifetime).begin([exact.id]);
+  act(() => confirmation.publish([exact.id], () => undefined, "exact"));
+  confirmation.stop();
+
+  expect(dialog.isConnected).toBe(true);
+  const unavailable = card.getByRole("heading", {
+    name: "Profile unavailable",
+  });
+  expect(document.activeElement).toBe(unavailable);
+  expect(card.queryByRole("button", { name: "Send message" })).toBeNull();
+  expect(card.queryByText("Only the exact member")).toBeNull();
+  await act(async () => previous.resolve(exact));
+  expect(card.getByRole("heading", { name: "Profile unavailable" })).toBe(
+    unavailable,
+  );
+  fireEvent.keyDown(window, { key: "Escape" });
+  const literal = within(row).getByText("@vera-", { exact: true });
+  expect(row.textContent).toContain("@vera-!");
+  expect(document.activeElement).toBe(literal);
+  expect(within(row).queryByRole("button", { name: /@vera/u })).toBeNull();
+  fireEvent.click(literal);
+  expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+  expect(account.refreshVisiblePerson).toHaveBeenCalledExactlyOnceWith(
+    exact.id,
+    expect.any(AbortSignal),
+  );
+});
+
+test("the self mention uses the existing editor and Back returns to the invoking action", async () => {
+  const own = channelProfile({
+    id: userId,
+    username: "reader",
+    firstName: "Morgan",
+  });
+  const account = mount(true, true, {
+    contents: { message: "A note from @reader." },
+    additionalProfiles: [own],
+  });
+  account.refreshVisiblePerson.mockResolvedValue(own);
+  account.readOwnProfileEditability.mockResolvedValue({
+    id: own.id,
+    authService: null,
+    username: own.username,
+    values: {
+      firstName: own.firstName,
+      lastName: "",
+      nickname: "",
+      position: "",
+    },
+    editability: {
+      firstName: "editable",
+      lastName: "editable",
+      nickname: "editable",
+      position: "editable",
+    },
+  });
+  const mention = await screen.findByRole("button", { name: "@reader" });
+  fireEvent.click(mention);
+  const profile = await screen.findByRole("dialog", { name: "Profile" });
+  const edit = within(profile).getByRole("button", { name: "Edit profile" });
+  expect(
+    within(profile).queryByRole("button", { name: "Send message" }),
+  ).toBeNull();
+  expect(edit.getAttribute("aria-disabled")).toBeNull();
+  fireEvent.click(edit);
+  const editor = await screen.findByRole("dialog", { name: "Edit profile" });
+  const first = within(editor).getByRole("textbox", { name: "First name" });
+  await waitFor(() => expect(first).toHaveProperty("value", "Morgan"));
+  expect(document.activeElement).toBe(first);
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("dialog", { name: "Edit profile" })).toBeNull();
+  expect(document.activeElement).toBe(edit);
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(document.activeElement).toBe(mention);
+  expect(account.openRecipientConversation).not.toHaveBeenCalled();
+});
+
+test.each(["write", "check"] as const)(
+  "a self-mention's confirmed %s replaces the old fields before returning from the editor",
+  async (confirmation) => {
+    const own = channelProfile({
+      id: userId,
+      username: "reader",
+      firstName: "Morgan",
+      updateAt: 100,
+    });
+    const account = mount(true, true, {
+      contents: { message: "A note from @reader." },
+      directProfile: own,
+    });
+    const held = deferred<typeof own>();
+    account.refreshVisiblePerson.mockReturnValueOnce(held.promise);
+    const editable = {
+      id: own.id,
+      updateAt: 100,
+      authService: null,
+      username: own.username,
+      values: {
+        firstName: own.firstName,
+        lastName: "",
+        nickname: "",
+        position: "",
+      },
+      editability: {
+        firstName: "editable",
+        lastName: "editable",
+        nickname: "editable",
+        position: "editable",
+      },
+    } as const;
+    account.readOwnProfileEditability
+      .mockResolvedValueOnce(editable)
+      .mockResolvedValue({
+        ...editable,
+        updateAt: 200,
+        values: { ...editable.values, firstName: "Taylor" },
+      });
+    if (confirmation === "check")
+      account.patchOwnProfileFields.mockRejectedValueOnce(
+        new TypeError("Lost the write reply"),
+      );
+    else
+      account.patchOwnProfileFields.mockResolvedValue({
+        id: own.id,
+        username: own.username,
+        values: { ...editable.values, firstName: "Taylor" },
+        updateAt: 200,
+      });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^@(Morgan|Taylor)$/u }),
+    );
+    const card = within(await screen.findByRole("dialog", { name: "Profile" }));
+    const edit = card.getByRole("button", { name: "Edit profile" });
+    await card.findByRole("heading", { name: "Morgan" });
+    fireEvent.click(edit);
+    const editor = within(
+      await screen.findByRole("dialog", { name: "Edit profile" }),
+    );
+    const first = editor.getByRole("textbox", { name: "First name" });
+    await waitFor(() => expect(first).toHaveProperty("value", "Morgan"));
+    fireEvent.change(first, { target: { value: "Taylor" } });
+    await act(async () =>
+      fireEvent.click(editor.getByRole("button", { name: "Save" })),
+    );
+    if (confirmation === "check")
+      await act(async () =>
+        fireEvent.click(await editor.findByRole("button", { name: "Check" })),
+      );
+    expect(screen.queryByRole("dialog", { name: "Edit profile" })).toBeNull();
+    expect(card.getByRole("heading", { name: "Taylor" })).toBeTruthy();
+    expect(document.activeElement).toBe(edit);
+    await act(async () => held.resolve(own));
+    expect(card.getByRole("heading", { name: "Taylor" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+    const reopen = deferred<typeof own>();
+    account.refreshVisiblePerson.mockReturnValueOnce(reopen.promise);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^@(Morgan|Taylor)$/u }),
+    );
+    const reopened = within(
+      await screen.findByRole("dialog", { name: "Profile" }),
+    );
+    expect(reopened.getByRole("heading", { name: "Taylor" })).toBeTruthy();
+    await act(async () => reopen.resolve(own));
+    expect(reopened.getByRole("heading", { name: "Taylor" })).toBeTruthy();
+    const newer = accountProfilesFor(account.lifetime).begin([own.id]);
+    act(() =>
+      newer.publish(
+        [own.id],
+        () => ({ ...own, firstName: "Casey", updateAt: 300 }),
+        "exact",
+      ),
+    );
+    newer.stop();
+    expect(reopened.getByRole("heading", { name: "Casey" })).toBeTruthy();
+    expect(account.refreshVisiblePerson).toHaveBeenCalledTimes(2);
+    expect(account.readOwnProfileEditability).toHaveBeenCalledTimes(
+      confirmation === "check" ? 2 : 1,
+    );
+    expect(account.patchOwnProfileFields).toHaveBeenCalledExactlyOnceWith(
+      { firstName: "Taylor" },
+      expect.any(AbortSignal),
+    );
+  },
+);
+
+test("a partial own edit receipt preserves omitted fields and clears an explicit empty field", async () => {
+  const own = channelProfile({
+    id: userId,
+    username: "reader",
+    firstName: "Morgan",
+    lastName: "Reed",
+    nickname: "Mori",
+    position: "Engineer",
+    updateAt: 100,
+  });
+  const account = mount(true, true, {
+    contents: { message: "A note from @reader." },
+    directProfile: own,
+  });
+  const held = deferred<typeof own>();
+  account.refreshVisiblePerson.mockReturnValueOnce(held.promise);
+  account.readOwnProfileEditability.mockResolvedValue({
+    id: own.id,
+    updateAt: 100,
+    authService: null,
+    username: own.username,
+    values: {
+      firstName: own.firstName,
+      lastName: own.lastName,
+      nickname: own.nickname,
+      position: own.position,
+    },
+    editability: {
+      firstName: "editable",
+      lastName: "editable",
+      nickname: "editable",
+      position: "editable",
+    },
+  });
+  const wire = vi.fn(async () =>
+    Response.json({
+      id: own.id,
+      username: own.username,
+      first_name: "Taylor",
+      nickname: "",
+      update_at: 200,
+    }),
+  );
+  const config = new Configuration({
+    basePath: "https://example.test/api/v4",
+    fetchApi: wire,
+  });
+  account.patchOwnProfileFields.mockImplementation((changes, signal) =>
+    patchOwnProfileFields(config, own.id, changes, signal),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^@Morgan Reed$/u }),
+  );
+  const card = within(await screen.findByRole("dialog", { name: "Profile" }));
+  fireEvent.click(card.getByRole("button", { name: "Edit profile" }));
+  const editor = within(
+    await screen.findByRole("dialog", { name: "Edit profile" }),
+  );
+  const first = editor.getByRole("textbox", { name: "First name" });
+  await waitFor(() => expect(first).toHaveProperty("value", "Morgan"));
+  fireEvent.change(first, { target: { value: "Taylor" } });
+  fireEvent.change(editor.getByRole("textbox", { name: "Nickname" }), {
+    target: { value: "" },
+  });
+  await act(async () =>
+    fireEvent.click(editor.getByRole("button", { name: "Save" })),
+  );
+  await act(async () => held.resolve(own));
+  expect(card.getByRole("heading", { name: "Taylor Reed" })).toBeTruthy();
+  expect(
+    accountProfilesFor(account.lifetime).select([own.id])().get(own.id),
+  ).toMatchObject({
+    firstName: "Taylor",
+    lastName: "Reed",
+    nickname: "",
+    position: "Engineer",
+    updateAt: 200,
+  });
+  expect(account.patchOwnProfileFields).toHaveBeenCalledExactlyOnceWith(
+    { firstName: "Taylor", nickname: "" },
+    expect.any(AbortSignal),
+  );
+  expect(account.readOwnProfileEditability).toHaveBeenCalledOnce();
+  expect(wire).toHaveBeenCalledOnce();
+});
+
+test.each([false, true])(
+  "a denied mention keeps only its existing card unavailable with a held send=%s",
+  async (heldSend) => {
+    const person = channelProfile({
+      id: "y".repeat(26),
+      username: "release-helper",
+      position: "Confirmed participant",
+      updateAt: 100,
+    });
+    const fresh = {
+      ...person,
+      position: "Freshly confirmed participant",
+      updateAt: 200,
+    };
+    const account = mount(true, true, {
+      contents: { message: "Review @release-helper." },
+      additionalProfiles: [person],
+    });
+    const older = deferred<typeof person>();
+    account.refreshVisiblePerson
+      .mockReturnValueOnce(older.promise)
+      .mockResolvedValue(fresh);
+    const sent =
+      deferred<Awaited<ReturnType<Connection["openRecipientConversation"]>>>();
+    account.openRecipientConversation
+      .mockReturnValueOnce(sent.promise)
+      .mockResolvedValue({ kind: "unconfirmed" });
+    const source = await screen.findByRole("button", {
+      name: "@release-helper",
+    });
+    source.focus();
+    fireEvent.click(source);
+    const dialog = await screen.findByRole("dialog", { name: "Profile" });
+    const card = within(dialog);
+    const action = await card.findByRole("button", { name: "Send message" });
+    if (heldSend) {
+      fireEvent.click(action);
+      expect(account.openRecipientConversation).toHaveBeenCalledOnce();
+    }
+    const store = accountProfilesFor(account.lifetime);
+    const removal = store.begin([person.id]);
+    act(() => removal.publish([person.id], () => undefined, "exact"));
+    removal.stop();
+    const unavailable = await card.findByRole("heading", {
+      name: "Profile unavailable",
+    });
+    expect(card.queryByRole("button", { name: "Send message" })).toBeNull();
+    if (heldSend)
+      expect(
+        account.openRecipientConversation.mock.calls[0]?.[1]?.aborted,
+      ).toBe(true);
+
+    const confirmation = store.begin([person.id]);
+    act(() => confirmation.publish([person.id], () => fresh, "exact"));
+    confirmation.stop();
+    const currentSource = await screen.findByRole("button", {
+      name: "@release-helper",
+    });
+    expect(currentSource).not.toBe(source);
+    expect(source.isConnected).toBe(false);
+    expect(card.getByRole("heading", { name: "Profile unavailable" })).toBe(
+      unavailable,
+    );
+    expect(card.queryByText(fresh.position)).toBeNull();
+    expect(card.queryByRole("button", { name: "Send message" })).toBeNull();
+    await act(async () => {
+      older.resolve(person);
+      sent.resolve({ kind: "unconfirmed" });
+    });
+    expect(account.openRecipientConversation).toHaveBeenCalledTimes(
+      heldSend ? 1 : 0,
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+    expect(document.activeElement).toBe(currentSource);
+
+    fireEvent.click(currentSource);
+    const reopened = within(
+      await screen.findByRole("dialog", { name: "Profile" }),
+    );
+    await reopened.findByText(fresh.position);
+    const next = reopened.getByRole("button", { name: "Send message" });
+    expect(next.hasAttribute("disabled")).toBe(false);
+    if (!heldSend) {
+      fireEvent.click(next);
+      expect(account.openRecipientConversation).toHaveBeenCalledExactlyOnceWith(
+        [person.id],
+        expect.any(AbortSignal),
+      );
+    }
+  },
+);
+
+test("a refusal immediately retires the open mention and its send even when restored in the same render", async () => {
+  const person = channelProfile({
+    id: "y".repeat(26),
+    username: "release-helper",
+    position: "Confirmed participant",
+    updateAt: 100,
+  });
+  const fresh = { ...person, position: "Restored participant", updateAt: 200 };
+  const account = mount(true, true, {
+    contents: { message: "Review @release-helper." },
+    additionalProfiles: [person],
+  });
+  account.refreshVisiblePerson.mockResolvedValue(person);
+  const write =
+    deferred<Awaited<ReturnType<Connection["openRecipientConversation"]>>>();
+  account.openRecipientConversation.mockReturnValueOnce(write.promise);
+  const source = await screen.findByRole("button", { name: "@release-helper" });
+  fireEvent.click(source);
+  const card = within(await screen.findByRole("dialog", { name: "Profile" }));
+  await card.findByText(person.position);
+  const action = card.getByRole("button", { name: "Send message" });
+  action.focus();
+  fireEvent.click(action);
+  expect(account.openRecipientConversation).toHaveBeenCalledOnce();
+  const signal = account.openRecipientConversation.mock.calls[0][1];
+  const store = accountProfilesFor(account.lifetime);
+  await act(async () => {
+    await Promise.all([
+      Promise.resolve().then(() => {
+        const denied = store.begin([person.id]);
+        denied.publish([person.id], () => undefined, "exact");
+        denied.stop();
+      }),
+      Promise.resolve().then(() => {
+        const restored = store.begin([person.id]);
+        restored.publish([person.id], () => fresh, "exact");
+        restored.stop();
+      }),
+    ]);
+  });
+  expect(store.confirmed(person.id)).toBe(fresh);
+  expect(signal?.aborted).toBe(true);
+  const unavailable = card.getByRole("heading", {
+    name: "Profile unavailable",
+  });
+  expect(document.activeElement).toBe(unavailable);
+  expect(card.queryByRole("button", { name: "Send message" })).toBeNull();
+  await act(async () => write.resolve({ kind: "unconfirmed" }));
+  fireEvent.keyDown(window, { key: "Escape" });
+  const restored = screen.getByRole("button", { name: "@release-helper" });
+  expect(document.activeElement).toBe(restored);
+  account.refreshVisiblePerson.mockResolvedValue(fresh);
+  fireEvent.click(restored);
+  const newCard = within(
+    await screen.findByRole("dialog", { name: "Profile" }),
+  );
+  await newCard.findByText(fresh.position);
+  expect(newCard.getByRole("button", { name: "Send message" })).toBeTruthy();
+  expect(account.openRecipientConversation).toHaveBeenCalledTimes(1);
 });
 
 test("channel and thread wait for a punctuated username before treating it as a special mention", async () => {
@@ -7242,6 +7918,47 @@ test.each([403, 404])(
   },
 );
 
+test.each(["author", "mention", "reaction"] as const)(
+  "a confirmed cross-source refusal prevents the held %s trigger from reopening the profile",
+  async (source) => {
+    const person = channelProfile({
+      id: foreign,
+      username: "known",
+      firstName: "Known person",
+      updateAt: 100,
+    });
+    const account = mount(true, true, {
+      rootAuthor: foreign,
+      directProfile: person,
+      contents: { message: "Ask @known." },
+      directoryPermissions: ["add_reaction", "remove_reaction"],
+      reactions: [fixtureReaction(root.id, "heart", foreign)],
+    });
+    if (source === "reaction") {
+      fireEvent.keyDown(
+        await screen.findByRole("button", { name: /^Reaction heart/ }),
+        { key: "F10", shiftKey: true },
+      );
+    }
+    const name =
+      source === "author"
+        ? "Known person"
+        : source === "mention"
+          ? "@Known person"
+          : "Known person @known";
+    const trigger = await screen.findByRole("button", { name });
+    const denial = accountProfilesFor(account.lifetime).begin([person.id]);
+    act(() => {
+      denial.publish([person.id], () => undefined, "exact");
+      fireEvent.click(trigger);
+    });
+    denial.stop();
+    expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+    expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(account.refreshVisiblePerson).not.toHaveBeenCalled();
+  },
+);
+
 test("the cold own row keeps the profile empty offline and retiring the account closes the stack", async () => {
   const account = mount(true, false, {
     directoryPermissions: ["add_reaction", "remove_reaction"],
@@ -7254,9 +7971,11 @@ test("the cold own row keeps the profile empty offline and retiring the account 
   fireEvent.click(await screen.findByRole("button", { name: "You" }));
   const profile = within(screen.getByRole("dialog", { name: "Profile" }));
   await profile.findByText("The profile will load when you reconnect");
-  const send = profile.getByRole("button", { name: "Send message" });
-  expect(send.getAttribute("aria-disabled")).toBe("true");
-  fireEvent.click(send);
+  const edit = profile.getByRole("button", { name: "Edit profile" });
+  expect(edit.getAttribute("aria-disabled")).toBe("true");
+  expect(profile.queryByRole("button", { name: "Send message" })).toBeNull();
+  fireEvent.click(edit);
+  expect(screen.queryByRole("dialog", { name: "Edit profile" })).toBeNull();
   expect(account.openRecipientConversation).not.toHaveBeenCalled();
   expect(account.refreshVisiblePerson).not.toHaveBeenCalled();
   const pending =

@@ -1,4 +1,8 @@
 import { expect, test } from "vitest";
+import {
+  accountProfilesFor,
+  confirmOwnProfileEdit,
+} from "../mattermost/account-profile-observations.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { createWarmAuthorProfiles } from "./warm-author-profiles.ts";
 
@@ -154,4 +158,85 @@ test("uses the device's profile observation order across crossed reads at the sa
     nameObservation: "10",
     timeZone: "UTC",
   });
+});
+
+test("a confirmed own edit preserves unrelated fields and orders crossed profile reads", () => {
+  const { signal } = new AbortController();
+  const store = accountProfilesFor(signal);
+  const known = {
+    ...a,
+    updateAt: 100,
+    firstName: "Morgan",
+    lastName: "Reed",
+    nickname: "Previous nickname",
+    position: "Engineer",
+    lastPictureUpdate: 17,
+    timeZone: "Asia/Tokyo",
+  };
+  const initial = store.begin([a.id]);
+  initial.publish([a.id], () => known, "saved");
+  initial.stop();
+  const pending = store.begin([a.id]);
+  const values = {
+    firstName: "Taylor",
+    lastName: null,
+    nickname: "",
+    position: null,
+  };
+  confirmOwnProfileEdit(signal, a.id, { updateAt: 200, values });
+  const current = store.select([a.id]);
+  expect(current().get(a.id)).toEqual({
+    ...known,
+    updateAt: 200,
+    firstName: "Taylor",
+    nickname: "",
+  });
+  const received = { ...known, lastName: "Brown", lastPictureUpdate: 18 };
+  pending.publish([a.id], () => received, "exact");
+  expect(current().get(a.id)).toMatchObject({
+    firstName: "Taylor",
+    nickname: "",
+    lastName: "Brown",
+    lastPictureUpdate: 18,
+  });
+  pending.publish(
+    [a.id],
+    () => ({ ...known, updateAt: null, firstName: "Stale partial" }),
+    "server",
+  );
+  expect(current().get(a.id)?.firstName).toBe("Taylor");
+  const newer = { ...known, updateAt: 300, firstName: "Casey" };
+  pending.publish([a.id], () => newer, "exact");
+  pending.stop();
+  confirmOwnProfileEdit(signal, a.id, { updateAt: 250, values });
+  confirmOwnProfileEdit(signal, a.id, { values });
+  expect(current().get(a.id)).toBe(newer);
+});
+
+test("a confirmed own edit cannot restore a denied or retired profile", () => {
+  const first = new AbortController();
+  const second = new AbortController();
+  const retired = accountProfilesFor(first.signal);
+  const denied = retired.begin([a.id]);
+  denied.publish([a.id], () => undefined, "exact");
+  denied.stop();
+  const edit = {
+    updateAt: 200,
+    values: {
+      firstName: "Taylor",
+      lastName: null,
+      nickname: null,
+      position: null,
+    },
+  };
+  confirmOwnProfileEdit(first.signal, a.id, edit);
+  expect(retired.select([a.id])().get(a.id)).toBeNull();
+  first.abort();
+  const active = accountProfilesFor(second.signal);
+  const newVisit = active.begin([a.id]);
+  newVisit.publish([a.id], () => a, "exact");
+  newVisit.stop();
+  confirmOwnProfileEdit(first.signal, a.id, edit);
+  expect(retired.select([a.id])().get(a.id)).toBeNull();
+  expect(active.select([a.id])().get(a.id)).toBe(a);
 });

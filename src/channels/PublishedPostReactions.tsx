@@ -39,6 +39,7 @@ import {
 } from "./standard-emoji-lookup.ts";
 import type { PostSurface } from "./use-own-published-post.ts";
 import { PublishedReactions } from "./use-published-reactions.ts";
+import { authorsFor } from "./warm-author-profiles.ts";
 import "./published-post-reactions.css";
 
 type Reactions = NonNullable<ContextType<typeof PublishedReactions>>;
@@ -821,8 +822,10 @@ function ReactionPeople({
   const rows = (post.reactions ?? empty).filter(
     (row) => row.emojiName === name,
   );
+  const authors = authorsFor(scope.account);
   const known = rows
     .flatMap((row) => {
+      if (authors.isDenied(row.userId)) return [];
       const person = scope.participant(row.userId);
       return person ? [{ id: row.userId, ...person }] : [];
     })
@@ -928,6 +931,7 @@ function ReactionPeople({
     else setProfile(undefined);
   }
   function showProfile(id: string, index: number) {
+    if (authors.isDenied(id)) return;
     returnTo.current = {
       id,
       index,
@@ -974,7 +978,11 @@ function ReactionPeople({
         back();
       }}
     >
-      <header className={profile ? undefined : "post-reaction-people-heading"}>
+      <header
+        className={
+          profile ? "window-dialog__heading" : "post-reaction-people-heading"
+        }
+      >
         {profile && (
           <button
             type="button"

@@ -94,11 +94,14 @@
   pointer-events: auto;
 }
 .timeline-post {
+  --post-avatar-width: 32px;
+  --timeline-message-gutter: clamp(10px, 2.25%, 22px);
+  --timeline-message-block-padding: 5px;
   position: relative;
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr);
+  grid-template-columns: var(--post-avatar-width) minmax(0, 1fr);
   column-gap: 10px;
-  padding: 5px clamp(10px, 2.25%, 22px);
+  padding: var(--timeline-message-block-padding) var(--timeline-message-gutter);
 }
 .timeline-post:hover {
   background: var(--message-hover);
@@ -187,6 +190,29 @@
   min-width: 0;
   font-size: 0.9375rem;
   line-height: 1.4;
+}
+.timeline-author-profile {
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  background: none;
+  cursor: pointer;
+  overflow-wrap: inherit;
+}
+.timeline-author-profile::before {
+  content: "";
+  position: absolute;
+  inset-block-start: var(--timeline-message-block-padding);
+  inset-inline-start: var(--timeline-message-gutter);
+  inline-size: var(--post-avatar-width);
+  block-size: var(--post-avatar-width);
+}
+@media (hover: hover) {
+  .timeline-author-profile:hover {
+    text-decoration: underline;
+  }
 }
 .timeline-post-body :is(time, small, .timeline-pin) {
   color: var(--muted);

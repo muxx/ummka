@@ -1,4 +1,6 @@
+import type { PatchUserRequest } from "../../vendor/mattermost/index.js";
 import type { ChannelProfile } from "./channel-profiles.ts";
+import { isMattermostTime } from "./model-fields.ts";
 
 const accounts = new WeakMap<
   AbortSignal,
@@ -14,6 +16,19 @@ export function accountProfilesFor(lifetime: AbortSignal) {
     else lifetime.addEventListener("abort", authors.close, { once: true });
   }
   return authors;
+}
+
+type OwnProfileEdit = {
+  updateAt?: number;
+  values: Record<keyof PatchUserRequest, string | null>;
+};
+
+export function confirmOwnProfileEdit(
+  lifetime: AbortSignal,
+  id: string,
+  edit: OwnProfileEdit,
+) {
+  if (!lifetime.aborted) accountProfilesFor(lifetime).confirmOwnEdit(id, edit);
 }
 
 // Two 60-post channel pages and two retained 120-reply thread windows.
@@ -37,10 +52,25 @@ type Entry = {
   profile: ChannelProfile;
   source: Source;
   verifiedBy: WeakSet<object>;
+  ownEdit?: OwnProfileEdit & { updateAt: number };
   grantedThrough: bigint;
   deniedThrough: bigint;
 };
 type Refusal = { profile: null; deniedThrough: bigint };
+
+function withOwnEdit(
+  profile: ChannelProfile,
+  edit: OwnProfileEdit & { updateAt: number },
+): ChannelProfile {
+  return {
+    ...profile,
+    updateAt: edit.updateAt,
+    firstName: edit.values.firstName ?? profile.firstName,
+    lastName: edit.values.lastName ?? profile.lastName,
+    nickname: edit.values.nickname ?? profile.nickname,
+    position: edit.values.position ?? profile.position,
+  };
+}
 
 function wholeProfileOrder(profile: ChannelProfile | undefined) {
   return BigInt(profile?.nameObservation ?? "0");
@@ -115,6 +145,7 @@ export function createWarmAuthorProfiles() {
   return {
     isClosed: () => closed,
     knows: (id: string) => rows.has(id),
+    isDenied: (id: string) => closed || rows.get(id)?.profile === null,
     pin(owner: object, ids: readonly string[]) {
       if (closed) return;
       if (ids.length) active.set(owner, new Set(ids));
@@ -158,6 +189,34 @@ export function createWarmAuthorProfiles() {
     verified(id: string, receipt: object) {
       const entry = rows.get(id);
       return !!entry?.profile && entry.verifiedBy.has(receipt);
+    },
+    confirmOwnEdit(id: string, { updateAt, values }: OwnProfileEdit) {
+      const prior = rows.get(id);
+      if (
+        !prior?.profile ||
+        !isMattermostTime(updateAt, 1) ||
+        Object.values(values).every((value) => value === null)
+      )
+        return;
+      const profile = prior.profile;
+      if (profile.deleteAt || (profile.updateAt ?? 0) > updateAt) return;
+      // A receipt confirms the edited fields, leaving pending visibility checks live.
+      const edit = {
+        updateAt,
+        values: {
+          firstName:
+            values.firstName ?? prior.ownEdit?.values.firstName ?? null,
+          lastName: values.lastName ?? prior.ownEdit?.values.lastName ?? null,
+          nickname: values.nickname ?? prior.ownEdit?.values.nickname ?? null,
+          position: values.position ?? prior.ownEdit?.values.position ?? null,
+        },
+      };
+      rows.set(id, {
+        ...prior,
+        ownEdit: edit,
+        profile: withOwnEdit(profile, edit),
+      });
+      changed();
     },
     begin(ids: readonly string[] | null) {
       const pending = {
@@ -282,8 +341,14 @@ export function createWarmAuthorProfiles() {
             let next: Entry | Refusal | undefined;
             if (candidate) {
               const verifiedBy = prior?.verifiedBy ?? new WeakSet<object>();
+              const ownEdit =
+                prior?.ownEdit &&
+                (candidate.updateAt ?? 0) < prior.ownEdit.updateAt
+                  ? prior.ownEdit
+                  : undefined;
               next = {
-                profile: candidate,
+                profile: ownEdit ? withOwnEdit(candidate, ownEdit) : candidate,
+                ownEdit,
                 source: observedSource,
                 verifiedBy,
                 grantedThrough: grant,

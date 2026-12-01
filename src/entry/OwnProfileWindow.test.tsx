@@ -102,6 +102,7 @@ function fixture(
   const write = vi.fn<Connection["patchOwnProfileFields"]>();
   const connection = {
     rid: 1,
+    lifetime: new AbortController().signal,
     readOwnProfileEditability: read,
     patchOwnProfileFields: write,
   } as unknown as Connection;
@@ -158,7 +159,9 @@ const provider = "api.user.patch_user.login_provider_attribute_set.app_error";
 
 test("reads under Account, changes selected fields only, disables duplicate activation and updates the card", async () => {
   const f = fixture();
-  let confirm!: (result: ChannelProfile) => void;
+  let confirm!: (
+    result: Awaited<ReturnType<Connection["patchOwnProfileFields"]>>,
+  ) => void;
   f.write.mockReturnValue(
     new Promise((resolve) => {
       confirm = resolve;
@@ -176,7 +179,17 @@ test("reads under Account, changes selected fields only, disables duplicate acti
   ]);
   expect(textBox("First name").readOnly).toBe(true);
   await act(async () =>
-    confirm({ ...identity, firstName: "Vera", position: "" }),
+    confirm({
+      id: owner,
+      username: identity.username,
+      updateAt: 2,
+      values: {
+        firstName: "Vera",
+        lastName: null,
+        nickname: null,
+        position: "",
+      },
+    }),
   );
   const card = within(
     await screen.findByRole("dialog", { name: "My profile" }),
@@ -332,7 +345,9 @@ test("keeps input offline and restores the selection when dismissing discard wit
 
 test("closing or replacing the signed scope prevents a late PATCH from updating the new card", async () => {
   const f = fixture();
-  let confirm!: (result: ChannelProfile) => void;
+  let confirm!: (
+    result: Awaited<ReturnType<Connection["patchOwnProfileFields"]>>,
+  ) => void;
   f.write.mockReturnValue(
     new Promise((resolve) => {
       confirm = resolve;
@@ -345,6 +360,7 @@ test("closing or replacing the signed scope prevents a late PATCH from updating 
   f.show({
     connection: {
       rid: 2,
+      lifetime: new AbortController().signal,
       readOwnProfileEditability: async () => ({
         ...initial,
         values: { ...initial.values, lastName: "North" },
@@ -355,7 +371,19 @@ test("closing or replacing the signed scope prevents a late PATCH from updating 
   expect(signal?.aborted).toBe(true);
   click("My profile");
   await screen.findByText("Irina North");
-  await act(async () => confirm({ ...identity, lastName: "Lesnaya" }));
+  await act(async () =>
+    confirm({
+      id: owner,
+      username: identity.username,
+      updateAt: 2,
+      values: {
+        firstName: null,
+        lastName: "Lesnaya",
+        nickname: null,
+        position: null,
+      },
+    }),
+  );
   expect(screen.queryByText("Irina Lesnaya")).toBeNull();
   expect(screen.queryByText("Profile saved")).toBeNull();
 });
@@ -437,6 +465,7 @@ test.each([
     .mockReturnValue(refresh);
   const connection = {
     rid: 1,
+    lifetime: new AbortController().signal,
     readWorkspaceSettings: settings,
     refreshWorkspaceServerPolicy: refreshSettings,
     subscribeToWorkspacePreferences: () => () => {},

@@ -37,10 +37,10 @@ export type PublishedBlock =
       items: { checked: boolean | null; blocks: PublishedBlock[] }[];
     };
 
-// Recognize the 12.1 remote handle syntax as a whole. Its local prefix is
-// never enough to resolve a person. Only authored Markdown text is examined.
+// Match the complete authored candidate, including the 12.1 remote syntax.
+// Check the visible continuation afterwards so a failed boundary cannot shorten it.
 const authoredPattern =
-  /(?<!\w):([\w+-]+):(?!\w)|@([A-Za-z0-9._-]+(?::[A-Za-z0-9._-]+)?)(?![\p{L}\p{N}]|:[A-Za-z0-9._-])/gu;
+  /(?<!\w):([\w+-]+):(?!\w)|@([A-Za-z0-9._-]+(?::[A-Za-z0-9._-]+)?)/gu;
 
 const emphasisKinds = {
   strong: "strong",

@@ -7,6 +7,7 @@ import type { EntryLanguage } from "./language.ts";
 import { OwnProfileHeading } from "./OwnProfileHeading.tsx";
 import { ownProfileCopy } from "./own-profile-copy.ts";
 import {
+  type ConfirmedOwnProfile,
   changedProfileFields,
   mayEditProfileField,
   type OwnProfile,
@@ -57,7 +58,7 @@ export function OwnProfileEditor({
   retry: () => void;
   sessionIssue: (problem: "session" | "unauthorized") => void;
   publish: (profile: OwnProfile) => void;
-  saved: (profile: Pick<OwnProfile, "values" | "username">) => void;
+  saved: (profile: ConfirmedOwnProfile) => void;
   close: () => void;
 }) {
   const copy = ownProfileCopy[language];
@@ -299,16 +300,7 @@ export function OwnProfileEditor({
         started.patch,
         signal,
       );
-      if (!signal.aborted)
-        saved({
-          username: confirmed.username,
-          values: {
-            firstName: confirmed.firstName,
-            lastName: confirmed.lastName,
-            nickname: confirmed.nickname,
-            position: confirmed.position,
-          },
-        });
+      if (!signal.aborted) saved(confirmed);
     } catch (cause) {
       if (!signal.aborted) await rejected(cause, started, signal);
     } finally {
@@ -414,6 +406,8 @@ export function OwnProfileEditor({
       aria-labelledby={id}
       onCancel={(event) => {
         event.preventDefault();
+        // The profile card can remain open behind this dialog in a separate portal.
+        event.stopPropagation();
         dismiss();
       }}
     >

@@ -53,6 +53,7 @@ export function recipientWindowFixture() {
   const browserToken = "fixture-recipient-window";
   const participantPath = `users/${peer}`;
   const visits: string[] = [];
+  let participantStatusReads = 0;
   let created = false;
   let refreshFailed = false;
   let groupCreated = false;
@@ -91,6 +92,29 @@ export function recipientWindowFixture() {
           TeammateNameDisplay: "username",
           FeatureFlagEnableSharedChannelsDMs: "true",
         });
+      }
+      if (path === "users/status/ids") {
+        assert.equal(req.method, "POST");
+        assert.equal(url.search, "");
+        const ids = await json(req);
+        assert(Array.isArray(ids));
+        const includesPeer = ids.includes(peer);
+        assert.deepEqual(
+          [...ids].sort(),
+          includesPeer
+            ? [peer, ...(ids.includes(own) ? [own] : [])].sort()
+            : [own],
+        );
+        if (includesPeer) participantStatusReads++;
+        return send(
+          ids.map((id) => ({
+            user_id: id,
+            status: id === peer ? "away" : created ? "ooo" : "dnd",
+            manual: id === own,
+            last_activity_at: 0,
+            dnd_end_time: 0,
+          })),
+        );
       }
       if (path === participantPath) {
         assert.equal(req.method, "GET");
@@ -296,6 +320,11 @@ export function recipientWindowFixture() {
       );
       assert.equal(visits.filter((path) => path === "users/search").length, 1);
       assert.equal(visits.filter((path) => path === participantPath).length, 1);
+      assert.equal(
+        participantStatusReads,
+        1,
+        "The visible profile reads its participant status once",
+      );
       assert.ok(
         visits.includes(remoteCheck),
         "Recipient picker did not check the remote recipient",
