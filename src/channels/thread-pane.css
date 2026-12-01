@@ -33,6 +33,10 @@
     --thread-reply-duration: 220ms;
   }
   .thread-feed[data-selection-motion]
+    > .timeline-day-group:has(> [data-selection-enter]) {
+    overflow: clip;
+  }
+  .thread-feed[data-selection-motion]
     > .timeline-day-group
     > [data-selection-enter] {
     animation: thread-replies-enter var(--thread-reply-duration, 240ms)
