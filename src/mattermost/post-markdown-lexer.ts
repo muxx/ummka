@@ -96,7 +96,10 @@ class PostTokenizer extends Tokenizer {
     this.projection = projection;
   }
 
-  override blockquote(source: string): Tokens.Blockquote | undefined {
+  override blockquote(
+    source: string,
+    belongsToList = this.inList,
+  ): Tokens.Blockquote | undefined {
     if (this.projection === "channels") return super.blockquote(source);
     const opening = webAppQuoteLine.exec(source);
     if (!opening) return;
@@ -133,6 +136,8 @@ class PostTokenizer extends Tokenizer {
     const text = raw.replace(/^ *> ?/gmu, "");
     const { state } = this.lexer;
     const { inBlockquote, top } = state;
+    const inList = this.inList;
+    this.inList = belongsToList;
     state.inBlockquote = true;
     try {
       return {
@@ -144,7 +149,17 @@ class PostTokenizer extends Tokenizer {
     } finally {
       state.top = top;
       state.inBlockquote = inBlockquote;
+      this.inList = inList;
     }
+  }
+
+  override def(source: string): Tokens.Def | undefined {
+    if (
+      this.projection === "notification" &&
+      (this.inList || this.lexer.state.inBlockquote)
+    )
+      return;
+    return super.def(source);
   }
 
   override list(source: string): Tokens.List | undefined {
@@ -212,24 +227,38 @@ class PostTokenizer extends Tokenizer {
     return source;
   }
 
-  notificationTable(source: string, tokens: Token[]): Tokens.Table | undefined {
+  notificationBlock(
+    source: string,
+    tokens: Token[],
+  ): Tokens.Table | Tokens.Blockquote | undefined {
     if (this.inList) return;
     const last = tokens.at(-1);
     const gap = last?.type === "space" ? last : undefined;
     const previous = gap ? tokens.at(-2) : last;
+    const blankLine = gap?.raw.includes("\n\n");
+    const followsList =
+      previous?.type === "list" && !gap?.raw.includes("\n\n\n");
+    const { blockquote, code, fences, heading } = this.rules.block;
+    if (followsList) {
+      const item = previous.items.at(-1)?.text;
+      const continued =
+        item === "" || item?.includes("\n") || gap?.raw.includes(" ");
+      if (source.startsWith(" ") || (!blankLine && continued)) {
+        // Marked can close its list before the legacy continuation. A quote
+        // still belongs to that list and inherits its table and link rules.
+        if (webAppQuoteLine.test(source) && !code.test(source))
+          return this.blockquote(source, true);
+        return;
+      }
+    }
     // The WebApp list lexer appends a newline when handing its lazy tail back.
     const header = tableHeader(
       source,
       last?.type === "list" ? "line-or-end" : "line",
     );
     if (!header) return;
-    if (previous?.type === "list" && !gap?.raw.includes("\n\n\n")) {
-      // A loose list owns indented continuations after one blank line. The
-      // WebApp also keeps different bullet styles in one list.
-      if (source.startsWith(" ")) return;
-      const blankLine =
-        gap && gap.raw.indexOf("\n") !== gap.raw.lastIndexOf("\n");
-      if (!blankLine && previous.items.at(-1)?.text === "") return;
+    if (followsList) {
+      // The WebApp keeps different bullet styles in one list.
       const bullet = webAppListBullet.exec(source);
       const previousBullet = webAppListBullet.exec(previous.raw);
       if (
@@ -239,11 +268,11 @@ class PostTokenizer extends Tokenizer {
       )
         return;
     }
-    const { blockquote, code, fences, heading } = this.rules.block;
     // Quote reparsing can revisit a table-shaped lazy paragraph continuation.
     // A real list or quote marker can interrupt the paragraph in the WebApp.
     if (
-      last?.type === "paragraph" &&
+      previous?.type === "paragraph" &&
+      !blankLine &&
       !webAppListBullet.test(source) &&
       !blockquote.test(source)
     )
@@ -310,7 +339,7 @@ export function lexPostMarkdown(
     ...(projection === "notification" && {
       extensions: {
         block: [
-          (source, tokens) => tokenizer.notificationTable(source, tokens),
+          (source, tokens) => tokenizer.notificationBlock(source, tokens),
         ],
         renderers: {},
         childTokens: {},

@@ -268,6 +268,42 @@ test.each<{
     body: "@author: Status | Owner --- | --- Blocked | Ada",
   },
   {
+    caseName: "space-only line does not end a notification paragraph",
+    message: "Deployment status:\n \nStatus | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: Deployment status: Status | Owner --- | --- Blocked | Ada",
+  },
+  {
+    caseName: "an empty line starts a table after notification prose",
+    message: "Deployment status:\n\nStatus | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: Deployment status:",
+  },
+  {
+    caseName:
+      "space-only line can continue a list item before an unindented table shape",
+    message: "- Intro\n \nStatus | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: Intro Status | Owner --- | --- Blocked | Ada",
+  },
+  {
+    caseName: "quoted reference syntax stays literal",
+    message: "> [guide][ref]\n>\n> [ref]: /docs",
+    body: "@author: [guide][ref] [ref]: /docs",
+  },
+  {
+    caseName: "a reference outside the quote is still resolved",
+    message: "> [guide][ref]\n\n[ref]: /docs",
+    body: "@author: guide",
+  },
+  {
+    caseName: "a dedented quote can continue an already wrapped list item",
+    message: "- Intro\n  Detail\n> Status | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: Intro Detail Status | Owner --- | --- Blocked | Ada",
+  },
+  {
+    caseName: "an empty line separates a table from a wrapped list item",
+    message: "- Intro\n  Detail\n\n> Status | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: Intro Detail",
+  },
+  {
     caseName: "tab in a table delimiter",
     message: "Status | Owner\n---\t| ---\nReady | Ada",
     body: "@author posted a message",
