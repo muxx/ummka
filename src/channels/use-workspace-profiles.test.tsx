@@ -140,22 +140,24 @@ test.each(["renamed", "refused"])(
     let replaced = false;
     const omit = deferred<(typeof member)[]>();
     const saved = deferred<void>();
-    connection.readSavedProfiles.mockImplementation(async ({ ids }) => {
-      if (replaced) {
-        await saved.promise;
+    connection.readSavedProfiles.mockImplementation(
+      async ({ ids }): Promise<SavedProfiles> => {
+        if (replaced) {
+          await saved.promise;
+          return {
+            profiles: {
+              [old.id]: old,
+              ...(latest && ids.includes(member.id) && { [member.id]: latest }),
+            },
+            usernames: { member: old.id },
+          };
+        }
         return {
-          profiles: {
-            [old.id]: old,
-            ...(latest && ids.includes(member.id) && { [member.id]: latest }),
-          },
-          usernames: { member: old.id },
+          profiles: ids.includes(member.id) ? { [member.id]: member } : {},
+          usernames: {},
         };
-      }
-      return {
-        profiles: ids.includes(member.id) ? { [member.id]: member } : {},
-        usernames: {},
-      };
-    });
+      },
+    );
     connection.profileReads
       .mockResolvedValueOnce([member])
       .mockReturnValueOnce(omit.promise);
