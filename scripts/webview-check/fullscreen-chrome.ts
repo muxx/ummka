@@ -21,6 +21,49 @@ export async function checkFullscreenChrome(
   const appearance = html.dataset.appearance;
   const offset = readingOffset();
   const originalScroll = pane.scrollTop;
+  let phase = "initial";
+  const scrollTrace: (string | number)[][] = [];
+  const property = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    "scrollTop",
+  );
+  if (!property?.get || !property.set)
+    throw Error("Missing native scroll property");
+  const { get: scrollTop, set: setScrollTop } = property;
+  const originalProperty = Object.getOwnPropertyDescriptor(pane, "scrollTop");
+  const trace = (entry: (string | number)[]) => {
+    if (scrollTrace.length >= 100) scrollTrace.shift();
+    scrollTrace.push(entry);
+  };
+  const geometry = (reason: string) => {
+    const frame = pane.closest(".timeline-frame")?.getBoundingClientRect();
+    trace([
+      phase,
+      reason,
+      pane.scrollTop,
+      pane.scrollHeight,
+      pane.clientHeight,
+      pane.clientWidth,
+      frame?.height ?? 0,
+      readingOffset(),
+    ]);
+  };
+  const scrolled = () => geometry("scroll-event");
+  const resized = new ResizeObserver(() => geometry("size-observer"));
+  Object.defineProperty(pane, "scrollTop", {
+    configurable: true,
+    get() {
+      return scrollTop.call(pane);
+    },
+    set(next: number) {
+      trace([phase, "app-scroll-write", next]);
+      setScrollTop.call(pane, next);
+    },
+  });
+  pane.addEventListener("scroll", scrolled);
+  resized.observe(pane);
+  geometry("before");
+
   const snapshot = () =>
     invoke<{ mode: ChromeMode; revision: number }>(
       "read_desktop_window_chrome",
@@ -140,12 +183,15 @@ export async function checkFullscreenChrome(
         action: () => Promise<void>,
       ) => {
         await fixtureStep(`fullscreen-${label}-${theme}`, async () => {
+          phase = `${label}-${theme}`;
+          geometry("before");
           await action();
           const next = await visual(mode);
           if (next <= revision) throw Error(`AppKit did not publish ${mode}`);
           revision = next;
           await physicalKeyboard(`${label}-${theme}`);
           await readingGeometry(`${label}-${theme}`);
+          geometry("after");
         });
       };
       await transition("enter", "fullscreen", () => window.setFullscreen(true));
@@ -166,11 +212,18 @@ export async function checkFullscreenChrome(
         failures.push(`exit-${theme} changed the windowed scroll position`);
     }
     if (failures.length)
-      throw Error(`Fullscreen diagnostics: ${failures.join(" | ")}`);
+      throw Error(
+        `Fullscreen diagnostics: ${failures.join(" | ")} | scrollTrace=${JSON.stringify(scrollTrace)}`,
+      );
   } finally {
     try {
       if (await window.isFullscreen()) await window.setFullscreen(false);
     } finally {
+      pane.removeEventListener("scroll", scrolled);
+      resized.disconnect();
+      if (originalProperty)
+        Object.defineProperty(pane, "scrollTop", originalProperty);
+      else Reflect.deleteProperty(pane, "scrollTop");
       if (style === null) html.removeAttribute("style");
       else html.setAttribute("style", style);
       if (appearance === undefined) delete html.dataset.appearance;
