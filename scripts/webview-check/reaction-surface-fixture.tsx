@@ -1,5 +1,6 @@
 import { type ComponentProps, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { observeKeyboardNavigation } from "../../src/appearance/keyboard-navigation.ts";
 import { applyPalette, resolvePalette } from "../../src/appearance/palette.ts";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
 import { DisplayPreferences } from "../../src/channels/display-preferences.ts";
@@ -43,6 +44,9 @@ const post = {
   message: title,
   messageSource: null,
   rootId: null,
+  fromWebhook: false,
+  displayPriority: "standard",
+  aiAttribution: { kind: "none" },
   reactions: [
     {
       channelId,
@@ -66,6 +70,14 @@ const post = {
     },
   ],
 } satisfies LocalPost;
+const continuation: LocalPost = {
+  ...post,
+  id: "f".repeat(26),
+  createAt: createAt + 1_000,
+  updateAt: createAt + 1_000,
+  message: "Following up on the same release.",
+  reactions: [],
+};
 const noChange = () => {};
 // Only account data is synthetic. Opening the reply uses the production
 // ChannelTimeline control and ThreadPane loading and rendering path.
@@ -106,7 +118,7 @@ const display = sidebarPreferences(userId, []).display;
 const author = () => ({ name: "Fixture author" });
 const end = { kind: "end" as const };
 const page = {
-  posts: [post],
+  posts: [continuation, post],
   older: end,
   newer: end,
   firstInaccessiblePostTime: 0,
@@ -200,6 +212,7 @@ const mode =
     ? "dark"
     : "light";
 applyPalette(document.documentElement, mode, resolvePalette(mode));
+observeKeyboardNavigation(window);
 const mount = document.getElementById("root");
 if (!mount) throw Error("Missing browser fixture mount");
 createRoot(mount).render(<Fixture />);

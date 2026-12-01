@@ -166,6 +166,15 @@ try {
       button: "left",
       clickCount: 1,
     });
+  const key = async (value: "Tab" | "Escape") => {
+    const data = {
+      key: value,
+      code: value,
+      windowsVirtualKeyCode: value === "Tab" ? 9 : 27,
+    };
+    await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", ...data });
+    await cdp("Input.dispatchKeyEvent", { type: "keyUp", ...data });
+  };
   const pixels = async (positions: Point[]) => {
     await evaluate(
       () =>
@@ -253,6 +262,10 @@ try {
           Math.abs(box.x + box.width / 2 - face.x - face.width / 2) <= 0.5 &&
           Math.abs(box.y + box.height / 2 - face.y - face.height / 2) <= 0.5,
         hovered: control.matches(":hover"),
+        focused:
+          control === document.activeElement &&
+          control.matches(":focus-visible"),
+        outline: [style.outlineWidth, style.outlineStyle, style.outlineColor],
         pressed: control.getAttribute("aria-pressed"),
         pixel: {
           x: Math.floor(box.x + 4),
@@ -284,6 +297,9 @@ try {
       [tool(surface, '.post-reaction-quick[aria-label*=":wave:"]'), 16],
       [tool(surface, ".post-reaction-palette"), 15],
       [tool(surface, ".timeline-post-save"), 15],
+      ...(surface === channel
+        ? [[tool(surface, ".timeline-open-thread"), 15] as const]
+        : []),
     ] as const) {
       const action = await controlHover(selector);
       assert.deepEqual(action.hit, more.hit, `${label} ${selector} hover`);
@@ -301,6 +317,111 @@ try {
     assert.equal(pressed.pressed, "true");
     const [selectedPaint] = await pixels([pressed.pixel]);
     color(selectedPaint, own, `${label} selected quick reaction`);
+  };
+  const checkContinuedTools = async (label: string) => {
+    const surface = `${channel}[data-continuation]`;
+    const text = `${surface} .published-post p`;
+    await move(await waitFor(() => point(text), `${label} continuation`));
+    for (const name of [".timeline-open-thread", ".timeline-post-actions"]) {
+      const style = await controlHover(tool(surface, name));
+      assert.deepEqual(
+        style.hit.slice(0, 4),
+        [27, 25, "0px", "7px"],
+        `${label} continuation ${name}`,
+      );
+      assert.deepEqual(style.glyph, [15, 15], `${label} continuation ${name}`);
+      assert.ok(style.centered, `${label} continuation ${name} center`);
+    }
+  };
+  const checkSelectedMenu = async (
+    surface: string,
+    label: string,
+    own: RGB,
+  ) => {
+    const text = `${surface} .published-post p`;
+    const body = await waitFor(() => point(text), `${label} message`);
+    await move(body);
+    await button(body, "mousePressed");
+    await button(body, "mouseReleased");
+    const source = tool(surface, ".timeline-post-actions");
+    await controlHover(source);
+    const at = await waitFor(() => point(source), `${label} More`);
+    await button(at, "mousePressed");
+    await button(at, "mouseReleased");
+    const dialog = ".post-actions-dialog[open]";
+    const selected = `${dialog} .post-reaction-quick[aria-pressed="true"]`;
+    const neutral = `${dialog} .post-reaction-quick[aria-pressed="false"]`;
+    const check = () =>
+      waitFor(() => toolStyle(selected), `${label} selection`);
+
+    await move({ x: 1, y: 1 });
+    const idle = await check();
+    const [paint] = await pixels([idle.pixel]);
+    color(paint, own, `${label} selected menu rest`);
+    const hovering = await controlHover(selected);
+    assert.equal(hovering.pressed, "true", label);
+    const [hoverPaint] = await pixels([hovering.pixel]);
+    color(hoverPaint, own, `${label} selected menu hover`);
+    const neutralHover = await controlHover(neutral);
+    assert.notEqual(neutralHover.hit[4], idle.hit[4], `${label} neutral hover`);
+
+    await move({ x: 1, y: 1 });
+    for (let step = 0; step < 16 && !(await check()).focused; step++)
+      await key("Tab");
+    const focused = await check();
+    assert.ok(
+      focused.focused,
+      `${label} Tab reaches the selected quick reaction`,
+    );
+    const [focusPaint] = await pixels([focused.pixel]);
+    color(focusPaint, own, `${label} selected menu keyboard focus`);
+    assert.deepEqual(focused.outline.slice(0, 2), ["2px", "solid"], label);
+
+    await cdp("Emulation.setEmulatedMedia", {
+      features: [{ name: "forced-colors", value: "active" }],
+    });
+    const forcedFocus = await check();
+    assert.equal(
+      forcedFocus.outline[2],
+      forcedFocus.hit[6],
+      `${label} HighlightText ring`,
+    );
+    assert.notEqual(
+      forcedFocus.outline[2],
+      forcedFocus.hit[4],
+      `${label} contrasting focus`,
+    );
+    const [forcedFocusPaint] = await pixels([forcedFocus.pixel]);
+    await key("Tab");
+    const forcedRest = await check();
+    assert.equal(
+      forcedRest.focused,
+      false,
+      `${label} focus leaves the selection`,
+    );
+    const [forcedRestPaint] = await pixels([forcedRest.pixel]);
+    color(
+      forcedRestPaint,
+      forcedFocusPaint,
+      `${label} selected forced colors rest`,
+    );
+    const forcedHover = await controlHover(selected);
+    const [forcedHoverPaint] = await pixels([forcedHover.pixel]);
+    color(
+      forcedHoverPaint,
+      forcedFocusPaint,
+      `${label} selected forced colors hover`,
+    );
+    await move({ x: 1, y: 1 });
+    await cdp("Emulation.setEmulatedMedia", { features: [] });
+    await key("Escape");
+    await waitFor(
+      () => evaluate((selector) => !document.querySelector(selector), dialog),
+      `${label} Escape closes More`,
+    );
+    console.log(
+      `${label}: rest, hover and Tab retain selected menu fill, forced focus ${forcedFocus.outline[2]}`,
+    );
   };
   const sample = (surface: string) =>
     evaluate(
@@ -338,12 +459,13 @@ try {
       },
       { neutral: neutral(surface), own: badge(surface, "eyes") },
     );
-  await cdp("Emulation.setDeviceMetricsOverride", {
-    width: 1180,
-    height: 790,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
+  const viewport = (width: number) =>
+    cdp("Emulation.setDeviceMetricsOverride", {
+      width,
+      height: 790,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
   const address = vite.httpServer?.address();
   assert.ok(address && typeof address !== "string");
 
@@ -351,6 +473,7 @@ try {
   for (const [theme, { ink, canvas, row, own, alpha }] of Object.entries(
     tones,
   )) {
+    await viewport(1180);
     const composite = (base: RGB, weight: number) =>
       base.map((value, i) =>
         Math.round(value * (1 - weight) + ink[i] * weight),
@@ -484,6 +607,7 @@ try {
       await move(await waitFor(() => point(text), `${label} message`));
       await checkToolbar(surface, `${theme} ${label}`, own);
       if (surface === channel) {
+        await checkContinuedTools(theme);
         await move(await waitFor(() => point(text), "channel message"));
         const at = await waitFor(
           () => point(`${channel} .timeline-open-thread`),
@@ -493,6 +617,9 @@ try {
         await button(at, "mouseReleased");
       }
     }
+    await viewport(650);
+    await checkSelectedMenu(channel, `${theme} channel`, own);
+    await checkSelectedMenu(thread, `${theme} thread root`, own);
   }
 } finally {
   socket?.close();

@@ -176,6 +176,11 @@ button.post-reaction:focus-visible {
     background: Highlight;
     color: HighlightText;
   }
+
+  :is(.post-reaction-toolbar, .post-reaction-menu-tools)
+    .post-reaction-quick[aria-pressed="true"]:focus-visible {
+    outline-color: HighlightText;
+  }
 }
 
 .post-reaction-toolbar .post-reaction-face {

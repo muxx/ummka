@@ -127,9 +127,14 @@
   > .published-post {
   margin-block-start: 0;
 }
-.timeline-post[data-continuation]
-  :is(.timeline-post-actions, .timeline-open-thread) {
-  padding-block: 1px;
+@media not all and (hover: hover) and (pointer: fine) {
+  .timeline-post-body .timeline-open-thread {
+    padding: 3px;
+  }
+  .timeline-post[data-continuation]
+    :is(.timeline-post-actions, .timeline-open-thread) {
+    padding-block: 1px;
+  }
 }
 .timeline-bot {
   color: var(--muted);

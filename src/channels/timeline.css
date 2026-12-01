@@ -278,7 +278,6 @@
 .timeline-post-body .timeline-open-thread {
   align-self: center;
   margin-inline-start: auto;
-  padding: 3px;
   color: var(--muted);
 }
 .timeline-participants {
@@ -461,9 +460,9 @@
   --focus-offset: -2px;
 }
 .post-actions-dialog
-  button:is(
+  button:where(
     :hover:not([aria-disabled="true"]),
-    :where([data-keyboard-navigation] :focus-visible)
+    [data-keyboard-navigation] :focus-visible
   ) {
   background: var(--row-hover);
 }
