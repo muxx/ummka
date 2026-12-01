@@ -1176,6 +1176,54 @@ fn an_acknowledged_choice_survives_reopen_before_reconciliation() {
 }
 
 #[test]
+fn an_acknowledgement_fences_prewrite_reads_after_an_exact_catalog_retires_the_choice() {
+    let dir = tempdir().unwrap();
+    let mut writer = open(dir.path());
+    let mut reader = open(dir.path());
+    let _reservation = writer
+        .reserve_composer_preference(recent(LAST_CHOICE))
+        .unwrap()
+        .unwrap();
+    let (choice, _) = writer
+        .prepare_recent_schedule(Some(LAST_CHOICE))
+        .unwrap()
+        .unwrap();
+    let dispatch = writer.claim_recent_schedule_write(choice).unwrap().unwrap();
+    let exact = reader.begin_composer_preferences_read().unwrap();
+    let stale = reader.begin_composer_preferences_read().unwrap();
+    let mut catalog = standalone([false; 3], json!("default"));
+    catalog.recent_schedule = Some(choice);
+    reader
+        .store_composer_preferences_read(exact, &catalog)
+        .unwrap();
+    assert_eq!(reader.read(pending_recent_schedule).unwrap(), None);
+
+    assert!(
+        !writer
+            .confirm_recent_schedule_write(choice, &dispatch)
+            .unwrap()
+    );
+    catalog.recent_schedule = None;
+    reader
+        .store_composer_preferences_read(stale, &catalog)
+        .unwrap();
+    drop((writer, reader));
+
+    let mut cold = open(dir.path());
+    assert_eq!(
+        cold.read_composer_preferences().unwrap().recent_schedule,
+        Some(choice)
+    );
+    let fresh = cold.begin_composer_preferences_read().unwrap();
+    assert_eq!(
+        cold.store_composer_preferences_read(fresh, &catalog)
+            .unwrap()
+            .recent_schedule,
+        None
+    );
+}
+
+#[test]
 fn an_acknowledgement_cannot_replace_a_newer_local_or_signed_choice() {
     for on_server in [false, true] {
         let dir = tempdir().unwrap();

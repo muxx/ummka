@@ -513,17 +513,17 @@ export async function openAccountRestConnection(
           active,
         );
         const observed = published ? preferences.recentSchedule : undefined;
+        if (
+          observed?.updatedAt === wanted.updatedAt &&
+          observed?.scheduledAt === wanted.scheduledAt
+        )
+          return "confirmed";
         const superseded =
           choice.updatedAt > wanted.updatedAt ||
+          (choice.updatedAt === wanted.updatedAt &&
+            choice.scheduledAt !== wanted.scheduledAt) ||
           Boolean(observed && observed.updatedAt > choice.updatedAt);
-        const confirmed =
-          observed?.updatedAt === choice.updatedAt &&
-          observed?.scheduledAt === choice.scheduledAt;
-        return superseded
-          ? "superseded"
-          : confirmed
-            ? "confirmed"
-            : "unconfirmed";
+        return superseded ? "superseded" : "unconfirmed";
       },
       signal,
     );

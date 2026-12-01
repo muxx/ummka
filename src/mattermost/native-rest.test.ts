@@ -3720,6 +3720,62 @@ test.each([true, false])(
   },
 );
 
+test.each(["same", "tied"] as const)(
+  "a signed preference check confirms only the requested deadline (%s)",
+  async (selection) => {
+    const userId = "a".repeat(26);
+    const choice = {
+      scheduledAt: 1_940_000_000_000,
+      updatedAt: 1_780_000_000_001,
+    };
+    const wanted =
+      selection === "same"
+        ? choice
+        : { ...choice, scheduledAt: choice.scheduledAt + 60_000 };
+    ipc
+      .mockResolvedValueOnce(18)
+      .mockResolvedValueOnce({ reservation: 31, choice, action: "check" })
+      .mockResolvedValueOnce(true);
+    const owner = await openAccountRestConnection(
+      "https://chat.example.test/mm",
+      userId,
+    );
+    const get = vi
+      .spyOn(PreferencesApi.prototype, "getPreferences")
+      .mockResolvedValue([
+        {
+          userId,
+          category: "scheduled_posts",
+          name: "recently_used_custom_time",
+          value: JSON.stringify({
+            timestamp: choice.scheduledAt,
+            update_at: choice.updatedAt,
+          }),
+        },
+      ]);
+    const put = vi.spyOn(PreferencesApi.prototype, "updatePreferencesRaw");
+    try {
+      await expect(owner.rememberRecentManualSchedule(wanted)).resolves.toBe(
+        selection === "same" ? "confirmed" : "superseded",
+      );
+      expect(get).toHaveBeenCalledExactlyOnceWith(
+        { userId: "me" },
+        { signal: expect.any(AbortSignal) },
+      );
+      expect(put).not.toHaveBeenCalled();
+      expect(ipc).toHaveBeenCalledWith("store_composer_preference", {
+        rid: 18,
+        reservation: 31,
+        observed: choice,
+      });
+    } finally {
+      get.mockRestore();
+      put.mockRestore();
+      await owner.close();
+    }
+  },
+);
+
 test.each(["composer", "directory"] as const)(
   "cold %s refresh reads the newer signed choice before any recovery PUT",
   async (entry) => {

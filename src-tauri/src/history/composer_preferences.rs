@@ -525,6 +525,10 @@ impl AccountHistory {
             if pending_recent_schedule(tx)? == Some((choice, UNCERTAIN)) {
                 // The ACK proves this choice even if the overlap cannot yet be reconciled.
                 publish_observed_recent_schedule(tx, Some(choice), acknowledged)?;
+            } else {
+                // A catalog may already have retired the choice. Fence older reads
+                // without replacing the committed value or touching another pending choice.
+                publish_recent_schedule(tx, stored_recent_schedule(tx)?, acknowledged)?;
             }
             Ok(
                 acknowledged == dispatch.revision + 1
