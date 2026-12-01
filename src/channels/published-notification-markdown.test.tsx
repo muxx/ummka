@@ -58,6 +58,18 @@ test.each([
   ["a quote fence printed inside literal HTML", "<div>\n> ~~~\n> @me", false],
   ["a list fence printed inside literal HTML", "<div>\n- ~~~\n  @me", false],
   [
+    "reference syntax printed inside literal HTML",
+    "<div>\n> [r]: /jobs/@me",
+    false,
+  ],
+  [
+    "reference syntax in nested quote and list markers inside literal HTML",
+    "<section>\n- > [r]: /jobs/@me",
+    false,
+  ],
+  ["code after a quoted HTML tag", "> <div>\n    @me", true],
+  ["prose after a quoted HTML tag", "> <div>\n@me", false],
+  [
     "a fence in a quote inside a list printed inside literal HTML",
     "<div>\n- > ```text\n  > @me",
     false,

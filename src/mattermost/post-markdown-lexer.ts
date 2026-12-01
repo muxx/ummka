@@ -65,15 +65,31 @@ function isEmptyBlock(token: Token): boolean {
   );
 }
 
-function containsFence(tokens: readonly Token[]): boolean {
+function containsFenceOrNestedDefinition(
+  tokens: readonly Token[],
+  allowNestedDefinitions: boolean,
+  nested = false,
+): boolean {
   return (tokens as readonly MarkedToken[]).some((token) => {
     switch (token.type) {
       case "code":
         return token.codeBlockStyle !== "indented";
+      case "def":
+        return nested && allowNestedDefinitions;
       case "blockquote":
-        return containsFence(token.tokens);
+        return containsFenceOrNestedDefinition(
+          token.tokens,
+          allowNestedDefinitions,
+          true,
+        );
       case "list":
-        return token.items.some((item) => containsFence(item.tokens));
+        return token.items.some((item) =>
+          containsFenceOrNestedDefinition(
+            item.tokens,
+            allowNestedDefinitions,
+            true,
+          ),
+        );
       default:
         return false;
     }
@@ -151,12 +167,14 @@ class NotificationPostTokenizer extends PostTokenizer {
     const legacy = notificationBlockRules.blockquote.exec(source)?.[0];
     const span = legacy ?? this.rules.block.blockquote.exec(source)?.[0];
     if (!span) return;
-    const [published] = lexPostMarkdown(span);
-    // Bare markers and the end of quoted code use the published boundary.
-    // Other continuations retain the pinned quote grammar.
+    const [published, ...rest] = lexPostMarkdown(span);
+    const afterQuote = rest.find((token) => !isEmptyBlock(token));
+    // Keep a visible code block outside a quote as well as a code block
+    // inside it. Other continuations retain the pinned quote grammar.
     const raw =
       published?.type === "blockquote" &&
       (!legacy ||
+        afterQuote?.type === "code" ||
         lastBlock((published as Tokens.Blockquote).tokens)?.type === "code")
         ? published.raw
         : legacy;
@@ -275,9 +293,16 @@ class NotificationPostTokenizer extends PostTokenizer {
     const published = this.rules.block.html.exec(source)?.[0];
     const openingLine = published?.indexOf("\n") ?? -1;
     if (!published || openingLine < 0) return;
-    // Inside literal HTML a Markdown fence is displayed as text, including
-    // when the usual lexer would recognize it under a quote or a list.
-    if (containsFence(lexPostMarkdown(published.slice(openingLine + 1))))
+    // The pinned lexer treats standalone definitions after a tag as Markdown.
+    // Inside a quoted or listed part of block HTML, the visible line is literal.
+    const opening = this.rules.inline.tag.exec(published.trimStart())?.[0];
+    const blockTag = !!opening && notificationBlockRules.html.test(opening);
+    if (
+      containsFenceOrNestedDefinition(
+        lexPostMarkdown(published.slice(openingLine + 1)),
+        blockTag,
+      )
+    )
       return published;
   }
 
