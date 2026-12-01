@@ -251,3 +251,75 @@ async fn sends_typing_write_io_failure_to_the_reconnect_loop() {
 async fn sends_resume_ping_io_failure_to_the_reconnect_loop() {
     write_failure_ends_idle_attempt(true).await;
 }
+
+#[test]
+fn a_fresh_queue_is_reported_before_its_first_writer_and_resume_does_not_repeat_it() {
+    use crate::realtime::read_frame;
+    use serde_json::json;
+    use std::cell::RefCell;
+
+    #[derive(Default)]
+    struct Observed(RefCell<Vec<&'static str>>);
+    impl EventConsumer for Observed {
+        type Item = ();
+        const LIMIT: usize = 1;
+        fn socket(&self, writer: Option<&TypingSlot>) {
+            if writer.is_some() {
+                self.0.borrow_mut().push("writer");
+            }
+        }
+        fn fresh_queue(&self) -> Result<(), EventConnectionError> {
+            self.0.borrow_mut().push("queue");
+            Ok(())
+        }
+        fn project(
+            &self,
+            _: ServerEvent,
+            _: Continuity,
+        ) -> Result<Option<Self::Item>, EventConnectionError> {
+            Ok(None)
+        }
+        async fn apply(&self, _: Vec<Self::Item>) -> Result<(), EventConnectionError> {
+            Ok(())
+        }
+    }
+
+    let hello = |letter: &str| {
+        serde_json::to_vec(&json!({
+            "event": "hello", "seq": 0, "broadcast": {},
+            "data": { "connection_id": letter.repeat(26) },
+        }))
+        .unwrap()
+    };
+    let first = read_frame(&hello("a"), None).unwrap();
+    let IncomingFrame::Event { after, .. } = &first else {
+        panic!("the first hello did not establish a cursor");
+    };
+    let replacement = read_frame(&hello("b"), Some(after)).unwrap();
+    let pong = read_frame(
+        &serde_json::to_vec(&json!({
+            "status": "OK", "seq_reply": FIRST_ACTION_SEQUENCE,
+            "data": { "text": "pong" },
+        }))
+        .unwrap(),
+        Some(after),
+    )
+    .unwrap();
+    for (frame, resume, expected) in [
+        (&first, false, &["queue", "writer"][..]),
+        (&replacement, true, &["queue", "writer"][..]),
+        (&pong, true, &["writer"][..]),
+        (&pong, false, &[][..]),
+    ] {
+        let observed = Observed::default();
+        let mut active = ActiveConsumer {
+            consumer: &observed,
+            has_identity: false,
+            has_socket: false,
+        };
+        active
+            .observe_frame(frame, resume, &TypingSlot::default())
+            .unwrap();
+        assert_eq!(&*observed.0.borrow(), expected, "resume={resume}");
+    }
+}

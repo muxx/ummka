@@ -233,7 +233,7 @@ async fn a_lost_queue_revokes_policy_before_the_replacement_socket_can_type() {
     let (sink, _, packets) = fixture().await;
     let generation = sink.owner.events.lock().unwrap().policy_generation();
     sink.socket(None);
-    sink.replaced_queue().unwrap();
+    sink.fresh_queue().unwrap();
     let replacement = TypingSlot::default();
     sink.socket(Some(&replacement));
     let socket = {

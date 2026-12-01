@@ -202,24 +202,29 @@ export async function checkOpenChannelEvents(
           if (mode === "typing") {
             if (!connection)
               throw Error("The live editor did not open its signed account");
-            await checkComposerTyping(connection, draft, control, async () => {
-              await room.findByText("History loaded while typing", {}, options);
-              const first = await room.findByText(
-                "Channel with live typing",
-                {},
-                options,
-              );
-              const row = first.closest<HTMLElement>("article");
-              if (!row)
-                throw Error("Expected the root in the visible conversation");
-              openThread(row);
-              const pane = await room.findByRole(
-                "complementary",
-                { name: "Thread" },
-                options,
-              );
-              return replyField(pane, "typing");
-            });
+            await checkComposerTyping(
+              connection,
+              draft,
+              control,
+              async () => {
+                const first = await room.findByText(
+                  "Channel with live typing",
+                  {},
+                  options,
+                );
+                const row = first.closest<HTMLElement>("article");
+                if (!row)
+                  throw Error("Expected the root in the visible conversation");
+                openThread(row);
+                const pane = await room.findByRole(
+                  "complementary",
+                  { name: "Thread" },
+                  options,
+                );
+                return replyField(pane, "typing");
+              },
+              () => room.findByText("History loaded while typing", {}, options),
+            );
             await control("complete");
             continue;
           }
@@ -636,6 +641,7 @@ async function checkComposerTyping(
   draft: HTMLTextAreaElement,
   control: (step: string) => Promise<void>,
   openThread: () => Promise<HTMLTextAreaElement>,
+  historyArrived: () => Promise<HTMLElement>,
 ) {
   const audience = liveChannelAudience(account);
   const channelId = "typingroom0000000000000000";
@@ -673,12 +679,44 @@ async function checkComposerTyping(
     Object.defineProperty(navigator, "onLine", { configurable: true, value });
     window.dispatchEvent(new Event(value ? "online" : "offline"));
   }
+  const policyIsDisabled = (phase: string) =>
+    waitFor(async () => {
+      const { server } = await account.readWorkspaceSettings();
+      if (
+        server?.nameFormat !== "full_name" ||
+        account.composerTyping.enabled()
+      )
+        throw Error(`The signed disabled policy was not stored ${phase}`);
+    });
   try {
-    await audienceIs(2, "before first edit");
+    await audienceIs(2, "on the first signed socket");
+    const reply = await openThread();
+    edit(draft, "Channel edit while the first policy is held");
+    edit(reply, "Reply edit while the first policy is held");
+    if (account.composerTyping.enabled())
+      throw Error("The first signed socket still permits the bootstrap policy");
+    await control("typing-first-policy-release");
+    await policyIsDisabled("for the first queue");
+    if (
+      !draft.isConnected ||
+      !reply.isConnected ||
+      draft.value !== "Channel edit while the first policy is held" ||
+      reply.value !== "Reply edit while the first policy is held"
+    )
+      throw Error("Confirming the first policy changed an editor draft");
+    advance();
+    edit(draft, "Channel edit after the first disabled policy");
+    edit(reply, "Reply edit after the first disabled policy");
+    await control("typing-first-policy-enable");
+    await waitFor(() => {
+      if (!account.composerTyping.enabled())
+        throw Error("The signed event did not restore enabled typing");
+    });
+    await control("typing-first-policy-confirmed");
     await control("typing-hold-posts");
     edit(draft, "An ordinary channel edit");
     await control("typing-main");
-    const reply = await openThread();
+    await historyArrived();
     edit(reply, "Throttled across editors");
     advance();
     edit(reply, "An ordinary reply edit");
@@ -754,14 +792,7 @@ async function checkComposerTyping(
     edit(draft, "Writing to the channel while policy is unconfirmed");
     edit(reply, "Writing a reply while policy is unconfirmed");
     await control("typing-disabled-release");
-    await waitFor(async () => {
-      const { server } = await account.readWorkspaceSettings();
-      if (
-        server?.nameFormat !== "full_name" ||
-        account.composerTyping.enabled()
-      )
-        throw Error("The signed replacement policy was not stored as disabled");
-    });
+    await policyIsDisabled("after the live configuration event");
     await control("typing-enable");
     await waitFor(() => {
       if (!account.composerTyping.enabled())
@@ -786,14 +817,7 @@ async function checkComposerTyping(
     edit(draft, "Channel edit while the replacement policy is held");
     edit(reply, "Reply edit while the replacement policy is held");
     await control("typing-lost-policy-release");
-    await waitFor(async () => {
-      const { server } = await account.readWorkspaceSettings();
-      if (
-        server?.nameFormat !== "full_name" ||
-        account.composerTyping.enabled()
-      )
-        throw Error("The lost queue policy was not confirmed as disabled");
-    });
+    await policyIsDisabled("for the replacement queue");
     advance();
     edit(draft, "Channel edit after the replacement policy was confirmed");
     edit(reply, "Reply edit after the replacement policy was confirmed");

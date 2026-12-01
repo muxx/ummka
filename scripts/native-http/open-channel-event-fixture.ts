@@ -99,6 +99,7 @@ export function openChannelEventFixture() {
     typingEnabled = true;
   let releaseTypingStats: (() => void) | undefined;
   let typingConfigReads = 0;
+  let typingConfigReadsAtFirstSocket = 0;
   let configReadsBeforeChange = 0;
   let holdTypingConfig = false;
   let releaseTypingConfig: (() => void) | undefined;
@@ -214,6 +215,15 @@ export function openChannelEventFixture() {
       assert.equal(req.headers.authorization, "Bearer fixture-second-session");
       assert.equal(req.headers.cookie, undefined);
       if (scenario === "typing") {
+        if (typingConnections === 0) {
+          assert(typingConfigReads > 0);
+          assert.equal(typingEnabled, true);
+          typingConfigReadsAtFirstSocket = typingConfigReads;
+          // The signed bootstrap read is already complete. This policy change
+          // cannot reach a subscriber before its first server queue exists.
+          typingEnabled = false;
+          holdTypingConfig = true;
+        }
         typingSocket.handleUpgrade(req, peerSocket, Buffer.alloc(0), (ws) => {
           let actions = 0;
           typingConnections++;
@@ -345,6 +355,27 @@ export function openChannelEventFixture() {
           rows.set(first.id, first);
           rows.set(second.id, second);
         }
+      } else if (op === "typing-first-policy-release") {
+        await until(
+          () => Boolean(releaseTypingConfig),
+          "The first signed queue did not start a policy refresh",
+        );
+        assert.equal(typingConnections, 1);
+        assert.equal(typingConfigReads, typingConfigReadsAtFirstSocket + 1);
+        assert.deepEqual(typingActions, []);
+        assert(releaseTypingConfig);
+        releaseTypingConfig();
+        releaseTypingConfig = undefined;
+      } else if (op === "typing-first-policy-enable") {
+        assert.equal(typingConfigReads, typingConfigReadsAtFirstSocket + 1);
+        assert.deepEqual(typingActions, []);
+        console.log(
+          "Signed first queue verified one policy refresh and no typing",
+        );
+        typingPolicyChanged(true);
+      } else if (op === "typing-first-policy-confirmed") {
+        assert.equal(typingConfigReads, typingConfigReadsAtFirstSocket + 2);
+        assert.deepEqual(typingActions, []);
       } else if (
         op === "typing-hold-posts" ||
         op === "typing-hold-join-history" ||

@@ -512,8 +512,8 @@ impl crate::realtime::EventConsumer for WindowSink {
         };
         let _ = self.events.send(packet);
     }
-    fn replaced_queue(&self) -> Result<(), EventConnectionError> {
-        // A missing event queue may have contained a configuration change.
+    fn fresh_queue(&self) -> Result<(), EventConnectionError> {
+        // A fresh queue cannot replay configuration changes before its subscription.
         self.audience_changed(ChannelAudienceChange::PolicyChanged)
     }
     fn suspend_typing(&self) -> Result<(), EventConnectionError> {

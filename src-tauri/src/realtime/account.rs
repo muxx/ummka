@@ -109,7 +109,7 @@ pub(crate) trait EventConsumer {
     const PROBE_RESUME: bool = false;
     fn connection_id(&self, _id: Option<&str>) {}
     fn socket(&self, _writer: Option<&TypingSlot>) {}
-    fn replaced_queue(&self) -> Result<(), EventConnectionError> {
+    fn fresh_queue(&self) -> Result<(), EventConnectionError> {
         Ok(())
     }
     fn suspend_typing(&self) -> Result<(), EventConnectionError> {
@@ -157,6 +157,35 @@ struct ActiveConsumer<'a, C: EventConsumer> {
     consumer: &'a C,
     has_identity: bool,
     has_socket: bool,
+}
+
+impl<C: EventConsumer> ActiveConsumer<'_, C> {
+    fn observe_frame(
+        &mut self,
+        frame: &IncomingFrame,
+        probe_resume: bool,
+        writer: &TypingSlot,
+    ) -> Result<(), EventConnectionError> {
+        if matches!(
+            frame,
+            IncomingFrame::Event {
+                continuity: Continuity::FirstConnection | Continuity::ReplacedConnection,
+                ..
+            }
+        ) {
+            self.consumer.fresh_queue()?;
+        }
+        // A lossless resume might have no event or second hello.
+        // An HTTP 101 alone doesn't prove Mattermost accepted the login.
+        if !self.has_socket
+            && (matches!(frame, IncomingFrame::Event { .. })
+                || (probe_resume && frame.confirms_ping(FIRST_ACTION_SEQUENCE)))
+        {
+            self.has_socket = true;
+            self.consumer.socket(Some(writer));
+        }
+        Ok(())
+    }
 }
 
 impl<C: EventConsumer> Drop for ActiveConsumer<'_, C> {
@@ -267,24 +296,7 @@ pub(super) async fn consume_groups<C: EventConsumer>(
                     let Some(frame) = frame else {
                         break;
                     };
-                    if matches!(
-                        frame,
-                        IncomingFrame::Event {
-                            continuity: Continuity::ReplacedConnection,
-                            ..
-                        }
-                    ) {
-                        consumer.replaced_queue()?;
-                    }
-                    // A lossless resume might have no event or second hello.
-                    // An HTTP 101 alone doesn't prove Mattermost accepted the login.
-                    if !active.has_socket
-                        && (matches!(frame, IncomingFrame::Event { .. })
-                            || (probe_resume && frame.confirms_ping(FIRST_ACTION_SEQUENCE)))
-                    {
-                        active.has_socket = true;
-                        consumer.socket(Some(writer_slot));
-                    }
+                    active.observe_frame(&frame, probe_resume, writer_slot)?;
                     if let IncomingFrame::Event {
                         event,
                         continuity,
