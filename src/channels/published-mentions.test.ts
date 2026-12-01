@@ -135,14 +135,14 @@ test("Markdown escapes preserve an email and split handle as literals", () => {
 
 test("encoded email local-part punctuation never becomes a mention target", () => {
   const post = {
-    message: String.raw`mail&#43;@example.test mail\+@example.test (@vera). +@maria!`,
+    message: String.raw`mail&#43;@example.test mail\+@example.test !@example.test (@vera). +@maria!`,
   };
   expect(visibleMentionNames([post])).toEqual({
     usernames: ["maria", "vera"],
     handles: ["maria", "vera"],
   });
   expect(publishedPostExcerpt(publishedPostDocument(post))).toBe(
-    "mail+@example.test mail+@example.test (@vera). +@maria!",
+    "mail+@example.test mail+@example.test !@example.test (@vera). +@maria!",
   );
 });
 

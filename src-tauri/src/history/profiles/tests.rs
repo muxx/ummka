@@ -1207,7 +1207,7 @@ fn alias_upgrade_keeps_proven_aliases_and_rejects_legacy_writers() {
                 (&former.id, "shared", 20, 0),
                 (&latest.id, "shared", 50, 40),
                 (&neighbor.id, "anna", 10, 0),
-                (&read_back.id, "recent", 30, 0),
+                (&read_back.id, "recent", 50, 0),
             ] {
                 tx.execute(
                     "INSERT INTO channel_profile(id,username,first_name,last_name,nickname,position,update_at,delete_at,
@@ -1215,6 +1215,11 @@ fn alias_upgrade_keeps_proven_aliases_and_rejects_legacy_writers() {
                     params![id, name, deleted, order],
                 )?;
             }
+            // The last owner of "shared" was renamed before the old client closed.
+            tx.execute(
+                "UPDATE channel_profile SET username = 'release', delete_at = 0 WHERE id = ?1",
+                [&latest.id],
+            )?;
             if with_refusal {
                 tx.execute(
                     "INSERT INTO channel_profile_visibility(id,denied_observation) VALUES(?1,25)",
@@ -1226,10 +1231,7 @@ fn alias_upgrade_keeps_proven_aliases_and_rejects_legacy_writers() {
         let query = lookup(&[&former.id], &["shared", "anna", "recent"]);
         let mut current = open(root.path());
         let before = current.read_profiles(&query).unwrap();
-        assert_eq!(
-            before.usernames.get("anna"),
-            (!with_refusal).then_some(&neighbor.id)
-        );
+        assert!(!before.usernames.contains_key("anna"));
         assert_eq!(before.usernames.get("recent"), Some(&read_back.id));
         assert!(!before.usernames.contains_key("shared"));
         assert_eq!(before.profiles[&former.id].username, "shared");
