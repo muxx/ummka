@@ -730,8 +730,11 @@ test.each([false, true])(
           [
             {
               target: frame,
+              borderBoxSize: [],
+              contentBoxSize: [],
+              devicePixelContentBoxSize: [],
               contentRect: frame.getBoundingClientRect(),
-            } as ResizeObserverEntry,
+            },
           ],
           {} as ResizeObserver,
         ),
