@@ -51,6 +51,14 @@ jobs:
           env-vars: DEVELOPER_DIR
           cache-bin: false
       - run: npm ci
+      - name: Install pinned Chrome Headless Shell
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o chrome-headless-shell-mac-arm64.zip 'https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.88/mac-arm64/chrome-headless-shell-mac-arm64.zip'
+          echo '69320f6869c4defbbdac8b8fa83aef65dc63975e83bbd06899b75dbea5c464b3  chrome-headless-shell-mac-arm64.zip' | shasum -a 256 -c -
+          unzip -q chrome-headless-shell-mac-arm64.zip
+          echo "CHROME_BIN=$RUNNER_TEMP/chrome-headless-shell-mac-arm64/chrome-headless-shell" >> "$GITHUB_ENV"
+      - run: npm run test:reaction-surfaces
       - run: make check-macos
         env:
           UMMKA_CHECK_MACOS_OFFLINE: "1"

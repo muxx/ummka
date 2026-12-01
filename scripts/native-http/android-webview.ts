@@ -9,6 +9,9 @@ import { checkDocumentPicker } from "./android-document-picker.ts";
 import { checkAndroidViewerGrant } from "./android-original-viewer.ts";
 
 type Adb = (...args: string[]) => Promise<string>;
+export type TimedAdb = Adb & {
+  within(timeout: number, ...args: string[]): Promise<string>;
+};
 export type SendAndroidKey = (
   key: "KEYCODE_TAB" | "KEYCODE_BACK" | "KEYCODE_DPAD_RIGHT" | "KEYCODE_ENTER",
   backOwner?: "Activity",
@@ -59,7 +62,7 @@ export type OnAndroidInputReady = (
 ) => void;
 
 export async function launchWebview(
-  adb: Adb,
+  adb: TimedAdb,
   app: string,
   activity: string,
   expected: string,
@@ -378,63 +381,107 @@ export async function launchWebview(
   assert.match(pid, /^\d+$/);
   if (runningPid !== undefined)
     assert.equal(pid, runningPid, "the Android viewer source process changed");
-  const launched = Date.now();
+  // Node subprocess timeouts take whole milliseconds.
+  const elapsedMillis = () => Math.floor(performance.now());
+  const launched = elapsedMillis();
   const idleBudget = 65_000;
-  // The hosted full run needed 179 seconds just to finish its last traced step.
-  const runDeadline = launched + 240_000;
+  const viewerRun = expected === "viewer-started";
+  const tracksProgress = viewerRun || expected === "browser-checked";
+  // Account requests and the Browser/viewer use one PID but have independent
+  // budgets. The recipient check is the last signed check before Browser.
+  const phaseBudget = viewerRun ? 180_000 : 240_000;
+  let phaseDeadline = launched + phaseBudget;
   let deadline = launched + idleBudget;
+  let browserStarted = false;
+  let browserFinished = false;
   const seenStages = new Set<string>();
   let browserStage = "no browser stage reported";
   const progress = () =>
-    [`after ${Date.now() - launched} ms`, browserStage, webviewProgress?.()]
+    [
+      `after ${elapsedMillis() - launched} ms`,
+      browserStage,
+      webviewProgress?.(),
+    ]
       .filter(Boolean)
       .join("; ");
+  let output = "";
+  const timedOut = (cause?: unknown) =>
+    Error(`Android WebView check timed out ${progress()}.\n${output}`, {
+      cause,
+    });
   while (true) {
-    const output = await adb(
-      "logcat",
-      "-d",
-      `--pid=${pid}`,
-      "-v",
-      "threadtime",
-      "-s",
-      "RustStdoutStderr:I",
-      "AndroidRuntime:E",
-    );
+    const remaining = deadline - elapsedMillis();
+    if (remaining <= 0) throw timedOut();
+    try {
+      output = await adb.within(
+        remaining,
+        "logcat",
+        "-d",
+        `--pid=${pid}`,
+        "-v",
+        "threadtime",
+        "-s",
+        "RustStdoutStderr:I",
+        "AndroidRuntime:E",
+      );
+    } catch (error) {
+      if (
+        elapsedMillis() >= deadline &&
+        error instanceof Error &&
+        "killed" in error &&
+        error.killed === true &&
+        "signal" in error &&
+        error.signal === "SIGKILL"
+      )
+        throw timedOut(error);
+      throw error;
+    }
     // Chromium's native fatal log can precede both the Android exception and our result marker.
     assert.doesNotMatch(output, /FATAL EXCEPTION|\[[^\]\r\n]*\bFATAL:/u);
-    const now = Date.now();
-    const step = [
-      ...output.matchAll(
-        /^\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} +\d+ +\d+ I RustStdoutStderr: UMMKA_WEBVIEW_STEP (started|completed) ([a-z-]{1,60})\r?$/gmu,
-      ),
-    ].at(-1);
-    if (step) {
-      const current = `${step[1]} ${step[2]}`;
-      // The full interactive run spans many independent UI and native checks.
-      // Only a new stage observed before expiry earns more time.
-      if (
-        (expected === "browser-checked" || expected === "viewer-started") &&
-        !seenStages.has(current) &&
-        now < deadline
-      ) {
-        seenStages.add(current);
-        deadline = Math.min(runDeadline, now + idleBudget);
-      }
-      if (browserStage !== current) {
-        browserStage = current;
-        console.log(`Android WebView process ${pid}: ${progress()}.`);
-      }
-    }
+    const now = elapsedMillis();
     const result = /UMMKA_WEBVIEW_CHECK ([\w-]+)/u.exec(output);
+    let latest = browserStage;
+    for (const marker of output.matchAll(
+      /^\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} +\d+ +\d+ I RustStdoutStderr: UMMKA_WEBVIEW_STEP (started|completed) ([a-z-]{1,60})\r?$/gmu,
+    )) {
+      const [, state, name] = marker;
+      latest = `${state} ${name}`;
+      // Progress must precede both the deadline and the reported result.
+      if (
+        !tracksProgress ||
+        seenStages.has(latest) ||
+        now >= deadline ||
+        (viewerRun && result && marker.index > result.index)
+      )
+        continue;
+      seenStages.add(latest);
+      if (viewerRun && latest === "completed recipient-window") {
+        browserStarted = true;
+        phaseDeadline = now + phaseBudget;
+        console.log(
+          `Android WebView process ${pid}: signed checks completed, Browser/viewer begins after ${now - launched} ms.`,
+        );
+      }
+      if (viewerRun && latest === "completed seed-offline-registry")
+        browserFinished = browserStarted;
+      deadline = Math.min(phaseDeadline, now + idleBudget);
+    }
+    if (latest !== browserStage) {
+      browserStage = latest;
+      console.log(`Android WebView process ${pid}: ${progress()}.`);
+    }
     if (result && (result[1] !== expected || now < deadline)) {
+      const diagnosticBudget = deadline - now;
       if (
         result[1] !== expected &&
+        diagnosticBudget > 0 &&
         handoffBackStart !== undefined &&
         webviewProgress?.().includes("directory-handoff-back")
       ) {
         const marker = `directory-handoff-back-${handoffBackStart}`;
         const [ime, input] = await Promise.allSettled([
-          adb(
+          adb.within(
+            diagnosticBudget,
             "logcat",
             "-d",
             "-v",
@@ -444,7 +491,7 @@ export async function launchWebview(
             "ImeTracker:I",
             "InputMethodService:E",
           ),
-          adb("shell", "dumpsys", "input"),
+          adb.within(diagnosticBudget, "shell", "dumpsys", "input"),
         ]);
         if (ime.status === "fulfilled") {
           const lines = ime.value.split("\n");
@@ -471,14 +518,15 @@ export async function launchWebview(
         }
       }
       assert.equal(result[1], expected, `${progress()}\n${output}`);
+      assert(
+        !viewerRun || browserFinished,
+        `Android viewer started before the signed and browser checks completed; ${progress()}.\n${output}`,
+      );
       console.log(`Android WebView process ${pid} verified ${expected}.`);
       return pid;
     }
-    assert(
-      now < deadline,
-      `Android WebView check timed out ${progress()}.\n${output}`,
-    );
-    await delay(500);
+    if (now >= deadline) throw timedOut();
+    await delay(Math.min(500, deadline - now));
   }
 }
 
@@ -559,7 +607,7 @@ async function openSystemLink(
 }
 
 export async function checkWebviewProcesses(
-  adb: Adb,
+  adb: TimedAdb,
   app: string,
   component: string,
   onAndroidInputReady: OnAndroidInputReady,
