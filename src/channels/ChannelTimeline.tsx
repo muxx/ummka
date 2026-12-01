@@ -234,15 +234,12 @@ class TimelineScroller extends Component<ScrollProps> {
   }
 
   private place(pane: HTMLElement, historical: boolean) {
-    // Geometry can bring a restored reading anchor to the physical end.
-    // Keep that anchor while the reader's scroll position still matches it.
-    const anchored = this.lastCorrection?.top === pane.scrollTop;
-    const place = measureTimeline(pane, !historical && !anchored);
+    const place = measureTimeline(pane, !historical);
     // Content can grow before React's next update while the scrollTop stays
     // where the reader last followed the end.
     if (
       !historical &&
-      ((place.atBottom && !anchored) ||
+      (place.atBottom ||
         (this.followedEndAt !== undefined &&
           Math.abs(place.top - this.followedEndAt) <= 2))
     )
