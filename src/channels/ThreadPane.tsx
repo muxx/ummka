@@ -470,6 +470,22 @@ function ThreadContent({
       onOpened?.();
     }
   });
+  const observeForwardPage = useCallback<ReplyPageObserver>(
+    (before, received, latest) =>
+      liveUnread?.record(
+        { kind: "signed-page" },
+        received,
+        before,
+        userId,
+        feedRef.current?.getUnreadReadingPosition() ?? "inactive",
+        latest,
+      ),
+    [feedRef, liveUnread, userId],
+  );
+  useLayoutEffect(
+    () => reader.watchForwardPages(observeForwardPage),
+    [reader, observeForwardPage],
+  );
   const confirmedRoot = inboxWindow?.confirmedRoot;
   const mayOpen = !inboxWindow || Boolean(confirmedRoot);
   useEffect(() => {
@@ -629,18 +645,6 @@ function ThreadContent({
   const { titleDate } = time;
   const hour12 = time.clock.resolvedOptions().hour12 === true;
   const live = useLiveUnread(liveUnread, outgoing.messages);
-  const observeForwardPage = useCallback<ReplyPageObserver>(
-    (before, received, latest) =>
-      liveUnread?.record(
-        { kind: "signed-page" },
-        received,
-        before,
-        userId,
-        feedRef.current?.getUnreadReadingPosition() ?? "inactive",
-        latest,
-      ),
-    [feedRef, liveUnread, userId],
-  );
   useLayoutEffect(() => {
     if (state.unavailable) liveUnread?.denyAccess();
   }, [liveUnread, state.unavailable]);
@@ -850,7 +854,6 @@ function ThreadContent({
                       reader={reader}
                       direction="down"
                       edge={state.down}
-                      onPage={observeForwardPage}
                       online={online}
                       locale={locale}
                       gap={outgoing.afterGap.length > 0}
@@ -944,7 +947,6 @@ function ThreadEdge({
   online,
   locale,
   gap = false,
-  onPage,
 }: {
   reader: Reader;
   direction: Direction;
@@ -952,7 +954,6 @@ function ThreadEdge({
   online: boolean;
   locale: EntryLanguage;
   gap?: boolean;
-  onPage?: ReplyPageObserver;
 }) {
   const marker = useRef<HTMLDivElement>(null);
   const text = copy[locale];
@@ -962,13 +963,13 @@ function ThreadEdge({
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting))
-          void reader.more(direction, onPage);
+          void reader.more(direction);
       },
       { root: target.closest(".thread-feed") },
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, [online, edge.status, direction, reader, onPage]);
+  }, [online, edge.status, direction, reader]);
   if (edge.status === "end") return null;
   const failed = edge.status === "error";
   const description =
@@ -1000,8 +1001,8 @@ function ThreadEdge({
           ? {
               label: text.more,
               run: () => {
-                if (failed) void reader.retry(direction, onPage);
-                else void reader.more(direction, onPage);
+                if (failed) void reader.retry(direction);
+                else void reader.more(direction);
               },
             }
           : undefined

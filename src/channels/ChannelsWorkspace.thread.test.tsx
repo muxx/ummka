@@ -579,23 +579,25 @@ function mount(
       retry: vi.fn(),
     },
   };
-  const content = <ChannelsWorkspace workspace={workspace} language="en" />;
-  const view = render(
-    options.eventSlot || options.workingDrafts ? (
-      <ChannelEventTargetContext.Provider
-        value={{
-          active: options.eventSlot ?? { current: null },
-          retry: vi.fn(),
-          scheduledPosts: createScheduledPostList(vi.fn()),
-          workingDrafts: createWorkingDraftList(vi.fn()),
-        }}
-      >
+  const context = {
+    active: options.eventSlot ?? { current: null },
+    retry: vi.fn(),
+    scheduledPosts: createScheduledPostList(vi.fn()),
+    workingDrafts: createWorkingDraftList(vi.fn()),
+  };
+  const renderWorkspace = (online: boolean) => {
+    const content = (
+      <ChannelsWorkspace workspace={{ ...workspace, online }} language="en" />
+    );
+    return options.eventSlot || options.workingDrafts ? (
+      <ChannelEventTargetContext.Provider value={context}>
         {content}
       </ChannelEventTargetContext.Provider>
     ) : (
       content
-    ),
-  );
+    );
+  };
+  const view = render(renderWorkspace(online));
   let reactionObservation = 1000;
   return {
     ...connection,
@@ -708,12 +710,7 @@ function mount(
       );
     },
     setOnline(next: boolean) {
-      view.rerender(
-        <ChannelsWorkspace
-          workspace={{ ...workspace, online: next }}
-          language="en"
-        />,
-      );
+      view.rerender(renderWorkspace(next));
     },
   };
 }
@@ -3016,7 +3013,7 @@ test("an unconfirmed view can be checked explicitly without another write", asyn
 });
 
 test("shows the cold root and returns to retained replies while the inbox revalidates", async () => {
-  const account = mount(true);
+  const { account, deliver } = liveWorkspace();
   const first = inboxRow(account);
   const second = {
     ...first,
@@ -3114,7 +3111,10 @@ test("shows the cold root and returns to retained replies while the inbox revali
       kind: "page",
       root: { ...post, rootId: "", messageSource: undefined },
       replies,
-      next: null,
+      next:
+        query.cursor && query.rootId === first.id
+          ? { id: freshA.id, createAt: freshA.createAt }
+          : null,
     };
   });
   fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
@@ -3168,8 +3168,36 @@ test("shows the cold root and returns to retained replies while the inbox revali
     cursor: { id: originalA.id, createAt: originalA.createAt },
   });
   await pane.findByText("Updating…", {}, { timeout: 1800 });
+  const viewport = pane.getByRole("region", { name: "Replies" });
+  Object.defineProperties(viewport, {
+    clientHeight: { value: 160 },
+    scrollHeight: { value: 700 },
+  });
   await act(async () => newest.resolve());
-  expect(await pane.findByText("Late additional answer")).toBeTruthy();
+  const newer = (await pane.findByText("Late additional answer")).closest(
+    "article",
+  );
+  expect(pane.queryByRole("separator", { name: "Unread replies" })).toBeNull();
+  vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 390, 160),
+  );
+  const reading = originalLine.closest("article");
+  if (!reading) throw Error("Missing retained reading row");
+  vi.spyOn(reading, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 100 - viewport.scrollTop, 390, 70),
+  );
+  viewport.scrollTop = 42;
+  fireEvent.scroll(viewport);
+  await deliver({
+    ...liveReply,
+    channelId: design,
+    rootId: first.id,
+    postId: freshA.id,
+  });
+  const divider = pane.getByRole("separator", { name: "Unread replies" });
+  expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(newer);
+  expect(viewport.scrollTop).toBe(42);
+  expect(account.readThreadPage).toHaveBeenCalledTimes(3);
   expect(originalLine.isConnected).toBe(true);
   expect(pane.queryByText("Updating…")).toBeNull();
   expect(
@@ -4589,6 +4617,33 @@ async function unreadWorkspace({
   return { ...live, pane, own, peer, later, past, finishAndPageBack };
 }
 
+test("the timeline reserves a signed reconnect page before the socket reconciliation starts", async () => {
+  const { account, target, deliver, pane, peer } = await unreadWorkspace();
+  await act(async () => account.setOnline(false));
+  expect(screen.getByText(root.message)).toBeTruthy();
+  expect(account.refreshChannelHistory).not.toHaveBeenCalled();
+  await act(async () => account.setOnline(true));
+  const incoming = (await screen.findByText(peer.message)).closest("article");
+  expect(pane.scrollTop).toBe(42);
+  expect(
+    account.refreshChannelHistory.mock.calls.map(([query]) => query.kind),
+  ).toEqual(["latest"]);
+  const owner = await waitFor(target);
+  await act(async () => owner.apply({ kind: "reconcile" }, owner.signal));
+  expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
+  await deliver({ ...liveRoot, postId: peer.id });
+  const divider = screen.getByRole("separator", { name: "Unread messages" });
+  expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(
+    incoming,
+  );
+  expect(pane.scrollTop).toBe(42);
+  expect(
+    account.refreshChannelHistory.mock.calls.map(([query]) => query.kind),
+  ).toEqual(["latest", "latest", "since", "latest"]);
+  fireEvent.click(screen.getByRole("button", { name: "New messages" }));
+  expect(document.activeElement).toBe(incoming);
+});
+
 test("the open channel reserves reconciled posts until their own signed addresses arrive", async () => {
   const { account, target, deliver, pane, peer, own } = await unreadWorkspace();
   const draft = screen.getByRole<HTMLInputElement>("textbox", {
@@ -5121,9 +5176,12 @@ test.each(["compact cursor", "complete tail"] as const)(
     account.refreshChannelHistory.mockImplementation(async (query, signal) => {
       if (query.kind === "after") {
         committed = true;
-        account.notifyChannelHistoryChanged(general, signal, [
-          { ...peer, kind: "save" },
-        ]);
+        account.notifyChannelHistoryChanged(
+          general,
+          signal,
+          [{ ...peer, kind: "save" }],
+          [peer.id],
+        );
       }
       return { kind: "applied" };
     });

@@ -170,7 +170,7 @@ test.each(
     { kind, newer: undefined, extendsTail: false },
   ]),
 )(
-  "a committed $kind page publishes a tail only with the explicit end ($newer)",
+  "a committed $kind page publishes forward order ($newer)",
   async ({ kind, newer, extendsTail }) => {
     const newest = "z".repeat(26);
     const observe = vi.fn();
@@ -203,7 +203,7 @@ test.each(
       expect.arrayContaining([
         expect.objectContaining({ kind: "save", id: newest }),
       ]),
-      extendsTail ? (kind === "focused" ? [newest, id] : [newest]) : undefined,
+      kind === "after" ? [newest] : extendsTail ? [newest, id] : undefined,
     );
   },
 );

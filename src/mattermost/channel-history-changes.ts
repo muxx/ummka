@@ -6,7 +6,7 @@ export function createChannelHistoryChanges() {
   type Listener = (
     source?: AbortSignal,
     posts?: readonly ChannelPostChange[],
-    tailOrder?: readonly string[],
+    forwardOrder?: readonly string[],
     signedReadStartedAt?: number,
     reaction?: ReactionPublication,
   ) => void;
@@ -49,10 +49,10 @@ export function createChannelHistoryChanges() {
       channelId: string,
       source?: AbortSignal,
       posts?: readonly ChannelPostChange[],
-      tailOrder?: readonly string[],
+      forwardOrder?: readonly string[],
       signedReadStartedAt?: number,
     ) {
-      const observed: Parameters<Listener> = [source, posts, tailOrder];
+      const observed: Parameters<Listener> = [source, posts, forwardOrder];
       if (signedReadStartedAt !== undefined) observed.push(signedReadStartedAt);
       for (const listener of channels.get(channelId) ?? [])
         listener(...observed);

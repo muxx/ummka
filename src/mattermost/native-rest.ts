@@ -1928,12 +1928,12 @@ export async function openAccountRestConnection(
         historyWriter,
         query,
         signal,
-        (changes, tailOrder) =>
+        (changes, forwardOrder) =>
           historyChanges.notify(
             channelId,
             signal,
             historyChangesForNotice(changes),
-            tailOrder,
+            forwardOrder,
             signedReadStartedAt,
           ),
         publishedEmoji.observePosts,

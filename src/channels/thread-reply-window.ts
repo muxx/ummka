@@ -51,6 +51,7 @@ export type RemovedThreadRoot = Pick<
   "id" | "channelId" | "createAt"
 > & { rootId: null; deleted: true };
 type Direction = ThreadPageRequest["direction"];
+type ReadKind = "initial" | "retained" | "edge";
 type Cursor = NonNullable<ThreadPageRequest["cursor"]>;
 type Edge =
   | { status: "ready" | "end" | "loading" }
@@ -207,6 +208,7 @@ export function openThreadReplyWindow(
   };
   const seen = new Set(state.replies.map(({ id }) => id));
   let observation = 0;
+  let observeForwardPage: ReplyPageObserver | undefined;
   let followingStamp = 0;
   let followingRemembered = false;
   const priorityByPost = new Map<string, number>();
@@ -418,11 +420,8 @@ export function openThreadReplyWindow(
           reactionObservation: acceptedReactionObservation,
         };
   }
-  async function read(
-    direction: Direction,
-    quietly: boolean,
-    onPage?: ReplyPageObserver,
-  ) {
+  async function read(direction: Direction, kind: ReadKind) {
+    const quietly = kind === "retained";
     try {
       const { signal } = lifetime;
       signal.throwIfAborted();
@@ -468,7 +467,8 @@ export function openThreadReplyWindow(
             ? [...appended, ...state.replies]
             : [...state.replies, ...appended];
       }
-      if (direction === "down") onPage?.(state.replies, received, true, []);
+      if (direction === "down" && kind !== "initial")
+        observeForwardPage?.(state.replies, received, true, []);
       for (const row of received) seen.add(row.id);
       readReplies = true;
       cursors[direction] = visible.page.next ?? undefined;
@@ -508,17 +508,15 @@ export function openThreadReplyWindow(
   function load(
     direction: Direction,
     status: Edge["status"],
-    quietly = false,
-    onPage?: ReplyPageObserver,
+    kind: ReadKind = "edge",
   ) {
     if (lifetime.signal.aborted) return Promise.resolve();
     if (requests[direction]) return requests[direction];
     if (state[direction].status !== status) return Promise.resolve();
-    const pending = Promise.resolve().then(() =>
-      read(direction, quietly, onPage),
-    );
+    const pending = Promise.resolve().then(() => read(direction, kind));
     requests[direction] = pending;
-    if (!quietly) publish({ ...state, [direction]: { status: "loading" } });
+    if (kind !== "retained")
+      publish({ ...state, [direction]: { status: "loading" } });
     return pending;
   }
   async function refreshEvents(
@@ -860,21 +858,27 @@ export function openThreadReplyWindow(
       reason: Exclude<ReplyWindow["unavailable"], "deleted" | undefined>,
       time?: number,
     ) => stop(reason, time),
+    watchForwardPages(observer: ReplyPageObserver) {
+      observeForwardPage = observer;
+      return () => {
+        if (observeForwardPage === observer) observeForwardPage = undefined;
+      };
+    },
     open() {
       opened ??= retained
-        ? load("down", state.down.status, true)
+        ? load("down", state.down.status, "retained")
         : opensAtEnd
-          ? load("up", "ready")
-          : Promise.all([load("up", "ready"), load("down", "ready")]).then(
-              () => {},
-            );
+          ? load("up", "ready", "initial")
+          : Promise.all([
+              load("up", "ready", "initial"),
+              load("down", "ready", "initial"),
+            ]).then(() => {});
       return opened;
     },
-    more: (direction: Direction, onPage?: ReplyPageObserver) =>
-      load(direction, "ready", false, onPage),
-    retry: (direction: Direction, onPage?: ReplyPageObserver) =>
-      load(direction, "error", false, onPage),
+    more: (direction: Direction) => load(direction, "ready"),
+    retry: (direction: Direction) => load(direction, "error"),
     close() {
+      observeForwardPage = undefined;
       listeners.clear();
       observedUnavailable = undefined;
       stop();

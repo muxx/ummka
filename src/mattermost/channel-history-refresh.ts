@@ -115,7 +115,7 @@ export async function refreshChannelHistory(
   signal?: AbortSignal,
   committed?: (
     posts: readonly ChannelPostChange[],
-    tailOrder?: readonly string[],
+    forwardOrder?: readonly string[],
   ) => void,
   observePosts?: (posts: Iterable<Post>) => void,
 ): Promise<ChannelRefreshResult> {
@@ -145,13 +145,12 @@ export async function refreshChannelHistory(
   if (result.kind === "applied" && !signal?.aborted && observePosts)
     observePosts(currentPosts(page.changes, source));
   if (result.kind !== "superseded") {
-    // SQLite treats a focused or forward page as the tail only with this explicit edge.
-    const tail =
+    const forward =
       result.kind === "applied" &&
       (page.source.kind === "latest" ||
-        ((page.source.kind === "focused" || page.source.kind === "after") &&
-          page.nextPostId === ""));
-    committed?.(page.changes, tail ? page.order : undefined);
+        page.source.kind === "after" ||
+        (page.source.kind === "focused" && page.nextPostId === ""));
+    committed?.(page.changes, forward ? page.order : undefined);
   }
   // An entirely inaccessible recent page can leave a populated window in SQLite.
   return result.kind === "applied" && page.firstInaccessiblePostTime

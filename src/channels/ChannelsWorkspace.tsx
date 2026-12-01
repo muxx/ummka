@@ -327,6 +327,23 @@ function confirmVisibleChannel(
   }
 }
 
+function signedChannelPage(
+  rows: readonly ChannelPostChange[],
+  order?: readonly string[],
+) {
+  const removed: string[] = [];
+  const saved = new Map<string, Extract<ChannelPostChange, { kind: "save" }>>();
+  for (const row of rows) {
+    if (row.kind === "remove") removed.push(row.id);
+    else if (order) saved.set(row.id, row);
+  }
+  const forward = (order?.slice().reverse() ?? []).flatMap((id) => {
+    const row = saved.get(id);
+    return row ? [row] : [];
+  });
+  return { removed, forward };
+}
+
 export function ChannelsWorkspace({
   workspace,
   language,
@@ -2738,6 +2755,32 @@ export function ChannelsWorkspace({
     currentMode,
     inbox.visible,
   ]);
+  const reserveSignedChannelPage = useEffectEvent(
+    (rows: readonly ChannelPostChange[], order?: readonly string[]) => {
+      const before = timeline.getSnapshot().page;
+      if (!before?.posts.length) return;
+      const { removed, forward } = signedChannelPage(rows, order);
+      if (order === undefined && !removed.length) return;
+      channelUnread.record(
+        { kind: "signed-page", removed },
+        forward,
+        before.posts,
+        userId,
+        unreadViewportPosition(timeline.viewport.current, "channel"),
+        order !== undefined,
+      );
+    },
+  );
+  useLayoutEffect(() => {
+    if (!eventLocation || !eventChannel || inbox.visible) return;
+    return connection.subscribeToChannelHistory(
+      eventChannel,
+      (source, rows, order) => {
+        if (source && !source.aborted && rows && !connection.lifetime.aborted)
+          reserveSignedChannelPage(rows, order);
+      },
+    );
+  }, [eventLocation, eventChannel, inbox.visible, connection]);
   const visibleReactionPosts = useEffectEvent(() => {
     if (!eventChannel) return [];
     const visible = new Set<string>();
@@ -2821,39 +2864,14 @@ export function ChannelsWorkspace({
       const unwatch = !inbox.visible
         ? connection.subscribeToChannelHistory(
             eventChannel,
-            (source, rows, tailOrder) => {
+            (source, rows, order) => {
               if (source !== signal || signal.aborted || !rows) return;
-              const removed = rows.flatMap((row) =>
-                row.kind === "remove" ? [row.id] : [],
-              );
+              const { removed, forward } = signedChannelPage(rows, order);
               for (const id of removed) committed.delete(id);
-              if (!tailOrder && !removed.length) return;
-              const saved = new Map(
-                rows
-                  .filter((row) => row.kind === "save")
-                  .map((row) => [row.id, row]),
-              );
-              const tail = [...(tailOrder ?? [])].reverse().flatMap((id) => {
-                const row = saved.get(id);
-                return row ? [row] : [];
-              });
-              for (const row of tail) committed.set(row.id, row);
-              adoptPostOrder(committed, tail);
-              // The initial local page can become visible while this signed
-              // read is held. Use its pre-commit window if dispatch had none.
+              for (const row of forward) committed.set(row.id, row);
+              adoptPostOrder(committed, forward);
+              // A saved window can appear while the signed delivery is held.
               channelBaseline ??= timeline.getSnapshot().page;
-              if (!channelBaseline) return;
-              // The tail transaction can reach the reader before the rest of
-              // this delivery finishes. Reserve its tail before the reader can
-              // reach the end of that page and retire the pending IDs.
-              channelUnread.record(
-                { kind: "signed-page", removed },
-                tail,
-                channelBaseline.posts,
-                userId,
-                unreadViewportPosition(timeline.viewport.current, "channel"),
-                tailOrder !== undefined,
-              );
             },
           )
         : undefined;
@@ -5195,21 +5213,7 @@ export function ChannelsWorkspace({
                 locale={language}
                 author={author}
                 edgeReads={timeline.edges}
-                onReadEdge={(direction, postId) =>
-                  timeline.loadEdge(direction, postId, (before, received) =>
-                    channelUnread.record(
-                      { kind: "signed-page" },
-                      received,
-                      before,
-                      userId,
-                      unreadViewportPosition(
-                        timeline.viewport.current,
-                        "channel",
-                      ),
-                      true,
-                    ),
-                  )
-                }
+                onReadEdge={timeline.loadEdge}
                 address={
                   !linkPlacement &&
                   timeline.focus &&
