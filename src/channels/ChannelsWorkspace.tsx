@@ -2234,7 +2234,9 @@ export function ChannelsWorkspace({
       {snapshot && !snapshot.data.channels.length && notice(text.empty)}
       {snapshot &&
         snapshot.data.channels.length > 0 &&
-        (!settings || policy.server.status === "storage") &&
+        (!settings ||
+          policy.server.status === "storage" ||
+          policy.userReadFailed) &&
         notice(
           policyIssue ?? (online ? text.policy : text.noPolicy),
           policyIssue ? policy.retry : undefined,

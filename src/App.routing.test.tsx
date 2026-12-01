@@ -1670,6 +1670,86 @@ test("an offline policy retry keeps the cached channel open after a local reread
   expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
 });
 
+test.each(["online", "offline"] as const)(
+  "a failed preference notification reread offers retry after the workspace is ready %s",
+  async (connectivity) => {
+    const { connection } = offlineWorkspace();
+    const saved = await connection.readWorkspaceSettings();
+    connection.readWorkspaceSettings.mockClear();
+    connection.refreshWorkspaceServerPolicy.mockResolvedValue(true);
+    render(<App language="en" />);
+    const message = await screen.findByText("Saved in General");
+    const draft = await screen.findByDisplayValue("Text saved on this device");
+
+    const online = connectivity === "online";
+    if (online) {
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+      fireEvent(window, new Event("online"));
+    }
+    const readyReads = online ? 3 : 1;
+    const readyRefreshes = online ? 1 : 0;
+    await waitFor(() =>
+      expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(
+        readyReads,
+      ),
+    );
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(
+      readyRefreshes,
+    );
+
+    connection.readWorkspaceSettings.mockRejectedValueOnce(
+      "history_storage_unavailable",
+    );
+    await act(async () => {
+      const changed =
+        connection.subscribeToWorkspacePreferences.mock.calls.at(-1)?.[0];
+      if (!changed) throw Error("No current preference observer");
+      changed();
+    });
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(
+      readyReads + 1,
+    );
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(
+      readyRefreshes,
+    );
+    expect(screen.getByText("Saved in General")).toBe(message);
+    expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(retry.closest('[role="alert"]')?.textContent).toContain(
+      "Couldn’t read or save the data on this device.",
+    );
+    let recover!: (value: typeof saved) => void;
+    connection.readWorkspaceSettings.mockReturnValueOnce(
+      new Promise<typeof saved>((resolve) => {
+        recover = resolve;
+      }),
+    );
+    fireEvent.click(retry);
+    await waitFor(() =>
+      expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(
+        readyReads + 2,
+      ),
+    );
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(
+      readyRefreshes,
+    );
+    expect(screen.getByText("Saved in General")).toBe(message);
+    expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+
+    await act(async () => recover(saved));
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(
+      readyReads + (online ? 3 : 2),
+    );
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(
+      online ? 2 : 0,
+    );
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByText("Saved in General")).toBe(message);
+    expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+  },
+);
+
 test.each([
   { reconnect: false, state: "offline", refusal: "session_unavailable" },
   {
