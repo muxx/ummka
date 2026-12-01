@@ -8,6 +8,8 @@ export function windowEventsFixture() {
   const channel = "b".repeat(26);
   const queue = "w".repeat(26);
   const replacement = "n".repeat(26);
+  const textFile = "t".repeat(26);
+  const imageFile = "f".repeat(26);
   let visits = 0;
   const hello = (connection_id: string) =>
     eventTextFrame(
@@ -25,6 +27,7 @@ export function windowEventsFixture() {
     detail: Record<string, unknown> = {},
     recipient?: string,
     props?: Record<string, unknown> | string,
+    fileIds: readonly string[] = [],
   ) => {
     const body = JSON.stringify({
       channel_id: channel,
@@ -32,7 +35,7 @@ export function windowEventsFixture() {
       root_id: "",
       delete_at: 0,
       message: "fixture private content",
-      file_ids: ["f".repeat(26)],
+      file_ids: fileIds,
       props: typeof props === "string" ? undefined : props,
     });
     return eventTextFrame(
@@ -113,26 +116,49 @@ export function windowEventsFixture() {
               },
               undefined,
               '"props":false,"props":[1]',
+              [imageFile],
             ),
             post(6, "posted", 6),
             post(7, "posted", 7, { sender_name: "@other" }, "p".repeat(26)),
             ...[
-              { channel_type: "O", channel_display_name: "Releases" },
-              { channel_type: "P", channel_display_name: "Private room" },
-              { channel_type: "D", channel_display_name: "@sender" },
               {
-                channel_type: "G",
-                channel_display_name: "alpha, reader, sender",
+                detail: { channel_type: "O", channel_display_name: "Releases" },
               },
-              { otherFile: "true" },
-              { image: "true", otherFile: "true" },
-              { image: "true", otherFile: "true" },
-            ].map((details, index) => {
+              {
+                detail: {
+                  channel_type: "P",
+                  channel_display_name: "Private room",
+                },
+              },
+              {
+                detail: { channel_type: "D", channel_display_name: "@sender" },
+              },
+              {
+                detail: {
+                  channel_type: "G",
+                  channel_display_name: "alpha, reader, sender",
+                },
+              },
+              { detail: { otherFile: "true" }, files: [textFile] },
+              {
+                detail: { image: "true", otherFile: "true" },
+                files: [imageFile],
+              },
+              {
+                detail: { image: "true", otherFile: "true" },
+                files: [textFile, imageFile],
+              },
+            ].map(({ detail, files }, index) => {
               const seq = index + 8;
-              return post(seq, "posted", seq, {
-                sender_name: "@sender",
-                ...details,
-              });
+              return post(
+                seq,
+                "posted",
+                seq,
+                { sender_name: "@sender", ...detail },
+                undefined,
+                undefined,
+                files,
+              );
             }),
             post(
               15,
