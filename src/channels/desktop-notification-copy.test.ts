@@ -189,6 +189,32 @@ test.each<{
     body: "@author posted a message",
   },
   {
+    caseName: "numbered item continues an unordered list",
+    message: "- Intro\n1. Status | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: Intro Status | Owner --- | --- Blocked | Ada",
+  },
+  {
+    caseName: "a changed unordered bullet continues the previous list",
+    message: "- Intro\n+ Status | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: Intro Status | Owner --- | --- Blocked | Ada",
+  },
+  {
+    caseName: "one blank line keeps a changed bullet in the list",
+    message: "- Intro\n\n+ Status | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: Intro Status | Owner --- | --- Blocked | Ada",
+  },
+  {
+    caseName: "two blank lines let a bullet-shaped table start separately",
+    message: "- Intro\n\n\n+ Status | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: Intro",
+  },
+  {
+    caseName:
+      "an indented bullet does not turn a list continuation into a table",
+    message: "- Intro\n\n + Status | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: Intro Status | Owner --- | --- Blocked | Ada",
+  },
+  {
     caseName: "only a table",
     message: table,
     body: "@author posted a message",

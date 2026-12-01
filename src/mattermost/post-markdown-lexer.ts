@@ -1,4 +1,4 @@
-import { Lexer, Tokenizer, type Tokens } from "marked";
+import { Lexer, type Token, Tokenizer, type Tokens } from "marked";
 
 // Mattermost preserves authored cells beyond the header. Marked's default table
 // tokenizer discards those cells before exposing tokens to the application.
@@ -62,6 +62,21 @@ function tableHeader(source: string, boundary: TableBoundary) {
     };
 }
 
+const webAppListBullet = /^( *)(?:[*+-]|\d+\.) +/u;
+
+function listContentIndent(item: RegExpExecArray) {
+  const marker = item[1].length;
+  const body = item[2];
+  if (!body?.trim()) return marker + 1;
+  let spaces = 0;
+  for (const character of body) {
+    if (character === " ") spaces++;
+    else if (character === "\t") spaces += 4 - ((marker + spaces) % 4);
+    else break;
+  }
+  return marker + (spaces > 4 ? 1 : spaces);
+}
+
 class PostTokenizer extends Tokenizer {
   private inList = false;
   private readonly projection: PostMarkdownProjection;
@@ -72,29 +87,10 @@ class PostTokenizer extends Tokenizer {
   }
 
   override list(source: string): Tokens.List | undefined {
-    if (!this.rules.block.list.test(source)) return;
+    const firstItem = this.rules.block.list.exec(source);
+    if (!firstItem) return;
     const previous = this.inList;
-    if (!previous) {
-      // A lazy list continuation does not absorb a top-level Mattermost table.
-      let newline = source.indexOf("\n");
-      let firstContinuation = true;
-      while (newline !== -1) {
-        const offset = newline + 1;
-        const start = source[offset];
-        if (!start) break;
-        if (start === " " || start === "\t") firstContinuation = false;
-        else if (start !== "\n") {
-          const rest = source.slice(offset);
-          if (!this.rules.block.list.test(rest)) {
-            if (firstContinuation && tableHeader(rest, "line-or-end"))
-              source = source.slice(0, offset);
-            break;
-          }
-          firstContinuation = true;
-        }
-        newline = source.indexOf("\n", offset);
-      }
-    }
+    if (!previous) source = this.beforeFollowingTable(source, firstItem);
     // A quote can start its own block pass inside a list item.
     this.inList = true;
     try {
@@ -102,6 +98,45 @@ class PostTokenizer extends Tokenizer {
     } finally {
       this.inList = previous;
     }
+  }
+
+  private beforeFollowingTable(source: string, firstItem: RegExpExecArray) {
+    const marker = firstItem[1].trim();
+    const sameList = this.rules.other.listItemRegex(
+      marker.length > 1 ? `\\d{1,9}\\${marker.at(-1)}` : `\\${marker}`,
+    );
+    const rules = this.rules.other;
+    let indent = listContentIndent(firstItem);
+    let oneLine = true;
+    let newline = source.indexOf("\n");
+    while (newline !== -1) {
+      const offset = newline + 1;
+      if (offset >= source.length) break;
+      const rest = source.slice(offset);
+      // Match the current Marked list's boundaries before looking for a lazy tail.
+      if (
+        rules.hrRegex(indent).test(rest) ||
+        rules.fencesBeginRegex(indent).test(rest) ||
+        rules.headingBeginRegex(indent).test(rest) ||
+        rules.htmlBeginRegex(indent).test(rest) ||
+        rules.blockquoteBeginRegex(indent).test(rest)
+      )
+        break;
+      if (rules.nextBulletRegex(indent).test(rest)) {
+        const item = sameList.exec(rest);
+        if (!item) break;
+        indent = listContentIndent(item);
+        oneLine = true;
+      } else if (rest[0] === " " || rest[0] === "\t") {
+        oneLine = false;
+      } else if (rest[0] !== "\n") {
+        if (oneLine && tableHeader(rest, "line-or-end"))
+          return source.slice(0, offset);
+        break;
+      }
+      newline = source.indexOf("\n", offset);
+    }
+    return source;
   }
 
   private readTableHeader(source: string) {
@@ -119,9 +154,26 @@ class PostTokenizer extends Tokenizer {
     return tableHeader(source, boundary);
   }
 
-  earlyNotificationTable(source: string): Tokens.Table | undefined {
+  earlyNotificationTable(
+    source: string,
+    tokens: Token[],
+  ): Tokens.Table | undefined {
     const header = this.readTableHeader(source);
     if (!header || header.leading) return;
+    // WebApp keeps different bullet styles in one list at the same indentation.
+    const bullet = webAppListBullet.exec(source);
+    const last = tokens.at(-1);
+    const gap = last?.type === "space" ? last : undefined;
+    const previous = gap ? tokens.at(-2) : last;
+    const previousBullet =
+      previous?.type === "list" ? webAppListBullet.exec(previous.raw) : null;
+    if (
+      bullet &&
+      previousBullet &&
+      bullet[1].length >= previousBullet[1].length &&
+      !gap?.raw.includes("\n\n\n")
+    )
+      return;
     // WebApp checks this form after code and ATX headings, before lists and quotes.
     const { code, fences, heading } = this.rules.block;
     if (code.test(source) || fences.test(source) || heading.test(source))
@@ -182,7 +234,9 @@ export function lexPostMarkdown(
     tokenizer,
     ...(projection === "notification" && {
       extensions: {
-        block: [(source) => tokenizer.earlyNotificationTable(source)],
+        block: [
+          (source, tokens) => tokenizer.earlyNotificationTable(source, tokens),
+        ],
         renderers: {},
         childTokens: {},
       },
