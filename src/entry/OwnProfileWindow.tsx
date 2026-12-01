@@ -150,13 +150,19 @@ export function OwnProfileWindow({
           if (policyReady) setObservation({ attempt, server, profile: next });
           setLatest(next);
         }}
-        saved={(next) => {
+        saved={(next, patch) => {
           const values = { ...known.values };
-          for (const field of profileFields)
+          const editedValues = { ...next.values };
+          for (const field of profileFields) {
             values[field] = next.values[field] ?? values[field];
+            if (patch[field] === undefined) editedValues[field] = null;
+          }
           setLatest({ username: next.username ?? known.username, values });
           setConfirmed(true);
-          confirmOwnProfileEdit(connection.lifetime, userId, next);
+          confirmOwnProfileEdit(connection.lifetime, userId, {
+            updateAt: next.updateAt,
+            values: editedValues,
+          });
           returnToProfile();
         }}
         close={returnToProfile}

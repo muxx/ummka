@@ -58,7 +58,7 @@ export function OwnProfileEditor({
   retry: () => void;
   sessionIssue: (problem: "session" | "unauthorized") => void;
   publish: (profile: OwnProfile) => void;
-  saved: (profile: ConfirmedOwnProfile) => void;
+  saved: (profile: ConfirmedOwnProfile, patch: ProfilePatch) => void;
   close: () => void;
 }) {
   const copy = ownProfileCopy[language];
@@ -199,7 +199,7 @@ export function OwnProfileEditor({
       if (
         sent.every((field) => current.values[field] === started.patch[field])
       ) {
-        saved(current);
+        saved(current, started.patch);
         return;
       }
       const unchanged = sent.every(
@@ -300,7 +300,7 @@ export function OwnProfileEditor({
         started.patch,
         signal,
       );
-      if (!signal.aborted) saved(confirmed);
+      if (!signal.aborted) saved(confirmed, started.patch);
     } catch (cause) {
       if (!signal.aborted) await rejected(cause, started, signal);
     } finally {

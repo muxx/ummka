@@ -166,6 +166,7 @@ test("a confirmed own edit preserves unrelated fields and orders crossed profile
   const known = {
     ...a,
     updateAt: 100,
+    nameObservation: "1",
     firstName: "Morgan",
     lastName: "Reed",
     nickname: "Previous nickname",
@@ -174,9 +175,10 @@ test("a confirmed own edit preserves unrelated fields and orders crossed profile
     timeZone: "Asia/Tokyo",
   };
   const initial = store.begin([a.id]);
-  initial.publish([a.id], () => known, "saved");
+  initial.publish([a.id], () => known, "exact");
   initial.stop();
   const pending = store.begin([a.id]);
+  const saved = store.begin([a.id]);
   const values = {
     firstName: "Taylor",
     lastName: null,
@@ -191,26 +193,104 @@ test("a confirmed own edit preserves unrelated fields and orders crossed profile
     firstName: "Taylor",
     nickname: "",
   });
-  const received = { ...known, lastName: "Brown", lastPictureUpdate: 18 };
+  const received = {
+    ...known,
+    updateAt: 120,
+    nameObservation: "2",
+    lastName: "Brown",
+    lastPictureUpdate: 18,
+  };
   pending.publish([a.id], () => received, "exact");
+  pending.stop();
   expect(current().get(a.id)).toMatchObject({
     firstName: "Taylor",
     nickname: "",
     lastName: "Brown",
     lastPictureUpdate: 18,
+    updateAt: 200,
   });
-  pending.publish(
+  const partial = store.begin([a.id]);
+  partial.publish(
     [a.id],
     () => ({ ...known, updateAt: null, firstName: "Stale partial" }),
     "server",
   );
+  partial.stop();
   expect(current().get(a.id)?.firstName).toBe("Taylor");
-  const newer = { ...known, updateAt: 300, firstName: "Casey" };
-  pending.publish([a.id], () => newer, "exact");
-  pending.stop();
-  confirmOwnProfileEdit(signal, a.id, { updateAt: 250, values });
-  confirmOwnProfileEdit(signal, a.id, { values });
+
+  const newer = {
+    ...received,
+    updateAt: 150,
+    nameObservation: "3",
+    firstName: "Casey",
+  };
+  const fresh = store.begin([a.id]);
+  const receipt = {};
+  fresh.publish([a.id], () => newer, "exact", receipt);
+  fresh.stop();
   expect(current().get(a.id)).toBe(newer);
+  saved.publish([a.id], () => received, "saved");
+  saved.stop();
+  const sameObservation = store.begin([a.id]);
+  sameObservation.publish(
+    [a.id],
+    () => ({ ...newer, updateAt: 200, firstName: "Taylor" }),
+    "saved",
+    receipt,
+  );
+  sameObservation.stop();
+  expect(store.verified(a.id, receipt)).toBe(true);
+  expect(current().get(a.id)).toBe(newer);
+
+  // A later successful PATCH may be served by a host with an earlier revision.
+  confirmOwnProfileEdit(signal, a.id, { updateAt: 125, values });
+  confirmOwnProfileEdit(signal, a.id, {
+    values: { ...values, firstName: "No confirmed revision" },
+  });
+  expect(current().get(a.id)).toMatchObject({
+    ...newer,
+    updateAt: 125,
+    firstName: "Taylor",
+    nickname: "",
+  });
+});
+
+test("a complete signed read clears only edits that preceded that read", () => {
+  const { signal } = new AbortController();
+  const store = accountProfilesFor(signal);
+  const initial = store.begin([a.id]);
+  initial.publish([a.id], () => ({ ...a, updateAt: 100 }), "exact");
+  initial.stop();
+  confirmOwnProfileEdit(signal, a.id, {
+    updateAt: 200,
+    values: {
+      firstName: "Earlier edit",
+      lastName: null,
+      nickname: null,
+      position: null,
+    },
+  });
+  const between = store.begin([a.id]);
+  confirmOwnProfileEdit(signal, a.id, {
+    updateAt: 180,
+    values: {
+      firstName: null,
+      lastName: null,
+      nickname: "Later edit",
+      position: null,
+    },
+  });
+  between.publish(
+    [a.id],
+    () => ({ ...a, updateAt: 300, firstName: "Server replacement" }),
+    "exact",
+  );
+  between.stop();
+  expect(store.confirmed(a.id)).toMatchObject({
+    updateAt: 180,
+    firstName: "Server replacement",
+    nickname: "Later edit",
+  });
 });
 
 test("a confirmed own edit cannot restore a denied or retired profile", () => {

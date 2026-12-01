@@ -22,6 +22,10 @@ type OwnProfileEdit = {
   updateAt?: number;
   values: Record<keyof PatchUserRequest, string | null>;
 };
+type OwnProfileEdits = Map<
+  keyof PatchUserRequest,
+  { value: string; updateAt: number; order: number }
+>;
 
 export function confirmOwnProfileEdit(
   lifetime: AbortSignal,
@@ -52,24 +56,23 @@ type Entry = {
   profile: ChannelProfile;
   source: Source;
   verifiedBy: WeakSet<object>;
-  ownEdit?: OwnProfileEdit & { updateAt: number };
+  ownEdits?: OwnProfileEdits;
   grantedThrough: bigint;
   deniedThrough: bigint;
 };
 type Refusal = { profile: null; deniedThrough: bigint };
 
-function withOwnEdit(
-  profile: ChannelProfile,
-  edit: OwnProfileEdit & { updateAt: number },
-): ChannelProfile {
-  return {
-    ...profile,
-    updateAt: edit.updateAt,
-    firstName: edit.values.firstName ?? profile.firstName,
-    lastName: edit.values.lastName ?? profile.lastName,
-    nickname: edit.values.nickname ?? profile.nickname,
-    position: edit.values.position ?? profile.position,
-  };
+function withOwnEdits(profile: ChannelProfile, edits: OwnProfileEdits) {
+  const edited = { ...profile };
+  let latest = 0;
+  for (const [field, { value, updateAt, order }] of edits) {
+    edited[field] = value;
+    if (order > latest) {
+      latest = order;
+      edited.updateAt = updateAt;
+    }
+  }
+  return edited;
 }
 
 function wholeProfileOrder(profile: ChannelProfile | undefined) {
@@ -115,6 +118,7 @@ export function createWarmAuthorProfiles() {
   }>();
   const profileObservers = new Set<ProfileObserver>();
   let revision = 0;
+  let observationOrder = 0;
   let closed = false;
 
   function changed() {
@@ -195,31 +199,27 @@ export function createWarmAuthorProfiles() {
       const prior = rows.get(id);
       if (
         !prior?.profile ||
+        prior.profile.deleteAt ||
         !isMattermostTime(updateAt, 1) ||
         Object.values(values).every((value) => value === null)
       )
         return;
-      const profile = prior.profile;
-      if (profile.deleteAt || (profile.updateAt ?? 0) > updateAt) return;
       // A receipt confirms the edited fields, leaving pending visibility checks live.
-      const edit = {
-        updateAt,
-        values: {
-          firstName:
-            values.firstName ?? prior.ownEdit?.values.firstName ?? null,
-          lastName: values.lastName ?? prior.ownEdit?.values.lastName ?? null,
-          nickname: values.nickname ?? prior.ownEdit?.values.nickname ?? null,
-          position: values.position ?? prior.ownEdit?.values.position ?? null,
-        },
-      };
+      const order = ++observationOrder;
+      const ownEdits = new Map(prior.ownEdits);
+      for (const field of Object.keys(values) as (keyof PatchUserRequest)[]) {
+        const value = values[field];
+        if (value !== null) ownEdits.set(field, { value, updateAt, order });
+      }
       rows.set(id, {
         ...prior,
-        ownEdit: edit,
-        profile: withOwnEdit(profile, edit),
+        ownEdits,
+        profile: withOwnEdits(prior.profile, ownEdits),
       });
       changed();
     },
     begin(ids: readonly string[] | null) {
+      const readOrder = ++observationOrder;
       const pending = {
         saved: new Map(ids?.map((id) => [id, false])),
         server: eligibleProfiles(ids),
@@ -342,14 +342,19 @@ export function createWarmAuthorProfiles() {
             let next: Entry | Refusal | undefined;
             if (candidate) {
               const verifiedBy = prior?.verifiedBy ?? new WeakSet<object>();
-              const ownEdit =
-                prior?.ownEdit &&
-                (candidate.updateAt ?? 0) < prior.ownEdit.updateAt
-                  ? prior.ownEdit
-                  : undefined;
+              let ownEdits = candidate.deleteAt ? undefined : prior?.ownEdits;
+              if (ownEdits && lane === "server") {
+                // A complete signed read can replace fields edited before it began.
+                ownEdits = new Map(
+                  [...ownEdits].filter(([, edit]) => edit.order > readOrder),
+                );
+                if (!ownEdits.size) ownEdits = undefined;
+              }
               next = {
-                profile: ownEdit ? withOwnEdit(candidate, ownEdit) : candidate,
-                ownEdit,
+                profile: ownEdits
+                  ? withOwnEdits(candidate, ownEdits)
+                  : candidate,
+                ownEdits,
                 source: observedSource,
                 verifiedBy,
                 grantedThrough: grant,

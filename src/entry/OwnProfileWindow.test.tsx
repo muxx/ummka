@@ -16,6 +16,7 @@ import {
   useAccountPolicy,
   useDeviceOnline,
 } from "../channels/use-workspace-read.ts";
+import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import { AccountSessionWindow } from "./AccountSessionWindow.tsx";
 import type { TeamWorkspace } from "./AccountTeamWindow.tsx";
@@ -127,7 +128,14 @@ function fixture(
       />,
     );
   }
-  return { read, write, view, show, sessionIssue: workspace.sessionIssue };
+  return {
+    connection,
+    read,
+    write,
+    view,
+    show,
+    sessionIssue: workspace.sessionIssue,
+  };
 }
 const button = (name: string) => screen.getByRole("button", { name });
 const textBox = (name: string) =>
@@ -159,6 +167,11 @@ const provider = "api.user.patch_user.login_provider_attribute_set.app_error";
 
 test("reads under Account, changes selected fields only, disables duplicate activation and updates the card", async () => {
   const f = fixture();
+  const profiles = accountProfilesFor(f.connection.lifetime);
+  const initialRead = profiles.begin([owner]);
+  initialRead.publish([owner], () => identity, "exact");
+  initialRead.stop();
+  const crossed = profiles.begin([owner]);
   let confirm!: (
     result: Awaited<ReturnType<Connection["patchOwnProfileFields"]>>,
   ) => void;
@@ -185,8 +198,8 @@ test("reads under Account, changes selected fields only, disables duplicate acti
       updateAt: 2,
       values: {
         firstName: "Vera",
-        lastName: null,
-        nickname: null,
+        lastName: "Severova",
+        nickname: "Previous nickname",
         position: "",
       },
     }),
@@ -196,6 +209,18 @@ test("reads under Account, changes selected fields only, disables duplicate acti
   );
   expect(card.getByText("Vera Severova")).toBeTruthy();
   expect(card.getByRole("status").textContent).toBe("Profile saved");
+  crossed.publish(
+    [owner],
+    () => ({ ...identity, lastName: "North", nickname: "Other signed name" }),
+    "exact",
+  );
+  crossed.stop();
+  expect(profiles.confirmed(owner)).toMatchObject({
+    firstName: "Vera",
+    lastName: "North",
+    nickname: "Other signed name",
+    position: "",
+  });
   expect(document.activeElement).toBe(
     card.getByRole("button", { name: "Edit profile" }),
   );
