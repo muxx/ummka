@@ -5458,6 +5458,96 @@ test("an additional reply stays eligible across two signed reconciliations with 
   );
 });
 
+test("an ordinary forward page reserves a signed reply before its late address", async () => {
+  const intersections = new Map<Element, () => void>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      private target?: Element;
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        this.target = target;
+        intersections.set(target, () =>
+          this.callback(
+            [{ target, isIntersecting: true } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          ),
+        );
+      }
+      disconnect() {
+        if (this.target) intersections.delete(this.target);
+      }
+    },
+  );
+  const { account, openThread, deliver, target } = liveWorkspace();
+  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  const preceding = { ...reply, userId: foreign };
+  const anchor = {
+    ...preceding,
+    id: "h".repeat(26),
+    createAt: 300,
+    updateAt: 300,
+    message: "Forward page anchor",
+  };
+  const peer = {
+    ...preceding,
+    id: liveReply.postId,
+    createAt: 400,
+    updateAt: 400,
+    message: "Peer on an ordinary forward page",
+  };
+  account.readThreadPage.mockResolvedValueOnce({
+    ...page,
+    replies: [preceding],
+  });
+  const thread = within(await openThread());
+  await thread.findByText(preceding.message);
+  const pane = thread.getByRole("region", { name: "Replies" });
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 800 },
+  });
+  pane.scrollTop = 42;
+  fireEvent.scroll(pane);
+  const cursor = ({ id, createAt }: Pick<LocalPost, "id" | "createAt">) => ({
+    id,
+    createAt,
+  });
+  account.readThreadPage.mockResolvedValueOnce({
+    ...page,
+    replies: [preceding, anchor],
+    next: cursor(anchor),
+  });
+  const owner = target();
+  await act(async () => owner.apply({ kind: "reconcile" }, owner.signal));
+  await thread.findByText(anchor.message);
+  const forward = pane.querySelector('[data-thread-edge="down"]');
+  if (!forward) throw Error("Missing forward edge");
+  const intersect = intersections.get(forward);
+  if (!intersect) throw Error("Missing forward intersection");
+  account.readThreadPage.mockResolvedValueOnce({
+    ...page,
+    replies: [peer],
+    next: cursor(peer),
+  });
+  await act(async () => intersect());
+  const row = (await thread.findByText(peer.message)).closest("article");
+  expect(pane.querySelector('[data-thread-edge="down"]')).toBeTruthy();
+  expect(
+    thread.queryByRole("separator", { name: "Unread replies" }),
+  ).toBeNull();
+  await deliver(liveReply);
+  const divider = thread.getByRole("separator", { name: "Unread replies" });
+  expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(row);
+  expect(
+    account.readThreadPage.mock.calls.map(([query]) => query.direction),
+  ).toEqual(["up", "down", "down"]);
+  expect(account.readThreadPage.mock.calls.at(-1)?.[0].cursor).toEqual(
+    cursor(anchor),
+  );
+  expect(pane.scrollTop).toBe(42);
+});
+
 test("a reconciled reply omitted from the next covered range cannot announce itself later", async () => {
   const { account, openThread, deliver, target } = liveWorkspace();
   const original = { ...reply, userId: foreign };

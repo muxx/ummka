@@ -1,12 +1,12 @@
 use super::{
-    ALICE, BOB, account,
+    ALICE, account,
     posts::{CHANNEL, ROOT},
 };
 use crate::history::{
     AccountHistory, ChannelHistoryPage, HistoryDatabase, HistoryError, PageWrite, PostChange,
     StoredPost, WindowEdge, WindowSlice, WindowSource,
     schema::MIGRATIONS,
-    windows::read::{FIRST_AMONG, LATEST, NEWER, OLDER},
+    windows::read::{LATEST, NEWER, OLDER},
 };
 use rusqlite::params;
 use std::path::Path;
@@ -422,6 +422,9 @@ fn upgrade_and_plans(root: &Path) -> Result<(), HistoryError> {
 
 #[test]
 fn first_unread_window_uses_committed_ties_and_scoped_ids() -> Result<(), HistoryError> {
+    use super::BOB;
+    use crate::history::windows::read::FIRST_AMONG;
+
     let root = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
     let identity = account(URL, ALICE);
     let mut view = AccountHistory::open(root.path(), &identity)?;

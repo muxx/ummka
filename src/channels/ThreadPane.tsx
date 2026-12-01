@@ -46,6 +46,7 @@ import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import {
   openThreadReplyWindow,
   type RemovedThreadRoot,
+  type ReplyPageObserver,
 } from "./thread-reply-window.ts";
 import {
   playThreadSelectionMotion,
@@ -628,6 +629,18 @@ function ThreadContent({
   const { titleDate } = time;
   const hour12 = time.clock.resolvedOptions().hour12 === true;
   const live = useLiveUnread(liveUnread, outgoing.messages);
+  const observeForwardPage = useCallback<ReplyPageObserver>(
+    (before, received, latest) =>
+      liveUnread?.record(
+        { kind: "signed-page" },
+        received,
+        before,
+        userId,
+        feedRef.current?.getUnreadReadingPosition() ?? "inactive",
+        latest,
+      ),
+    [feedRef, liveUnread, userId],
+  );
   useLayoutEffect(() => {
     if (state.unavailable) liveUnread?.denyAccess();
   }, [liveUnread, state.unavailable]);
@@ -837,6 +850,7 @@ function ThreadContent({
                       reader={reader}
                       direction="down"
                       edge={state.down}
+                      onPage={observeForwardPage}
                       online={online}
                       locale={locale}
                       gap={outgoing.afterGap.length > 0}
@@ -930,6 +944,7 @@ function ThreadEdge({
   online,
   locale,
   gap = false,
+  onPage,
 }: {
   reader: Reader;
   direction: Direction;
@@ -937,6 +952,7 @@ function ThreadEdge({
   online: boolean;
   locale: EntryLanguage;
   gap?: boolean;
+  onPage?: ReplyPageObserver;
 }) {
   const marker = useRef<HTMLDivElement>(null);
   const text = copy[locale];
@@ -946,13 +962,13 @@ function ThreadEdge({
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting))
-          void reader.more(direction);
+          void reader.more(direction, onPage);
       },
       { root: target.closest(".thread-feed") },
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, [online, edge.status, direction, reader]);
+  }, [online, edge.status, direction, reader, onPage]);
   if (edge.status === "end") return null;
   const failed = edge.status === "error";
   const description =
@@ -984,8 +1000,8 @@ function ThreadEdge({
           ? {
               label: text.more,
               run: () => {
-                if (failed) void reader.retry(direction);
-                else void reader.more(direction);
+                if (failed) void reader.retry(direction, onPage);
+                else void reader.more(direction, onPage);
               },
             }
           : undefined
@@ -1077,11 +1093,14 @@ class ThreadFeed extends Component<FeedProps> {
     this.observeUnread();
   }
 
+  getUnreadReadingPosition() {
+    return unreadViewportPosition(this.pane.current, "thread");
+  }
+
   private observeUnread = () => {
-    const pane = this.pane.current;
     const { state, liveUnread } = this.props;
     if (!liveUnread) return;
-    const position = unreadViewportPosition(pane, "thread");
+    const position = this.getUnreadReadingPosition();
     if (position !== "inactive")
       liveUnread.observeView(
         state.replies,

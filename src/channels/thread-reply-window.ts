@@ -418,7 +418,11 @@ export function openThreadReplyWindow(
           reactionObservation: acceptedReactionObservation,
         };
   }
-  async function read(direction: Direction, quietly: boolean) {
+  async function read(
+    direction: Direction,
+    quietly: boolean,
+    onPage?: ReplyPageObserver,
+  ) {
     try {
       const { signal } = lifetime;
       signal.throwIfAborted();
@@ -464,6 +468,7 @@ export function openThreadReplyWindow(
             ? [...appended, ...state.replies]
             : [...state.replies, ...appended];
       }
+      if (direction === "down") onPage?.(state.replies, received, true, []);
       for (const row of received) seen.add(row.id);
       readReplies = true;
       cursors[direction] = visible.page.next ?? undefined;
@@ -500,11 +505,18 @@ export function openThreadReplyWindow(
       });
     }
   }
-  function load(direction: Direction, status: Edge["status"], quietly = false) {
+  function load(
+    direction: Direction,
+    status: Edge["status"],
+    quietly = false,
+    onPage?: ReplyPageObserver,
+  ) {
     if (lifetime.signal.aborted) return Promise.resolve();
     if (requests[direction]) return requests[direction];
     if (state[direction].status !== status) return Promise.resolve();
-    const pending = Promise.resolve().then(() => read(direction, quietly));
+    const pending = Promise.resolve().then(() =>
+      read(direction, quietly, onPage),
+    );
     requests[direction] = pending;
     if (!quietly) publish({ ...state, [direction]: { status: "loading" } });
     return pending;
@@ -858,8 +870,10 @@ export function openThreadReplyWindow(
             );
       return opened;
     },
-    more: (direction: Direction) => load(direction, "ready"),
-    retry: (direction: Direction) => load(direction, "error"),
+    more: (direction: Direction, onPage?: ReplyPageObserver) =>
+      load(direction, "ready", false, onPage),
+    retry: (direction: Direction, onPage?: ReplyPageObserver) =>
+      load(direction, "error", false, onPage),
     close() {
       listeners.clear();
       observedUnavailable = undefined;
