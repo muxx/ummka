@@ -2,12 +2,14 @@ import type { Configuration } from "../../vendor/mattermost/index.js";
 import type { accountSearch } from "./account-search.ts";
 import { mentionableText, mentionWords } from "./post-mentions.ts";
 import {
+  channelMentionKeys,
+  receiverMentionKeys,
+} from "./receiver-mention-keys.ts";
+import {
   profileSearchTimezone,
   readSearchProfile,
   searchTimezoneOffsetSeconds,
 } from "./search-timezone.ts";
-
-const broadcasts = new Set(["@channel", "@all", "@here"]);
 
 function keywordFilter(keys: string[], firstName: string | undefined) {
   const insensitive = new Set(keys.map((key) => key.toLowerCase()));
@@ -50,29 +52,25 @@ export async function openRecentMentions(
   signal?: AbortSignal,
 ) {
   const user = await readSearchProfile(config, userId, signal);
-  const settings = user.notifyProps;
-  if (!settings || typeof user.username !== "string" || !user.username)
-    throw new TypeError("Missing signed mention profile.");
-
-  const username = user.username.toLowerCase();
-  const keys = (settings.mentionKeys ?? "")
-    .split(",")
-    .map((key) => key.trim())
+  const receiver = receiverMentionKeys(user, []);
+  const usernameKey = receiver.usernameKey.toLowerCase();
+  const firstName = receiver.keys.find(
+    ({ caseSensitive }) => caseSensitive,
+  )?.key;
+  // The pane keeps its own scope and order for the server search and filter key.
+  const keywords = receiver.keys
+    .filter(({ caseSensitive }) => !caseSensitive)
+    .map(({ key }) => key.trim())
     .filter(
       (key) =>
         key &&
-        !broadcasts.has(key.toLowerCase()) &&
-        key.toLowerCase() !== `@${username}`,
+        !channelMentionKeys.has(key.toLowerCase()) &&
+        key.toLowerCase() !== usernameKey,
     );
-  const firstName =
-    settings.firstName === "true" && user.firstName
-      ? user.firstName
-      : undefined;
-  const includeBroadcasts = settings.channel === "true";
   const queryKeys = [
-    `@${username}`,
-    ...keys,
-    ...(includeBroadcasts ? broadcasts : []),
+    usernameKey,
+    ...keywords,
+    ...(receiver.channelMentions ? channelMentionKeys : []),
   ];
   const words = new Set(
     [...queryKeys, ...(firstName ? [firstName] : [])].flatMap((key) =>
