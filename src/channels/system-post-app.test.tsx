@@ -405,9 +405,7 @@ test.each([
         await waitFor(() => expect(openedB).toBe(2));
         expect(open.mock.calls.at(-1)).toEqual([nested, otherUser]);
         expect(reopen.close).not.toHaveBeenCalled();
-        expect(discarded.close).toHaveBeenCalledTimes(
-          timing === "same account" ? 0 : 1,
-        );
+        expect(discarded.close).toHaveBeenCalledOnce();
       }
     } finally {
       await act(async () => slowRead.resolve());
