@@ -164,6 +164,31 @@ test.each<{
     body: "@author: Intro",
   },
   {
+    caseName: "non-prefixed table with a list marker in its first cell",
+    message: "- Open | Owner\n--- | ---\nReady | Ada",
+    body: "@author posted a message",
+  },
+  {
+    caseName: "non-prefixed table with a quote marker in its first cell",
+    message: "> Status | Owner\n--- | ---\nReady | Ada",
+    body: "@author posted a message",
+  },
+  {
+    caseName: "tab in a table delimiter",
+    message: "Status | Owner\n---\t| ---\nReady | Ada",
+    body: "@author posted a message",
+  },
+  {
+    caseName: "nonbreaking space in a table delimiter",
+    message: "| Status | Owner |\n|\u00a0--- | --- |\n| Ready | Ada |",
+    body: "@author posted a message",
+  },
+  {
+    caseName: "newline symbols between table lines",
+    message: "Status | Owner\u2424--- | ---\u2424Ready | Ada",
+    body: "@author posted a message",
+  },
+  {
     caseName: "only a table",
     message: table,
     body: "@author posted a message",
@@ -389,6 +414,11 @@ test.each([
 
 test("formats the prepared card model without changing published excerpts", () => {
   const headingOnly: IntegrationCard = { title: "Build status", fields: [] };
+  expect(
+    publishedPostSummary({
+      message: `- Intro\n\n${table.replace(/^/gmu, "  ")}`,
+    }),
+  ).toBe("Intro One Two left right");
   expect(publishedPostSummary({ message: table })).toBe("One Two left right");
   expect(publishedPostSummary({ message: `${table}\nnext steps` })).toBe(
     "One Two left right next steps",

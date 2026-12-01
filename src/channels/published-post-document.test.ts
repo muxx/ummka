@@ -352,7 +352,14 @@ test("an unindented table follows a list while indented content stays in the ite
   expect(doc(`- Intro\n\n${table.replace(/^/gmu, "  ")}`)).toMatchObject([
     {
       kind: "list",
-      items: [{ blocks: [paragraph(text("Intro")), { kind: "paragraph" }] }],
+      items: [
+        {
+          blocks: [
+            paragraph(text("Intro")),
+            { kind: "table", rows: [[[text("left")], [text("right")]]] },
+          ],
+        },
+      ],
     },
   ]);
 });

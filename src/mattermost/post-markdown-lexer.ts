@@ -31,6 +31,7 @@ function alignment(delimiter: string): Tokens.TableCell["align"] {
 }
 
 type TableBoundary = "line" | "line-or-end";
+type PostMarkdownProjection = "channels" | "notification";
 
 // The supported Mattermost clients share two table opening forms. Check each
 // line separately so a long pipe-heavy heading cannot backtrack across lines.
@@ -63,11 +64,11 @@ function tableHeader(source: string, boundary: TableBoundary) {
 
 class PostTokenizer extends Tokenizer {
   private inList = false;
-  private readonly tableBoundary: TableBoundary;
+  private readonly projection: PostMarkdownProjection;
 
-  constructor(tableBoundary: TableBoundary) {
+  constructor(projection: PostMarkdownProjection) {
     super();
-    this.tableBoundary = tableBoundary;
+    this.projection = projection;
   }
 
   override list(source: string): Tokens.List | undefined {
@@ -103,14 +104,42 @@ class PostTokenizer extends Tokenizer {
     }
   }
 
-  override table(source: string): Tokens.Table | undefined {
+  private readTableHeader(source: string) {
     const { lastToken } = this.lexer.state;
-    if (this.inList || lastToken?.type === "paragraph") return;
+    if (
+      lastToken?.type === "paragraph" ||
+      (this.projection === "notification" && this.inList)
+    )
+      return;
     // The WebApp list lexer appends a newline when handing its lazy tail back.
     const boundary =
-      lastToken?.type === "list" ? "line-or-end" : this.tableBoundary;
-    const header = tableHeader(source, boundary);
-    if (!header) return;
+      this.projection === "channels" || lastToken?.type === "list"
+        ? "line-or-end"
+        : "line";
+    return tableHeader(source, boundary);
+  }
+
+  earlyNotificationTable(source: string): Tokens.Table | undefined {
+    const header = this.readTableHeader(source);
+    if (!header || header.leading) return;
+    // WebApp checks this form after code and ATX headings, before lists and quotes.
+    const { code, fences, heading } = this.rules.block;
+    if (code.test(source) || fences.test(source) || heading.test(source))
+      return;
+    return this.readTable(source, header);
+  }
+
+  override table(source: string): Tokens.Table | undefined {
+    const header = this.readTableHeader(source);
+    if (!header || (this.projection === "notification" && !header.leading))
+      return;
+    return this.readTable(source, header);
+  }
+
+  private readTable(
+    source: string,
+    header: NonNullable<ReturnType<typeof tableHeader>>,
+  ): Tokens.Table {
     const align = cells(header.delimiter).map(alignment);
     const tokenizeRow = (line: string, header: boolean) =>
       cells(line).map((text, index) => ({
@@ -145,10 +174,20 @@ class PostTokenizer extends Tokenizer {
 
 export function lexPostMarkdown(
   message: string,
-  tableBoundary: TableBoundary = "line-or-end",
+  projection: PostMarkdownProjection = "channels",
 ) {
-  const tokenizer = new PostTokenizer(tableBoundary);
-  const lexer = new Lexer({ gfm: true, tokenizer });
+  const tokenizer = new PostTokenizer(projection);
+  const lexer = new Lexer({
+    gfm: true,
+    tokenizer,
+    ...(projection === "notification" && {
+      extensions: {
+        block: [(source) => tokenizer.earlyNotificationTable(source)],
+        renderers: {},
+        childTokens: {},
+      },
+    }),
+  });
   // Mattermost does not start a table inside an already open paragraph.
   tokenizer.rules = {
     ...tokenizer.rules,
@@ -157,5 +196,13 @@ export function lexPostMarkdown(
       paragraph: Lexer.rules.block.normal.paragraph,
     },
   };
-  return lexer.lex(message);
+  // The pinned WebApp lexers normalize these three characters before parsing.
+  const source =
+    projection === "notification"
+      ? message
+          .replaceAll("\t", "    ")
+          .replaceAll("\u00a0", " ")
+          .replaceAll("\u2424", "\n")
+      : message;
+  return lexer.lex(source);
 }
