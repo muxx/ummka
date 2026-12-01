@@ -97,10 +97,12 @@ pub(crate) async fn store_team_directory<R: Runtime>(
     load: ResourceId,
     teams: serde_json::Value,
     preferences: serde_json::Value,
+    recovery_check: Option<ResourceId>,
 ) -> Result<bool, ExchangeError> {
     let account = session(&webview, rid)?;
-    let ticket =
+    let mut ticket =
         account.take_pending::<PendingDirectory>(load, ExchangeError::UnknownDirectoryLoad)?;
+    ticket.0.recovery_check = account.recent_schedule_recovery_check(recovery_check)?;
     account
         .with_history(&webview.state::<AccountSessions>(), move |view| {
             let teams: Vec<DirectoryTeam> = serde_json::from_value(teams)

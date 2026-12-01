@@ -491,6 +491,53 @@ export async function checkScheduleAttempt(
       await reader.close();
       await writer.close();
     }
+
+    for (const [mode, step] of [
+      ["directory", 10],
+      ["standalone", 11],
+    ] as const) {
+      const reconnecting = await open(base, userId);
+      const otherWindow = await open(base, userId);
+      try {
+        const choice = {
+          scheduledAt: originalScheduleTime + step * 60_000,
+          updatedAt: originalManualSelection + step,
+        };
+        await reconnecting.rememberRecentManualSchedule(choice).then(
+          () => {
+            throw Error("Missing receipt appeared confirmed");
+          },
+          () => undefined,
+        );
+        await observe("schedule-attempt", `hold-stale-${mode}`);
+        const reconnect =
+          mode === "directory"
+            ? reconnecting.refreshJoinedTeams()
+            : reconnecting.refreshComposerPreferences();
+        await waitForRequest(
+          `schedule-attempt-stale-${mode}`,
+          reconnect.then(() => ({ kind: "read before release" })),
+        );
+        check(
+          (await otherWindow.refreshComposerPreferences()).recentSchedule
+            ?.updatedAt === choice.updatedAt,
+          "A newer catalog without the matching preference hid the interrupted choice",
+        );
+        await observe("schedule-attempt", `stale-${mode}`);
+        check(
+          (await reconnect) !== false,
+          "The reconnect did not publish its catalog",
+        );
+        check(
+          (await otherWindow.rememberRecentManualSchedule(choice)) ===
+            "confirmed",
+          `A stale ${mode} reconnect prevented a fresh check of the committed choice`,
+        );
+      } finally {
+        await otherWindow.close();
+        await reconnecting.close();
+      }
+    }
     await observe("schedule-attempt", "finish");
   } finally {
     await Promise.all(

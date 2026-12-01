@@ -48,6 +48,7 @@ export async function checkExactProfileReads(
     const confirmed = channelProfile(
       await users.getUser({ userId: person.id }),
     );
+    assert.notEqual(confirmed.updateAt, null);
     const empty = async () => ({ usernames: {}, profiles: {} });
     const saved = async () => ({
       usernames: { [person.username]: person.id },
