@@ -312,7 +312,7 @@ function ListItem({
   options: BlockOptions;
 }) {
   const flow = { ...options, tight: !loose };
-  if (item.checked === null)
+  if (item.taskMarker === null)
     return <li>{blocks(item.blocks, locale, flow)}</li>;
   const first = item.blocks[0];
   const hasLabel = first?.kind === "paragraph" && first.children.length > 0;
@@ -323,7 +323,7 @@ function ListItem({
         <label>
           <input
             type="checkbox"
-            checked={item.checked}
+            checked={item.taskMarker !== "[ ]"}
             disabled
             aria-label={hasLabel ? undefined : labels[locale].task}
           />
