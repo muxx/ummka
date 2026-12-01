@@ -4,16 +4,23 @@ import { json, text } from "node:stream/consumers";
 import { respondToAccount } from "./account.ts";
 import { respondToWorkspace } from "./workspace.ts";
 
+function signal() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 function membershipGate() {
-  let arrive!: () => void;
-  let release!: () => void;
-  const arrived = new Promise<void>((done) => {
-    arrive = done;
-  });
-  const released = new Promise<void>((done) => {
-    release = done;
-  });
-  return { arrive, arrived, release, released };
+  const arrived = signal();
+  const released = signal();
+  return {
+    arrive: arrived.resolve,
+    arrived: arrived.promise,
+    release: released.resolve,
+    released: released.promise,
+  };
 }
 
 export function threadInboxWindowFixture(
@@ -64,7 +71,7 @@ export function threadInboxWindowFixture(
   );
   const visits: string[] = [];
   const creationRequests: string[] = [];
-  const creationReads = Promise.withResolvers<void>();
+  const creationReads = signal();
   const editRequests: string[] = [];
   const archiveRequests: string[] = [];
   const archiveGates = { archive: membershipGate(), restore: membershipGate() };
