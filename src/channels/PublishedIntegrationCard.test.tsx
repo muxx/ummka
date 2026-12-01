@@ -546,6 +546,7 @@ test("returns to a repeated link in its card section after an edit and rejects a
 
 test.each([
   "heading",
+  "pretext",
   "image",
   "thumbnail",
   "authorIcon",
@@ -556,22 +557,26 @@ test.each([
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
       new DOMRect(0, 0, 240, 160),
     );
+    const pretext = `${difference === "pretext" ? "    Build details\n\n" : ""}[Repeat](${url}) [Repeat](${url})`;
     const first: IntegrationCard = {
       title: "First report",
-      ...(difference !== "heading" && {
-        [difference]: { url: "https://example.test/first.png" },
-      }),
-      pretext: `[Repeat](${url}) [Repeat](${url})`,
+      ...(difference !== "heading" &&
+        difference !== "pretext" && {
+          [difference]: { url: "https://example.test/first.png" },
+        }),
+      pretext,
       text: `[Repeat](${url})`,
       fields: [],
     };
     const second =
       difference === "heading"
         ? { ...first, title: "Second report" }
-        : {
-            ...first,
-            [difference]: { url: "https://example.test/second.png" },
-          };
+        : difference === "pretext"
+          ? { ...first, pretext: pretext.trimStart() }
+          : {
+              ...first,
+              [difference]: { url: "https://example.test/second.png" },
+            };
     function fixture(cards: IntegrationCard[], version: number) {
       return (
         <PublishedLinkNavigation value={{ serverUrl, open: vi.fn() }}>
@@ -596,16 +601,28 @@ test.each([
     }
     const { container, rerender } = render(fixture([first, second], 1));
     const row = container.querySelector("article");
-    const introduction = (cardIndex: number) => {
+    function introduction(cardIndex: number) {
       const pretext = container.querySelector(
         `[data-published-card="${cardIndex}"]`,
       )?.previousElementSibling;
       if (!(pretext instanceof HTMLElement))
         throw Error("Missing introduction of the first report");
-      return within(pretext).getAllByRole("link", { name: "Repeat" })[1];
-    };
+      return pretext;
+    }
+    const introductionLink = (cardIndex: number) =>
+      within(introduction(cardIndex)).getAllByRole("link", {
+        name: "Repeat",
+      })[1];
+    if (difference === "pretext") {
+      expect(introduction(0).querySelector("pre code")?.textContent).toBe(
+        "Build details",
+      );
+      expect(introduction(1).querySelector("p")?.textContent).toBe(
+        "Build details",
+      );
+    }
     const origin = capturePublishedReadingOrigin(
-      introduction(0) as HTMLAnchorElement,
+      introductionLink(0) as HTMLAnchorElement,
       {
         teamId: "team",
         channelId: "other-room",
@@ -617,7 +634,7 @@ test.each([
     rerender(fixture([second, first], 2));
     const landing = publishedOriginLink(row, origin.link);
     expect(landing && "link" in landing ? landing.link : null).toBe(
-      introduction(1),
+      introductionLink(1),
     );
     expect(origin).toMatchObject({
       postId: "reply",
