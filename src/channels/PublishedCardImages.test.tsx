@@ -611,3 +611,71 @@ test.each(["pretext", "attachment"] as const)(
     expect(pane.scrollTop).toBe(initial - collapse);
   },
 );
+
+test("uses the visible card body when a pending thumbnail overlaps the reading line", async () => {
+  vi.stubGlobal("CSS", { escape: (value: string) => value });
+  const readFrame = vi.fn(() => new Promise<never>(() => {}));
+  const connection = {
+    openCardImageView: vi.fn().mockResolvedValue({ readFrame, close: vi.fn() }),
+  };
+  const initial = 600;
+  let scroll = initial;
+  let wrapping = 0;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      const shift = scroll - initial;
+      if (this.matches(".timeline-scroll,.timeline-frame"))
+        return new DOMRect(0, 0, 680, 400);
+      if (this.matches('[data-published-card-part="title"]'))
+        return new DOMRect(0, -44 - shift, 560, 40 + wrapping);
+      if (this.matches('[data-published-card-part="body"]'))
+        return new DOMRect(0, -2 - shift + wrapping, 560, 80);
+      if (this.matches(".published-card-thumbnail"))
+        return new DOMRect(570, -44 - shift, 56, 56);
+      if (this.matches("[data-published-card]"))
+        return new DOMRect(0, -55 - shift, 650, 200 + wrapping);
+      if (this.matches("article"))
+        return new DOMRect(0, -300 - shift, 650, 500 + wrapping);
+      return new DOMRect();
+    },
+  );
+  const { container } = render(
+    timeline(connection, [
+      {
+        title: "A wrapping integration title",
+        text: "Visible body after the title",
+        thumbnail: { url: "https://example.invalid/pending.png" },
+        fields: [],
+      },
+    ]),
+  );
+  const pane = within(container).getByRole("region", {
+    name: "Channel messages",
+  });
+  const card = container.querySelector("[data-published-card]");
+  const body = card?.querySelector('[data-published-card-part="body"]');
+  const thumbnail = card?.querySelector<HTMLElement>(
+    ".published-card-thumbnail",
+  );
+  if (!card || !body || !thumbnail) throw Error("Missing integration parts");
+  thumbnail.style.visibility = "hidden";
+  Object.defineProperties(pane, {
+    clientHeight: { value: 400 },
+    scrollHeight: { get: () => 2700 + wrapping },
+    scrollTop: {
+      get: () => scroll,
+      set: (value: number) => {
+        scroll = value;
+      },
+    },
+  });
+  show(true);
+  await waitFor(() => expect(readFrame).toHaveBeenCalledOnce());
+  expect(thumbnail.hasAttribute("data-ready")).toBe(false);
+  fireEvent.scroll(pane);
+  const before = body.getBoundingClientRect().top;
+  wrapping = 44;
+  cardReflow(card);
+  expect(body.getBoundingClientRect().top).toBe(before);
+  expect(pane.scrollTop).toBe(initial + wrapping);
+});

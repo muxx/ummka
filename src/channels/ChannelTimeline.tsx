@@ -294,7 +294,12 @@ class TimelineScroller extends Component<ScrollProps> {
     const includeVisible = (node: Element) => {
       if (!(node instanceof HTMLElement)) return;
       const bounds = node.getBoundingClientRect();
-      if (bounds.height && bounds.bottom > top && bounds.top < bottom)
+      if (
+        bounds.height &&
+        bounds.bottom > top &&
+        bounds.top < bottom &&
+        getComputedStyle(node).visibility === "visible"
+      )
         parts.push({ node, offset: bounds.top - top });
     };
     for (const child of cards.children) {
@@ -531,7 +536,8 @@ class TimelineScroller extends Component<ScrollProps> {
       reading = fragment.parts.find(
         ({ node, offset }) =>
           row.contains(node) &&
-          node.getBoundingClientRect().height > Math.max(0, -offset),
+          node.getBoundingClientRect().height > Math.max(0, -offset) &&
+          getComputedStyle(node).visibility === "visible",
       );
       if (reading) break;
       // When the visible fragment is gone, preserve the next visible post.
