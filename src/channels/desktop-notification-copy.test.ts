@@ -129,6 +129,16 @@ test.each<{
     body: "@author: next steps",
   },
   {
+    caseName: "table row beginning with a list marker",
+    message: `${table}\n- After | Now`,
+    body: "@author posted a message",
+  },
+  {
+    caseName: "list that follows a leading-pipe table",
+    message: "|One|Two|\n|---|---|\n|left|right|\n- After | Now",
+    body: "@author: After | Now",
+  },
+  {
     caseName: "checked and unchecked tasks",
     message: "- [x] Done\n- [ ] Todo",
     body: "@author: [x] Done [ ] Todo",
