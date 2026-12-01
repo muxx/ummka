@@ -55,6 +55,16 @@ test.each([
     "- <div>\n  ~~~text\n  @me",
     false,
   ],
+  ["a quote fence printed inside literal HTML", "<div>\n> ~~~\n> @me", false],
+  ["a list fence printed inside literal HTML", "<div>\n- ~~~\n  @me", false],
+  [
+    "a fence in a quote inside a list printed inside literal HTML",
+    "<div>\n- > ```text\n  > @me",
+    false,
+  ],
+  ["a real tilde fence in a quote", "> ~~~\n> @me", true],
+  ["a real tilde fence in a list", "- ~~~\n  @me", true],
+  ["a real fence in a quote inside a list", "- > ```text\n  > @me", true],
   [
     "a multiline address displayed inside ordinary list text",
     "- Notes\n  [r]:\n    https://example.test/@me\n\n  [Read][r]",

@@ -1,4 +1,10 @@
-import { Lexer, type Token, Tokenizer, type Tokens } from "marked";
+import {
+  Lexer,
+  type MarkedToken,
+  type Token,
+  Tokenizer,
+  type Tokens,
+} from "marked";
 import { notificationBlockRules } from "../../vendor/mattermost-marked/block-rules.ts";
 
 // WebApp 12 applies ASCII word boundaries to each Markdown text token.
@@ -57,6 +63,21 @@ function isEmptyBlock(token: Token): boolean {
     (token.type === "blockquote" &&
       (token as Tokens.Blockquote).tokens.every(isEmptyBlock))
   );
+}
+
+function containsFence(tokens: readonly Token[]): boolean {
+  return (tokens as readonly MarkedToken[]).some((token) => {
+    switch (token.type) {
+      case "code":
+        return token.codeBlockStyle !== "indented";
+      case "blockquote":
+        return containsFence(token.tokens);
+      case "list":
+        return token.items.some((item) => containsFence(item.tokens));
+      default:
+        return false;
+    }
+  });
 }
 
 class PostTokenizer extends Tokenizer {
@@ -252,13 +273,12 @@ class NotificationPostTokenizer extends PostTokenizer {
     const legacy = notificationBlockRules.html.exec(source)?.[0];
     if (legacy) return legacy;
     const published = this.rules.block.html.exec(source)?.[0];
-    if (!published) return;
-    // An apparent fence inside literal HTML is part of the displayed block,
-    // including under lists where Marked consumes text instead of paragraphs.
-    for (const { index } of published.matchAll(/\n/gu)) {
-      if (this.rules.block.fences.test(published.slice(index + 1)))
-        return published;
-    }
+    const openingLine = published?.indexOf("\n") ?? -1;
+    if (!published || openingLine < 0) return;
+    // Inside literal HTML a Markdown fence is displayed as text, including
+    // when the usual lexer would recognize it under a quote or a list.
+    if (containsFence(lexPostMarkdown(published.slice(openingLine + 1))))
+      return published;
   }
 
   notificationBlock(source: string) {
