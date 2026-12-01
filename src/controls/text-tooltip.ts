@@ -1,5 +1,6 @@
 const attribute = "data-tooltip";
 const overflowAttribute = "data-tooltip-overflow";
+const triggerAttribute = "data-tooltip-trigger";
 const selector = "[data-tooltip]";
 const openDelay = 500;
 const closeDelay = 100;
@@ -25,27 +26,55 @@ export function observeTextTooltips(target: Window) {
   const { document } = target;
   const tip = document.createElement("div");
   tip.className = "text-tooltip";
+  const passThrough =
+    target.matchMedia?.("(any-pointer: coarse)").matches ?? false;
+  tip.toggleAttribute("data-tooltip-pass-through", passThrough);
   tip.hidden = true;
   tip.setAttribute("role", "tooltip");
   // The control supplies its accessible name or description independently.
   tip.setAttribute("aria-hidden", "true");
+  const content = document.createElement("div");
+  content.className = "text-tooltip__content";
+  content.tabIndex = -1;
+  tip.append(content);
   document.body.append(tip);
 
   const lifetime = new AbortController();
   const { signal } = lifetime;
+  let nativeScrollOrigin: Element | null = null;
+  // Keep the content click from taking focus and leave the native gutter alone.
+  tip.addEventListener(
+    "mousedown",
+    (event) => {
+      const x = event.clientX - content.getBoundingClientRect().left;
+      const inContent =
+        x >= content.clientLeft && x < content.clientLeft + content.clientWidth;
+      if (
+        event.target === content &&
+        !inContent &&
+        content.scrollHeight > content.clientHeight
+      )
+        nativeScrollOrigin = document.activeElement ?? document.body;
+      else event.preventDefault();
+    },
+    { signal },
+  );
   let source: HTMLElement | null = null;
   let suppressed: HTMLElement | null = null;
   let pending = 0;
   let leaving = 0;
   let warmUntil = 0;
+  let overTip = false;
+  let coveredMousePress = false;
   const shown = () => !tip.hidden;
+  const keyboard = () => tip.getAttribute(triggerAttribute) === "keyboard";
   const observer = new MutationObserver(() => {
     if (!source) return;
     if (!source.isConnected || !source.getClientRects().length) {
       hide();
       return;
     }
-    if (shown() && hint(source) !== tip.textContent) show(source);
+    if (shown() && hint(source) !== content.textContent) show(source);
   });
 
   function hide() {
@@ -56,6 +85,9 @@ export function observeTextTooltips(target: Window) {
       warmUntil = target.performance.now() + warmDuration;
     }
     source = null;
+    overTip = false;
+    nativeScrollOrigin = null;
+    tip.removeAttribute(triggerAttribute);
     observer.disconnect();
   }
 
@@ -66,9 +98,10 @@ export function observeTextTooltips(target: Window) {
       hide();
       return;
     }
+    const scrollTop = shown() ? content.scrollTop : 0;
     const host = next.closest("dialog[open]") ?? document.body;
     if (tip.parentElement !== host) host.append(tip);
-    tip.textContent = text;
+    content.textContent = text;
     tip.hidden = false;
     const viewport = target.visualViewport;
     const left = viewport?.offsetLeft ?? 0;
@@ -77,23 +110,34 @@ export function observeTextTooltips(target: Window) {
       left + (viewport?.width ?? document.documentElement.clientWidth);
     const bottom = top + (viewport?.height ?? target.innerHeight);
     tip.style.maxWidth = `${Math.min(280, right - left - 2 * edge)}px`;
+    content.style.maxHeight = "";
     const rect = next.getBoundingClientRect();
-    const width = tip.offsetWidth;
-    const height = tip.offsetHeight;
     const above = rect.top - top - edge - gap;
     const below = bottom - rect.bottom - edge - gap;
-    if (height > Math.max(above, below)) {
+    const natural = content.offsetHeight;
+    const up = natural <= above || (natural > below && above > below);
+    const room = up ? above : below;
+    if (room <= 0) {
       hide();
       return;
     }
+    content.style.maxHeight = `${room}px`;
+    content.scrollTop = scrollTop;
+    // Keep the visual gap inside the hover area of the tooltip.
+    tip.style.paddingTop = up ? "0px" : `${gap}px`;
+    tip.style.paddingBottom = up ? `${gap}px` : "0px";
+    const width = tip.offsetWidth;
+    const height = tip.offsetHeight;
     const x = (rect.left + rect.right - width) / 2;
     tip.style.left = `${Math.max(left + edge, Math.min(x, right - edge - width))}px`;
-    tip.style.top = `${height <= above ? rect.top - gap - height : rect.bottom + gap}px`;
+    tip.style.top = `${up ? rect.top - height : rect.bottom}px`;
   }
 
   function request(next: HTMLElement | null, immediate = false) {
     target.clearTimeout(leaving);
+    const trigger = immediate ? "keyboard" : "mouse";
     if (next && next === source) {
+      tip.setAttribute(triggerAttribute, trigger);
       if (immediate && !shown()) {
         target.clearTimeout(pending);
         show(next);
@@ -107,6 +151,7 @@ export function observeTextTooltips(target: Window) {
     }
     hide();
     source = next;
+    tip.setAttribute(triggerAttribute, trigger);
     observer.observe(document.body, {
       subtree: true,
       childList: true,
@@ -117,18 +162,36 @@ export function observeTextTooltips(target: Window) {
     else pending = target.setTimeout(() => show(next), openDelay);
   }
 
+  function containsPoint(node: HTMLElement, { clientX, clientY }: MouseEvent) {
+    if (!shown()) return false;
+    const { left, right, top, bottom } = node.getBoundingClientRect();
+    return (
+      clientX >= left && clientX < right && clientY >= top && clientY < bottom
+    );
+  }
+  function followMouse(event: PointerEvent) {
+    if (event.pointerType !== "mouse") return;
+    overTip =
+      (event.target instanceof Node && tip.contains(event.target)) ||
+      containsPoint(tip, event);
+    if (overTip) target.clearTimeout(leaving);
+    else {
+      const next = anchor(event.target);
+      if (next || !keyboard()) request(next);
+    }
+  }
   document.addEventListener(
-    "pointerover",
+    "pointermove",
     (event) => {
-      if (event.pointerType !== "mouse") return;
-      if (event.target instanceof Node && tip.contains(event.target)) {
-        target.clearTimeout(leaving);
-        return;
-      }
-      request(anchor(event.target));
+      if (
+        event.pointerType === "mouse" &&
+        overTip !== containsPoint(tip, event)
+      )
+        followMouse(event);
     },
-    { signal },
+    { signal, passive: true },
   );
+  document.addEventListener("pointerover", followMouse, { signal });
   document.addEventListener(
     "pointerout",
     (event) => {
@@ -136,17 +199,52 @@ export function observeTextTooltips(target: Window) {
       const next = anchor(event.relatedTarget);
       if (next !== suppressed) suppressed = null;
       if (
-        event.relatedTarget instanceof Node &&
-        tip.contains(event.relatedTarget)
+        (event.relatedTarget instanceof Node &&
+          tip.contains(event.relatedTarget)) ||
+        containsPoint(tip, event)
       )
         return;
-      if (!next && source) request(null);
+      if (!next && source && !keyboard()) request(null);
     },
     { signal },
   );
+  if (passThrough)
+    document.addEventListener(
+      "wheel",
+      (event) => {
+        if (
+          event.ctrlKey ||
+          !event.cancelable ||
+          !containsPoint(content, event) ||
+          content.scrollHeight <= content.clientHeight ||
+          !event.deltaY
+        )
+          return;
+        const unit =
+          event.deltaMode === WheelEvent.DOM_DELTA_LINE
+            ? Number.parseFloat(target.getComputedStyle(content).lineHeight)
+            : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+              ? content.clientHeight
+              : 1;
+        event.preventDefault();
+        content.scrollTop += event.deltaY * unit;
+      },
+      { signal, capture: true, passive: false },
+    );
   document.addEventListener(
     "focusin",
     (event) => {
+      if (nativeScrollOrigin && event.target === content) {
+        if (
+          nativeScrollOrigin instanceof HTMLElement ||
+          nativeScrollOrigin instanceof SVGElement
+        )
+          nativeScrollOrigin.focus({ preventScroll: true });
+        if (document.activeElement === content) content.blur();
+        nativeScrollOrigin = null;
+        return;
+      }
+      if (event.target === nativeScrollOrigin) return;
       if (!document.documentElement.hasAttribute("data-keyboard-navigation"))
         return;
       if (
@@ -160,6 +258,11 @@ export function observeTextTooltips(target: Window) {
   document.addEventListener(
     "focusout",
     (event) => {
+      if (
+        nativeScrollOrigin &&
+        (event.relatedTarget === content || event.target === content)
+      )
+        return;
       const next = anchor(event.relatedTarget);
       if (next !== suppressed) suppressed = null;
       if (next !== source) hide();
@@ -169,16 +272,84 @@ export function observeTextTooltips(target: Window) {
   document.addEventListener(
     "keydown",
     (event) => {
-      if (event.key !== "Escape" || !shown()) return;
-      suppressed = source;
-      hide();
+      if (!shown()) return;
+      if (event.key === "Escape") {
+        suppressed = source;
+        hide();
+      } else if (
+        document.activeElement === source &&
+        content.scrollHeight > content.clientHeight &&
+        (event.key === "PageDown" || event.key === "PageUp")
+      ) {
+        content.scrollTop +=
+          event.key === "PageDown"
+            ? content.clientHeight
+            : -content.clientHeight;
+      } else return;
       event.preventDefault();
       event.stopImmediatePropagation();
     },
     { signal, capture: true },
   );
-  for (const event of ["pointerdown", "scroll"])
-    document.addEventListener(event, hide, { signal, capture: true });
+  document.addEventListener(
+    "pointerdown",
+    (event) => {
+      nativeScrollOrigin = null;
+      coveredMousePress =
+        passThrough &&
+        event.pointerType === "mouse" &&
+        containsPoint(content, event);
+      if (coveredMousePress) {
+        event.preventDefault();
+        event.stopPropagation();
+      } else if (
+        event.pointerType === "touch" ||
+        !(event.target instanceof Node && tip.contains(event.target))
+      )
+        hide();
+    },
+    { signal, capture: true },
+  );
+  document.addEventListener(
+    "pointerup",
+    () => {
+      nativeScrollOrigin = null;
+    },
+    { signal, capture: true },
+  );
+  function guardMouseAction(event: MouseEvent) {
+    if (!passThrough) return;
+    const pointer = "pointerType" in event ? event.pointerType : undefined;
+    // Some WebViews report a MouseEvent without pointerType.
+    const mouse = pointer
+      ? pointer === "mouse"
+      : coveredMousePress &&
+        (event.detail > 0 ||
+          event.button > 0 ||
+          (event.type === "contextmenu" && event.ctrlKey));
+    if (!mouse || (!coveredMousePress && !containsPoint(content, event)))
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+  // A double-click follows both click events from the same press sequence.
+  for (const action of [
+    "click",
+    "auxclick",
+    "contextmenu",
+    "dblclick",
+  ] as const)
+    document.addEventListener(action, guardMouseAction, {
+      signal,
+      capture: true,
+    });
+  document.addEventListener(
+    "scroll",
+    (event) => {
+      if (!(event.target instanceof Node && tip.contains(event.target))) hide();
+    },
+    { signal, capture: true },
+  );
   target.addEventListener("resize", hide, { signal });
   target.addEventListener("blur", hide, { signal });
   return () => {

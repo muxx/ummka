@@ -38,6 +38,7 @@ type Selection = {
   parked?: ParkedThreadWindow;
   refreshing?: boolean;
   restoreFocus?: boolean;
+  selectionOffset?: number;
   retainedAccessRevoked?: boolean;
   removedRoot?: RemovedThreadRoot;
   issue: ReturnType<typeof workspaceFailure> | "limited" | null;
@@ -429,7 +430,7 @@ export function useWorkspaceThreadInbox(
       detachVisit,
     ],
   );
-  function choose(row: ThreadInboxRow) {
+  function choose(row: ThreadInboxRow, offset?: number) {
     if (!inbox) return;
     const removedRoot = row.removedRoot && inbox.removedRoot(row.id);
     const address = removedRoot ?? row.post;
@@ -441,6 +442,7 @@ export function useWorkspaceThreadInbox(
     detachVisit();
     setRestoring(undefined);
     const { id, post } = row;
+    const selectionOffset = selection?.id !== id ? offset : undefined;
     const request = {
       id,
       channelId: address.channelId,
@@ -449,7 +451,7 @@ export function useWorkspaceThreadInbox(
     opening.current = request;
     inbox.select(id);
     if (removedRoot) {
-      setSelection({ id, row, opening: true, issue: null });
+      setSelection({ id, row, opening: true, issue: null, selectionOffset });
       if (!connected.current) {
         opening.current = null;
         setSelection({ id, row, issue: "network" });
@@ -478,7 +480,14 @@ export function useWorkspaceThreadInbox(
                 page.firstInaccessiblePostTime,
               );
               hideRoot(id, "limited");
-            } else setSelection({ id, row, removedRoot, issue: null });
+            } else
+              setSelection({
+                id,
+                row,
+                removedRoot,
+                issue: null,
+                selectionOffset,
+              });
           },
           (error: unknown) => {
             if (!current()) return;
@@ -502,6 +511,7 @@ export function useWorkspaceThreadInbox(
       post,
       opening: true,
       issue: null,
+      selectionOffset,
       parked:
         inbox.takeWindow(address.channelId, id) ??
         (selection?.id === id ? selection.parked : undefined),

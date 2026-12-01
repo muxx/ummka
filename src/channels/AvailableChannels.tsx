@@ -240,7 +240,7 @@ export function AvailableChannels({
   const content = active && (
     <section
       ref={region}
-      className="channel-directory directory-column"
+      className="channel-directory panel-column"
       aria-label={text.available}
     >
       {state.value && (

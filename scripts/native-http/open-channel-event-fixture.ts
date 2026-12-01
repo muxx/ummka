@@ -108,14 +108,18 @@ export function openChannelEventFixture() {
   let channelDenied = false;
   let threadReads: { query: string; root: boolean; reply: boolean }[] = [];
   let pendingRootDeletion = false;
-  function emit(kind: string, post: ReturnType<typeof row>) {
+  function emit(
+    kind: string,
+    post: ReturnType<typeof row>,
+    audience: { mentions?: unknown } = {},
+  ) {
     frames.push(
       eventTextFrame(
         JSON.stringify({
           event: kind,
           seq: ++seq,
           broadcast: { channel_id: channel },
-          data: { post: JSON.stringify(post) },
+          data: { post: JSON.stringify(post), ...audience },
         }),
       ),
     );
@@ -633,7 +637,8 @@ export function openChannelEventFixture() {
         const post = row(one, "First event message");
         rows.set(one, post);
         awaiting = true;
-        emit("posted", post);
+        // The authentic REST history still needs refreshing for this address.
+        emit("posted", post, { mentions: "malformed" });
       } else if (op === "during") {
         const until = Date.now() + 4000;
         while (!respond) {

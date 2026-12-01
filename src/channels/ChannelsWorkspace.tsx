@@ -4905,6 +4905,7 @@ export function ChannelsWorkspace({
                             opening: selection.opening,
                             retained: selection.parked,
                             restoreFocus: selection.restoreFocus,
+                            selectionOffset: selection.selectionOffset,
                             park: inbox.model?.parkWindow,
                             register: inbox.registerWindow,
                           }
@@ -5033,9 +5034,15 @@ export function ChannelsWorkspace({
               model={inbox.model}
               state={inbox.state}
               selected={inbox.selectedId}
+              selectionOffset={inbox.selection?.selectionOffset}
               threadOpen={Boolean(inbox.selection)}
               restoring={inbox.restoring}
-              choose={inbox.choose}
+              choose={(row, offset) =>
+                inbox.choose(
+                  row,
+                  compact && !inbox.selectedId ? undefined : offset,
+                )
+              }
               place={readingInbox?.list}
               capture={(place) => {
                 inboxList.current = place;
