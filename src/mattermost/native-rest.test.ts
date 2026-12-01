@@ -1211,6 +1211,7 @@ test("opens a native account by installation and user ID", async () => {
     "clearWorkingServerDraft",
     "close",
     "closeKnownConversation",
+    "composerTyping",
     "confirmPostDelivery",
     "createChannelBookmark",
     "createCustomCategory",
@@ -3262,6 +3263,7 @@ test.each(["newer", "abort", "close", "storage", "superseded"] as const)(
         }),
       );
       expect(consumer).not.toHaveBeenCalled();
+      expect(account.composerTyping.enabled()).toBe(false);
       if (outcome === "newer") {
         config.mockResolvedValueOnce({
           server: {
@@ -3297,6 +3299,7 @@ test.each(["newer", "abort", "close", "storage", "superseded"] as const)(
       expect(consumer.mock.calls).toEqual(
         outcome === "newer" ? [["unsupported", null]] : [],
       );
+      expect(account.composerTyping.enabled()).toBe(false);
       if (outcome !== "close") {
         ipc.mockResolvedValueOnce({
           preferences: null,

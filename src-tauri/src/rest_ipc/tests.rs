@@ -389,6 +389,10 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
             ),
             ("prepare_channel_observer", json!({"rid":0,"active":true})),
             (
+                "send_channel_typing",
+                json!({"rid":0,"socket":"expired","revision":0,"channelId":"c".repeat(26),"teamId":null,"rootId":null}),
+            ),
+            (
                 "run_channel_observer",
                 json!({"rid":0,"observer":"owner","events":"__CHANNEL__:1"}),
             ),

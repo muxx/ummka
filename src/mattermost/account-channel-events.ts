@@ -25,6 +25,12 @@ export type ChannelReactionNotice = {
   addresses: PostReactionAddress[];
 };
 
+type ChannelAudienceChange =
+  | { kind: "membership"; channelId: string; own?: "joined" | "left" }
+  | { kind: "teamDeparture"; teamId: string }
+  | { kind: "readingPaused" }
+  | { kind: "activeMembersChanged" };
+
 export type ChannelEventNotice =
   | ChannelHistoryNotice
   | ChannelReactionNotice
@@ -57,7 +63,15 @@ type Packet =
       generation: number;
       notice: ChannelEventNotice;
     }
-  | { kind: "cancel"; receipt: string };
+  | { kind: "cancel"; receipt: string }
+  | { kind: "socket"; generation: number; socket: string | null }
+  | {
+      kind: "audience";
+      generation: number;
+      socket: string;
+      revision: number;
+      change: ChannelAudienceChange;
+    };
 type Apply = (
   notice: ChannelEventNotice,
   attemptSignal: AbortSignal,
@@ -67,7 +81,13 @@ function available() {
   return navigator.onLine !== false && document.visibilityState !== "hidden";
 }
 
-async function observe(rid: number, apply: Apply, signal: AbortSignal) {
+async function observe(
+  rid: number,
+  apply: Apply,
+  signal: AbortSignal,
+  onSocket?: (socket: string | null) => void,
+  onAudience?: (change: ChannelAudienceChange, revision: number) => void,
+) {
   if (signal.aborted) return;
   let active = available();
   const observer = await invoke<string>("prepare_channel_observer", {
@@ -76,10 +96,19 @@ async function observe(rid: number, apply: Apply, signal: AbortSignal) {
   });
   const owner = { rid, observer };
   let generation = 0;
+  let socket: string | null = null;
+  let audienceRevision = 0;
+  function publishSocket(next: string | null) {
+    if (socket === next) return;
+    socket = next;
+    audienceRevision = 0;
+    onSocket?.(next);
+  }
   let current: { receipt: string; attempt: AbortController } | undefined;
   let closed: Promise<void> | undefined;
   function close() {
     current?.attempt.abort();
+    publishSocket(null);
     closed ??= invoke<void>("close_channel_observer", owner).catch(
       (error: unknown) => {
         // Retiring the login or destroying its window releases all native resources.
@@ -102,6 +131,7 @@ async function observe(rid: number, apply: Apply, signal: AbortSignal) {
     if (active === next || closed) return;
     active = next;
     current?.attempt.abort();
+    publishSocket(null);
     const args = { ...owner, active, generation: ++generation };
     transitions = transitions
       .then(() => invoke<void>("set_channel_observer_active", args))
@@ -116,6 +146,26 @@ async function observe(rid: number, apply: Apply, signal: AbortSignal) {
     }
     if (closed || !active || signal.aborted || generation !== packet.generation)
       return;
+    if (packet.kind === "socket") {
+      publishSocket(packet.socket);
+      return;
+    }
+    if (packet.kind === "audience") {
+      if (packet.socket !== socket || packet.revision <= audienceRevision)
+        return;
+      if (packet.revision !== audienceRevision + 1) {
+        fail(new Error("Missing channel audience revision"));
+        return;
+      }
+      // Audience invalidation cannot wait for an earlier history receipt.
+      try {
+        audienceRevision = packet.revision;
+        onAudience?.(packet.change, packet.revision);
+      } catch (error) {
+        fail(error);
+      }
+      return;
+    }
     const attempt = new AbortController();
     current = { receipt: packet.receipt, attempt };
     // Resumption can arrive while the cancelled handler is releasing an HTTP request.
@@ -160,10 +210,14 @@ async function observe(rid: number, apply: Apply, signal: AbortSignal) {
 
 /** One subscription per signed window. A remount waits for its cancelled predecessor to close. */
 export function accountChannelEvents(rid: number) {
+  let activeSocket: string | null = null;
+  let appliedAudienceRevision = 0;
   let current: { signal: AbortSignal; done: Promise<void> } | undefined;
-  return function observeChannelEvents(
+  function observeChannelEvents(
     apply: Apply,
     signal: AbortSignal,
+    onSocket?: (socket: string | null) => void,
+    onAudience?: (change: ChannelAudienceChange) => void,
   ): Promise<void> {
     if (signal.aborted) return Promise.resolve();
     const previous = current;
@@ -176,11 +230,40 @@ export function accountChannelEvents(rid: number) {
         // Its failure was delivered to the previous subscriber.
         await previous.done.catch(() => undefined);
       }
-      await observe(rid, apply, signal);
+      await observe(
+        rid,
+        apply,
+        signal,
+        (socket) => {
+          activeSocket = socket;
+          appliedAudienceRevision = 0;
+          onSocket?.(socket);
+        },
+        (change, revision) => {
+          onAudience?.(change);
+          appliedAudienceRevision = revision;
+        },
+      );
     })().finally(() => {
       if (current?.done === done) current = undefined;
     });
     current = { signal, done };
     return done;
-  };
+  }
+  function sendTyping(
+    channelId: string,
+    rootId?: string,
+    teamId?: string | null,
+  ) {
+    if (!activeSocket || !available()) return Promise.resolve(false);
+    return invoke<boolean>("send_channel_typing", {
+      rid,
+      socket: activeSocket,
+      revision: appliedAudienceRevision,
+      channelId,
+      teamId: teamId ?? null,
+      rootId: rootId ?? null,
+    });
+  }
+  return { observeChannelEvents, sendTyping };
 }

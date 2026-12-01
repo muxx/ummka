@@ -64,7 +64,7 @@ type Room = TeamSidebar["data"]["channels"][number];
 type Props = {
   panelId?: string;
   account: Pick<WorkspaceConnection, "readChannelNotifications">;
-  count: ReturnType<typeof useInfoRead<number>>;
+  count: { value: SectionValue<number>; retry: () => void };
   channel: Room;
   name: string;
   language: EntryLanguage;

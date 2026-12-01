@@ -113,6 +113,7 @@ fn main() {
         "retry_pending_post",
         "dismiss_pending_post",
         "prepare_channel_observer",
+        "send_channel_typing",
         "read_account_event_connection_id",
         "set_channel_observer_active",
         "run_channel_observer",

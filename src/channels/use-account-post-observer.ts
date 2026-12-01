@@ -11,6 +11,7 @@ import type {
   ChannelHistoryNotice,
   ChannelReactionNotice,
 } from "../mattermost/account-channel-events.ts";
+import { liveChannelAudience } from "./live-channel-audience.ts";
 import {
   publishAvatarRevision,
   reconcileVisibleAvatars,
@@ -49,6 +50,7 @@ export function useAccountPostObserver(
     if (!account) return;
     const owner = new AbortController();
     const current = account;
+    const audience = liveChannelAudience(current);
     async function apply(notice: ChannelEventNotice, delivery: AbortSignal) {
       owner.signal.throwIfAborted();
       delivery.throwIfAborted();
@@ -68,12 +70,13 @@ export function useAccountPostObserver(
         scheduledPosts.invalidate(current);
       if (notice.kind === "ownDraftChange" || notice.kind === "reconcile")
         workingDrafts.invalidate(current, notice.kind === "reconcile");
-      if (notice.kind === "ownChannelMembership")
+      if (notice.kind === "ownChannelMembership") {
         workingDrafts.membership(
           current,
           notice.channelId,
           notice.change === "joined",
         );
+      }
       if (
         notice.kind !== "posts" &&
         notice.kind !== "reconcile" &&
@@ -114,13 +117,36 @@ export function useAccountPostObserver(
     }
     function start() {
       resume.current = null;
-      void current.observeChannelEvents(apply, owner.signal).catch((error) => {
-        if (owner.signal.aborted) return;
-        const issue = workspaceFailure(error, "network");
-        if (issue === "session" || issue === "unauthorized")
-          sessionIssue(issue);
-        else resume.current = start;
-      });
+      // The native stream publishes a new socket before replay or reconciliation.
+      void current
+        .observeChannelEvents(
+          apply,
+          owner.signal,
+          audience.socketChanged,
+          (change) => {
+            switch (change.kind) {
+              case "membership":
+                audience.membership(change.channelId, change.own);
+                break;
+              case "teamDeparture":
+                audience.teamDeparture(change.teamId);
+                break;
+              case "activeMembersChanged":
+                audience.activeMembersChanged();
+                break;
+              case "readingPaused":
+                audience.pauseReading();
+                break;
+            }
+          },
+        )
+        .catch((error) => {
+          if (owner.signal.aborted) return;
+          const issue = workspaceFailure(error, "network");
+          if (issue === "session" || issue === "unauthorized")
+            sessionIssue(issue);
+          else resume.current = start;
+        });
     }
     window.addEventListener("online", retry);
     start();

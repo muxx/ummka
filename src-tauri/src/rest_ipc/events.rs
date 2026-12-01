@@ -2,15 +2,16 @@ use super::{Session, exchange::ExchangeError, session};
 use crate::realtime::{
     ChannelPostChange, Continuity, EventActivity, EventAvailability, EventConnectionError,
     EventRoute, EventSettings, OwnDraftChange, OwnScheduledPostChange, PostReactionAddress,
-    ProfilePictureChange,
+    ProfilePictureChange, TypingSlot,
 };
 use crate::sessions::{Account, AccountSessions};
 use serde::Serialize;
 
 mod membership;
-use membership::OwnChannelMembership;
+use membership::{ActiveMembers, ChannelAudienceChange, OwnChannelMembership, own_membership};
 use tauri::{Manager, ResourceId, Runtime, Webview, ipc::Channel};
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 #[derive(Serialize)]
@@ -36,6 +37,16 @@ pub(crate) enum EventPacket {
     Cancel {
         receipt: String,
     },
+    Socket {
+        generation: u32,
+        socket: Option<String>,
+    },
+    Audience {
+        generation: u32,
+        socket: String,
+        revision: u32,
+        change: ChannelAudienceChange,
+    },
 }
 
 struct Listener {
@@ -46,6 +57,70 @@ struct Listener {
     receiver: Option<EventAvailability>,
     pending: Option<Receipt>,
     connection_id: Option<String>,
+    output: Option<EventOutput>,
+}
+
+struct EventOutput {
+    socket: String,
+    typing: TypingSlot,
+    generation: CancellationToken,
+    revision: u32,
+    pending: Option<PendingTyping>,
+}
+
+struct PendingTyping {
+    channel_id: String,
+    team_id: Option<String>,
+    permit: CancellationToken,
+}
+
+impl EventOutput {
+    fn offer(
+        &mut self,
+        revision: u32,
+        channel_id: String,
+        team_id: Option<String>,
+        root_id: Option<String>,
+    ) -> Option<oneshot::Receiver<()>> {
+        if self.revision != revision || self.generation.is_cancelled() {
+            return None;
+        }
+        let permit = self.generation.child_token();
+        let accepted = self
+            .typing
+            .offer(channel_id.clone(), root_id, permit.clone())?;
+        // The writer only offers another slot once the previous send has ended.
+        self.pending = Some(PendingTyping {
+            channel_id,
+            team_id,
+            permit,
+        });
+        Some(accepted)
+    }
+
+    fn invalidate(&mut self, change: &ChannelAudienceChange) -> Result<u32, EventConnectionError> {
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(EventConnectionError::Protocol(
+                crate::realtime::StreamError::InvalidFrame,
+            ))?;
+        if matches!(change, ChannelAudienceChange::ReadingPaused) {
+            self.generation.cancel();
+        }
+        if let Some(pending) = &self.pending
+            && change.affects(&pending.channel_id, pending.team_id.as_deref())
+        {
+            pending.permit.cancel();
+        }
+        Ok(self.revision)
+    }
+}
+
+impl Drop for EventOutput {
+    fn drop(&mut self) {
+        self.generation.cancel();
+    }
 }
 
 struct Receipt {
@@ -59,6 +134,7 @@ impl Listener {
         self.switch.set_active(active);
         if !active {
             self.connection_id = None;
+            self.output = None;
             if let Some(receipt) = &mut self.pending {
                 receipt.valid = false;
             }
@@ -78,6 +154,14 @@ impl WindowEvents {
         if let Some(listener) = &mut self.listener {
             listener.set_running(self.allowed && listener.foreground);
         }
+    }
+
+    fn typing_output(&mut self, socket: &str) -> Option<&mut EventOutput> {
+        self.listener
+            .as_mut()?
+            .output
+            .as_mut()
+            .filter(|output| output.socket == socket)
     }
 
     fn current(&mut self, id: &str) -> Option<&mut Listener> {
@@ -111,6 +195,7 @@ pub(crate) fn prepare_channel_observer<R: Runtime>(
         receiver: Some(receiver),
         pending: None,
         connection_id: None,
+        output: None,
     });
     Ok(id)
 }
@@ -133,6 +218,42 @@ pub(crate) fn read_account_event_connection_id<R: Runtime>(
         .listener
         .as_ref()
         .and_then(|listener| listener.connection_id.clone()))
+}
+
+#[tauri::command]
+pub(crate) async fn send_channel_typing<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    socket: String,
+    revision: u32,
+    channel_id: String,
+    team_id: Option<String>,
+    root_id: Option<String>,
+) -> Result<bool, ExchangeError> {
+    if !crate::rest::is_mattermost_id(&channel_id)
+        || team_id
+            .as_deref()
+            .is_some_and(|id| !crate::rest::is_mattermost_id(id))
+        || root_id
+            .as_deref()
+            .is_some_and(|id| !crate::rest::is_mattermost_id(id))
+    {
+        return Ok(false);
+    }
+    let owner = session(&webview, rid)?;
+    let accepted = {
+        let _open = owner.open_resources()?;
+        owner
+            .events
+            .lock()
+            .unwrap()
+            .typing_output(&socket)
+            .and_then(|output| output.offer(revision, channel_id, team_id, root_id))
+    };
+    Ok(match accepted {
+        Some(sent) => sent.await.is_ok(),
+        None => false,
+    })
 }
 
 #[tauri::command]
@@ -285,11 +406,39 @@ struct WindowSink {
     owner: std::sync::Arc<Session>,
     observer: String,
     events: Channel<EventPacket>,
+    active_members: std::sync::Mutex<ActiveMembers>,
+}
+
+impl WindowSink {
+    fn audience_changed(&self, change: ChannelAudienceChange) -> Result<(), EventConnectionError> {
+        let packet = {
+            let mut window = self.owner.events.lock().unwrap();
+            if let Some(listener) = window.current(&self.observer)
+                && let Some(output) = listener.output.as_mut()
+            {
+                Some(EventPacket::Audience {
+                    generation: listener.generation,
+                    socket: output.socket.clone(),
+                    revision: output.invalidate(&change)?,
+                    change,
+                })
+            } else {
+                None
+            }
+        };
+        if let Some(packet) = packet {
+            self.events
+                .send(packet)
+                .map_err(|_| EventConnectionError::ConsumerUnavailable)?;
+        }
+        Ok(())
+    }
 }
 
 impl crate::realtime::EventConsumer for WindowSink {
     type Item = Address;
     const LIMIT: usize = 32;
+    const PROBE_RESUME: bool = true;
     fn connection_id(&self, id: Option<&str>) {
         let mut window = self.owner.events.lock().unwrap();
         let allowed = window.allowed;
@@ -299,6 +448,35 @@ impl crate::realtime::EventConsumer for WindowSink {
                 .map(str::to_owned);
         }
     }
+    fn socket(&self, typing: Option<&TypingSlot>) {
+        if typing.is_none() {
+            self.active_members.lock().unwrap().clear();
+        }
+        let packet = {
+            let mut window = self.owner.events.lock().unwrap();
+            let allowed = window.allowed;
+            let Some(listener) = window.current(&self.observer) else {
+                return;
+            };
+            listener.output = typing
+                .filter(|_| allowed && listener.foreground)
+                .map(|typing| EventOutput {
+                    socket: Uuid::new_v4().to_string(),
+                    typing: typing.clone(),
+                    generation: CancellationToken::new(),
+                    revision: 0,
+                    pending: None,
+                });
+            EventPacket::Socket {
+                generation: listener.generation,
+                socket: listener.output.as_ref().map(|output| output.socket.clone()),
+            }
+        };
+        let _ = self.events.send(packet);
+    }
+    fn suspend_typing(&self) -> Result<(), EventConnectionError> {
+        self.audience_changed(ChannelAudienceChange::ReadingPaused)
+    }
     fn project(
         &self,
         event: crate::realtime::ServerEvent,
@@ -307,8 +485,29 @@ impl crate::realtime::EventConsumer for WindowSink {
         if continuity == Continuity::ReplacedConnection {
             return Ok(Some(Address::Reconcile));
         }
-        if let Some(change) = OwnChannelMembership::project(&event, &self.account)? {
-            return Ok(Some(Address::Membership(change)));
+        if let Some(membership) = event
+            .channel_membership(&self.account)
+            .map_err(EventConnectionError::Protocol)?
+        {
+            self.audience_changed(ChannelAudienceChange::from(&membership))?;
+            return Ok(own_membership(membership).map(Address::Membership));
+        }
+        if let Some(team_id) = event
+            .departed_team(&self.account)
+            .map_err(EventConnectionError::Protocol)?
+        {
+            self.audience_changed(ChannelAudienceChange::TeamDeparture {
+                team_id: team_id.to_owned(),
+            })?;
+            return Ok(None);
+        }
+        if event
+            .guests_deactivated()
+            .map_err(EventConnectionError::Protocol)?
+        {
+            self.active_members.lock().unwrap().clear();
+            self.audience_changed(ChannelAudienceChange::ActiveMembersChanged)?;
+            return Ok(None);
         }
         if let Some(change) = event.own_draft_change(self.account.user_id())? {
             return Ok(Some(Address::Draft(change)));
@@ -316,8 +515,15 @@ impl crate::realtime::EventConsumer for WindowSink {
         if let Some(change) = event.own_scheduled_post_change(self.account.user_id())? {
             return Ok(Some(Address::ScheduledPost(change)));
         }
-        if let Some(change) = event.profile_picture_change(self.account.user_id())? {
-            return Ok(Some(Address::ProfilePicture(change)));
+        if let Some(user) = event.updated_user(self.account.user_id())? {
+            if let Some(active) = user.active()?
+                && self.active_members.lock().unwrap().record(user.id, active)
+            {
+                self.audience_changed(ChannelAudienceChange::ActiveMembersChanged)?;
+            }
+            return user
+                .picture_change()
+                .map(|change| change.map(Address::ProfilePicture));
         }
         if let Some(change) = event.post_reaction_address(self.account.user_id())? {
             return Ok(Some(Address::Reaction(change)));
@@ -326,7 +532,7 @@ impl crate::realtime::EventConsumer for WindowSink {
             .channel_post_change(self.account.user_id())
             .map(|change| change.map(Address::Post))
     }
-    async fn apply(&mut self, addresses: Vec<Address>) -> Result<(), EventConnectionError> {
+    async fn apply(&self, addresses: Vec<Address>) -> Result<(), EventConnectionError> {
         let mut addresses = addresses.into_iter().peekable();
         while let Some(address) = addresses.next() {
             let notice = match address {
@@ -402,6 +608,7 @@ pub(crate) async fn run_channel_observer<R: Runtime>(
         owner: owner.clone(),
         observer,
         events,
+        active_members: std::sync::Mutex::default(),
     };
     let run = async {
         let mut applied = owner.event_position.lock().await;
@@ -424,3 +631,6 @@ pub(crate) async fn run_channel_observer<R: Runtime>(
         }),
     }
 }
+
+#[cfg(test)]
+mod tests;

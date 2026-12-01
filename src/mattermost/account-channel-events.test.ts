@@ -43,9 +43,11 @@ test("offline cancels application and an earlier generation cannot acknowledge t
     }
     if (command === "close_channel_observer") stopped.resolve();
     if (command === "acknowledge_channel_notice") applied.resolve();
+    if (command === "send_channel_typing") return true;
   });
   const owner = new AbortController();
   const attempts: AbortSignal[] = [];
+  const audienceChanged = vi.fn();
   const apply = async (_notice: ChannelEventNotice, signal: AbortSignal) => {
     attempts.push(signal);
     if (attempts.length === 1) {
@@ -53,8 +55,9 @@ test("offline cancels application and an earlier generation cannot acknowledge t
       await released.promise;
     }
   };
-  const observe = accountChannelEvents(7);
-  const done = observe(apply, owner.signal);
+  const { observeChannelEvents: observe, sendTyping } = accountChannelEvents(7);
+  const socketChanged = vi.fn();
+  const done = observe(apply, owner.signal, socketChanged, audienceChanged);
   const send = await received.promise;
   const packet = {
     kind: "notice",
@@ -62,14 +65,57 @@ test("offline cancels application and an earlier generation cannot acknowledge t
     generation: 0,
     notice: { kind: "reconcile" },
   };
+  const channel = "a".repeat(26),
+    root = "b".repeat(26);
+  expect(await sendTyping(channel)).toBe(false);
+  send({ kind: "socket", generation: 0, socket: "first-physical-socket" });
+  expect(await sendTyping(channel)).toBe(true);
   send(packet);
   await started.promise;
+  const audience = {
+    kind: "audience",
+    generation: 0,
+    socket: "first-physical-socket",
+    revision: 1,
+    change: { kind: "membership", channelId: channel },
+  };
+  send(audience);
+  expect(audienceChanged.mock.calls).toEqual([
+    [{ kind: "membership", channelId: channel }],
+  ]);
+  expect(invoke).not.toHaveBeenCalledWith(
+    "acknowledge_channel_notice",
+    expect.anything(),
+  );
   online.mockReturnValue(false);
   window.dispatchEvent(new Event("offline"));
+  expect(await sendTyping(channel, root)).toBe(false);
   expect(attempts[0].aborted).toBe(true);
   online.mockReturnValue(true);
   window.dispatchEvent(new Event("online"));
+  send({ kind: "socket", generation: 0, socket: "late-old-socket" });
+  expect(await sendTyping(channel, root)).toBe(false);
+  send({ kind: "socket", generation: 2, socket: "second-physical-socket" });
+  expect(await sendTyping(channel, root)).toBe(true);
   send(packet);
+  send(audience);
+  send({ ...audience, generation: 2 });
+  expect(audienceChanged).toHaveBeenCalledTimes(1);
+  send({
+    ...audience,
+    generation: 2,
+    socket: "second-physical-socket",
+    change: { kind: "membership", channelId: channel, own: "left" },
+  });
+  expect(audienceChanged).toHaveBeenLastCalledWith({
+    kind: "membership",
+    channelId: channel,
+    own: "left",
+  });
+  send({ ...audience, generation: 2, socket: "second-physical-socket" });
+  expect(audienceChanged).toHaveBeenCalledTimes(2);
+  const direct = "d".repeat(26);
+  expect(await sendTyping(direct, root, null)).toBe(true);
   send({ ...packet, receipt: "new", generation: 2 });
   send({ kind: "cancel", receipt: "old" });
   released.resolve();
@@ -88,6 +134,52 @@ test("offline cancels application and an earlier generation cannot acknowledge t
   ]);
   owner.abort();
   await done;
+  expect(socketChanged.mock.calls).toEqual([
+    ["first-physical-socket"],
+    [null],
+    ["second-physical-socket"],
+    [null],
+  ]);
+  expect(await sendTyping(channel, root)).toBe(false);
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([cmd]) => cmd === "send_channel_typing"),
+  ).toEqual([
+    [
+      "send_channel_typing",
+      {
+        rid: 7,
+        socket: "first-physical-socket",
+        revision: 0,
+        channelId: channel,
+        teamId: null,
+        rootId: null,
+      },
+    ],
+    [
+      "send_channel_typing",
+      {
+        rid: 7,
+        socket: "second-physical-socket",
+        revision: 0,
+        channelId: channel,
+        teamId: null,
+        rootId: root,
+      },
+    ],
+    [
+      "send_channel_typing",
+      {
+        rid: 7,
+        socket: "second-physical-socket",
+        revision: 1,
+        channelId: direct,
+        teamId: null,
+        rootId: root,
+      },
+    ],
+  ]);
   expect(invoke).toHaveBeenCalledWith("close_channel_observer", {
     rid: 7,
     observer: "observer",
@@ -110,7 +202,7 @@ test("remount waits for a cancelled native preparation to release its subscripti
   });
   const first = new AbortController(),
     second = new AbortController();
-  const observe = accountChannelEvents(8);
+  const { observeChannelEvents: observe } = accountChannelEvents(8);
   const a = observe(async () => undefined, first.signal);
   first.abort();
   const b = observe(async () => undefined, second.signal);
@@ -131,4 +223,95 @@ test("remount waits for a cancelled native preparation to release its subscripti
     "run_channel_observer",
     "close_channel_observer",
   ]);
+});
+
+test("ordered subscribers receive the same receipts with or without early audience observation", async () => {
+  const receivers = new Map<number, (packet: unknown) => void>();
+  const streams = new Map<number, ReturnType<typeof deferred<void>>>();
+  const acknowledged = new Map<number, ReturnType<typeof deferred<void>>>();
+  for (const rid of [7, 8]) {
+    streams.set(rid, deferred());
+    acknowledged.set(rid, deferred());
+  }
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const { rid, events } = args as {
+      rid: number;
+      events?: { onmessage: (packet: unknown) => void };
+    };
+    if (command === "prepare_channel_observer") return `${rid}`;
+    if (command === "run_channel_observer" && events) {
+      receivers.set(rid, events.onmessage);
+      return streams.get(rid)?.promise;
+    }
+    if (command === "acknowledge_channel_notice")
+      acknowledged.get(rid)?.resolve();
+    if (command === "close_channel_observer") streams.get(rid)?.resolve();
+  });
+  const owner = new AbortController();
+  const onAudience = vi.fn();
+  const held = deferred<void>();
+  const ordinary: ChannelEventNotice[] = [];
+  const withAudience: ChannelEventNotice[] = [];
+  const normal = accountChannelEvents(7).observeChannelEvents(
+    async (notice) => {
+      ordinary.push(notice);
+      await held.promise;
+    },
+    owner.signal,
+  );
+  const optedIn = accountChannelEvents(8).observeChannelEvents(
+    async (notice) => {
+      withAudience.push(notice);
+      await held.promise;
+    },
+    owner.signal,
+    undefined,
+    onAudience,
+  );
+  try {
+    await vi.waitFor(() => expect(receivers.size).toBe(2));
+    const channelId = "a".repeat(26);
+    const posts = { kind: "posts", changes: [] };
+    for (const [rid, receive] of receivers) {
+      receive({ kind: "socket", generation: 0, socket: `${rid}` });
+      receive({
+        kind: "notice",
+        generation: 0,
+        receipt: "post",
+        notice: posts,
+      });
+    }
+    await vi.waitFor(() => {
+      expect(ordinary).toEqual([posts]);
+      expect(withAudience).toEqual([posts]);
+    });
+    const changes = [
+      { kind: "readingPaused" },
+      { kind: "membership", channelId, own: "left" },
+      { kind: "activeMembersChanged" },
+    ];
+    for (const [rid, receive] of receivers)
+      for (const [index, change] of changes.entries())
+        receive({
+          kind: "audience",
+          generation: 0,
+          socket: `${rid}`,
+          revision: index + 1,
+          change,
+        });
+    expect(onAudience.mock.calls).toEqual(changes.map((change) => [change]));
+    expect(invoke).not.toHaveBeenCalledWith(
+      "acknowledge_channel_notice",
+      expect.anything(),
+    );
+    held.resolve();
+    await Promise.all([...acknowledged.values()].map(({ promise }) => promise));
+    expect(ordinary).toEqual([posts]);
+    expect(withAudience).toEqual([posts]);
+    expect(onAudience).toHaveBeenCalledTimes(3);
+  } finally {
+    held.resolve();
+    owner.abort();
+    await Promise.all([normal, optedIn]);
+  }
 });
