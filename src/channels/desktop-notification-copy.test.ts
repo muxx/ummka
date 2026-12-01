@@ -221,6 +221,53 @@ test.each<{
     body: "@author: Intro",
   },
   {
+    caseName: "two blank lines separate a table at the previous list indent",
+    message: "- Intro\n\n\n  Status | Owner\n  --- | ---\n  Blocked | Ada",
+    body: "@author: Intro",
+  },
+  {
+    caseName: "two blank lines separate a table with the same bullet",
+    message: "- Intro\n\n\n- Status | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: Intro",
+  },
+  {
+    caseName: "one blank line keeps the same bullet in the previous list",
+    message: "- Intro\n\n- Status | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: Intro Status | Owner --- | --- Blocked | Ada",
+  },
+  {
+    caseName: "an unmarked list bullet keeps its lazy quote context",
+    message: "> - Intro\n- Status | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: Intro Status | Owner --- | --- Blocked | Ada",
+  },
+  {
+    caseName: "a blank line ends the quote before a standalone table",
+    message: "> - Intro\n\n- Status | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: Intro",
+  },
+  {
+    caseName: "a definition ends the lazy quote before the next table",
+    message:
+      "> - Intro\n[ref]: /example\n- Status | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: Intro",
+  },
+  {
+    caseName:
+      "spaces keep the continuation in a list across blank-looking lines",
+    message: "- Intro\n  \n  \n  Status | Owner\n  --- | ---\n  Blocked | Ada",
+    body: "@author: Intro Status | Owner --- | --- Blocked | Ada",
+  },
+  {
+    caseName: "a bullet without the separator is prose",
+    message: "-\nStatus | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: - Status | Owner --- | --- Blocked | Ada",
+  },
+  {
+    caseName: "the next line belongs to a list item with an empty first line",
+    message: "- \nStatus | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: Status | Owner --- | --- Blocked | Ada",
+  },
+  {
     caseName: "tab in a table delimiter",
     message: "Status | Owner\n---\t| ---\nReady | Ada",
     body: "@author posted a message",

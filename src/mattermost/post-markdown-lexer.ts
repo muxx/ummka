@@ -63,6 +63,10 @@ function tableHeader(source: string, boundary: TableBoundary) {
 }
 
 const webAppListBullet = /^( *)(?:[*+-]|\d+\.) +/u;
+const webAppQuoteLine = /^ *>[^\n]+/u;
+const webAppDefinitionLabel = /^ *\[/u;
+const webAppDefinitionDestination =
+  /^\]: *<?(?:\w*?:(?:\/\/)?|\/|#)[^\s>]+>?(?: +["(][^\n]+[")])? *(?:\n+|$)/u;
 // The pinned WebApps recognize numbered list boundaries from any value.
 const paragraph = Lexer.rules.block.normal.paragraph;
 const notificationParagraph = new RegExp(
@@ -92,7 +96,60 @@ class PostTokenizer extends Tokenizer {
     this.projection = projection;
   }
 
+  override blockquote(source: string): Tokens.Blockquote | undefined {
+    if (this.projection === "channels") return super.blockquote(source);
+    const opening = webAppQuoteLine.exec(source);
+    if (!opening) return;
+    // The pinned WebApps keep every contiguous line in the quote, including
+    // lazy list lines, until an unmarked blank line or link definition.
+    let end = opening[0].length;
+    let labelEnd = -1;
+    let validDestination = false;
+    while (
+      source[end] === "\n" &&
+      source[end + 1] &&
+      source[end + 1] !== "\n"
+    ) {
+      const next = end + 1;
+      const newline = source.indexOf("\n", next);
+      const lineEnd = newline < 0 ? source.length : newline;
+      const label = webAppDefinitionLabel.exec(source.slice(next, lineEnd));
+      if (label) {
+        const start = next + label[0].length;
+        // A label can wrap. Reuse its first closing bracket for later candidates.
+        if (labelEnd < start) {
+          const closing = source.indexOf("]", start);
+          labelEnd = closing < 0 ? source.length : closing;
+          validDestination =
+            closing >= 0 &&
+            webAppDefinitionDestination.test(source.slice(closing));
+        }
+        if (validDestination && labelEnd > start) break;
+      }
+      end = lineEnd;
+    }
+    while (source[end] === "\n") end++;
+    const raw = source.slice(0, end);
+    const text = raw.replace(/^ *> ?/gmu, "");
+    const { state } = this.lexer;
+    const { inBlockquote, top } = state;
+    state.inBlockquote = true;
+    try {
+      return {
+        type: "blockquote",
+        raw,
+        text,
+        tokens: this.lexer.blockTokens(text),
+      };
+    } finally {
+      state.top = top;
+      state.inBlockquote = inBlockquote;
+    }
+  }
+
   override list(source: string): Tokens.List | undefined {
+    if (this.projection === "notification" && !webAppListBullet.test(source))
+      return;
     const firstItem = this.rules.block.list.exec(source);
     if (!firstItem) return;
     const previous = this.inList;
@@ -114,11 +171,21 @@ class PostTokenizer extends Tokenizer {
     const rules = this.rules.other;
     let indent = listContentIndent(firstItem);
     let oneLine = true;
+    let emptyLines = 0;
     let newline = source.indexOf("\n");
     while (newline !== -1) {
       const offset = newline + 1;
       if (offset >= source.length) break;
       const rest = source.slice(offset);
+      if (this.projection === "notification") {
+        if (rest[0] === "\n") {
+          emptyLines++;
+          newline = offset;
+          continue;
+        }
+        if (emptyLines >= 2) return source.slice(0, offset);
+        emptyLines = 0;
+      }
       // Match the current Marked list's boundaries before looking for a lazy tail.
       if (
         rules.hrRegex(indent).test(rest) ||
@@ -160,6 +227,9 @@ class PostTokenizer extends Tokenizer {
       // A loose list owns indented continuations after one blank line. The
       // WebApp also keeps different bullet styles in one list.
       if (source.startsWith(" ")) return;
+      const blankLine =
+        gap && gap.raw.indexOf("\n") !== gap.raw.lastIndexOf("\n");
+      if (!blankLine && previous.items.at(-1)?.text === "") return;
       const bullet = webAppListBullet.exec(source);
       const previousBullet = webAppListBullet.exec(previous.raw);
       if (
