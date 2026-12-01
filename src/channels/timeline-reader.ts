@@ -10,7 +10,6 @@ import {
 } from "./prepare-focused-conversation.ts";
 import { readCommittedTimeline } from "./timeline-reprojection.ts";
 import {
-  isReadingVisible,
   isTimelineAtEnd,
   type ReadingPosition,
   readingPosition,
@@ -274,9 +273,7 @@ export function createTimelineReader(
       isTimelineAtEnd(pane);
     const scope = { channelId, collapsedThreads };
     const previousLatest =
-      !target && !isReadingVisible(pane) && state.page?.newer.kind === "end"
-        ? state.page
-        : undefined;
+      !target && state.page?.newer.kind === "end" ? state.page : undefined;
     try {
       let read = before;
       let result = await readCommittedTimeline(

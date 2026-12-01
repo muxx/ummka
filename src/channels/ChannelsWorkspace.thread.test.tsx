@@ -5024,7 +5024,7 @@ test("a reopened inbox thread follows only its mounted end after resuming", asyn
   }
 });
 
-test("a tall latest channel retains its visible tail across signed updates while minimized", async () => {
+test("a tall latest channel retains its signed tail during and after minimization", async () => {
   const visibility = vi.spyOn(document, "visibilityState", "get");
   visibility.mockReturnValue("visible");
   const { account, deliver } = liveWorkspace();
@@ -5038,6 +5038,7 @@ test("a tall latest channel retains its visible tail across signed updates while
   });
   const visible = Array.from({ length: 35 }, (_, i) => post(i));
   const newcomers = [post(35), post(36)];
+  const afterRestore = post(37);
   const stored = [...visible];
   let incoming: LocalPost | undefined;
   const edge = (anchor: LocalPost | undefined) =>
@@ -5099,7 +5100,7 @@ test("a tall latest channel retains its visible tail across signed updates while
         get: () =>
           840 +
           24 *
-            newcomers.filter(({ id }) =>
+            [...newcomers, afterRestore].filter(({ id }) =>
               pane.querySelector(`[data-post-id="${id}"]`),
             ).length,
       },
@@ -5112,17 +5113,61 @@ test("a tall latest channel retains its visible tail across signed updates while
     expect(pane.hasAttribute("data-reading-end")).toBe(true);
     visibility.mockReturnValue("hidden");
     fireEvent(document, new Event("visibilitychange"));
-    for (const peer of newcomers) {
-      incoming = peer;
-      await deliver({ ...liveRoot, postId: peer.id });
+    const renderedTail: LocalPost[] = [];
+    function expectTail() {
       expect(pane.hasAttribute("data-reading-end")).toBe(true);
-      expect(screen.queryByText(peer.message)).not.toBeNull();
       for (const original of visible)
         expect(pane.querySelector(`[data-post-id="${original.id}"]`)).toBe(
           rows.get(original.id),
         );
+      for (const peer of renderedTail)
+        expect(screen.queryByText(peer.message)).not.toBeNull();
       expect(pane.scrollTop).toBe(0);
     }
+    for (const peer of newcomers) {
+      incoming = peer;
+      await deliver({ ...liveRoot, postId: peer.id });
+      renderedTail.push(peer);
+      expectTail();
+    }
+    visibility.mockReturnValue("visible");
+    fireEvent(document, new Event("visibilitychange"));
+    const edited = {
+      ...visible[0],
+      updateAt: 900,
+      message: "First visible row edited after restore",
+    };
+    account.applyChannelPostEvents.mockImplementationOnce(
+      async (channelId, changes, signal) => {
+        expect(channelId).toBe(general);
+        expect(changes).toEqual([
+          {
+            kind: "edited",
+            channelId: general,
+            postId: edited.id,
+            rootId: null,
+          },
+        ]);
+        stored[0] = edited;
+        const applied = [{ ...edited, kind: "save" as const }];
+        account.notifyChannelHistoryChanged(general, signal, applied);
+        return { result: { kind: "applied" }, changes: applied };
+      },
+    );
+    await deliver({
+      kind: "edited",
+      channelId: general,
+      postId: edited.id,
+      rootId: null,
+    });
+    expect(screen.getByText(edited.message).closest("article")).toBe(
+      rows.get(edited.id),
+    );
+    expectTail();
+    incoming = afterRestore;
+    await deliver({ ...liveRoot, postId: afterRestore.id });
+    renderedTail.push(afterRestore);
+    expectTail();
   } finally {
     visibility.mockRestore();
   }
