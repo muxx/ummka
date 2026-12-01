@@ -14,7 +14,7 @@ check-contract:
 generate-bindings:
 	sh scripts/check-contract.sh --write-bindings
 
-.check-tools/installed: scripts/install-check-tools.sh
+.check-tools/installed: scripts/install-check-tools.sh scripts/contract/download-verified.sh
 	sh scripts/install-check-tools.sh
 	touch $@
 
