@@ -58,7 +58,7 @@ test("preserves block hierarchy, list numbering, tasks and the distinct code blo
           loose: false,
           items: [
             {
-              checked: null,
+              taskMarker: null,
               blocks: [
                 paragraph(text("one")),
                 {
@@ -66,13 +66,13 @@ test("preserves block hierarchy, list numbering, tasks and the distinct code blo
                   start: null,
                   loose: false,
                   items: [
-                    { checked: true, blocks: [paragraph(text("done"))] },
-                    { checked: false, blocks: [paragraph(text("next"))] },
+                    { taskMarker: "[x]", blocks: [paragraph(text("done"))] },
+                    { taskMarker: "[ ]", blocks: [paragraph(text("next"))] },
                   ],
                 },
               ],
             },
-            { checked: null, blocks: [paragraph(text("two"))] },
+            { taskMarker: null, blocks: [paragraph(text("two"))] },
           ],
         },
       ],
@@ -269,8 +269,14 @@ test("lexes once per projection and skips parsing outgoing text without a mentio
   composerPostMentions(message);
   expect(lex).toHaveBeenCalledExactlyOnceWith(message);
   lex.mockClear();
-  doc(message);
-  expect(lex).toHaveBeenCalledExactlyOnceWith(message);
+  const post = { message };
+  const display = publishedPostDocument(post);
+  expect(lex).toHaveBeenCalledExactlyOnceWith(message, "channels");
+  lex.mockClear();
+  publishedPostDocument(post, "notification");
+  expect(lex).toHaveBeenCalledExactlyOnceWith(message, "notification");
+  expect(publishedPostDocument(post)).toBe(display);
+  expect(lex).toHaveBeenCalledTimes(1);
 });
 
 test.each([
@@ -407,6 +413,59 @@ test("keeps authored headings when the delimiter row is shorter, and accepts an 
   expect(doc("~~~\n| a | b |\n| - | - |\n~~~")[0]).toMatchObject({
     kind: "codeBlock",
   });
+});
+
+test("an unindented table follows a list while indented content stays in the item", () => {
+  const table = "One | Two\n--- | ---\nleft | right";
+  expect(doc(`- Intro\n${table}`)).toMatchObject([
+    { kind: "list", items: [{ blocks: [paragraph(text("Intro"))] }] },
+    { kind: "table", rows: [[[text("left")], [text("right")]]] },
+  ]);
+  expect(doc(`- Intro\n\n${table.replace(/^/gmu, "  ")}`)).toMatchObject([
+    {
+      kind: "list",
+      items: [
+        {
+          blocks: [
+            paragraph(text("Intro")),
+            { kind: "table", rows: [[[text("left")], [text("right")]]] },
+          ],
+        },
+      ],
+    },
+  ]);
+});
+
+test("table boundaries leave the surrounding paragraph and GFM blocks intact", () => {
+  const table = "| One | Two |\n| --- | --- |\n| left | right |";
+  const source = [
+    "Deployment status:",
+    table,
+    "- [x] Reviewed",
+    "",
+    "> Short quotation",
+    "",
+    "```text",
+    "release status",
+    "```",
+    "",
+    "https://example.test/release",
+  ].join("\n");
+  expect(doc(source)).toMatchObject([
+    { kind: "paragraph" },
+    { kind: "list", items: [{ taskMarker: "[x]" }] },
+    { kind: "quote" },
+    { kind: "codeBlock", text: "release status" },
+    paragraph({
+      kind: "linkLabel",
+      target: { kind: "web", href: "https://example.test/release" },
+    }),
+  ]);
+  expect(doc(`Deployment status:\n\n${table}\nafter`)).toMatchObject([
+    paragraph(text("Deployment status:")),
+    { kind: "table", rows: [[[text("left")], [text("right")]]] },
+    paragraph(text("after")),
+  ]);
 });
 
 test("distinguishes escaped and structural pipes in a long row without changing following prose", () => {
