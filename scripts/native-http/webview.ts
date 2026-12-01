@@ -159,6 +159,8 @@ export function webviewServers(
     "schedule-attempt-ack-refresh",
     "schedule-attempt-overlapping-put",
     "schedule-attempt-overlapping-catalog",
+    "schedule-attempt-stale-directory",
+    "schedule-attempt-stale-standalone",
     "synced-draft-user-abort",
     "synced-draft-owner-close",
     "synced-draft-storage-race",
