@@ -148,13 +148,13 @@ function createChannelAudience(account: Account) {
       readingPaused = false;
       for (const [id, reading] of readings) {
         reading.confirmed = undefined;
+        // Socket loss closes typing, while REST may still supply the header.
+        if (next === null) continue;
         reading.request?.abort();
         reading.request = undefined;
-        if (next !== null) {
-          if (!resumedReading && reading.value.status === "denied")
-            publish(reading, loading);
-          invalidate(id);
-        }
+        if (!resumedReading && reading.value.status === "denied")
+          publish(reading, loading);
+        invalidate(id);
       }
     },
   };

@@ -304,6 +304,57 @@ test("a replacement socket confirms the count before a stalled old request settl
   }
 });
 
+test("a signed header read can finish after the socket closes while typing stays unavailable", async () => {
+  const { account, read, ready } = signedAccount();
+  const sessionIssue = vi.fn();
+  const audience = liveChannelAudience(account);
+  const { result, rerender } = renderHook(
+    ({ entered }) => {
+      useAccountPostObserver(account, sessionIssue);
+      return useLiveChannelAudience(
+        account,
+        entered ? other : null,
+        true,
+        team,
+        sessionIssue,
+      );
+    },
+    { initialProps: { entered: false } },
+  );
+  const [, , socket] = await ready;
+  await act(async () => socket?.("first"));
+  const header = deferred<number>();
+  const reconnect = deferred<number>();
+  read
+    .mockReturnValueOnce(header.promise)
+    .mockReturnValueOnce(reconnect.promise);
+  rerender({ entered: true });
+  expect(read.mock.calls.map(([id]) => id)).toEqual([other]);
+  const firstSignal = read.mock.lastCall?.[1];
+  try {
+    await act(async () => socket?.(null));
+    expect(firstSignal?.aborted).toBe(false);
+    expect(audience.confirmed(other)).toBeUndefined();
+    expect(result.current.value).toEqual({ status: "loading" });
+    await act(async () => header.resolve(2));
+    expect(result.current.value).toEqual({ status: "ready", value: 2 });
+    expect(audience.confirmed(other)).toBeUndefined();
+    expect(read).toHaveBeenCalledTimes(1);
+    await act(async () => socket?.("replacement"));
+    expect(result.current.value).toEqual({ status: "ready", value: 2 });
+    expect(audience.confirmed(other)).toBeUndefined();
+    expect(read.mock.calls.map(([id]) => id)).toEqual([other, other]);
+    await act(async () => reconnect.resolve(3));
+    expect(result.current.value).toEqual({ status: "ready", value: 3 });
+    expect(audience.confirmed(other)).toBe(3);
+  } finally {
+    await act(async () => {
+      header.resolve(2);
+      reconnect.resolve(3);
+    });
+  }
+});
+
 test("a conversation opened between sockets gets a fresh count without waiting for the disconnected read", async () => {
   const { account, read, ready } = signedAccount();
   const sessionIssue = vi.fn();
