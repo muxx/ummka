@@ -524,6 +524,12 @@ export async function launchWebview(
           if (backKeys.length) console.log(backKeys.slice(-4).join("\n"));
         }
       }
+      if (result[1] === "FAIL") {
+        checkWebviewFailure(
+          output,
+          `Android WebView check failed while waiting for ${expected} ${progress()}.`,
+        );
+      }
       assert.equal(result[1], expected, `${progress()}\n${output}`);
       assert(
         !viewerRun || browserFinished,
