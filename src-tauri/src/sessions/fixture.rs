@@ -52,7 +52,8 @@ impl CredentialStore for Arc<TestVault> {
         use std::sync::atomic::Ordering::SeqCst;
         self.reads.fetch_add(1, SeqCst);
         let existing = self.rows.lock().unwrap().get(a).cloned();
-        if let Some((started, release)) = self.read_gate.lock().unwrap().take() {
+        let gate = self.read_gate.lock().unwrap().take();
+        if let Some((started, release)) = gate {
             started.send(()).unwrap();
             release.recv().unwrap();
         }

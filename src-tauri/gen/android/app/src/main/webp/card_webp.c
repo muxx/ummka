@@ -188,7 +188,7 @@ static int render(int fd, int32_t max_width, int32_t max_height, int transform, 
     return result;
 }
 
-JNIEXPORT jint JNICALL Java_io_github_muxx_ummka_dev_CardWebp_render(
+JNIEXPORT jint JNICALL Java_muxx_ummka_CardWebp_render(
         JNIEnv *env, jclass owner, jint fd, jint max_width, jint max_height, jint transform, jint output) {
     (void)env;
     (void)owner;

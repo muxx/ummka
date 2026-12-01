@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 static VAULT: OnceLock<Global<JObject<'static>>> = OnceLock::new();
 
-#[jni_mangle("io.github.muxx.ummka.dev.UmmkaApplication")]
+#[jni_mangle("muxx.ummka.UmmkaApplication")]
 pub fn initialize_session_vault<'local>(
     mut env: EnvUnowned<'local>,
     _: JObject<'local>,

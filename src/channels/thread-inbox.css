@@ -94,7 +94,7 @@
   width: 100%;
   min-width: 0;
   gap: 5px;
-  padding: 12px 20px 12px 24px;
+  padding: 12px 20px 12px 15px;
   text-align: start;
 }
 .inbox-entry:not([aria-current="true"]):hover {
@@ -106,6 +106,24 @@
   align-items: baseline;
   gap: 8px;
   min-width: 0;
+}
+.inbox-row-heading {
+  display: grid;
+  grid-template:
+    "author indicator time" / minmax(0, 1fr)
+    minmax(16px, max-content) max-content;
+}
+.inbox-row-heading::before {
+  /* Reserve the cap's actual text width, including after marking the row read. */
+  content: "99+";
+  grid-area: indicator;
+  visibility: hidden;
+  padding-inline: 2px;
+  line-height: 0;
+  pointer-events: none;
+}
+.inbox-row-heading strong {
+  grid-area: author;
 }
 .inbox-row-heading strong,
 .inbox-channel {
@@ -127,7 +145,7 @@
   max-block-size: 2lh;
 }
 .inbox-row-heading time {
-  margin-inline-start: auto;
+  grid-area: time;
   white-space: nowrap;
 }
 .inbox-channel,
@@ -200,12 +218,10 @@
   grid-column: 1 / -1;
 }
 .inbox-row-indicator {
-  position: absolute;
-  inset-inline-start: 0;
-  top: 12px;
+  grid-area: indicator;
   display: grid;
-  width: 24px;
-  height: 20px;
+  grid-template-columns: minmax(0, 1fr);
+  align-self: center;
   place-items: center;
 }
 .inbox-mention-count,
@@ -216,19 +232,30 @@
 .inbox-unread-dot {
   width: 8px;
   height: 8px;
+  justify-self: end;
+  margin-inline-end: 4px;
 }
 .inbox-mention-count {
-  width: 16px;
-  height: 16px;
+  justify-self: end;
+  box-sizing: border-box;
+  --mention-line: max(16px, 1.25em);
+  min-width: var(--mention-line);
+  width: max-content;
+  padding-inline: 2px;
+  border-radius: 999px;
   color: var(--canvas);
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 16px;
+  font-size: 0.625rem;
+  line-height: var(--mention-line);
   text-align: center;
+}
+.inbox-mention-count,
+.inbox-row-heading::before {
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
-.inbox-mention-count[data-over] {
-  font-size: 8px;
+.inbox-mention-count[data-over],
+.inbox-row-heading::before {
+  font-size: 0.5rem;
 }
 .inbox-replies .timeline-participants:empty {
   display: none;
@@ -320,7 +347,7 @@
   }
   .inbox-entry {
     grid-template-columns: 18px minmax(0, 1fr);
-    padding: 12px 39px 12px 24px;
+    padding-inline-end: 39px;
     gap: 4px 6px;
   }
   .inbox-author {

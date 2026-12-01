@@ -59,6 +59,10 @@ import {
 } from "./CollectionChannelMenu.tsx";
 import { CollectionResultSteps } from "./CollectionResultSteps.tsx";
 import {
+  CollectionReturnBar,
+  CollectionReturnButton,
+} from "./CollectionReturnBar.tsx";
+import {
   type CollectionReadingPlace,
   collectionReadingPlace,
 } from "./CollectionScroll.tsx";
@@ -1811,18 +1815,37 @@ export function ChannelsWorkspace({
     )
       policy.retry();
   }
-  const error = (kind: string) =>
-    kind === "forbidden"
-      ? text.forbidden
-      : kind === "storage"
-        ? text.storage
-        : kind === "network"
-          ? text.network
-          : null;
-  const directoryIssue = error(status);
-  const policyIssue =
-    error(policy.server.status) ||
-    (policy.userReadFailed ? text.storage : null);
+  const errorKind = (kind: string) =>
+    kind === "unconfirmed"
+      ? "network"
+      : kind === "forbidden" || kind === "storage" || kind === "network"
+        ? kind
+        : null;
+  const error = (kind: string) => {
+    const reason = errorKind(kind);
+    return reason ? text[reason] : null;
+  };
+  const directoryProblem = errorKind(status);
+  const directoryIssue = directoryProblem && text[directoryProblem];
+  const policyStatus = policy.server.status;
+  const policyProblem =
+    policyStatus === "forbidden"
+      ? "forbidden"
+      : policy.userReadFailed
+        ? "storage"
+        : errorKind(policyStatus);
+  const policyIssue = policyProblem && text[policyProblem];
+  const retryBoth =
+    directoryProblem !== null && directoryProblem === policyProblem;
+  function retryDirectory() {
+    directory.retry();
+    if (retryBoth) policy.retry();
+  }
+  const missingPolicy =
+    policyStatus === "ready" || policyStatus === "offline"
+      ? text.noPolicy
+      : text.policy;
+  const policyFeedback = policyIssue ?? (!settings ? missingPolicy : null);
   function hiddenPreference(room: typeof channel | undefined) {
     if (!settings || !room) return false;
     if (room.kind === "G") return !settings.groupShown[room.id];
@@ -2139,13 +2162,7 @@ export function ChannelsWorkspace({
       unavailable:
         directoryIssue ||
         policyIssue ||
-        (!snapshot
-          ? online
-            ? text.loading
-            : text.noCache
-          : online
-            ? text.policy
-            : text.noPolicy),
+        (snapshot ? missingPolicy : online ? text.loading : text.noCache),
     },
     chooseKnownConversation,
     (id, signal, origin) => {
@@ -2247,17 +2264,18 @@ export function ChannelsWorkspace({
           <span className="panel-navigation__label">{directoryTitle}</span>
         </button>
       </div>
-      {directoryIssue && notice(directoryIssue, directory.retry, true)}
+      {directoryIssue && notice(directoryIssue, retryDirectory, true)}
       {status === "offline" && notice(snapshot ? text.offline : text.noCache)}
       {!snapshot &&
         (status === "loading" || status === "refreshing") &&
         notice(text.loading)}
       {snapshot && !snapshot.data.channels.length && notice(text.empty)}
-      {snapshot &&
+      {!retryBoth &&
+        snapshot &&
         snapshot.data.channels.length > 0 &&
-        !settings &&
+        policyFeedback &&
         notice(
-          policyIssue ?? (online ? text.policy : text.noPolicy),
+          policyFeedback,
           policyIssue ? policy.retry : undefined,
           !!policyIssue,
         )}
@@ -4053,9 +4071,7 @@ export function ChannelsWorkspace({
   const savedLinkReturn = readingSource && readingReturn?.saved;
   const readingInThread = readingShown && Boolean(panePost);
   const savedLinkButton = savedLinkReturn && (
-    <button
-      type="button"
-      className="collection-step-back"
+    <CollectionReturnButton
       onClick={(event) => {
         if (
           savedLinkReturn.source.teamId === team.id &&
@@ -4067,7 +4083,7 @@ export function ChannelsWorkspace({
       }}
     >
       {collectionLabels.savedBack}
-    </button>
+    </CollectionReturnButton>
   );
   const readingBar = readingShown && !statusInCollection && (
     <PublishedReadingReturn
@@ -4083,13 +4099,13 @@ export function ChannelsWorkspace({
   );
   const readingMainBar =
     readingInThread && !compact && savedLinkButton ? (
-      <div className="collection-result-steps">
+      <CollectionReturnBar>
         <span className="collection-step-source" aria-hidden="true">
           <CollectionMark kind="all" />
           <span>{collectionLabels.saved}</span>
         </span>
         {savedLinkButton}
-      </div>
+      </CollectionReturnBar>
     ) : null;
   const content = (
     <div
@@ -4579,25 +4595,19 @@ export function ChannelsWorkspace({
         threadReturn={readingInThread ? readingBar : undefined}
         resultReturn={
           draftSection?.kind === "editor" ? (
-            !compact && (
-              <button
-                type="button"
-                className="search-return"
-                onClick={returnToDrafts}
-              >
+            <CollectionReturnBar className="collection-result-steps--wide">
+              <CollectionReturnButton onClick={returnToDrafts}>
                 {draftsText.back}
-              </button>
-            )
+              </CollectionReturnButton>
+            </CollectionReturnBar>
           ) : fileDestination && chosen ? (
-            <button
-              type="button"
-              className="search-return"
-              onClick={() => returnToFiles(chosen)}
-            >
-              {language === "ru"
-                ? "Назад к файлам канала"
-                : "Back to channel files"}
-            </button>
+            <CollectionReturnBar>
+              <CollectionReturnButton onClick={() => returnToFiles(chosen)}>
+                {language === "ru"
+                  ? "Назад к файлам канала"
+                  : "Back to channel files"}
+              </CollectionReturnButton>
+            </CollectionReturnBar>
           ) : readingShown && !statusInCollection ? (
             readingInThread ? (
               readingMainBar
@@ -4670,13 +4680,11 @@ export function ChannelsWorkspace({
                   collectionOrigin &&
                   collectionDestination &&
                   (collectionDestination.kind === "pins" ? (
-                    <button
-                      type="button"
-                      className="search-return"
-                      onClick={returnToCollection}
-                    >
-                      {collectionLabels.pinsBack}
-                    </button>
+                    <CollectionReturnBar>
+                      <CollectionReturnButton onClick={returnToCollection}>
+                        {collectionLabels.pinsBack}
+                      </CollectionReturnButton>
+                    </CollectionReturnBar>
                   ) : (
                     <CollectionResultSteps
                       name={

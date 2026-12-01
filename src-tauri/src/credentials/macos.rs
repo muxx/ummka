@@ -27,7 +27,7 @@ impl MacCredentialStore {
         Self::at_keychain(Path::new(&path), application_id)
     }
 
-    #[cfg(any(feature = "webview-check", all(test, feature = "native-http-check")))]
+    #[cfg(any(feature = "webview-check", test))]
     pub(crate) fn at_keychain(path: &Path, application_id: &str) -> Result<Self, CredentialError> {
         let keychain = SecKeychain::open(path).map_err(|_| CredentialError::StorageUnavailable)?;
         Ok(Self {

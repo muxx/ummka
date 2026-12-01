@@ -23,6 +23,8 @@ Client-side Mattermost plugins are outside the project scope.
 
 ## Installation
 
+[Download for Android (ARM64, APK)](https://github.com/muxx/ummka/releases/latest/download/ummka-android-arm64.apk)
+
 [Build from source](docs/build-from-source.md)
 
 For browser sign-in on a self-hosted installation, allow the Ummka callback scheme in Mattermost. [Server setup](docs/server-setup.md)
