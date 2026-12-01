@@ -93,12 +93,7 @@ const UPSERT: &str = "INSERT INTO channel_profile(id, username, first_name, last
     is_bot=excluded.is_bot, is_guest=excluded.is_guest, remote_username=excluded.remote_username,
     name_observation=excluded.name_observation, time_zone=excluded.time_zone,
     bot_description=excluded.bot_description
-    WHERE excluded.update_at IS NOT NULL
-      AND (channel_profile.update_at IS NULL OR excluded.update_at > channel_profile.update_at)";
-// Use the established profile observation order for fields that can change within one server revision.
-const UPDATE_OBSERVED_FIELDS: &str =
-    "UPDATE channel_profile SET first_name=?3,last_name=?4,name_observation=?5,time_zone=?6,bot_description=?7
-    WHERE id=?1 AND update_at=?2 AND (name_observation IS NULL OR name_observation < ?5)";
+    WHERE excluded.name_observation IS NOT NULL";
 
 impl ChannelProfile {
     fn valid(&self) -> bool {
@@ -146,7 +141,7 @@ fn deny_observation(tx: &Transaction<'_>, id: &str, order: i64) -> rusqlite::Res
     })?;
     let mut result = ProfileCommit::default();
     result.record_visibility(id, granted, denied);
-    if granted > order {
+    if granted > denied {
         result.profiles.extend(
             tx.query_row(BY_ID, [id], ChannelProfile::from_row)
                 .optional()?,
@@ -199,7 +194,6 @@ impl AccountHistory {
         }
         self.write(|tx| {
             let mut insert = tx.prepare_cached(UPSERT)?;
-            let mut update_observed = tx.prepare_cached(UPDATE_OBSERVED_FIELDS)?;
             let mut by_id = tx.prepare_cached(BY_ID)?;
             let mut visibility = tx.prepare_cached(VISIBILITY)?;
             let mut grant = tx.prepare_cached(GRANT)?;
@@ -209,82 +203,48 @@ impl AccountHistory {
             };
             for mut profile in rows {
                 let order = profile.update_at.map(|_| load.order);
-                let (granted, denied): (i64, i64) = visibility
+                let (mut granted, denied): (i64, i64) = visibility
                     .query_row([&profile.id], |row| Ok((row.get(0)?, row.get(1)?)))
                     .optional()?
                     .unwrap_or_default();
-                if load.order <= denied || (order.is_none() && denied > granted) {
-                    observed.record_visibility(&profile.id, granted, denied);
-                    if let Some(current) = by_id
-                        .query_row([&profile.id], ChannelProfile::from_row)
-                        .optional()?
-                    {
-                        observed.profiles.push(current);
-                    }
-                    continue;
-                }
-                // A signed full observation confirms visibility independently of update_at.
-                if let Some(order) = order {
+                // A full answer owns every field and the alias only when its
+                // request started after both decisions already recorded here.
+                let can_write = match order {
+                    Some(order) => order > granted.max(denied),
+                    None => granted == 0 && denied == 0,
+                };
+                let written = can_write
+                    && insert.execute(params![
+                        profile.id,
+                        profile.username,
+                        profile.first_name,
+                        profile.last_name,
+                        profile.nickname,
+                        profile.position,
+                        profile.update_at,
+                        profile.delete_at,
+                        profile.last_picture_update,
+                        profile.is_bot,
+                        profile.is_guest,
+                        profile.remote_username,
+                        order,
+                        profile.time_zone,
+                        profile.bot_description,
+                    ])? != 0;
+                if written && let Some(order) = order {
                     grant.execute(params![profile.id, order])?;
+                    granted = order;
                 }
-                observed.record_visibility(
-                    &profile.id,
-                    granted.max(order.unwrap_or_default()),
-                    denied,
-                );
-                let inserted = insert.execute(params![
-                    profile.id,
-                    profile.username,
-                    profile.first_name,
-                    profile.last_name,
-                    profile.nickname,
-                    profile.position,
-                    profile.update_at,
-                    profile.delete_at,
-                    profile.last_picture_update,
-                    profile.is_bot,
-                    profile.is_guest,
-                    profile.remote_username,
-                    order,
-                    profile.time_zone,
-                    profile.bot_description,
-                ])?;
-                profile.name_observation = None;
-                if let (Some(revision), Some(order)) = (profile.update_at, order) {
-                    if inserted != 0
-                        || update_observed.execute(params![
-                            profile.id,
-                            revision,
-                            profile.first_name,
-                            profile.last_name,
-                            order,
-                            profile.time_zone,
-                            profile.bot_description,
-                        ])? != 0
-                    {
-                        profile.name_observation = Some(order.to_string());
-                    } else {
-                        let accepted = by_id.query_row([&profile.id], ChannelProfile::from_row)?;
-                        if accepted.update_at == Some(revision) {
-                            profile.first_name = accepted.first_name;
-                            profile.last_name = accepted.last_name;
-                            profile.time_zone = accepted.time_zone;
-                            profile.bot_description = accepted.bot_description;
-                            profile.name_observation = accepted.name_observation;
-                        } else {
-                            profile = accepted;
-                        }
-                    }
-                } else if inserted == 0 {
-                    // Partial rows still carry their live identity, but cannot replace
-                    // a confirmed bot description with an older or absent field.
-                    let accepted = by_id.query_row([&profile.id], ChannelProfile::from_row)?;
-                    profile.bot_description = accepted.bot_description;
-                    if profile.bot_description.is_some() {
-                        profile.is_bot = accepted.is_bot;
-                    }
+                observed.record_visibility(&profile.id, granted, denied);
+                if written {
+                    profile.name_observation = order.map(|value| value.to_string());
+                    observed.profiles.push(profile);
+                } else if let Some(current) = by_id
+                    .query_row([&profile.id], ChannelProfile::from_row)
+                    .optional()?
+                {
+                    observed.profiles.push(current);
                 }
-                observed.profiles.push(profile);
             }
             Ok(observed)
         })

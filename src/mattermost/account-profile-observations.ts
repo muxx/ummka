@@ -38,49 +38,25 @@ type Entry = {
   source: Source;
   verifiedBy: WeakSet<object>;
   grantedThrough: bigint;
+  deniedThrough: bigint;
 };
+type Refusal = { profile: null; deniedThrough: bigint };
 
-function strictlyNewer(first: ChannelProfile, second: ChannelProfile) {
-  return (
-    first.updateAt !== null &&
-    second.updateAt !== null &&
-    first.updateAt > second.updateAt
-  );
-}
-
-function withLatestObservedFields(row: ChannelProfile, other: ChannelProfile) {
-  if (
-    row.updateAt === null ||
-    row.updateAt !== other.updateAt ||
-    other.nameObservation === undefined ||
-    BigInt(row.nameObservation ?? "0") >= BigInt(other.nameObservation)
-  )
-    return row;
-  const { firstName, lastName, timeZone, botDescription, nameObservation } =
-    other;
-  return {
-    ...row,
-    firstName,
-    lastName,
-    timeZone,
-    botDescription,
-    nameObservation,
-  };
+function wholeProfileOrder(profile: ChannelProfile | undefined) {
+  return BigInt(profile?.nameObservation ?? "0");
 }
 
 function canReplaceWithSaved(
-  prior: Entry | null | undefined,
+  prior: Entry | undefined,
   candidate: ChannelProfile | undefined,
   crossed: boolean | undefined,
 ) {
-  // An exact signed profile also confirms which fields this account can see.
-  if (prior?.source === "exact") return false;
   if (!candidate || !prior) return !crossed;
-  if (strictlyNewer(candidate, prior.profile)) return true;
+  if (wholeProfileOrder(candidate) > prior.grantedThrough) return true;
   return (
     !crossed &&
-    prior.source !== "server" &&
-    !strictlyNewer(prior.profile, candidate) &&
+    prior.source === "saved" &&
+    prior.grantedThrough === 0n &&
     !(candidate.updateAt === null && prior.profile.updateAt !== null)
   );
 }
@@ -97,8 +73,7 @@ function eligibleProfiles(ids: readonly string[] | null) {
 }
 
 export function createWarmAuthorProfiles() {
-  // Null records a server omission or refusal. A saved row cannot replace it.
-  const rows = new Map<string, Entry | null>();
+  const rows = new Map<string, Entry | Refusal>();
   const active = new Map<object, ReadonlySet<string>>();
   const listeners = new Set<() => void>();
   const reads = new Set<{
@@ -129,6 +104,14 @@ export function createWarmAuthorProfiles() {
     return true;
   }
 
+  function observed(id: string) {
+    const entry = rows.get(id);
+    return entry?.profile &&
+      (entry.grantedThrough > 0n || entry.source !== "saved")
+      ? entry.profile
+      : null;
+  }
+
   return {
     isClosed: () => closed,
     knows: (id: string) => rows.has(id),
@@ -154,8 +137,9 @@ export function createWarmAuthorProfiles() {
           seen = revision;
           const next = new Map<string, ChannelProfile | null>();
           for (const id of ids) {
-            const entry = closed ? null : rows.get(id);
-            if (entry !== undefined) next.set(id, entry?.profile ?? null);
+            const entry = rows.get(id);
+            if (closed || entry !== undefined)
+              next.set(id, entry?.profile ?? null);
           }
           if (
             next.size !== selected.size ||
@@ -166,12 +150,14 @@ export function createWarmAuthorProfiles() {
         return selected;
       };
     },
+    observed,
     confirmed(id: string) {
-      const entry = rows.get(id);
-      return entry && entry.source !== "saved" ? entry.profile : null;
+      const profile = observed(id);
+      return profile?.updateAt == null ? null : profile;
     },
     verified(id: string, receipt: object) {
-      return rows.get(id)?.verifiedBy.has(receipt) === true;
+      const entry = rows.get(id);
+      return !!entry?.profile && entry.verifiedBy.has(receipt);
     },
     begin(ids: readonly string[] | null) {
       const pending = {
@@ -217,37 +203,61 @@ export function createWarmAuthorProfiles() {
           >();
           let replaced = false;
           for (const id of observed) {
-            const previous = rows.get(id);
-            if (source === "saved" && previous === null) continue;
+            const previousState = rows.get(id);
+            const previous = previousState?.profile ? previousState : undefined;
             const candidate = profile(id);
-            const denial = pending.deniedThrough.get(id);
+            const rememberedDenial = previousState?.deniedThrough ?? 0n;
+            const deliveredDenial = pending.deniedThrough.get(id) ?? 0n;
+            const denial =
+              rememberedDenial > deliveredDenial
+                ? rememberedDenial
+                : deliveredDenial;
             const committedGrant = granted.get(id);
-            const grant =
-              committedGrant ?? BigInt(candidate?.nameObservation ?? "0");
-            if (denial !== undefined && candidate && grant <= denial) continue;
+            const grant = wholeProfileOrder(candidate);
+            const previousGrant = previous?.grantedThrough ?? 0n;
+            const observedSource =
+              candidate &&
+              candidate.updateAt !== null &&
+              committedGrant !== undefined &&
+              grant === 0n
+                ? "saved"
+                : source;
             if (
-              denial !== undefined &&
+              source === "saved" &&
+              previousState?.profile === null &&
+              !denial
+            )
+              continue;
+            if (candidate && grant < previousGrant) continue;
+            if (denial > 0n && candidate && grant <= denial) continue;
+            if (
+              denial > 0n &&
               !candidate &&
               (source === "exact" || committedGrant !== undefined) &&
               previous &&
               previous.grantedThrough > denial
             )
               continue;
-            // A restored grant can arrive before the refusal's reply. Compare
-            // revisions only within the newly confirmed visibility interval.
+            if (
+              candidate &&
+              previous &&
+              grant > 0n &&
+              previousGrant === grant &&
+              (previous.source !== "saved" || observedSource === "saved")
+            ) {
+              if (receipt) previous.verifiedBy.add(receipt);
+              continue;
+            }
+            // A restored grant can arrive before the refusal's reply.
             const restored =
-              candidate !== undefined &&
-              committedGrant !== undefined &&
-              denial !== undefined &&
-              (previous?.grantedThrough ?? 0n) <= denial &&
-              pending.visible.has(id);
+              denial > 0n && grant > denial && previousGrant <= denial;
             const prior = restored ? undefined : previous;
             // A calling pane can attach its receipt to the result that the
             // account has already published, without publishing it again.
             if (receipt && candidate && prior?.profile === candidate)
               prior.verifiedBy.add(receipt);
             const lane =
-              source === "saved"
+              observedSource === "saved"
                 ? "saved"
                 : candidate?.updateAt === null
                   ? "partial"
@@ -256,84 +266,49 @@ export function createWarmAuthorProfiles() {
             // complete signed observation cleared the description or access.
             if (
               lane === "partial" &&
-              (prior === null || (prior && prior.profile.updateAt !== null))
+              (previousState?.profile === null ||
+                (prior && prior.profile.updateAt !== null))
             ) {
               if (receipt && pending.partial.has(id))
                 prior?.verifiedBy.add(receipt);
               continue;
             }
-            // An earlier complete request can contain a newer server revision.
-            // A confirmed denial ends that permission even if a later read restores it.
-            const newerSignedRevision =
-              lane === "server" &&
-              prior &&
-              candidate &&
-              pending.visible.has(id) &&
-              strictlyNewer(candidate, prior.profile);
             if (
-              (!pending[lane].has(id) && !newerSignedRevision && !restored) ||
-              (source === "saved" &&
+              (!pending[lane].has(id) && grant <= previousGrant && !restored) ||
+              (observedSource === "saved" &&
                 !canReplaceWithSaved(prior, candidate, pending.saved.get(id)))
-            ) {
-              if (
-                prior &&
-                candidate &&
-                prior.source !== "exact" &&
-                pending.visible.has(id)
-              ) {
-                // Same-version observed fields follow the device's dispatch
-                // order even when this particular view has a newer full row.
-                const profile = withLatestObservedFields(
-                  prior.profile,
-                  candidate,
-                );
-                if (profile !== prior.profile) {
-                  rows.set(id, { ...prior, profile });
-                  replaced = true;
-                }
-              }
+            )
               continue;
-            }
-            let next: Entry | null | undefined;
+            let next: Entry | Refusal | undefined;
             if (candidate) {
               const verifiedBy = prior?.verifiedBy ?? new WeakSet<object>();
-              const grantedThrough =
-                prior && prior.grantedThrough > grant
-                  ? prior.grantedThrough
-                  : grant;
-              next =
-                prior &&
-                (source !== "exact" || prior.source !== "saved") &&
-                strictlyNewer(prior.profile, candidate)
-                  ? prior
-                  : {
-                      profile:
-                        prior && source !== "exact"
-                          ? withLatestObservedFields(candidate, prior.profile)
-                          : candidate,
-                      source,
-                      verifiedBy,
-                      grantedThrough,
-                    };
-              if (next === prior && prior.grantedThrough !== grantedThrough)
-                prior.grantedThrough = grantedThrough;
+              next = {
+                profile: candidate,
+                source: observedSource,
+                verifiedBy,
+                grantedThrough: grant,
+                deniedThrough: denial,
+              };
               if (receipt) verifiedBy.add(receipt);
-            } else if (lane === "server") next = null;
+            } else if (lane === "server" || previousState?.profile === null)
+              next = { profile: null, deniedThrough: denial };
             rows.delete(id);
             if (next !== undefined) rows.set(id, next);
-            if (lane !== "saved" && next !== undefined && next !== previous) {
+            if (
+              next !== undefined &&
+              next.profile !== previousState?.profile &&
+              (lane !== "saved" || grant > 0n)
+            ) {
               for (const observer of profileObservers) {
                 if (restored)
                   observer.changed(id, next?.profile ?? null, denial);
                 else observer.changed(id, next?.profile ?? null);
               }
             }
-            replaced ||=
-              (next?.profile ?? next) !== (previous?.profile ?? previous);
+            replaced ||= next?.profile !== previousState?.profile;
             applied.set(id, { found: candidate !== undefined, lane });
           }
-          // Positive observations leave earlier reads eligible to supply a
-          // strictly newer version. A confirmed absence ends that eligibility.
+          // A complete response supersedes earlier unstamped projections.
           for (const earlier of reads) {
             if (earlier === pending) break;
             for (const [id, { found, lane }] of applied) {

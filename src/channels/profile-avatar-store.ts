@@ -32,6 +32,7 @@ type Entry = {
   visible: number;
   denied: boolean;
   restoredAfter?: bigint;
+  profileOrder?: bigint;
   attempted: boolean;
   request?: AbortController;
   image?: PreparedAvatar;
@@ -197,13 +198,24 @@ export function createProfileAvatarStore(
     version: number,
     confirmed: boolean,
     restoredAfter?: bigint,
+    profileOrder?: bigint,
   ) {
     if (entry.denied && !confirmed) return;
+    if (profileOrder !== undefined && profileOrder < (entry.profileOrder ?? 0n))
+      return;
+    const newProfile =
+      profileOrder !== undefined && profileOrder > (entry.profileOrder ?? 0n);
+    if (newProfile) entry.profileOrder = profileOrder;
     const restored =
       restoredAfter !== undefined &&
       restoredAfter > (entry.restoredAfter ?? 0n);
     if (!restored) {
-      if (entry.version !== version && !newer(version, entry.version)) return;
+      if (
+        !newProfile &&
+        entry.version !== version &&
+        !newer(version, entry.version)
+      )
+        return;
       if (version === entry.version && !(confirmed && entry.denied)) return;
     } else entry.restoredAfter = restoredAfter;
     drop(entry);
@@ -220,7 +232,13 @@ export function createProfileAvatarStore(
       BigInt(identity.nameObservation ?? "0") <= entry.restoredAfter
     )
       return;
-    accept(entry, pictureVersion(identity), false);
+    accept(
+      entry,
+      pictureVersion(identity),
+      false,
+      undefined,
+      BigInt(identity.nameObservation ?? "0"),
+    );
   }
 
   function close() {
@@ -309,7 +327,13 @@ export function createProfileAvatarStore(
     observe(identity: ProfileAvatarIdentity, restoredAfter?: bigint) {
       const entry = entries.get(identity.id);
       if (entry && !closed)
-        accept(entry, pictureVersion(identity), true, restoredAfter);
+        accept(
+          entry,
+          pictureVersion(identity),
+          true,
+          restoredAfter,
+          BigInt(identity.nameObservation ?? "0"),
+        );
     },
     pictureChanged(identity: ProfileAvatarIdentity) {
       const entry = entries.get(identity.id);

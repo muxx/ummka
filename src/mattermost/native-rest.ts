@@ -915,9 +915,8 @@ export async function openAccountRestConnection(
     fetchProfiles: () => Promise<ChannelProfile[]>,
   ) {
     const ids = "exactId" in scope ? [scope.exactId] : [...new Set(scope.ids)];
-    const publication = accountProfilesFor(accountLifetime.signal).begin(
-      ids.length ? ids : null,
-    );
+    const authors = accountProfilesFor(accountLifetime.signal);
+    const publication = authors.begin(ids.length ? ids : null);
     try {
       return await refreshNavigation(
         signal,
@@ -948,7 +947,10 @@ export async function openAccountRestConnection(
             (id) => accepted.get(id),
             "exactId" in scope ? "exact" : "server",
           );
-          return stored;
+          return stored.flatMap(({ id }) => {
+            const current = authors.observed(id);
+            return current ? [current] : [];
+          });
         },
         profileLoad.cancel,
       );

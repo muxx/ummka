@@ -79,7 +79,11 @@ export async function loadVisibleProfiles(
       });
       for (const profile of observed) {
         const previous = profiles.get(profile.id);
-        if (!previous || (profile.updateAt ?? 0) >= (previous.updateAt ?? 0))
+        if (
+          !previous ||
+          profile.updateAt !== null ||
+          previous.updateAt === null
+        )
           profiles.set(profile.id, profile);
       }
     }

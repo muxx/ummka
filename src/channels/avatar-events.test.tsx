@@ -71,13 +71,20 @@ test("signed picture delivery follows the open account and reconciles one batch 
       case "begin_channel_profile_load":
         return ++resource;
       case "store_channel_profiles": {
-        const { profiles } = args as { profiles: ChannelProfile[] };
+        const { load, profiles } = args as {
+          load: number;
+          profiles: ChannelProfile[];
+        };
+        const publication = String(load);
         return {
-          profiles,
+          profiles: profiles.map((profile) => ({
+            ...profile,
+            nameObservation: publication,
+          })),
           visibility: Object.fromEntries(
             profiles.map(({ id }) => [
               id,
-              { grantedThrough: "1", deniedThrough: "0" },
+              { grantedThrough: publication, deniedThrough: "0" },
             ]),
           ),
         };
