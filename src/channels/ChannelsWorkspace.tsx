@@ -94,7 +94,7 @@ import { draftCopy } from "./draft-copy.ts";
 import { EditTeamChannelDialog } from "./EditTeamChannelDialog.tsx";
 import { ComposerEmojiModal } from "./EmojiPaletteDialog.tsx";
 import { editTeamChannelCopy } from "./edit-team-channel-copy.ts";
-import { createLiveUnread } from "./live-unread.ts";
+import { adoptPostOrder, createLiveUnread } from "./live-unread.ts";
 import { MentionMark, MentionsPane, mentionCopy } from "./MentionsPane.tsx";
 import { OwnPostDeleteUpdates, OwnPostDialogs } from "./OwnPublishedPost.tsx";
 import { applyOpenChannelEvents } from "./open-channel-events.ts";
@@ -2796,7 +2796,8 @@ export function ChannelsWorkspace({
       const firstVisibleReply = replyAnchors.find(
         (row) => row.published && row.id !== activeReader?.rootId,
       )?.id;
-      const channelBefore = inbox.visible ? null : timeline.page;
+      const channelBefore = inbox.visible ? null : timeline.getSnapshot().page;
+      let channelBaseline = channelBefore;
       const threadBefore = activeReader?.getSnapshot();
       const reconcile = notice.kind === "reconcile";
       const addresses = notice.kind === "posts" ? notice.changes : [];
@@ -2813,10 +2814,11 @@ export function ChannelsWorkspace({
             (row.kind === "deleted" && row.postId === activeReader.rootId)),
       );
       function channelReading() {
-        if (!pane?.clientHeight || timeline.viewport.current !== pane)
-          return "inactive";
+        const viewport = timeline.viewport.current;
+        if (!viewport?.clientHeight) return "inactive";
         const latest = timeline.getSnapshot().page?.newer.kind === "end";
-        const distance = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+        const distance =
+          viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
         return latest && distance <= 2 ? "following" : "away";
       }
       const threadAtEnd = threadBefore?.down.status === "end";
@@ -2833,7 +2835,7 @@ export function ChannelsWorkspace({
       let threadPageCommitted = false;
       // The same history read that refreshes the open timeline provides the
       // author and timestamp. Only use commits from this delivery attempt.
-      const unwatch = channelBefore
+      const unwatch = !inbox.visible
         ? connection.subscribeToChannelHistory(
             eventChannel,
             (source, rows, tailOrder) => {
@@ -2853,13 +2855,18 @@ export function ChannelsWorkspace({
                 return row ? [row] : [];
               });
               for (const row of tail) committed.set(row.id, row);
+              adoptPostOrder(committed, tail);
+              // The initial local page can become visible while this signed
+              // read is held. Use its pre-commit window if dispatch had none.
+              channelBaseline ??= timeline.getSnapshot().page;
+              if (!channelBaseline) return;
               // The tail transaction can reach the reader before the rest of
               // this delivery finishes. Reserve its tail before the reader can
               // reach the end of that page and retire the pending IDs.
               channelUnread.record(
                 { kind: "signed-page", removed },
                 tail,
-                channelBefore.posts,
+                channelBaseline.posts,
                 userId,
                 channelReading(),
                 tailOrder !== undefined,
@@ -2879,15 +2886,15 @@ export function ChannelsWorkspace({
             firstVisibleReply,
             thread: activeReader,
             threadOnly: inbox.visible,
-            onThreadPage(before, received, latest, removed) {
+            onThreadPage(before, received, tail, removed) {
               threadPageCommitted = true;
               threadUnread.record(
                 reconcile ? { kind: "signed-page", removed } : threadChanges,
                 received,
                 before,
                 userId,
-                threadReading(latest),
-                latest,
+                threadReading(tail.canFollow),
+                tail.extendsKnownTail,
               );
             },
             onThreadDeleted(rootId) {
@@ -2958,13 +2965,13 @@ export function ChannelsWorkspace({
         unwatch?.();
       }
       signal.throwIfAborted();
-      if (!outcome && channelBefore && channelChanges.length)
+      if (!outcome && channelBaseline && channelChanges.length)
         channelUnread.record(
           channelChanges,
           [...committed.values()].sort(
             (first, second) => first.createAt - second.createAt,
           ),
-          channelBefore.posts,
+          channelBaseline.posts,
           userId,
           channelReading(),
           committed.size > 0,

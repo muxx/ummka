@@ -16,6 +16,38 @@ export type LiveUnread = ReturnType<typeof createLiveUnread>;
 type ReadingPosition = "away" | "following" | "inactive";
 type SignedPage = { kind: "signed-page"; removed?: readonly string[] };
 
+/** Update tie order only for IDs whose relative order this page confirms. */
+export function adoptPostOrder<T extends { createAt: number }>(
+  posts: Map<string, T>,
+  page: readonly TimedId[],
+) {
+  if (posts.size < 2 || page.length < 2) return;
+  const groups = new Map<number, Map<string, T>>();
+  for (const { id, createAt } of page) {
+    const post = posts.get(id);
+    if (!post || post.createAt !== createAt) continue;
+    const group = groups.get(createAt) ?? new Map<string, T>();
+    group.set(id, post);
+    groups.set(createAt, group);
+  }
+  const replacements = new Map(
+    [...groups].flatMap(([time, entries]) =>
+      entries.size > 1 ? [[time, entries.entries()] as const] : [],
+    ),
+  );
+  if (!replacements.size) return;
+  const ordered = Array.from(posts, ([id, post]): [string, T] => {
+    const group = groups.get(post.createAt);
+    if (group?.has(id)) {
+      const next = replacements.get(post.createAt)?.next().value;
+      if (next) return next;
+    }
+    return [id, post];
+  });
+  posts.clear();
+  for (const [id, post] of ordered) posts.set(id, post);
+}
+
 export function createLiveUnread() {
   let state = empty;
   let atEnd = true;
@@ -182,6 +214,7 @@ export function createLiveUnread() {
           episodePosts.set(id, { rootId, createAt });
         }
       }
+      adoptPostOrder(episodePosts, received);
       // A signed tail has now either reserved, followed, or skipped each row.
       // Older IDs no longer need membership once their timestamps precede it.
       if (signed && latest && readingAway) rememberLatest(received);
@@ -202,14 +235,21 @@ export function createLiveUnread() {
           fresh.set(id, post);
         }
         atEnd = false;
-        const ordered = [...episodePosts]
-          .filter(([id]) => boundary.has(id))
-          .sort(([, first], [, second]) => first.createAt - second.createAt);
+        changed = true;
+      }
+      if (atEnd || boundary.size < 2) {
+        if (changed) publish({ boundary, fresh });
+        return;
+      }
+      const ordered = [...episodePosts]
+        .filter(([id]) => boundary.has(id))
+        .sort(([, first], [, second]) => first.createAt - second.createAt);
+      const previous = state.boundary.keys();
+      if (changed || ordered.some(([id]) => previous.next().value !== id))
         publish({
           boundary: new Map(ordered),
           fresh: new Map(ordered.filter(([id]) => fresh.has(id))),
         });
-      } else if (changed) publish({ boundary, fresh });
     },
     readEnd() {
       finishReading();

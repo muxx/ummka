@@ -39,7 +39,7 @@ type ThreadPage = Awaited<ReturnType<Account["readThreadPage"]>>;
 export type ReplyPageObserver = (
   before: readonly LocalPost[],
   received: readonly LocalPost[],
-  latest: boolean,
+  tail: { extendsKnownTail: boolean; canFollow: boolean },
   removed: readonly string[],
 ) => void;
 type Scope = Pick<
@@ -658,7 +658,16 @@ export function openThreadReplyWindow(
     if (extendsEnd)
       cursors.down = reconcile ? (page.next ?? undefined) : undefined;
     if (!reconcile && !prior.length) cursors.up = page.next ?? undefined;
-    onPage?.(prior, received, wasLatest && extendsEnd, removed);
+    const extendsKnownTail = wasLatest && extendsEnd;
+    onPage?.(
+      prior,
+      received,
+      {
+        extendsKnownTail,
+        canFollow: extendsKnownTail && (!reconcile || !page.next),
+      },
+      removed,
+    );
     publish({
       ...state,
       savedAuthorsPrepared: true,
