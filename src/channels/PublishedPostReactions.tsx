@@ -823,12 +823,12 @@ function ReactionPeople({
     (row) => row.emojiName === name,
   );
   const authors = authorsFor(scope.account);
-  const known = rows
-    .flatMap((row) => {
-      if (authors.isDenied(row.userId)) return [];
-      const person = scope.participant(row.userId);
-      return person ? [{ id: row.userId, ...person }] : [];
-    })
+  const participants = rows
+    .map(({ userId: id }) => ({
+      id,
+      person: authors.isDenied(id) ? null : scope.participant(id),
+    }))
+    .filter(({ person }) => person !== undefined)
     .sort(
       (a, b) => Number(b.id === scope.userId) - Number(a.id === scope.userId),
     );
@@ -904,8 +904,7 @@ function ReactionPeople({
     returnTo.current = undefined;
     if (visit && name === visit.name) {
       const rows = Array.from(
-        dialog.current?.querySelectorAll<HTMLButtonElement>("[data-reactor]") ??
-          [],
+        dialog.current?.querySelectorAll<HTMLElement>("[data-reactor]") ?? [],
       );
       const target =
         rows.find((row) => row.dataset.reactor === visit.id) ??
@@ -1082,27 +1081,42 @@ function ReactionPeople({
           >
             <p className="post-reaction-current-name">:{name}:</p>
             <ul>
-              {known.map(({ id, name, username, initial, profile }, index) => (
-                <li key={id}>
-                  <button
-                    type="button"
-                    data-reactor={id}
-                    aria-label={username ? `${name} @${username}` : name}
-                    onClick={() => showProfile(id, index)}
-                  >
-                    <span className="timeline-avatar" aria-hidden="true">
-                      <ProfileAvatar profile={profile}>
-                        {firstGrapheme(initial ?? name)}
-                      </ProfileAvatar>
-                    </span>
-                    <span>
-                      <strong>{name}</strong>
-                      {username && <small>@{username}</small>}
-                    </span>
-                  </button>
-                </li>
-              ))}
-              {rows.length > known.length && (
+              {participants.map(({ id, person }, index) => {
+                if (!person)
+                  return (
+                    <li
+                      key={id}
+                      className="post-reaction-person-unavailable"
+                      data-reactor={id}
+                      tabIndex={-1}
+                    >
+                      <span className="timeline-avatar" aria-hidden="true" />
+                      <strong>{scope.text.unavailableProfile}</strong>
+                    </li>
+                  );
+                const { name, username, initial, profile } = person;
+                return (
+                  <li key={id}>
+                    <button
+                      type="button"
+                      data-reactor={id}
+                      aria-label={username ? `${name} @${username}` : name}
+                      onClick={() => showProfile(id, index)}
+                    >
+                      <span className="timeline-avatar" aria-hidden="true">
+                        <ProfileAvatar profile={profile}>
+                          {firstGrapheme(initial ?? name)}
+                        </ProfileAvatar>
+                      </span>
+                      <span>
+                        <strong>{name}</strong>
+                        {username && <small>@{username}</small>}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+              {rows.length > participants.length && (
                 <li>
                   <svg
                     aria-hidden="true"
@@ -1117,7 +1131,7 @@ function ReactionPeople({
                   </svg>
                   <span>
                     <strong>
-                      {scope.text.others(rows.length - known.length)}
+                      {scope.text.others(rows.length - participants.length)}
                     </strong>
                     <small>{scope.text.unknownProfiles}</small>
                   </span>

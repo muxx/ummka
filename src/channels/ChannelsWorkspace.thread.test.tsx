@@ -7922,6 +7922,9 @@ test.each([403, 404])(
       name: /^Reaction heart, 1/,
     });
     fireEvent.keyDown(counter, { key: "F10", shiftKey: true });
+    const roster = () =>
+      within(screen.getByRole("dialog", { name: "Reaction participants" }));
+    roster().getByRole("tabpanel").scrollTop = 117;
     fireEvent.click(
       await screen.findByRole("button", { name: "Cached name @known" }),
     );
@@ -7938,9 +7941,22 @@ test.each([403, 404])(
     expect(profile.queryByRole("button", { name: "Send message" })).toBeNull();
     expect(account.openRecipientConversation).not.toHaveBeenCalled();
     fireEvent.keyDown(window, { key: "Escape" });
+    const retained = roster().getByText("Profile unavailable").closest("li");
+    if (!retained) throw Error("Missing retained participant row");
+    expect(document.activeElement).toBe(retained);
+    expect(retained.tabIndex).toBe(-1);
+    expect(retained.querySelector("button, img")).toBeNull();
+    expect(roster().queryByText("@known")).toBeNull();
+    expect(roster().queryByText("Cached name")).toBeNull();
+    expect(roster().getByRole("tabpanel").scrollTop).toBe(117);
     expect(
-      screen.getByRole("dialog", { name: "Reaction participants" }),
-    ).toBeTruthy();
+      roster().getByRole("tab", { name: ":heart: (1)" }).ariaSelected,
+    ).toBe("true");
+    fireEvent.keyDown(retained, { key: "Enter" });
+    fireEvent.click(retained);
+    expect(account.refreshVisiblePerson).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.activeElement).toBe(counter);
   },
 );
 
