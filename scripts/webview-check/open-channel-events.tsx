@@ -221,7 +221,22 @@ export async function checkOpenChannelEvents(
                   { name: "Thread" },
                   options,
                 );
-                return replyField(pane, "typing");
+                return {
+                  reply: await replyField(pane, "typing"),
+                  async close() {
+                    fireEvent.click(
+                      within(pane).getByRole("button", {
+                        name: "Close thread",
+                      }),
+                    );
+                    await waitFor(() => {
+                      if (pane.isConnected || !draft.getClientRects().length)
+                        throw Error(
+                          "The channel did not return after closing the thread",
+                        );
+                    }, options);
+                  },
+                };
               },
               () => room.findByText("History loaded while typing", {}, options),
             );
@@ -640,7 +655,10 @@ async function checkComposerTyping(
   account: TeamWorkspace["connection"],
   draft: HTMLTextAreaElement,
   control: (step: string) => Promise<void>,
-  openThread: () => Promise<HTMLTextAreaElement>,
+  openThread: () => Promise<{
+    reply: HTMLTextAreaElement;
+    close: () => Promise<void>;
+  }>,
   historyArrived: () => Promise<HTMLElement>,
 ) {
   const audience = liveChannelAudience(account);
@@ -690,34 +708,38 @@ async function checkComposerTyping(
     });
   try {
     await control("typing-first-policy-arrived");
-    const reply = await openThread();
+    const firstThread = await openThread();
     edit(draft, "Channel edit while the first policy is held");
-    edit(reply, "Reply edit while the first policy is held");
+    edit(firstThread.reply, "Reply edit while the first policy is held");
     if (account.composerTyping.enabled())
       throw Error("The first signed socket still permits the bootstrap policy");
     await control("typing-first-policy-release");
     await policyIsDisabled("for the first queue");
     if (
       !draft.isConnected ||
-      !reply.isConnected ||
+      !firstThread.reply.isConnected ||
       draft.value !== "Channel edit while the first policy is held" ||
-      reply.value !== "Reply edit while the first policy is held"
+      firstThread.reply.value !== "Reply edit while the first policy is held"
     )
       throw Error("Confirming the first policy changed an editor draft");
     advance();
     edit(draft, "Channel edit after the first disabled policy");
-    edit(reply, "Reply edit after the first disabled policy");
+    edit(firstThread.reply, "Reply edit after the first disabled policy");
     await control("typing-first-policy-enable");
     await waitFor(() => {
       if (!account.composerTyping.enabled())
         throw Error("The signed event did not restore enabled typing");
     });
     await control("typing-first-policy-confirmed");
+    // On phones the thread hides the channel's virtualized timeline. The
+    // held-page assertion below belongs to the visible channel composer.
+    await firstThread.close();
     await audienceIs(2, "after the first policy explicitly allows typing");
     await control("typing-hold-posts");
     edit(draft, "An ordinary channel edit");
     await control("typing-main");
     await historyArrived();
+    const { reply } = await openThread();
     edit(reply, "Throttled across editors");
     advance();
     edit(reply, "An ordinary reply edit");
