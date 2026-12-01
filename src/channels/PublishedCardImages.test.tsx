@@ -220,6 +220,19 @@ test.each([
     gap: true,
   },
   {
+    scene: "the lower image still visible at the reading line",
+    firstTop: -450,
+    delta: 328,
+    precedingDelta: 0,
+    keepLower: true,
+  },
+  {
+    scene: "the image at the reading line disappears",
+    firstTop: -450,
+    delta: 656,
+    precedingDelta: 0,
+  },
+  {
     scene: "an earlier post also shrinks",
     firstTop: -340,
     delta: 388,
@@ -240,8 +253,16 @@ test.each([
     manualMove: true,
   },
 ])(
-  "preserves reading with simultaneous image removals and $scene",
-  async ({ firstTop, delta, precedingDelta, clamped, manualMove, gap }) => {
+  "preserves reading across image removals with $scene",
+  async ({
+    firstTop,
+    delta,
+    precedingDelta,
+    clamped,
+    manualMove,
+    gap,
+    keepLower,
+  }) => {
     vi.stubGlobal("CSS", { escape: (value: string) => value });
     const replies: ((value: null) => void)[] = [];
     const readFrame = vi.fn(
@@ -318,9 +339,16 @@ test.each([
     show(true);
     await waitFor(() => expect(readFrame).toHaveBeenCalledTimes(2));
     await act(async () => {
-      for (const answer of replies.reverse()) answer(null);
+      for (const answer of keepLower ? replies.slice(0, 1) : replies.reverse())
+        answer(null);
     });
-    expect(numberOfImages()).toBe(0);
+    expect(numberOfImages()).toBe(keepLower ? 1 : 0);
+    if (keepLower)
+      expect(
+        container.querySelector(
+          '[data-published-card="1"] .published-card-image',
+        ),
+      ).not.toBeNull();
     if (clamped) {
       expect(pane.scrollTop).toBeLessThan(start);
       fireEvent.scroll(pane);

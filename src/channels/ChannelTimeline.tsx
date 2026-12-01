@@ -133,7 +133,10 @@ type ScrollProps = {
   unread?: LiveUnread;
   jump?: ReactNode;
 };
-type ReadingFragment = { row: HTMLElement; node: HTMLElement; offset: number };
+type ReadingFragment = {
+  row: HTMLElement;
+  parts: { node: HTMLElement; offset: number }[];
+};
 type ReadingSnapshot = {
   place: TimelinePlace | null;
   fragment?: ReadingFragment;
@@ -279,7 +282,8 @@ class TimelineScroller extends Component<ScrollProps> {
       `[data-post-id="${CSS.escape(first.id)}"]`,
     );
     if (!row) return;
-    const top = pane.getBoundingClientRect().top;
+    const { top, bottom } = pane.getBoundingClientRect();
+    const parts: ReadingFragment["parts"] = [];
     let passedCard = false;
     for (const card of row.querySelectorAll("[data-published-card]")) {
       const bounds = card.getBoundingClientRect();
@@ -289,18 +293,17 @@ class TimelineScroller extends Component<ScrollProps> {
       }
       // Above the first card, keep the post's text. In a gap, keep the next card.
       if (bounds.top > top && !passedCard) return;
+      if (bounds.top >= bottom) break;
+      passedCard = true;
       for (const part of card.querySelectorAll<HTMLElement>(
         "[data-published-card-part]",
       )) {
         const bounds = part.getBoundingClientRect();
-        if (bounds.bottom <= top) continue;
-        if (part.dataset.publishedCardPart === "image") {
-          if (bounds.top <= top) return;
-          continue;
-        }
-        return { row, node: part, offset: bounds.top - top };
+        if (bounds.height && bounds.bottom > top && bounds.top < bottom)
+          parts.push({ node: part, offset: bounds.top - top });
       }
     }
+    if (parts.length) return { row, parts };
   }
 
   private measureReading(
@@ -507,9 +510,15 @@ class TimelineScroller extends Component<ScrollProps> {
         `[data-post-id="${CSS.escape(anchor.id)}"],[data-local-id="${CSS.escape(anchor.id)}"]`,
       );
       if (row) {
+        // A part may disappear or shrink past the line while the row survives.
+        // In that case preserve the next part that was actually in the viewport.
         const reading =
-          fragment?.row === row && row.contains(fragment.node)
-            ? fragment
+          fragment?.row === row
+            ? fragment.parts.find(
+                ({ node, offset }) =>
+                  row.contains(node) &&
+                  node.getBoundingClientRect().height > Math.max(0, -offset),
+              )
             : undefined;
         this.lastCorrection = restoreTimelineAnchor(
           pane,
