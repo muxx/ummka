@@ -101,6 +101,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
     holdTypingStats = false,
     typingEnabled = true;
   let releaseTypingStats: (() => void) | undefined;
+  let typingStep = "typing";
   let typingConfigReads = 0;
   let typingConfigReadsAtFirstSocket = 0;
   let configReadsBeforeChange = 0;
@@ -123,6 +124,14 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
   let holdUnreadOwn = false;
   let releaseUnreadOwn: (() => void) | undefined;
   const activeBase = () => (scenario === "background" ? backgroundBase : base);
+  function assertReplacementRefresh() {
+    const reads = typingConfigReads - configReadsBeforeChange;
+    assert.equal(
+      reads,
+      1,
+      `${typingStep}: expected exactly one GET config/client after replacing the WebSocket queue, observed ${reads} (total ${configReadsBeforeChange} -> ${typingConfigReads}, connection ${typingConnections}).`,
+    );
+  }
   function emit(
     kind: string,
     post: ReturnType<typeof row>,
@@ -302,6 +311,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
     async control(step: string | null, detail?: string | null) {
       if (!step?.startsWith("event-window-")) return false;
       const op = step.slice("event-window-".length);
+      if (op === "typing" || scenario === "typing") typingStep = op;
       if (scenario === "flat") console.log("Flat sequence:", op);
       if (scenario === "unread" && op !== "end")
         console.log(`Signed unread fixture: ${op}`);
@@ -645,7 +655,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         assert.deepEqual(typingActions, finalTypingActions);
         assert(
           typingReads >= 12 && typingReads <= 14,
-          `Unexpected signed statistics reads ${typingReads}`,
+          `${op}: expected 12–14 signed GET channels/:id/stats requests, observed ${typingReads} (connection ${typingConnections}).`,
         );
         console.log(
           "Signed composer typing verified",
@@ -758,14 +768,14 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
           () => Boolean(releaseTypingConfig),
           "A replacement hello did not start a signed policy refresh",
         );
-        assert.equal(typingConfigReads, configReadsBeforeChange + 1);
+        assertReplacementRefresh();
       } else if (op === "typing-lost-policy-release") {
         assert(releaseTypingConfig);
         assert.deepEqual(typingActions, [...finalTypingActions, ""]);
         releaseTypingConfig();
         releaseTypingConfig = undefined;
       } else if (op === "typing-lost-policy-confirmed") {
-        assert.equal(typingConfigReads, configReadsBeforeChange + 1);
+        assertReplacementRefresh();
         assert.deepEqual(typingActions, [...finalTypingActions, ""]);
         console.log(
           "Signed replacement queue verified one policy refresh and no typing",
@@ -1293,7 +1303,12 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         });
       if (path === "config/client") {
         assert.equal(req.method, "GET");
-        if (scenario === "typing") typingConfigReads++;
+        if (scenario === "typing") {
+          typingConfigReads++;
+          console.log(
+            `Signed typing GET config/client #${typingConfigReads} during ${typingStep} (connection ${typingConnections}, response ${holdTypingConfig ? "held" : "immediate"}).`,
+          );
+        }
         const config = {
           CollapsedThreads: collapsed ? "always_on" : "disabled",
           TeammateNameDisplay:
@@ -1318,6 +1333,9 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         assert.equal(req.method, "GET");
         assert.equal(url.search, "?exclude_files_count=true");
         typingReads++;
+        console.log(
+          `Signed typing GET channels/:id/stats #${typingReads} during ${typingStep} (connection ${typingConnections}).`,
+        );
         const snapshot = { channel_id: channel, member_count: typingMembers };
         if (holdTypingStats) {
           holdTypingStats = false;
