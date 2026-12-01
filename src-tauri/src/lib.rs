@@ -359,7 +359,9 @@ pub fn run() {
                             | "external-handoff"
                     ) || check_link_window
                 );
-                if check_link_window || scenario == "desktop-background" {
+                if check_link_window
+                    || matches!(scenario.as_str(), "desktop-background" | "thread-inbox")
+                {
                     // Background scheduling is part of restoring a real window.
                     main.background_throttling = None;
                 }

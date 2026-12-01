@@ -11,7 +11,7 @@ export async function readCommittedTimeline(
   scope: { channelId: string; collapsedThreads: boolean },
   position: ReadingPosition,
   signal: AbortSignal,
-  previousLatest?: LocalChannelWindow,
+  previous?: LocalChannelWindow,
 ): Promise<{ page: LocalChannelWindow | null; positionLost: boolean }> {
   if (position === "latest") {
     const page = await account.readChannelWindow({
@@ -24,14 +24,12 @@ export async function readCommittedTimeline(
   const half = channelPageSize / 2;
   for (const [index, postId] of position.entries()) {
     signal.throwIfAborted();
-    // Saved windows are newest first. Maintain their forward coverage while
-    // anchored at the previous view, and leave room for one incoming page.
-    const present = previousLatest?.posts.findIndex((row) => row.id === postId);
+    // Saved windows are newest first. Keep their mounted forward coverage
+    // even after an incoming page has reached the local window's limit.
+    const present = previous?.posts.findIndex((row) => row.id === postId) ?? -1;
     const visible = position.length - index - 1;
-    const forward =
-      present === undefined
-        ? visible
-        : Math.max(visible, present) + channelPageSize;
+    const incoming = previous?.newer.kind === "end" ? channelPageSize : 0;
+    const forward = Math.max(visible, present) + incoming;
     const newer = Math.min(
       localHistoryWindowLimit - 1,
       Math.max(half, forward),
