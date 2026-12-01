@@ -705,6 +705,7 @@ export async function openAccountRestConnection(
     commands,
     withAccountLifetime,
   );
+  const observeEvents = accountChannelEvents(rid);
   return {
     ...connection,
     lifetime: accountLifetime.signal,
@@ -733,7 +734,12 @@ export async function openAccountRestConnection(
         signal,
       );
     },
-    observeChannelEvents: accountChannelEvents(rid),
+    observeChannelEvents(
+      apply: Parameters<typeof observeEvents>[0],
+      signal: AbortSignal,
+    ) {
+      return readWhileOpen(() => observeEvents(apply, accountSignal(signal)));
+    },
     ...syncedDrafts,
     ...scheduledPosts,
     readScheduleAttempt: scheduleAttempts.readScheduleAttempt,
