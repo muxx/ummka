@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App.tsx";
 import { ChannelsWorkspace } from "../../src/channels/ChannelsWorkspace.tsx";
+import { liveChannelAudience } from "../../src/channels/live-channel-audience.ts";
 import {
   AccountTeamWindow,
   type TeamWorkspace,
@@ -20,7 +21,7 @@ import { checkDesktopBackground } from "./desktop-background.ts";
 import { openThreadFromMessageMenu } from "./published-post-actions.ts";
 import { withVisibleTestWindow } from "./visible-window.ts";
 
-function EmojiEventWorkspace({
+function ObservedEventWorkspace({
   workspace,
   reportConnection,
 }: {
@@ -78,7 +79,7 @@ export async function checkOpenChannelEvents(
     await withVisibleTestWindow(async () => {
       const modes = desktopBackgroundOnly
         ? ["background"]
-        : ["begin", "unread", "flat", "emoji"];
+        : ["begin", "unread", "flat", "emoji", "typing"];
       for (const mode of modes) {
         await control(mode);
         const host = document.createElement("div");
@@ -157,26 +158,26 @@ export async function checkOpenChannelEvents(
           }
         }
         try {
-          let emojiConnection: TeamWorkspace["connection"] | undefined;
-          const reportConnection = (
-            connection?: TeamWorkspace["connection"],
-          ) => {
-            emojiConnection = connection;
+          let connection: TeamWorkspace["connection"] | undefined;
+          const reportConnection = (next?: TeamWorkspace["connection"]) => {
+            connection = next;
           };
           flushSync(() =>
             root.render(
-              mode === "emoji" ? (
+              mode === "emoji" || mode === "typing" ? (
                 <AccountTeamWindow
                   serverUrl={base}
                   userId={"b".repeat(26)}
                   language="en"
                   threadReads={createThreadReadCoordination()}
                   onSessionEnded={() => {
-                    throw Error("Emoji fixture account unexpectedly ended");
+                    throw Error(
+                      "Live workspace fixture account unexpectedly ended",
+                    );
                   }}
                 >
                   {(workspace) => (
-                    <EmojiEventWorkspace
+                    <ObservedEventWorkspace
                       key={JSON.stringify([
                         workspace.connection.rid,
                         workspace.team.id,
@@ -193,10 +194,59 @@ export async function checkOpenChannelEvents(
           );
           const draft = await room.findByRole<HTMLTextAreaElement>(
             "textbox",
-            { name: "Message #Live room…" },
+            {
+              name:
+                mode === "typing"
+                  ? "Message #Typing room…"
+                  : "Message #Live room…",
+            },
             options,
           );
           await control("ready");
+          if (mode === "typing") {
+            if (!connection)
+              throw Error("The live editor did not open its signed account");
+            await checkComposerTyping(
+              connection,
+              draft,
+              control,
+              async () => {
+                const first = await room.findByText(
+                  "Channel with live typing",
+                  {},
+                  options,
+                );
+                const row = first.closest<HTMLElement>("article");
+                if (!row)
+                  throw Error("Expected the root in the visible conversation");
+                openThread(row);
+                const pane = await room.findByRole(
+                  "complementary",
+                  { name: "Thread" },
+                  options,
+                );
+                return {
+                  reply: await replyField(pane, "typing"),
+                  async close() {
+                    fireEvent.click(
+                      within(pane).getByRole("button", {
+                        name: "Close thread",
+                      }),
+                    );
+                    await waitFor(() => {
+                      if (pane.isConnected || !draft.getClientRects().length)
+                        throw Error(
+                          "The channel did not return after closing the thread",
+                        );
+                    }, options);
+                  },
+                };
+              },
+              (message) => room.findByText(message, {}, options),
+            );
+            await control("complete");
+            continue;
+          }
           if (mode === "background") {
             await checkDesktopBackground(host, draft, control);
             await control("complete");
@@ -270,11 +320,11 @@ export async function checkOpenChannelEvents(
               await assertImages(row, [":aurora_night:", ":aurora2:"]);
               if (visit === 0) {
                 await control("emoji-first-thread-rendered");
-                if (!emojiConnection) throw Error("Missing signed emoji owner");
+                if (!connection) throw Error("Missing signed emoji owner");
                 // Join the lookup started by the visible row before releasing
                 // its signed 404. A request arrival cannot prove it is cached.
                 const [id] = await Promise.all([
-                  emojiConnection.readPublishedCustomEmojiId("missing-aurora"),
+                  connection.readPublishedCustomEmojiId("missing-aurora"),
                   control("emoji-release-missing"),
                 ]);
                 if (id !== undefined)
@@ -606,6 +656,236 @@ export async function checkOpenChannelEvents(
   } finally {
     await forgetInstallation(base);
     if (previous.selected) await selectInstallation(previous.selected);
+  }
+}
+
+async function checkComposerTyping(
+  account: TeamWorkspace["connection"],
+  draft: HTMLTextAreaElement,
+  control: (step: string) => Promise<void>,
+  openThread: () => Promise<{
+    reply: HTMLTextAreaElement;
+    close: () => Promise<void>;
+  }>,
+  messageArrived: (message: string) => Promise<HTMLElement>,
+) {
+  const audience = liveChannelAudience(account);
+  const channelId = "typingroom0000000000000000";
+  const audienceIs = (count: number | undefined, phase: string) =>
+    waitFor(
+      () => {
+        if (audience.confirmed(channelId) !== count)
+          throw Error(
+            `Expected live audience ${count} ${phase}, received ${audience.confirmed(channelId)}; enabled=${account.composerTyping.enabled()}; visible=${document.visibilityState}`,
+          );
+      },
+      {
+        timeout: 5000,
+        onTimeout: (error) => new Error(error.message.split("\n")[0]),
+      },
+    );
+  const edit = (field: HTMLTextAreaElement, value: string) => {
+    if (!field.isConnected || field.readOnly)
+      throw Error("The normal composer is not editable");
+    fireEvent.input(field, { target: { value } });
+    if (field.value !== value)
+      throw Error("The editor did not accept the text");
+  };
+  const online = Object.getOwnPropertyDescriptor(navigator, "onLine");
+  const clock = Object.getOwnPropertyDescriptor(performance, "now");
+  let time = performance.now();
+  Object.defineProperty(performance, "now", {
+    configurable: true,
+    value: () => time,
+  });
+  const advance = () => {
+    time += 4000;
+  };
+  function setOnline(value: boolean) {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value });
+    window.dispatchEvent(new Event(value ? "online" : "offline"));
+  }
+  const policyIsDisabled = (phase: string) =>
+    waitFor(async () => {
+      const { server } = await account.readWorkspaceSettings();
+      if (
+        server?.nameFormat !== "full_name" ||
+        account.composerTyping.enabled()
+      )
+        throw Error(`The signed disabled policy was not stored ${phase}`);
+    });
+  try {
+    await control("typing-first-policy-arrived");
+    const firstThread = await openThread();
+    edit(draft, "Channel edit while the first policy is held");
+    edit(firstThread.reply, "Reply edit while the first policy is held");
+    if (account.composerTyping.enabled())
+      throw Error("The first signed socket still permits the bootstrap policy");
+    await control("typing-first-policy-release");
+    await policyIsDisabled("for the first queue");
+    if (
+      !draft.isConnected ||
+      !firstThread.reply.isConnected ||
+      draft.value !== "Channel edit while the first policy is held" ||
+      firstThread.reply.value !== "Reply edit while the first policy is held"
+    )
+      throw Error("Confirming the first policy changed an editor draft");
+    advance();
+    edit(draft, "Channel edit after the first disabled policy");
+    edit(firstThread.reply, "Reply edit after the first disabled policy");
+    await control("typing-first-policy-enable");
+    await waitFor(() => {
+      if (!account.composerTyping.enabled())
+        throw Error("The signed event did not restore enabled typing");
+    });
+    await control("typing-first-policy-confirmed");
+    // On phones the thread hides the channel's virtualized timeline. The
+    // held-page assertion below belongs to the visible channel composer.
+    await firstThread.close();
+    await audienceIs(2, "after the first policy explicitly allows typing");
+    await control("typing-hold-posts");
+    edit(draft, "An ordinary channel edit");
+    await control("typing-main");
+    await messageArrived("History loaded while typing");
+    const { reply } = await openThread();
+    edit(reply, "Throttled across editors");
+    advance();
+    edit(reply, "An ordinary reply edit");
+    await control("typing-thread");
+    advance();
+    await control("typing-hold-join-history");
+    await control("typing-join");
+    await audienceIs(undefined, "during stats refresh");
+    edit(reply, "New draft while stats arrive");
+    await control("typing-release");
+    await audienceIs(3, "at the limit");
+    edit(reply, "More users than allowed");
+    await control("typing-leave");
+    await audienceIs(2, "after peer left");
+    edit(reply, "Typing enabled for this audience again");
+    await control("typing-recovered");
+    advance();
+    await control("typing-hold-backlog-history");
+    await control("typing-backlog");
+    await audienceIs(undefined, "while the bounded event reader is blocked");
+    edit(reply, "Typing while history and the event queue are held");
+    await control("typing-backlog-release");
+    await audienceIs(3, "after the event reader catches up");
+    edit(reply, "Typing at the refreshed limit");
+    await control("typing-team-leave");
+    await audienceIs(2, "after the burst member left the team");
+    await control("typing-user-active");
+    await audienceIs(3, "after reactivation on the same socket");
+    edit(reply, "Typing at the reactivated member limit");
+    await control("typing-user-rename");
+    await control("typing-user-inactive");
+    await audienceIs(2, "after the member deactivated");
+    await control("typing-user-active");
+    await audienceIs(3, "before guest access is disabled");
+    await control("typing-guests-disabled");
+    await audienceIs(2, "after bulk guest deactivation");
+    edit(reply, "Typing after guests are deactivated");
+    await control("typing-active-recovered");
+    await control("typing-user-active-held");
+    await audienceIs(undefined, "during a held read after member reactivation");
+    advance();
+    edit(reply, "No typing while the obsolete statistics response is held");
+    await control("typing-user-inactive");
+    await audienceIs(2, "after replacing the held read on the same socket");
+    advance();
+    setOnline(false);
+    await control("paused");
+    edit(reply, "An offline edit");
+    setOnline(true);
+    await control("typing-online");
+    await audienceIs(2, "after reconnect");
+    await waitFor(
+      () => {
+        if (
+          !account.composerTyping.enabled() ||
+          document.visibilityState !== "visible"
+        )
+          throw Error(
+            "The reconnected editor has no visible, confirmed typing policy",
+          );
+      },
+      { timeout: 5000 },
+    );
+    if (String(reply.value) !== "An offline edit")
+      throw Error("Reconnect changed the reply draft");
+    advance();
+    edit(reply, "A fresh online edit");
+    await control("typing-final");
+    await control("typing-disable");
+    if (account.composerTyping.enabled())
+      throw Error("A held policy refresh still permits typing");
+    advance();
+    edit(draft, "Writing to the channel while policy is unconfirmed");
+    edit(reply, "Writing a reply while policy is unconfirmed");
+    await control("typing-disabled-release");
+    await policyIsDisabled("after the live configuration event");
+    await control("typing-enable");
+    await waitFor(() => {
+      if (!account.composerTyping.enabled())
+        throw Error("The signed event did not restore enabled typing");
+    });
+    await control("typing-policy-confirmed");
+    if (
+      String(draft.value) !==
+        "Writing to the channel while policy is unconfirmed" ||
+      String(reply.value) !== "Writing a reply while policy is unconfirmed"
+    )
+      throw Error("A policy refresh altered a composer draft");
+    advance();
+    edit(draft, "New channel edit after confirmed policy");
+    await control("typing-policy-edited");
+    // Keep an audience consumer mounted across the policy change. A phone
+    // normally unmounts the header count while the thread covers the channel.
+    const replayAudience = audience.view(channelId, true, "t".repeat(26));
+    const unsubscribe = replayAudience.subscribe(() => {});
+    try {
+      await control("typing-replay-prepare");
+      await control("typing-replay-held");
+      await messageArrived("Reply replayed before the typing-policy update");
+      await audienceIs(undefined, "during a same-queue replay before its pong");
+      await waitFor(() => {
+        const status = replayAudience.snapshot().status;
+        if (status !== "denied")
+          throw Error(
+            `The replayed team departure left audience status ${status} before pong`,
+          );
+      });
+    } finally {
+      unsubscribe();
+    }
+    advance();
+    edit(reply, "Reply edit while the signed replay is incomplete");
+    await control("typing-replay-release");
+    await policyIsDisabled("after the same-queue replay");
+    await control("typing-replay-enable");
+    await waitFor(() => {
+      if (!account.composerTyping.enabled())
+        throw Error("The replay test did not restore enabled typing");
+    });
+    await control("typing-lost-queue");
+    if (!navigator.onLine || account.composerTyping.enabled())
+      throw Error(
+        "Replacing a lost queue did not suspend typing while REST is online",
+      );
+    advance();
+    edit(draft, "Channel edit while the replacement policy is held");
+    edit(reply, "Reply edit while the replacement policy is held");
+    await control("typing-lost-policy-release");
+    await policyIsDisabled("for the replacement queue");
+    advance();
+    edit(draft, "Channel edit after the replacement policy was confirmed");
+    edit(reply, "Reply edit after the replacement policy was confirmed");
+    await control("typing-lost-policy-confirmed");
+  } finally {
+    if (online) Object.defineProperty(navigator, "onLine", online);
+    else Reflect.deleteProperty(navigator, "onLine");
+    if (clock) Object.defineProperty(performance, "now", clock);
+    else Reflect.deleteProperty(performance, "now");
   }
 }
 

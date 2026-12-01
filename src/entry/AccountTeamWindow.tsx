@@ -235,7 +235,11 @@ function AccountWindow({
   }, []);
   const selectedTeamId = directory?.selectedTeam;
   const eventAccount = selectedTeamId && !picker ? connection.current : null;
-  const events = useAccountPostObserver(eventAccount, sessionIssue);
+  const events = useAccountPostObserver(
+    eventAccount,
+    sessionIssue,
+    policy.retry,
+  );
   const { scheduledPosts } = events;
   const schedulingEnabled = policy.server.value?.scheduledPostsEnabled === true;
   useLayoutEffect(() => {

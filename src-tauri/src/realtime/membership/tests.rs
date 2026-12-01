@@ -210,3 +210,22 @@ fn malformed_or_contradictory_addresses_do_not_become_a_membership_change() {
         );
     }
 }
+
+#[test]
+fn a_team_departure_must_match_its_team_or_personal_route() {
+    for (subject, route_team, recipient, expected) in [
+        (PEER, TEAM, "", Ok(Some((TEAM, false)))),
+        (ME, "", ME, Ok(Some((TEAM, true)))),
+        (PEER, "", PEER, Ok(None)),
+        (PEER, "", ME, Err(StreamError::InvalidFrame)),
+        (PEER, CHANNEL, "", Err(StreamError::InvalidFrame)),
+        (PEER, "", "", Err(StreamError::InvalidFrame)),
+    ] {
+        let event = frame(
+            "leave_team",
+            json!({"user_id":subject,"team_id":TEAM}),
+            json!({"team_id":route_team,"user_id":recipient,"channel_id":""}),
+        );
+        assert_eq!(event.departed_team(&account()), expected);
+    }
+}

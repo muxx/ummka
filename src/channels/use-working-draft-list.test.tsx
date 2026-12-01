@@ -606,6 +606,23 @@ test("passive opening shares the fresh workspace installation policy; an explici
   expect(account.refresh.mock.calls[1]?.[2]?.installation).toBeUndefined();
 });
 
+test("confirming the same installation policy does not reopen the signed draft list", async () => {
+  const { account, state, change } = open();
+  await waitFor(() => expect(state()?.status).toBe("ready"));
+  expect(account.refresh).toHaveBeenCalledTimes(1);
+
+  change({ installation: undefined });
+  expect(account.refresh).toHaveBeenCalledTimes(1);
+  await act(async () => change({ installation: true }));
+  expect(account.refresh).toHaveBeenCalledTimes(1);
+
+  change({ installation: undefined });
+  expect(account.refresh).toHaveBeenCalledTimes(1);
+  await act(async () => change({ installation: false }));
+  expect(account.refresh).toHaveBeenCalledTimes(2);
+  expect(account.refresh.mock.calls[1]?.[2]?.installation).toBe(false);
+});
+
 function exactDraft(
   origin: "empty" | "local" | "server",
   version?: string,

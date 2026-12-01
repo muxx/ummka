@@ -51,6 +51,7 @@ import {
 } from "../mattermost/workspace-preferences.ts";
 import { ChannelsWorkspace } from "./ChannelsWorkspace.tsx";
 import { createChannelBookmarkWrites } from "./channel-bookmark-writes.ts";
+import { liveChannelAudience } from "./live-channel-audience.ts";
 import { emptyNavigationDrafts } from "./navigation-drafts.test-utils.ts";
 import { createScheduledPostList } from "./scheduled-post-list.ts";
 import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
@@ -176,6 +177,7 @@ function mount(
     quickReactions?: boolean | null;
     editWindowSeconds?: string;
     eventSlot?: { current: OpenEventTarget | null };
+    typing?: boolean;
     workingDrafts?: Pick<
       DraftFileOwner,
       "readWorkingDrafts" | "readWorkingDraft" | "adoptWorkingServerDraft"
@@ -335,6 +337,12 @@ function mount(
       matches: null,
     })),
     rid: 1,
+    composerTyping: {
+      enabled: () => options.typing === true,
+      signal: vi
+        .fn<Connection["composerTyping"]["signal"]>()
+        .mockResolvedValue(),
+    },
     readFollowedThreadTotals: vi
       .fn<Connection["readFollowedThreadTotals"]>()
       .mockResolvedValue({
@@ -356,7 +364,9 @@ function mount(
     readTeamSidebar: vi
       .fn()
       .mockResolvedValue({ selectedChannel: general, data }),
-    readChannelMemberCount: vi.fn().mockResolvedValue(7),
+    readChannelMemberCount: vi
+      .fn<Connection["readChannelMemberCount"]>()
+      .mockResolvedValue(options.typing ? 2 : 7),
     readManagedChannelCategories: vi.fn(async (teamId: string) => ({
       kind: "unavailable" as const,
       teamId,
@@ -584,6 +594,8 @@ function mount(
       retry: vi.fn(),
     },
   };
+  if (options.typing)
+    liveChannelAudience(workspace.connection).socketChanged("fixture");
   const context = {
     active: options.eventSlot ?? { current: null },
     retry: vi.fn(),
@@ -2720,6 +2732,59 @@ function unreadInbox(account: ReturnType<typeof mount>, direct = false) {
   }));
   return source;
 }
+
+test("only changed nonblank input signals typing at the address of the visible editor", async () => {
+  const account = mount(true, true, { typing: true });
+  const outsider = unreadInbox(account);
+  const send = account.composerTyping.signal;
+  const channelField = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #General…",
+  });
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.change(channelField, { target: { value: "  " } });
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.change(channelField, { target: { value: "Channel draft" } });
+  fireEvent.change(channelField, { target: { value: "Channel draft" } });
+  expect(send.mock.calls).toEqual([[{ channelId: general }, 2, team.id]]);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const replyField = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  expect(account.readChannelMemberCount.mock.calls.map(([id]) => id)).toEqual([
+    general,
+  ]);
+  fireEvent.change(replyField, { target: { value: "In the same channel" } });
+  expect(send).toHaveBeenLastCalledWith(
+    { channelId: general, rootId: root.id },
+    2,
+    team.id,
+  );
+  handleEscape();
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Review this build/ }),
+  );
+  const independent = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  await waitFor(() =>
+    expect(
+      account.readChannelMemberCount.mock.calls.map(([id]) => id),
+    ).toContain(design),
+  );
+  expect(send).toHaveBeenCalledTimes(2);
+  fireEvent.change(independent, { target: { value: "In the other channel" } });
+  expect(send).toHaveBeenLastCalledWith(
+    { channelId: design, rootId: outsider.id },
+    2,
+    team.id,
+  );
+  expect(
+    account.readChannelMemberCount.mock.calls.filter(([id]) => id === design),
+  ).toHaveLength(1);
+});
 
 test("thread selection motion belongs to the confirmed new window, with a static retained return", async () => {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1180);

@@ -41,6 +41,7 @@ import {
   feedbackForDraft,
 } from "./draft-action-feedback.ts";
 import { draftCopy } from "./draft-copy.ts";
+import { liveChannelAudience } from "./live-channel-audience.ts";
 import { openVisibleDraft, type VisibleDraft } from "./open-visible-draft.ts";
 import { PendingCommandActions } from "./PendingCommandActions.tsx";
 import {
@@ -49,6 +50,7 @@ import {
 } from "./use-composer-command-suggestions.tsx";
 import { useComposerTools } from "./use-composer-tools.ts";
 import { type DraftSendContext, useDraftSend } from "./use-draft-send.ts";
+import { useLiveChannelAudience } from "./use-live-channel-audience.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 import "./draft.css";
@@ -69,6 +71,7 @@ type FieldProps = {
   conversation: { name: string; direct: boolean };
   keys: SidebarPreferences["composerKeys"];
   online: boolean;
+  typing?: WorkspaceConnection;
   label: string;
   fieldRef: RefObject<HTMLTextAreaElement | null>;
   focusWhenReady?: boolean;
@@ -204,11 +207,20 @@ function DraftField({
     focusWhenReady = true,
     label,
     online = false,
+    typing,
     formattingKey = editor.location.rootId ? "comment" : "post",
     sendContext,
     conversation,
     keys,
   } = editing;
+  const typingTeam = sendContext?.post.team?.id ?? null;
+  useLiveChannelAudience(
+    typing,
+    online && typing?.composerTyping?.enabled() ? channelId : null,
+    online,
+    typingTeam,
+    sessionIssue,
+  );
   const inactiveField = useRef<HTMLTextAreaElement>(null);
   // Edit actions keep the writable ref. React clears it when the same node
   // becomes read-only, so a completion from the old editor loses ownership.
@@ -754,8 +766,22 @@ function DraftField({
               submit(decision.message);
           }}
           onChange={(event) => {
+            const { value, readOnly } = event.currentTarget;
+            const changed = value !== editor.getSnapshot().message;
             suggestions.type(event.currentTarget);
-            changeMessage(event.currentTarget.value);
+            changeMessage(value);
+            if (
+              typing?.composerTyping &&
+              online &&
+              !readOnly &&
+              changed &&
+              value.trim()
+            )
+              void typing.composerTyping.signal(
+                editor.location,
+                liveChannelAudience(typing).confirmed(channelId),
+                typingTeam,
+              );
           }}
           onSelect={(event) => suggestions.select(event.currentTarget)}
           onCompositionStart={(event) =>

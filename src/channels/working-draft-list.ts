@@ -43,6 +43,7 @@ export const loadingWorkingDrafts: Snapshot = {
 type OpenList = {
   scope: Scope;
   availability: Availability;
+  settledInstallation: Availability["installation"];
   value: Drafts | null;
   serverState?: Drafts["server"]["kind"];
   reading: boolean;
@@ -308,6 +309,7 @@ export function createWorkingDraftList(
       const list: OpenList = {
         scope,
         availability,
+        settledInstallation: availability.installation,
         value: null,
         reading: false,
         readNeeded: false,
@@ -361,14 +363,15 @@ export function createWorkingDraftList(
         else if (request?.list === list) request.controller.abort();
         publish(list);
       }
+      const installation = availability.installation;
       if (
-        previous.installation !== availability.installation &&
-        availability.installation !== undefined
+        installation !== undefined &&
+        installation !== list.settledInstallation
       ) {
-        if (availability.installation === false)
-          list.selection?.controller.abort();
+        list.settledInstallation = installation;
+        if (installation === false) list.selection?.controller.abort();
         list.refreshNeeded ??= "workspace";
-        if (availability.installation === null) publish(list);
+        if (installation === null) publish(list);
       }
       startRefresh();
     },
