@@ -358,3 +358,100 @@ test.each([
     ).toBe(expected);
   },
 );
+
+test.each([
+  ["backtick fence after prose", "Build notes\n```\n@me", false],
+  ["tilde fence with language after prose", "Build notes\n~~~text\n@me", false],
+  ["quote with a fence", "> Build notes\n> ```\n> @me", false],
+  ["list item with a fence", "- Build notes\n  ```\n  @me", false],
+  ["one more space prevents a fence", "Build notes\n    ```\n    @me", true],
+  [
+    "invalid backtick info is not a fence",
+    "Build notes\n```bad`info\n@me",
+    true,
+  ],
+  [
+    "prose after a closed fence still notifies",
+    "Build notes\n```\n@other\n```\n@me",
+    true,
+  ],
+  [
+    "independent reference after a table",
+    "Status | Owner\n--- | ---\n[r]: /jobs/@me",
+    false,
+  ],
+  [
+    "authored pipe in reference-like row",
+    "Status | Owner\n--- | ---\n[r]: /jobs|@me",
+    true,
+  ],
+  [
+    "explicit trailing pipe in reference-like row",
+    "Status | Owner\n--- | ---\n[r]: /jobs/@me|",
+    true,
+  ],
+  [
+    "escaped pipe displayed in an authored table cell",
+    "Status | Owner\n--- | ---\n[r]: /jobs\\|@me",
+    true,
+  ],
+  [
+    "even slash count exposes a table delimiter",
+    "Status | Owner\n--- | ---\n[r]: /jobs\\\\|@me",
+    true,
+  ],
+  [
+    "authored table rows retain precedence inside a list",
+    "- Status | Owner\n  --- | ---\n  [r]: /jobs|@me",
+    true,
+  ],
+  [
+    "standalone reference after a list table stays hidden",
+    "- Status | Owner\n  --- | ---\n  [r]: /jobs/@me",
+    false,
+  ],
+  [
+    "otherwise valid standalone reference with a pipe in its destination",
+    "[r]: /jobs|@me\n[Read][r]",
+    false,
+  ],
+  [
+    "a table after list prose retains consecutive authored rows",
+    "- Notes\n  Status | Owner\n  --- | ---\n  [r]: /jobs|someone\n  [s]: /docs|@me",
+    true,
+  ],
+  [
+    "next standalone definition still keeps the original indented code",
+    '- Status | Owner\n  --- | ---\n  [r]: /jobs|someone\n  [s]: /docs\n     "Address @me"\n  [Read][s]',
+    false,
+  ],
+  [
+    "a definition-like line cannot split code inside a list",
+    "- Build notes\n  ```text\n  [r]: /jobs\n  Address @me",
+    false,
+  ],
+  [
+    "a standalone definition with a pipe in a list keeps following code hidden",
+    '- Build notes\n  [r]: /jobs|docs\n     "Address @me"\n  [Read][r]',
+    false,
+  ],
+  [
+    "blank line ends a table before a reference",
+    "Status | Owner\n--- | ---\n\n[r]: /jobs|@me",
+    false,
+  ],
+])(
+  "recognizes the visible block in the body and card field for %s",
+  (_label, message, expected) => {
+    const body = { message, props: {} };
+    const card = {
+      message: "",
+      props: { attachments: [{ fields: [{ value: message }] }] },
+    };
+    expect(
+      [body, card].map((post) =>
+        hasExplicitGroupMessageMention(post, keys, false),
+      ),
+    ).toEqual([expected, expected]);
+  },
+);

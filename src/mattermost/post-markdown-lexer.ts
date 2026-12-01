@@ -1,4 +1,4 @@
-import { Lexer, Tokenizer, type Tokens } from "marked";
+import { Lexer, type Token, Tokenizer, type Tokens } from "marked";
 import { notificationBlockRules } from "../../vendor/mattermost-marked/block-rules.ts";
 
 // WebApp 12 applies ASCII word boundaries to each Markdown text token.
@@ -40,6 +40,15 @@ function alignment(delimiter: string): Tokens.TableCell["align"] {
   if (delimiter.startsWith(":"))
     return delimiter.endsWith(":") ? "center" : "left";
   return delimiter.endsWith(":") ? "right" : null;
+}
+
+function lastBlock(tokens: Token[]): Token | undefined {
+  const token = tokens.at(-1);
+  if (token?.type === "list")
+    return lastBlock((token as Tokens.List).items.at(-1)?.tokens ?? []);
+  if (token?.type === "blockquote")
+    return lastBlock((token as Tokens.Blockquote).tokens);
+  return token;
 }
 
 class PostTokenizer extends Tokenizer {
@@ -114,13 +123,38 @@ class NotificationPostTokenizer extends PostTokenizer {
   }
 
   override paragraph(source: string): Tokens.Paragraph | undefined {
-    const found = notificationBlockRules.paragraph.exec(source);
-    if (found) return this.withParagraph(found[1].replace(/\n+$/u, ""));
+    const text = notificationBlockRules.paragraph.exec(source)?.[1];
+    if (!text) return;
+    // The pinned paragraph can swallow an unfinished fence that the published
+    // document treats as code. Leave that block to the shared fence tokenizer.
+    for (const { index } of text.matchAll(/\n/gu)) {
+      if (this.rules.block.fences.test(source.slice(index + 1)))
+        return this.withParagraph(text.slice(0, index));
+    }
+    return this.withParagraph(text.replace(/\n+$/u, ""));
   }
 
   override list(source: string): Tokens.List | undefined {
-    const found = notificationBlockRules.list.exec(source);
-    if (found) return super.list(found[0]);
+    const raw = notificationBlockRules.listSpan.exec(source)?.[0];
+    if (!raw) return;
+    for (const { index, 0: newlines } of raw.matchAll(/\n+/gu)) {
+      const end = index + newlines.length;
+      const line = source.slice(end).split("\n", 1)[0];
+      if (!notificationBlockRules.def.test(line)) continue;
+      // Only a standalone definition ends the list. The published block
+      // lexer resolves an ambiguous line in a nested table or code block.
+      const last = lastBlock(
+        lexPostMarkdown(source.slice(0, end + line.length)),
+      );
+      if (
+        (last?.type === "code" ||
+          (last?.type === "table" && line.includes("|"))) &&
+        last.raw.trimEnd().endsWith(line.trim())
+      )
+        continue;
+      return super.list(source.slice(0, end));
+    }
+    return super.list(raw);
   }
 
   override text(source: string): Tokens.Text | undefined {
@@ -133,7 +167,10 @@ class NotificationPostTokenizer extends PostTokenizer {
     if (this.lexer.state.inBlockquote) return body.length;
     let offset = 0;
     for (const line of body.split("\n")) {
-      if (notificationBlockRules.def.test(line)) return offset;
+      // In an active table, even an escaped pipe belongs to an authored cell.
+      // The cell splitter decides which pipes actually separate columns.
+      if (!line.includes("|") && notificationBlockRules.def.test(line))
+        return offset;
       offset += line.length + 1;
     }
     return body.length;
