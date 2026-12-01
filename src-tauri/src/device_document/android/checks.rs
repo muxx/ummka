@@ -2,10 +2,8 @@ use super::*;
 use std::time::Duration;
 
 async fn select(name: &str) -> Result<Arc<SelectedDocument>, DocumentUnavailable> {
-    SelectedDocument::from_picker_uri(format!(
-        "content://io.github.muxx.ummka.dev.httpcheck.sourcecheck/{name}"
-    ))
-    .await
+    SelectedDocument::from_picker_uri(format!("content://muxx.ummka.httpcheck.sourcecheck/{name}"))
+        .await
 }
 async fn state(key: &str, expected: u64) {
     tokio::time::timeout(Duration::from_secs(6), async {

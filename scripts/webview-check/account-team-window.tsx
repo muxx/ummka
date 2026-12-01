@@ -210,7 +210,7 @@ export async function checkSavedTeamWindow(
     const stored = await readRestoredOutgoing(observer);
     // The native host prints the URL-encoded failure on one logcat line.
     // Report only known fixture markers and counts, never a dump of the window.
-    let waiting: "saved" | "outgoing" = "saved";
+    let waiting: "workspace" | "timeline" | "saved" | "outgoing" = "workspace";
     const outgoingSelector = `article[data-post-id="${CSS.escape(stored.pendingId)}"]`;
     const restoreWait = {
       ...nativeWait,
@@ -226,6 +226,19 @@ export async function checkSavedTeamWindow(
         );
         const main = element.querySelector("main.channels-conversation");
         const heading = main?.querySelector("h1");
+        const sidebar = element.querySelector(".channels-sidebar");
+        const sidebarNotices = Array.from(
+          sidebar?.querySelectorAll(".workspace-notice > span") ?? [],
+          (node) =>
+            fixtureStatus(node, {
+              listLoading: workspaceCopy.ru.loading,
+              settingsLoading: workspaceCopy.ru.policy,
+              settingsMissing: workspaceCopy.ru.noPolicy,
+            }),
+        );
+        const sidebarTown = Array.from(
+          sidebar?.querySelectorAll(".sidebar-conversation-row__label") ?? [],
+        ).some((node) => node.textContent === "Town Square");
         const timeline = main?.querySelector(".timeline-scroll");
         const offline = main?.querySelector(
           ".channel-timeline > .timeline-status",
@@ -248,6 +261,9 @@ export async function checkSavedTeamWindow(
             `launch=${removeOutgoing ? 2 : 1}`,
             `view=${page ?? (element.querySelector(".entry-window") ? "entry" : "unknown")}`,
             `town=${(heading?.getAttribute("aria-label") ?? heading?.textContent) === "Town Square"}`,
+            `sidebarLoading=${sidebarNotices.includes("listLoading")}`,
+            `sidebarTown=${sidebarTown}`,
+            `sidebarSettings=${sidebarNotices.includes("settingsLoading") ? "pending" : sidebarNotices.includes("settingsMissing") ? "missing" : "none"}`,
             `timeline=${Boolean(timeline)}`,
             `latestMarker=${Boolean(timeline?.hasAttribute("data-latest"))}`,
             `offline=${Boolean(offline)}`,
@@ -291,27 +307,50 @@ export async function checkSavedTeamWindow(
         );
       },
     };
-    const outgoing = await waitFor(() => {
-      const feed = timeline();
+    async function restoredConversation() {
+      // Cold startup restores the account, opens its saved channel, then reads that
+      // channel's history and outgoing queue. Give each observable stage its own wait.
+      await waitFor(() => {
+        if (!element.querySelector(".channels-panes"))
+          throw Error("The saved workspace has not opened");
+      }, restoreWait);
+      waiting = "timeline";
+      await waitFor(() => {
+        if (!timeline()) throw Error("The saved channel has not opened");
+      }, restoreWait);
       waiting = "saved";
-      if (!savedRow(feed))
-        throw Error("The saved Town post is missing from its timeline");
+      await waitFor(() => {
+        if (!savedRow(timeline()))
+          throw Error("The saved Town post is missing from its timeline");
+      }, restoreWait);
       waiting = "outgoing";
-      const row = uniqueRow(feed, outgoingSelector);
-      if (
-        !row?.hasAttribute("data-outgoing") ||
-        row.querySelector(".timeline-attempt-text")?.textContent !==
-          stored.message
-      )
-        throw Error("The restored outgoing post is missing from its timeline");
-      return row;
-    }, restoreWait).catch(async (error: unknown) => {
-      if (!(error instanceof OfflineRestoreTimeout)) throw error;
-      const windows = await readOfflineTownWindows(observer, stored.channelId);
-      throw new Error(`${error.message} sqlite=${JSON.stringify(windows)}`, {
-        cause: error,
-      });
-    });
+      return waitFor(() => {
+        const feed = timeline();
+        const row = uniqueRow(feed, outgoingSelector);
+        if (
+          !savedRow(feed) ||
+          !row?.hasAttribute("data-outgoing") ||
+          row.querySelector(".timeline-attempt-text")?.textContent !==
+            stored.message
+        )
+          throw Error(
+            "The restored outgoing post and saved post must share the timeline",
+          );
+        return row;
+      }, restoreWait);
+    }
+    const outgoing = await restoredConversation().catch(
+      async (error: unknown) => {
+        if (!(error instanceof OfflineRestoreTimeout)) throw error;
+        const windows = await readOfflineTownWindows(
+          observer,
+          stored.channelId,
+        );
+        throw new Error(`${error.message} sqlite=${JSON.stringify(windows)}`, {
+          cause: error,
+        });
+      },
+    );
     await waitFor(() => {
       const post = savedRow(timeline());
       const labels = post?.querySelectorAll(

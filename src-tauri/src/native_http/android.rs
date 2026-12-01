@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 pub(super) static ALLOW_APP_CLEARTEXT: OnceLock<bool> = OnceLock::new();
 
-#[jni_mangle("io.github.muxx.ummka.dev.UmmkaApplication")]
+#[jni_mangle("muxx.ummka.UmmkaApplication")]
 pub fn initialize_http<'local>(
     mut env: EnvUnowned<'local>,
     app: JObject<'local>,

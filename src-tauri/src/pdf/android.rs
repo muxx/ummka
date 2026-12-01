@@ -11,7 +11,7 @@ use std::{fs::File, os::fd::AsRawFd, sync::OnceLock};
 
 static CLIENT: OnceLock<Global<JObject<'static>>> = OnceLock::new();
 
-#[jni_mangle("io.github.muxx.ummka.dev.UmmkaApplication")]
+#[jni_mangle("muxx.ummka.UmmkaApplication")]
 pub fn initialize_pdf_client<'local>(
     mut env: EnvUnowned<'local>,
     _: JObject<'local>,
@@ -103,7 +103,7 @@ impl Document {
                 .call_method(
                     client.as_obj(),
                     jni_str!("open"),
-                    jni_sig!("(I)Lio/github/muxx/ummka/dev/PdfBinding;"),
+                    jni_sig!("(I)Lmuxx/ummka/PdfBinding;"),
                     &[file.as_raw_fd().into()],
                 )?
                 .l()?;

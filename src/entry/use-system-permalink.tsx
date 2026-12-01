@@ -66,6 +66,7 @@ type Stop = "paused" | "unavailable" | "archived" | "failed" | "unsupported";
 export type SystemPostRequest = {
   deliveryId: string;
   target: Target | ChannelTarget;
+  readonly expectedUserId?: string;
   published?: true;
   publishedFromTeam?: string;
   signal: AbortSignal;
@@ -504,6 +505,7 @@ export function useSystemPermalink(
         const request: SystemPostRequest = {
           deliveryId: gate.deliveryId,
           target,
+          expectedUserId: userId,
           ...(gate.source && { published: true }),
           publishedFromTeam: sameAccount?.sourceTeam,
           signal,

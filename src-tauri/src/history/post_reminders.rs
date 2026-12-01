@@ -135,7 +135,7 @@ pub(super) fn store(
         .prepare_cached(
             "UPDATE history_post
                 SET reminder_target=?5, reminder_observation=?4, reminder_update_at=?3
-              WHERE id=?1 AND channel_id=?2 AND type='reminder' AND update_at<=?3
+              WHERE id=?1 AND channel_id=?2 AND type='reminder'
                 AND (reminder_update_at IS NULL OR reminder_update_at < ?3
                      OR (reminder_update_at = ?3 AND reminder_observation < ?4))",
         )?
