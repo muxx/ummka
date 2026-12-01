@@ -272,10 +272,6 @@ export function createTimelineReader(
       state.page?.newer.kind === "end" &&
       isTimelineAtEnd(pane);
     const scope = { channelId, collapsedThreads };
-    const previous =
-      !target || state.page?.newer.kind === "end"
-        ? (state.page ?? undefined)
-        : undefined;
     try {
       let read = before;
       let result = await readCommittedTimeline(
@@ -283,7 +279,7 @@ export function createTimelineReader(
         scope,
         read,
         operation.signal,
-        previous,
+        state.page ?? undefined,
       );
       if (operation.signal.aborted || changed) return;
       if (!pane?.clientHeight) {

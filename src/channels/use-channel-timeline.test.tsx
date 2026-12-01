@@ -881,23 +881,23 @@ test("an outgoing row anchors scrolling without being queried as a published pos
 
 test("a message link at the latest edge projects the next committed arrival on restore", async () => {
   const native = account();
-  const newerPosts = Array.from({ length: 31 }, (_, i) => ({
+  const newerPosts = Array.from({ length: 260 }, (_, i) => ({
     ...root,
     id: `m${String(i).padStart(25, "0")}`,
     createAt: root.createAt + i + 1,
   }));
-  let arrived = false;
+  let availableCount = 30;
   native.readChannelWindow.mockImplementation(async (query) => {
     if (query.kind !== "around" || query.postId !== root.id)
       throw Error("Unexpected address");
-    const available = newerPosts.slice(0, arrived ? 31 : 30);
+    const available = newerPosts.slice(0, availableCount);
     const visible = available.slice(0, query.newer);
     return {
       ...end(...visible.reverse(), root),
       newer:
         visible.length === available.length
           ? { kind: "end" }
-          : { kind: "more", postId: newerPosts[30].id },
+          : { kind: "more", postId: newerPosts[visible.length].id },
     };
   });
   const reader = open(native, { request: focus(root), online: false });
@@ -905,17 +905,26 @@ test("a message link at the latest edge projects the next committed arrival on r
     expect(reader.result.current.page?.posts).toHaveLength(31),
   );
   reader.result.current.viewport.current = viewport([root.id], true);
-  arrived = true;
+
   const visibility = vi
     .spyOn(document, "visibilityState", "get")
     .mockReturnValue("hidden");
   try {
-    await act(async () => native.notify(channelId));
+    for (const count of [31, 91, 151, 211, 260]) {
+      availableCount = count;
+      await act(async () => native.notify(channelId));
+      const mounted = Math.min(count, 199);
+      expect(reader.result.current.page?.posts).toHaveLength(mounted + 1);
+      expect(reader.result.current.page?.posts[0]).toEqual(
+        newerPosts[mounted - 1],
+      );
+      expect(reader.result.current.page?.newer.kind).toBe(
+        count > mounted ? "more" : "end",
+      );
+    }
   } finally {
     visibility.mockRestore();
   }
-  expect(reader.result.current.page?.posts[0]).toEqual(newerPosts[30]);
-  expect(reader.result.current.page?.newer.kind).toBe("end");
   expect(reader.result.current.focus?.anchorId).toBe(root.id);
 });
 
