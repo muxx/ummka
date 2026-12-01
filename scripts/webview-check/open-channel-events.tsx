@@ -689,7 +689,7 @@ async function checkComposerTyping(
         throw Error(`The signed disabled policy was not stored ${phase}`);
     });
   try {
-    await audienceIs(2, "on the first signed socket");
+    await control("typing-first-policy-arrived");
     const reply = await openThread();
     edit(draft, "Channel edit while the first policy is held");
     edit(reply, "Reply edit while the first policy is held");
@@ -713,6 +713,7 @@ async function checkComposerTyping(
         throw Error("The signed event did not restore enabled typing");
     });
     await control("typing-first-policy-confirmed");
+    await audienceIs(2, "after the first policy explicitly allows typing");
     await control("typing-hold-posts");
     edit(draft, "An ordinary channel edit");
     await control("typing-main");

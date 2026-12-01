@@ -163,6 +163,41 @@ test("opens the saved team with ordered choices before the network replies", asy
   expect(connection.close).toHaveBeenCalledTimes(1);
 });
 
+test("the first signed queue refreshes a settled bootstrap through the same mounted policy owner", async () => {
+  const connection = fixture({ teams: [first], selectedTeam: first.id });
+  const bootstrap = deferred<boolean>();
+  const current = deferred<boolean>();
+  connection.refreshWorkspaceServerPolicy
+    .mockReturnValueOnce(bootstrap.promise)
+    .mockReturnValueOnce(current.promise);
+  render(view());
+  await screen.findByRole("button", { name: "Открыта Альфа" });
+  await waitFor(() =>
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce(),
+  );
+  const initialReads = connection.readWorkspaceSettings.mock.calls.length;
+  await act(async () => bootstrap.resolve(true));
+  await waitFor(() =>
+    expect(connection.readWorkspaceSettings.mock.calls.length).toBeGreaterThan(
+      initialReads,
+    ),
+  );
+  const [, , socket, change] = connection.observeChannelEvents.mock.calls[0];
+  if (!socket || !change) throw Error("Missing signed workspace observer");
+  const firstQueue = { kind: "policyChanged", policyGeneration: 1 } as const;
+  await act(async () => {
+    socket("first");
+    change(firstQueue);
+  });
+  expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(2);
+  const pending = connection.refreshWorkspaceServerPolicy.mock.calls[1]?.[0];
+  await act(async () => change(firstQueue));
+  expect(pending?.aborted).toBe(false);
+  expect(connection.observeChannelEvents).toHaveBeenCalledOnce();
+  expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(2);
+  await act(async () => current.resolve(true));
+});
+
 test("live configuration changes share the account policy reader and supersede a held confirmation", async () => {
   const connection = fixture({ teams: [first], selectedTeam: first.id });
   const held = deferred<boolean>();

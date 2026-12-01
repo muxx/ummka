@@ -355,12 +355,15 @@ export function openChannelEventFixture() {
           rows.set(first.id, first);
           rows.set(second.id, second);
         }
-      } else if (op === "typing-first-policy-release") {
+      } else if (op === "typing-first-policy-arrived") {
         await until(
           () => Boolean(releaseTypingConfig),
           "The first signed queue did not start a policy refresh",
         );
         assert.equal(typingConnections, 1);
+        assert.equal(typingConfigReads, typingConfigReadsAtFirstSocket + 1);
+        assert.deepEqual(typingActions, []);
+      } else if (op === "typing-first-policy-release") {
         assert.equal(typingConfigReads, typingConfigReadsAtFirstSocket + 1);
         assert.deepEqual(typingActions, []);
         assert(releaseTypingConfig);
