@@ -514,6 +514,7 @@ function PublishedIntegrationCard({
   return (
     <div
       data-published-card-origin=""
+      data-published-card-framed={framed ? "" : undefined}
       ref={(node) => {
         if (node) registerPublishedCard(node, card);
       }}

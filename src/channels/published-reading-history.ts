@@ -55,7 +55,8 @@ type ReadingScope = Pick<
 
 type CardLinkOrigin = {
   identity: string;
-  detail?: string;
+  detail: string;
+  uniqueHeading: boolean;
   part: string;
   label: string;
   count: number;
@@ -120,10 +121,7 @@ function unchangedCard(
     return nodes[origin.position];
 }
 
-function cardMatches(
-  row: HTMLElement,
-  { identity, detail }: Pick<CardLinkOrigin, "identity" | "detail">,
-) {
+function cardMatches(row: HTMLElement, identity: string, detail?: string) {
   return cardNodes(row).filter((node) => {
     const card = renderedCards.get(node);
     return (
@@ -180,7 +178,11 @@ export function publishedOriginLink(
     );
     return { notice: sameLink ? "unmatchedLink" : "edited" };
   }
-  const matches = cardMatches(row, card);
+  const headings = cardMatches(row, card.identity);
+  const matches =
+    card.uniqueHeading && headings.length === 1
+      ? headings
+      : cardMatches(row, card.identity, card.detail);
   const matchedCard = card.ambiguous
     ? card.ordered && unchangedCard(row, card.ordered)
     : matches.length === 1
@@ -226,21 +228,21 @@ export function capturePublishedReadingOrigin(
   if (cardNode && data && part) {
     const heading = cardIdentity(data);
     const identity = JSON.stringify(heading);
-    // Mattermost sends no stable card identifier. Prefer its authored heading
-    // when it identifies one report, and fingerprint the text when necessary.
-    const detail =
-      !heading.some(Boolean) || cardMatches(row, { identity }).length > 1
-        ? cardDetail(data)
-        : undefined;
+    // An edit can introduce a duplicate even when this heading is unique now.
+    const detail = cardDetail(data);
+    const uniqueHeading =
+      heading.some(Boolean) && cardMatches(row, identity).length === 1;
     const label = anchor.dataset.publishedLinkLabel?.trim();
     if (label === undefined) return null;
     const links = cardLinkMatches(cardNode, { part, label }, href);
-    const ambiguous = cardMatches(row, { identity, detail }).length !== 1;
+    const ambiguous =
+      !uniqueHeading && cardMatches(row, identity, detail).length !== 1;
     const version = row.dataset.postVersion;
     const nodes = ambiguous && version ? cardNodes(row) : undefined;
     card = {
       identity,
       detail,
+      uniqueHeading,
       part,
       label,
       count: links.length,

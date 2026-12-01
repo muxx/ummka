@@ -434,6 +434,68 @@ test("returns to a repeated link in its card section after an edit and rejects a
   });
 });
 
+test.each([false, true])(
+  "returns to the original introduction when a duplicate appears after capture in thread=%s",
+  (inThread) => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 240, 160),
+    );
+    const original: IntegrationCard = {
+      title: "Build report",
+      authorName: "Build agent",
+      pretext: `[Report](${url})`,
+      text: "Original result",
+      image: { url: "https://example.test/first.png" },
+      fields: [],
+    };
+    const added = {
+      ...original,
+      text: "Second result",
+      image: { url: "https://example.test/second.png" },
+    };
+    const fixture = (cards: IntegrationCard[], version: number) => (
+      <PublishedLinkNavigation value={{ serverUrl, open: vi.fn() }}>
+        <section
+          className={
+            inThread ? "timeline-scroll thread-feed" : "timeline-scroll"
+          }
+        >
+          <article data-post-id="post" data-post-version={version}>
+            <PublishedPostCards
+              cards={cards}
+              locale={locale}
+              authorName={authorName}
+              inThread={inThread}
+            />
+          </article>
+        </section>
+      </PublishedLinkNavigation>
+    );
+    const { container, rerender } = render(fixture([original], 1));
+    const link = screen.getByRole<HTMLAnchorElement>("link", {
+      name: "Report",
+    });
+    const origin = capturePublishedReadingOrigin(link, {
+      teamId: "team",
+      channelId: "room",
+      threadChannelId: "room",
+      threadRootId: inThread ? "root" : null,
+    });
+    const row = container.querySelector("article");
+    if (!origin || !row) throw Error("Missing initial reading origin");
+    expect(publishedOriginLink(row, origin.link)).toEqual({ link });
+
+    rerender(fixture([added, original], 2));
+    expect(publishedOriginLink(row, origin.link)).toEqual({
+      link: screen.getAllByRole("link", { name: "Report" })[1],
+    });
+    rerender(fixture([original, { ...original }], 3));
+    expect(publishedOriginLink(row, origin.link)).toEqual({
+      notice: "unmatchedLink",
+    });
+  },
+);
+
 test.each([
   "heading",
   "pretext",

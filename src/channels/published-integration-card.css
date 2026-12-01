@@ -27,7 +27,7 @@
   padding-inline-start: 11px;
 }
 .published-post-cards
-  > [data-published-card-origin]:has(> .published-integration-card)
+  > [data-published-card-framed]
   + [data-published-card-origin]
   > .published-integration-card:first-child {
   margin-block-start: 8px;
