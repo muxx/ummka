@@ -11,7 +11,6 @@ import {
   PostsApi,
   ResponseError,
 } from "../../vendor/mattermost/index.js";
-import { usesMacOSOverlay } from "../build-platform.ts";
 import { accountPostCollections } from "../mattermost/account-post-collections.ts";
 import { accountSearch } from "../mattermost/account-search.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
@@ -38,6 +37,7 @@ import {
   user,
   winter,
 } from "./navigation-app.test-utils.tsx";
+import { workspaceCommandModifier } from "./workspace-dom.test-utils.ts";
 
 vi.mock("../mattermost/device-launch.ts", () => ({
   getDeviceLaunchContext: vi.fn(),
@@ -4730,8 +4730,7 @@ test.each([true, false])(
 const findChannelShortcut = {
   code: "KeyK",
   key: "k",
-  metaKey: usesMacOSOverlay,
-  ctrlKey: !usesMacOSOverlay,
+  ...workspaceCommandModifier,
 };
 
 test("refused pasted post returns to the source and its original draft", async () => {
@@ -4745,7 +4744,7 @@ test("refused pasted post returns to the source and its original draft", async (
     name: "Message #Home…",
   });
   original.focus();
-  if (usesMacOSOverlay) {
+  if (workspaceCommandModifier.metaKey) {
     fireEvent.keyDown(original, { code: "KeyK", key: "k", ctrlKey: true });
     expect(screen.queryByRole("dialog", { name: "Find a channel" })).toBeNull();
   }
