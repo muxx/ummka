@@ -791,6 +791,7 @@ test("restores saved and outgoing posts within seven seconds with the measured A
       await act(async () => vi.advanceTimersByTimeAsync(50));
     expect(screen.getByText("Saved in General")).toBeTruthy();
     expect(screen.getByText("Offline outgoing in General")).toBeTruthy();
+    expect(launch).toHaveBeenCalledOnce();
     expect(open).toHaveBeenCalledExactlyOnceWith(origin, user);
     expect(connection.readChannelWindow).toHaveBeenCalledOnce();
     expect(connection.refreshChannelHistory).not.toHaveBeenCalled();
