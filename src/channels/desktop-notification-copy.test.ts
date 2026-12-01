@@ -129,6 +129,36 @@ test.each<{
     body: "@author posted a message",
   },
   {
+    caseName: "table syntax with no heading pipe",
+    message: "Status report\n--- | ---\nleft | right",
+    body: "@author: Status report --- | --- left | right",
+  },
+  {
+    caseName: "one leading heading pipe with an unprefixed delimiter",
+    message: "| Status report\n--- | ---\nleft | right",
+    body: "@author: | Status report --- | --- left | right",
+  },
+  {
+    caseName: "table syntax with no delimiter pipe",
+    message: "Status | report\n:---\nleft | right",
+    body: "@author: Status | report :--- left | right",
+  },
+  {
+    caseName: "table syntax inside a list item",
+    message: `- note\n\n${table.replace(/^/gmu, "  ")}`,
+    body: "@author: note One | Two --- | --- left | right",
+  },
+  {
+    caseName: "table syntax quoted inside a list item",
+    message: `- note\n\n${table.replace(/^/gmu, "  > ")}`,
+    body: "@author: note One | Two --- | --- left | right",
+  },
+  {
+    caseName: "standalone table after a list item",
+    message: `- note\n\n${table}`,
+    body: "@author: note",
+  },
+  {
     caseName: "table syntax in an existing paragraph",
     message: `Deployment status:\n${table}`,
     body: "@author: Deployment status: One | Two --- | --- left | right",

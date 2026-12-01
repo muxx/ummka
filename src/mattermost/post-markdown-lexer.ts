@@ -30,14 +30,29 @@ function alignment(delimiter: string): Tokens.TableCell["align"] {
   return delimiter.endsWith(":") ? "right" : null;
 }
 
-const leadingPipe = /^ *\|/u;
-
 class PostTokenizer extends Tokenizer {
+  private inList = false;
+
+  override list(source: string): Tokens.List | undefined {
+    // A quote can start its own block pass inside a list item.
+    const previous = this.inList;
+    this.inList = true;
+    try {
+      return super.list(source);
+    } finally {
+      this.inList = previous;
+    }
+  }
+
   override table(source: string): Tokens.Table | undefined {
+    if (this.inList) return;
     const header = this.rules.other.tableHeader.exec(source);
-    if (!header || !this.rules.other.tableDelimiter.test(header[2])) return;
-    const leading = leadingPipe.test(header[2]);
-    if (leading && !leadingPipe.test(header[1])) return;
+    if (!header?.[2].includes("|")) return;
+    const leading = header[2].startsWith("|");
+    if (
+      leading ? !header[1].startsWith("|") : !header[1].slice(1).includes("|")
+    )
+      return;
     const align = cells(header[2]).map(alignment);
     const tokenizeRow = (line: string, header: boolean) =>
       cells(line).map((text, index) => ({
@@ -48,7 +63,7 @@ class PostTokenizer extends Tokenizer {
       }));
     // Both WebApps keep matching lines in the active table, even when a line
     // starts with another Markdown block marker.
-    const rowPattern = leading ? leadingPipe : /\|/u;
+    const rowPattern = leading ? /^ *\|/u : /\|/u;
     const rows: Tokens.TableCell[][] = [];
     let end = header[0].length;
     while (end < source.length) {
