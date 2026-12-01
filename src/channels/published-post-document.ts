@@ -152,7 +152,7 @@ function appendAuthoredText(
 
 function quotedEmailAt(inlines: readonly Token[]) {
   if (!inlines.some(({ raw }) => possibleEmailQuote.test(raw))) return;
-  const offsets = new Map<Tokens.Text, number>();
+  const offsets = new Map<MarkedToken, number>();
   const chunks: string[] = [];
   let length = 0;
   function collect(tokens: readonly Token[]) {
@@ -166,7 +166,12 @@ function quotedEmailAt(inlines: readonly Token[]) {
         continue;
       }
       let raw = "\n";
-      if (token.type === "text" && !token.escaped) {
+      if (
+        (token.type === "text" && !token.escaped) ||
+        (token.type === "link" && token.autolink)
+      ) {
+        // An implicit link can split the raw local part. Include its source
+        // before deciding which pieces of authored text can become actions.
         offsets.set(token, length);
         raw = token.raw;
       } else if (token.type === "escape") {
@@ -180,7 +185,7 @@ function quotedEmailAt(inlines: readonly Token[]) {
   collect(inlines);
   const addresses = chunks.join("").matchAll(quotedEmail);
   let address = addresses.next().value;
-  return (token: Tokens.Text, index: number) => {
+  return (token: MarkedToken, index: number) => {
     const offset = offsets.get(token);
     if (offset === undefined) return false;
     const start = offset + index;
@@ -240,13 +245,17 @@ function inline(
         break;
       }
       case "link":
-        nodes.push({
-          kind: "linkLabel",
-          target: linked ? null : publishedLinkTarget(token.href),
-          children: token.autolink
-            ? [{ kind: "text", text: token.text }]
-            : inline(token.tokens, true),
-        });
+        if (token.autolink && inQuotedEmail?.(token, 0)) {
+          appendText(nodes, token.text);
+        } else {
+          nodes.push({
+            kind: "linkLabel",
+            target: linked ? null : publishedLinkTarget(token.href),
+            children: token.autolink
+              ? [{ kind: "text", text: token.text }]
+              : inline(token.tokens, true),
+          });
+        }
         break;
       case "image":
         nodes.push({

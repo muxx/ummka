@@ -1810,7 +1810,7 @@ test("the selected platform owns Back only while its thread is open", async () =
 test("published mentions batch signed identities before looking up a group and open the same profile in channel and thread", async () => {
   const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
   const message =
-    '**@vera**, @ops.team. @vera! @ops.team @here `@code` [@label](https://example.test) name@example.test "first :wave: @hidden"@example.test';
+    '**@vera**, @ops.team. @vera! @ops.team @here `@code` [@label](https://example.test) name@example.test "first :wave: a@b.test @hidden"@example.test';
   const pendingProfiles = deferred<ReturnType<typeof channelProfile>[]>();
   const account = mount(true, true, {
     contents: { message },

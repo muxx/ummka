@@ -176,6 +176,11 @@ test("quoted email local parts do not look up the address domain as a username",
 test.each([
   ['"first @vera"@example.test', '"first @vera"@example.test'],
   ['"first :wave: @vera"@example.test', '"first :wave: @vera"@example.test'],
+  ['"first a@b.test"@example.test', '"first a@b.test"@example.test'],
+  [
+    '"first www.example.test"@example.test',
+    '"first www.example.test"@example.test',
+  ],
   [
     String.raw`"first \"seen\" @vera"@example.test`,
     '"first "seen" @vera"@example.test',
@@ -204,6 +209,21 @@ test("ordinary quoted prose continues to expose authored mentions", () => {
     usernames: ["invalid", "maria", "vera"],
     handles: ["invalid", "maria", "vera"],
   });
+});
+
+test("an address outside a quoted local part can still be an automatic link", () => {
+  const post = { message: '"first a@b.test"@example.test or a@b.test @maria' };
+  const [paragraph] = publishedPostDocument(post);
+  expect(paragraph?.kind).toBe("paragraph");
+  expect(
+    paragraph?.kind === "paragraph" &&
+      paragraph.children.filter(({ kind }) => kind === "linkLabel"),
+  ).toEqual([
+    expect.objectContaining({
+      children: [{ kind: "text", text: "a@b.test" }],
+    }),
+  ]);
+  expect(visibleMentionNames([post]).usernames).toEqual(["maria"]);
 });
 
 test("keeps emphasis and the visible address when Markdown styles its local part", () => {
