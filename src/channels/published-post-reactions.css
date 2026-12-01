@@ -152,6 +152,7 @@ button.post-reaction:focus-visible {
 }
 
 .post-reaction-toolbar {
+  display: none;
   margin-inline-start: auto;
 }
 
@@ -180,6 +181,7 @@ button.post-reaction:focus-visible {
   :is(.post-reaction-toolbar, .post-reaction-menu-tools)
     .post-reaction-quick[aria-pressed="true"]:focus-visible {
     outline-color: HighlightText;
+    outline-offset: -2px;
   }
 }
 
@@ -204,6 +206,9 @@ button.post-reaction:focus-visible {
 }
 
 @media (min-width: 741px) and (hover: hover) and (pointer: fine) {
+  .post-reaction-toolbar {
+    display: flex;
+  }
   .post-actions-dialog .post-reaction-menu-tools {
     display: none;
   }
@@ -383,9 +388,6 @@ button.post-reaction:focus-visible {
 }
 
 @media (max-width: 740px), (pointer: coarse) {
-  .post-reaction-toolbar {
-    display: none;
-  }
   .post-reactions {
     gap: 6px;
   }

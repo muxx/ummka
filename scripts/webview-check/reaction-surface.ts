@@ -70,6 +70,7 @@ function readableCount(foreground: string, background: RGB, label: string) {
 
 const browser = process.env.CHROME_BIN;
 assert.ok(browser, "Set CHROME_BIN as described in docs/build-from-source.md");
+const pen = process.argv.includes("--pen");
 const profile = await mkdtemp(join(tmpdir(), "ummka-reaction-browser-"));
 const vite = await createServer({
   cacheDir: join(profile, "vite"),
@@ -84,8 +85,8 @@ const chrome = spawn(
     "--no-default-browser-check",
     "--force-color-profile=srgb",
     "--remote-debugging-port=0",
-    // Headless Linux has no physical mouse, but this is the desktop scenario.
-    "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
+    // Both profiles use fine-pointers. Only the mouse can hover.
+    `--blink-settings=primaryHoverType=${pen ? 1 : 2},availableHoverTypes=${pen ? 1 : 2},primaryPointerType=4,availablePointerTypes=4`,
     `--user-data-dir=${profile}`,
     "about:blank",
   ],
@@ -166,11 +167,12 @@ try {
       button: "left",
       clickCount: 1,
     });
-  const key = async (value: "Tab" | "Escape") => {
+  const key = async (value: "Tab" | "Escape", backwards = false) => {
     const data = {
       key: value,
       code: value,
       windowsVirtualKeyCode: value === "Tab" ? 9 : 27,
+      modifiers: backwards ? 8 : 0,
     };
     await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", ...data });
     await cdp("Input.dispatchKeyEvent", { type: "keyUp", ...data });
@@ -271,6 +273,10 @@ try {
           x: Math.floor(box.x + 4),
           y: Math.floor(box.y + box.height / 2),
         },
+        insetPixel: {
+          x: Math.floor(box.x + box.width / 2),
+          y: Math.floor(box.top + 1),
+        },
       };
     }, selector);
   const controlHover = async (selector: string) => {
@@ -332,6 +338,39 @@ try {
       assert.deepEqual(style.glyph, [15, 15], `${label} continuation ${name}`);
       assert.ok(style.centered, `${label} continuation ${name} center`);
     }
+  };
+  const checkSelectedToolbarOutline = async (
+    surface: string,
+    label: string,
+  ) => {
+    const selected = tool(surface, '.post-reaction-quick[aria-pressed="true"]');
+    await cdp("Emulation.setEmulatedMedia", {
+      features: [{ name: "forced-colors", value: "active" }],
+    });
+    const idle = await controlHover(selected);
+    const [withoutFocus] = await pixels([idle.insetPixel]);
+    await evaluate(
+      (selector) => document.querySelector<HTMLElement>(selector)?.focus(),
+      tool(surface, '.post-reaction-quick[aria-label*=":aurora:"]'),
+    );
+    await key("Tab", true);
+    const focused = await toolStyle(selected);
+    assert.ok(
+      focused?.focused,
+      `${label} Shift+Tab reaches the selected quick reaction`,
+    );
+    const [withFocus] = await pixels([focused.insetPixel]);
+    assert.notDeepEqual(
+      withFocus,
+      withoutFocus,
+      `${label} forced-colors focus pixels`,
+    );
+    assert.equal(
+      `rgb(${withFocus.join(", ")})`,
+      focused.outline[2],
+      `${label} visible HighlightText ring`,
+    );
+    await cdp("Emulation.setEmulatedMedia", { features: [] });
   };
   const checkSelectedMenu = async (
     surface: string,
@@ -469,18 +508,101 @@ try {
   const address = vite.httpServer?.address();
   assert.ok(address && typeof address !== "string");
 
+  const load = (theme: string) =>
+    cdp("Page.navigate", {
+      url: `http://127.0.0.1:${address.port}/scripts/webview-check/reaction-surface.html?theme=${theme}`,
+    });
+  const checkWideMore = async (input: "pen" | "touch", theme: string) => {
+    await viewport(900);
+    await cdp("Emulation.setTouchEmulationEnabled", {
+      enabled: input === "touch",
+      maxTouchPoints: 1,
+    });
+    await load(theme);
+    const source = tool(channel, ".timeline-post-actions");
+    const at = await waitFor(() => point(source), `${input} More`);
+    const { inline, media } = await evaluate(
+      (selector) => ({
+        inline: Boolean(
+          document.querySelector(selector)?.getClientRects().length,
+        ),
+        media: [
+          matchMedia("(hover: none)").matches,
+          matchMedia("(pointer: fine)").matches,
+          matchMedia("(pointer: coarse)").matches,
+        ],
+      }),
+      tool(channel, ".post-reaction-toolbar"),
+    );
+    assert.deepEqual(media, [true, input === "pen", input === "touch"]);
+    assert.equal(inline, false, `${theme} ${input} has one reaction entry`);
+    const idle = await toolStyle(source);
+    assert.ok(idle);
+    if (input === "touch") {
+      await cdp("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [at],
+      });
+      await cdp("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+    } else {
+      for (const type of ["mousePressed", "mouseReleased"])
+        await cdp("Input.dispatchMouseEvent", {
+          type,
+          ...at,
+          button: "left",
+          clickCount: 1,
+          pointerType: "pen",
+        });
+    }
+    const menu = ".post-actions-dialog[open] .post-reaction-menu-tools";
+    await waitFor(() => point(menu), `${input} quick reactions in More`);
+    const opened = await toolStyle(source);
+    assert.ok(opened);
+    assert.notEqual(
+      opened.hit[4],
+      idle.hit[4],
+      `${theme} ${input} expanded fill`,
+    );
+    assert.notEqual(
+      opened.hit[5],
+      idle.hit[5],
+      `${theme} ${input} expanded border`,
+    );
+    if (input === "touch") {
+      assert.equal(opened.hit[0], 44);
+      assert.equal(opened.hit[1], 44);
+    }
+    const hit = await evaluate(
+      (selector) =>
+        [...document.querySelectorAll(`${selector} button`)].map(
+          ({ clientWidth, clientHeight }) => [clientWidth, clientHeight],
+        ),
+      menu,
+    );
+    assert.equal(hit.length, 4);
+    assert.ok(hit.every(([width, height]) => width >= 44 && height >= 44));
+    console.log(
+      `${theme} ${input} at 900px: quick reactions in More and expanded opener fill ${opened.hit[4]}`,
+    );
+  };
   const away = { x: 1170, y: 1 };
   for (const [theme, { ink, canvas, row, own, alpha }] of Object.entries(
     tones,
   )) {
+    if (pen) {
+      await checkWideMore("pen", theme);
+      continue;
+    }
+    await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
     await viewport(1180);
     const composite = (base: RGB, weight: number) =>
       base.map((value, i) =>
         Math.round(value * (1 - weight) + ink[i] * weight),
       ) as RGB;
-    await cdp("Page.navigate", {
-      url: `http://127.0.0.1:${address.port}/scripts/webview-check/reaction-surface.html?theme=${theme}`,
-    });
+    await load(theme);
     await waitFor(
       () =>
         evaluate(
@@ -617,9 +739,21 @@ try {
         await button(at, "mouseReleased");
       }
     }
+    for (const [surface, label] of [
+      [channel, "channel"],
+      [thread, "thread root"],
+    ] as const) {
+      const text = `${surface} .published-post p`;
+      const body = await waitFor(() => point(text), `${label} message`);
+      await move(body);
+      await button(body, "mousePressed");
+      await button(body, "mouseReleased");
+      await checkSelectedToolbarOutline(surface, `${theme} ${label}`);
+    }
     await viewport(650);
     await checkSelectedMenu(channel, `${theme} channel`, own);
     await checkSelectedMenu(thread, `${theme} thread root`, own);
+    await checkWideMore("touch", theme);
   }
 } finally {
   socket?.close();

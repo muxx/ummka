@@ -168,6 +168,16 @@
 .timeline-post-tools:empty {
   display: none;
 }
+.timeline-post-tools
+  button:is(
+    :hover,
+    :active,
+    :where([data-keyboard-navigation] :focus-visible),
+    [aria-expanded="true"]
+  ) {
+  border-color: var(--divider);
+  background: var(--row-hover);
+}
 @media (hover: hover) and (pointer: fine) {
   .timeline-post-tools:not(:empty) {
     position: absolute;
@@ -212,16 +222,6 @@
     border-radius: 7px;
     color: var(--muted);
     background: transparent;
-  }
-  .timeline-post-tools
-    button:is(
-      :hover,
-      :active,
-      :where([data-keyboard-navigation] :focus-visible),
-      [aria-expanded="true"]
-    ) {
-    border-color: var(--divider);
-    background: var(--row-hover);
   }
   .timeline-post-tools button > svg {
     width: 15px;
