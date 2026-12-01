@@ -654,6 +654,70 @@ fn migration_59_preserves_v58_preferences_and_prevents_an_older_opener_from_disc
 }
 
 #[test]
+fn a_signed_deletion_does_not_revive_a_superseded_legacy_pending_choice() {
+    for version in [59, 60, 62] {
+        let dir = tempdir().unwrap();
+        let mut old =
+            HistoryDatabase::open_with(dir.path(), INSTALLATION, &MIGRATIONS[..version]).unwrap();
+        let owner = old.restore(&account()).unwrap();
+        let visible = (version < 62).then_some(LAST_CHOICE);
+        old.write(&owner, |tx| {
+            tx.execute(
+                "INSERT INTO composer_recent_schedule(owner, scheduled_at, updated_at, write_revision)
+                 VALUES (1, ?1, ?2, ?3)",
+                params![visible.map(|p| p.scheduled_at), visible.map(|p| p.updated_at), next_revision(tx)?],
+            )?;
+            if version == 62 {
+                tx.execute(
+                    "UPDATE composer_recent_schedule SET latest_selection_at=?1",
+                    [LAST_CHOICE.updated_at],
+                )?;
+            }
+            tx.execute(
+                "INSERT INTO pending_recent_schedule(owner, scheduled_at, updated_at, phase)
+                 VALUES (1, ?1, ?2, ?3)",
+                params![PREVIOUS_CHOICE.scheduled_at, PREVIOUS_CHOICE.updated_at, UNCERTAIN],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        drop(old);
+
+        let mut current = open(dir.path());
+        assert_eq!(
+            current.read_composer_preferences().unwrap().recent_schedule,
+            visible
+        );
+        let load = current.begin_composer_preferences_read().unwrap();
+        let deleted = standalone([false; 3], json!("default"));
+        assert_eq!(
+            current
+                .store_composer_preferences_read(load, &deleted)
+                .unwrap()
+                .recent_schedule,
+            None,
+            "signed deletion resurrected the older choice from database v{version}"
+        );
+        let pending: i64 = current
+            .read(|tx| {
+                tx.query_row("SELECT count(*) FROM pending_recent_schedule", [], |row| {
+                    row.get(0)
+                })
+            })
+            .unwrap();
+        assert_eq!(pending, 0);
+        drop(current);
+
+        let mut cold = open(dir.path());
+        assert_eq!(
+            cold.read_composer_preferences().unwrap().recent_schedule,
+            None
+        );
+        assert_eq!(cold.prepare_recent_schedule(None).unwrap(), None);
+    }
+}
+
+#[test]
 fn populated_v59_and_published_v60_upgrade_without_losing_choices_or_reminders() {
     use crate::history::schema;
 

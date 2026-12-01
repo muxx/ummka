@@ -233,12 +233,17 @@ fn publish_observed_recent_schedule(
     revision: i64,
 ) -> rusqlite::Result<bool> {
     let published = publish_recent_schedule(tx, observed, revision)?;
-    if published && let Some(observed) = observed {
+    if published {
         tx.prepare_cached(
-            "DELETE FROM pending_recent_schedule WHERE owner=1
-             AND (updated_at < ?2 OR (updated_at = ?2 AND scheduled_at = ?1))",
+            "DELETE FROM pending_recent_schedule WHERE owner=1 AND (
+                 updated_at < (SELECT latest_selection_at FROM composer_recent_schedule WHERE owner=1)
+                 OR (updated_at = ?2 AND scheduled_at = ?1)
+             )",
         )?
-        .execute(params![observed.scheduled_at, observed.updated_at])?;
+        .execute(params![
+            observed.map(|value| value.scheduled_at),
+            observed.map(|value| value.updated_at),
+        ])?;
     }
     Ok(published)
 }
@@ -289,8 +294,13 @@ const CHECKED_OLDER: i64 = 2;
 fn pending_recent_schedule(
     tx: &Transaction<'_>,
 ) -> rusqlite::Result<Option<(RecentSchedule, i64)>> {
+    // Legacy databases can still hold an older pending row, even after the
+    // newer committed choice has been deleted. Keep it out of reads and recovery.
     tx.prepare_cached(
-        "SELECT scheduled_at, updated_at, phase FROM pending_recent_schedule WHERE owner=1",
+        "SELECT pending.scheduled_at, pending.updated_at, pending.phase
+         FROM pending_recent_schedule AS pending
+         LEFT JOIN composer_recent_schedule AS accepted USING (owner)
+         WHERE pending.owner=1 AND pending.updated_at >= coalesce(accepted.latest_selection_at, 0)",
     )?
     .query_row([], |row| {
         Ok((RecentSchedule::new(row.get(0)?, row.get(1)?), row.get(2)?))
