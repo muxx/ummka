@@ -187,6 +187,46 @@ fn reminder_projects_through_thread_point_and_cold_channel_without_overwriting_n
 }
 
 #[test]
+fn explicit_target_and_partial_body_converge_in_both_commit_orders() -> Result<(), HistoryError> {
+    for partial_first in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let identity = account(BASE, ALICE);
+        let mut channel = AccountHistory::open(dir.path(), &identity)?;
+        let mut thread = AccountHistory::open(dir.path(), &identity)?;
+        let seed = target(TARGET_ROOT, "engineering");
+        put(&mut channel, post(ROOT, 10, Some(&seed)))?;
+        let ticket = thread.begin_channel_load(CHANNEL)?;
+        if partial_first {
+            put(&mut channel, post(ROOT, 13, None))?;
+        }
+        let unavailable = json!({"kind":"unavailable"});
+        let page = window(
+            json!({"kind":"thread","rootId":ROOT}),
+            &[],
+            &[post(ROOT, 12, Some(&unavailable))],
+        );
+        let PageWrite::Thread { reminders, .. } = thread.apply_channel_window(ticket, &page)?
+        else {
+            panic!("expected thread");
+        };
+        let observed = serde_json::to_value(reminders).unwrap();
+        assert_eq!(observed[0]["reminderUpdateAt"], 12);
+        assert_eq!(observed[0]["reminderTarget"], unavailable);
+        if !partial_first {
+            put(&mut channel, post(ROOT, 13, None))?;
+        }
+        drop(channel);
+        drop(thread);
+        let mut cold = AccountHistory::open(dir.path(), &identity)?;
+        let saved = cold.read_post(ROOT)?.unwrap();
+        assert_eq!(saved.update_at, 13);
+        assert_eq!(saved.reminder_update_at, Some(12));
+        assert_eq!(projection(&mut cold, ROOT)?, Some(unavailable));
+    }
+    Ok(())
+}
+
+#[test]
 fn ordinary_post_never_inherits_a_previous_reminder_target() -> Result<(), HistoryError> {
     let dir = tempfile::tempdir().unwrap();
     let mut view = AccountHistory::open(dir.path(), &account(BASE, ALICE))?;

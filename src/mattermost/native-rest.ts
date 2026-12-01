@@ -916,6 +916,17 @@ export async function openAccountRestConnection(
       const visible = Object.entries(profiles).filter(([, p]) =>
         read.canReadSaved(p),
       );
+      const aliases = new Set(Object.values(usernames));
+      read.publish(
+        visible
+          .filter(
+            ([id, profile]) =>
+              aliases.has(id) && profile.nameObservation !== undefined,
+          )
+          .map(([id]) => id),
+        (id) => profiles[id],
+        "saved",
+      );
       if (visible.length === Object.keys(profiles).length)
         return { profiles, usernames };
       const accepted = Object.fromEntries(visible);

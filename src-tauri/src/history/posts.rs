@@ -929,8 +929,22 @@ fn write_changes(
                     .as_deref()
                     .map(|rows| reactions::encode(rows, id, channel))
                     .transpose()?;
+                let store_reminder = || -> Result<(), HistoryError> {
+                    if let Some(target) = &p.reminder_target {
+                        post_reminders::store(
+                            tx,
+                            id,
+                            channel,
+                            p.update_at,
+                            load.observation_order,
+                            target,
+                        )?;
+                    }
+                    Ok(())
+                };
                 let old_version = stored.as_ref().map(|row| row.update_at);
                 if old_version.is_some_and(|version| version > p.update_at) {
+                    store_reminder()?;
                     continue;
                 }
                 let newer = old_version != Some(p.update_at);
@@ -1009,16 +1023,7 @@ fn write_changes(
                         acknowledgements,
                     )?;
                 }
-                if let Some(target) = &p.reminder_target {
-                    post_reminders::store(
-                        tx,
-                        id,
-                        channel,
-                        p.update_at,
-                        load.observation_order,
-                        target,
-                    )?;
-                }
+                store_reminder()?;
                 attachments::store(tx, p, load.observed_attachments)?;
                 if let Some(summary) = &p.thread_summary {
                     summary.store(tx, p, load.observed_summary)?;
