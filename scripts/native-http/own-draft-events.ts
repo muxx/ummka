@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
-import { eventTextFrame, upgradeEventSocket } from "./event-socket.ts";
+import { type WebSocket, WebSocketServer } from "ws";
 
 const ownerPrefix = "/draft-event-window/api/v4";
 const peerPrefix = "/draft-event-peer/api/v4";
@@ -27,7 +27,7 @@ function frame(
   data: object,
   broadcast: object = {},
 ) {
-  return eventTextFrame(JSON.stringify({ seq, event, data, broadcast }));
+  return JSON.stringify({ seq, event, data, broadcast });
 }
 
 function post(seq: number) {
@@ -96,6 +96,8 @@ function scheduled(
 }
 
 export function ownDraftEventsFixture(owner: string, peer: string) {
+  const sockets = new WebSocketServer({ noServer: true });
+  const resumed: number[] = [];
   const upgrades: string[] = [];
   const requests: string[] = [];
   function signed(req: IncomingMessage) {
@@ -106,6 +108,62 @@ export function ownDraftEventsFixture(owner: string, peer: string) {
         token === "Bearer fixture-draft-event-peer",
     );
     return token.slice("Bearer fixture-draft-event-".length);
+  }
+
+  function sendEvents(socket: WebSocket, stage: number) {
+    const send = (...frames: string[]) => {
+      for (const frame of frames) socket.send(frame);
+    };
+    switch (stage) {
+      case 1:
+        send(
+          frame(0, "hello", { connection_id: initialQueue }),
+          draft(1, "draft_created", owner, ""),
+        );
+        break;
+      case 2:
+        send(
+          draft(1, "draft_created", owner, ""),
+          post(2),
+          scheduled(3, "created", owner, scheduledRoot, ""),
+          frame(
+            4,
+            "user_added",
+            { user_id: owner, team_id: team },
+            { channel_id: channel },
+          ),
+          scheduled(5, "updated", owner, scheduledReply, root),
+          draft(6, "draft_deleted", owner, root),
+          scheduled(7, "deleted", owner, scheduledReply, root),
+          draft(8, "draft_created", peer, "malformed private root"),
+          scheduled(9, "updated", peer, "private malformed ID", ""),
+          post(10),
+        );
+        socket.close(1000);
+        break;
+      case 3:
+        send(
+          frame(0, "hello", { connection_id: replacement }),
+          post(1),
+          scheduled(2, "updated", owner, scheduledRoot, ""),
+        );
+        break;
+      case 4:
+        send(
+          frame(0, "hello", { connection_id: peerQueue }),
+          draft(1, "draft_created", owner, ""),
+          draft(2, "draft_deleted", owner, "another private malformed root"),
+          scheduled(3, "deleted", owner, "private old ID", root),
+          scheduled(4, "updated", peer, scheduledReply, root),
+          draft(5, "draft_updated", peer, root),
+          draft(6, "draft_deleted", peer, "invalid own root"),
+          post(7),
+        );
+        break;
+      case 5:
+        send(draft(6, "draft_deleted", peer, root), post(7));
+        break;
+    }
   }
 
   return {
@@ -129,7 +187,7 @@ export function ownDraftEventsFixture(owner: string, peer: string) {
         .end(JSON.stringify(result));
       return true;
     },
-    upgrade(req: IncomingMessage, socket: Duplex) {
+    upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
       const url = new URL(req.url ?? "/", "https://localhost");
       const identity = route(url.pathname);
       if (identity === null) return false;
@@ -147,77 +205,36 @@ export function ownDraftEventsFixture(owner: string, peer: string) {
         `peer ?connection_id=${peerQueue}&sequence_number=6`,
       ];
       assert.equal(address, expected[upgrades.length]);
-      upgrades.push(address);
-      upgradeEventSocket(req, socket);
-      switch (upgrades.length) {
-        case 1:
-          socket.write(
-            Buffer.concat([
-              frame(0, "hello", { connection_id: initialQueue }),
-              draft(1, "draft_created", owner, ""),
-            ]),
+      const stage = upgrades.push(address);
+      sockets.handleUpgrade(req, socket, head, (ws) => {
+        if (!url.searchParams.get("connection_id")) {
+          sendEvents(ws, stage);
+          return;
+        }
+        // A resumed socket needs to finish the application's ping before the
+        // fixture can close it and require a fully acknowledged batch.
+        ws.once("message", (bytes, binary) => {
+          assert.equal(binary, false);
+          assert.deepEqual(JSON.parse(bytes.toString()), {
+            seq: 1,
+            action: "ping",
+          });
+          resumed.push(stage);
+          ws.send(
+            JSON.stringify({
+              seq_reply: 1,
+              status: "OK",
+              data: { text: "pong" },
+            }),
           );
-          break;
-        case 2:
-          socket.end(
-            Buffer.concat([
-              draft(1, "draft_created", owner, ""),
-              post(2),
-              scheduled(3, "created", owner, scheduledRoot, ""),
-              frame(
-                4,
-                "user_added",
-                { user_id: owner, team_id: team },
-                { channel_id: channel },
-              ),
-              scheduled(5, "updated", owner, scheduledReply, root),
-              draft(6, "draft_deleted", owner, root),
-              scheduled(7, "deleted", owner, scheduledReply, root),
-              draft(8, "draft_created", peer, "malformed private root"),
-              scheduled(9, "updated", peer, "private malformed ID", ""),
-              post(10),
-              Buffer.from([0x88, 2, 0x03, 0xe8]),
-            ]),
-          );
-          break;
-        case 3:
-          socket.write(
-            Buffer.concat([
-              frame(0, "hello", { connection_id: replacement }),
-              post(1),
-              scheduled(2, "updated", owner, scheduledRoot, ""),
-            ]),
-          );
-          break;
-        case 4:
-          socket.write(
-            Buffer.concat([
-              frame(0, "hello", { connection_id: peerQueue }),
-              draft(1, "draft_created", owner, ""),
-              draft(
-                2,
-                "draft_deleted",
-                owner,
-                "another private malformed root",
-              ),
-              scheduled(3, "deleted", owner, "private old ID", root),
-              scheduled(4, "updated", peer, scheduledReply, root),
-              draft(5, "draft_updated", peer, root),
-              draft(6, "draft_deleted", peer, "invalid own root"),
-              post(7),
-            ]),
-          );
-          break;
-        case 5:
-          socket.write(
-            Buffer.concat([draft(6, "draft_deleted", peer, root), post(7)]),
-          );
-          break;
-      }
+          sendEvents(ws, stage);
+        });
+      });
       return true;
     },
     verify() {
       assert.equal(upgrades.length, 5);
+      assert.deepEqual(resumed, [2, 3, 5]);
       assert.deepEqual(requests.sort(), [
         "owner /config/client",
         "owner /license/client",
