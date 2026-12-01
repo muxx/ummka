@@ -577,7 +577,7 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
             ),
             (
                 "replace_sidebar_selection",
-                json!({"rid":0,"teamId":"a".repeat(26),"expectedVersion":"a".repeat(32),"destination":{"kind":"list"}}),
+                json!({"rid":0,"teamId":"a".repeat(26),"expectedVersion":"a".repeat(32),"destination":{"kind":"list"},"mode":"chooseActive"}),
             ),
             ("begin_sidebar_load", json!({"rid":0,"teamId":"x"})),
             ("store_team_sidebar", json!({"rid":0,"load":1,"data":{}})),

@@ -2879,7 +2879,7 @@ test.each(["rejected", "storage error"] as const)(
     await account.selectSidebarChannel(winter, other);
     account.selectSidebarChannel.mockClear();
     if (failure === "rejected")
-      account.selectSidebarChannel.mockResolvedValueOnce(false);
+      account.selectSidebarChannel.mockResolvedValueOnce(null);
     else
       account.selectSidebarChannel.mockRejectedValueOnce(
         Error("Fixture sidebar storage error"),
@@ -2913,7 +2913,7 @@ test("a failed channel write finishing after manual navigation leaves the latest
   account.selectSidebarChannel.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
-        finish = () => resolve(false);
+        finish = () => resolve(null);
       }),
   );
   fireEvent.click(await savedReturn());
@@ -5850,7 +5850,7 @@ test.each(["Cancel", "Join and open"] as const)(
 test("a failed local group selection leaves visibility untouched", async () => {
   const { account } = groupWindow();
   await screen.findByRole("textbox", { name: "Message #Home…" });
-  account.selectSidebarChannel.mockResolvedValueOnce(false);
+  account.selectSidebarChannel.mockResolvedValueOnce(null);
   act(() => enqueue("storage", `${base}/winter/messages/${groupSlug}`));
   await waitFor(() => expect(account.selectSidebarChannel).toHaveBeenCalled());
   await screen.findByText(/Couldn’t confirm the linked conversation/);

@@ -83,13 +83,18 @@ type SavedChannel = Omit<
 };
 
 export type SidebarSelectionDestination =
+  | { kind: "initial" }
   | { kind: "channel"; channelId: string }
   | { kind: "list" };
 
-export type SidebarSelection = (
-  | SidebarSelectionDestination
-  | { kind: "initial" }
-) & { version: string };
+export type SidebarSelection = SidebarSelectionDestination & {
+  version: string;
+};
+
+export type SidebarSelectionReceipt = {
+  previous: SidebarSelectionDestination;
+  version: string;
+};
 
 export type TeamSidebar = {
   data: { categories: FreshSidebar["categories"]; channels: SavedChannel[] };

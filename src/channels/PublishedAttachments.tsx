@@ -394,6 +394,7 @@ function FileDetails({
                 type="button"
                 onClick={() => {
                   if (!state.postId) return;
+                  if (dialog.current) dialog.current.returnValue = "navigate";
                   window.close(selection.row);
                   showMessage(state.postId, selection.button);
                 }}

@@ -49,6 +49,15 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             })
             .build(),
     );
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(
+        tauri::plugin::Builder::<R>::new("system-bars")
+            .setup(|_, api| {
+                api.register_android_plugin("muxx.ummka", "SystemBarsPlugin")?;
+                Ok(())
+            })
+            .build(),
+    );
     #[cfg(target_os = "macos")]
     let builder = builder.manage(window_chrome::WindowChrome::default());
     let sessions = sessions::AccountSessions::for_application(context.config().identifier.clone());

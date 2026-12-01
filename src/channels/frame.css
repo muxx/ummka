@@ -5,9 +5,14 @@
   box-sizing: border-box;
   height: 100dvh;
   min-width: 0;
+  --bar-safe-top: 0px;
   padding-block-start: env(safe-area-inset-top);
   background: var(--topbar);
   color: var(--text);
+}
+.channels-frame[data-android] {
+  --bar-safe-top: env(safe-area-inset-top);
+  padding-block-start: 0;
 }
 .channels-frame button {
   font: inherit;
@@ -21,7 +26,9 @@
   position: relative;
   display: flex;
   align-items: center;
-  flex: 0 0 46px;
+  box-sizing: border-box;
+  flex: 0 0 calc(46px + var(--bar-safe-top));
+  padding-block-start: var(--bar-safe-top);
   padding-inline: var(--bar-inset) max(16px, env(safe-area-inset-right));
   background:
     radial-gradient(
@@ -452,11 +459,11 @@
   }
   .channels-bar {
     --bar-inset: max(11px, env(safe-area-inset-left));
-    flex-basis: 44px;
+    flex-basis: calc(44px + var(--bar-safe-top));
     padding-inline-end: env(safe-area-inset-right);
     background:
       radial-gradient(
-        118px 44px at 23px 0,
+        118px calc(44px + var(--bar-safe-top)) at 23px 0,
         #81c79d5c,
         #66b29842 36%,
         #388b8421 70%,
@@ -470,7 +477,7 @@
   .channels-frame:has(.channels-panes[data-page="navigation"]) .channels-bar {
     background:
       radial-gradient(
-        118px 44px at 23px 0,
+        118px calc(44px + var(--bar-safe-top)) at 23px 0,
         #81c79d5c,
         #66b29842 36%,
         #388b8421 70%,
@@ -593,5 +600,41 @@
   }
   .thread-back-icon {
     display: grid;
+  }
+}
+
+.channels-bear-menu {
+  display: none;
+}
+@container (width <= 740px) {
+  .channels-bar-brand:has(.channels-bear-menu) {
+    position: relative;
+  }
+  .channels-bear-menu {
+    position: absolute;
+    inset-inline-start: -11px;
+    inset-block-start: 50%;
+    transform: translateY(-50%);
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 44px;
+    margin: 0;
+    border: 0;
+    border-radius: 8px;
+    padding: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    --focus-offset: -2px;
+  }
+  .channels-bear-menu:active {
+    background: rgb(255 255 255 / 20%);
+  }
+  .channels-frame[data-android] .channels-panes {
+    overflow-x: clip;
+  }
+  .channels-panes[data-drawer-open] > :not(.channels-sidebar) {
+    display: none;
   }
 }

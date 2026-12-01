@@ -80,6 +80,7 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
     handleKeyboardInsetsAndBack()
     documents.restore(savedInstanceState)
   }

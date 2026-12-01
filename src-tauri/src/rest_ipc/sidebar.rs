@@ -1,7 +1,8 @@
 use super::{exchange::ExchangeError, session};
 use crate::{
     history::{
-        HistoryError, SidebarData, SidebarLoad, SidebarSelectionDestination, SidebarSnapshot,
+        HistoryError, SidebarData, SidebarLoad, SidebarSelectionDestination, SidebarSelectionMode,
+        SidebarSelectionReceipt, SidebarSnapshot,
     },
     sessions::AccountSessions,
 };
@@ -28,7 +29,7 @@ pub(crate) async fn select_sidebar_channel<R: Runtime>(
     rid: ResourceId,
     team_id: String,
     channel_id: String,
-) -> Result<bool, ExchangeError> {
+) -> Result<Option<SidebarSelectionReceipt>, ExchangeError> {
     session(&webview, rid)?
         .with_history(&webview.state::<AccountSessions>(), move |db| {
             db.select_sidebar_channel(&team_id, &channel_id)
@@ -42,10 +43,11 @@ pub(crate) async fn replace_sidebar_selection<R: Runtime>(
     team_id: String,
     expected_version: String,
     destination: SidebarSelectionDestination,
+    mode: SidebarSelectionMode,
 ) -> Result<bool, ExchangeError> {
     session(&webview, rid)?
         .with_history(&webview.state::<AccountSessions>(), move |db| {
-            db.replace_sidebar_selection(&team_id, &expected_version, &destination)
+            db.replace_sidebar_selection(&team_id, &expected_version, &destination, mode)
         })
         .await
 }

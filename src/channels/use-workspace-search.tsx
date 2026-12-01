@@ -103,6 +103,7 @@ export function useWorkspaceSearch(
     stop: () => void;
     clear: () => void;
     beforeOpen?: () => void;
+    showResults?: () => void;
   },
 ) {
   const { team, connection, online, policy, sessionIssue } = workspace;
@@ -389,6 +390,7 @@ export function useWorkspaceSearch(
       result.current?.close();
       result.current = session;
       if (options.owner === "dialog") {
+        navigation.showResults?.();
         options.onOpened?.();
         setIssues({});
         setForm(null);
@@ -429,9 +431,12 @@ export function useWorkspaceSearch(
     entry && entry.query.scope?.id !== team.id
       ? entry.query.scope?.displayName || entry.query.scope?.name || text.all
       : null;
+  const panelKey = entry ? JSON.stringify(entry.query) : undefined;
   return {
     session,
     policyKey,
+    panelKey,
+    restoring: Boolean(restore),
     rows: denied ? undefined : tab?.items,
     restoreSource(source: SearchSource, row: RestoredSearchRow) {
       if (source.policy !== policyKey) return false;
@@ -522,7 +527,7 @@ export function useWorkspaceSearch(
     panel: entry && entry.policyKey === policyKey && (
       <Suspense fallback={null}>
         <SearchResultsPanel
-          key={JSON.stringify(entry.query)}
+          key={panelKey}
           session={session}
           kind={entry.query.kind}
           pending={pending === "results"}

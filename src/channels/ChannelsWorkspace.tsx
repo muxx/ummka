@@ -15,7 +15,7 @@ import {
   useState,
 } from "react";
 import { AppearanceMark } from "../appearance/AppearanceMark.tsx";
-import { isMobile } from "../build-platform.ts";
+import { isAndroid, isMobile } from "../build-platform.ts";
 import { AccountSessionWindow } from "../entry/AccountSessionWindow.tsx";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
@@ -361,6 +361,8 @@ function signedChannelPage(
   return { removed, forward };
 }
 
+const workingDraftsRoute = "working-drafts";
+
 export function ChannelsWorkspace({
   workspace,
   language,
@@ -407,7 +409,9 @@ export function ChannelsWorkspace({
   const draftAddress = openedDraft?.address ?? null;
   const draftPlace = useRef<CollectionReadingPlace | undefined>(undefined);
   const draftViewport = useRef<HTMLDivElement>(null);
-  const cancelDraftChoice = useRef<(() => boolean) | null>(null);
+  const cancelDraftChoice = useRef<((mode?: "pending") => boolean) | null>(
+    null,
+  );
   const [threadControls, setThreadControls] = useState<HTMLDivElement | null>(
     null,
   );
@@ -494,7 +498,7 @@ export function ChannelsWorkspace({
     requestId?: number;
     stage: "overview" | "pins" | "members" | "files" | "bookmarks";
     fileOrigin?: { postId: string; button: HTMLButtonElement };
-    focusRow?: "members" | "pins" | "files" | "bookmarks";
+    returnedFrom?: "members" | "pins" | "files" | "bookmarks";
   } | null>(null);
   const fileNavigation = useRef<AbortController | null>(null);
   const fileReading = useRef<TimelinePlace | null>(null);
@@ -589,12 +593,54 @@ export function ChannelsWorkspace({
     }
   }, [compact, channelMenuOpen]);
 
-  const [page, setPage] = useState<"navigation" | "conversation">(
-    "conversation",
-  );
+  // Keep the visible page and its opener while a retained channel awaits SQLite.
+  type ContentPage = "navigation" | "conversation";
+  type MobilePage =
+    | ContentPage
+    | { opener: HTMLButtonElement; covering: ContentPage };
+  type PageSelection =
+    | MobilePage
+    | { from: MobilePage; choice?: { editKey?: number; requestId: number } };
+  const [mobilePage, renderPage] = useState<PageSelection>("conversation");
+  // A later navigation can claim the page before React commits the pending selection.
+  const latestPage = useRef<PageSelection>(mobilePage);
+  const setPage = useCallback((page: PageSelection) => {
+    latestPage.current = page;
+    renderPage(page);
+  }, []);
+  function claimVisibleSource() {
+    const current = latestPage.current;
+    if (typeof current !== "string" && "from" in current && current.choice)
+      setPage(current.from);
+  }
+  const switchingChannel =
+    typeof mobilePage !== "string" && "from" in mobilePage;
+  const visibleMobilePage = switchingChannel ? mobilePage.from : mobilePage;
+  const drawerOpener =
+    compact && typeof visibleMobilePage !== "string"
+      ? visibleMobilePage.opener
+      : null;
+  const contentPage =
+    typeof visibleMobilePage === "string"
+      ? visibleMobilePage
+      : visibleMobilePage.covering;
+  const page =
+    typeof visibleMobilePage === "string" ? visibleMobilePage : "navigation";
+  const restoreDrawerFocus = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    const opener = restoreDrawerFocus.current;
+    restoreDrawerFocus.current = null;
+    if (!drawerOpener && opener?.isConnected)
+      opener.focus({ preventScroll: true });
+  }, [drawerOpener]);
+  function dismissDrawer() {
+    restoreDrawerFocus.current = drawerOpener;
+    setPage(contentPage);
+  }
   const [selected, setSelected] = useState<{
     id: string;
     focus: boolean | "heading";
+    switchRequest?: number;
   } | null>(null);
   const [explicitList, setExplicitList] = useState<string | null>(null);
   const [emptyConversationVisible, setEmptyConversationVisible] = useState<
@@ -998,7 +1044,7 @@ export function ChannelsWorkspace({
   useLayoutEffect(() => {
     if (inboxWasVisible.current && !inbox.model) setPage("navigation");
     inboxWasVisible.current = inbox.visible;
-  }, [inbox.visible, inbox.model]);
+  }, [inbox.visible, inbox.model, setPage]);
   const collectionReading = useRef<TimelinePlace | null>(null);
   const restoreVersion = useRef(0);
   const [restoredChannel, setRestoredChannel] = useState<{
@@ -1141,6 +1187,9 @@ export function ChannelsWorkspace({
       release: browser.releaseSearch,
       cancelOpening: browser.cancelOpening,
       stop: browser.stop,
+      showResults: () => {
+        if (drawerOpener) setPage("conversation");
+      },
       beforeOpen: () => {
         setInfoChannel(null);
         collections.close(false);
@@ -1492,10 +1541,6 @@ export function ChannelsWorkspace({
     returning = false,
     quick?: { origin: HTMLElement | null; afterSaved?: () => void },
   ) {
-    dismissDrafts();
-    channelLink?.stop("paused");
-    createdComposer.current = null;
-    if (archiveNotice) setArchiveNotice(null);
     const main = inbox.visible ? inboxMain.current : undefined;
     const switchingChannel = id !== chosen;
     const keepCurrentReading = !switchingChannel && !position && !inbox.visible;
@@ -1507,29 +1552,37 @@ export function ChannelsWorkspace({
       switchingChannel &&
       collapsedThreads !== null &&
       retainedChannels.has(id);
-    inbox.close();
-    setInfoChannel(
-      returning &&
-        infoChannel?.id === id &&
-        (infoChannel.stage === "pins" || infoChannel.stage === "files")
-        ? { ...infoChannel, requestId: undefined }
-        : null,
-    );
-    setDirectoryOpen(false);
-    search.abortPending();
-    if (!returning) {
-      collections.close(false);
-      if (!retained && !keepCurrentReading)
-        restoreConversation(id, main?.channelId === id ? main.reading : null);
+    // A confirmed channel choice supersedes pending post reads even while
+    // SQLite is saving it and the source pane still owns the screen.
+    workspace.messages.cancelPending();
+    cancelDraftChoice.current?.("pending");
+    function leaveSource() {
+      dismissDrafts();
+      channelLink?.stop("paused");
+      createdComposer.current = null;
+      if (archiveNotice) setArchiveNotice(null);
+      inbox.close();
+      setInfoChannel(
+        returning &&
+          infoChannel?.id === id &&
+          (infoChannel.stage === "pins" || infoChannel.stage === "files")
+          ? { ...infoChannel, requestId: undefined }
+          : null,
+      );
+      setDirectoryOpen(false);
+      if (!returning) {
+        collections.close(false);
+        if (!retained && !keepCurrentReading)
+          restoreConversation(id, main?.channelId === id ? main.reading : null);
+      }
+      setChannelMenuOpen(null);
+      if (!returning && (position || search.panel)) search.dismiss();
+      workspace.messages.clear();
+      if (switchingChannel || drawerOpener) closeThread();
     }
-    setChannelMenuOpen(null);
-    if (!returning && (position || search.panel)) search.dismiss();
-    workspace.messages.clear();
-    if (switchingChannel) closeThread();
-    if (retained) {
-      chooseChannel(
-        id,
-        (accepted) => {
+    if (returning) leaveSource();
+    const restoreRetained = retained
+      ? (accepted: boolean) => {
           const window = retainedChannels.get(id);
           retainedChannels.delete(id);
           if (!accepted) return;
@@ -1551,11 +1604,14 @@ export function ChannelsWorkspace({
                 }
               : null,
           );
-        },
-        () => quick?.origin != null && document.activeElement === quick.origin,
-        quick?.afterSaved,
-      );
-    } else chooseChannel(id, undefined, undefined, quick?.afterSaved);
+        }
+      : undefined;
+    chooseChannel(id, restoreRetained, {
+      focusOnCommit: () =>
+        quick?.origin != null && document.activeElement === quick.origin,
+      afterSaved: quick?.afterSaved,
+      leaveSource: returning ? undefined : leaveSource,
+    });
   }
   function chooseCreated(id: string) {
     choose(id);
@@ -1576,31 +1632,93 @@ export function ChannelsWorkspace({
   function chooseChannel(
     id: string,
     outcome?: (accepted: boolean) => void,
-    focusOnCommit = () => true,
-    afterSaved?: () => void,
+    {
+      focusOnCommit = () => true,
+      afterSaved,
+      leaveSource,
+    }: {
+      focusOnCommit?: () => boolean;
+      afterSaved?: () => void;
+      leaveSource?: () => void;
+    } = {},
   ) {
     const version = ++choice.current;
     const owner = active.current;
-    if (!outcome) setSelected({ id, focus: true });
-    setExplicitList(null);
-    setPage("conversation");
+    const deferredSwitch =
+      isAndroid && compact && outcome && chosen !== id
+        ? {
+            from: visibleMobilePage,
+            choice: leaveSource
+              ? {
+                  editKey: ownPublished.form?.key,
+                  requestId: workspace.messages.requestId,
+                }
+              : undefined,
+          }
+        : null;
+    const switchRequest = leaveSource && chosen !== id ? version : undefined;
+    if (!deferredSwitch) {
+      setExplicitList(null);
+      leaveSource?.();
+    }
+    if (!outcome) setSelected({ id, focus: true, switchRequest });
+    setPage(deferredSwitch ?? "conversation");
     setChoiceFailed(null);
-    void workspace.messages.enqueue(async () => {
-      if (!owner || active.current !== owner || version !== choice.current)
+    function lostSource() {
+      if (!deferredSwitch?.choice) return false;
+      if (latestPage.current !== deferredSwitch) return true;
+      if (workspace.messages.requestId === deferredSwitch.choice.requestId)
         return false;
-      let accepted = false;
+      setPage(deferredSwitch.from);
+      return true;
+    }
+    void workspace.messages.enqueue(async () => {
+      if (
+        !owner ||
+        active.current !== owner ||
+        version !== choice.current ||
+        lostSource()
+      )
+        return false;
+      let receipt: Awaited<ReturnType<typeof connection.selectSidebarChannel>> =
+        null;
       try {
-        accepted = await connection.selectSidebarChannel(team.id, id);
+        receipt = await connection.selectSidebarChannel(team.id, id);
       } catch {
         /* The local choice is acknowledged only by SQLite. */
       }
+      const accepted = receipt !== null;
+      if (lostSource()) {
+        if (!receipt) return false;
+        // Only undo this write. A subsequent choice, even of the same channel,
+        // has a different SQLite version and must survive the old acknowledgement.
+        try {
+          await connection.replaceSidebarSelection(
+            team.id,
+            receipt.version,
+            receipt.previous,
+            "restorePrevious",
+          );
+        } catch {
+          if (active.current === owner && version === choice.current)
+            setChoiceFailed({});
+        }
+        return false;
+      }
       if (accepted && active.current === owner) afterSaved?.();
       if (active.current === owner && version === choice.current) {
+        const ownsPage =
+          deferredSwitch && latestPage.current === deferredSwitch;
         if (!accepted) {
-          setSelected(null);
+          if (!deferredSwitch) setSelected(null);
           setChoiceFailed(outcome ? { exclude: id } : {});
           if (outcome) directory.retry();
-        } else if (outcome) setSelected({ id, focus: focusOnCommit() });
+        } else if (outcome) {
+          setExplicitList(null);
+          if (ownsPage) leaveSource?.();
+          setSelected({ id, focus: focusOnCommit(), switchRequest });
+        }
+        if (ownsPage) setPage(accepted ? "conversation" : deferredSwitch.from);
         outcome?.(accepted);
       }
       return accepted;
@@ -1931,6 +2049,7 @@ export function ChannelsWorkspace({
       collections.close();
       return;
     }
+    if (drawerOpener) setPage("conversation");
     if (search.back) search.dismiss();
     workspace.messages.clear();
     setDirectoryOpen(false);
@@ -2176,7 +2295,6 @@ export function ChannelsWorkspace({
     origin: HTMLElement | null,
     room = current?.data.channels.find((row) => row.id === id),
   ) {
-    if (search.panel) search.dismiss();
     if (id === chosen) {
       closeThread();
       focusConversation((request) => request + 1);
@@ -2215,6 +2333,7 @@ export function ChannelsWorkspace({
         {
           kind: "post",
           id,
+          fromDialog: true,
           onAccepted: () => {
             search.leaveResults();
             collections.close(false);
@@ -2289,6 +2408,7 @@ export function ChannelsWorkspace({
           aria-current={directoryOpen ? "page" : undefined}
           data-surface={directoryOpen ? "selected-navigation" : undefined}
           onClick={(event) => {
+            setPage("conversation");
             if (directoryOpen) return;
             dismissDrafts();
             if (position && chosen) setSelected({ id: chosen, focus: true });
@@ -2300,7 +2420,6 @@ export function ChannelsWorkspace({
             closeThread();
             inbox.close();
             setDirectoryOpen(true);
-            setPage("conversation");
           }}
         >
           <DirectoryCompass />
@@ -2519,7 +2638,7 @@ export function ChannelsWorkspace({
     fileReading.current = readChannelPlace();
     setInfoChannel({ ...infoChannel, fileOrigin: { postId, button } });
     void workspace.messages.open(
-      { kind: "post", id: postId },
+      { kind: "post", id: postId, fromDialog: true },
       controller.signal,
       button,
     );
@@ -2528,14 +2647,16 @@ export function ChannelsWorkspace({
     restoreConversation(id, fileReading.current);
     choose(id, true);
   }
-  function backToInfo(focusRow: "members" | "pins" | "files" | "bookmarks") {
+  function backToInfo(
+    returnedFrom: "members" | "pins" | "files" | "bookmarks",
+  ) {
     if (infoChannel?.direct) return closeInfo();
     if (infoChannel)
       setInfoChannel({
         ...infoChannel,
         stage: "overview",
         fileOrigin: undefined,
-        focusRow,
+        returnedFrom,
       });
   }
   function backFromPins() {
@@ -2720,7 +2841,7 @@ export function ChannelsWorkspace({
       host.current?.querySelector<HTMLButtonElement>(
         ".result-traversal .collection-step-back",
       );
-    if (browser.attempt && !browser.attempt.failure) browser.cancelStep();
+    if (browser.attempt && !browser.attempt.failure) browser.cancelPending();
     else if (back) void browser.back(back);
   }
   const returnedStepControl = useRef<number>(0);
@@ -3270,10 +3391,6 @@ export function ChannelsWorkspace({
       setEditUnavailable(null);
   }, [editUnavailable, chosen, directoryOpen, inbox.visible]);
   function workspaceBack() {
-    if (ownPublished.form?.kind === "edit")
-      return () => {
-        ownPublished.close();
-      };
     if (appearanceOpen) return () => setAppearanceOpen(false);
     if (channelMenuOpen)
       return () => {
@@ -3283,10 +3400,13 @@ export function ChannelsWorkspace({
           : channelMenuButton
         ).current?.focus();
       };
-    if (
-      search.dialog ||
-      ((directoryOpen || inbox.visible || draftVisible) && visibleSearchPanel)
-    )
+    if (search.dialog) return search.back;
+    if (drawerOpener) return dismissDrawer;
+    if (ownPublished.form?.kind === "edit")
+      return () => {
+        ownPublished.close();
+      };
+    if ((directoryOpen || inbox.visible || draftVisible) && visibleSearchPanel)
       return search.back;
     if (draftVisible && page === "conversation")
       return () => {
@@ -3313,7 +3433,8 @@ export function ChannelsWorkspace({
       return () => setPage("navigation");
     if (readingBackVisible && !activeThread) return null;
     if (readingBackVisible) return closeThread;
-    if (browser.attempt && !browser.attempt.failure) return browser.cancelStep;
+    if (browser.attempt && !browser.attempt.failure)
+      return browser.cancelPending;
     if (draftAddress && !visibleSearchPanel) return returnToDrafts;
     if (manualThread) return closeThread;
     if (savedSource) return returnToSaved;
@@ -3393,7 +3514,7 @@ export function ChannelsWorkspace({
     selection?.post?.id,
     inbox.visible,
     position?.request.requestId,
-    page,
+    contentPage,
     directoryOpen,
     historyDenied,
     collections.view?.key,
@@ -3660,6 +3781,19 @@ export function ChannelsWorkspace({
     composerEmoji !== null ||
     mentionDialog !== null ||
     Boolean(ownPublished.form && ownPublished.form.kind !== "edit");
+  // A new message request or dialog keeps its source while a prior channel write finishes.
+  if (
+    switchingChannel &&
+    ((mobilePage.choice &&
+      mobilePage.choice.requestId !== workspace.messages.requestId) ||
+      overlayOpen ||
+      search.dialog ||
+      appearanceOpen ||
+      channelMenuOpen ||
+      (ownPublished.form?.kind === "edit" &&
+        ownPublished.form.key !== mobilePage.choice?.editKey))
+  )
+    setPage(visibleMobilePage);
   const readingBlocked = overlayOpen || Boolean(workspace.systemPost);
   function backToReading() {
     if (settings && !readingBlocked)
@@ -3670,6 +3804,7 @@ export function ChannelsWorkspace({
     overlayOpen,
     backWorkspace,
     readingBackVisible &&
+      !drawerOpener &&
       !ownPublished.form &&
       !appearanceOpen &&
       !channelMenuOpen &&
@@ -4587,7 +4722,7 @@ export function ChannelsWorkspace({
                 directory.retry();
               }}
               close={closeInfo}
-              focusRow={infoChannel.focusRow}
+              focusRow={infoChannel.returnedFrom}
               openBookmarks={() =>
                 setInfoChannel({ ...infoChannel, stage: "bookmarks" })
               }
@@ -4913,7 +5048,7 @@ export function ChannelsWorkspace({
         }}
         channel={
           draftVisible
-            ? { id: "working-drafts", title: draftsText.title }
+            ? { id: workingDraftsRoute, title: draftsText.title }
             : inbox.visible
               ? { id: "team-threads", title: inboxText.title }
               : directoryOpen
@@ -4945,23 +5080,68 @@ export function ChannelsWorkspace({
                   ? page
                   : "navigation"
         }
+        workspaceSection={draftVisible || inbox.visible || directoryOpen}
+        drawerOpen={Boolean(drawerOpener)}
+        channelSwitchRequest={
+          selected?.id === chosen ? selected.switchRequest : undefined
+        }
+        onPendingSourceChange={
+          switchingChannel && mobilePage.choice ? claimVisibleSource : undefined
+        }
+        routePending={
+          switchingChannel ||
+          Boolean(browser.handoff) ||
+          Boolean(focusRequest && timeline.status === "loading")
+        }
+        addressRequestId={focusRequest?.requestId}
+        addressFromDialog={position?.fromDialog}
+        returningToAddress={Boolean(position?.readingReturn)}
+        returningToPanel={
+          infoOpen
+            ? (infoChannel.stage === "overview" &&
+                Boolean(infoChannel.returnedFrom)) ||
+              (infoChannel.stage === "files" && Boolean(infoChannel.fileOrigin))
+            : collections.view
+              ? Boolean(collections.restore)
+              : search.restoring
+        }
+        panelRoute={
+          infoOpen
+            ? infoChannel?.stage
+            : (collections.view?.key ?? search.panelKey)
+        }
         dismissNavigation={
-          compact &&
-          intentionalList &&
-          !inbox.visible &&
-          emptyConversationVisible !== directoryScope
-            ? {
-                label: closeText.closeList,
-                run: () => setEmptyConversationVisible(directoryScope),
-              }
-            : undefined
+          drawerOpener
+            ? { label: closeText.closeList, run: dismissDrawer }
+            : compact &&
+                intentionalList &&
+                !inbox.visible &&
+                emptyConversationVisible !== directoryScope
+              ? {
+                  label: closeText.closeList,
+                  run: () => setEmptyConversationVisible(directoryScope),
+                }
+              : undefined
         }
         conversationBack={
           draftSection?.kind === "editor"
-            ? { label: draftsText.back, run: returnToDrafts }
+            ? {
+                destinationId: workingDraftsRoute,
+                label: draftsText.back,
+                run: returnToDrafts,
+              }
             : undefined
         }
-        onNavigation={() => {
+        onNavigation={(opener) => {
+          if (drawerOpener) {
+            dismissDrawer();
+            return;
+          }
+          if (isAndroid && compact) {
+            rememberChannelReading();
+            setPage({ opener, covering: contentPage });
+            return;
+          }
           if (draftVisible) {
             cancelDraftChoice.current?.();
             setPage("navigation");
@@ -5221,6 +5401,7 @@ export function ChannelsWorkspace({
             reading={draftSection.place}
             viewport={draftViewport}
             cancelChoice={cancelDraftChoice}
+            onNavigate={claimVisibleSource}
             rowTitle={workingDraftTitle}
             open={openWorkingDraft}
           />

@@ -53,6 +53,7 @@ import type { SystemPostRequest } from "./use-system-permalink";
 type SystemOrigin = { request: SystemPostRequest; chooseTeam: () => void };
 type Source = Parameters<typeof openPostNavigation>[1] & {
   onAccepted?: () => void;
+  fromDialog?: boolean;
   result?: {
     refuse?: (reason: ResultStepFailure) => void;
     arrow?: -1 | 1;
@@ -93,6 +94,7 @@ type Position = {
   reopenConversation?: boolean;
   resultFile?: string;
   resultArrow?: -1 | 1;
+  fromDialog?: boolean;
   system?: SystemPostRequest;
   saved?: SavedCollectionOrigin;
   savedRevoked?: { name: string; focusPost: boolean };
@@ -192,6 +194,7 @@ function failureMessage(target: Outcome, language: EntryLanguage) {
 }
 
 export type MessageNavigation = {
+  readonly requestId: number;
   dialogOpen: boolean;
   position: Position | null;
   publishedReading: ReturnType<typeof createPublishedReadingHistory> | null;
@@ -215,6 +218,7 @@ export type MessageNavigation = {
   completeChannelChoice: (id: number, accepted: boolean) => void;
   closeSavedSurface: (teamId: string) => void;
   enqueue: Queue;
+  cancelPending: () => void;
   clear: () => void;
 };
 export function useMessageNavigation(
@@ -252,6 +256,7 @@ export function useMessageNavigation(
     kind: "open" | "return" | "reading";
   } | null>(null);
   const counter = useRef(0);
+  const beginRequest = () => ++counter.current;
   const savedSurfaces = useRef(new Set<string>());
   const external = useRef<SystemPostRequest | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -261,6 +266,7 @@ export function useMessageNavigation(
     directory,
     selectTeam,
     clearDestination,
+    beginRequest,
     (origin) =>
       setModal({
         kind: "error",
@@ -279,22 +285,30 @@ export function useMessageNavigation(
       returnFocus.current.focus({ preventScroll: true });
     returnFocus.current = null;
   }, [modal]);
+  const abortRequest = useCallback((connection?: "offline") => {
+    external.current?.stop("paused", connection);
+    external.current = null;
+    current.current?.controller.abort();
+    current.current = null;
+    returnFocus.current = null;
+    setModal(null);
+    setReadingNotice(undefined);
+  }, []);
   const clear = useCallback(
     (connection?: "offline") => {
       stopBrowser();
-      external.current?.stop("paused", connection);
-      external.current = null;
-      current.current?.controller.abort();
-      current.current = null;
-      returnFocus.current = null;
-      setModal(null);
+      abortRequest(connection);
       setPosition(null);
       setSavedReturn(null);
       publishedReading?.clear();
-      setReadingNotice(undefined);
     },
-    [publishedReading, stopBrowser],
+    [abortRequest, publishedReading, stopBrowser],
   );
+  function cancelPending() {
+    browser.cancelPending();
+    if (current.current) abortRequest();
+    publishedReading?.interrupt();
+  }
   function captureTeamChange(teamId: string) {
     publishedReading?.interrupt();
     const previous = counter.current;
@@ -410,7 +424,7 @@ export function useMessageNavigation(
     }
     if (!system) publishedReading?.clear();
     setReadingNotice(undefined);
-    const requestId = ++counter.current;
+    const requestId = beginRequest();
     external.current = system?.request ?? null;
     const task = new AbortController(),
       { signal } = task;
@@ -708,6 +722,7 @@ export function useMessageNavigation(
         ...(source.kind === "file" &&
           source.result && { resultFile: source.id }),
         ...(source.result?.arrow && { resultArrow: source.result.arrow }),
+        ...(source.fromDialog && { fromDialog: true }),
         ...(system && { system: system.request }),
         ...(saved &&
           !system &&
@@ -772,6 +787,7 @@ export function useMessageNavigation(
       setReadingNotice("offline");
       return;
     }
+    const requestId = beginRequest();
     const fromTeam = directory.selectedTeam;
     const task = new AbortController();
     current.current = { controller: task, kind: "reading" };
@@ -862,7 +878,6 @@ export function useMessageNavigation(
           return;
         }
       }
-      const requestId = ++counter.current;
       if (
         !(await selectTeam(
           team,
@@ -944,7 +959,7 @@ export function useMessageNavigation(
     const { signal } = task;
     current.current = { controller: task, kind: "return" };
     publishedReading?.interrupt();
-    counter.current++;
+    beginRequest();
     const text = copy[language];
     const sourceTeam = saved.teamId;
     function fail(message: string) {
@@ -1057,6 +1072,9 @@ export function useMessageNavigation(
   }
   return {
     navigation: {
+      get requestId() {
+        return counter.current;
+      },
       position,
       publishedReading,
       ...(publishedReading && {
@@ -1088,6 +1106,7 @@ export function useMessageNavigation(
         savedSurfaces.current.delete(teamId);
       },
       open,
+      cancelPending,
       clear,
       enqueue,
       dialogOpen: Boolean(modal),

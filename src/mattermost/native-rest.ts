@@ -236,6 +236,7 @@ import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
 import {
   projectTeamSidebar,
   type SidebarSelectionDestination,
+  type SidebarSelectionReceipt,
   type StoredTeamSidebar,
 } from "./team-sidebar.ts";
 import { readThreadPage, type ThreadPageRequest } from "./thread-page.ts";
@@ -2192,13 +2193,18 @@ export async function openAccountRestConnection(
     },
     selectSidebarChannel(teamId: string, channelId: string) {
       return readWhileOpen(() =>
-        invoke<boolean>("select_sidebar_channel", { rid, teamId, channelId }),
+        invoke<SidebarSelectionReceipt | null>("select_sidebar_channel", {
+          rid,
+          teamId,
+          channelId,
+        }),
       );
     },
     replaceSidebarSelection(
       teamId: string,
       expectedVersion: string,
       destination: SidebarSelectionDestination,
+      mode: "chooseActive" | "restorePrevious" = "chooseActive",
     ) {
       return readWhileOpen(() =>
         invoke<boolean>("replace_sidebar_selection", {
@@ -2206,6 +2212,7 @@ export async function openAccountRestConnection(
           teamId,
           expectedVersion,
           destination,
+          mode,
         }),
       );
     },

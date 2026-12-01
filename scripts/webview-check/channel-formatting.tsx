@@ -859,6 +859,26 @@ async function checkMobileCode(
     panel.getByText("Ada · # Formatting") === null
   )
     throw Error("Wrong full code or initial reading focus");
+  if (isAndroid) {
+    await waitFor(() => {
+      const header = dialog.querySelector("header");
+      const origin = panel.getByText("Ada · # Formatting");
+      if (
+        !header ||
+        Math.abs(
+          origin.getBoundingClientRect().top -
+            header.getBoundingClientRect().bottom -
+            8,
+        ) > 1
+      )
+        throw Error("Code origin spacing");
+      if (
+        dialog.style.getPropertyValue("--status-bar-surface") !==
+        getComputedStyle(header).backgroundColor
+      )
+        throw Error("Status bar does not follow code header");
+    });
+  }
   await checkArrowRight(region, `code-${width}`, pressRight);
   if (physical) {
     const copy = await panel.findByRole("button", { name: "Copy code" });

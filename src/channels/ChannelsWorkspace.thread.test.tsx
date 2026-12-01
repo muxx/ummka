@@ -51,6 +51,7 @@ import {
   sidebarPreferences,
   workspaceServerPolicy,
 } from "../mattermost/workspace-preferences.ts";
+import { compactScreenMotion } from "./android-screen-motion.test-utils.ts";
 import { ChannelsWorkspace } from "./ChannelsWorkspace.tsx";
 import { createChannelBookmarkWrites } from "./channel-bookmark-writes.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
@@ -379,7 +380,11 @@ function mount(
       teamId,
     })),
     refreshTeamSidebar: vi.fn(),
-    selectSidebarChannel: vi.fn().mockResolvedValue(true),
+    replaceSidebarSelection: vi.fn().mockResolvedValue(true),
+    selectSidebarChannel: vi.fn().mockResolvedValue({
+      version: "2".repeat(32),
+      previous: { kind: "initial" },
+    }),
     readSavedTeamRoles: vi.fn().mockResolvedValue({
       systemRoles: options.directoryPermissions ? "writer" : "",
       definitions: [
@@ -546,8 +551,10 @@ function mount(
     commandCatalog: null,
     bookmarkWrites: createChannelBookmarkWrites(),
     messages: {
+      requestId: 0,
       dialogOpen: false,
       open: vi.fn(),
+      cancelPending: vi.fn(),
       clear: vi.fn(),
       position: null,
       savedReturn: null,
@@ -558,7 +565,7 @@ function mount(
         releaseSearch: vi.fn(),
         accept: vi.fn(),
         cancelOpening: vi.fn(),
-        cancelStep: vi.fn(),
+        cancelPending: vi.fn(),
         attempt: null,
         revocation: null,
         revoke: vi.fn(),
@@ -5561,6 +5568,7 @@ test.each([
   "other channel",
   "team picker Back before acknowledgement",
   "search Back before acknowledgement",
+  ...(isAndroid ? ["drawer search Back before acknowledgement"] : []),
 ])(
   "a delayed local selection preserves newer navigation and focus from %s",
   async (source) => {
@@ -5580,7 +5588,8 @@ test.each([
     fireEvent.change(draft, { target: { value: text } });
     const switchingChannel = source !== "directory" && source !== "sidebar";
     const backFirst = source.endsWith("before acknowledgement");
-    const search = source.startsWith("search");
+    const search = source.includes("search");
+    const searchFromConversation = source.startsWith("search");
     if (switchingChannel) {
       fireEvent.click(screen.getByRole("button", { name: "Design" }));
       await screen.findByRole("heading", { name: "Design" });
@@ -5607,6 +5616,13 @@ test.each([
         general,
       ),
     );
+    if (
+      searchFromConversation &&
+      panes.getAttribute("data-page") === "navigation"
+    ) {
+      // Start the newer search from the conversation while the selection is pending.
+      fireEvent.keyDown(window, { key: "Escape" });
+    }
     if (!search && panes.getAttribute("data-page") === "conversation")
       navigate();
     const opener = screen.getByRole("button", {
@@ -5627,7 +5643,7 @@ test.each([
     if (backFirst) await back();
     await act(async () => selected.resolve(true));
     expect(panes.getAttribute("data-page")).toBe(
-      search ? "conversation" : "navigation",
+      searchFromConversation ? "conversation" : "navigation",
     );
     if (!backFirst) await back();
     expect(document.activeElement).toBe(opener);
@@ -9676,6 +9692,31 @@ test.each(["earlier", "later"] as const)(
 
 const ownPostRights = ["edit_post", "delete_post"];
 
+test.skipIf(!isAndroid)(
+  "the bear drawer preserves an inline edit through native Back",
+  async () => {
+    const account = mount(true, true, { directoryPermissions: ownPostRights });
+    await invokeOwnAction(root.message, "Edit");
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit message",
+    });
+    fireEvent.change(field, {
+      target: { value: "Still editing this message" },
+    });
+    const bear = screen.getByRole("button", { name: "Open channels" });
+    fireEvent.click(bear);
+    expect(bear.getAttribute("aria-expanded")).toBe("true");
+    expect(field.isConnected).toBe(true);
+    expect(androidBack).toBeTypeOf("function");
+    await act(async () => androidBack?.());
+    expect(bear.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(bear);
+    expect(screen.getByRole("textbox", { name: "Edit message" })).toBe(field);
+    expect(field.value).toBe("Still editing this message");
+    expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+  },
+);
+
 async function invokeOwnAction(
   text: string,
   name: "Edit" | "Delete" | "Edit history",
@@ -9796,6 +9837,98 @@ test("own post mutation follows its menu, accepts a single save and opens signed
     expect.any(AbortSignal),
   );
 });
+
+test.skipIf(!isAndroid).each(["channel", "thread"])(
+  "a new keyboard edit keeps the %s and its unsaved text through a pending channel choice",
+  async (surface) => {
+    const account = mount(true, true, { directoryPermissions: ownPostRights });
+    const read = account.readChannelWindow.getMockImplementation();
+    if (!read) throw Error("Missing channel timeline fixture");
+    account.readChannelWindow.mockImplementation(async (query) =>
+      query.channelId === design
+        ? {
+            posts: [
+              {
+                ...root,
+                channelId: design,
+                rootId: null,
+                messageSource: null,
+                message: "Design retained post",
+              },
+            ],
+            older: { kind: "end" },
+            newer: { kind: "end" },
+            firstInaccessiblePostTime: 0,
+          }
+        : read(query),
+    );
+    const height = vi
+      .spyOn(Element.prototype, "clientHeight", "get")
+      .mockImplementation(function (this: Element) {
+        return this.classList.contains("timeline-scroll") ? 600 : 0;
+      });
+    try {
+      await screen.findByText(root.message);
+      for (const [channel, message] of [
+        ["Design", "Design retained post"],
+        ["General", root.message],
+      ]) {
+        fireEvent.click(screen.getByRole("button", { name: "Open channels" }));
+        fireEvent.click(screen.getByRole("button", { name: channel }));
+        await screen.findByText(message);
+      }
+      if (surface === "thread") {
+        fireEvent.click(
+          screen.getByRole("button", { name: /Open thread, 1 reply/ }),
+        );
+        await screen.findByText(reply.message);
+      }
+      const composer = screen.getByRole("textbox", {
+        name: surface === "thread" ? "Reply in thread…" : "Message #General…",
+      });
+      fireEvent.keyDown(document, { code: "KeyK", key: "k", ctrlKey: true });
+      const picker = within(
+        await screen.findByRole("dialog", { name: "Find a channel" }),
+      );
+      fireEvent.change(picker.getByRole("combobox"), {
+        target: { value: "Design" },
+      });
+      const pending = deferred<boolean>();
+      account.selectSidebarChannel
+        .mockClear()
+        .mockReturnValueOnce(pending.promise);
+      fireEvent.click(await picker.findByRole("option", { name: /Design/ }));
+      await waitFor(() =>
+        expect(account.selectSidebarChannel).toHaveBeenCalledTimes(1),
+      );
+      expect(composer.isConnected).toBe(true);
+      composer.focus();
+      fireEvent.keyDown(composer, { key: "ArrowUp" });
+      const edit = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+        name: "Edit message",
+      });
+      fireEvent.change(edit, { target: { value: "A newer unsaved edit" } });
+      await act(async () => pending.resolve(true));
+      expect(screen.getByRole("textbox", { name: "Edit message" })).toBe(edit);
+      expect(edit.value).toBe("A newer unsaved edit");
+      expect(composer.isConnected).toBe(true);
+      expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+      // A new explicit choice from the already-open editor can still leave this channel.
+      fireEvent.keyDown(document, { code: "KeyK", key: "k", ctrlKey: true });
+      const next = within(
+        await screen.findByRole("dialog", { name: "Find a channel" }),
+      );
+      fireEvent.change(next.getByRole("combobox"), {
+        target: { value: "Design" },
+      });
+      fireEvent.click(await next.findByRole("option", { name: /Design/ }));
+      await screen.findByRole("main", { name: "Design" });
+      expect(edit.isConnected).toBe(false);
+    } finally {
+      height.mockRestore();
+    }
+  },
+);
 
 test("own post mutation ArrowUp respects the active input before opening the latest reply", async () => {
   const account = mount(true, true, { directoryPermissions: ownPostRights });
@@ -11881,6 +12014,72 @@ test("keeps an accepted reaction when a latest thread prepends an older signed p
   expect(account.readThreadPage).toHaveBeenCalledTimes(2);
 });
 
+function mountVersionedReplyDraft() {
+  const replyDraft = {
+    channelId: general,
+    rootId: root.id,
+    origin: "local" as const,
+    message: "Local reply draft",
+    editedAt: 200,
+    fileCount: 1,
+    serverAlternative: {
+      message: "Remote reply draft",
+      editedAt: 201,
+      fileCount: 1,
+      serverVersion: "remote-a",
+    },
+  };
+  const channelDraft = {
+    channelId: general,
+    rootId: null,
+    origin: "local" as const,
+    message: "Other local draft",
+    editedAt: 100,
+    fileCount: 0,
+    serverAlternative: null,
+  };
+  const nativeRead = vi
+    .fn<DraftFileOwner["readWorkingDraft"]>()
+    .mockResolvedValue({
+      kind: "address",
+      server: { kind: "available" },
+      files: [],
+      draft: {
+        origin: "local",
+        local: { message: replyDraft.message, revision: "r1" },
+        serverDraft: {
+          userId,
+          channelId: general,
+          rootId: root.id,
+          fileIds: ["f".repeat(26)],
+          message: "Remote reply draft",
+          createAt: 100,
+          updateAt: 201,
+        },
+        serverVersion: "remote-a",
+        serverAdoption: { kind: "ready", fileCount: 1 },
+        serverComparison: null,
+      },
+    });
+  const adopt = vi.fn<DraftFileOwner["adoptWorkingServerDraft"]>();
+  const account = mount(true, true, {
+    workingDrafts: {
+      readWorkingDrafts: async () => ({
+        kind: "list",
+        server: { kind: "available" },
+        drafts: [replyDraft, channelDraft],
+      }),
+      readWorkingDraft: nativeRead,
+      adoptWorkingServerDraft: adopt,
+    },
+  });
+  account.readDraft.mockImplementation(async ({ rootId }) => ({
+    message: rootId ? replyDraft.message : channelDraft.message,
+    revision: "r1",
+  }));
+  return { account, replyDraft, adopt };
+}
+
 test.skipIf(!isAndroid && !usesMacOSOverlay)(
   "the sidebar Drafts entry opens an exact reply, then restores its source row and the badge",
   async () => {
@@ -11888,68 +12087,7 @@ test.skipIf(!isAndroid && !usesMacOSOverlay)(
       vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(
         1180,
       );
-    const replyDraft = {
-      channelId: general,
-      rootId: root.id,
-      origin: "local" as const,
-      message: "Local reply draft",
-      editedAt: 200,
-      fileCount: 1,
-      serverAlternative: {
-        message: "Remote reply draft",
-        editedAt: 201,
-        fileCount: 1,
-        serverVersion: "remote-a",
-      },
-    };
-    const channelDraft = {
-      channelId: general,
-      rootId: null,
-      origin: "local" as const,
-      message: "Other local draft",
-      editedAt: 100,
-      fileCount: 0,
-      serverAlternative: null,
-    };
-    const nativeRead = vi
-      .fn<DraftFileOwner["readWorkingDraft"]>()
-      .mockResolvedValue({
-        kind: "address",
-        server: { kind: "available" },
-        files: [],
-        draft: {
-          origin: "local",
-          local: { message: replyDraft.message, revision: "r1" },
-          serverDraft: {
-            userId,
-            channelId: general,
-            rootId: root.id,
-            fileIds: ["f".repeat(26)],
-            message: "Remote reply draft",
-            createAt: 100,
-            updateAt: 201,
-          },
-          serverVersion: "remote-a",
-          serverAdoption: { kind: "ready", fileCount: 1 },
-          serverComparison: null,
-        },
-      });
-    const adopt = vi.fn<DraftFileOwner["adoptWorkingServerDraft"]>();
-    const account = mount(true, true, {
-      workingDrafts: {
-        readWorkingDrafts: async () => ({
-          kind: "list",
-          server: { kind: "available" },
-          drafts: [replyDraft, channelDraft],
-        }),
-        readWorkingDraft: nativeRead,
-        adoptWorkingServerDraft: adopt,
-      },
-    });
-    account.readDraft.mockImplementation(async ({ rootId }) => ({
-      message: rootId ? replyDraft.message : channelDraft.message,
-      revision: "r1",
-    }));
+    const { account, replyDraft, adopt } = mountVersionedReplyDraft();
     const draftsEntry = await screen.findByRole("button", { name: /^Drafts/ });
     await waitFor(() => expect(draftsEntry.textContent).toBe("Drafts2"));
     fireEvent.click(draftsEntry);
@@ -11971,6 +12109,7 @@ test.skipIf(!isAndroid && !usesMacOSOverlay)(
       screen.queryByRole("group", { name: "Two draft versions" }),
     ).toBeNull();
     expect(document.activeElement).toBe(row);
+    const motion = isAndroid ? compactScreenMotion() : null;
 
     fireEvent.click(row, { detail: 0 });
     fireEvent.click(
@@ -11980,6 +12119,10 @@ test.skipIf(!isAndroid && !usesMacOSOverlay)(
       name: "Reply in thread…",
     });
     expect(editor.value).toBe(replyDraft.message);
+    if (motion) {
+      expect(motion.mock.calls).toEqual([[editor.closest("aside"), "forward"]]);
+      motion.mockClear();
+    }
     expect(account.readSavedPost).toHaveBeenCalledExactlyOnceWith(
       general,
       root.id,
@@ -12004,8 +12147,99 @@ test.skipIf(!isAndroid && !usesMacOSOverlay)(
       name: /Local reply draft/,
     });
     await waitFor(() => expect(document.activeElement).toBe(restored));
+    if (motion)
+      expect(motion.mock.calls).toEqual([[restored.closest("main"), "back"]]);
     expect(draftsEntry.textContent).toBe("Drafts2");
     expect(account.openDraftFileWorkspace).toHaveBeenCalledOnce();
+  },
+);
+
+test.skipIf(!isAndroid).each(["row", "version", "channel"] as const)(
+  "a retained channel save and draft root lookup honor the newer %s choice",
+  async (latest) => {
+    const height = vi
+      .spyOn(Element.prototype, "clientHeight", "get")
+      .mockImplementation(function (this: Element) {
+        return this.classList.contains("timeline-scroll") ? 600 : 0;
+      });
+    onTestFinished(() => height.mockRestore());
+    const { account, replyDraft } = mountVersionedReplyDraft();
+    await screen.findByText(root.message);
+    fireEvent.click(screen.getByRole("button", { name: "Open channels" }));
+    fireEvent.click(screen.getByRole("button", { name: "Design" }));
+    await screen.findByRole("main", { name: "Design" });
+    fireEvent.click(screen.getByRole("button", { name: "Open channels" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Drafts/ }));
+    const row = await screen.findByRole("button", {
+      name: /Local reply draft/,
+    });
+    const stored = deferred<LocalPost | null>();
+    account.readSavedPost.mockReturnValueOnce(stored.promise);
+    const openVersion = async () => {
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: "Continue from this device",
+        }),
+      );
+      await waitFor(() =>
+        expect(account.readSavedPost).toHaveBeenCalledWith(general, root.id),
+      );
+    };
+    if (latest !== "row") fireEvent.click(row);
+    if (latest === "channel") await openVersion();
+    const save = deferred<{
+      version: string;
+      previous: { kind: "channel"; channelId: string };
+    }>();
+    account.selectSidebarChannel.mockReturnValueOnce(save.promise);
+    fireEvent.keyDown(document, { code: "KeyK", key: "k", ctrlKey: true });
+    const picker = within(
+      await screen.findByRole("dialog", { name: "Find a channel" }),
+    );
+    fireEvent.change(picker.getByRole("combobox"), {
+      target: { value: "General" },
+    });
+    fireEvent.click(await picker.findByRole("option", { name: /General/ }));
+    await waitFor(() =>
+      expect(account.selectSidebarChannel).toHaveBeenLastCalledWith(
+        team.id,
+        general,
+      ),
+    );
+    expect(row.isConnected).toBe(true);
+    if (latest === "row") fireEvent.click(row);
+    if (latest === "version") await openVersion();
+    const releaseRoot = () =>
+      act(async () =>
+        stored.resolve({ ...root, rootId: null, messageSource: null }),
+      );
+    if (latest === "channel") await releaseRoot();
+    await act(async () =>
+      save.resolve({
+        version: "3".repeat(32),
+        previous: { kind: "channel", channelId: design },
+      }),
+    );
+    if (latest === "channel") {
+      await screen.findByRole("main", { name: "General" });
+      expect(
+        screen.queryByRole("textbox", { name: "Reply in thread…" }),
+      ).toBeNull();
+      return;
+    }
+    expect(row.isConnected).toBe(true);
+    expect(account.replaceSidebarSelection).toHaveBeenCalledExactlyOnceWith(
+      team.id,
+      "3".repeat(32),
+      { kind: "channel", channelId: design },
+      "restorePrevious",
+    );
+    if (latest === "row") await openVersion();
+    await releaseRoot();
+    const editor = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply in thread…",
+    });
+    expect(editor.value).toBe(replyDraft.message);
   },
 );
 
@@ -12076,9 +12310,11 @@ test.skipIf(!isAndroid && !usesMacOSOverlay)(
         query.ids.includes(foreign),
       ),
     ).toBe(false);
-    fireEvent.click(
-      await screen.findByRole("button", { name: /hidden-peer.*Private draft/ }),
-    );
+    const draftRow = await screen.findByRole("button", {
+      name: /hidden-peer.*Private draft/,
+    });
+    const motion = isAndroid ? compactScreenMotion() : null;
+    fireEvent.click(draftRow);
     expect(account.refreshSavedProfiles).toHaveBeenCalledWith(
       expect.objectContaining({ ids: expect.arrayContaining([foreign]) }),
       expect.any(AbortSignal),
@@ -12089,10 +12325,17 @@ test.skipIf(!isAndroid && !usesMacOSOverlay)(
     expect(
       navigation.queryByRole("button", { name: "hidden-peer" }),
     ).toBeNull();
-    fireEvent.keyDown(opened, { key: "Escape" });
-    expect(
-      await screen.findByRole("button", { name: /Private draft/ }),
-    ).toBeTruthy();
+    if (motion) {
+      expect(motion.mock.calls).toEqual([[opened.closest("main"), "forward"]]);
+      motion.mockClear();
+      expect(androidBack).toBeTypeOf("function");
+      await act(async () => androidBack?.());
+    } else fireEvent.keyDown(opened, { key: "Escape" });
+    const restored = await screen.findByRole("button", {
+      name: /Private draft/,
+    });
+    if (motion)
+      expect(motion.mock.calls).toEqual([[restored.closest("main"), "back"]]);
     expect(
       navigation.queryByRole("button", { name: "hidden-peer" }),
     ).toBeNull();
