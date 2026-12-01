@@ -1,6 +1,6 @@
 # Release Android builds
 
-Push a `vX.Y.Z` tag matching `package.json` to publish a signed ARM64 APK on GitHub Releases. Publication starts after the Android and Mattermost compatibility checks pass.
+Push a `vX.Y.Z` tag matching `package.json` to publish a signed ARM64 APK and a notarized macOS ZIP on GitHub Releases. Both platform checks and the Mattermost compatibility checks must pass. [Set up macOS signing](releasing-macos.md)
 
 ## Set up signing once
 

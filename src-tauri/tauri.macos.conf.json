@@ -1,4 +1,5 @@
 {
+  "identifier": "muxx.ummka",
   "build": {
     "beforeBundleCommand": "sh scripts/build-macos-pdf.sh"
   },
