@@ -4,7 +4,7 @@ use crate::rest::{TransportError, is_mattermost_id};
 use reqwest::header::HeaderValue;
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 
@@ -129,18 +129,30 @@ impl AccountSession {
     }
 }
 
-/// Native state for one application. A worker serializes durable changes and restoration.
+/// Native state for one application. Each installation serializes lifecycle changes and restoration.
 /// Requests on an active account use only that session's in-memory generation.
 #[derive(Clone)]
 pub struct AccountSessions(Arc<SessionState>);
 
 struct SessionState {
     entries: Mutex<HashMap<Account, Arc<AccountSession>>>,
-    changes: Mutex<()>,
+    changes: Mutex<HashMap<String, Weak<Mutex<()>>>>,
     open_store: Box<dyn Fn() -> Result<Box<dyn CredentialStore>, CredentialError> + Send + Sync>,
 }
 
 impl SessionState {
+    fn lifecycle_lock(&self, installation: String) -> Arc<Mutex<()>> {
+        let mut changes = self.changes.lock().unwrap();
+        changes.retain(|_, lock| lock.strong_count() > 0);
+        let entry = changes.entry(installation).or_default();
+        if let Some(lock) = entry.upgrade() {
+            return lock;
+        }
+        let lock = Arc::new(Mutex::new(()));
+        *entry = Arc::downgrade(&lock);
+        lock
+    }
+
     fn active(&self, account: &Account) -> Option<Arc<AccountSession>> {
         self.entries.lock().unwrap().get(account).cloned()
     }
@@ -187,19 +199,21 @@ impl AccountSessions {
     ) -> Self {
         Self(Arc::new(SessionState {
             entries: Mutex::new(HashMap::new()),
-            changes: Mutex::new(()),
+            changes: Mutex::default(),
             open_store: Box::new(open_store),
         }))
     }
 
     async fn change<T: Send + 'static>(
         &self,
+        installation: String,
         action: impl FnOnce(&SessionState) -> Result<T, TransportError> + Send + 'static,
     ) -> Result<T, TransportError> {
         let state = self.0.clone();
         // Dropping the IPC waiter cannot interrupt a committed change before retirement.
         tauri::async_runtime::spawn_blocking(move || {
-            let _guard = state.changes.lock().unwrap();
+            let lock = state.lifecycle_lock(installation);
+            let _guard = lock.lock().unwrap();
             action(&state)
         })
         .await
@@ -223,7 +237,7 @@ impl AccountSessions {
         token: SessionToken,
     ) -> Result<(), TransportError> {
         let next = AccountSession::new(account.clone(), token.clone());
-        self.change(move |state| {
+        self.change(account.installation().to_owned(), move |state| {
             (state.open_store)()?.save(&account, &token)?;
             state.replace(account, Some(next));
             Ok(())
@@ -235,7 +249,7 @@ impl AccountSessions {
         &self,
         session: Arc<AccountSession>,
     ) -> Result<crate::history::AccountHistory, TransportError> {
-        self.change(move |state| {
+        self.change(session.account.installation().to_owned(), move |state| {
             if !state
                 .active(&session.account)
                 .is_some_and(|current| Arc::ptr_eq(&current, &session))
@@ -251,7 +265,7 @@ impl AccountSessions {
 
     pub async fn forget(&self, base: &str, user_id: &str) -> Result<(), TransportError> {
         let account = Account::new(base, user_id)?;
-        self.change(move |state| {
+        self.change(account.installation().to_owned(), move |state| {
             (state.open_store)()?.remove(&account)?;
             state.replace(account, None);
             Ok(())
@@ -263,7 +277,7 @@ impl AccountSessions {
         &self,
         session: Arc<AccountSession>,
     ) -> Result<Removal, TransportError> {
-        self.change(move |state| {
+        self.change(session.account.installation().to_owned(), move |state| {
             let account = &session.account;
             if !state
                 .active(account)
@@ -295,8 +309,10 @@ impl AccountSessions {
     pub async fn account_ids(&self, base: &str) -> Result<Vec<String>, TransportError> {
         validate_installation(base)?;
         let base = base.to_owned();
-        self.change(move |state| Ok((state.open_store)()?.account_ids(&base)?))
-            .await
+        self.change(base.clone(), move |state| {
+            Ok((state.open_store)()?.account_ids(&base)?)
+        })
+        .await
     }
 
     pub(crate) async fn restore(
@@ -308,7 +324,7 @@ impl AccountSessions {
         if let Some(session) = self.0.active(&account) {
             return Ok(session);
         }
-        self.change(move |state| {
+        self.change(account.installation().to_owned(), move |state| {
             if let Some(session) = state.active(&account) {
                 return Ok(session);
             }

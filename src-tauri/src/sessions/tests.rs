@@ -216,6 +216,88 @@ async fn warm_requests_and_opens_skip_storage_and_failed_changes_preserve_the_lo
 }
 
 #[tokio::test]
+async fn a_cold_link_can_open_a_different_installation_during_restore() {
+    let vault = Arc::new(TestVault::default());
+    let saved = using(vault.clone());
+    saved.activate(BASE, FIRST, "prior-login").await.unwrap();
+    saved.activate(PEER, SECOND, "link-login").await.unwrap();
+    let cold = using(vault.clone());
+    let (started, reading) = oneshot::channel();
+    let (release, gate) = std::sync::mpsc::channel();
+    *vault.read_gate.lock().unwrap() = Some((started, gate));
+    let speculative = tokio::spawn({
+        let cold = cold.clone();
+        async move { cold.restore(BASE, FIRST).await }
+    });
+    reading.await.unwrap();
+
+    let mut link = tokio::spawn(async move {
+        let id = cold.current_account_id(PEER).await.unwrap().unwrap();
+        assert_eq!(id, SECOND);
+        crate::rest::RestConnection::new(PEER)
+            .unwrap()
+            .for_account(&cold, &id)
+            .await
+            .unwrap()
+    });
+    let ready = tokio::time::timeout(std::time::Duration::from_secs(2), &mut link).await;
+    release.send(()).unwrap();
+    speculative.await.unwrap().unwrap();
+    ready
+        .expect("signed link restore waited for an unrelated credential read")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn selecting_another_user_at_the_same_installation_retires_the_slow_restore() {
+    let vault = Arc::new(TestVault::default());
+    using(vault.clone())
+        .activate(BASE, FIRST, "prior-login")
+        .await
+        .unwrap();
+    let cold = using(vault.clone());
+    let (started, reading) = oneshot::channel();
+    let (release, gate) = std::sync::mpsc::channel();
+    *vault.read_gate.lock().unwrap() = Some((started, gate));
+    let speculative = tokio::spawn({
+        let cold = cold.clone();
+        async move { cold.restore(BASE, FIRST).await }
+    });
+    reading.await.unwrap();
+
+    let mut replace = tokio::spawn({
+        let cold = cold.clone();
+        async move {
+            cold.forget(BASE, FIRST).await.unwrap();
+            cold.activate(BASE, SECOND, "replacement-login")
+                .await
+                .unwrap();
+        }
+    });
+    let while_reading =
+        tokio::time::timeout(std::time::Duration::from_millis(150), &mut replace).await;
+    release.send(()).unwrap();
+    let previous = speculative.await.unwrap().unwrap();
+    assert!(while_reading.is_err());
+    replace.await.unwrap();
+    assert_eq!(cold.current_account_id(BASE).await, Ok(Some(SECOND.into())));
+    assert_eq!(
+        verify(&previous, b"prior-login").await,
+        Err(TransportError::SessionUnavailable)
+    );
+    assert!(matches!(
+        cold.restore(BASE, FIRST).await,
+        Err(TransportError::SessionUnavailable)
+    ));
+    verify(
+        &cold.restore(BASE, SECOND).await.unwrap(),
+        b"replacement-login",
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn pending_restore_cannot_resurrect_a_forgotten_account() {
     let vault = Arc::new(TestVault::default());
     using(vault.clone())

@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import {
   act,
   fireEvent,
+  render,
   screen,
   waitFor,
   within,
@@ -10,6 +11,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
+import { App } from "../App.tsx";
 import { isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import { tooltipText } from "../controls/tooltip-text.test-utils.ts";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
@@ -316,6 +318,104 @@ test.each([false, true])(
     expect(unused.refreshJoinedTeams).not.toHaveBeenCalled();
     expect(unused.readChannelWindow).not.toHaveBeenCalled();
     expect(account.close).not.toHaveBeenCalled();
+  },
+);
+
+test.each([
+  "already queued",
+  "arrives during preparation",
+  "same account",
+] as const)(
+  "cold link native synchronization when the link is %s",
+  async (timing) => {
+    const inbox = deferred();
+    const slowRead = deferred();
+    const native = vi.mocked(invoke);
+    const originalInvoke = native.getMockImplementation();
+    if (!originalInvoke) throw Error("Missing native inbox");
+    native.mockImplementationOnce(async (cmd, args) => {
+      expect(cmd).toBe("pending_channels_link");
+      await inbox.promise;
+      return originalInvoke(cmd, args);
+    });
+    const delivery = "cold-link-under-lock";
+    const destination = timing === "same account" ? base : nested;
+    if (timing !== "arrives during preparation")
+      queue.push({ id: delivery, href: href(root.id, destination) });
+    const { account, view } = boot();
+    const lookup = vi.mocked(getCurrentAccountId);
+    const originalLookup = lookup.getMockImplementation();
+    if (!originalLookup) throw Error("Missing account lookup");
+    const open = vi.mocked(openAccountRestConnection);
+    type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
+    const discarded = { close: vi.fn().mockResolvedValue(undefined) };
+    const reopen = { ...account, close: vi.fn().mockResolvedValue(undefined) };
+    const scope = process.env.UMMKA_STARTUP_SPIKE;
+    let held = false,
+      startedA = false,
+      deferrals = 0,
+      openedB = 0;
+    lookup.mockImplementation(async (serverUrl) => {
+      if (held && (scope !== "installation" || serverUrl === base))
+        await slowRead.promise;
+      return originalLookup(serverUrl);
+    });
+    open.mockImplementation(async (serverUrl) => {
+      if (serverUrl === base && !startedA && !deferrals) {
+        if (scope === "inbox" && queue.length) {
+          deferrals++;
+          throw "spike_inbox_pending";
+        }
+        startedA = true;
+        held = true;
+        await slowRead.promise;
+        held = false;
+        return discarded as unknown as Connection;
+      }
+      if (serverUrl === nested) {
+        if (held && scope !== "installation") await slowRead.promise;
+        if (++openedB > 1) return reopen as unknown as Connection;
+      }
+      return account as unknown as Connection;
+    });
+    try {
+      await act(async () => {});
+      if (timing === "arrives during preparation") {
+        expect(held).toBe(true);
+        await act(() => enqueue(delivery, href(root.id, destination)));
+      }
+      await act(async () => inbox.resolve());
+      await waitFor(() =>
+        expect(acks).toEqual([{ id: delivery, row: root.id, thread: false }]),
+      );
+      if (timing === "same account") {
+        expect(open.mock.calls).toEqual([
+          [base, user],
+          [base, user],
+        ]);
+        expect(deferrals).toBe(1);
+        expect(startedA).toBe(false);
+      } else {
+        expect(open.mock.calls).toEqual([
+          [base, user],
+          [nested, otherUser],
+        ]);
+      }
+      expect(discarded.close).not.toHaveBeenCalled();
+      view.unmount();
+      await act(async () => slowRead.resolve());
+      expect(discarded.close).toHaveBeenCalledTimes(startedA ? 1 : 0);
+      expect(account.close).toHaveBeenCalledTimes(1);
+      if (timing !== "same account") {
+        render(<App language="en" />);
+        await waitFor(() => expect(openedB).toBe(2));
+        expect(open.mock.calls.at(-1)).toEqual([nested, otherUser]);
+        expect(reopen.close).not.toHaveBeenCalled();
+        expect(discarded.close).toHaveBeenCalledTimes(startedA ? 1 : 0);
+      }
+    } finally {
+      await act(async () => slowRead.resolve());
+    }
   },
 );
 
