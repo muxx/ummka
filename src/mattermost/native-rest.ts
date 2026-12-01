@@ -115,6 +115,7 @@ import {
 import {
   channelPostChange,
   type PostAcknowledgements,
+  type StoredPostReminder,
 } from "./channel-post-records.ts";
 import type { ChannelProfile } from "./channel-profiles.ts";
 import type { ChannelsTarget } from "./channels-link.ts";
@@ -742,12 +743,14 @@ export async function openAccountRestConnection(
       if (
         change.kind === "remove" ||
         (change.reactions === undefined &&
-          change.acknowledgements === undefined)
+          change.acknowledgements === undefined &&
+          change.reminderTarget === undefined)
       )
         return change;
       const {
         reactions: _reactions,
         acknowledgements: _acknowledgements,
+        reminderTarget: _reminderTarget,
         ...post
       } = change;
       return post;
@@ -1222,6 +1225,7 @@ export async function openAccountRestConnection(
               channelPostChange(channelId, post.id, post, {
                 reactionCoverage: "complete",
                 acknowledgementCoverage: "complete",
+                reminderCoverage: "complete",
               }),
             );
           }
@@ -1239,6 +1243,7 @@ export async function openAccountRestConnection(
               cards: (CardSnapshot | null)[];
               reactions: (ReactionSnapshot | null)[];
               acknowledgements: (PostAcknowledgements | null)[];
+              reminders?: (StoredPostReminder | null)[];
             }
           | { kind: "superseded" }
         >(load, {
@@ -1252,7 +1257,8 @@ export async function openAccountRestConnection(
         if (
           stored.cards.length !== changes.length ||
           stored.reactions.length !== changes.length ||
-          stored.acknowledgements.length !== changes.length
+          stored.acknowledgements.length !== changes.length ||
+          (stored.reminders && stored.reminders.length !== changes.length)
         )
           throw new TypeError("Incomplete cached thread observations.");
         if (!signal?.aborted)
@@ -1265,7 +1271,7 @@ export async function openAccountRestConnection(
           cardRevision?: CardRevision;
           reactionObservation?: string;
           acknowledgements?: PostAcknowledgements;
-        } => {
+        } & Partial<StoredPostReminder> => {
           const snapshot = stored.cards[index];
           const reactions = stored.reactions[index];
           return {
@@ -1273,6 +1279,7 @@ export async function openAccountRestConnection(
             reactions: reactions?.reactions,
             reactionObservation: reactions?.observation,
             acknowledgements: stored.acknowledgements[index] ?? undefined,
+            ...(post.type === "reminder" && stored.reminders?.[index]),
             cards: snapshot?.cards,
             cardRevision: snapshot
               ? {
@@ -1356,12 +1363,12 @@ export async function openAccountRestConnection(
           | { kind: "uncached" }
           | { kind: "unavailable" }
           | { kind: "superseded" }
-          | {
+          | ({
               kind: "cached";
               changed: boolean;
               cards: CardSnapshot | null;
               acknowledgements: PostAcknowledgements | null;
-            }
+            } & Partial<StoredPostReminder>)
         >("finish_cached_post_observation", {
           rid,
           load,
@@ -1372,6 +1379,9 @@ export async function openAccountRestConnection(
             aiAttribution: post.aiAttribution,
             cards: post.cards,
             acknowledgements: post.acknowledgements,
+            ...(post.reminderTarget !== undefined && {
+              reminderTarget: post.reminderTarget,
+            }),
           },
         });
         if (
@@ -1395,6 +1405,10 @@ export async function openAccountRestConnection(
                 ...post,
                 cards: accepted.cards?.cards,
                 acknowledgements: accepted.acknowledgements ?? undefined,
+                ...(post.type === "reminder" && {
+                  reminderTarget: accepted.reminderTarget,
+                  reminderObservation: accepted.reminderObservation,
+                }),
               },
             };
         }
