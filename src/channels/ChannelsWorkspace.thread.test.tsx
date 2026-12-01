@@ -1845,6 +1845,13 @@ test("published mentions batch signed identities before looking up a group and o
   await waitFor(() =>
     expect(row.querySelectorAll('[data-kind="group"]')).toHaveLength(2),
   );
+  for (const group of row.querySelectorAll('[data-kind="group"]')) {
+    expect(group.tagName).toBe("SPAN");
+    expect(group.hasAttribute("tabindex")).toBe(false);
+    expect(group.closest("button, a, [role=button]")).toBeNull();
+    fireEvent.click(group);
+  }
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(row.querySelector('[data-kind="special"]')?.textContent).toBe("@here");
   expect(account.searchMentionGroups.mock.calls.map(([name]) => name)).toEqual([
     "ops.team",
