@@ -233,6 +233,7 @@ test("a desktop observer starts hidden and only network changes interrupt it", a
         postId: "p".repeat(26),
         rootId: null,
         audience: { mentioned: true, following: false },
+        notification: { channelKind: "O", channelDisplayName: "News" },
       },
     ],
   };
@@ -245,6 +246,7 @@ test("a desktop observer starts hidden and only network changes interrupt it", a
         postId: "r".repeat(26),
         rootId: "p".repeat(26),
         audience: { mentioned: false, following: true },
+        notification: { channelKind: "O", senderName: "@colleague" },
       },
     ],
   };
@@ -283,6 +285,12 @@ test("a desktop observer starts hidden and only network changes interrupt it", a
         "restored",
       ]),
     );
+    expect(apply.mock.calls.map(([notice]) => notice)).toEqual([
+      channel,
+      thread,
+      thread,
+      { kind: "reconcile" },
+    ]);
     expect(
       ipc.mock.calls.filter(([cmd]) => cmd === "set_channel_observer_active"),
     ).toEqual([
