@@ -31,6 +31,7 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
   let preferenceWrites = 0;
   let preferenceReads = 0;
   let preference: object | undefined;
+  let heldRecoveryCheck: "directory" | "standalone" | undefined;
   function recentPreference(step: number) {
     return {
       user_id: user,
@@ -70,6 +71,19 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
       } else if (name === "remove-after-write") {
         assert(running && preferenceReads === 10 && preferenceWrites === 4);
         preference = undefined;
+      } else if (
+        name === "hold-stale-directory" ||
+        name === "hold-stale-standalone"
+      ) {
+        assert(running && !heldRecoveryCheck);
+        heldRecoveryCheck =
+          name === "hold-stale-directory" ? "directory" : "standalone";
+        if (heldRecoveryCheck === "directory") preference = undefined;
+      } else if (name === "stale-directory" || name === "stale-standalone") {
+        const step = name === "stale-directory" ? 10 : 11;
+        assert(running && !heldRecoveryCheck && preferenceWrites === step - 4);
+        preference = recentPreference(step);
+        events.emit(`release-schedule-attempt-${name}`);
       } else {
         assert(
           running &&
@@ -120,7 +134,16 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
         assert.equal(url.search, "");
         if (req.method === "GET") {
           ++preferenceReads;
-          if (preferenceReads === 4) {
+          if (heldRecoveryCheck) {
+            const mode = heldRecoveryCheck;
+            const captured = preference;
+            heldRecoveryCheck = undefined;
+            sequence.push(`GET reconnect preference (held ${mode})`);
+            await wait(`stale-${mode}`);
+            res
+              .writeHead(200, { "Content-Type": "application/json" })
+              .end(JSON.stringify(captured ? [captured] : []));
+          } else if (preferenceReads === 4) {
             const captured = recentPreference(5);
             preference = undefined;
             sequence.push("GET preference check (held)");
@@ -152,7 +175,7 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
           }
         } else {
           assert.equal(req.method, "PUT");
-          const step = [0, 2, 4, 8, 9][preferenceWrites++];
+          const step = [0, 2, 4, 8, 9, 10, 11][preferenceWrites++];
           assert(step !== undefined, "Unexpected recovered preference PUT");
           const wanted = recentPreference(step);
           assert.deepEqual(await json(req), [wanted]);
@@ -256,7 +279,7 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
     },
     verify() {
       assert(finished, "Missing the signed schedule attempt scenario");
-      assert.deepEqual([...directoryReads.values()], [2, 2]);
+      assert.deepEqual([...directoryReads.values()], [3, 3]);
       assert.deepEqual(sequence, [
         "POST first",
         "GET",
@@ -287,6 +310,14 @@ export function scheduleAttemptFixture(events: EventEmitter, user: string) {
         "GET preference",
         "PUT preference 9",
         "GET preferences started during PUT (held)",
+        "GET preference",
+        "PUT preference 10",
+        "GET reconnect preference (held directory)",
+        "GET preference",
+        "GET preference",
+        "PUT preference 11",
+        "GET reconnect preference (held standalone)",
+        "GET preference",
         "GET preference",
       ]);
       console.log(

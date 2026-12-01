@@ -1033,6 +1033,53 @@ fn an_obsolete_signed_read_does_not_retire_the_pending_choice() {
 }
 
 #[test]
+fn stale_reconnect_keeps_an_uncertain_choice_for_a_new_signed_check() {
+    let dir = tempdir().unwrap();
+    let mut reconnecting = open(dir.path());
+    let mut another_window = open(dir.path());
+    reconnecting
+        .write(|tx| stage_recent_schedule(tx, LAST_CHOICE))
+        .unwrap();
+    assert!(
+        reconnecting
+            .claim_recent_schedule_write(LAST_CHOICE, || false)
+            .unwrap()
+            .is_some()
+    );
+    let (choice, action) = reconnecting.prepare_recent_schedule(None).unwrap().unwrap();
+    assert_eq!(action, RecentScheduleAction::Check);
+    let mut old = reconnecting.begin_team_directory_load().unwrap();
+    old.recovery_check = Some(choice);
+    let newer = another_window.begin_composer_preferences_read().unwrap();
+    another_window
+        .store_composer_preferences_read(newer, &standalone([false; 3], json!("default")))
+        .unwrap();
+    let directory = observed([false; 3], json!("default"));
+    assert!(
+        reconnecting
+            .store_team_directory(old, &[], Some(&directory))
+            .unwrap()
+    );
+    assert_eq!(
+        another_window.read(pending_recent_schedule).unwrap(),
+        Some((choice, UNCERTAIN))
+    );
+    assert_eq!(
+        another_window
+            .prepare_recent_schedule(Some(choice))
+            .unwrap(),
+        Some((choice, RecentScheduleAction::Check))
+    );
+    let check = another_window.begin_composer_preferences_read().unwrap();
+    assert!(
+        another_window
+            .settle_recent_schedule_check(choice, &check, Some(choice))
+            .unwrap()
+    );
+    assert_eq!(another_window.read(pending_recent_schedule).unwrap(), None);
+}
+
+#[test]
 fn a_fresh_signed_read_confirms_removal_after_an_overlapping_recovery_ack() {
     let dir = tempdir().unwrap();
     let mut previous = open(dir.path());
@@ -1511,15 +1558,11 @@ fn cold_recovery_uses_the_signed_catalog_before_authorizing_one_put() {
     );
     let (choice, action) = reopened.prepare_recent_schedule(None).unwrap().unwrap();
     assert_eq!(action, RecentScheduleAction::Check);
-    let load = reopened.begin_composer_preferences_read().unwrap();
+    let mut load = reopened.begin_composer_preferences_read().unwrap();
+    load.recovery_check = Some(choice);
     reopened
         .store_composer_preferences_read(load, &standalone([false; 3], json!("default")))
         .unwrap();
-    assert!(
-        !reopened
-            .authorize_recent_schedule_recovery(choice, action, None)
-            .unwrap()
-    );
     assert_eq!(reopened.prepare_recent_schedule(None).unwrap(), None);
     assert_eq!(saved(&mut reopened)["recentSchedule"], json!(LAST_CHOICE));
 }
