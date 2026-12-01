@@ -248,9 +248,9 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             )?;
             #[cfg(all(target_os = "macos", feature = "webview-check"))]
             {
-                if std::env::var("UMMKA_CHECK_SCENARIO")
-                    .is_ok_and(|scenario| check_link_window::enabled(&scenario))
-                {
+                if std::env::var("UMMKA_CHECK_SCENARIO").is_ok_and(|scenario| {
+                    scenario == "fullscreen-chrome" || check_link_window::enabled(&scenario)
+                }) {
                     app.add_capability(
                         r#"{"identifier":"fixture-system-post-window","local":true,"webviews":["main"],"permissions":["allow-check-system-post-window"]}"#,
                     )?;
