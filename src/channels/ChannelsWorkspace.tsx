@@ -1799,9 +1799,17 @@ export function ChannelsWorkspace({
           ? text.network
           : null;
   const directoryIssue = error(status);
+  const policyStatus = policy.server.status;
   const policyIssue =
-    error(policy.server.status) ||
-    (policy.userReadFailed ? text.storage : null);
+    error(policyStatus) || (policy.userReadFailed ? text.storage : null);
+  const missingPolicy =
+    policyStatus === "ready" || policyStatus === "offline"
+      ? text.noPolicy
+      : text.policy;
+  const policyFeedback =
+    !settings || policyStatus === "storage" || policy.userReadFailed
+      ? (policyIssue ?? missingPolicy)
+      : null;
   function hiddenPreference(room: typeof channel | undefined) {
     if (!settings || !room) return false;
     if (room.kind === "G") return !settings.groupShown[room.id];
@@ -2118,13 +2126,7 @@ export function ChannelsWorkspace({
       unavailable:
         directoryIssue ||
         policyIssue ||
-        (!snapshot
-          ? online
-            ? text.loading
-            : text.noCache
-          : online
-            ? text.policy
-            : text.noPolicy),
+        (snapshot ? missingPolicy : online ? text.loading : text.noCache),
     },
     chooseKnownConversation,
     (id, signal, origin) => {
@@ -2234,11 +2236,9 @@ export function ChannelsWorkspace({
       {snapshot && !snapshot.data.channels.length && notice(text.empty)}
       {snapshot &&
         snapshot.data.channels.length > 0 &&
-        (!settings ||
-          policy.server.status === "storage" ||
-          policy.userReadFailed) &&
+        policyFeedback &&
         notice(
-          policyIssue ?? (online ? text.policy : text.noPolicy),
+          policyFeedback,
           policyIssue ? policy.retry : undefined,
           !!policyIssue,
         )}

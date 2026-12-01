@@ -1751,6 +1751,10 @@ test.each(["online", "offline"] as const)(
   },
 );
 
+const settingsLoading = "Loading workspace preferences…";
+const settingsEmpty =
+  "There are no saved workspace preferences on this device.";
+
 test("a preference reread error is shown while the signed refresh is held", async () => {
   const { connection } = offlineWorkspace();
   render(<App language="en" />);
@@ -1768,6 +1772,8 @@ test("a preference reread error is shown while the signed refresh is held", asyn
     expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce(),
   );
   expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText(settingsLoading)).toBeNull();
+  expect(screen.queryByText(settingsEmpty)).toBeNull();
 
   connection.readWorkspaceSettings.mockRejectedValueOnce(
     "history_storage_unavailable",
@@ -1819,6 +1825,8 @@ test("a cold offline settings retry hides the stale error while its first usable
     expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(2),
   );
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.queryByText(settingsEmpty)).toBeNull();
+  await screen.findByText(settingsLoading);
   expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
 
   await act(async () => recover(saved));
@@ -1827,6 +1835,45 @@ test("a cold offline settings retry hides the stale error while its first usable
   expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(2);
   expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
 });
+
+test.each(["offline", "online"] as const)(
+  "distinguishes changing settings from a confirmed empty snapshot %s",
+  async (connectivity) => {
+    const { connection } = offlineWorkspace();
+    const online = connectivity === "online";
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(online);
+    const empty = { preferences: null, server: null };
+    let finish!: (settings: typeof empty) => void;
+    connection.readWorkspaceSettings
+      .mockReturnValueOnce(
+        new Promise<typeof empty>((resolve) => {
+          finish = resolve;
+        }),
+      )
+      .mockResolvedValue(empty);
+    connection.refreshWorkspaceServerPolicy.mockResolvedValue(true);
+    render(<App language="en" />);
+
+    await screen.findByText(settingsLoading);
+    expect(screen.queryByText(settingsEmpty)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledOnce();
+    expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
+    expect(connection.readChannelWindow).not.toHaveBeenCalled();
+
+    await act(async () => finish(empty));
+    await screen.findByText(settingsEmpty);
+    expect(screen.queryByText(settingsLoading)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(
+      online ? 2 : 1,
+    );
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(
+      online ? 1 : 0,
+    );
+    expect(connection.readChannelWindow).not.toHaveBeenCalled();
+  },
+);
 
 test.each([
   { reconnect: false, state: "offline", refusal: "session_unavailable" },
