@@ -56,7 +56,7 @@ pub(crate) enum EventPacket {
 
 struct Listener {
     id: String,
-    foreground: bool,
+    available: bool,
     generation: u32,
     switch: EventActivity,
     receiver: Option<EventAvailability>,
@@ -167,7 +167,7 @@ impl WindowEvents {
         self.confirmed_policy_generation = generation;
         self.allowed = matches!(route, EventRoute::SameInstallation);
         if let Some(listener) = &mut self.listener {
-            listener.set_running(self.allowed && listener.foreground);
+            listener.set_running(self.allowed && listener.available);
         }
         true
     }
@@ -213,7 +213,7 @@ pub(crate) fn prepare_channel_observer<R: Runtime>(
     let (switch, receiver) = EventActivity::new(window.allowed && active);
     window.listener = Some(Listener {
         id: id.clone(),
-        foreground: active,
+        available: active,
         generation: 0,
         switch,
         receiver: Some(receiver),
@@ -294,7 +294,7 @@ pub(crate) fn set_channel_observer_active<R: Runtime>(
     let listener = state.current(&observer).ok_or(ExchangeError::Cancelled)?;
     if generation > listener.generation {
         listener.generation = generation;
-        listener.foreground = active;
+        listener.available = active;
         listener.set_running(allowed && active);
     }
     Ok(())
@@ -329,7 +329,7 @@ pub(crate) fn acknowledge_channel_notice<R: Runtime>(
     let Some(listener) = state.current(&observer) else {
         return Ok(false);
     };
-    if !listener.foreground
+    if !listener.available
         || !listener
             .pending
             .as_ref()
@@ -452,7 +452,7 @@ impl WindowSink {
             let Some(listener) = window.current(&self.observer) else {
                 return Ok(());
             };
-            if !allowed || !listener.foreground {
+            if !allowed || !listener.available {
                 return Ok(());
             }
             // Authentication and replay do not depend on the availability of
@@ -484,7 +484,7 @@ impl crate::realtime::EventConsumer for WindowSink {
         let allowed = window.allowed;
         if let Some(listener) = window.current(&self.observer) {
             listener.connection_id = id
-                .filter(|_| allowed && listener.foreground)
+                .filter(|_| allowed && listener.available)
                 .map(str::to_owned);
         }
     }
@@ -500,7 +500,7 @@ impl crate::realtime::EventConsumer for WindowSink {
                 return;
             };
             listener.output = typing
-                .filter(|_| allowed && listener.foreground)
+                .filter(|_| allowed && listener.available)
                 .map(|typing| EventOutput {
                     socket: Uuid::new_v4().to_string(),
                     typing: typing.clone(),

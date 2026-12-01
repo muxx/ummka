@@ -55,6 +55,7 @@ import {
 import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
 import {
+  isReadingVisible,
   restoreTimelineAnchor,
   type TimelineScrollCorrection,
 } from "./timeline-viewport.ts";
@@ -1037,11 +1038,9 @@ class ThreadFeed extends Component<FeedProps> {
 
   private positionOpeningReply = true;
   private placedUnread = false;
-  private userMoved = false;
   private acceptedReply?: { postId: string; pendingId?: string };
   private markUserScroll = () => {
     this.positionOpeningReply = false;
-    this.userMoved = true;
     this.acceptedReply = undefined;
   };
 
@@ -1085,7 +1084,14 @@ class ThreadFeed extends Component<FeedProps> {
     }
     if (pane && this.props.retainedPlace) {
       this.positionOpeningReply = false;
-      this.restorePlace(pane, this.props.retainedPlace);
+      const place = this.props.retainedPlace;
+      this.restorePlace(
+        pane,
+        place,
+        place.atEnd &&
+          this.props.state.down.status === "end" &&
+          isReadingVisible(pane),
+      );
     } else {
       this.centerOpeningReply(true);
       this.placeOpeningEnd();
@@ -1203,7 +1209,9 @@ class ThreadFeed extends Component<FeedProps> {
         : undefined;
     const place: Place = {
       top: pane.scrollTop,
-      atEnd: pane.scrollHeight - pane.clientHeight - pane.scrollTop < 8,
+      atEnd:
+        isReadingVisible(pane) &&
+        pane.scrollHeight - pane.clientHeight - pane.scrollTop < 8,
       edge: edge === "up" || edge === "down" ? edge : undefined,
     };
     if (
@@ -1236,13 +1244,7 @@ class ThreadFeed extends Component<FeedProps> {
     const place = this.capturePlace();
     if (!place) return null;
     const { edge: _edge, ...reading } = place;
-    return { ...reading, atEnd: this.followsEnd(place) };
-  }
-  private followsEnd(place: Place) {
-    return (
-      place.atEnd ||
-      (!this.userMoved && this.props.retainedPlace?.atEnd === true)
-    );
+    return reading;
   }
   private restorePlace(pane: HTMLElement, place: Place, followEnd = false) {
     if (followEnd) {
@@ -1286,7 +1288,7 @@ class ThreadFeed extends Component<FeedProps> {
     const followsReply =
       state.newReply &&
       state.newReply.id !== previous.state.newReply?.id &&
-      this.followsEnd(place);
+      place.atEnd;
     this.restorePlace(pane, place, liveEnd || followsReply);
     if (
       this.props.arrivalRequest !== undefined &&

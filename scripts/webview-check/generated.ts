@@ -107,7 +107,7 @@ async function rejected(action: Promise<unknown>) {
   throw Error("generated request unexpectedly succeeded");
 }
 
-function controlObservation(
+export function controlObservation(
   control: Awaited<ReturnType<typeof openNativeRestConnection>>,
 ) {
   return async (step: string, name: string) => {
@@ -816,7 +816,7 @@ export async function checkGeneratedRequests(ports: string[]) {
       checkChannelRefresh(accountPrefix, observed, userId),
     );
     await androidFixtureStep("timeline-commits", () =>
-      checkOpenTimelineCommits(accountPrefix),
+      withVisibleTestWindow(() => checkOpenTimelineCommits(accountPrefix)),
     );
     await androidFixtureStep("unread-thread", () =>
       checkUnreadThread(accountPrefix, userId),

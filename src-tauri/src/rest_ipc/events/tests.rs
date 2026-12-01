@@ -28,7 +28,7 @@ async fn fixture() -> (WindowSink, TypingSlot, Arc<Mutex<Vec<Value>>>) {
         allowed: true,
         listener: Some(Listener {
             id: observer.clone(),
-            foreground: true,
+            available: true,
             generation: 1,
             switch,
             receiver: Some(receiver),
