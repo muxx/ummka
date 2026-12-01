@@ -144,15 +144,12 @@ function createChannelAudience(account: Account) {
     socketChanged(next: string | null) {
       if (socket === next) return;
       const resumedReading = readingPaused && next !== null;
-      const hadSocket = socket !== null;
       socket = next;
       readingPaused = false;
       for (const [id, reading] of readings) {
         reading.confirmed = undefined;
-        if (hadSocket) {
-          reading.request?.abort();
-          reading.request = undefined;
-        }
+        reading.request?.abort();
+        reading.request = undefined;
         if (next !== null) {
           if (!resumedReading && reading.value.status === "denied")
             publish(reading, loading);

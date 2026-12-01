@@ -136,13 +136,15 @@ test("self-departure and a retired account suppress late counts while a real den
   );
   const [, , socket, members] = await first.ready;
   const firstSignal = first.read.mock.calls[0][1];
+  first.read.mockReturnValueOnce(held.promise);
   await act(async () => {
     socket?.("session1");
     members?.({ kind: "membership", own: "left", channelId: channel });
   });
   expect(firstSignal?.aborted).toBe(true);
+  expect(first.read.mock.lastCall?.[1]?.aborted).toBe(true);
   expect(result.current.value.status).toBe("denied");
-  expect(first.read).toHaveBeenCalledTimes(1);
+  expect(first.read).toHaveBeenCalledTimes(2);
   rerender({ account: second.account });
   const [, , otherSocket, otherMembers] = await second.ready;
   await act(async () => {
@@ -297,6 +299,60 @@ test("a replacement socket confirms the count before a stalled old request settl
   } finally {
     await act(async () => {
       held.resolve(99);
+      replacement.resolve(3);
+    });
+  }
+});
+
+test("a conversation opened between sockets gets a fresh count without waiting for the disconnected read", async () => {
+  const { account, read, ready } = signedAccount();
+  const sessionIssue = vi.fn();
+  const audience = liveChannelAudience(account);
+  const { result, rerender } = renderHook(
+    ({ entered }) => {
+      useAccountPostObserver(account, sessionIssue);
+      return useLiveChannelAudience(
+        account,
+        entered ? other : null,
+        true,
+        team,
+        sessionIssue,
+      );
+    },
+    { initialProps: { entered: false } },
+  );
+  const [, , socket] = await ready;
+  await act(async () => {
+    socket?.("first");
+    socket?.(null);
+  });
+  const disconnected = deferred<number>();
+  const replacement = deferred<number>();
+  read
+    .mockReturnValueOnce(disconnected.promise)
+    .mockReturnValueOnce(replacement.promise);
+  rerender({ entered: true });
+  expect(read.mock.calls.map(([id]) => id)).toEqual([other]);
+  const disconnectedSignal = read.mock.lastCall?.[1];
+  expect(disconnectedSignal?.aborted).toBe(false);
+  try {
+    await act(async () => {
+      socket?.("replacement");
+      socket?.("replacement");
+    });
+    expect(read.mock.calls.map(([id]) => id)).toEqual([other, other]);
+    expect(disconnectedSignal?.aborted).toBe(true);
+    expect(audience.confirmed(other)).toBeUndefined();
+    expect(result.current.value).toEqual({ status: "loading" });
+    await act(async () => replacement.resolve(3));
+    expect(audience.confirmed(other)).toBe(3);
+    await act(async () => disconnected.resolve(99));
+    expect(result.current.value).toEqual({ status: "ready", value: 3 });
+    expect(audience.confirmed(other)).toBe(3);
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => {
+      disconnected.resolve(99);
       replacement.resolve(3);
     });
   }
