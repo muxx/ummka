@@ -68,6 +68,22 @@ import * as workspaceSearch from "./use-workspace-search.tsx";
 import { createWorkingDraftList } from "./working-draft-list.ts";
 import { mockedProfileRefresh } from "./workspace-dom.test-utils.ts";
 
+function mockPointerHit(hit: () => Element) {
+  const descriptor = Object.getOwnPropertyDescriptor(
+    document,
+    "elementFromPoint",
+  );
+  Object.defineProperty(document, "elementFromPoint", {
+    configurable: true,
+    value: hit,
+  });
+  onTestFinished(() => {
+    if (descriptor)
+      Object.defineProperty(document, "elementFromPoint", descriptor);
+    else Reflect.deleteProperty(document, "elementFromPoint");
+  });
+}
+
 let androidBack: (() => void) | undefined;
 vi.mock("@tauri-apps/api/app", () => ({
   onBackButtonPress: vi.fn(async (pressed: () => void) => {
@@ -1920,6 +1936,7 @@ test("published mentions batch signed identities before looking up a group and o
   expect(account.readMentionGroupCounts).not.toHaveBeenCalled();
   expect(row.querySelector("a button, button button")).toBeNull();
 
+  mockPointerHit(() => mention);
   const finger = { pointerType: "touch", isPrimary: true };
   fireEvent.pointerDown(mention, finger);
   expect(mention.hasAttribute("data-touch-pressed")).toBe(true);
@@ -3596,39 +3613,26 @@ test.each([false, true])(
     mount(true);
     const opener = await rowActions(root.message);
     const row = opener.closest("article");
-    const previous = Object.getOwnPropertyDescriptor(
-      document,
-      "elementFromPoint",
-    );
     const hitTest = vi.fn(() => (inside ? opener : document.body));
-    Object.defineProperty(document, "elementFromPoint", {
-      configurable: true,
-      value: hitTest,
+    mockPointerHit(hitTest);
+    fireEvent.click(opener);
+    const dialog = screen.getByRole("dialog", { name: "Message actions" });
+    expect(opener.getAttribute("aria-expanded")).toBe("true");
+    expect(document.querySelector("[data-post-tools-open]")).toBe(opener);
+    fireEvent.pointerDown(dialog, {
+      button: 0,
+      pointerType: "mouse",
+      clientX: 12,
+      clientY: 34,
     });
-    try {
-      fireEvent.click(opener);
-      const dialog = screen.getByRole("dialog", { name: "Message actions" });
-      expect(opener.getAttribute("aria-expanded")).toBe("true");
-      expect(document.querySelector("[data-post-tools-open]")).toBe(opener);
-      fireEvent.pointerDown(dialog, {
-        button: 0,
-        pointerType: "mouse",
-        clientX: 12,
-        clientY: 34,
-      });
-      await waitFor(() => expect(document.activeElement).toBe(opener));
-      expect(dialog.isConnected).toBe(false);
-      expect(opener.getAttribute("aria-expanded")).toBe("false");
-      expect(document.querySelector("[data-post-tools-open]")).toBeNull();
-      expect(hitTest).toHaveBeenCalledExactlyOnceWith(12, 34);
-      expect(row?.hasAttribute("data-post-pointer-return")).toBe(inside);
-      fireEvent.pointerMove(document.body);
-      expect(row?.hasAttribute("data-post-pointer-return")).toBe(false);
-    } finally {
-      if (previous)
-        Object.defineProperty(document, "elementFromPoint", previous);
-      else Reflect.deleteProperty(document, "elementFromPoint");
-    }
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+    expect(dialog.isConnected).toBe(false);
+    expect(opener.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector("[data-post-tools-open]")).toBeNull();
+    expect(hitTest).toHaveBeenCalledExactlyOnceWith(12, 34);
+    expect(row?.hasAttribute("data-post-pointer-return")).toBe(inside);
+    fireEvent.pointerMove(document.body);
+    expect(row?.hasAttribute("data-post-pointer-return")).toBe(false);
   },
 );
 
@@ -8461,6 +8465,7 @@ test("releasing the long press cannot select the person underneath it", async ()
   });
   const badge = await screen.findByRole("button", { name: /^Reaction heart,/ });
   const touch = { pointerType: "touch", pointerId: 7, isPrimary: true };
+  mockPointerHit(() => badge);
   fireEvent.pointerDown(badge, touch);
   const dialog = await screen.findByRole("dialog", {
     name: "Reaction participants",
