@@ -4,6 +4,9 @@ type Saved = Extract<
   ReturnType<typeof channelPostChanges>[number],
   { kind: "save" }
 >;
+// The local history IPC allows up to 200 posts in one window.
+export const localHistoryWindowLimit = 200;
+
 type ChannelScope = { channelId: string; collapsedThreads: boolean };
 
 export type ChannelWindowQuery = ChannelScope &

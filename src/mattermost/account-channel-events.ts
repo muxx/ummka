@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { isMobile } from "../build-platform.ts";
 import type { PostReactionAddress } from "./live-post-reactions.ts";
 
 export type PostNotificationMetadata = {
@@ -85,7 +86,10 @@ type Apply = (
 const REMINDER_RECEIPT_LIMIT = 256;
 
 function available() {
-  return navigator.onLine !== false && document.visibilityState !== "hidden";
+  return (
+    navigator.onLine !== false &&
+    (!isMobile || document.visibilityState !== "hidden")
+  );
 }
 
 async function observe(
@@ -181,7 +185,8 @@ async function observe(
   try {
     if (signal.aborted) return;
     signal.addEventListener("abort", stop, { once: true });
-    document.addEventListener("visibilitychange", availabilityChanged);
+    if (isMobile)
+      document.addEventListener("visibilitychange", availabilityChanged);
     window.addEventListener("offline", availabilityChanged);
     window.addEventListener("online", availabilityChanged);
     availabilityChanged();
@@ -192,7 +197,8 @@ async function observe(
     await Promise.race([stream, failure]);
   } finally {
     signal.removeEventListener("abort", stop);
-    document.removeEventListener("visibilitychange", availabilityChanged);
+    if (isMobile)
+      document.removeEventListener("visibilitychange", availabilityChanged);
     window.removeEventListener("offline", availabilityChanged);
     window.removeEventListener("online", availabilityChanged);
     await close();

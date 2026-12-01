@@ -25,10 +25,14 @@ import {
 import { checkCreateChannelWindow } from "./create-channel-window.ts";
 import { checkEditChannelWindow } from "./edit-channel-window.ts";
 import { fixtureStep } from "./fixture-step.ts";
+import { waitForNativeMinimize } from "./visible-window.ts";
 
 async function controlStep(
   url: string,
   name:
+    | "inbox-hold-open"
+    | "inbox-open-started"
+    | "inbox-release-open"
     | "inbox-hidden"
     | "inbox-back"
     | "inbox-verify"
@@ -139,8 +143,22 @@ export async function checkThreadInboxWindow(url: string) {
     click(followed);
     const opener = await ui.findByRole("button", { name: /Release checklist/ });
     await checkEnlargedMentionCount(opener);
+    if (present) {
+      await present.show();
+      shown = true;
+      await present.setFocus();
+      await getCurrentWebview().setFocus();
+      await waitForNativeMinimize(present, false);
+      await controlStep(url, "inbox-hold-open");
+    }
     opener.focus();
     click(opener);
+    if (present) {
+      await controlStep(url, "inbox-open-started");
+      await present.minimize();
+      await waitForNativeMinimize(present, true);
+      await controlStep(url, "inbox-release-open");
+    }
     const pane = await ui.findByRole("complementary", { name: "Thread" }),
       thread = within(pane);
     const marker = await thread.findByRole(
@@ -161,8 +179,7 @@ export async function checkThreadInboxWindow(url: string) {
       await controlStep(url, "inbox-hidden");
     }
     if (present) {
-      await present.show();
-      shown = true;
+      await present.unminimize();
       await present.setFocus();
       await getCurrentWebview().setFocus();
     }
@@ -386,7 +403,10 @@ export async function checkThreadInboxWindow(url: string) {
     await fixtureStep("channel-edit-window", checkEditing);
     await fixtureStep("channel-archive-window", checkArchiving);
   } finally {
-    if (shown) await present?.hide();
+    if (present && shown) {
+      if (await present.isMinimized()) await present.unminimize();
+      await present.hide();
+    }
     flushSync(() => root.unmount());
     host.remove();
     if (!original.installations.includes(url)) await forgetInstallation(url);

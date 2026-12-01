@@ -3,6 +3,7 @@ import type {
   LiveHistoryAccess,
   LocalPost,
 } from "../mattermost/local-history.ts";
+import { isReadingVisible } from "./timeline-viewport.ts";
 
 type PostStamp = Pick<LocalPost, "createAt" | "rootId">;
 type TimedId = Pick<LocalPost, "id" | "createAt">;
@@ -21,6 +22,7 @@ export function unreadViewportPosition(
   surface: "channel" | "thread",
 ): ReadingPosition {
   if (!pane?.clientHeight) return "inactive";
+  if (!isReadingVisible(pane)) return "away";
   const distance = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
   const atBottom = surface === "channel" ? distance <= 2 : distance < 8;
   return pane.hasAttribute("data-reading-end") && atBottom

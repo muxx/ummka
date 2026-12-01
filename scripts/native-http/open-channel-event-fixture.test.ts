@@ -3,7 +3,30 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { type AddressInfo, connect } from "node:net";
 import { test } from "node:test";
+import { readThreadPage } from "../../src/mattermost/thread-page.ts";
+import { Configuration, PostsApi } from "../../vendor/mattermost/index.js";
 import { openChannelEventFixture } from "./open-channel-event-fixture.ts";
+
+async function signedSocket(port: number, path: string) {
+  const socket = connect(port, "127.0.0.1");
+  await once(socket, "connect");
+  socket.write(
+    [
+      `GET ${path}/websocket HTTP/1.1`,
+      `Host: localhost:${port}`,
+      "Authorization: Bearer fixture-second-session",
+      "Connection: Upgrade",
+      "Upgrade: websocket",
+      "Sec-WebSocket-Version: 13",
+      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+      "",
+      "",
+    ].join("\r\n"),
+  );
+  const [upgrade] = await once(socket, "data");
+  assert.match(upgrade.toString(), /^HTTP\/1\.1 101/u);
+  return socket;
+}
 
 test("keeps the signed root deletion ahead of an overlapping thread read in the focus fixture", async (t) => {
   const fixture = openChannelEventFixture();
@@ -109,23 +132,7 @@ test("the signed emoji fixture waits for CRT even when the new config trails the
   assert.deepEqual((await read(`${history}?collapsedThreads=true`)).order, []);
   await assert.rejects(step("emoji-content"), /must be ready/);
 
-  socket = connect(port, "127.0.0.1");
-  await once(socket, "connect");
-  socket.write(
-    [
-      `GET ${path}/websocket HTTP/1.1`,
-      `Host: localhost:${port}`,
-      `Authorization: ${authorization}`,
-      "Connection: Upgrade",
-      "Upgrade: websocket",
-      "Sec-WebSocket-Version: 13",
-      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
-      "",
-      "",
-    ].join("\r\n"),
-  );
-  const [upgrade] = await once(socket, "data");
-  assert.match(upgrade.toString(), /^HTTP\/1\.1 101/u);
+  socket = await signedSocket(port, path);
   await step("ready");
   await step("emoji-content");
   const root = "a".repeat(26);
@@ -152,4 +159,60 @@ test("the signed emoji fixture waits for CRT even when the new config trails the
   assert.equal(response.status, 404);
   assert.equal((await response.json()).id, "app.emoji.get_by_name.no_result");
   await step("complete");
+});
+
+test("the minimized workspace serves the ordinary latest-first reply window", async (t) => {
+  const fixture = openChannelEventFixture();
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (!(await fixture.handle(req, res, url))) res.writeHead(500).end();
+  });
+  server.on("upgrade", (req, socket) => {
+    if (!fixture.upgrade(req, socket)) socket.destroy();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  let socket: ReturnType<typeof connect> | undefined;
+  t.after(() => {
+    socket?.destroy();
+    server.closeAllConnections();
+    return new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  const port = (server.address() as AddressInfo).port;
+  const api = new PostsApi(
+    new Configuration({
+      basePath: `http://127.0.0.1:${port}/team/chat/background`,
+      headers: { Authorization: "Bearer fixture-second-session" },
+    }),
+  );
+  await fixture.control("event-window-background");
+  socket = await signedSocket(port, "/team/chat/background/api/v4");
+  await fixture.control("event-window-background-root");
+  const scope = {
+    channelId: "c".repeat(26),
+    rootId: "a".repeat(26),
+    collapsedThreads: true,
+  };
+  const latest = await readThreadPage(api, {
+    ...scope,
+    direction: "up",
+    perPage: 2,
+  });
+  assert.equal(latest.kind, "page");
+  assert.deepEqual(
+    latest.replies.map(({ createAt }) => createAt),
+    [118, 117],
+  );
+  assert(latest.next);
+  const down = await readThreadPage(api, {
+    ...scope,
+    direction: "down",
+    cursor: latest.next,
+  });
+  assert.equal(down.kind, "page");
+  assert.deepEqual(
+    down.replies.map(({ createAt }) => createAt),
+    [118],
+  );
+  assert.equal(down.next, null);
 });
