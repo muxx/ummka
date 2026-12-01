@@ -198,6 +198,7 @@ fn publish_recent_schedule(
 pub(crate) struct ComposerPreferencesLoad {
     owner: HistoryOwner,
     revision: i64,
+    pub(crate) recovery_check: Option<RecentSchedule>,
 }
 
 pub(super) fn next_revision(tx: &Transaction<'_>) -> rusqlite::Result<i64> {
@@ -206,7 +207,12 @@ pub(super) fn next_revision(tx: &Transaction<'_>) -> rusqlite::Result<i64> {
 }
 
 impl ObservedComposerPreferences {
-    pub(super) fn publish(&self, tx: &Transaction<'_>, revision: i64) -> rusqlite::Result<()> {
+    pub(super) fn publish(
+        &self,
+        tx: &Transaction<'_>,
+        revision: i64,
+        recovery_check: Option<RecentSchedule>,
+    ) -> rusqlite::Result<()> {
         let hidden = &self.formatting_bar_hidden;
         let values = [
             (FormattingContext::Post as i64, i64::from(hidden.post)),
@@ -218,11 +224,14 @@ impl ObservedComposerPreferences {
         for (key, value) in values {
             put.execute(params![key, value, revision])?;
         }
-        publish_observed_recent_schedule(
+        let publication = publish_observed_recent_schedule(
             tx,
             self.recent_schedule.filter(|value| value.valid()),
             revision,
         )?;
+        if let Some(choice) = recovery_check {
+            settle_checked_recent_schedule(tx, choice, publication)?;
+        }
         Ok(())
     }
 }
@@ -381,6 +390,19 @@ fn set_recent_schedule_phase(
     Ok(())
 }
 
+fn settle_checked_recent_schedule(
+    tx: &Transaction<'_>,
+    choice: RecentSchedule,
+    publication: RecentSchedulePublication,
+) -> rusqlite::Result<()> {
+    if publication != RecentSchedulePublication::StaleRead
+        && pending_recent_schedule(tx)? == Some((choice, UNCERTAIN))
+    {
+        set_recent_schedule_phase(tx, choice, CHECKED_OLDER)?;
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum RecentScheduleAction {
@@ -403,6 +425,7 @@ impl AccountHistory {
         Ok(ComposerPreferencesLoad {
             owner: self.owner.clone(),
             revision,
+            recovery_check: None,
         })
     }
 
@@ -415,7 +438,7 @@ impl AccountHistory {
             return Err(HistoryError::StaleOwner);
         }
         self.write(|tx| {
-            preferences.publish(tx, load.revision)?;
+            preferences.publish(tx, load.revision, load.recovery_check)?;
             read_preferences(tx)
         })
     }
@@ -507,7 +530,10 @@ impl AccountHistory {
             let Some((pending, phase)) = pending_recent_schedule(tx)? else {
                 return Ok(false);
             };
-            if pending != choice {
+            if pending != choice
+                || phase != UNSENT
+                || action != RecentScheduleAction::ReadBeforeWrite
+            {
                 return Ok(false);
             }
             // A newer catalog revision can win publication while this signed observation
@@ -519,14 +545,7 @@ impl AccountHistory {
             {
                 return Ok(false);
             }
-            match (phase, action) {
-                (UNSENT, RecentScheduleAction::ReadBeforeWrite) => Ok(true),
-                (UNCERTAIN, RecentScheduleAction::Check) => {
-                    set_recent_schedule_phase(tx, choice, CHECKED_OLDER)?;
-                    Ok(false)
-                }
-                _ => Ok(false),
-            }
+            Ok(true)
         })
     }
 
@@ -556,6 +575,7 @@ impl AccountHistory {
         Ok(revision.map(|revision| ComposerPreferencesLoad {
             owner: self.owner.clone(),
             revision,
+            recovery_check: None,
         }))
     }
 
@@ -600,10 +620,9 @@ impl AccountHistory {
         }
         self.write(|tx| {
             let result = publish_observed_recent_schedule(tx, observed, load.revision)?;
-            if result != RecentSchedulePublication::StaleRead {
-                set_recent_schedule_phase(tx, choice, CHECKED_OLDER)?;
-            }
-            Ok(result == RecentSchedulePublication::ObservedChoice)
+            let confirmed = result == RecentSchedulePublication::ObservedChoice;
+            settle_checked_recent_schedule(tx, choice, result)?;
+            Ok(confirmed)
         })
     }
 }

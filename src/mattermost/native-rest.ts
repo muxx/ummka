@@ -442,23 +442,26 @@ export async function openAccountRestConnection(
 
   function refreshPreferenceCatalog(
     active: AbortSignal,
-    reserve?: () => Promise<void>,
+    reserve?: () => Promise<number | undefined>,
     observe?: (preference: RecentSchedulePreference | null) => void,
   ) {
     return refreshNavigation(
       active,
       () => invoke<number>("begin_composer_preferences_read", { rid }),
       async () => {
-        if (reserve) await reserve();
+        const recoveryCheck = await reserve?.();
         const preferences = await readComposerPreferences(active);
         observe?.(preferences.recentSchedule);
-        return preferences;
+        return {
+          preferences,
+          ...(recoveryCheck !== undefined && { recoveryCheck }),
+        };
       },
-      (load, preferences) =>
+      (load, data) =>
         invoke<SavedComposerPreferences>("store_composer_preferences_read", {
           rid,
           load,
-          preferences,
+          ...data,
         }),
       (load) => invoke<void>("cancel_composer_preferences_read", { rid, load }),
     );
@@ -536,13 +539,13 @@ export async function openAccountRestConnection(
     );
   }
   async function finishRecentScheduleRecovery(
-    { reservation, choice }: RecentScheduleLease,
+    { reservation, choice, action }: RecentScheduleLease,
     observed: RecentSchedulePreference | null | undefined,
     active: AbortSignal,
   ) {
     let sending = false;
     try {
-      if (observed === undefined) return;
+      if (action !== "readBeforeWrite" || observed === undefined) return;
       active.throwIfAborted();
       const authorized = await readWhileOpen(
         () =>
@@ -580,7 +583,7 @@ export async function openAccountRestConnection(
   async function refreshWithRecentScheduleRecovery<T>(
     active: AbortSignal,
     refresh: (
-      reserve: () => Promise<void>,
+      reserve: () => Promise<number | undefined>,
       observe: (preference: RecentSchedulePreference | null) => void,
     ) => Promise<T>,
     accepted: (result: T) => boolean,
@@ -597,6 +600,7 @@ export async function openAccountRestConnection(
           }).catch(() => null);
           if (reserved && typeof reserved === "object") lease = reserved;
           active.throwIfAborted();
+          return lease?.action === "check" ? lease.reservation : undefined;
         },
         (preference) => {
           observed = preference;
@@ -1742,7 +1746,7 @@ export async function openAccountRestConnection(
                     invoke<number>("begin_team_directory_load", { rid }),
                   ),
                 async () => {
-                  await reserve();
+                  const recoveryCheck = await reserve();
                   ticket = savedPosts.beginRead();
                   const directory = await loadAccountDirectory(
                     config,
@@ -1757,6 +1761,7 @@ export async function openAccountRestConnection(
                   );
                   return {
                     teams: projectJoinedTeams(directory),
+                    ...(recoveryCheck !== undefined && { recoveryCheck }),
                     preferences: {
                       ...(await atDirectoryStep("sidebar", () =>
                         signedSidebarPreferences(userId, directory.preferences),
