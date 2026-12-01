@@ -415,6 +415,26 @@ test.each([
     "- [r]:\t/x/@me\n\n[Read][r]",
     true,
   ],
+  [
+    "code nested in a quote after HTML",
+    "<div>\n\n> ~~~\n> @me\n> ~~~\n\n</div>",
+    false,
+  ],
+  [
+    "tab-separated definition after prose",
+    "Update\n[r]:\thttps://example.test/@me\n\n[Read][r]",
+    false,
+  ],
+  [
+    "tab-separated definition after quote",
+    "> Update\n[r]:\thttps://example.test/@me\n\n[Read][r]",
+    false,
+  ],
+  [
+    "tab-separated definition with mentioned label",
+    "Update\n[r]:\thttps://example.test/\n\n[@me][r]",
+    true,
+  ],
   ["tab-separated standalone definition", "[r]:\t/x/@me\n\n[Read][r]", false],
   ["code after the end of literal HTML", "<div>\n\n    @me\n</div>", false],
   ["unfinished fence after literal HTML", "<div>\n\n~~~\n@me\n</div>", false],

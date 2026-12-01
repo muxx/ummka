@@ -15,6 +15,21 @@ const notificationDefinitionRule = new RegExp(
     .replaceAll(" +", "[ \\t]+"),
 );
 
+// These two pinned block rules embed the same definition rule as a lookahead.
+function withDefinitionBoundary(rule: RegExp) {
+  return new RegExp(
+    rule.source.replaceAll(notificationBlockRules.def.source.slice(1), () =>
+      notificationDefinitionRule.source.slice(1),
+    ),
+  );
+}
+const notificationParagraph = withDefinitionBoundary(
+  notificationBlockRules.paragraph,
+);
+const notificationQuote = withDefinitionBoundary(
+  notificationBlockRules.blockquote,
+);
+
 // WebApp 12 applies ASCII word boundaries to each Markdown text token.
 const emojiShortcodePattern = /(?<!\w):([\w+-]+):(?!\w)/gu;
 
@@ -73,30 +88,19 @@ function isEmptyBlock(token: Token): boolean {
   );
 }
 
-function containsFenceOrNestedDefinition(
+function containsPublishedBoundary(
   tokens: readonly Token[],
-  allowNestedDefinitions: boolean,
+  test: (token: MarkedToken, nested: boolean) => boolean,
   nested = false,
 ): boolean {
   return (tokens as readonly MarkedToken[]).some((token) => {
+    if (test(token, nested)) return true;
     switch (token.type) {
-      case "code":
-        return token.codeBlockStyle !== "indented";
-      case "def":
-        return nested && allowNestedDefinitions;
       case "blockquote":
-        return containsFenceOrNestedDefinition(
-          token.tokens,
-          allowNestedDefinitions,
-          true,
-        );
+        return containsPublishedBoundary(token.tokens, test, true);
       case "list":
         return token.items.some((item) =>
-          containsFenceOrNestedDefinition(
-            item.tokens,
-            allowNestedDefinitions,
-            true,
-          ),
+          containsPublishedBoundary(item.tokens, test, true),
         );
       default:
         return false;
@@ -172,7 +176,7 @@ class NotificationPostTokenizer extends PostTokenizer {
   override blockquote(source: string): Tokens.Blockquote | undefined {
     // Inside the quote, keep the same nested blocks and lazy lines as publishing.
     if (this.insideQuote) return super.blockquote(source);
-    const legacy = notificationBlockRules.blockquote.exec(source)?.[0];
+    const legacy = notificationQuote.exec(source)?.[0];
     const span = legacy ?? this.rules.block.blockquote.exec(source)?.[0];
     if (!span) return;
     const [published, ...rest] = lexPostMarkdown(span);
@@ -198,7 +202,7 @@ class NotificationPostTokenizer extends PostTokenizer {
 
   override paragraph(source: string): Tokens.Paragraph | undefined {
     if (this.insideQuote) return super.paragraph(source);
-    const text = notificationBlockRules.paragraph.exec(source)?.[1];
+    const text = notificationParagraph.exec(source)?.[1];
     if (!text) return;
     const boundary = this.rules.block.paragraph.exec(source)?.[1];
     if (boundary && boundary.length < text.length) {
@@ -306,7 +310,8 @@ class NotificationPostTokenizer extends PostTokenizer {
       if (
         published &&
         published.length < legacy.length &&
-        lexPostMarkdown(legacy.slice(published.length)).some(
+        containsPublishedBoundary(
+          lexPostMarkdown(legacy.slice(published.length)),
           (token) => token.type === "code",
         )
       )
@@ -320,9 +325,11 @@ class NotificationPostTokenizer extends PostTokenizer {
     const opening = this.rules.inline.tag.exec(published.trimStart())?.[0];
     const blockTag = !!opening && notificationBlockRules.html.test(opening);
     if (
-      containsFenceOrNestedDefinition(
+      containsPublishedBoundary(
         lexPostMarkdown(published.slice(openingLine + 1)),
-        blockTag,
+        (token, nested) =>
+          (token.type === "code" && token.codeBlockStyle !== "indented") ||
+          (token.type === "def" && nested && blockTag),
       )
     )
       return published;
