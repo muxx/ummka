@@ -37,6 +37,9 @@ const surfaces = {
     "message-hover": "#f3f6f9",
     "message-target": "#fcefdc",
     "row-hover": "#ebf0f5",
+    "reaction-ink-rest": "0.06",
+    "reaction-ink-hover": "0.10",
+    "reaction-ink-pressed": "0.14",
     divider: "#dde3ea",
     "strong-divider": "#bfc9d4",
     "field-border": "#7d8a99",
@@ -61,6 +64,9 @@ const surfaces = {
     "message-hover": "#151d28",
     "message-target": "#211e1a",
     "row-hover": "#1e2936",
+    "reaction-ink-rest": "0.08",
+    "reaction-ink-hover": "0.12",
+    "reaction-ink-pressed": "0.16",
     divider: "#273345",
     "strong-divider": "#3a4a5e",
     "field-border": "#5f7086",
@@ -121,6 +127,7 @@ function colorsFor(
   const weight = mode === "light" ? 0.36 : 0.26;
   return {
     ...surface,
+    "reaction-ink-rgb": rgb(surface.text).join(", "),
     navigation,
     selected,
     presence,

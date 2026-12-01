@@ -569,7 +569,7 @@ await checkChannelAudience(
   { id: reader.id, token: readerToken },
 );
 console.log(
-  `Mattermost ${version} verified channel audience counts, timezones and private channel access.`,
+  `Mattermost ${version} verified channel audience counts, timezones, private access and the exact account group query with the stock license error.`,
 );
 await checkChannelRoster(closedReader, closed.id, dm.id, [user.id, reader.id]);
 for (const [caller, target, status] of [

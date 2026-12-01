@@ -29,6 +29,9 @@ export class GroupsApi extends runtime.BaseAPI {
         if (requestParameters['filterAllowReference'] != null) {
             queryParameters['filter_allow_reference'] = requestParameters['filterAllowReference'];
         }
+        if (requestParameters['filterHasMember'] != null) {
+            queryParameters['filter_has_member'] = requestParameters['filterHasMember'];
+        }
         const headerParameters = {};
         if (this.configuration && this.configuration.accessToken) {
             const token = this.configuration.accessToken;
