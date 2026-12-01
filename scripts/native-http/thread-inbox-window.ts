@@ -64,6 +64,7 @@ export function threadInboxWindowFixture(
   );
   const visits: string[] = [];
   const creationRequests: string[] = [];
+  const initialDirectory = membershipGate();
   const editRequests: string[] = [];
   const archiveRequests: string[] = [];
   const archiveGates = { archive: membershipGate(), restore: membershipGate() };
@@ -192,6 +193,7 @@ export function threadInboxWindowFixture(
       } else if (query.step === "directory-create-release") {
         assert.ok(!published);
         assert.ok(creationRequests.includes("created"));
+        await initialDirectory.arrived;
         assert.ok(creationRequests.includes("before-publication-channels"));
         assert.ok(creationRequests.includes("before-publication-members"));
         published = true;
@@ -559,6 +561,12 @@ export function threadInboxWindowFixture(
         (channelList || channelMembers)
       ) {
         creationRequests.push(`${membershipState}-${path.split("/").at(-1)}`);
+        if (
+          !published &&
+          creationRequests.includes("before-publication-channels") &&
+          creationRequests.includes("before-publication-members")
+        )
+          initialDirectory.arrive();
         if (editRequests.includes("patch"))
           editRequests.push(channelMembers ? "members" : "channels");
         if (activeArchive)

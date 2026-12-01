@@ -4,6 +4,10 @@ import type { MutationRefusal } from "../mattermost/mutation-error.ts";
 export type OwnProfile = Awaited<
   ReturnType<WorkspaceConnection["readOwnProfileEditability"]>
 >;
+export type ConfirmedOwnProfile = Pick<
+  OwnProfile,
+  "username" | "values" | "updateAt"
+>;
 export type ProfileValues = OwnProfile["values"];
 type Field = keyof ProfileValues;
 export const profileFields = [

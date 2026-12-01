@@ -1,4 +1,10 @@
-import { type ReactNode, useContext, useMemo } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useContext,
+  useMemo,
+  useRef,
+} from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
@@ -8,10 +14,14 @@ import {
   PostVerificationLine,
 } from "./OwnPublishedPost.tsx";
 import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
+import { useProfileTrigger } from "./ParticipantProfileDialog.tsx";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedAttachments } from "./PublishedAttachments.tsx";
-import type { MentionProfiles } from "./PublishedMention.tsx";
+import {
+  type MentionProfiles,
+  PublishedMentionProfiles,
+} from "./PublishedMention.tsx";
 import { PublishedPostActions } from "./PublishedPostActions.tsx";
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import { PublishedPostReactions } from "./PublishedPostReactions.tsx";
@@ -242,6 +252,29 @@ export function TimelinePost({
   );
   const verification =
     !stored.outgoing && own ? own.verifications.get(stored.id) : undefined;
+  const post: TimelineMessage =
+    !stored.outgoing &&
+    reading?.kind === "post" &&
+    reading.post.updateAt >= stored.updateAt
+      ? { ...reading.post, localId: stored.localId }
+      : stored;
+  const person = author(post.userId);
+  const workspaceProfiles = useContext(PublishedMentionProfiles);
+  const postElement = useRef<HTMLElement>(null);
+  const authorElement = useRef<HTMLElement>(null);
+  const rememberAuthor = useCallback((element: HTMLElement | null) => {
+    authorElement.current = element;
+  }, []);
+  const {
+    open: openProfile,
+    card: authorCard,
+    retainSource,
+  } = useProfileTrigger(
+    !continuation && !post.outgoing ? person?.profile?.id : undefined,
+    mentionProfiles === undefined ? workspaceProfiles : mentionProfiles,
+    locale,
+    { key: post.userId, element: authorElement, fallback: postElement },
+  );
   if (reading?.kind === "removed") return null;
   if (reading?.kind === "deleted" || reading?.kind === "unavailable") {
     return (
@@ -259,14 +292,7 @@ export function TimelinePost({
       </article>
     );
   }
-  const post: TimelineMessage =
-    !stored.outgoing &&
-    reading?.kind === "post" &&
-    reading.post.updateAt >= stored.updateAt
-      ? { ...reading.post, localId: stored.localId }
-      : stored;
   const showHistory = !post.outgoing && own?.controls(post).history;
-  const person = author(post.userId);
   const name = person?.name || (post.outgoing && ownName) || text.unknown;
   const avatar = person?.avatar ?? (
     <ProfileAvatar profile={person?.profile}>
@@ -299,6 +325,7 @@ export function TimelinePost({
   return (
     <article
       className="timeline-post"
+      ref={postElement}
       data-post-id={post.id}
       data-post-version={
         !post.outgoing && post.cards?.length ? post.updateAt : undefined
@@ -333,12 +360,27 @@ export function TimelinePost({
       <div className="timeline-post-body">
         <header>
           <strong
+            ref={retainSource && !continuation ? rememberAuthor : undefined}
+            tabIndex={retainSource && !continuation ? -1 : undefined}
             className={
               continuation ? "timeline-continuation-author" : undefined
             }
           >
-            {name}
+            {openProfile ? (
+              <button
+                type="button"
+                className="timeline-author-profile"
+                aria-haspopup="dialog"
+                ref={rememberAuthor}
+                onClick={(event) => openProfile(event.currentTarget)}
+              >
+                {name}
+              </button>
+            ) : (
+              name
+            )}
           </strong>
+          {authorCard}
           {person?.isBot && !continuation && (
             <span className="timeline-bot">{text.bot}</span>
           )}

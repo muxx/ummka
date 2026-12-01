@@ -30,6 +30,11 @@ async function checkOwnership(
   externalNames: boolean,
 ) {
   assert.ok(original.id);
+  assert.ok(
+    typeof original.updateAt === "number" &&
+      Number.isSafeInteger(original.updateAt) &&
+      original.updateAt > 0,
+  );
   const policy = (await loadWorkspaceConfiguration(config)).ownProfilePolicy;
   assert.equal(policy?.mailLock, "none");
   const project = await prepareOwnProfileEditability(
@@ -41,6 +46,7 @@ async function checkOwnership(
   assert.deepEqual(project(policy), {
     id: original.id,
     username: original.username,
+    updateAt: original.updateAt,
     authService: externalNames ? "gitlab" : "",
     values: fields(original),
     editability: {
@@ -77,9 +83,13 @@ export async function checkOwnProfileFields(
       const confirmed = await patchOwnProfileFields(config, id, patch);
       expected = { ...expected, ...patch };
       assert.equal(confirmed.id, id);
-      assert.deepEqual(fields(confirmed), expected);
+      assert.deepEqual(confirmed.values, expected);
       const current = await read();
       assert.equal(current.id, id);
+      assert.ok(
+        typeof confirmed.updateAt === "number" && confirmed.updateAt > 0,
+      );
+      assert.equal(current.updateAt, confirmed.updateAt);
       assert.deepEqual(fields(current), expected);
       assert.equal(current.username, original.username);
       assert.equal(current.email, original.email);
@@ -114,7 +124,7 @@ export async function checkProviderOwnProfileFields(
   const patch = { nickname: "Утро", position: "Дежурный" };
   try {
     const changed = await patchOwnProfileFields(config, id, patch);
-    assert.deepEqual(fields(changed), { ...before, ...patch });
+    assert.deepEqual(changed.values, { ...before, ...patch });
     assert.deepEqual(fields(await actor.getUser({ userId: "me" })), {
       ...before,
       ...patch,

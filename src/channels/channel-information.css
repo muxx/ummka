@@ -90,12 +90,28 @@
   padding: 0;
   margin: 12px 16px 0;
 }
-.channel-member-list li {
+.channel-member-row {
   display: flex;
   align-items: center;
   gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
   padding: 9px 10px;
   overflow-wrap: anywhere;
+}
+button.channel-member-row {
+  border: 0;
+  border-radius: 8px;
+  color: inherit;
+  background: none;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  button.channel-member-row:hover {
+    background: var(--row-hover);
+  }
 }
 .channel-member-list .timeline-avatar {
   flex: none;

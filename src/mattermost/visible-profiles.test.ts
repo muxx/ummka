@@ -101,6 +101,31 @@ test("rejects unrelated or repeated server identities and preserves a public res
   ).rejects.toBeInstanceOf(ResponseError);
 });
 
+test("a forbidden username response identifies only its own wire batch", async () => {
+  const ids = [id(0)];
+  const usernames = Array.from(
+    { length: 101 },
+    (_, index) => `user-${index + 1}`,
+  );
+  const { config, visits } = fixture((path, keys) => {
+    if (path.endsWith("/ids")) return Response.json([row(0)]);
+    if (keys.length > 1) return Response.json([row(1)]);
+    return Response.json({ message: "private profiles" }, { status: 403 });
+  });
+  await expect(
+    loadVisibleProfiles(config, { ids, usernames }),
+  ).rejects.toMatchObject({
+    ids: [],
+    usernames: [usernames[100]],
+    response: { status: 403 },
+  });
+  expect(visits.map(({ keys }) => keys)).toEqual([
+    ids,
+    usernames.slice(0, 100),
+    [usernames[100]],
+  ]);
+});
+
 test("a later full profile owns a rename while a partial response leaves the earlier full row", async () => {
   for (const [time, expected] of [
     [10, "new-name"],

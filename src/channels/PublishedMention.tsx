@@ -1,28 +1,24 @@
 import {
   createContext,
+  type PointerEvent,
+  useCallback,
   useContext,
-  useLayoutEffect,
   useRef,
-  useState,
 } from "react";
-import { createPortal } from "react-dom";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
+import {
+  type ProfileTriggerScope,
+  useProfileTrigger,
+} from "./ParticipantProfileDialog.tsx";
 import {
   type PublishedMention as Mention,
   mentionDisplayName,
   publishedMentionTarget,
 } from "./published-mentions.ts";
-import { ReactionParticipantProfile } from "./ReactionParticipantProfile.tsx";
 import type { PublishedGroupScope } from "./use-published-mention-groups.ts";
-import type { ReactionProfileDestination } from "./use-published-reactions.ts";
-import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
-export type MentionProfiles = {
-  account: WorkspaceConnection;
-  route: string;
-  userId: string;
-  online: boolean;
+export type MentionProfiles = ProfileTriggerScope & {
   names: ReadonlySet<string>;
   unmatched: (name: string) => boolean;
   groupsRequested: ReadonlySet<string>;
@@ -30,8 +26,6 @@ export type MentionProfiles = {
   groupScope: (channelId: string) => PublishedGroupScope | null;
   person: (name: string) => ChannelProfile | undefined;
   group: (name: string) => { id: string; handle: string } | undefined;
-  destination: ReactionProfileDestination;
-  dialog: (element: HTMLDialogElement | null) => void;
 };
 export const PublishedMentionProfiles = createContext<MentionProfiles | null>(
   null,
@@ -111,41 +105,61 @@ export function PublishedMention({
   const profiles = useContext(PublishedMentionProfiles);
   const interactive = useContext(PublishedMentionActions);
   const mention = resolveMention(node, profiles);
-  if (!mention) return node.text;
-  const { target, literal, punctuation, scope } = mention;
-  return (
-    <>
-      {target.kind === "person" && interactive && scope.online ? (
+  const person =
+    mention?.target.kind === "person" ? mention.target.profile : undefined;
+  const source = useRef<HTMLElement>(null);
+  const rememberSource = useCallback((element: HTMLElement | null) => {
+    source.current = element;
+  }, []);
+  const { open, card, sourceDenied, retainSource } = useProfileTrigger(
+    person?.id,
+    interactive ? profiles : null,
+    locale,
+    { key: node.text, element: source, anchored: true },
+  );
+  let content = retainSource ? (
+    <span ref={rememberSource} tabIndex={-1}>
+      {node.text}
+    </span>
+  ) : (
+    node.text
+  );
+  if (mention && !sourceDenied) {
+    const { target, literal, scope } = mention;
+    content =
+      person && open ? (
         <MentionButton
-          key={JSON.stringify([scope.route, target.profile.id])}
-          profile={target.profile}
+          key={JSON.stringify([scope.route, person.id])}
+          profile={person}
           literal={literal}
           scope={scope}
-          locale={locale}
+          onOpen={open}
+          rememberSource={rememberSource}
         />
       ) : (
         <span
           className="published-mention"
           data-kind={target.kind}
-          data-self={
-            (target.kind === "person" && target.profile.id === scope.userId) ||
-            undefined
-          }
+          data-self={person?.id === scope.userId || undefined}
+          ref={retainSource ? rememberSource : undefined}
+          tabIndex={retainSource ? -1 : undefined}
         >
-          {target.kind === "person" ? (
+          {person ? (
             <MentionLabel
-              display={mentionDisplayName(
-                target.profile,
-                scope.destination.format,
-              )}
+              display={mentionDisplayName(person, scope.destination.format)}
               literal={literal}
             />
           ) : (
             literal
           )}
         </span>
-      )}
-      {punctuation}
+      );
+  }
+  return (
+    <>
+      {content}
+      {!sourceDenied && mention?.punctuation}
+      {card}
     </>
   );
 }
@@ -154,130 +168,42 @@ function MentionButton({
   profile,
   literal,
   scope,
-  locale,
+  onOpen,
+  rememberSource,
 }: {
   profile: ChannelProfile;
   literal: string;
   scope: MentionProfiles;
-  locale: EntryLanguage;
+  onOpen: (element: HTMLButtonElement) => void;
+  rememberSource: (element: HTMLButtonElement | null) => void;
 }) {
-  const [opening, setOpening] = useState<{
-    account: MentionProfiles["account"];
-    origin: HTMLButtonElement;
-  }>();
-  const origin =
-    opening?.account === scope.account ? opening.origin : undefined;
-  useLayoutEffect(() => {
-    if (opening && !origin) setOpening(undefined);
-  }, [opening, origin]);
   const display = mentionDisplayName(profile, scope.destination.format);
   return (
-    <>
-      <button
-        type="button"
-        className="published-mention"
-        data-kind="person"
-        data-self={profile.id === scope.userId || undefined}
-        aria-haspopup="dialog"
-        aria-description={literal !== display ? literal : undefined}
-        data-tooltip={literal !== display ? literal : undefined}
-        onClick={(event) => {
-          if (!scope.account.lifetime.aborted)
-            setOpening({ account: scope.account, origin: event.currentTarget });
-        }}
-      >
-        <MentionLabel display={display} literal={literal} />
-      </button>
-      {origin && (
-        <MentionProfileDialog
-          origin={origin}
-          id={profile.id}
-          scope={scope}
-          locale={locale}
-          onClose={() => setOpening(undefined)}
-        />
-      )}
-    </>
+    <button
+      type="button"
+      ref={rememberSource}
+      className="published-mention"
+      data-kind="person"
+      data-self={profile.id === scope.userId || undefined}
+      aria-haspopup="dialog"
+      aria-description={literal !== display ? literal : undefined}
+      data-tooltip={literal !== display ? literal : undefined}
+      onPointerDown={updateMentionPress}
+      onPointerUp={updateMentionPress}
+      onPointerCancel={updateMentionPress}
+      onLostPointerCapture={updateMentionPress}
+      onClick={(event) => onOpen(event.currentTarget)}
+    >
+      <MentionLabel display={display} literal={literal} />
+    </button>
   );
 }
 
-const labels = {
-  en: { profile: "Profile", close: "Close" },
-  ru: { profile: "Профиль", close: "Закрыть" },
-};
-
-function MentionProfileDialog({
-  origin,
-  id,
-  scope,
-  locale,
-  onClose,
-}: {
-  origin: HTMLButtonElement;
-  id: string;
-  scope: MentionProfiles;
-  locale: EntryLanguage;
-  onClose: () => void;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const closeButton = useRef<HTMLButtonElement>(null);
-  const restore = useRef(false);
-  const register = scope.dialog;
-  useLayoutEffect(() => {
-    const element = dialog.current;
-    if (!element) return;
-    element.showModal();
-    register(element);
-    closeButton.current?.focus({ preventScroll: true });
-    return () => {
-      element.close();
-      register(null);
-      if (restore.current && origin.isConnected)
-        origin.focus({ preventScroll: true });
-    };
-  }, [origin, register]);
-
-  function dismiss() {
-    restore.current = true;
-    onClose();
+function updateMentionPress(event: PointerEvent<HTMLButtonElement>) {
+  if (event.pointerType === "touch" && event.isPrimary) {
+    event.currentTarget.toggleAttribute(
+      "data-touch-pressed",
+      event.type === "pointerdown",
+    );
   }
-  const text = labels[locale];
-  return createPortal(
-    <dialog
-      ref={dialog}
-      className="directory-join-dialog reaction-profile-dialog"
-      aria-label={text.profile}
-      onCancel={(event) => {
-        event.preventDefault();
-        dismiss();
-      }}
-    >
-      <header>
-        <h2>{text.profile}</h2>
-        <button
-          type="button"
-          ref={closeButton}
-          className="directory-join-close"
-          aria-label={text.close}
-          onClick={dismiss}
-        >
-          <span aria-hidden="true">×</span>
-        </button>
-      </header>
-      <ReactionParticipantProfile
-        account={scope.account}
-        userId={scope.userId}
-        language={locale}
-        id={id}
-        online={scope.online}
-        destination={{
-          ...scope.destination,
-          choose: (room) => scope.destination.choose(room, origin),
-        }}
-        dismiss={onClose}
-        revoke={onClose}
-      />
-    </dialog>,
-    document.body,
-  );
 }

@@ -372,6 +372,23 @@ button.post-reaction:focus-visible {
   block-size: 30px;
   margin: 0;
 }
+.post-reaction-person-unavailable {
+  --focus-offset: -3px;
+  box-sizing: border-box;
+  border-radius: 8px;
+}
+.post-reaction-people .post-reaction-person-unavailable .timeline-avatar {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--divider);
+}
+.post-reaction-person-unavailable strong::after {
+  /* Match the space occupied by the hidden username. */
+  content: "\00a0";
+  display: block;
+  margin-block-start: 2px;
+  font-size: 0.76rem;
+  font-weight: normal;
+}
 @media (max-width: 740px) {
   .post-reaction-people[data-presentation="actions"] {
     --window-dialog-action-height: min(75dvh, 560px);
@@ -457,15 +474,7 @@ button.post-reaction:focus-visible {
   flex: none;
   font-size: 1.25rem;
 }
-.reaction-profile-body {
-  display: grid;
-  gap: 14px;
-  min-block-size: 0;
-  padding: 8px var(--dialog-inset) 20px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.reaction-profile-body > p {
+.reaction-profile-body > [role="status"] {
   margin: 0;
   color: var(--muted);
   font-size: 0.86rem;

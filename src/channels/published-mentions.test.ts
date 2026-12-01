@@ -5,6 +5,19 @@ import {
   publishedMentionTarget,
   visibleMentionNames,
 } from "./published-mentions.ts";
+
+test("a Unicode continuation cannot shorten the preceding authored username", () => {
+  expect(
+    visibleMentionNames([
+      { message: "@vera-имя @vera.имя @vera_имя @vera\u0301" },
+    ]),
+  ).toEqual({ usernames: [], handles: [] });
+  expect(visibleMentionNames([{ message: "Ask @vera-!" }])).toEqual({
+    usernames: ["vera", "vera-"],
+    handles: ["vera-"],
+  });
+});
+
 import { publishedPostDocument } from "./published-post-document.ts";
 import { publishedPostExcerpt } from "./published-post-excerpt.ts";
 
