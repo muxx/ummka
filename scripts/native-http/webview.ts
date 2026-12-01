@@ -160,6 +160,8 @@ export function webviewServers(
     "schedule-attempt-ack-refresh",
     "schedule-attempt-overlapping-put",
     "schedule-attempt-overlapping-catalog",
+    "schedule-attempt-stale-directory",
+    "schedule-attempt-stale-standalone",
     "synced-draft-user-abort",
     "synced-draft-owner-close",
     "synced-draft-storage-race",
@@ -467,6 +469,7 @@ export function webviewServers(
         body: {
           id: remoteRecipient,
           username: "fixture:remote",
+          update_at: 234,
           remote_id: "r".repeat(26),
           props: { RemoteUsername: "fixture" },
         },
@@ -3346,7 +3349,12 @@ export function webviewServers(
       assert.equal(req.headers.cookie, undefined);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
-        JSON.stringify({ id: userId, username: "fixture", first_name: "Ada" }),
+        JSON.stringify({
+          id: userId,
+          username: "fixture",
+          first_name: "Ada",
+          update_at: 123,
+        }),
       );
       return;
     }

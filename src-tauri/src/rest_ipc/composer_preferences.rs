@@ -140,6 +140,28 @@ fn validate_recent_schedule_request(
 }
 
 impl Session {
+    pub(super) fn recent_schedule_recovery_check(
+        &self,
+        reservation: Option<ResourceId>,
+    ) -> Result<Option<RecentSchedule>, ExchangeError> {
+        let Some(reservation) = reservation else {
+            return Ok(None);
+        };
+        let reserved = self
+            .open_resources()?
+            .get::<ReservedComposerPreference>(reservation)
+            .map_err(|_| ExchangeError::Cancelled)?;
+        match &reserved.update {
+            PreferenceUpdate::Recent {
+                choice,
+                action: RecentScheduleAction::Check,
+                publication,
+                ..
+            } if publication.get().is_none() => Ok(Some(*choice)),
+            _ => Err(ExchangeError::InvalidExchangeState),
+        }
+    }
+
     pub(super) async fn authorize_recent_schedule_send(
         &self,
         sessions: &AccountSessions,
@@ -230,14 +252,16 @@ pub(crate) async fn store_composer_preferences_read<R: Runtime>(
     rid: ResourceId,
     load: ResourceId,
     preferences: serde_json::Value,
+    recovery_check: Option<ResourceId>,
 ) -> Result<SavedComposerPreferences, ExchangeError> {
     let owner = session(&webview, rid)?;
     owner
         .http
         .account()
         .ok_or(ExchangeError::Transport(TransportError::SessionUnavailable))?;
-    let ticket =
+    let mut ticket =
         owner.take_pending::<PendingComposerPreferences>(load, ExchangeError::Cancelled)?;
+    ticket.0.recovery_check = owner.recent_schedule_recovery_check(recovery_check)?;
     owner
         .with_history(&webview.state::<AccountSessions>(), move |view| {
             let preferences: ObservedComposerPreferences =

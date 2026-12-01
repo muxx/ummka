@@ -1,6 +1,6 @@
 use super::{
-    AccountHistory, HistoryError, HistoryOwner, SidebarPreferences, composer_preferences,
-    visibility,
+    AccountHistory, HistoryError, HistoryOwner, RecentSchedule, SidebarPreferences,
+    composer_preferences, visibility,
 };
 use crate::rest::is_mattermost_id;
 use rusqlite::{OptionalExtension, params};
@@ -35,6 +35,7 @@ pub struct TeamDirectoryLoad {
     id: [u8; 16],
     visibility_epoch: i64,
     composer_revision: i64,
+    pub(crate) recovery_check: Option<RecentSchedule>,
 }
 
 const ORDERED: &str = "SELECT team_id, name, display_name, preference_rank, selected, roles, group_constrained, last_team_icon_update FROM joined_team ORDER BY position";
@@ -97,6 +98,7 @@ impl AccountHistory {
             id,
             visibility_epoch,
             composer_revision,
+            recovery_check: None,
         })
     }
 
@@ -137,7 +139,7 @@ impl AccountHistory {
                     visibility::publish_visibility(tx, load.visibility_epoch, visibility)?;
                 }
                 if let Some(composer) = &prefs.composer_preferences {
-                    composer.publish(tx, load.composer_revision)?;
+                    composer.publish(tx, load.composer_revision, load.recovery_check)?;
                 }
                 prefs.publish(tx)?;
             }
