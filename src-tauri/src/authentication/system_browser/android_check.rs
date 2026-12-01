@@ -14,7 +14,7 @@ static RECREATION_LAUNCHES: AtomicU32 = AtomicU32::new(0);
 static OLD_PROVIDER_READY: Notify = Notify::const_new();
 static OLD_RECEIVER_FINISHED: Notify = Notify::const_new();
 
-#[jni_mangle("io.github.muxx.ummka.dev.BrowserLifecycleProbe")]
+#[jni_mangle("muxx.ummka.BrowserLifecycleProbe")]
 pub fn native_event(_env: EnvUnowned<'_>, _: JObject<'_>, code: i32) {
     match code {
         1 => {
@@ -26,7 +26,7 @@ pub fn native_event(_env: EnvUnowned<'_>, _: JObject<'_>, code: i32) {
     }
 }
 
-#[jni_mangle("io.github.muxx.ummka.dev.BrowserLifecycleProbe")]
+#[jni_mangle("muxx.ummka.BrowserLifecycleProbe")]
 pub fn native_has_other_waiting<'local>(
     mut env: EnvUnowned<'local>,
     _: JObject<'local>,

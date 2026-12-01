@@ -96,7 +96,7 @@ async fn verify_unknown_size<R: Runtime>(
     draft: &draft_files::DraftAddress,
 ) -> Result<(), &'static str> {
     let document = SelectedDocument::from_picker_uri(
-        "content://io.github.muxx.ummka.dev.httpcheck.sourcecheck/stream".to_owned(),
+        "content://muxx.ummka.httpcheck.sourcecheck/stream".to_owned(),
     );
     let added = draft_files::add(view, connection, workspace, draft, 2, [document])
         .await

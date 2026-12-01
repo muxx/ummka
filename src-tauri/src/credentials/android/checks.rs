@@ -1,6 +1,7 @@
 //! Runs only in the disposable release instrumentation APK.
 use super::{AndroidCredentialStore, CredentialError, CredentialStore, Removal};
-use crate::sessions::{Account, SessionToken};
+use crate::rest::TransportError;
+use crate::sessions::{Account, AccountSessions, SessionToken};
 use jni::errors::ThrowRuntimeExAndDefault;
 use jni::objects::{JObject, JString};
 use rusqlite::Connection;
@@ -77,6 +78,7 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
             );
             store.save(&second, &peer)?;
             store.save(&neighbor, &peer)?;
+            independent_cold_restores()?;
             racing_writers(&store)?;
         }
         "reject" => {
@@ -92,7 +94,26 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
             verify(&first, &old)?;
             let mut db = store.connect()?;
             let initial = ciphertext(&db)?;
+            let sessions =
+                AccountSessions::with_store(|| Ok(Box::new(AndroidCredentialStore::for_app()?)));
+            let stale = tauri::async_runtime::block_on(sessions.restore(BASE, FIRST))?;
             store.save(&first, &updated)?;
+            tauri::async_runtime::block_on(async {
+                assert!(matches!(
+                    sessions.open_history(stale.clone()).await,
+                    Err(TransportError::SessionUnavailable)
+                ));
+                assert!(stale.lifetime().is_cancelled());
+                let current = sessions.restore(BASE, FIRST).await?;
+                assert!(
+                    sessions
+                        .open_history(current)
+                        .await?
+                        .read(|_| Ok(()))
+                        .is_ok()
+                );
+                Ok::<(), TransportError>(())
+            })?;
             let rotated = ciphertext(&db)?;
             assert_ne!(&initial[..12], &rotated[..12]);
             reject_commits(&db)?;
@@ -166,7 +187,33 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
             let next = Account::new(BASE, SECOND)?;
             store.save(&next, &peer)?;
             verify(&next, &peer)?;
+            let sessions =
+                AccountSessions::with_store(|| Ok(Box::new(AndroidCredentialStore::for_app()?)));
+            let stale = tauri::async_runtime::block_on(sessions.restore(BASE, SECOND))?;
             store.remove(&next)?;
+            store.save(&first, &old)?;
+            tauri::async_runtime::block_on(async {
+                assert!(matches!(
+                    sessions.open_history(stale.clone()).await,
+                    Err(TransportError::SessionUnavailable)
+                ));
+                assert!(stale.lifetime().is_cancelled());
+                assert_eq!(
+                    sessions.current_account_id(BASE).await?.as_deref(),
+                    Some(FIRST)
+                );
+                let current = sessions.restore(BASE, FIRST).await?;
+                assert!(
+                    sessions
+                        .open_history(current)
+                        .await?
+                        .read(|_| Ok(()))
+                        .is_ok()
+                );
+                Ok::<(), TransportError>(())
+            })?;
+            verify(&first, &old)?;
+            store.remove(&first)?;
             verify(&second, &peer)?;
             verify(&neighbor, &peer)?;
         }
@@ -185,6 +232,55 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
         _ => return Err("unknown vault fixture phase".into()),
     }
     Ok(())
+}
+
+// Keep A inside the session lifecycle operation after it has read a real Keystore
+// entry. B must restore its own credential and bind its own history before A resumes.
+fn independent_cold_restores() -> Result<(), Box<dyn Error>> {
+    use std::{sync::Mutex, time::Duration};
+    use tokio::sync::oneshot;
+
+    let (started, reading) = oneshot::channel();
+    let (release, gate) = std::sync::mpsc::channel();
+    let first_open = Mutex::new(Some((started, gate)));
+    let sessions = AccountSessions::with_store(move || {
+        let store = AndroidCredentialStore::for_app()?;
+        let hold = first_open.lock().unwrap().take();
+        if let Some((started, gate)) = hold {
+            let account = Account::new(BASE, FIRST).map_err(|_| CredentialError::InvalidEntry)?;
+            store.read(&account)?.ok_or(CredentialError::InvalidEntry)?;
+            started
+                .send(())
+                .map_err(|_| CredentialError::StorageUnavailable)?;
+            gate.recv_timeout(Duration::from_secs(30))
+                .map_err(|_| CredentialError::StorageUnavailable)?;
+        }
+        Ok(Box::new(store))
+    });
+    tauri::async_runtime::block_on(async {
+        let saved = tauri::async_runtime::spawn({
+            let sessions = sessions.clone();
+            async move { sessions.restore(BASE, FIRST).await }
+        });
+        reading.await?;
+        let linked = tokio::time::timeout(Duration::from_secs(10), async {
+            let id = sessions
+                .current_account_id(PEER)
+                .await?
+                .ok_or("missing link account")?;
+            if id != SECOND {
+                return Err("wrong link account".into());
+            }
+            let account = sessions.restore(PEER, &id).await?;
+            sessions.open_history(account).await?;
+            Ok::<(), Box<dyn Error>>(())
+        })
+        .await;
+        release.send(())?;
+        saved.await??;
+        linked??;
+        Ok(())
+    })
 }
 
 fn racing_writers(store: &AndroidCredentialStore) -> Result<(), Box<dyn Error>> {
@@ -257,7 +353,7 @@ fn legacy_accounts(store: &AndroidCredentialStore) -> Result<(), Box<dyn Error>>
     Ok(())
 }
 
-#[jni::jni_mangle("io.github.muxx.ummka.dev.HttpCheckInstrumentation")]
+#[jni::jni_mangle("muxx.ummka.HttpCheckInstrumentation")]
 pub fn check_vault<'local>(
     mut env: jni::EnvUnowned<'local>,
     _: JObject<'local>,

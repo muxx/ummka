@@ -16,7 +16,7 @@ use std::{
 type Object = Global<JObject<'static>>;
 static RESOLVER: OnceLock<Object> = OnceLock::new();
 
-#[jni_mangle("io.github.muxx.ummka.dev.UmmkaApplication")]
+#[jni_mangle("muxx.ummka.UmmkaApplication")]
 pub fn initialize_document_resolver<'local>(
     mut env: EnvUnowned<'local>,
     _: JObject<'local>,
@@ -64,7 +64,7 @@ fn make_request(uri: &str) -> Result<Arc<NativeRequest>, DocumentUnavailable> {
             .call_method(
                 resolver,
                 jni_str!("request"),
-                jni_sig!((JString) -> io.github.muxx.ummka.dev.DocumentRequest),
+                jni_sig!((JString) -> muxx.ummka.DocumentRequest),
                 &[JValue::Object(raw.as_ref())],
             )?
             .l()?;

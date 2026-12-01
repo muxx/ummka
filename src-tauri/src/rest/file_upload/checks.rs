@@ -45,7 +45,7 @@ async fn transfer_selection(owner: &RestConnection, cancel: &CancellationToken) 
     };
     #[cfg(target_os = "android")]
     let selected = SelectedDocument::from_picker_uri(
-        "content://io.github.muxx.ummka.dev.httpcheck.sourcecheck/range".into(),
+        "content://muxx.ummka.httpcheck.sourcecheck/range".into(),
     )
     .await?;
     let reader = selected.open().await?;

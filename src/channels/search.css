@@ -406,16 +406,6 @@
       max(1rem, var(--window-dialog-safe-left));
   }
 }
-.search-return {
-  min-height: 44px;
-  text-align: start;
-  color: var(--text);
-  overflow-wrap: anywhere;
-}
 .search-membership {
   padding: 0.5rem 1rem;
-}
-.search-return {
-  padding-inline: 1rem;
-  border-bottom: 1px solid var(--divider);
 }
