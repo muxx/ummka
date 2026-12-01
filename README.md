@@ -23,7 +23,8 @@ Client-side Mattermost plugins are outside the project scope.
 
 ## Installation
 
-[Download for Android (ARM64, APK)](https://github.com/muxx/ummka/releases/latest/download/ummka-android-arm64.apk)
+- [Download for macOS (Apple Silicon, ZIP)](https://github.com/muxx/ummka/releases/latest/download/ummka-macos-arm64.zip)
+- [Download for Android (ARM64, APK)](https://github.com/muxx/ummka/releases/latest/download/ummka-android-arm64.apk)
 
 [Build from source](docs/build-from-source.md)
 
