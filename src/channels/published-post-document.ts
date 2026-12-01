@@ -227,15 +227,20 @@ export function publishedHeadingDocument(message: string): PublishedInline[] {
         appendText(heading, node.kind === "lineBreak" ? " " : text(node.text));
     }
   }
-  function readBlocks(document: readonly PublishedBlock[]) {
-    for (const block of document) {
+  function readBlocks(document: readonly PublishedBlock[], tightItem = false) {
+    for (const [index, block] of document.entries()) {
       if ("children" in block) readInlines(block.children);
       else if (block.kind === "quote") readBlocks(block.blocks);
       else if (block.kind === "list") {
-        for (const item of block.items) readBlocks(item.blocks);
+        for (const item of block.items) readBlocks(item.blocks, !block.loose);
       } else if ("text" in block) appendText(heading, text(block.text));
       else continue;
-      if (heading.length) appendText(heading, " ");
+      // WebApp appends the item separator after a nested tight list.
+      const nestedList =
+        tightItem &&
+        block.kind === "paragraph" &&
+        document[index + 1]?.kind === "list";
+      if (heading.length && !nestedList) appendText(heading, " ");
     }
   }
   readBlocks(blocks(lexPostHeading(message)));

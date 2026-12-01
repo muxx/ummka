@@ -66,13 +66,33 @@ class CardHeadingTokenizer extends PostTokenizer {
   private insideQuote = false;
 
   override blockquote(source: string): Tokens.Blockquote | undefined {
+    const quote = mattermostBlockRules.blockquote.exec(source);
+    if (!quote) return;
     const previous = this.insideQuote;
     this.insideQuote = true;
     try {
-      return super.blockquote(source);
+      return super.blockquote(quote[0]);
     } finally {
       this.insideQuote = previous;
     }
+  }
+
+  override list(source: string): Tokens.List | undefined {
+    const list = mattermostBlockRules.list.exec(source);
+    return list ? super.list(list[0]) : undefined;
+  }
+
+  literalHtml(source: string): Tokens.Paragraph | undefined {
+    if (this.rules.block.code.test(source)) return;
+    const html = mattermostBlockRules.html.exec(source);
+    if (!html) return;
+    const raw = html[0];
+    return {
+      type: "paragraph",
+      raw,
+      text: raw,
+      tokens: this.lexer.inline(raw),
+    };
   }
 
   override def(): undefined {
@@ -129,7 +149,11 @@ export function lexPostHeading(message: string) {
       childTokens: {},
       // Marked 18 normally appends a definition to an open paragraph.
       // LinkOnlyRenderer registers the next-line definition as its own block.
-      block: [(source) => tokenizer.referenceDefinition(source)],
+      block: [
+        (source) =>
+          tokenizer.referenceDefinition(source) ??
+          tokenizer.literalHtml(source),
+      ],
     },
   });
   tokenizer.rules.block = {

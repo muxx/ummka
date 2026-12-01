@@ -225,6 +225,51 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
+  "heading links survive quote, list and literal HTML boundaries in thread=%s",
+  (inThread) => {
+    const target = "https://example.test/rc";
+    const titles = [
+      `> Build [details][report]\n[report]: ${target}`,
+      `- Build [details][report]\n[report]: ${target}`,
+      `<div>Build [details](${target})</div>`,
+    ];
+    const post = PostFromJSON({
+      props: { attachments: titles.map((title) => ({ title })) },
+      metadata: { embeds: [{ type: "message_attachment" }] },
+    });
+    const cards = receivedIntegrationCards(post, "complete");
+    render(
+      <PublishedLinkNavigation value={{ serverUrl, open: vi.fn() }}>
+        <PublishedPostCards
+          cards={cards}
+          locale={locale}
+          authorName={authorName}
+          inThread={inThread}
+        />
+      </PublishedLinkNavigation>,
+    );
+    const headings = screen.getAllByRole("heading");
+    expect(headings.map((node) => node.textContent)).toEqual([
+      "Build details",
+      "Build details",
+      "<div>Build details</div>",
+    ]);
+    for (const heading of headings)
+      expect(
+        within(heading)
+          .getByRole("link", { name: "details" })
+          .getAttribute("href"),
+      ).toBe(target);
+    expect(headings[2].querySelector("div")).toBeNull();
+    const expected = "Build details Build details <div>Build details</div>";
+    expect(publishedPostSummary({ cards })).toBe(expected);
+    expect(publishedPostSummary({ cards: threadCardExcerpts(post) })).toBe(
+      expected,
+    );
+  },
+);
+
+test.each([false, true])(
   "published messages and card fields keep complete query values in thread=%s",
   async (inThread) => {
     const link = "https://example.test/report?tag=[release]";
