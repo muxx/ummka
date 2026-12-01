@@ -1620,6 +1620,56 @@ test("an online policy retry keeps the cached channel open after a reconnect rea
   expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
 });
 
+test("an offline policy retry keeps the cached channel open after a local reread fails", async () => {
+  const { connection } = offlineWorkspace();
+  const saved = await connection.readWorkspaceSettings();
+  connection.readWorkspaceSettings.mockClear();
+  connection.refreshWorkspaceServerPolicy.mockResolvedValue(true);
+  render(<App language="en" />);
+  const message = await screen.findByText("Saved in General");
+  expect(connection.readWorkspaceSettings).toHaveBeenCalledOnce();
+
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  fireEvent(window, new Event("online"));
+  await waitFor(() =>
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(3),
+  );
+  expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+
+  connection.readWorkspaceSettings.mockRejectedValueOnce(
+    "history_storage_unavailable",
+  );
+  online.mockReturnValue(false);
+  fireEvent(window, new Event("offline"));
+  await waitFor(() =>
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(4),
+  );
+  expect(screen.getByText("Saved in General")).toBe(message);
+  expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(retry.closest('[role="alert"]')?.textContent).toContain(
+    "Couldn’t read or save the data on this device.",
+  );
+  let recover!: (value: typeof saved) => void;
+  connection.readWorkspaceSettings.mockReturnValueOnce(
+    new Promise<typeof saved>((resolve) => {
+      recover = resolve;
+    }),
+  );
+  fireEvent.click(retry);
+  await waitFor(() =>
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(5),
+  );
+  expect(screen.getByText("Saved in General")).toBe(message);
+  expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+
+  await act(async () => recover(saved));
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.getByText("Saved in General")).toBe(message);
+  expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+});
+
 test.each([
   { reconnect: false, state: "offline", refusal: "session_unavailable" },
   {
