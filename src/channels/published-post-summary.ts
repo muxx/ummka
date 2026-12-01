@@ -1,5 +1,8 @@
 import type { CardExcerptSource } from "../mattermost/integration-cards.ts";
-import { publishedPostDocument } from "./published-post-document.ts";
+import {
+  publishedInlineText,
+  publishedPostDocument,
+} from "./published-post-document.ts";
 import {
   compactPostText,
   publishedPostExcerpt,
@@ -15,6 +18,12 @@ function hasImage(node: Inline): boolean {
   return (
     node.kind === "imageDescription" ||
     ("children" in node && node.children.some(hasImage))
+  );
+}
+
+export function hasVisibleParagraph(children: readonly Inline[]) {
+  return (
+    children.some(hasImage) || Boolean(publishedInlineText(children).trim())
   );
 }
 

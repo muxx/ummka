@@ -140,6 +140,34 @@ test.each([false, true])(
   },
 );
 
+test.each([false, true])(
+  "image-only introductions keep the message link in thread=%s",
+  (inThread) => {
+    const message = `![](${url})`;
+    render(
+      <PublishedLinkNavigation value={{ serverUrl, open: vi.fn() }}>
+        <PublishedPostCards
+          cards={[{ pretext: message, fields: [] }]}
+          locale={locale}
+          authorName={authorName}
+          inThread={inThread}
+        />
+        <PublishedPostBody
+          message={message}
+          locale={locale}
+          authorName={authorName}
+          inThread={inThread}
+        />
+      </PublishedLinkNavigation>,
+    );
+    expect(
+      screen
+        .getAllByRole("link", { name: "Image" })
+        .map((link) => link.getAttribute("href")),
+    ).toEqual([url, url]);
+  },
+);
+
 test("an introduction can show a Markdown rule and an empty fenced code block", () => {
   const { container } = render(
     <PublishedPostCards

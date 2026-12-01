@@ -36,6 +36,7 @@ import {
   publishedPostDocument,
 } from "./published-post-document.ts";
 import {
+  hasVisibleParagraph,
   integrationCardBody,
   integrationCardTitle,
 } from "./published-post-summary.ts";
@@ -470,7 +471,7 @@ function PublishedIntegrationCard({
     : [];
   const hasIntroduction = pretext.some(
     (block) =>
-      block.kind !== "paragraph" || publishedInlineText(block.children).trim(),
+      block.kind !== "paragraph" || hasVisibleParagraph(block.children),
   );
   const author = card.authorName?.trim();
   const title = integrationCardTitle(card);
