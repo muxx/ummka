@@ -12,10 +12,38 @@ export async function buildWebviewFixture(
   workspaceBackOnly = false,
 ) {
   const frontendDist = join(dir, "ui");
+  const traceOffline = process.env.UMMKA_OFFLINE_TRACE === "1";
+  const traceFile = join(
+    process.cwd(),
+    "scripts/webview-check/offline-launch-trace.ts",
+  );
   await build({
     configFile: false,
     root: "scripts/webview-check",
+    plugins: traceOffline
+      ? [
+          {
+            name: "trace-offline-startup-ipc",
+            enforce: "pre",
+            transform(source, id) {
+              if (!id.endsWith("/@tauri-apps/api/core.js")) return;
+              const invoke =
+                "return window.__TAURI_INTERNALS__.invoke(cmd, args, options);";
+              if (!source.includes(invoke))
+                throw Error(
+                  "The diagnostic requires the pinned Tauri invoke entry",
+                );
+              return `import { traceOfflineInvoke } from ${JSON.stringify(traceFile)};
+${source.replace(
+  invoke,
+  "return traceOfflineInvoke(cmd, args, () => window.__TAURI_INTERNALS__.invoke(cmd, args, options));",
+)}`;
+            },
+          },
+        ]
+      : [],
     define: {
+      "import.meta.env.UMMKA_OFFLINE_TRACE": traceOffline,
       "import.meta.env.UMMKA_PLATFORM": JSON.stringify(
         platform === "macos" ? "darwin" : platform,
       ),
