@@ -559,6 +559,15 @@ try {
     }
     const menu = ".post-actions-dialog[open] .post-reaction-menu-tools";
     await waitFor(() => point(menu), `${input} quick reactions in More`);
+    // The local standard catalog can still be loading when More opens.
+    await Promise.all(
+      ["eyes", "aurora", "wave"].map((name) =>
+        waitFor(
+          () => point(`${menu} .post-reaction-quick[aria-label*=":${name}:"]`),
+          `${input} recent reaction :${name}:`,
+        ),
+      ),
+    );
     const opened = await toolStyle(source);
     assert.ok(opened);
     assert.notEqual(
