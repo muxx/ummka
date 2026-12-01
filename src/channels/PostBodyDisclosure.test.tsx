@@ -80,6 +80,57 @@ test("uses the rendered threshold with a strict boundary and remeasures width an
   expect(panel?.hasAttribute("data-folded")).toBe(false);
 });
 
+test.each([
+  { settled: 680, transient: 800, folded: false },
+  { settled: 800, transient: 680, folded: true },
+])(
+  "uses the last size reported before a React layout commit ($settled px)",
+  ({ settled, transient, folded }) => {
+    let height = settled;
+    let readingTop = 16;
+    vi.stubGlobal("CSS", { escape: (id: string) => id });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (
+          this.classList.contains(contentClass) ||
+          this.dataset.postId === "previous"
+        )
+          return new DOMRect(0, -900, 640, height);
+        if (this.classList.contains("timeline-scroll"))
+          return new DOMRect(0, 0, 640, 500);
+        return new DOMRect(0, readingTop, 640, 100);
+      },
+    );
+    const { container } = render(
+      <div className="timeline-scroll">
+        <article data-post-id="previous">
+          <PostBodyDisclosure locale="en">
+            A reflowing message
+          </PostBodyDisclosure>
+        </article>
+        <article data-post-id="visible">The visible reading line</article>
+      </div>,
+    );
+    const pane = container.querySelector<HTMLElement>(".timeline-scroll");
+    if (!pane) throw Error("Missing timeline");
+    pane.scrollTop = 1000;
+    act(() => {
+      height = transient;
+      resized();
+      // The parent timeline laid out a new viewport before the second observation.
+      readingTop = 40;
+      height = settled;
+      resized();
+    });
+    const panel = container.querySelector(`.${viewportClass}`);
+    expect(panel?.hasAttribute("data-folded")).toBe(folded);
+    expect(pane.scrollTop).toBe(1000);
+    expect(
+      Boolean(screen.queryByRole("button", { name: "Show full message" })),
+    ).toBe(folded);
+  },
+);
+
 test("uses Android window height after rotation and keeps the desktop threshold", () => {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {

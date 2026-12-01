@@ -130,6 +130,7 @@ export function PostBodyDisclosure({
     limit: heightLimit(),
     overflow: false,
   }));
+  const lastMeasurement = useRef(measured);
   const folded = measured.overflow && !expanded;
   const clippingHeight = folded ? measured.limit : null;
 
@@ -150,12 +151,22 @@ export function PostBodyDisclosure({
     if (!width) return;
     const limit = heightLimit();
     const overflow = height > limit;
-    if (measured.overflow === overflow && measured.limit === limit) {
+    const previous = lastMeasurement.current;
+    if (previous.overflow === overflow && previous.limit === limit) {
       reconcileClippedControls();
       return;
     }
-    if (viewport.current) position.current ??= readingAnchor(viewport.current);
-    setMeasured({ overflow, limit });
+    if (measured.overflow === overflow && measured.limit === limit) {
+      // The pending disclosure change and its scroll correction were superseded.
+      position.current = null;
+      reconcileClippedControls();
+    } else if (viewport.current) {
+      position.current ??= readingAnchor(viewport.current);
+    }
+    // A second observation can arrive before React commits the first one.
+    const next = { overflow, limit };
+    lastMeasurement.current = next;
+    setMeasured(next);
   });
 
   useLayoutEffect(() => {
