@@ -2991,6 +2991,7 @@ test("opens a mentioned reply and returns to its row, scroll position and toolba
     name: /A mention for @reader/,
   });
   await waitFor(() => expect(document.activeElement).toBe(restored));
+  expect(restored.getAttribute("aria-current")).toBe("true");
   expect(restored.closest(".collection-rows")?.scrollTop).toBe(19);
   expect(readPage).toHaveBeenCalledTimes(1);
   fireEvent.keyDown(window, { key: "Escape" });

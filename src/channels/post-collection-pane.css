@@ -212,13 +212,9 @@
   > .collection-open {
   padding-inline-end: 44px;
 }
-.collection-open:not([aria-disabled="true"]):hover,
 .collection-channel-actions .collection-channel-action:hover,
 .collection-page-action:hover {
   background: var(--row-hover);
-}
-.collection-open[aria-current="true"] {
-  background: var(--row-selected);
 }
 .collection-avatar {
   display: grid;
