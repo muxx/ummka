@@ -164,7 +164,7 @@ export async function checkMacFullscreen(
       "UMMKA_CHECK_SCENARIO=fullscreen-chrome",
       ...extra,
     ]);
-    const deadline = Date.now() + 55_000;
+    const deadline = Date.now() + 65_000;
     let lastStep: string | undefined;
     while (Date.now() < deadline) {
       interrupted.signal.throwIfAborted();

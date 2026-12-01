@@ -22,14 +22,19 @@ export async function fixtureDeadline<T>(
 export async function fixtureStep<T>(
   step: string,
   operation: () => Promise<T> | T,
+  timeout?: number,
 ) {
   try {
-    return await fixtureDeadline(step, async () => {
-      await invoke("trace_webview_check", { step, finished: false });
-      const result = await operation();
-      await invoke("trace_webview_check", { step, finished: true });
-      return result;
-    });
+    return await fixtureDeadline(
+      step,
+      async () => {
+        await invoke("trace_webview_check", { step, finished: false });
+        const result = await operation();
+        await invoke("trace_webview_check", { step, finished: true });
+        return result;
+      },
+      timeout,
+    );
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     throw new Error(`${step}: ${detail}`, { cause: error });

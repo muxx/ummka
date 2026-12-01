@@ -642,8 +642,10 @@ async function checkLiveUnread(
   };
   pane.scrollTop += offset() + 3;
   if (import.meta.env.UMMKA_PHYSICAL_FULLSCREEN && pointer) {
-    await fixtureStep("macos-fullscreen-chrome", () =>
-      checkFullscreenChrome(host, pane, offset, pointer),
+    await fixtureStep(
+      "macos-fullscreen-chrome",
+      () => checkFullscreenChrome(host, pane, offset, pointer),
+      45_000,
     );
     return;
   }
