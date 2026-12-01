@@ -63,11 +63,13 @@ export function useWorkspaceProfiles(
         ? result.aliases.filter(({ id, username }) => {
             const known = result.observed.get(username);
             if (mentionNames.has(username)) {
+              // A completed batch can omit a previously confirmed alias
+              // without revoking it. An in-flight lookup cannot open it.
               const verified = online
                 ? result.cycle === cycle &&
                   result.confirmed.has(username) &&
-                  known === id
-                : known === id || known === undefined;
+                  (known === id || known === null)
+                : known === id || known === null || known === undefined;
               if (verified) mentionAliases.add(username);
             }
             return (
@@ -83,9 +85,17 @@ export function useWorkspaceProfiles(
     [authors, keys, aliases],
   );
   const selected = useSyncExternalStore(authors.subscribe, select);
+  const [refusal, setRefusal] = useState<{
+    cycle: typeof cycle;
+    keys: VisibleProfileQuery;
+    ids: ReadonlySet<string>;
+  } | null>(null);
+  const refused =
+    refusal?.cycle === cycle && refusal.keys === keys ? refusal.ids : undefined;
   const checked = useRef<{
     connection: ProfileConnection;
     online: boolean;
+    ids: Set<string>;
     names: Set<string>;
     mentions: Set<string>;
     observed: Map<string, AliasObservation>;
@@ -121,6 +131,7 @@ export function useWorkspaceProfiles(
         : {
             connection,
             online,
+            ids: new Set<string>(),
             names: new Set<string>(),
             mentions: new Set<string>(),
             observed:
@@ -136,6 +147,8 @@ export function useWorkspaceProfiles(
     const controller = new AbortController();
     const { signal } = controller;
     const { ids, usernames } = keys;
+    const present = new Set(ids);
+    for (const id of seen.ids) if (!present.has(id)) seen.ids.delete(id);
     const names = new Set(usernames);
     const read = authors.begin(ids);
     let stage: "storage" | "network" = "storage";
@@ -171,7 +184,9 @@ export function useWorkspaceProfiles(
       if (!online) return;
 
       const missing = {
-        ids: ids.filter((id) => !authors.verified(id, seen)),
+        ids: ids.filter(
+          (id) => !seen.ids.has(id) && !authors.verified(id, seen),
+        ),
         usernames: usernames.filter(
           (name) =>
             !seen.names.has(name) ||
@@ -216,13 +231,21 @@ export function useWorkspaceProfiles(
         if (signal.aborted) return;
         returned = new Map(refreshed.map((profile) => [profile.id, profile]));
         const received = returned;
-        read.publish(missing.ids, (id) => received.get(id), "server", seen);
+        read.publish(
+          missing.ids.filter((id) => received.has(id)),
+          (id) => received.get(id),
+          "server",
+          seen,
+        );
+        for (const id of missing.ids) seen.ids.add(id);
+        setRefusal(null);
       } catch (error) {
         if (signal.aborted) return;
         const issue = workspaceFailure(error, "network");
         if (issue === "session" || issue === "unauthorized") throw error;
         if (error instanceof ForbiddenProfileBatch) {
-          read.publish(error.ids, () => undefined, "server");
+          if (error.ids.length)
+            setRefusal({ cycle, keys, ids: new Set(error.ids) });
           for (const name of error.usernames)
             seen.observed.set(name, refusedAlias);
           refusedAliases = error.usernames.length > 0;
@@ -287,7 +310,9 @@ export function useWorkspaceProfiles(
     const profiles: SavedProfiles["profiles"] = {};
     const usernames: SavedProfiles["usernames"] = {};
     const mentionUsernames: SavedProfiles["usernames"] = {};
+    const claimedMentions = new Set<string>();
     for (const id of keys.ids) {
+      if (refused?.has(id)) continue;
       const profile = selected.get(id);
       if (profile) profiles[id] = profile;
     }
@@ -295,10 +320,12 @@ export function useWorkspaceProfiles(
       const selectedProfile = selected.get(alias.id);
       const profile = selectedProfile === undefined ? alias : selectedProfile;
       if (profile?.username !== alias.username) continue;
+      const mentioned = mentionAliases.has(profile.username);
+      if (mentioned) claimedMentions.add(profile.username);
+      if (refused?.has(alias.id)) continue;
       profiles[profile.id] = profile;
       usernames[profile.username] = profile.id;
-      if (mentionAliases.has(profile.username))
-        mentionUsernames[profile.username] = profile.id;
+      if (mentioned) mentionUsernames[profile.username] = profile.id;
     }
     const unmatchedMentions =
       online && mentionNames.size && result?.cycle === cycle
@@ -306,7 +333,8 @@ export function useWorkspaceProfiles(
             [...mentionNames].filter(
               (name) =>
                 result.confirmed.has(name) &&
-                result.observed.get(name) === null,
+                result.observed.get(name) === null &&
+                !claimedMentions.has(name),
             ),
           )
         : undefined;
@@ -327,5 +355,6 @@ export function useWorkspaceProfiles(
     mentionNames,
     result,
     cycle,
+    refused,
   ]);
 }

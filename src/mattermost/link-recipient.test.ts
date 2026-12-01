@@ -239,7 +239,10 @@ test("a visible profile reserves its observation before the exact GET and return
     }),
   );
   const accepted = { ...known, updateAt: 10, nameObservation: "43" };
-  store.resolve([accepted]);
+  store.resolve({
+    profiles: [accepted],
+    visibility: { [id]: { grantedThrough: "43", deniedThrough: "0" } },
+  });
   await expect(pending).resolves.toBe(accepted);
   expect(fetchApi).toHaveBeenCalledExactlyOnceWith(
     `${basePath}/api/v4/users/${id}`,
@@ -261,7 +264,10 @@ test.each([403, 404] as const)(
     vi.mocked(invoke)
       .mockResolvedValueOnce(12)
       .mockResolvedValueOnce(42)
-      .mockResolvedValueOnce([]);
+      .mockResolvedValueOnce({
+        profiles: [],
+        visibility: { [id]: { grantedThrough: "0", deniedThrough: "43" } },
+      });
     const account = await openAccountRestConnection(basePath, id);
     await expect(account.refreshVisiblePerson(id)).resolves.toBeNull();
     expect(fetchApi).toHaveBeenCalledExactlyOnceWith(
@@ -452,7 +458,10 @@ test.each(["user-id", "username"] as const)(
     const native = vi.mocked(invoke);
     native.mockResolvedValueOnce(12);
     if (kind === "username") native.mockResolvedValueOnce(await saved());
-    native.mockResolvedValueOnce(42).mockResolvedValueOnce([]);
+    native.mockResolvedValueOnce(42).mockResolvedValueOnce({
+      profiles: [],
+      visibility: { [id]: { grantedThrough: "0", deniedThrough: "43" } },
+    });
     const account = await openAccountRestConnection(basePath, id);
     await expect(
       account.readConversationRecipient(

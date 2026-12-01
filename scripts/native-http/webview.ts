@@ -1812,6 +1812,19 @@ export function webviewServers(
         );
       return;
     }
+    if (url.pathname === `/team/chat/api/v4/users/${omittedProfileSample.id}`) {
+      assert.equal(req.method, "GET");
+      assert.equal(url.search, "");
+      assert.equal(
+        req.headers.authorization,
+        "Bearer fixture-prefixed-session",
+      );
+      visits.push("profile-exact-refused");
+      res
+        .writeHead(403, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ status_code: 403 }));
+      return;
+    }
     if (url.pathname === "/team/chat/api/v4/users/usernames") {
       assert.equal(req.method, "POST");
       assert.equal(
@@ -4366,6 +4379,7 @@ export function webviewServers(
         "profile-batch-name-saved",
         "profile-batch-id-omitted",
         "profile-batch-name-failed",
+        "profile-exact-refused",
         "exact-username",
         "remote-username",
         "exact-email",

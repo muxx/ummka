@@ -42,6 +42,32 @@ pub struct ProfileLookup {
     pub usernames: BTreeMap<String, String>,
 }
 
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProfileCommit {
+    pub(crate) profiles: Vec<ChannelProfile>,
+    visibility: BTreeMap<String, ProfileVisibility>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProfileVisibility {
+    granted_through: String,
+    denied_through: String,
+}
+
+impl ProfileCommit {
+    fn record_visibility(&mut self, id: &str, granted: i64, denied: i64) {
+        self.visibility.insert(
+            id.to_owned(),
+            ProfileVisibility {
+                granted_through: granted.to_string(),
+                denied_through: denied.to_string(),
+            },
+        );
+    }
+}
+
 pub(crate) struct ProfileLoad {
     owner: HistoryOwner,
     order: i64,
@@ -57,7 +83,7 @@ const GRANT: &str = "INSERT INTO channel_profile_visibility(id, granted_observat
     ON CONFLICT(id) DO UPDATE SET granted_observation = max(granted_observation, excluded.granted_observation)";
 const DENY: &str = "INSERT INTO channel_profile_visibility(id, denied_observation) VALUES (?1, ?2)
     ON CONFLICT(id) DO UPDATE SET denied_observation = max(denied_observation, excluded.denied_observation)
-    RETURNING granted_observation";
+    RETURNING granted_observation, denied_observation";
 const UPSERT: &str = "INSERT INTO channel_profile(id, username, first_name, last_name, nickname, position,
     update_at, delete_at, last_picture_update, is_bot, is_guest, remote_username, name_observation, time_zone, bot_description)
     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
@@ -114,19 +140,21 @@ impl ChannelProfile {
     }
 }
 
-fn deny_observation(
-    tx: &Transaction<'_>,
-    id: &str,
-    order: i64,
-) -> rusqlite::Result<Option<ChannelProfile>> {
-    let granted: i64 = tx.query_row(DENY, params![id, order], |row| row.get(0))?;
+fn deny_observation(tx: &Transaction<'_>, id: &str, order: i64) -> rusqlite::Result<ProfileCommit> {
+    let (granted, denied): (i64, i64) = tx.query_row(DENY, params![id, order], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?;
+    let mut result = ProfileCommit::default();
+    result.record_visibility(id, granted, denied);
     if granted > order {
-        return tx
-            .query_row(BY_ID, [id], ChannelProfile::from_row)
-            .optional();
+        result.profiles.extend(
+            tx.query_row(BY_ID, [id], ChannelProfile::from_row)
+                .optional()?,
+        );
+    } else {
+        tx.execute("DELETE FROM channel_profile WHERE id = ?1", [id])?;
     }
-    tx.execute("DELETE FROM channel_profile WHERE id = ?1", [id])?;
-    Ok(None)
+    Ok(result)
 }
 
 impl AccountHistory {
@@ -144,7 +172,7 @@ impl AccountHistory {
         &mut self,
         load: ProfileLoad,
         id: &str,
-    ) -> Result<Option<ChannelProfile>, HistoryError> {
+    ) -> Result<ProfileCommit, HistoryError> {
         if self.owner != load.owner {
             return Err(HistoryError::StaleOwner);
         }
@@ -158,21 +186,9 @@ impl AccountHistory {
         &mut self,
         load: ProfileLoad,
         rows: Vec<ChannelProfile>,
-    ) -> Result<Vec<ChannelProfile>, HistoryError> {
-        self.store_profile_batch(load, rows, &[])
-    }
-
-    pub(crate) fn store_profile_batch(
-        &mut self,
-        load: ProfileLoad,
-        rows: Vec<ChannelProfile>,
-        requested_ids: &[String],
-    ) -> Result<Vec<ChannelProfile>, HistoryError> {
+    ) -> Result<ProfileCommit, HistoryError> {
         if self.owner != load.owner {
             return Err(HistoryError::StaleOwner);
-        }
-        if !requested_ids.iter().all(|id| is_mattermost_id(id)) {
-            return Err(HistoryError::InvalidDirectory);
         }
         let mut seen = HashSet::with_capacity(rows.len());
         if !rows
@@ -181,17 +197,16 @@ impl AccountHistory {
         {
             return Err(HistoryError::InvalidDirectory);
         }
-        let missing: HashSet<_> = requested_ids
-            .iter()
-            .filter(|id| !seen.contains(id.as_str()))
-            .collect();
         self.write(|tx| {
             let mut insert = tx.prepare_cached(UPSERT)?;
             let mut update_observed = tx.prepare_cached(UPDATE_OBSERVED_FIELDS)?;
             let mut by_id = tx.prepare_cached(BY_ID)?;
             let mut visibility = tx.prepare_cached(VISIBILITY)?;
             let mut grant = tx.prepare_cached(GRANT)?;
-            let mut observed = Vec::with_capacity(rows.len());
+            let mut observed = ProfileCommit {
+                profiles: Vec::with_capacity(rows.len()),
+                ..ProfileCommit::default()
+            };
             for mut profile in rows {
                 let order = profile.update_at.map(|_| load.order);
                 let (granted, denied): (i64, i64) = visibility
@@ -199,11 +214,12 @@ impl AccountHistory {
                     .optional()?
                     .unwrap_or_default();
                 if load.order <= denied || (order.is_none() && denied > granted) {
+                    observed.record_visibility(&profile.id, granted, denied);
                     if let Some(current) = by_id
                         .query_row([&profile.id], ChannelProfile::from_row)
                         .optional()?
                     {
-                        observed.push(current);
+                        observed.profiles.push(current);
                     }
                     continue;
                 }
@@ -211,6 +227,11 @@ impl AccountHistory {
                 if let Some(order) = order {
                     grant.execute(params![profile.id, order])?;
                 }
+                observed.record_visibility(
+                    &profile.id,
+                    granted.max(order.unwrap_or_default()),
+                    denied,
+                );
                 let inserted = insert.execute(params![
                     profile.id,
                     profile.username,
@@ -263,14 +284,7 @@ impl AccountHistory {
                         profile.is_bot = accepted.is_bot;
                     }
                 }
-                observed.push(profile);
-            }
-            // The complete unfiltered ID query withholds rows this account
-            // cannot see. Name lookup omissions have no such ID guarantee.
-            for id in missing {
-                if let Some(current) = deny_observation(tx, id, load.order)? {
-                    observed.push(current);
-                }
+                observed.profiles.push(profile);
             }
             Ok(observed)
         })

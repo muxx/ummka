@@ -12,7 +12,7 @@ import {
 } from "../mattermost/channel-profiles.ts";
 import { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import { directConversationNavigation } from "./direct-conversation-navigation.ts";
-import { avatarsFor } from "./profile-avatar-store.ts";
+import { avatarsFor, reconcileVisibleAvatars } from "./profile-avatar-store.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
 import { observeVisiblePerson } from "./visible-person-observation.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
@@ -47,19 +47,23 @@ function deferred() {
   return { promise, resolve };
 }
 
-function nativeBoundary() {
+function nativeBoundary(stampVisibility = false) {
   const accounts = new Map<number, ChannelProfile[]>();
-  const reserved = new Map<number, string[]>();
+  const reserved = new Map<number, string | undefined>();
+  const visibility = new Map<
+    number,
+    Map<string, { granted: number; denied: number }>
+  >();
   let resources = 0;
   let delay: (() => Promise<void>) | undefined;
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "open_rest_connection") {
       accounts.set(++resources, [known]);
+      visibility.set(resources, new Map());
       return resources;
     }
-    const { rid, ids, exactId, profiles, load, query } = args as {
+    const { rid, exactId, profiles, load, query } = args as {
       rid: number;
-      ids?: string[];
       exactId?: string;
       profiles: ChannelProfile[];
       load: number;
@@ -81,33 +85,76 @@ function nativeBoundary() {
       };
     }
     if (command === "begin_channel_profile_load") {
-      reserved.set(++resources, exactId ? [exactId] : (ids ?? []));
+      reserved.set(++resources, exactId);
       return resources;
     }
     if (command === "store_channel_profiles") {
-      const scope = reserved.get(load) ?? [];
+      const exact = reserved.get(load);
       reserved.delete(load);
       const byId = new Map(existing.map((row) => [row.id, row]));
-      const accepted = profiles.map((profile) => {
+      const bounds = visibility.get(rid);
+      if (!bounds) throw Error("Missing fixture account");
+      const stamps = (id: string) =>
+        bounds.get(id) ?? { granted: 0, denied: 0 };
+      const accepted: ChannelProfile[] = [];
+      if (exact && !profiles.length) {
+        const last = stamps(exact);
+        bounds.set(exact, { ...last, denied: Math.max(last.denied, load) });
+        const current = byId.get(exact);
+        if (load >= last.granted) byId.delete(exact);
+        else if (current) accepted.push(current);
+      }
+      for (const profile of profiles) {
         const prior = byId.get(profile.id);
-        if (profile.updateAt !== null || !prior) {
-          byId.set(profile.id, profile);
-          return profile;
+        const last = stamps(profile.id);
+        if (
+          load <= last.denied ||
+          (profile.updateAt === null && last.denied > last.granted)
+        ) {
+          if (prior) accepted.push(prior);
+          continue;
         }
-        return {
-          ...profile,
-          botDescription: prior.botDescription,
-          isBot: prior.isBot,
-        };
-      });
-      for (const id of scope) {
-        if (!profiles.some((profile) => profile.id === id)) byId.delete(id);
+        if (profile.updateAt !== null || !prior) {
+          const observed =
+            stampVisibility && profile.updateAt !== null
+              ? { ...profile, nameObservation: String(load) }
+              : profile;
+          if (profile.updateAt !== null)
+            bounds.set(profile.id, {
+              ...last,
+              granted: Math.max(last.granted, load),
+            });
+          byId.set(profile.id, observed);
+          accepted.push(observed);
+        } else {
+          accepted.push({
+            ...profile,
+            botDescription: prior.botDescription,
+            isBot: prior.isBot,
+          });
+        }
       }
       accounts.set(rid, [...byId.values()]);
+      const found = exact ? [exact] : profiles.map(({ id }) => id);
+      const result = {
+        profiles: accepted,
+        visibility: Object.fromEntries(
+          found.map((id) => {
+            const { granted, denied } = stamps(id);
+            return [
+              id,
+              {
+                grantedThrough: String(granted),
+                deniedThrough: String(denied),
+              },
+            ];
+          }),
+        ),
+      };
       const paused = delay;
       delay = undefined;
       await paused?.();
-      return accepted;
+      return result;
     }
     if (command === "cancel_channel_profile_load") {
       reserved.delete(load);
@@ -188,8 +235,8 @@ test.each([true, false])(
   },
 );
 
-test("a complete ID batch forgets the warm avatar and profile only for its account", async () => {
-  const { open } = nativeBoundary();
+test("avatar batches keep confirmed profiles and an exact refusal clears only its account", async () => {
+  const { open, exact } = nativeBoundary();
   const [first, second] = await Promise.all([open("a"), open("b")]);
   const [firstView, secondView] = await Promise.all([
     ready(first),
@@ -237,9 +284,20 @@ test("a complete ID batch forgets the warm avatar and profile only for its accou
     });
     const batch = vi
       .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
-      .mockResolvedValue(wire([]));
-    await first.refreshSavedProfiles({ ids: [bot.id, bot.id], usernames: [] });
-    expect(batch).toHaveBeenCalledOnce();
+      .mockResolvedValueOnce(wire([]))
+      .mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+    const source = new AbortController().signal;
+    await reconcileVisibleAvatars(first, source, vi.fn());
+    await reconcileVisibleAvatars(first, source, vi.fn());
+    expect(batch).toHaveBeenCalledTimes(2);
+    expect(firstView.getSnapshot().value).toEqual(known);
+    expect(left.snapshot(known)).toBe("blob:profile-1");
+    exact.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+    await first.refreshVisiblePerson(bot.id);
     expect(firstView.getSnapshot()).toEqual({
       status: "forbidden",
       value: null,
@@ -313,7 +371,7 @@ test("a late partial ID response cannot undo a complete batch clear", async () =
 });
 
 test.each(["username", "ID"] as const)(
-  "a complete omitted ID persists even if a later %s batch fails",
+  "a complete batch without the ID keeps its profile even if a later %s batch fails",
   async (kind) => {
     const { open } = nativeBoundary();
     const [account, peer] = await Promise.all([open("a"), open("b")]);
@@ -340,15 +398,14 @@ test.each(["username", "ID"] as const)(
       ).rejects.toBe(failure);
       expect(idRead).toHaveBeenCalledTimes(kind === "ID" ? 2 : 1);
       expect(nameRead).toHaveBeenCalledTimes(kind === "ID" ? 0 : 1);
-      expect(await account.readSavedProfiles(requested)).toEqual({
-        profiles: {},
-        usernames: {},
-      });
+      expect(
+        (await account.readSavedProfiles(requested)).profiles[bot.id],
+      ).toEqual(known);
       card.close();
       const reopened = present(account, false);
       expect(reopened.getSnapshot()).toEqual({
-        status: "forbidden",
-        value: null,
+        status: "offline",
+        value: known,
       });
       reopened.close();
       expect(
@@ -740,6 +797,200 @@ test("an exact success delivered late returns the newer signed revision already 
     finishBatch.resolve();
     deliverExact.resolve();
     await Promise.allSettled([batch, exact]);
+    card.close();
+    await account.close();
+  }
+});
+
+test.each(["refusal first", "old batch first"] as const)(
+  "the restored profile rejects a pre-refusal commit with %s",
+  async (order) => {
+    const { open, exact, holdPublication } = nativeBoundary(true);
+    const account = await open("a");
+    const card = await ready(account);
+    const companion = present(account, false);
+    const otherAccount = await open("b");
+    const otherCard = await ready(otherAccount);
+    const sessionIssue = vi.fn();
+    const pane = renderHook(
+      (connection: Account) =>
+        useWorkspaceProfiles(connection, requested, false, sessionIssue),
+      { initialProps: account },
+    );
+    const batchCommitted = deferred();
+    const deliverBatch = deferred();
+    const refusalCommitted = deferred();
+    const deliverRefusal = deferred();
+    const before = {
+      ...bot,
+      updateAt: 125,
+      botDescription: "Pre-refusal details",
+    };
+    const after = { ...bot, updateAt: 124, botDescription: "" };
+    vi.spyOn(UsersApi.prototype, "getUsersByIdsRaw").mockResolvedValueOnce(
+      wire([before]),
+    );
+    holdPublication(async () => {
+      batchCommitted.resolve();
+      await deliverBatch.promise;
+    });
+    const batch = account.refreshSavedProfiles({
+      ids: [bot.id],
+      usernames: [],
+    });
+    let refusal: Promise<ChannelProfile | null> | undefined;
+    try {
+      await batchCommitted.promise;
+      exact.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+      holdPublication(async () => {
+        refusalCommitted.resolve();
+        await deliverRefusal.promise;
+      });
+      refusal = account.refreshVisiblePerson(bot.id);
+      await refusalCommitted.promise;
+      expect((await account.readSavedProfiles(requested)).profiles).toEqual({});
+      exact.mockResolvedValueOnce(wire(after));
+      await expect(account.refreshVisiblePerson(bot.id)).resolves.toMatchObject(
+        channelProfile(after),
+      );
+      expect(card.getSnapshot()).toMatchObject({
+        status: "ready",
+        value: channelProfile(after),
+      });
+      pane.rerender(otherAccount);
+      if (order === "refusal first") {
+        deliverRefusal.resolve();
+        await refusal;
+      }
+      deliverBatch.resolve();
+      await batch;
+      expect(card.getSnapshot().value).toMatchObject(channelProfile(after));
+      expect(companion.getSnapshot().value).toMatchObject(
+        channelProfile(after),
+      );
+      expect(otherCard.getSnapshot().value).toMatchObject(known);
+      deliverRefusal.resolve();
+      await refusal;
+      expect(
+        (await account.readSavedProfiles(requested)).profiles[bot.id],
+      ).toMatchObject(channelProfile(after));
+      expect(card.getSnapshot()).toMatchObject({
+        status: "ready",
+        value: channelProfile(after),
+      });
+      expect(pane.result.current.profiles[bot.id]).toMatchObject(known);
+      expect(sessionIssue).not.toHaveBeenCalled();
+    } finally {
+      deliverBatch.resolve();
+      deliverRefusal.resolve();
+      await Promise.allSettled([refusal, batch]);
+      pane.unmount();
+      card.close();
+      companion.close();
+      otherCard.close();
+      await Promise.all([account.close(), otherAccount.close()]);
+    }
+  },
+);
+
+test("a refused ID batch hides only its workspace labels and cannot veto an exact direct link", async () => {
+  const { open, holdPublication } = nativeBoundary();
+  const account = await open("a");
+  const card = await ready(account);
+  const team = { id: "t".repeat(26), name: "polar", displayName: "Polar" };
+  vi.spyOn(account, "readLinkTeamDestination").mockResolvedValue({
+    kind: "joined-team",
+    team,
+  });
+  const directory = vi
+    .spyOn(account, "readTeamDirectory")
+    .mockResolvedValue({ teamId: team.id, channels: [], categories: [] });
+  const create = vi
+    .spyOn(account, "openRecipientConversation")
+    .mockResolvedValue({
+      kind: "applied",
+      channelKind: "D",
+      channelId: "d".repeat(26),
+    });
+  const committed = deferred();
+  const deliver = deferred();
+  holdPublication(async () => {
+    committed.resolve();
+    await deliver.promise;
+  });
+  const link = directConversationNavigation(
+    account,
+    "a".repeat(26),
+    team.name,
+    { kind: "user-id", id: bot.id },
+    null,
+    {},
+  );
+  const opening = link.inspectDestination(new AbortController().signal);
+  try {
+    await committed.promise;
+    const refused = vi
+      .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+      .mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+    const sessionIssue = vi.fn();
+    const pane = renderHook(() =>
+      useWorkspaceProfiles(
+        account,
+        { ids: [bot.id], usernames: [] },
+        true,
+        sessionIssue,
+      ),
+    );
+    try {
+      await vi.waitFor(() => expect(refused).toHaveBeenCalledOnce());
+      expect(pane.result.current.profiles).toEqual({});
+      expect(
+        (await account.readSavedProfiles(requested)).profiles[bot.id],
+      ).toEqual(known);
+      deliver.resolve();
+      await expect(opening).resolves.toEqual({
+        kind: "channelReady",
+        teamId: team.id,
+        channelId: "d".repeat(26),
+      });
+      expect(card.getSnapshot()).toEqual({ status: "ready", value: known });
+      expect(directory).toHaveBeenCalledOnce();
+      expect(create).toHaveBeenCalledOnce();
+    } finally {
+      pane.unmount();
+    }
+  } finally {
+    deliver.resolve();
+    await Promise.allSettled([opening]);
+    card.close();
+    await account.close();
+  }
+});
+
+test("an omitted shared-DM profile stays visible after the restricted ID batch", async () => {
+  const { open, exact } = nativeBoundary();
+  const account = await open("a");
+  const card = await ready(account);
+  const batch = vi
+    .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+    .mockResolvedValueOnce(wire([]));
+  try {
+    expect(
+      await account.refreshSavedProfiles({ ids: [bot.id], usernames: [] }),
+    ).toEqual([]);
+    expect(batch).toHaveBeenCalledOnce();
+    expect(exact).toHaveBeenCalledOnce();
+    expect(
+      (await account.readSavedProfiles(requested)).profiles[bot.id],
+    ).toEqual(known);
+    expect(card.getSnapshot()).toEqual({ status: "ready", value: known });
+    expect(await account.refreshVisiblePerson(bot.id)).toEqual(known);
+    expect(exact).toHaveBeenCalledTimes(2);
+  } finally {
     card.close();
     await account.close();
   }

@@ -52,10 +52,16 @@ export function confirmOwnProfileEdit(
 // Two 60-post channel pages and two retained 120-reply thread windows.
 const retainedProfiles = 384;
 type Source = "saved" | "server" | "exact";
+export type ProfileVisibility = {
+  grantedThrough: string;
+  deniedThrough: string;
+};
+
 type Entry = {
   profile: ChannelProfile;
   source: Source;
   verifiedBy: WeakSet<object>;
+  grantedThrough: bigint;
 };
 
 function strictlyNewer(first: ChannelProfile, second: ChannelProfile) {
@@ -124,6 +130,7 @@ export function createWarmAuthorProfiles() {
     server: ReturnType<typeof eligibleProfiles>;
     partial: ReturnType<typeof eligibleProfiles>;
     visible: ReturnType<typeof eligibleProfiles>;
+    deniedThrough: Map<string, bigint>;
   }>();
   const profileObservers = new Set<{
     changed: (id: string, profile: ChannelProfile | null) => void;
@@ -202,9 +209,28 @@ export function createWarmAuthorProfiles() {
         server: eligibleProfiles(ids),
         partial: eligibleProfiles(ids),
         visible: eligibleProfiles(ids),
+        deniedThrough: new Map<string, bigint>(),
       };
+      const granted = new Map<string, bigint>();
       if (!closed) reads.add(pending);
       return {
+        observeVisibility(
+          visibility: Readonly<Record<string, ProfileVisibility>>,
+        ) {
+          if (!reads.has(pending)) return;
+          for (const [id, observation] of Object.entries(visibility)) {
+            granted.set(id, BigInt(observation.grantedThrough));
+            const order = BigInt(observation.deniedThrough);
+            if (!order) continue;
+            for (const active of reads) {
+              if (
+                active.visible.has(id) &&
+                order > (active.deniedThrough.get(id) ?? 0n)
+              )
+                active.deniedThrough.set(id, order);
+            }
+          }
+        },
         publish(
           observed: Iterable<string>,
           profile: (id: string) => ChannelProfile | undefined,
@@ -224,6 +250,19 @@ export function createWarmAuthorProfiles() {
             const prior = rows.get(id);
             if (source === "saved" && prior === null) continue;
             const candidate = profile(id);
+            const denial = pending.deniedThrough.get(id);
+            const committedGrant = granted.get(id);
+            const grant =
+              committedGrant ?? BigInt(candidate?.nameObservation ?? "0");
+            if (denial !== undefined && candidate && grant <= denial) continue;
+            if (
+              denial !== undefined &&
+              !candidate &&
+              (source === "exact" || committedGrant !== undefined) &&
+              prior &&
+              prior.grantedThrough > denial
+            )
+              continue;
             // A calling pane can attach its receipt to the result that the
             // account has already published, without publishing it again.
             if (receipt && candidate && prior?.profile === candidate)
@@ -282,6 +321,10 @@ export function createWarmAuthorProfiles() {
             let next: Entry | null | undefined;
             if (candidate) {
               const verifiedBy = prior?.verifiedBy ?? new WeakSet<object>();
+              const grantedThrough =
+                prior && prior.grantedThrough > grant
+                  ? prior.grantedThrough
+                  : grant;
               next =
                 prior &&
                 (source !== "exact" || prior.source !== "saved") &&
@@ -294,7 +337,10 @@ export function createWarmAuthorProfiles() {
                           : candidate,
                       source,
                       verifiedBy,
+                      grantedThrough,
                     };
+              if (next === prior && prior.grantedThrough !== grantedThrough)
+                prior.grantedThrough = grantedThrough;
               if (receipt) verifiedBy.add(receipt);
             } else if (lane === "server") next = null;
             rows.delete(id);

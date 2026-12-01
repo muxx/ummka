@@ -50,6 +50,7 @@ fn store(
 ) -> Result<Vec<ChannelProfile>, HistoryError> {
     let load = db.begin_profile_load()?;
     db.store_profiles(load, rows.to_vec())
+        .map(|result| result.profiles)
 }
 
 fn fields(mut profile: ChannelProfile) -> ChannelProfile {
@@ -179,7 +180,11 @@ fn names_follow_dispatch_order_per_author_across_two_connections_and_restarts() 
     hidden.time_zone = None;
     hidden.position.clear();
     hidden.username = "discarded-same-revision-change".into();
-    let accepted = b.store_profiles(later, vec![hidden]).unwrap().remove(0);
+    let accepted = b
+        .store_profiles(later, vec![hidden])
+        .unwrap()
+        .profiles
+        .remove(0);
     assert!(accepted.name_observation.is_some());
     let mut still_visible = neighbor.clone();
     still_visible.first_name = "Changed neighbor".into();
@@ -188,6 +193,7 @@ fn names_follow_dispatch_order_per_author_across_two_connections_and_restarts() 
     let published = a
         .store_profiles(earlier, vec![author.clone(), still_visible, unversioned])
         .unwrap();
+    let published = published.profiles;
     assert_eq!(published[0].first_name, "");
     assert_eq!(published[0].last_name, "");
     assert_eq!(published[0].time_zone, None);
@@ -263,6 +269,7 @@ fn reports_the_accepted_row_when_an_older_revision_arrives_late() {
     let returned = first
         .store_profiles(delayed, vec![old.clone(), neighbor.clone()])
         .unwrap();
+    let returned = returned.profiles;
     assert_eq!(returned[0], accepted);
     assert_eq!(fields(returned[1].clone()), neighbor);
     assert_eq!(
@@ -282,6 +289,7 @@ fn reports_the_accepted_row_when_an_older_revision_arrives_late() {
     let same_result = first
         .store_profiles(earlier_same, vec![same.clone()])
         .unwrap()
+        .profiles
         .remove(0);
     assert_eq!(same_result.first_name, "");
     assert_eq!(same_result.last_name, "");
@@ -566,10 +574,12 @@ fn bot_description_follows_full_observations_and_survives_reopening() {
     let accepted = b
         .store_profiles(requested, vec![cleared])
         .unwrap()
+        .profiles
         .remove(0);
     let delayed = a
         .store_profiles(stale, vec![bot.clone()])
         .unwrap()
+        .profiles
         .remove(0);
     assert_eq!(delayed, accepted);
     assert_eq!(accepted.bot_description, None);
@@ -620,7 +630,9 @@ fn exact_denial_removes_profile_and_username_across_connections_and_restarts() {
     store(&mut first, &[bot.clone(), neighbor.clone()]).unwrap();
     let older_success = first.begin_profile_load().unwrap();
     let later_denial = second.begin_profile_load().unwrap();
-    assert_eq!(second.deny_profile(later_denial, &bot.id).unwrap(), None);
+    let first_refusal = second.deny_profile(later_denial, &bot.id).unwrap();
+    assert!(first_refusal.profiles.is_empty());
+    assert!(first_refusal.visibility.contains_key(&bot.id));
     let query = lookup(&[&bot.id, &neighbor.id], &[&bot.username]);
     let later = open(root.path()).read_profiles(&query).unwrap();
     assert!(!later.profiles.contains_key(&bot.id));
@@ -633,7 +645,8 @@ fn exact_denial_removes_profile_and_username_across_connections_and_restarts() {
     let profile = first
         .store_profiles(older_success, vec![stale.clone()])
         .unwrap();
-    assert!(profile.is_empty());
+    assert!(profile.profiles.is_empty());
+    assert_eq!(profile.visibility, first_refusal.visibility);
     let mut partial = bot.clone();
     partial.update_at = None;
     assert!(store(&mut first, &[partial]).unwrap().is_empty());
@@ -644,18 +657,39 @@ fn exact_denial_removes_profile_and_username_across_connections_and_restarts() {
     let later_visible = first.begin_profile_load().unwrap();
     let before_restore = second.begin_profile_load().unwrap();
     let second_denial = first.begin_profile_load().unwrap();
-    assert_eq!(first.deny_profile(second_denial, &bot.id).unwrap(), None);
+    let refusal = first.deny_profile(second_denial, &bot.id).unwrap();
+    assert!(refusal.profiles.is_empty());
     let mut restored = bot.clone();
     restored.bot_description = Some("Currently visible description".into());
-    let accepted = store(&mut second, &[restored]).unwrap().remove(0);
+    let fresh = second.begin_profile_load().unwrap();
+    let mut restoration = second.store_profiles(fresh, vec![restored]).unwrap();
+    assert_eq!(
+        restoration.visibility[&bot.id].denied_through,
+        refusal.visibility[&bot.id].denied_through
+    );
+    assert!(
+        restoration.visibility[&bot.id]
+            .granted_through
+            .parse::<i64>()
+            .unwrap()
+            > refusal.visibility[&bot.id]
+                .denied_through
+                .parse::<i64>()
+                .unwrap()
+    );
+    let accepted = restoration.profiles.remove(0);
     assert_eq!(
         first
             .store_profiles(later_visible, vec![stale.clone()])
-            .unwrap(),
+            .unwrap()
+            .profiles,
         vec![accepted.clone()]
     );
     assert_eq!(
-        first.store_profiles(before_restore, vec![stale]).unwrap(),
+        first
+            .store_profiles(before_restore, vec![stale])
+            .unwrap()
+            .profiles,
         vec![accepted.clone()]
     );
     assert_eq!(
@@ -692,8 +726,8 @@ fn a_delayed_denial_cannot_erase_a_newer_grant_even_with_an_older_server_revisio
         vec![accepted.clone()]
     );
     assert_eq!(
-        first.deny_profile(denial, &initial.id).unwrap(),
-        Some(accepted.clone())
+        first.deny_profile(denial, &initial.id).unwrap().profiles,
+        vec![accepted.clone()]
     );
     assert_eq!(
         first
@@ -890,74 +924,26 @@ fn indexed_reads_cover_the_visible_subset_at_workspace_sizes() {
 }
 
 #[test]
-fn complete_id_batch_hides_only_missing_ids_and_keeps_late_results_from_restoring_them() {
-    let root = tempdir().unwrap();
-    let mut db = open(root.path());
-    let mut other_window = open(root.path());
-    let mut hidden_bot = person(1, Some(10));
-    hidden_bot.is_bot = true;
-    hidden_bot.bot_description = Some("Hidden bot".into());
-    let peer = person(2, Some(10));
-    let unrelated_name_match = person(3, Some(10));
-    store(
-        &mut db,
-        &[
-            hidden_bot.clone(),
-            peer.clone(),
-            unrelated_name_match.clone(),
-        ],
-    )
-    .unwrap();
-    let earlier = other_window.begin_profile_load().unwrap();
-    let batch = db.begin_profile_load().unwrap();
-    let requested = [hidden_bot.id.clone(), peer.id.clone()];
-    let present = db
-        .store_profile_batch(batch, vec![peer.clone()], &requested)
-        .unwrap();
-    assert_eq!(
-        present.iter().map(|p| &p.id).collect::<Vec<_>>(),
-        vec![&peer.id]
-    );
-    let mut delayed = hidden_bot.clone();
-    delayed.update_at = Some(30);
-    assert!(
-        other_window
-            .store_profiles(earlier, vec![delayed])
-            .unwrap()
-            .is_empty()
-    );
-    let query = lookup(
-        &[&hidden_bot.id, &peer.id, &unrelated_name_match.id],
-        &[&hidden_bot.username, &unrelated_name_match.username],
-    );
-    let result = open(root.path()).read_profiles(&query).unwrap();
-    assert!(!result.profiles.contains_key(&hidden_bot.id));
-    assert!(!result.usernames.contains_key(&hidden_bot.username));
-    assert_eq!(result.profiles.len(), 2);
-    assert_eq!(
-        result.usernames[&unrelated_name_match.username],
-        unrelated_name_match.id
-    );
-}
-
-#[test]
-fn an_older_batch_omission_returns_the_newer_confirmed_profile() {
+fn a_batch_without_a_shared_dm_member_preserves_the_saved_profile_and_alias() {
     let root = tempdir().unwrap();
     let mut db = open(root.path());
     let mut exact_window = open(root.path());
-    let bot = person(1, Some(10));
-    let omitted = db.begin_profile_load().unwrap();
-    let accepted = store(&mut exact_window, std::slice::from_ref(&bot)).unwrap();
+    let mut bot = person(1, Some(10));
+    bot.is_bot = true;
+    bot.bot_description = Some("Shared DM bot".into());
+    let peer = person(2, Some(10));
+    let known = store(&mut exact_window, std::slice::from_ref(&bot)).unwrap();
+    let partial = db.begin_profile_load().unwrap();
+    let batch = db.store_profiles(partial, vec![peer.clone()]).unwrap();
     assert_eq!(
-        db.store_profile_batch(omitted, vec![], std::slice::from_ref(&bot.id))
-            .unwrap(),
-        accepted
+        batch.profiles.iter().map(|p| &p.id).collect::<Vec<_>>(),
+        vec![&peer.id]
     );
-    assert_eq!(
-        open(root.path())
-            .read_profiles(&lookup(&[&bot.id], &[]))
-            .unwrap()
-            .profiles[&bot.id],
-        accepted[0]
-    );
+    assert_eq!(batch.visibility[&peer.id].denied_through, "0");
+    assert!(!batch.visibility.contains_key(&bot.id));
+    let query = lookup(&[&bot.id, &peer.id], &[&bot.username]);
+    let saved = open(root.path()).read_profiles(&query).unwrap();
+    assert_eq!(saved.profiles[&bot.id], known[0]);
+    assert_eq!(saved.usernames[&bot.username], bot.id);
+    assert!(saved.profiles.contains_key(&peer.id));
 }
