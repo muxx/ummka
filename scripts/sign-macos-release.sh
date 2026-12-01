@@ -38,9 +38,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-curl -fsSL --retry 3 -o "$intermediate" 'https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer'
-printf '%s  %s\n' 'f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a' "$intermediate" |
-    shasum -a 256 -c -
 printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$certificate"
 printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$APPLE_API_KEY_PATH"
 
@@ -50,7 +47,13 @@ security set-keychain-settings -lut 21600 "$keychain"
 security unlock-keychain -p "$keychain_password" "$keychain"
 security import "$certificate" -P "$APPLE_CERTIFICATE_PASSWORD" \
     -t cert -f pkcs12 -T /usr/bin/codesign -k "$keychain"
-security add-certificates -k "$keychain" "$intermediate"
+intermediate_sha256='f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a'
+keychain_certificates=$(security find-certificate -a -Z "$keychain")
+if ! grep -Fxqi "SHA-256 hash: $intermediate_sha256" <<< "$keychain_certificates"; then
+    curl -fsSL --retry 3 -o "$intermediate" 'https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer'
+    printf '%s  %s\n' "$intermediate_sha256" "$intermediate" | shasum -a 256 -c -
+    security add-certificates -k "$keychain" "$intermediate"
+fi
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain"
 security list-keychains -d user -s "$keychain" ${keychains[@]+"${keychains[@]}"}
 rm "$certificate"
