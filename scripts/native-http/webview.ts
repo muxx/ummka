@@ -408,6 +408,7 @@ export function webviewServers(
   const fixtureProfile = {
     id: userId,
     username: "fixture",
+    update_at: 123,
     last_picture_update: -23,
     timezone: {
       useAutomaticTimezone: "true",
