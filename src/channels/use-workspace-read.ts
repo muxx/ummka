@@ -229,9 +229,19 @@ export function useAccountPolicy(
       if (clearPreviousError)
         update({ status: policyStatus(), userReadFailed: false });
       try {
-        const value = await account.readWorkspaceSettings();
+        let value = await account.readWorkspaceSettings();
         if (signal.aborted || sessionLoss) return null;
         if (ticket < accepted.ticket) return accepted.value;
+        const previousServer = accepted.value?.server;
+        // The native read returns the same serialized policy alongside new
+        // preferences. Reuse its identity within this signed observation.
+        if (
+          value?.server &&
+          previousServer &&
+          value.server !== previousServer &&
+          JSON.stringify(value.server) === JSON.stringify(previousServer)
+        )
+          value = { ...value, server: previousServer };
         accepted = { ticket, value };
         recordRead(ticket, false, { value });
         return value;
@@ -286,17 +296,21 @@ export function useAccountPolicy(
   const isPreviousResult = scoped !== null && scoped.request !== request;
   const state = scoped?.state ?? initialPolicy;
   const allowed = policyDenied(state.status) ? null : state.value;
-  const server = useMemo(() => {
-    const { server, syncedDraftsAllowed } = allowed ?? {};
-    return server && syncedDraftsAllowed !== undefined
-      ? { ...server, syncedDraftsAllowed }
-      : (server ?? null);
-  }, [allowed]);
+  const { server: savedServer, syncedDraftsAllowed } = allowed ?? {};
+  const serverStatus = isPreviousResult ? "refreshing" : state.status;
+  const serverValue = useMemo(
+    () =>
+      savedServer && syncedDraftsAllowed !== undefined
+        ? { ...savedServer, syncedDraftsAllowed }
+        : (savedServer ?? null),
+    [savedServer, syncedDraftsAllowed],
+  );
+  const server = useMemo(
+    () => ({ value: serverValue, status: serverStatus }),
+    [serverValue, serverStatus],
+  );
   return {
-    server: {
-      value: server,
-      status: isPreviousResult ? ("refreshing" as const) : state.status,
-    },
+    server,
     user: state.value?.preferences ?? null,
     userReadFailed: !isPreviousResult && state.userReadFailed,
     reloadUser,

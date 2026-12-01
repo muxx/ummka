@@ -566,6 +566,51 @@ test("revocation hides a confirmed pair and the next account cannot recover it f
   expect(alpha.release).toHaveBeenCalledOnce();
 });
 
+test("publishes a changed server policy after retaining an equivalent local reread", async () => {
+  const initial = snapshot("default_off", false);
+  const account = signedAccount(initial);
+  const { result } = renderHook(() => useAccountPolicy(account, true));
+  await waitFor(() => expect(result.current.server.status).toBe("ready"));
+  const confirmed = result.current.server;
+
+  const samePolicy = snapshot("default_off", true);
+  account.readWorkspaceSettings.mockResolvedValueOnce(samePolicy);
+  await act(async () => account.changed());
+  expect(result.current.server).toBe(confirmed);
+  expect(result.current.user).toBe(samePolicy.preferences);
+
+  const changedPolicy = snapshot("default_off", true, true);
+  changedPolicy.server.lockNameFormat = true;
+  account.readWorkspaceSettings.mockResolvedValueOnce(changedPolicy);
+  await act(async () => account.changed());
+  expect(result.current.server).not.toBe(confirmed);
+  expect(result.current.server).toMatchObject({
+    status: "ready",
+    value: { lockNameFormat: true, syncedDraftsAllowed: true },
+  });
+});
+
+test("an identical policy is confirmed separately for a new connection to the same account", async () => {
+  const settings = snapshot("default_off", false);
+  const alpha = signedAccount(settings);
+  const beta = signedAccount(structuredClone(settings));
+  const signed = deferred<boolean>();
+  beta.refreshWorkspaceServerPolicy.mockReturnValue(signed.promise);
+  const { result, rerender } = renderHook(
+    ({ account }) => useAccountPolicy(account, true),
+    { initialProps: { account: alpha } },
+  );
+  await waitFor(() => expect(result.current.server.status).toBe("ready"));
+  const earlier = result.current.server;
+  rerender({ account: beta });
+  await waitFor(() => expect(result.current.server.status).toBe("refreshing"));
+  expect(result.current.server).not.toBe(earlier);
+  await act(async () => signed.resolve(true));
+  expect(result.current.server).toEqual(earlier);
+  expect(result.current.server).not.toBe(earlier);
+  expect(beta.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+});
+
 test("a late forbidden server refresh cannot hide a retired session", async () => {
   const account = signedAccount(snapshot("disabled", true));
   const response = deferred<void>();
