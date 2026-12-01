@@ -405,6 +405,16 @@ export function webviewServers(
   const settings = new Map<string, ServerResponse>();
   const entrySettings = new Map<string, ServerResponse>();
   const userId = "Abc01234567890123456789012";
+  const fixtureProfile = {
+    id: userId,
+    username: "fixture",
+    last_picture_update: -23,
+    timezone: {
+      useAutomaticTimezone: "true",
+      automaticTimezone: "Asia/Tokyo",
+      manualTimezone: "UTC",
+    },
+  };
   const postAcknowledgements = postAcknowledgementsFixture(
     "/team/chat",
     userId,
@@ -1888,20 +1898,9 @@ export function webviewServers(
       }
       assert.deepEqual(names, ["unknown", "fixture"]);
       visits.push("profiles-by-name");
-      res.writeHead(200, { "Content-Type": "application/json" }).end(
-        JSON.stringify([
-          {
-            id: userId,
-            username: "fixture",
-            last_picture_update: -23,
-            timezone: {
-              useAutomaticTimezone: "true",
-              automaticTimezone: "Asia/Tokyo",
-              manualTimezone: "UTC",
-            },
-          },
-        ]),
-      );
+      res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify([fixtureProfile]));
       return;
     }
     if (url.pathname === `/team/chat/api/v4/users/${userId}/image`) {
@@ -3350,8 +3349,7 @@ export function webviewServers(
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
-          id: userId,
-          username: "fixture",
+          ...fixtureProfile,
           first_name: "Ada",
           update_at: 123,
         }),
