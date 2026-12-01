@@ -8,6 +8,13 @@ import {
 import { openAccountRestConnection } from "./native-rest.ts";
 import * as workspace from "./workspace-server.ts";
 
+const platform = vi.hoisted(() => ({ mobile: false }));
+vi.mock("../build-platform.ts", async (original) => ({
+  ...(await original<typeof import("../build-platform.ts")>()),
+  get isMobile() {
+    return platform.mobile;
+  },
+}));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
   Channel: class<T> {
@@ -23,6 +30,7 @@ function deferred<T>() {
   return { resolve, promise };
 }
 afterEach(() => {
+  platform.mobile = false;
   vi.resetAllMocks();
   vi.restoreAllMocks();
 });
@@ -523,6 +531,144 @@ function fixture() {
   };
 }
 
+test("a desktop observer starts hidden and only network changes interrupt it", async () => {
+  const native = fixture();
+  const controller = new AbortController();
+  const visibility = vi.spyOn(document, "visibilityState", "get");
+  visibility.mockReturnValue("hidden");
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const reached = deferred<AbortSignal>();
+  const retired = deferred<void>();
+  const apply = vi.fn(
+    async (_notice: ChannelEventNotice, signal: AbortSignal) => {
+      if (apply.mock.calls.length !== 2) return;
+      reached.resolve(signal);
+      await new Promise<void>((done) =>
+        signal.addEventListener("abort", () => done(), { once: true }),
+      );
+      retired.resolve();
+    },
+  );
+  const observed = accountChannelEvents(1).observeChannelEvents(
+    apply,
+    controller.signal,
+  );
+  const channel: ChannelEventNotice = {
+    kind: "posts",
+    changes: [
+      {
+        kind: "created",
+        channelId: "c".repeat(26),
+        postId: "p".repeat(26),
+        rootId: null,
+        audience: { mentioned: true, following: false },
+        notification: { channelKind: "O", channelDisplayName: "News" },
+      },
+    ],
+  };
+  const thread: ChannelEventNotice = {
+    kind: "posts",
+    changes: [
+      {
+        kind: "created",
+        channelId: "c".repeat(26),
+        postId: "r".repeat(26),
+        rootId: "p".repeat(26),
+        audience: { mentioned: false, following: true },
+        notification: { channelKind: "O", senderName: "@colleague" },
+      },
+    ],
+  };
+  try {
+    await native.send("1", "hidden-channel", channel);
+    expect(ipc).toHaveBeenCalledWith("prepare_channel_observer", {
+      rid: 1,
+      active: true,
+    });
+    await vi.waitFor(() =>
+      expect(native.acknowledgements).toEqual(["hidden-channel"]),
+    );
+    await native.send("1", "held-thread", thread);
+    const attempt = await reached.promise;
+    online.mockReturnValue(false);
+    window.dispatchEvent(new Event("offline"));
+    expect(attempt.aborted).toBe(true);
+    await retired.promise;
+    await native.send("1", "still-offline", thread, 1);
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await native.send("1", "hidden-thread", thread, 2);
+    await vi.waitFor(() =>
+      expect(native.acknowledgements).toEqual([
+        "hidden-channel",
+        "hidden-thread",
+      ]),
+    );
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await native.send("1", "restored", { kind: "reconcile" }, 2);
+    await vi.waitFor(() =>
+      expect(native.acknowledgements).toEqual([
+        "hidden-channel",
+        "hidden-thread",
+        "restored",
+      ]),
+    );
+    expect(apply.mock.calls.map(([notice]) => notice)).toEqual([
+      channel,
+      thread,
+      thread,
+      { kind: "reconcile" },
+    ]);
+    expect(
+      ipc.mock.calls.filter(([cmd]) => cmd === "set_channel_observer_active"),
+    ).toEqual([
+      [
+        "set_channel_observer_active",
+        { rid: 1, observer: "1", active: false, generation: 1 },
+      ],
+      [
+        "set_channel_observer_active",
+        { rid: 1, observer: "1", active: true, generation: 2 },
+      ],
+    ]);
+  } finally {
+    controller.abort();
+    await observed;
+  }
+});
+
+test("an initially hidden mobile observer starts only when its window is visible", async () => {
+  platform.mobile = true;
+  const native = fixture();
+  const controller = new AbortController();
+  const visibility = vi.spyOn(document, "visibilityState", "get");
+  visibility.mockReturnValue("hidden");
+  const apply = vi.fn().mockResolvedValue(undefined);
+  const observed = accountChannelEvents(1).observeChannelEvents(
+    apply,
+    controller.signal,
+  );
+  try {
+    await native.send("1", "hidden", { kind: "reconcile" });
+    expect(ipc).toHaveBeenCalledWith("prepare_channel_observer", {
+      rid: 1,
+      active: false,
+    });
+    expect(apply).not.toHaveBeenCalled();
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await native.send("1", "foreground", { kind: "reconcile" }, 1);
+    await vi.waitFor(() =>
+      expect(native.acknowledgements).toEqual(["foreground"]),
+    );
+    expect(apply).toHaveBeenCalledOnce();
+  } finally {
+    controller.abort();
+    await observed;
+  }
+});
+
 test("abandoned applications can replay while a completed reminder is deduplicated per account", async () => {
   const native = fixture();
   const { observeChannelEvents: observe } = accountChannelEvents(1);
@@ -581,6 +727,7 @@ test("abandoned applications can replay while a completed reminder is deduplicat
 });
 
 test("a reminder packet from a previous foreground generation is discarded", async () => {
+  platform.mobile = true;
   const native = fixture();
   const controller = new AbortController();
   const apply = vi.fn().mockResolvedValue(undefined);

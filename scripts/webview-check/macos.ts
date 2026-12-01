@@ -204,10 +204,12 @@ export async function checkMacWebview(
   {
     workspaceBackOnly,
     inboxOnly,
+    desktopBackgroundOnly,
     externalHandoff,
   }: {
     workspaceBackOnly: boolean;
     inboxOnly: boolean;
+    desktopBackgroundOnly: boolean;
     externalHandoff: boolean;
   },
 ) {
@@ -270,6 +272,21 @@ export async function checkMacWebview(
         UMMKA_CHECK_SEED_ACCOUNTS: scope,
         UMMKA_CHECK_CACHE_EXPORT_PORT: port,
       });
+    const checkDesktopBackground = () =>
+      launch(
+        "desktop-background",
+        {
+          ...env,
+          UMMKA_CHECK_KEY_INPUT: "1",
+          UMMKA_CHECK_SCENARIO: "desktop-background",
+        },
+        fixture,
+      );
+    if (desktopBackgroundOnly) {
+      await seed();
+      await checkDesktopBackground();
+      return;
+    }
     const cachedPort =
       !workspaceBackOnly && !inboxOnly
         ? await seedCachedExport(dir, seed)
@@ -299,6 +316,7 @@ export async function checkMacWebview(
         await seed(undefined, "secondary");
         await checkMacFullscreen(dir, env, fixture.registerFullscreenPointer);
       }
+      await checkDesktopBackground();
     }
     if (!workspaceBackOnly) {
       await launch(

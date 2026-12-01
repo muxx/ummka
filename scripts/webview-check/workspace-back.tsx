@@ -26,7 +26,6 @@ import {
 } from "./published-post-actions.ts";
 import { tapQuickSwitchField } from "./quick-switch-touch.ts";
 import { checkSidebarCategory } from "./sidebar-category.ts";
-import { withVisibleTestWindow } from "./visible-window.ts";
 
 export function inspectChannelTable(table: ReturnType<typeof within>) {
   const score = table.getByRole("columnheader", { name: "Score" });
@@ -738,10 +737,10 @@ export async function checkDesktopBack(port: string, server: string) {
     checkSidebarCategory(host, channel, "macos"),
   );
   await fixtureStep("browser-set-own-presence", () =>
-    withVisibleTestWindow(() => checkOwnPresenceMenu(host, channel, port)),
+    checkOwnPresenceMenu(host, channel, port),
   );
   await fixtureStep("browser-own-profile-editor", () =>
-    withVisibleTestWindow(() => checkOwnProfileEditor(host, channel, port)),
+    checkOwnProfileEditor(host, channel, port),
   );
   const opener = within(town).getByRole("button", { name: "Message actions" });
   await fixtureStep("open-desktop-thread", () =>
@@ -774,6 +773,8 @@ export async function checkDesktopBack(port: string, server: string) {
   flushSync(() =>
     fireEvent.click(query.getByRole("button", { name: "Search" })),
   );
+  if (document.visibilityState !== "visible")
+    throw Error("The desktop file result needs a visible channel origin");
   const results = await verifySearchAttachment(host, port, channel);
   flushSync(() =>
     fireEvent.click(results.getByRole("button", { name: "Close search" })),

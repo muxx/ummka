@@ -3,10 +3,12 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { json as readJson } from "node:stream/consumers";
 import { WebSocketServer } from "ws";
+import type { AndroidForeground } from "./android-webview.ts";
 import { emojiCatalogPng } from "./emoji-catalog-fixture-data.ts";
 import { eventTextFrame, upgradeEventSocket } from "./event-socket.ts";
 
 const base = "/team/chat/secondary/api/v4/";
+const backgroundBase = "/team/chat/background/api/v4/";
 const member = "b".repeat(26),
   peer = "p".repeat(26),
   team = "t".repeat(26),
@@ -22,7 +24,6 @@ const typingRoot = "typingroot".padEnd(26, "0"),
   typingHeldArrival = "typingheldarrival".padEnd(26, "0"),
   typingBacklogArrival = "typingbacklogarrival".padEnd(26, "0");
 const finalTypingActions = ["", typingRoot, typingRoot, typingRoot, typingRoot];
-const endpoint = `${base}websocket`;
 function emoji(id: string, name: string) {
   return {
     id,
@@ -61,7 +62,7 @@ function row(
     metadata,
   };
 }
-export function openChannelEventFixture() {
+export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
   const rows = new Map<string, ReturnType<typeof row>>();
   const removedAt = new Map<string, number>();
   let active = false,
@@ -84,7 +85,8 @@ export function openChannelEventFixture() {
   let awaiting = false;
   let cancelled = false;
   let separateLatest = false;
-  let scenario: "crt" | "flat" | "unread" | "emoji" | "typing" = "crt";
+  let scenario: "crt" | "flat" | "unread" | "emoji" | "typing" | "background" =
+    "crt";
   const typingSocket = new WebSocketServer({
     noServer: true,
     clientTracking: false,
@@ -104,6 +106,8 @@ export function openChannelEventFixture() {
   let configReadsBeforeChange = 0;
   let holdTypingConfig = false;
   let releaseTypingConfig: (() => void) | undefined;
+  let socketConnects: number[] = [];
+  let backgroundEditReads = 0;
   const emojiRequests: string[] = [];
   let emojiReady = false;
   const expectedEmojiRequests = [
@@ -118,6 +122,7 @@ export function openChannelEventFixture() {
   let pendingRootDeletion = false;
   let holdUnreadOwn = false;
   let releaseUnreadOwn: (() => void) | undefined;
+  const activeBase = () => (scenario === "background" ? backgroundBase : base);
   function emit(
     kind: string,
     post: ReturnType<typeof row>,
@@ -207,7 +212,7 @@ export function openChannelEventFixture() {
         );
         return true;
       }
-      if (pathname !== endpoint) return false;
+      if (pathname !== `${activeBase()}websocket`) return false;
       assert(active);
       peerSocket.on("error", (error: NodeJS.ErrnoException) => {
         if (error.code !== "ECONNRESET") throw error;
@@ -261,6 +266,7 @@ export function openChannelEventFixture() {
         if (socket === peerSocket) socket = undefined;
       });
       const from = Number(url.searchParams.get("sequence_number"));
+      socketConnects.push(from);
       const requestedQueue = url.searchParams.get("connection_id");
       if (requestedQueue === queue) {
         assert(from > 0 && from <= frames.length + 1);
@@ -314,10 +320,11 @@ export function openChannelEventFixture() {
         op === "flat" ||
         op === "unread" ||
         op === "emoji" ||
-        op === "typing"
+        op === "typing" ||
+        op === "background"
       ) {
         active = true;
-        collapsed = op === "begin" || op === "emoji" || op === "typing";
+        collapsed = op !== "flat" && op !== "unread";
         scenario = op === "begin" ? "crt" : op;
         channel = op === "typing" ? typingChannel : liveChannel;
         rows.clear();
@@ -339,6 +346,8 @@ export function openChannelEventFixture() {
         threadReads = [];
         pendingRootDeletion = false;
         emojiReady = false;
+        socketConnects = [];
+        backgroundEditReads = 0;
         if (op === "typing") {
           const first = row(
             typingRoot,
@@ -858,7 +867,7 @@ export function openChannelEventFixture() {
         );
       } else if (op === "paused") {
         await until(() => !socket, "The inactive window kept its WebSocket");
-      } else if (op === "offline-edit" || op === "hidden-edit") {
+      } else if (op === "offline-edit") {
         assert(!socket);
         const post = rows.get(one);
         assert(post);
@@ -868,9 +877,121 @@ export function openChannelEventFixture() {
         emit("post_edited", post);
       } else if (op === "resumed-edit") {
         await until(
-          () => resumed > 0 && exactReads >= resumed,
+          () => socketConnects.at(-1) === seq && exactReads === 1,
           "A resumed connection did not reapply the edit by exact ID",
         );
+      } else if (op === "android-home") {
+        assert(foregroundAndroid && socket);
+        assert.deepEqual(socketConnects, [0]);
+        const held = {
+          ...row("v".repeat(26), "Held post before Android Home"),
+          create_at: 300,
+          update_at: 300,
+        };
+        rows.set(held.id, held);
+        awaiting = true;
+        emit("posted", held);
+        const checkpoint = seq;
+        await until(
+          () => Boolean(respond),
+          "The signed Android GET was not held",
+        );
+        try {
+          await foregroundAndroid(false);
+          await until(
+            () => cancelled && !socket,
+            "Android Home did not cancel its held GET and socket",
+          );
+          respond = undefined;
+          const next = {
+            ...row("u".repeat(26), "Post received after Android Home"),
+            create_at: 301,
+            update_at: 301,
+          };
+          rows.set(next.id, next);
+          emit("posted", next);
+        } finally {
+          await foregroundAndroid(true);
+        }
+        await until(
+          () => Boolean(socket),
+          "Android did not resume its signed observer",
+        );
+        assert.deepEqual(socketConnects, [0, checkpoint]);
+        console.log(
+          `Signed Android Home cancelled the held read and resumed at sequence ${checkpoint}`,
+        );
+      } else if (op === "background-baseline") {
+        assert.deepEqual(socketConnects, [0]);
+        assert(threadReads.length > 0);
+      } else if (op === "background-root" || op === "background-reply") {
+        assert.equal(scenario, "background");
+        assert(socket, "The minimized workspace retired its signed observer");
+        assert.deepEqual(socketConnects, [0]);
+        const isRoot = op === "background-root";
+        const message = isRoot
+          ? "Mention received while minimized"
+          : "Reply received while minimized";
+        if (isRoot) {
+          assert.equal(rows.size, 0, "The minimized channel must be empty");
+          for (let index = 1; index <= 18; index++) {
+            const id = `h${String(index).padStart(25, "0")}`;
+            const text = `Saved reply ${index}. ${"Read while in focus. ".repeat(12)}`;
+            rows.set(id, {
+              ...row(id, text, one),
+              create_at: 100 + index,
+              update_at: 100 + index,
+            });
+          }
+        }
+        const post = {
+          ...row(
+            isRoot ? one : reply,
+            `${message}. ${"Background message. ".repeat(135)}`,
+            isRoot ? "" : one,
+          ),
+          create_at: isRoot ? 100 : 202,
+          update_at: isRoot ? 100 : 202,
+        };
+        rows.set(post.id, post);
+        emit(
+          "posted",
+          post,
+          isRoot ? { mentions: JSON.stringify([member]) } : {},
+        );
+      } else if (op === "background-root-edited") {
+        assert(socket);
+        assert.deepEqual(socketConnects, [0]);
+        const root = rows.get(one);
+        assert(root);
+        root.message = root.message.replace(
+          "while minimized.",
+          "while minimized and updated.",
+        );
+        root.update_at++;
+        root.edit_at = root.update_at;
+        emit("post_edited", root);
+      } else if (op === "background-hidden-applied") {
+        assert(socket);
+        assert.deepEqual(socketConnects, [0]);
+        assert(reads > initialReads && threadReads.some(({ reply }) => reply));
+        console.log(
+          "Signed hidden root and thread visible in their views before restore",
+        );
+      } else if (op === "background-checkpoint") {
+        await until(
+          () => !socket,
+          "An offline minimized workspace retained its socket",
+        );
+        const post = rows.get(one);
+        assert(post);
+        post.message = post.message.replace(
+          "Mention received while minimized",
+          "Offline edit received after restoring network",
+        );
+        post.update_at++;
+        post.edit_at = post.update_at;
+        emit("post_edited", post);
       } else if (op === "history") {
         assert.equal(rows.size, 0);
         for (let n = 1; n <= 32; n++) {
@@ -1027,6 +1148,13 @@ export function openChannelEventFixture() {
             JSON.stringify(emojiRequests),
           );
         }
+        if (scenario === "background") {
+          assert(socket);
+          assert.deepEqual(socketConnects, [0, 4]);
+          assert.equal(resumed, 1);
+          assert.equal(backgroundEditReads, 1);
+          console.log("Signed background checkpoint resumed at sequence 4");
+        }
         completed.push(scenario);
         console.log("Open channel event fixture verified", completed.at(-1));
       } else if (op === "end") {
@@ -1038,10 +1166,18 @@ export function openChannelEventFixture() {
       } else throw Error(`Unknown event window step ${op}`);
       return true;
     },
-    verify() {
-      assert.deepEqual(completed, ["crt", "unread", "flat", "emoji", "typing"]);
+    verify(desktop: boolean) {
+      assert.deepEqual(completed, [
+        "crt",
+        "unread",
+        "flat",
+        "emoji",
+        "typing",
+        ...(desktop ? ["background"] : []),
+      ]);
     },
     async handle(req: IncomingMessage, res: ServerResponse, url: URL) {
+      const base = activeBase();
       if (!active || !url.pathname.startsWith(base)) return false;
       const path = url.pathname.slice(base.length);
       assert.equal(req.headers.authorization, "Bearer fixture-second-session");
@@ -1293,18 +1429,53 @@ export function openChannelEventFixture() {
         });
       }
       if (path === `posts/${threadRoot}/thread` && rows.has(threadRoot)) {
-        const replies = [...rows.values()]
-          .filter(
-            (post) =>
-              post.root_id === threadRoot &&
-              post.id !== url.searchParams.get("fromPost"),
-          )
-          .map((post) => post.id);
-        return send({ ...list([threadRoot, ...replies]), has_next: false });
+        const fromPost = url.searchParams.get("fromPost");
+        let replies = [...rows.values()].filter(
+          (post) => post.root_id === threadRoot && post.id !== fromPost,
+        );
+        if (scenario === "background") {
+          const direction = url.searchParams.get("direction");
+          assert(direction === "up" || direction === "down");
+          const sign = direction === "up" ? -1 : 1;
+          const from = Number(url.searchParams.get("fromCreateAt"));
+          const compare = (
+            first: { create_at: number; id?: string },
+            second: typeof first,
+          ) =>
+            sign *
+            (first.create_at - second.create_at ||
+              (first.id && second.id ? first.id.localeCompare(second.id) : 0));
+          if (from)
+            replies = replies.filter(
+              (post) =>
+                compare(post, { create_at: from, id: fromPost ?? undefined }) >
+                0,
+            );
+          replies.sort(compare);
+          const count = Number(url.searchParams.get("perPage"));
+          assert(count > 0);
+          return send({
+            ...list([
+              threadRoot,
+              ...replies.slice(0, count).map(({ id }) => id),
+            ]),
+            has_next: replies.length > count,
+          });
+        }
+        return send({
+          ...list([threadRoot, ...replies.map(({ id }) => id)]),
+          has_next: false,
+        });
       }
       const post = rows.get(path.slice("posts/".length));
       if (path.startsWith("posts/") && post) {
         if (post.id === one) exactReads++;
+        if (
+          scenario === "background" &&
+          post.id === one &&
+          post.message.startsWith("Offline edit received")
+        )
+          backgroundEditReads++;
         return send(post);
       }
       res.writeHead(404, { "content-type": "application/json" }).end(

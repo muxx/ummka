@@ -42,6 +42,7 @@ import type {
   TimelineEdgeReads,
 } from "./timeline-reader.ts";
 import {
+  isReadingVisible,
   measureTimeline,
   restoreTimelineAnchor,
   type TimelinePlace,
@@ -438,7 +439,8 @@ class TimelineScroller extends Component<ScrollProps> {
     if (
       !historical &&
       (place.atBottom ||
-        (this.followedEndAt !== undefined &&
+        (isReadingVisible(pane) &&
+          this.followedEndAt !== undefined &&
           Math.abs(place.top - this.followedEndAt) <= 2))
     )
       return null;

@@ -21,6 +21,7 @@ import {
 import { omittedProfileSample } from "../webview-check/profile-batch-sample.ts";
 import { respondToAccount } from "./account.ts";
 import {
+  type AndroidForeground,
   type AndroidIme,
   type AssertAndroidIme,
   type ClipboardPolicyStep,
@@ -962,7 +963,11 @@ export function webviewServers(
       res.writeHead(200, { "Content-Length": "100" }).write("A");
   }
   let pendingJoinRequest = false;
-  const eventWindow = openChannelEventFixture();
+  let foregroundAndroid: AndroidForeground | undefined;
+  const eventWindow = openChannelEventFixture(async (visible) => {
+    assert(foregroundAndroid, "Missing Android Activity driver");
+    await foregroundAndroid(visible);
+  });
   const originalRestartRequests: string[] = [];
   const originalRestartFile =
     "/original-restart/api/v4/files/CacheRestart01234567890123";
@@ -4229,6 +4234,7 @@ export function webviewServers(
       tap: TapAndroid,
       ime: AndroidIme,
       assertIme?: AssertAndroidIme,
+      foreground?: AndroidForeground,
     ) {
       clipboard = runClipboardStep;
       swipeAndroid = swipe;
@@ -4237,6 +4243,7 @@ export function webviewServers(
       tapAndroid = tap;
       androidIme = ime;
       assertAndroidIme = assertIme;
+      foregroundAndroid = foreground;
       prepareKeyboard = () => send("KEYCODE_TAB");
       pressWorkspaceBack = (owner) => send("KEYCODE_BACK", owner);
       sendRight = () => send("KEYCODE_DPAD_RIGHT");
@@ -4360,7 +4367,7 @@ export function webviewServers(
       syncedDrafts.verify();
       draftEvents.verify();
       reminderReceipts.verify();
-      eventWindow.verify();
+      eventWindow.verify(platform === "macos");
       assert.equal(
         offlineHistoryRequests,
         1,

@@ -1,4 +1,3 @@
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { useLayoutEffect } from "react";
 import { flushSync } from "react-dom";
@@ -18,6 +17,7 @@ import {
 } from "../../src/mattermost/installation-registry.ts";
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 import { createThreadReadCoordination } from "../../src/mattermost/thread-read-coordination.ts";
+import { checkDesktopBackground } from "./desktop-background.ts";
 import { fixtureStep } from "./fixture-step.ts";
 import { checkFullscreenChrome } from "./fullscreen-chrome.ts";
 import type { FullscreenPointer } from "./macos-fullscreen.ts";
@@ -73,16 +73,20 @@ function inspectThreadPane(pane: Element | null) {
 export async function checkOpenChannelEvents(
   base: string,
   observe: (step: string, name: string) => Promise<void>,
-  fullscreen = false,
+  scenario?: "fullscreen" | "background",
 ) {
   const control = (step: string) => observe(`event-window-${step}`, "");
   const previous = await readInstallationSelection();
   await connectInstallation(base);
   try {
     await withVisibleTestWindow(async () => {
-      for (const mode of fullscreen
+      const fullscreen = scenario === "fullscreen";
+      const modes = fullscreen
         ? ["unread"]
-        : ["begin", "unread", "flat", "emoji", "typing"]) {
+        : scenario === "background"
+          ? ["background"]
+          : ["begin", "unread", "flat", "emoji", "typing"];
+      for (const mode of modes) {
         await control(mode);
         const host = document.createElement("div");
         host.style.cssText =
@@ -249,6 +253,11 @@ export async function checkOpenChannelEvents(
             await control("complete");
             continue;
           }
+          if (mode === "background") {
+            await checkDesktopBackground(host, draft, control);
+            await control("complete");
+            continue;
+          }
           if (mode === "emoji") {
             await control("emoji-content");
             const source = await waitFor(() => {
@@ -371,6 +380,21 @@ export async function checkOpenChannelEvents(
             );
           await control("counts");
           if (mode === "begin") {
+            if (import.meta.env.UMMKA_PLATFORM === "android") {
+              await control("android-home");
+              await room.findByText(
+                "Held post before Android Home",
+                {},
+                options,
+              );
+              await room.findByText(
+                "Post received after Android Home",
+                {},
+                options,
+              );
+              if (document.visibilityState !== "visible")
+                throw Error("Android did not restore the same signed view");
+            }
             const original = Object.getOwnPropertyDescriptor(
               navigator,
               "onLine",
@@ -395,22 +419,6 @@ export async function checkOpenChannelEvents(
               if (original)
                 Object.defineProperty(navigator, "onLine", original);
               else Reflect.deleteProperty(navigator, "onLine");
-            }
-            if (import.meta.env.UMMKA_PLATFORM === "darwin") {
-              const window = getCurrentWindow();
-              await window.hide();
-              try {
-                await waitFor(() => {
-                  if (document.visibilityState !== "hidden")
-                    throw Error("The native window did not become hidden");
-                }, options);
-                await control("paused");
-                await control("hidden-edit");
-              } finally {
-                await window.show();
-              }
-              await expectEdit("hidden-edit");
-              await control("resumed-edit");
             }
           }
           if (draft.value !== "Keep this channel draft")

@@ -347,6 +347,12 @@ pub(crate) fn seed_check_sessions(
                 "fixture-system-post",
             ),
             secondary_session,
+            #[cfg(target_os = "macos")]
+            (
+                &format!("{prefixed}/background"),
+                "bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "fixture-second-session",
+            ),
             (
                 &format!("{prefixed}/command-suggestions-peer"),
                 "bbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -513,6 +519,7 @@ pub(crate) fn report_check<R: Runtime>(webview: &Webview<R>, url: &tauri::Url) {
             | "workspace-back"
             | "fullscreen-chrome"
             | "thread-inbox"
+            | "desktop-background"
             | "external-handoff"),
         ) = url.query()
         {

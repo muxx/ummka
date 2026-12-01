@@ -108,6 +108,9 @@ export async function buildWebviewFixture(
                       "core:window:allow-is-fullscreen",
                     ]
                   : []),
+                "core:window:allow-is-minimized",
+                "core:window:allow-minimize",
+                "core:window:allow-unminimize",
               ],
             },
           ],

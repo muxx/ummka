@@ -17,11 +17,12 @@ assert(
 );
 const workspaceBackOnly = process.argv[3] === "workspace-back";
 const inboxOnly = process.argv[3] === "thread-inbox";
-const fullSuite = !workspaceBackOnly && !inboxOnly;
+const desktopBackgroundOnly = process.argv[3] === "desktop-background";
+const fullSuite = !workspaceBackOnly && !inboxOnly && !desktopBackgroundOnly;
 assert(
   process.argv.length === 3 ||
     (process.argv.length === 4 && platform === "macos" && !fullSuite),
-  "expected optionally 'workspace-back' or 'thread-inbox' for macOS",
+  "expected optionally 'workspace-back', 'thread-inbox' or 'desktop-background' for macOS",
 );
 const dir = await mkdtemp(join(tmpdir(), "ummka-http-"));
 const external =
@@ -84,7 +85,12 @@ try {
             registerFullscreenPointer: fixture.onMacFullscreenPointerReady,
             progress: fixture.webviewProgress,
           },
-          { workspaceBackOnly, inboxOnly, externalHandoff: external !== null },
+          {
+            workspaceBackOnly,
+            inboxOnly,
+            desktopBackgroundOnly,
+            externalHandoff: external !== null,
+          },
         );
       } catch (error) {
         console.error("macOS WebView fixture:", fixture.webviewProgress());
