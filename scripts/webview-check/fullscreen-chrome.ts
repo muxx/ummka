@@ -70,6 +70,7 @@ export async function checkFullscreenChrome(
       },
       { container: host, timeout: 8500 },
     );
+  const missingKeys: string[] = [];
   async function physicalKeyboard(label: string) {
     await fixtureStep(`fullscreen-key-${label}`, async () => {
       const native = await invoke("check_system_post_window", {
@@ -89,15 +90,22 @@ export async function checkFullscreenChrome(
       search.addEventListener("keydown", loaded);
       try {
         await pointer("fullscreen-key-check");
-        await waitFor(
-          () => {
-            if (!received)
-              throw Error(
-                `The global key did not reach Search; AppKit=${JSON.stringify(native)} document.hasFocus=${document.hasFocus()}`,
-              );
-          },
-          { container: host, timeout: 2000 },
-        );
+        try {
+          await waitFor(
+            () => {
+              if (!received) throw Error("No trusted key reached Search");
+            },
+            { container: host, timeout: 2000 },
+          );
+        } catch {
+          const after = await invoke("check_system_post_window", {
+            prepare: false,
+          });
+          missingKeys.push(
+            `${label} AppKit before=${JSON.stringify(native)} after=${JSON.stringify(after)} document.hasFocus=${document.hasFocus()}`,
+          );
+          await fixtureStep(`fullscreen-key-missing-${label}`, async () => {});
+        }
       } finally {
         search.removeEventListener("keydown", loaded);
       }
@@ -142,6 +150,10 @@ export async function checkFullscreenChrome(
       if (Math.abs(pane.scrollTop - originalScroll) > 1)
         throw Error("Fullscreen exit changed the windowed scroll position");
     }
+    if (missingKeys.length)
+      throw Error(
+        `Trusted keys did not reach Search: ${missingKeys.join(" | ")}`,
+      );
   } finally {
     try {
       if (await window.isFullscreen()) await window.setFullscreen(false);
