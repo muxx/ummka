@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { LogicalSize } from "@tauri-apps/api/dpi";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { waitFor, within } from "@testing-library/dom";
 import { applyPalette, resolvePalette } from "../../src/appearance/palette.ts";
@@ -20,13 +21,15 @@ export async function checkFullscreenChrome(
   const style = html.getAttribute("style");
   const appearance = html.dataset.appearance;
   const offset = readingOffset();
-  const originalScroll = pane.scrollTop;
+  const windowedSize = new LogicalSize(innerWidth, innerHeight);
+  const compactWidth = 680;
+  let resized = false;
   const snapshot = () =>
     invoke<{ mode: ChromeMode; revision: number }>(
       "read_desktop_window_chrome",
     );
   const searchBox = () => JSON.stringify(search.getBoundingClientRect());
-  const visual = (expected: ChromeMode) =>
+  const visual = (expected: ChromeMode, width?: number) =>
     waitFor(
       async () => {
         const state = await snapshot();
@@ -34,6 +37,7 @@ export async function checkFullscreenChrome(
           ".channels-fullscreen-brand",
         );
         if (
+          (width !== undefined && innerWidth !== width) ||
           document.visibilityState !== "visible" ||
           !document.hasFocus() ||
           state.mode !== expected ||
@@ -41,7 +45,7 @@ export async function checkFullscreenChrome(
           (await window.isFullscreen()) !== (expected !== "windowed")
         )
           throw Error(
-            `Expected ${expected}, got ${state.mode}, lockup=${Boolean(mark)}, page=${document.visibilityState}, focused=${document.hasFocus()}, search=${document.activeElement === search}`,
+            `Expected ${expected}${width ? ` at ${width}px` : ""}, got ${state.mode} at ${innerWidth}px, lockup=${Boolean(mark)}, page=${document.visibilityState}, focused=${document.hasFocus()}, search=${document.activeElement === search}`,
           );
         if (mark) {
           await mark.decode();
@@ -79,6 +83,17 @@ export async function checkFullscreenChrome(
     let revision = await visual("windowed");
     for (const theme of ["light", "dark"] as const) {
       applyPalette(html, theme, resolvePalette(theme));
+      const expectedWidth = theme === "dark" ? compactWidth : undefined;
+      if (expectedWidth) {
+        await fixtureStep("fullscreen-compact-window", async () => {
+          await window.setSize(
+            new LogicalSize(expectedWidth, windowedSize.height),
+          );
+          resized = true;
+          revision = await visual("windowed", expectedWidth);
+        });
+      }
+      const originalScroll = pane.scrollTop;
       const transition = async (
         label: string,
         mode: ChromeMode,
@@ -86,7 +101,10 @@ export async function checkFullscreenChrome(
       ) => {
         await fixtureStep(`fullscreen-${label}-${theme}`, async () => {
           await action();
-          const next = await visual(mode);
+          const next = await visual(
+            mode,
+            mode === "windowed" ? expectedWidth : undefined,
+          );
           if (next <= revision) throw Error(`AppKit did not publish ${mode}`);
           revision = next;
         });
@@ -111,6 +129,7 @@ export async function checkFullscreenChrome(
   } finally {
     try {
       if (await window.isFullscreen()) await window.setFullscreen(false);
+      if (resized) await window.setSize(windowedSize);
     } finally {
       if (style === null) html.removeAttribute("style");
       else html.setAttribute("style", style);
