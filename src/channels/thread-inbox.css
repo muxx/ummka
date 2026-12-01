@@ -238,14 +238,14 @@
 .inbox-mention-count {
   justify-self: end;
   box-sizing: border-box;
-  min-width: 16px;
+  --mention-line: max(16px, 1.25em);
+  min-width: var(--mention-line);
   width: max-content;
-  height: 16px;
   padding-inline: 2px;
   border-radius: 999px;
   color: var(--canvas);
   font-size: 0.625rem;
-  line-height: 16px;
+  line-height: var(--mention-line);
   text-align: center;
 }
 .inbox-mention-count,

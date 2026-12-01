@@ -67,17 +67,17 @@ async function controlStep(
 
 async function checkEnlargedMentionCount(row: HTMLElement) {
   const author = await within(row).findByText("alexandria-montgomery");
-  const badge = within(row).getByRole("img", { name: "Mentions: 125" });
+  const badge = within(row).getByRole("img", { name: "Mentions: 99" });
   const list = row.closest<HTMLElement>(".inbox-rows");
   const date = row.querySelector("time");
-  if (!list || !date || badge.textContent !== "99+")
-    throw Error("Missing the capped mention row in Threads");
+  if (!list || !date || badge.textContent !== "99")
+    throw Error("Missing the two-digit mention row in Threads");
   const html = document.documentElement;
   const previousWidth = list.style.inlineSize;
   const previousFont = html.style.fontSize;
   try {
     list.style.inlineSize = "min(320px, 100%)";
-    html.style.fontSize = "200%";
+    html.style.fontSize = "250%";
     const name = author.getBoundingClientRect();
     const time = date.getBoundingClientRect();
     const marker = badge.getBoundingClientRect();
@@ -90,10 +90,12 @@ async function checkEnlargedMentionCount(row: HTMLElement) {
       marker.left < name.right ||
       marker.right > time.left ||
       ink.left < marker.left + 1.99 ||
-      ink.right > marker.right - 1.99
+      ink.right > marker.right - 1.99 ||
+      ink.top < marker.top ||
+      ink.bottom > marker.bottom
     )
       throw Error(
-        `Enlarged mention count must fit between the truncated name and time: ${JSON.stringify({ name: name.toJSON(), marker: marker.toJSON(), ink: ink.toJSON(), time: time.toJSON() })}`,
+        `Enlarged mention count must fit inside the badge and between the truncated name and time: ${JSON.stringify({ name: name.toJSON(), marker: marker.toJSON(), ink: ink.toJSON(), time: time.toJSON() })}`,
       );
   } finally {
     list.style.inlineSize = previousWidth;
