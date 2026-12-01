@@ -13,12 +13,15 @@ type Run = {
 };
 export type CompactPostText = { text: string; runs: readonly Run[] };
 const plain: readonly Style[] = [];
-type ExcerptOptions = { includeTableCells?: boolean };
+type ExcerptOptions = {
+  includeTableCells?: boolean;
+  includeTaskMarkers?: boolean;
+};
 
 /** Flatten blocks while keeping authored inline styles and indivisible emoji. */
 export function compactPostText(
   document: readonly PublishedBlock[],
-  { includeTableCells = true }: ExcerptOptions = {},
+  { includeTableCells = true, includeTaskMarkers = false }: ExcerptOptions = {},
 ): CompactPostText {
   const runs: Run[] = [];
   let length = 0;
@@ -88,7 +91,11 @@ export function compactPostText(
           }
           break;
         case "list":
-          for (const item of block.items) readBlocks(item.blocks);
+          for (const item of block.items) {
+            if (includeTaskMarkers && item.taskMarker)
+              write(`${item.taskMarker} `, plain);
+            readBlocks(item.blocks);
+          }
           break;
       }
       space = true;

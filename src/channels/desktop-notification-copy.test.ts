@@ -119,6 +119,31 @@ test.each<{
     body: "@author posted a message",
   },
   {
+    caseName: "prose immediately after a table",
+    message: `${table}\nnext steps`,
+    body: "@author: next steps",
+  },
+  {
+    caseName: "prose immediately after a leading-pipe table",
+    message: "|One|Two|\n|---|---|\n|left|right|\nnext steps",
+    body: "@author: next steps",
+  },
+  {
+    caseName: "checked and unchecked tasks",
+    message: "- [x] Done\n- [ ] Todo",
+    body: "@author: [x] Done [ ] Todo",
+  },
+  {
+    caseName: "reversed task states",
+    message: "- [ ] Done\n- [x] Todo",
+    body: "@author: [ ] Done [x] Todo",
+  },
+  {
+    caseName: "uppercase task marker in a loose list",
+    message: "- [X] Done\n\n- [ ] Todo",
+    body: "@author: [X] Done [ ] Todo",
+  },
+  {
     caseName: "table inside a quoted post",
     message: `Before\n\n${table.replace(/^/gmu, "> ")}\n\nAfter`,
     body: "@author: Before After",
@@ -255,6 +280,12 @@ test.each([
 test("formats the prepared card model without changing published excerpts", () => {
   const headingOnly: IntegrationCard = { title: "Build status", fields: [] };
   expect(publishedPostSummary({ message: table })).toBe("One Two left right");
+  expect(publishedPostSummary({ message: `${table}\nnext steps` })).toBe(
+    "One Two left right next steps",
+  );
+  expect(publishedPostSummary({ message: "- [x] Done\n- [ ] Todo" })).toBe(
+    "Done Todo",
+  );
   expect(publishedPostSummary({ cards: [headingOnly] })).toBe("Build status");
   expect(
     desktopNotificationCopy({

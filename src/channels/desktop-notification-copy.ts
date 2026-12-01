@@ -94,6 +94,7 @@ export function desktopNotificationCopy({
   const preview = message
     ? publishedPostExcerpt(publishedPostDocument({ message }), {
         includeTableCells: false,
+        includeTaskMarkers: true,
       })
     : "";
   if (preview) return { title, body: `${sender}: ${preview}` };

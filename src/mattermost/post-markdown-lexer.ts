@@ -31,6 +31,17 @@ function alignment(delimiter: string): Tokens.TableCell["align"] {
 }
 
 class PostTokenizer extends Tokenizer {
+  private tableBodyLength(body: string, leadingPipe: boolean) {
+    let offset = 0;
+    for (const line of body.split("\n")) {
+      // The pinned WebApps require a leading pipe for that form of table.
+      if (leadingPipe ? !/^ *\|/u.test(line) : !line.includes("|"))
+        return offset;
+      offset += line.length + 1;
+    }
+    return body.length;
+  }
+
   override table(source: string): Tokens.Table | undefined {
     const header = this.rules.other.tableHeader.exec(source);
     if (!header || !this.rules.other.tableDelimiter.test(header[2])) return;
@@ -44,15 +55,20 @@ class PostTokenizer extends Tokenizer {
         header,
         align: align[index] ?? null,
       }));
-    let end = match[0].length;
+    const rawBody = match[3] ?? "";
+    const bodyLength = this.tableBodyLength(rawBody, /^ *\|/u.test(header[2]));
+    // Marked's full match may include blank lines outside the body capture.
+    let end = header[0].length + bodyLength;
     while (end > 0 && match[0][end - 1] === "\n") end--;
-    const body = match[3]?.replace(this.rules.other.tableRowBlankLine, "");
+    const body = rawBody
+      .slice(0, bodyLength)
+      .replace(this.rules.other.tableRowBlankLine, "");
     return {
       type: "table",
       raw: match[0].slice(0, end),
       align,
       header: tokenizeRow(header[1], true),
-      rows: body?.trim()
+      rows: body.trim()
         ? body.split("\n").map((line) => tokenizeRow(line, false))
         : [],
     };

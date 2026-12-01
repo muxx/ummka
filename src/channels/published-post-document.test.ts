@@ -58,7 +58,7 @@ test("preserves block hierarchy, list numbering, tasks and the distinct code blo
           loose: false,
           items: [
             {
-              checked: null,
+              taskMarker: null,
               blocks: [
                 paragraph(text("one")),
                 {
@@ -66,13 +66,13 @@ test("preserves block hierarchy, list numbering, tasks and the distinct code blo
                   start: null,
                   loose: false,
                   items: [
-                    { checked: true, blocks: [paragraph(text("done"))] },
-                    { checked: false, blocks: [paragraph(text("next"))] },
+                    { taskMarker: "[x]", blocks: [paragraph(text("done"))] },
+                    { taskMarker: "[ ]", blocks: [paragraph(text("next"))] },
                   ],
                 },
               ],
             },
-            { checked: null, blocks: [paragraph(text("two"))] },
+            { taskMarker: null, blocks: [paragraph(text("two"))] },
           ],
         },
       ],
