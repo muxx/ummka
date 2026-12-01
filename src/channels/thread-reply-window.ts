@@ -9,6 +9,7 @@ import {
   type ChannelPostChange as HistoryChange,
   mergePostObservation,
   mergePostReminder,
+  newerStoredReminder,
   type StoredPostReminder,
 } from "../mattermost/channel-post-records.ts";
 import type {
@@ -104,6 +105,7 @@ type ThreadPost = Post & {
   acknowledgements?: LocalPost["acknowledgements"];
   reminderTarget?: LocalPost["reminderTarget"];
   reminderObservation?: LocalPost["reminderObservation"];
+  reminderUpdateAt?: number;
 };
 
 function visibleRow(
@@ -127,6 +129,7 @@ function visibleRow(
     ...(post.reminderTarget !== undefined && {
       reminderTarget: post.reminderTarget,
       reminderObservation: post.reminderObservation,
+      reminderUpdateAt: post.reminderUpdateAt,
     }),
     cardRevision: post.cardRevision,
     reactionObservation: post.reactionObservation,
@@ -576,14 +579,17 @@ export function openThreadReplyWindow(
       const previous = reminderEdits.get(row.postId);
       if (
         !previous ||
-        BigInt(change.reminderObservation) >
-          BigInt(previous.reminderObservation)
+        newerStoredReminder(previous, {
+          reminderObservation: change.reminderObservation,
+          reminderUpdateAt: change.reminderUpdateAt,
+        })
       ) {
         reminderEdits.set(row.postId, {
           createAt: change.createAt,
           updateAt: change.updateAt,
           reminderTarget: change.reminderTarget,
           reminderObservation: change.reminderObservation,
+          reminderUpdateAt: change.reminderUpdateAt,
         });
       }
     }

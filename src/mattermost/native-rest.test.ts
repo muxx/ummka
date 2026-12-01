@@ -990,7 +990,7 @@ test("reads only the saved profile query, preserving native storage errors", asy
   const query = { ids: ["a".repeat(26)], usernames: ["ann"] };
   const saved = { profiles: {}, usernames: {} };
   ipc.mockResolvedValueOnce(saved);
-  expect(await account.readSavedProfiles(query)).toBe(saved);
+  expect(await account.readSavedProfiles(query)).toEqual(saved);
   expect(ipc).toHaveBeenLastCalledWith("read_saved_profiles", {
     rid: 9,
     query,

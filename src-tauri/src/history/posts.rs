@@ -54,6 +54,8 @@ pub struct StoredPost {
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub(super) reminder_observation: Option<String>,
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub(super) reminder_update_at: Option<i64>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub(super) reaction_observation: Option<String>,
 }
 
@@ -236,7 +238,7 @@ pub(super) const READ: &str =
               p.display_priority, p.ai_source, p.ai_has_username, p.cards, p.reactions,
               CAST((SELECT priority FROM history_post_observation WHERE owner=1) AS TEXT),
               p.acknowledgement_observation, p.acknowledgements,
-              p.reminder_observation, p.reminder_target
+              p.reminder_observation, p.reminder_target, p.reminder_update_at
        FROM history_post p LEFT JOIN history_thread_summary s ON s.post_id=p.id AND p.root_id IS NULL
        LEFT JOIN history_post_attachment a ON a.post_id=p.id
        WHERE p.id=?1";
@@ -302,15 +304,17 @@ impl StoredPost {
         } else {
             None
         };
-        let (reminder_target, reminder_observation) = if post_type == "reminder" {
-            post_reminders::from_row(row, 25, 26, &id)?.map_or((None, None), |reminder| {
+        let (reminder_target, reminder_observation, reminder_update_at) = if post_type == "reminder"
+        {
+            post_reminders::from_row(row, 25, 26, &id)?.map_or((None, None, None), |reminder| {
                 (
                     Some(reminder.reminder_target),
                     Some(reminder.reminder_observation),
+                    Some(reminder.reminder_update_at),
                 )
             })
         } else {
-            (None, None)
+            (None, None, None)
         };
         Ok(Self {
             id,
@@ -335,6 +339,7 @@ impl StoredPost {
             acknowledgements: post_acknowledgements::from_row(row, 23, 24)?,
             reminder_target,
             reminder_observation,
+            reminder_update_at,
             reaction_observation,
         })
     }
@@ -702,7 +707,7 @@ impl AccountHistory {
                     .prepare_cached(
                         "SELECT cards,card_update_at,card_observation,
                                 acknowledgement_observation,acknowledgements,
-                                reminder_observation,reminder_target
+                                reminder_observation,reminder_target,reminder_update_at
                            FROM history_post WHERE id=?1 AND channel_id=?2",
                     )?
                     .query_row(params![ticket.post_id, channel_id], |row| {
@@ -837,7 +842,7 @@ impl AccountHistory {
                         let mut read = tx.prepare_cached(
                             "SELECT cards,card_update_at,card_observation,reactions,
                                     acknowledgement_observation,acknowledgements,
-                                    reminder_observation,reminder_target
+                                    reminder_observation,reminder_target,reminder_update_at
                                FROM history_post WHERE id=?1 AND channel_id=?2",
                         )?;
                         let mut cards = Vec::with_capacity(changes.len());
