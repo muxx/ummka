@@ -163,13 +163,15 @@ test("failed focus cancels the two sibling HTTP reads and stores no part of the 
   expect(writer.store).not.toHaveBeenCalled();
 });
 
-test.each([
-  { newer: "", extendsTail: true },
-  { newer: "h".repeat(26), extendsTail: false },
-  { newer: undefined, extendsTail: false },
-])(
-  "a committed focused page publishes a tail only with the explicit end ($newer)",
-  async ({ newer, extendsTail }) => {
+test.each(
+  (["focused", "after"] as const).flatMap((kind) => [
+    { kind, newer: "", extendsTail: true },
+    { kind, newer: "h".repeat(26), extendsTail: false },
+    { kind, newer: undefined, extendsTail: false },
+  ]),
+)(
+  "a committed $kind page publishes a tail only with the explicit end ($newer)",
+  async ({ kind, newer, extendsTail }) => {
     const newest = "z".repeat(26);
     const observe = vi.fn();
     const { api, writer } = setup(async (input) => {
@@ -191,7 +193,7 @@ test.each([
       refreshChannelHistory(
         api,
         writer,
-        { ...request, kind: "focused", postId: id, perPage: 1 },
+        { ...request, kind, postId: id, perPage: 1 },
         undefined,
         observe,
       ),
@@ -201,7 +203,7 @@ test.each([
       expect.arrayContaining([
         expect.objectContaining({ kind: "save", id: newest }),
       ]),
-      extendsTail ? [newest, id] : undefined,
+      extendsTail ? (kind === "focused" ? [newest, id] : [newest]) : undefined,
     );
   },
 );

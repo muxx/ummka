@@ -145,11 +145,12 @@ export async function refreshChannelHistory(
   if (result.kind === "applied" && !signal?.aborted && observePosts)
     observePosts(currentPosts(page.changes, source));
   if (result.kind !== "superseded") {
-    // SQLite treats a focused page as the known tail only with this explicit edge.
+    // SQLite treats a focused or forward page as the tail only with this explicit edge.
     const tail =
       result.kind === "applied" &&
       (page.source.kind === "latest" ||
-        (page.source.kind === "focused" && page.nextPostId === ""));
+        ((page.source.kind === "focused" || page.source.kind === "after") &&
+          page.nextPostId === ""));
     committed?.(page.changes, tail ? page.order : undefined);
   }
   // An entirely inaccessible recent page can leave a populated window in SQLite.

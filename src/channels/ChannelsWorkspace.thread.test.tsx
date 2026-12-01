@@ -5091,6 +5091,64 @@ test("an off-screen unread jump follows committed order after a partial overlap 
   ).toHaveLength(1);
 });
 
+test.each(["compact cursor", "complete tail"] as const)(
+  "an ordinary newer channel page reserves a signed peer before its late address (%s)",
+  async (extent) => {
+    const { account, deliver, pane, peer, past, finishAndPageBack } =
+      await unreadWorkspace();
+    const old = localRoot();
+    await act(async () => account.notifyChannelHistoryChanged(general));
+    await screen.findByRole("button", { name: "Show earlier messages" });
+    await finishAndPageBack();
+    const prior = {
+      posts: [old, past],
+      newer: { kind: "more" as const, postId: old.id },
+      older: { kind: "end" as const },
+      firstInaccessiblePostTime: 0,
+    };
+    const next = {
+      ...prior,
+      posts: [peer, old, past],
+      newer:
+        extent === "complete tail"
+          ? { kind: "end" as const }
+          : { kind: "more" as const, postId: peer.id },
+    };
+    let committed = false;
+    account.readChannelWindow.mockImplementation(async () =>
+      committed ? next : prior,
+    );
+    account.refreshChannelHistory.mockImplementation(async (query, signal) => {
+      if (query.kind === "after") {
+        committed = true;
+        account.notifyChannelHistoryChanged(general, signal, [
+          { ...peer, kind: "save" },
+        ]);
+      }
+      return { kind: "applied" };
+    });
+    account.refreshChannelHistory.mockClear();
+    const before = pane.scrollTop;
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show later messages" }),
+    );
+    const incoming = (await screen.findByText(peer.message)).closest("article");
+    expect(account.refreshChannelHistory).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ kind: "after", postId: old.id }),
+      expect.any(AbortSignal),
+    );
+    expect(pane.scrollTop).toBe(before);
+    expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
+    await deliver({ ...liveRoot, postId: peer.id });
+    const divider = screen.getByRole("separator", { name: "Unread messages" });
+    expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(
+      incoming,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "New messages" }));
+    expect(document.activeElement).toBe(incoming);
+  },
+);
+
 test("a delayed posted event stays read after using the ordinary earlier page control", async () => {
   const { account, deliver, peer, own, past, finishAndPageBack } =
     await unreadWorkspace();

@@ -1,6 +1,9 @@
 import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
 import { directPartnerId } from "../mattermost/channel-profiles.ts";
-import type { LocalChannelWindow } from "../mattermost/local-history.ts";
+import type {
+  LocalChannelWindow,
+  LocalPost,
+} from "../mattermost/local-history.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import { channelUnreadCounts } from "../mattermost/sidebar-rows.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
@@ -175,7 +178,11 @@ type TimelineConnection = Pick<
   "readChannelWindow" | "refreshChannelHistory"
 >;
 export type EdgeResult =
-  | { status: "ready"; page: LocalChannelWindow }
+  | {
+      status: "ready";
+      page: LocalChannelWindow;
+      observedForward?: readonly LocalPost[];
+    }
   | { status: "offline" | "unavailable" | "missing" | "superseded" }
   | { status: "inaccessible"; firstInaccessiblePostTime: number };
 
@@ -208,18 +215,14 @@ export async function readTimelineEdge(
     page?.posts.findIndex(
       (p) => p.id === boundary.id && p.channelId === channelId,
     ) ?? -1;
-  const advanced = (page: LocalChannelWindow | null) => {
-    const index = anchorIndex(page);
-    return (
-      page &&
-      index >= 0 &&
-      (page[direction].kind === "end" ||
-        (direction === "older" ? index < page.posts.length - 1 : index > 0))
-    );
-  };
+  const advanced = (page: LocalChannelWindow, index: number) =>
+    index >= 0 &&
+    (page[direction].kind === "end" ||
+      (direction === "older" ? index < page.posts.length - 1 : index > 0));
   const cached = await connection.readChannelWindow(query);
   signal.throwIfAborted();
-  if (cached && advanced(cached)) return { status: "ready", page: cached };
+  if (cached && advanced(cached, anchorIndex(cached)))
+    return { status: "ready", page: cached };
   if (!online) return { status: "offline" };
   const write = await connection.refreshChannelHistory(
     {
@@ -239,8 +242,16 @@ export async function readTimelineEdge(
     };
   const published = await connection.readChannelWindow(query);
   signal.throwIfAborted();
-  if (anchorIndex(published) === -1) return { status: "missing" };
-  return published && advanced(published)
-    ? { status: "ready", page: published }
+  const index = anchorIndex(published);
+  if (index === -1) return { status: "missing" };
+  return published && advanced(published, index)
+    ? {
+        status: "ready",
+        page: published,
+        ...(direction === "newer" &&
+          write.kind === "applied" && {
+            observedForward: published.posts.slice(0, index).reverse(),
+          }),
+      }
     : { status: "unavailable" };
 }

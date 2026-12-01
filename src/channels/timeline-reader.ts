@@ -66,7 +66,15 @@ export type TimelineAccount = Pick<
 >;
 
 export type TimelineDirection = "older" | "newer";
-type Edge = { direction: TimelineDirection; postId: string };
+type ForwardPageObserver = (
+  before: readonly LocalPost[],
+  received: readonly LocalPost[],
+) => void;
+type Edge = {
+  direction: TimelineDirection;
+  postId: string;
+  onForward?: ForwardPageObserver;
+};
 type EdgeRead = { postId: string } & (
   | { status: "loading" }
   | { status: "error"; reason: HistoryPageFailure }
@@ -498,6 +506,8 @@ export function createTimelineReader(
           const edges = { ...state.edges };
           delete edges[direction];
           paged = true;
+          if (result.observedForward)
+            edge.onForward?.(page.posts, result.observedForward);
           publish({
             ...state,
             page: result.page,
@@ -855,7 +865,11 @@ export function createTimelineReader(
         if (changed) void readChanges();
       }
     },
-    async loadEdge(direction: TimelineDirection, postId: string) {
+    async loadEdge(
+      direction: TimelineDirection,
+      postId: string,
+      onForward?: ForwardPageObserver,
+    ) {
       const boundary = state.page?.[direction];
       if (
         online === undefined ||
@@ -864,7 +878,7 @@ export function createTimelineReader(
         activeEdge
       )
         return;
-      await read({ direction, postId });
+      await read({ direction, postId, onForward });
     },
   };
 }

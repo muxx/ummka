@@ -5195,7 +5195,21 @@ export function ChannelsWorkspace({
                 locale={language}
                 author={author}
                 edgeReads={timeline.edges}
-                onReadEdge={timeline.loadEdge}
+                onReadEdge={(direction, postId) =>
+                  timeline.loadEdge(direction, postId, (before, received) =>
+                    channelUnread.record(
+                      { kind: "signed-page" },
+                      received,
+                      before,
+                      userId,
+                      unreadViewportPosition(
+                        timeline.viewport.current,
+                        "channel",
+                      ),
+                      true,
+                    ),
+                  )
+                }
                 address={
                   !linkPlacement &&
                   timeline.focus &&
