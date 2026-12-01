@@ -413,6 +413,92 @@ test.each([
   },
 );
 
+test.each(["replaced user", "replaced twice", "same user on another server"])(
+  "a cold link rechecks the prepared account (%s)",
+  async (change) => {
+    const inbox = deferred();
+    const native = vi.mocked(invoke);
+    const originalInvoke = native.getMockImplementation();
+    if (!originalInvoke) throw Error("Missing system-link fixture");
+    native.mockImplementation(async (command, args) => {
+      if (command === "pending_channels_link") await inbox.promise;
+      return originalInvoke(command, args);
+    });
+    const replacedAgain = change === "replaced twice";
+    const changedServer = change === "same user on another server";
+    const latestServer = changedServer ? nested : base;
+    const latestUser = changedServer
+      ? user
+      : replacedAgain
+        ? "x".repeat(26)
+        : otherUser;
+    const delivery = "cold-link-after-account-replacement";
+    queue.push({ id: delivery, href: href(root.id, latestServer) });
+    const { getDeviceLaunchContext } = await vi.importActual<
+      typeof import("../mattermost/device-launch.ts")
+    >("../mattermost/device-launch.ts");
+    const readLaunch = vi.fn(getDeviceLaunchContext);
+    const { account } = fixture({ launch: readLaunch });
+    const retired = {
+      ...account,
+      close: vi.fn().mockResolvedValue(undefined),
+      readJoinedTeams: vi.fn().mockRejectedValue({
+        code: "installation_account_conflict",
+      }),
+    };
+    vi.mocked(getCurrentAccountId).mockImplementation(async (url) => {
+      const saved = sessions.get(url) ?? null;
+      if (replacedAgain && url === base && saved === otherUser)
+        sessions.set(base, latestUser);
+      return saved;
+    });
+    const open = vi.mocked(openAccountRestConnection);
+    type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
+    open.mockImplementation(async (url, id) => {
+      return (url === base && id === user
+        ? retired
+        : account) as unknown as Connection;
+    });
+    await waitFor(() =>
+      expect(open).toHaveBeenCalledExactlyOnceWith(base, user),
+    );
+    expect(retired.readJoinedTeams).not.toHaveBeenCalled();
+    expect(acks).toEqual([]);
+    if (changedServer) {
+      sessions.set(nested, user);
+      selected = nested;
+    } else sessions.set(base, otherUser);
+    await act(async () => inbox.resolve());
+
+    expect(retired.readJoinedTeams).not.toHaveBeenCalled();
+    expect(open.mock.calls).toEqual([
+      [base, user],
+      [latestServer, latestUser],
+    ]);
+    expect(retired.close).toHaveBeenCalledOnce();
+    if (replacedAgain) {
+      const notice = await screen.findByRole("complementary", {
+        name: "Message link",
+      });
+      await within(notice).findByText("The linked message is waiting.");
+      expect(account.readPostAnchor).not.toHaveBeenCalled();
+      expect(acks).toEqual([]);
+      fireEvent.click(
+        within(notice).getByRole("button", { name: "Try again" }),
+      );
+    }
+    await waitFor(() =>
+      expect(acks).toEqual([{ id: delivery, row: root.id, thread: false }]),
+    );
+    expect(readLaunch).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(
+      native.mock.calls.some(([cmd]) => cmd === "select_installation"),
+    ).toBe(false);
+    expect(account.close).not.toHaveBeenCalled();
+  },
+);
+
 test("archive requires the open team's joined channel and is revoked by a denied confirmation read", async () => {
   const { account } = namedPost({ cross: true });
   const readSidebar = account.readTeamSidebar.getMockImplementation();

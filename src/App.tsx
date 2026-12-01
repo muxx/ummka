@@ -47,16 +47,25 @@ export function App({ language }: { language: EntryLanguage }) {
   const [entry, setEntry] = useState<{
     attempt: number;
     signedIn?: SignedInPresentation;
+    rechecked?: true;
   }>({ attempt: 0 });
   const reopen = useCallback((signedIn?: SignedInPresentation) => {
     setEntry(({ attempt }) => ({ attempt: attempt + 1, signedIn }));
   }, []);
+  const recheckPrepared = useCallback(() => {
+    setEntry((current) =>
+      current === entry
+        ? { attempt: current.attempt + 1, rechecked: true }
+        : current,
+    );
+  }, [entry]);
   const inbox = useSystemPermalink(language, reopen);
   return (
     <EntryRoute
       key={entry.attempt}
       language={language}
       reopen={reopen}
+      recheckPrepared={entry.rechecked ? undefined : recheckPrepared}
       inbox={inbox}
       signedIn={entry.signedIn}
       threadReads={threadReads}
@@ -66,19 +75,22 @@ export function App({ language }: { language: EntryLanguage }) {
 function EntryRoute({
   language,
   reopen,
+  recheckPrepared,
   inbox,
   signedIn,
   threadReads,
 }: {
   language: EntryLanguage;
   reopen: (signedIn?: SignedInPresentation) => void;
+  recheckPrepared?: () => void;
   inbox: ReturnType<typeof useSystemPermalink>;
   signedIn?: SignedInPresentation;
   threadReads: ThreadReadCoordination;
 }) {
-  const [launch, setLaunch] = useState<Launch | "reading" | "failed">(
-    "reading",
-  );
+  const [prepared, setPrepared] = useState<{
+    launch: Launch | "failed";
+    routed: boolean;
+  }>();
   useEffect(() => {
     let active = true;
     let preparation: ReturnType<typeof prepareAccountConnection> | undefined;
@@ -90,11 +102,14 @@ function EntryRoute({
             result.serverUrl,
             result.userId,
           );
-          setLaunch({ ...result, claimConnection: preparation.claim });
-        } else setLaunch(result);
+          setPrepared({
+            launch: { ...result, claimConnection: preparation.claim },
+            routed: false,
+          });
+        } else setPrepared({ launch: result, routed: false });
       },
       () => {
-        if (active) setLaunch("failed");
+        if (active) setPrepared({ launch: "failed", routed: false });
       },
     );
     return () => {
@@ -102,6 +117,25 @@ function EntryRoute({
       preparation?.discard();
     };
   }, []);
+  useEffect(() => {
+    if (!inbox.ready || !prepared || prepared.routed) return;
+    const { launch } = prepared;
+    const link = inbox.request;
+    // The inbox can see a replacement saved by another process during startup.
+    if (
+      recheckPrepared &&
+      launch !== "failed" &&
+      link?.expectedUserId !== undefined &&
+      (launch.status !== "ready" ||
+        launch.serverUrl !== link.target.serverUrl ||
+        launch.userId !== link.expectedUserId)
+    ) {
+      recheckPrepared();
+      return;
+    }
+    setPrepared({ launch, routed: true });
+  }, [inbox.ready, inbox.request, prepared, recheckPrepared]);
+  const launch = prepared?.routed ? prepared.launch : "reading";
   const text = sessionText[language];
   const address =
     typeof launch === "object" && "serverUrl" in launch
