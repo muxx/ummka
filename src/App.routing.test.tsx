@@ -1704,6 +1704,59 @@ test("one sidebar retry rechecks the failed directory and signed policy without 
   expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
 });
 
+test.each(["network", "unconfirmed", "forbidden"] as const)(
+  "shows the current local read failure without losing the signed %s outcome",
+  async (signed) => {
+    const { connection } = offlineWorkspace();
+    render(<App language="en" />);
+    const message = await screen.findByText("Saved in General");
+    const draft = await screen.findByDisplayValue("Text saved on this device");
+    if (signed === "unconfirmed")
+      connection.refreshWorkspaceServerPolicy.mockResolvedValueOnce(false);
+    else
+      connection.refreshWorkspaceServerPolicy.mockRejectedValueOnce(
+        signed === "forbidden"
+          ? new ResponseError(new Response(null, { status: 403 }))
+          : new TypeError("network"),
+      );
+    const online = vi.spyOn(navigator, "onLine", "get");
+    online.mockReturnValue(true);
+    fireEvent(window, new Event("online"));
+    const denial = "This content is no longer available to your account.";
+    const server = "Couldn’t update from Mattermost.";
+    const device = "Couldn’t read or save the data on this device.";
+    await screen.findByText(signed === "forbidden" ? denial : server);
+    const changed =
+      connection.subscribeToWorkspacePreferences.mock.calls.at(-1)?.[0];
+    if (!changed) throw Error("No current preference observer");
+    connection.readWorkspaceSettings.mockRejectedValueOnce(
+      "history_storage_unavailable",
+    );
+    await act(async () => changed());
+
+    if (signed === "forbidden") {
+      expect(screen.getByText(denial)).toBeTruthy();
+      expect(screen.queryByText(device)).toBeNull();
+      return;
+    }
+    expect(screen.getByRole("alert").textContent).toContain(device);
+    expect(screen.queryByText(server)).toBeNull();
+    expect(screen.getByText("Saved in General")).toBe(message);
+    expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+    await act(async () => changed());
+    expect(screen.getByRole("alert").textContent).toContain(server);
+    expect(screen.queryByText(device)).toBeNull();
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Try again" })),
+    );
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Saved in General")).toBe(message);
+    expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+  },
+);
+
 test.each(["cold", "reconnect"] as const)(
   "a local recovery keeps the signed policy retry available at %s",
   async (start) => {

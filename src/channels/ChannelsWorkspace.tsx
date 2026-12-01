@@ -1804,7 +1804,11 @@ export function ChannelsWorkspace({
   const directoryIssue = directoryProblem && text[directoryProblem];
   const policyStatus = policy.server.status;
   const policyProblem =
-    errorKind(policyStatus) ?? (policy.userReadFailed ? "storage" : null);
+    policyStatus === "forbidden"
+      ? "forbidden"
+      : policy.userReadFailed
+        ? "storage"
+        : errorKind(policyStatus);
   const policyIssue = policyProblem && text[policyProblem];
   const retryBoth =
     directoryProblem !== null && directoryProblem === policyProblem;
