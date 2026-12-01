@@ -1,13 +1,14 @@
 use block2::RcBlock;
 use objc2::{
-    MainThreadMarker,
+    MainThreadMarker, class,
     rc::Retained,
     runtime::{AnyObject, NSObjectProtocol, ProtocolObject},
 };
 use objc2_app_kit::{
-    NSWindow, NSWindowButton, NSWindowDidEnterFullScreenNotification,
-    NSWindowDidExitFullScreenNotification, NSWindowDidMoveNotification, NSWindowStyleMask,
-    NSWindowWillCloseNotification,
+    NSApplication, NSResponder, NSView, NSWindow, NSWindowButton,
+    NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification,
+    NSWindowDidMoveNotification, NSWindowStyleMask, NSWindowWillCloseNotification,
+    NSWindowWillExitFullScreenNotification,
 };
 use objc2_foundation::{NSIntersectsRect, NSNotification, NSNotificationCenter, NSOperationQueue};
 use serde::Serialize;
@@ -56,9 +57,11 @@ fn publish<R: Runtime>(app: &AppHandle<R>, next: Chrome) {
 type Observer = Retained<ProtocolObject<dyn NSObjectProtocol>>;
 thread_local! {
     static OBSERVERS: RefCell<Vec<Observer>> = const { RefCell::new(Vec::new()) };
+    static FULLSCREEN_RESPONDER: RefCell<Option<Retained<NSView>>> = const { RefCell::new(None) };
 }
 
 fn remove_observers() {
+    FULLSCREEN_RESPONDER.with(|responder| responder.take());
     let center = NSNotificationCenter::defaultCenter();
     let observers = OBSERVERS.with(|observers| observers.take());
     for observer in observers {
@@ -70,9 +73,50 @@ fn remove_observers() {
 #[derive(Clone, Copy)]
 enum Change {
     Entered,
+    WillExit,
     Exited,
     ButtonWindowMoved,
     Closed,
+}
+
+fn webkit_responder(window: &NSWindow) -> Option<Retained<NSView>> {
+    let responder = window.firstResponder()?.downcast::<NSView>().ok()?;
+    let mut parent = Some(responder.clone());
+    while let Some(view) = parent {
+        if view.isKindOfClass(class!(WKWebView)) {
+            return Some(responder);
+        }
+        // The views are retained and traversal stays on the AppKit thread.
+        parent = unsafe { view.superview() };
+    }
+    None
+}
+
+fn restore_webkit_responder(window: &NSWindow, main: MainThreadMarker) {
+    let Some(saved) = FULLSCREEN_RESPONDER.with(|responder| responder.take()) else {
+        return;
+    };
+    let owner = saved.window();
+    if !NSApplication::sharedApplication(main).isActive()
+        || !window.isKeyWindow()
+        || !owner
+            .as_deref()
+            .is_some_and(|owner| std::ptr::eq(owner, window))
+    {
+        return;
+    }
+    let Some(current) = window.firstResponder() else {
+        return;
+    };
+    let native: &NSResponder = window;
+    let reset_by_tao = std::ptr::eq(&*current, native)
+        || window.contentView().is_some_and(|content| {
+            let root: &NSResponder = &content;
+            std::ptr::eq(&*current, root)
+        });
+    if reset_by_tao {
+        window.makeFirstResponder(Some(&saved));
+    }
 }
 
 fn controls_overlap(window: &NSWindow) -> bool {
@@ -125,6 +169,11 @@ pub(crate) fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                 Change::Entered,
             ),
             (
+                NSWindowWillExitFullScreenNotification,
+                Some(target),
+                Change::WillExit,
+            ),
+            (
                 NSWindowDidExitFullScreenNotification,
                 Some(target),
                 Change::Exited,
@@ -141,11 +190,9 @@ pub(crate) fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             let callback = RcBlock::new(move |event: NonNull<NSNotification>| {
                 if MainThreadMarker::new().is_none() {
                     return;
-                }
-                match change {
-                    Change::Closed => return remove_observers(),
-                    Change::Exited => return publish(&app, Chrome::Windowed),
-                    _ => {}
+                };
+                if matches!(change, Change::Closed) {
+                    return remove_observers();
                 }
                 let moved = matches!(change, Change::ButtonWindowMoved);
                 if moved && app.state::<WindowChrome>().0.lock().unwrap().mode == Chrome::Windowed {
@@ -156,6 +203,34 @@ pub(crate) fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                 };
                 // This callback runs on the main queue while Tauri owns the window.
                 let native = unsafe { &*pointer.cast::<NSWindow>() };
+                match change {
+                    Change::WillExit => {
+                        let focus = native
+                            .isKeyWindow()
+                            .then(|| webkit_responder(native))
+                            .flatten();
+                        FULLSCREEN_RESPONDER.with(|responder| responder.replace(focus));
+                        return;
+                    }
+                    Change::Exited => {
+                        // Tao restores the native style and can replace WebKit's responder
+                        // in this same notification. Run after the delegate returns.
+                        let window = window.clone();
+                        let restore = RcBlock::new(move || {
+                            let Some(main) = MainThreadMarker::new() else {
+                                return;
+                            };
+                            if let Ok(pointer) = window.ns_window() {
+                                let native = unsafe { &*pointer.cast::<NSWindow>() };
+                                restore_webkit_responder(native, main);
+                            }
+                        });
+                        unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&restore) };
+                        return publish(&app, Chrome::Windowed);
+                    }
+                    _ => {}
+                }
+
                 if moved {
                     let owner = native
                         .standardWindowButton(NSWindowButton::CloseButton)
