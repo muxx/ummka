@@ -34,7 +34,7 @@ export type PublishedBlock =
       kind: "list";
       start: number | null;
       loose: boolean;
-      items: { checked: boolean | null; blocks: PublishedBlock[] }[];
+      items: { taskMarker: string | null; blocks: PublishedBlock[] }[];
     };
 
 // Match the complete authored candidate, including the 12.1 remote syntax.
@@ -289,7 +289,7 @@ function inline(
         });
         break;
       case "checkbox":
-        // Its list item already owns the checked state.
+        // Its list item already owns the task marker.
         break;
       default:
         // HTML and future lexer extensions are always author text.
@@ -297,6 +297,12 @@ function inline(
     }
   }
   return nodes;
+}
+
+function taskMarker(item: Tokens.ListItem): string | null {
+  const first = item.tokens[0] as MarkedToken | undefined;
+  const marker = first?.type === "paragraph" ? first.tokens[0] : first;
+  return marker?.type === "checkbox" ? marker.raw.trim() : null;
 }
 
 function blocks(tokens: Token[]): PublishedBlock[] {
@@ -347,7 +353,7 @@ function blocks(tokens: Token[]): PublishedBlock[] {
           start: token.ordered ? Number(token.start) : null,
           loose: token.loose,
           items: token.items.map((item: Tokens.ListItem) => ({
-            checked: item.checked ?? null,
+            taskMarker: taskMarker(item),
             blocks: blocks(item.tokens),
           })),
         });
@@ -373,11 +379,16 @@ const documents = new WeakMap<
 >();
 
 /** Takes the displayed text of a published post, including an intentionally empty body. */
-export function publishedPostDocument(post: DisplayedPost): PublishedBlock[] {
+export function publishedPostDocument(
+  post: DisplayedPost,
+  projection: Parameters<typeof lexPostMarkdown>[1] = "channels",
+): PublishedBlock[] {
   const { message } = post;
+  if (projection !== "channels")
+    return blocks(lexPostMarkdown(message, projection));
   const cached = documents.get(post);
   if (cached?.message === message) return cached.document;
-  const document = blocks(lexPostMarkdown(message));
+  const document = blocks(lexPostMarkdown(message, projection));
   documents.set(post, { message, document });
   return document;
 }

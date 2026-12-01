@@ -13,11 +13,20 @@ type Run = {
 };
 export type CompactPostText = { text: string; runs: readonly Run[] };
 const plain: readonly Style[] = [];
+type ExcerptOptions = {
+  mentions?: "resolve" | "literal";
+  includeTableCells?: boolean;
+  includeTaskMarkers?: boolean;
+};
 
 /** Flatten blocks while keeping authored styles and the source offsets of inline tokens. */
 export function compactPostText(
   document: readonly PublishedBlock[],
-  mentions: "resolve" | "literal" = "resolve",
+  {
+    mentions = "resolve",
+    includeTableCells = true,
+    includeTaskMarkers = false,
+  }: ExcerptOptions = {},
 ): CompactPostText {
   const runs: Run[] = [];
   let length = 0;
@@ -84,15 +93,21 @@ export function compactPostText(
           write(block.text, plain);
           break;
         case "table":
-          for (const row of [block.header, ...block.rows]) {
-            for (const cell of row) {
-              readInlines(cell);
-              space = true;
+          if (includeTableCells) {
+            for (const row of [block.header, ...block.rows]) {
+              for (const cell of row) {
+                readInlines(cell);
+                space = true;
+              }
             }
           }
           break;
         case "list":
-          for (const item of block.items) readBlocks(item.blocks);
+          for (const item of block.items) {
+            if (includeTaskMarkers && item.taskMarker)
+              write(`${item.taskMarker} `, plain);
+            readBlocks(item.blocks);
+          }
           break;
       }
       space = true;
@@ -106,8 +121,9 @@ export function compactPostText(
 /** A single line of plain text for a published post that has already been parsed. */
 export function publishedPostExcerpt(
   document: readonly PublishedBlock[],
+  options?: ExcerptOptions,
 ): string {
-  return compactPostText(document).text;
+  return compactPostText(document, options).text;
 }
 
 /** Find the first run whose end is beyond a text offset. */
