@@ -1,5 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { fireEvent, waitFor, within } from "@testing-library/dom";
+import { fireEvent, within } from "@testing-library/dom";
+import { waitForNativeMinimize } from "./visible-window.ts";
 
 export async function checkDesktopBackground(
   host: HTMLElement,
@@ -8,13 +9,34 @@ export async function checkDesktopBackground(
 ) {
   const options = { container: host, timeout: 8000, interval: 25 };
   const room = within(host);
-  const root = (
-    await room.findByText(
-      /Original root seen in the signed window/,
-      {},
-      options,
-    )
-  ).closest("article");
+  const native = getCurrentWindow();
+  async function minimized<T>(run: () => Promise<T>) {
+    await native.minimize();
+    try {
+      await waitForNativeMinimize(native, true);
+      return await run();
+    } finally {
+      await native.unminimize();
+      await native.setFocus();
+      await waitForNativeMinimize(native, false);
+    }
+  }
+  await room.findByText(
+    "There are no messages in this channel yet.",
+    {},
+    options,
+  );
+  fireEvent.input(draft, { target: { value: "Keep the channel draft" } });
+  const notice = /^Mention received while minimized/;
+  const first = await minimized(async () => {
+    await control("background-root");
+    const first = await room.findByText(notice, {}, options);
+    await waitForNativeMinimize(native, true);
+    return first;
+  });
+  if (room.getByText(notice) !== first)
+    throw Error("Restoring the empty channel replaced its first signed post");
+  const root = first.closest("article");
   if (!root) throw Error("Missing initial signed root");
   const timeline = root.closest<HTMLElement>(".timeline-scroll");
   if (!timeline) throw Error("Missing signed channel timeline");
@@ -36,7 +58,6 @@ export async function checkDesktopBackground(
     pane.scrollTop = pane.scrollHeight;
     fireEvent.scroll(pane);
   }
-  fireEvent.input(draft, { target: { value: "Keep the channel draft" } });
   fireEvent.input(replyDraft, { target: { value: "Keep the reply draft" } });
   const offset = () =>
     previous.getBoundingClientRect().top - replies.getBoundingClientRect().top;
@@ -48,23 +69,10 @@ export async function checkDesktopBackground(
   )
     throw Error("The original reply is outside the viewport");
   await control("background-baseline");
-  const native = getCurrentWindow();
   const onlineDescriptor = Object.getOwnPropertyDescriptor(navigator, "onLine");
   function online(value: boolean) {
     Object.defineProperty(navigator, "onLine", { configurable: true, value });
     window.dispatchEvent(new Event(value ? "online" : "offline"));
-  }
-  async function checkVisibility(hidden: boolean) {
-    await waitFor(async () => {
-      if (
-        (await native.isMinimized()) !== hidden ||
-        (document.visibilityState === "hidden") !== hidden ||
-        (hidden && document.hasFocus())
-      )
-        throw Error(
-          `The native workspace did not become ${hidden ? "minimized" : "visible"}`,
-        );
-    }, options);
   }
   function checkReading() {
     if (!replies.contains(previous) || Math.abs(offset() - before) > 1)
@@ -75,49 +83,39 @@ export async function checkDesktopBackground(
     )
       throw Error("Background events replaced a working draft");
   }
-  let newReply: HTMLElement;
-  let divider: HTMLElement;
-  await native.minimize();
-  try {
-    await checkVisibility(true);
-    await control("background-root");
-    await within(timeline).findByText(
-      /^Mention received while minimized/,
-      {},
-      options,
-    );
+  const { newReply, divider } = await minimized(async () => {
     await control("background-reply");
-    newReply = await thread.findByText(
+    const newReply = await thread.findByText(
       /^Reply received while minimized/,
       {},
       options,
     );
-    divider = thread.getByRole("separator", { name: "Unread replies" });
+    const divider = thread.getByRole("separator", { name: "Unread replies" });
     if (
       divider.closest("[data-live-unread]")?.nextElementSibling !==
       newReply.closest("article")
     )
       throw Error("The hidden reply did not keep its unread boundary");
-    await checkVisibility(true);
+    await waitForNativeMinimize(native, true);
     checkReading();
     await control("background-hidden-applied");
-    online(false);
-    await control("background-checkpoint");
-    online(true);
-    await within(timeline).findByText(
-      /^Offline edit received after restoring network/,
-      {},
-      options,
-    );
-    await checkVisibility(true);
-  } finally {
-    if (onlineDescriptor)
-      Object.defineProperty(navigator, "onLine", onlineDescriptor);
-    else Reflect.deleteProperty(navigator, "onLine");
-    await native.unminimize();
-    await native.setFocus();
-  }
-  await checkVisibility(false);
+    try {
+      online(false);
+      await control("background-checkpoint");
+      online(true);
+      await within(timeline).findByText(
+        /^Offline edit received after restoring network/,
+        {},
+        options,
+      );
+      await waitForNativeMinimize(native, true);
+    } finally {
+      if (onlineDescriptor)
+        Object.defineProperty(navigator, "onLine", onlineDescriptor);
+      else Reflect.deleteProperty(navigator, "onLine");
+    }
+    return { newReply, divider };
+  });
   checkReading();
   if (
     thread.getByRole("separator", { name: "Unread replies" }) !== divider ||

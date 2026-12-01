@@ -267,9 +267,8 @@ export async function checkMacWebview(
         UMMKA_CHECK_SEED_ACCOUNTS: "1",
         UMMKA_CHECK_CACHE_EXPORT_PORT: port,
       });
-    if (desktopBackgroundOnly) {
-      await seed();
-      await launch(
+    const checkDesktopBackground = () =>
+      launch(
         "desktop-background",
         {
           ...env,
@@ -278,6 +277,9 @@ export async function checkMacWebview(
         },
         fixture,
       );
+    if (desktopBackgroundOnly) {
+      await seed();
+      await checkDesktopBackground();
       return;
     }
     const cachedPort =
@@ -304,6 +306,7 @@ export async function checkMacWebview(
           fixture,
         );
       await launch("PASS", { ...env, UMMKA_CHECK_KEY_INPUT: "1" }, fixture);
+      await checkDesktopBackground();
     }
     if (!workspaceBackOnly) {
       await launch(

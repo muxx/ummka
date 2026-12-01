@@ -816,7 +816,7 @@ export async function checkGeneratedRequests(ports: string[]) {
       checkChannelRefresh(accountPrefix, observed, userId),
     );
     await androidFixtureStep("timeline-commits", () =>
-      checkOpenTimelineCommits(accountPrefix),
+      withVisibleTestWindow(() => checkOpenTimelineCommits(accountPrefix)),
     );
     await androidFixtureStep("unread-thread", () =>
       checkUnreadThread(accountPrefix, userId),

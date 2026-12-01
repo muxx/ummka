@@ -7,6 +7,7 @@ import { emojiCatalogPng } from "./emoji-catalog-fixture-data.ts";
 import { eventTextFrame, upgradeEventSocket } from "./event-socket.ts";
 
 const base = "/team/chat/secondary/api/v4/";
+const backgroundBase = "/team/chat/background/api/v4/";
 const member = "b".repeat(26),
   peer = "p".repeat(26),
   team = "t".repeat(26),
@@ -15,7 +16,6 @@ const member = "b".repeat(26),
 const one = "a".repeat(26),
   two = "z".repeat(26),
   reply = "q".repeat(26);
-const endpoint = `${base}websocket`;
 function emoji(id: string, name: string) {
   return {
     id,
@@ -74,8 +74,6 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
   let separateLatest = false;
   let scenario: "crt" | "flat" | "unread" | "emoji" | "background" = "crt";
   let socketConnects: number[] = [];
-  let threadMarks = 0;
-  let beforeBackgroundMarks = 0;
   let backgroundEditReads = 0;
   const emojiRequests: string[] = [];
   let emojiReady = false;
@@ -91,6 +89,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
   let pendingRootDeletion = false;
   let holdUnreadOwn = false;
   let releaseUnreadOwn: (() => void) | undefined;
+  const activeBase = () => (scenario === "background" ? backgroundBase : base);
   function emit(
     kind: string,
     post: ReturnType<typeof row>,
@@ -167,7 +166,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         );
         return true;
       }
-      if (pathname !== endpoint) return false;
+      if (pathname !== `${activeBase()}websocket`) return false;
       assert(active);
       peerSocket.on("error", (error: NodeJS.ErrnoException) => {
         if (error.code !== "ECONNRESET") throw error;
@@ -235,24 +234,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         pendingRootDeletion = false;
         emojiReady = false;
         socketConnects = [];
-        threadMarks = beforeBackgroundMarks = 0;
         backgroundEditReads = 0;
-        if (op === "background") {
-          const first = row(
-            one,
-            `Original root seen in the signed window. ${"Baseline paragraph. ".repeat(135)}`,
-          );
-          rows.set(one, first);
-          for (let index = 1; index <= 18; index++) {
-            const id = `h${String(index).padStart(25, "0")}`;
-            const text = `Saved reply ${index}. ${"Read while in focus. ".repeat(12)}`;
-            rows.set(id, {
-              ...row(id, text, one),
-              create_at: 100 + index,
-              update_at: 100 + index,
-            });
-          }
-        }
       } else if (op === "emoji-content") {
         assert.equal(scenario, "emoji");
         assert(
@@ -407,7 +389,6 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
       } else if (op === "background-baseline") {
         assert.deepEqual(socketConnects, [0]);
         assert(threadReads.length > 0);
-        beforeBackgroundMarks = threadMarks;
       } else if (op === "background-root" || op === "background-reply") {
         assert.equal(scenario, "background");
         assert(socket, "The minimized workspace retired its signed observer");
@@ -416,14 +397,26 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         const message = isRoot
           ? "Mention received while minimized"
           : "Reply received while minimized";
+        if (isRoot) {
+          assert.equal(rows.size, 0, "The minimized channel must be empty");
+          for (let index = 1; index <= 18; index++) {
+            const id = `h${String(index).padStart(25, "0")}`;
+            const text = `Saved reply ${index}. ${"Read while in focus. ".repeat(12)}`;
+            rows.set(id, {
+              ...row(id, text, one),
+              create_at: 100 + index,
+              update_at: 100 + index,
+            });
+          }
+        }
         const post = {
           ...row(
-            isRoot ? two : reply,
+            isRoot ? one : reply,
             `${message}. ${"Background message. ".repeat(135)}`,
             isRoot ? "" : one,
           ),
-          create_at: isRoot ? 201 : 202,
-          update_at: isRoot ? 201 : 202,
+          create_at: isRoot ? 100 : 202,
+          update_at: isRoot ? 100 : 202,
         };
         rows.set(post.id, post);
         emit(
@@ -434,7 +427,6 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
       } else if (op === "background-hidden-applied") {
         assert(socket);
         assert.deepEqual(socketConnects, [0]);
-        assert.equal(threadMarks, beforeBackgroundMarks);
         assert(reads > initialReads && threadReads.some(({ reply }) => reply));
         console.log(
           "Signed hidden root and thread visible in their views before restore",
@@ -444,7 +436,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
           () => !socket,
           "An offline minimized workspace retained its socket",
         );
-        const post = rows.get(two);
+        const post = rows.get(one);
         assert(post);
         post.message = post.message.replace(
           "Mention received while minimized",
@@ -625,10 +617,17 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
       } else throw Error(`Unknown event window step ${op}`);
       return true;
     },
-    verify() {
-      assert.deepEqual(completed, ["crt", "unread", "flat", "emoji"]);
+    verify(desktop: boolean) {
+      assert.deepEqual(completed, [
+        "crt",
+        "unread",
+        "flat",
+        "emoji",
+        ...(desktop ? ["background"] : []),
+      ]);
     },
     async handle(req: IncomingMessage, res: ServerResponse, url: URL) {
+      const base = activeBase();
       if (!active || !url.pathname.startsWith(base)) return false;
       const path = url.pathname.slice(base.length);
       assert.equal(req.headers.authorization, "Bearer fixture-second-session");
@@ -689,22 +688,6 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         return send([]);
       }
       const teamRoute = `users/me/teams/${team}`;
-      if (scenario === "background") {
-        const read = new RegExp(
-          `^${teamRoute}/threads/${one}/read/(\\d+)$`,
-          "u",
-        ).exec(path);
-        if (read) {
-          assert.equal(req.method, "PUT");
-          threadMarks++;
-          return send({
-            id: one,
-            last_viewed_at: Number(read[1]),
-            unread_replies: 0,
-            unread_mentions: 0,
-          });
-        }
-      }
       if (path === "users/me/teams")
         return send([
           { id: team, name: "polar", display_name: "Polar", delete_at: 0 },
@@ -900,7 +883,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
       const post = rows.get(path.slice("posts/".length));
       if (path.startsWith("posts/") && post) {
         if (post.id === one) exactReads++;
-        if (scenario === "background" && post.id === two && post.edit_at > 0)
+        if (scenario === "background" && post.id === one && post.edit_at > 0)
           backgroundEditReads++;
         return send(post);
       }

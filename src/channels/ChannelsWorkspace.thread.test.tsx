@@ -4861,6 +4861,61 @@ test.each(["channel", "thread"] as const)(
   },
 );
 
+test("the first signed post enters an empty latest channel while minimized", async () => {
+  const visibility = vi.spyOn(document, "visibilityState", "get");
+  visibility.mockReturnValue("visible");
+  const { account, deliver } = liveWorkspace();
+  const peer = {
+    ...localRoot(),
+    id: "h".repeat(26),
+    message: "First post while minimized",
+    userId: foreign,
+    createAt: 300,
+    updateAt: 300,
+  };
+  let latest: LocalChannelWindow = {
+    posts: [],
+    older: { kind: "end" },
+    newer: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  };
+  account.readChannelWindow.mockImplementation(async () => latest);
+  await screen.findByText("There are no messages in this channel yet.");
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 200 },
+  });
+  await act(async () => undefined);
+  account.readChannelWindow.mockClear();
+  account.refreshChannelHistory.mockImplementation(async (query, signal) => {
+    expect(query).toMatchObject({ kind: "latest", channelId: general });
+    latest = { ...latest, posts: [peer] };
+    account.notifyChannelHistoryChanged(
+      general,
+      signal,
+      [{ ...peer, kind: "save" }],
+      [peer.id],
+    );
+    return { kind: "applied" };
+  });
+  visibility.mockReturnValue("hidden");
+  fireEvent(document, new Event("visibilitychange"));
+  await deliver({ ...liveRoot, postId: peer.id });
+  expect(account.readChannelWindow).toHaveBeenCalledExactlyOnceWith({
+    kind: "latest",
+    channelId: general,
+    collapsedThreads: true,
+    limit: 60,
+  });
+  const first = await screen.findByText(peer.message);
+  expect(pane.contains(first)).toBe(true);
+  visibility.mockReturnValue("visible");
+  fireEvent(document, new Event("visibilitychange"));
+  expect(screen.getByText(peer.message)).toBe(first);
+  expect(account.readChannelWindow).toHaveBeenCalledTimes(1);
+});
+
 test("the timeline reserves a signed reconnect page before the socket reconciliation starts", async () => {
   const { account, target, deliver, pane, peer } = await unreadWorkspace();
   await act(async () => account.setOnline(false));

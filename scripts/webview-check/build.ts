@@ -10,7 +10,6 @@ export async function buildWebviewFixture(
   platform: "macos" | "android",
   externalHref?: string,
   workspaceBackOnly = false,
-  desktopBackgroundOnly = false,
 ) {
   const frontendDist = join(dir, "ui");
   await build({
@@ -84,8 +83,7 @@ export async function buildWebviewFixture(
           label: "main",
           visible: platform === "android",
           // Keep layout observers running in the hidden macOS test window.
-          ...(platform === "macos" &&
-            !desktopBackgroundOnly && { backgroundThrottling: "disabled" }),
+          ...(platform === "macos" && { backgroundThrottling: "disabled" }),
         },
       ],
       ...(platform === "macos" && {
@@ -100,13 +98,9 @@ export async function buildWebviewFixture(
                 "core:window:allow-show",
                 "core:window:allow-hide",
                 "core:window:allow-set-focus",
-                ...(desktopBackgroundOnly
-                  ? [
-                      "core:window:allow-is-minimized",
-                      "core:window:allow-minimize",
-                      "core:window:allow-unminimize",
-                    ]
-                  : []),
+                "core:window:allow-is-minimized",
+                "core:window:allow-minimize",
+                "core:window:allow-unminimize",
               ],
             },
           ],

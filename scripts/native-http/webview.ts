@@ -4264,7 +4264,7 @@ export function webviewServers(
       syncedDrafts.verify();
       draftEvents.verify();
       reminderReceipts.verify();
-      eventWindow.verify();
+      eventWindow.verify(platform === "macos");
       assert.equal(
         offlineHistoryRequests,
         1,

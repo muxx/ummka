@@ -150,7 +150,7 @@ async function checkResources() {
       );
       try {
         await checkOpenChannelEvents(
-          `https://127.0.0.1:${ports[0]}/team/chat/secondary`,
+          `https://127.0.0.1:${ports[0]}/team/chat/background`,
           controlObservation(control),
           true,
         );

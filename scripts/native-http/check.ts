@@ -36,7 +36,6 @@ try {
       platform,
       external?.href,
       workspaceBackOnly,
-      desktopBackgroundOnly,
     );
     if (platform === "android")
       await checkAndroid(

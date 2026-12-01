@@ -329,6 +329,12 @@ pub(crate) fn seed_check_sessions(
                 "bbbbbbbbbbbbbbbbbbbbbbbbbb",
                 "fixture-second-session",
             ),
+            #[cfg(target_os = "macos")]
+            (
+                &format!("{prefixed}/background"),
+                "bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "fixture-second-session",
+            ),
             (
                 &format!("{prefixed}/command-suggestions-peer"),
                 "bbbbbbbbbbbbbbbbbbbbbbbbbb",

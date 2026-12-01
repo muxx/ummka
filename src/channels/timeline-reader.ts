@@ -224,16 +224,15 @@ export function createTimelineReader(
   let retryChange = false;
 
   function position(visible: HTMLElement): ReadingPosition {
+    const page = state.page;
+    const latest = !page || page.newer.kind === "end";
     if (
       !target &&
-      !state.page?.posts.length &&
-      (confirmedCutoff || unavailable.size)
+      !page?.posts.length &&
+      (latest || confirmedCutoff || unavailable.size)
     )
       return "latest";
-    return readingPosition(
-      visible,
-      !state.page || state.page.newer.kind === "end",
-    );
+    return readingPosition(visible, latest);
   }
 
   async function readChanges() {
