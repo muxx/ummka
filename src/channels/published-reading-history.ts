@@ -7,9 +7,9 @@ import {
   publishedLinkHref,
   publishedLinkTarget,
 } from "./published-link-target.ts";
-import {
-  type PublishedBlock,
-  type PublishedInline,
+import type {
+  PublishedBlock,
+  PublishedInline,
 } from "./published-post-document.ts";
 import type { integrationCardFields } from "./published-post-summary.ts";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
@@ -128,7 +128,11 @@ function cardSignature({
       color?.toLowerCase(),
       introduction,
       body,
-      fields.map((field) => [field.title, field.blocks, field.paired]),
+      fields.map((field) => [
+        field.title.replace(/[ \t\n\r]+/gu, " ").replace(/^ | $/gu, ""),
+        field.blocks,
+        field.paired,
+      ]),
       card.footer?.trim() || null,
       card.image?.url,
       card.thumbnail?.url,

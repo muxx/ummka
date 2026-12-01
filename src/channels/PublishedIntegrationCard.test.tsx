@@ -580,13 +580,22 @@ test.each([false, true])(
               "|Details|",
               "|[Details](ftp://example.test/)|",
             ),
-            fields: [{ ...table.fields[0], short: false }],
+            fields: [{ ...table.fields[0], title: "  Build  ", short: false }],
           },
         ],
         4,
       ),
     );
     expect(publishedOriginLink(row, tableOrigin.link)).toEqual({ link });
+    rerender(
+      fixture(
+        [{ ...table, fields: [{ ...table.fields[0], title: "Release" }] }],
+        5,
+      ),
+    );
+    expect(publishedOriginLink(row, tableOrigin.link)).toEqual({
+      notice: "unmatchedLink",
+    });
     const footer = { ...original, footer: "Nightly" };
     rerender(fixture([footer], 2));
     const withFooter = capturePublishedReadingOrigin(link, {
