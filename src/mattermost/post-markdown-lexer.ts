@@ -62,7 +62,8 @@ class PostTokenizer extends Tokenizer {
       }));
     const rawBody = match[3] ?? "";
     const bodyLength = this.tableBodyLength(rawBody);
-    let end = match[0].length - (rawBody.length - bodyLength);
+    // Marked's full match may include blank lines outside the body capture.
+    let end = header[0].length + bodyLength;
     while (end > 0 && match[0][end - 1] === "\n") end--;
     const body = rawBody
       .slice(0, bodyLength)

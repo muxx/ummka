@@ -166,6 +166,27 @@ test.each([
   ).toBe(expected);
 });
 
+test.each([
+  ["destination", "[r]: https://example.org/@me", "Open", false],
+  ["title", '[r]: https://example.org "Address @me"', "Open", false],
+  ["label", "[r]: https://example.org", "Open @me", true],
+])(
+  "uses only the visible reference %s after a table and before a blank line",
+  (_label, definition, label, expected) => {
+    const text = `| Status |\n| --- |\n| Ready |\n${definition}\n\n[${label}][r]`;
+    const body = { message: text, props: {} };
+    const card = {
+      message: "",
+      props: { attachments: [{ fields: [{ value: text }] }] },
+    };
+    expect(
+      [body, card].map((post) =>
+        hasExplicitGroupMessageMention(post, keys, false),
+      ),
+    ).toEqual([expected, expected]);
+  },
+);
+
 test("the effective mass-mention rule filters only channel-wide keys", () => {
   expect(
     hasExplicitGroupMessageMention({ message: "@ALL", props: {} }, keys, true),
