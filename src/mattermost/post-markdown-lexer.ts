@@ -205,7 +205,7 @@ class NotificationPostTokenizer extends PostTokenizer {
     const text = notificationParagraph.exec(source)?.[1];
     if (!text) return;
     const boundary = this.rules.block.paragraph.exec(source)?.[1];
-    if (boundary && boundary.length < text.length) {
+    if (boundary && boundary.trimEnd().length !== text.trimEnd().length) {
       // A raw marker can belong to a literal HTML or an already active block.
       // Interrupt only at a block that the published document actually starts.
       const published = lexPostMarkdown(source);
@@ -216,8 +216,8 @@ class NotificationPostTokenizer extends PostTokenizer {
       if (
         paragraph?.type === "paragraph" &&
         (next?.type === "code" ||
-          next?.type === "list" ||
-          next?.type === "table")
+          (boundary.length < text.length &&
+            (next?.type === "list" || next?.type === "table")))
       )
         return this.withParagraph(paragraph.raw.replace(/\n+$/u, ""));
     }
@@ -320,6 +320,8 @@ class NotificationPostTokenizer extends PostTokenizer {
     }
     const openingLine = published?.indexOf("\n") ?? -1;
     if (!published || openingLine < 0) return;
+    if (this.rules.block.code.test(source.slice(published.length)))
+      return published;
     // The pinned lexer treats standalone definitions after a tag as Markdown.
     // Inside a quoted or listed part of block HTML, the visible line is literal.
     const opening = this.rules.inline.tag.exec(published.trimStart())?.[0];

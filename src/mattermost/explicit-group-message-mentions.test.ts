@@ -408,6 +408,26 @@ test.each([
     "- Notes\n\n      ~~~text\n      @me\n      ~~~",
     false,
   ],
+  [
+    "indented code following HTML with a list marker",
+    "<div>\n- Example\n\n    @me",
+    false,
+  ],
+  [
+    "visible mention following code after HTML",
+    "<div>\n- Example\n\n    code\n\nHello @me",
+    true,
+  ],
+  [
+    "indented code following an ordered marker inside prose",
+    "Release notes\n2. Follow-up\n\n    @me",
+    false,
+  ],
+  [
+    "visible mention after an ordered marker and indented code",
+    "Release notes\n2. Follow-up\n\n    code\n\nHello @me",
+    true,
+  ],
   ["fence after a tab-separated bullet", "-\tNotes\n~~~\n@me", false],
   ["tab continuation after a blank list line", "- Notes\n\n\t@me", true],
   [
