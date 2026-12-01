@@ -11,6 +11,8 @@ import {
 } from "../../src/mattermost/installation-registry.ts";
 import { openNativeRestConnection } from "../../src/mattermost/native-rest.ts";
 
+import { androidFixtureStep } from "./fixture-step.ts";
+
 const click = (button: HTMLElement) => flushSync(() => fireEvent.click(button));
 
 function checkPixels(label: string, actual: number, expected: number) {
@@ -167,15 +169,18 @@ async function checkBookmarksBack(workspace: HTMLElement) {
 }
 
 export async function checkCollectionWindow(url: string, controlPort: string) {
-  const original = await readInstallationSelection();
+  const original = await androidFixtureStep(
+    "collection-read-selection",
+    readInstallationSelection,
+  );
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host),
     ui = within(host);
   const findPane = async (name: string) =>
     within(await ui.findByRole("complementary", { name }, { timeout: 10000 }));
-  const driver = await openNativeRestConnection(
-    `https://127.0.0.1:${controlPort}`,
+  const driver = await androidFixtureStep("collection-connect-driver", () =>
+    openNativeRestConnection(`https://127.0.0.1:${controlPort}`),
   );
   async function back(step: string) {
     const response = await driver.fetchApi(
@@ -196,7 +201,8 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
       await connection.close();
     }
   }
-  try {
+  const originalText = "Unsent collection window draft";
+  async function checkSaved() {
     await connectInstallation(url);
     flushSync(() => root.render(<App language="en" />));
     const town = await ui.findByText(
@@ -207,7 +213,6 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     const draft = await ui.findByRole<HTMLTextAreaElement>("textbox", {
       name: "Message #Town Square…",
     });
-    const originalText = "Unsent collection window draft";
     flushSync(() =>
       fireEvent.input(draft, { target: { value: originalText } }),
     );
@@ -390,6 +395,9 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
       if (document.activeElement !== trigger)
         throw Error("Saved control did not regain focus");
     });
+    return { draft, trigger };
+  }
+  async function checkInfo(draft: HTMLTextAreaElement) {
     const info = ui.getByRole("button", { name: "Channel info" });
     host.style.width = "1180px";
     const headerMembers = await ui.findByRole("button", {
@@ -644,6 +652,10 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
       },
       { timeout: 10000 },
     );
+    return info;
+  }
+  async function checkPins(info: HTMLElement) {
+    let about = await findPane("About this channel");
     const pinsHeading = (pane: typeof ui) =>
       pane.getByRole("heading", {
         name: "Pinned messages",
@@ -760,6 +772,8 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
       throw Error(
         "The channel opener or unsent draft did not survive both collections",
       );
+  }
+  async function checkMentionsAndActions(trigger: HTMLElement) {
     const mentions = ui.getByRole("button", { name: "Mentions" });
     click(mentions);
     const mentionPane = await findPane("Mentions");
@@ -845,12 +859,27 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     await (await findPane("Saved messages")).findByRole("button", {
       name: /Town fixture message/,
     });
+  }
+  try {
+    const { draft, trigger } = await androidFixtureStep(
+      "collection-saved",
+      checkSaved,
+    );
+    const info = await androidFixtureStep("collection-channel-info", () =>
+      checkInfo(draft),
+    );
+    await androidFixtureStep("collection-pins", () => checkPins(info));
+    await androidFixtureStep("collection-mentions-actions", () =>
+      checkMentionsAndActions(trigger),
+    );
   } finally {
-    await driver.close();
-    flushSync(() => root.unmount());
-    host.remove();
-    if (!original.installations.includes(url)) await forgetInstallation(url);
-    if (original.selected && original.selected !== url)
-      await selectInstallation(original.selected);
+    await androidFixtureStep("collection-cleanup", async () => {
+      await driver.close();
+      flushSync(() => root.unmount());
+      host.remove();
+      if (!original.installations.includes(url)) await forgetInstallation(url);
+      if (original.selected && original.selected !== url)
+        await selectInstallation(original.selected);
+    });
   }
 }
