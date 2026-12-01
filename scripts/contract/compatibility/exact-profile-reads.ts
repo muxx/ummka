@@ -161,14 +161,16 @@ async function checkVisiblePersonObservation(
         profiles: ids.includes(personId) ? { [personId]: cached } : {},
       };
     },
-    refreshVisiblePerson(id, signal) {
-      exactReads++;
-      return readConversationRecipient(
+    async refreshVisiblePerson(id, signal) {
+      // The stock HTTP fixture stands in for the account's SQLite commit.
+      const nameObservation = String(++exactReads + 1);
+      const profile = await readConversationRecipient(
         users,
         { kind: "user-id", id },
         this.readSavedProfiles,
         signal,
       );
+      return profile && { ...profile, nameObservation };
     },
   };
   const open = (id: string) =>
@@ -188,6 +190,7 @@ async function checkVisiblePersonObservation(
   assert.equal(visible.getSnapshot().status, "ready");
   const selected = visible.getSnapshot().value;
   assert.equal(selected?.id, personId);
+  assert.equal(selected.nameObservation, "2");
   assert.equal(selected.updateAt, profile.updateAt);
   assert.equal(selected.firstName, "");
   assert.equal(selected.lastName, "");
