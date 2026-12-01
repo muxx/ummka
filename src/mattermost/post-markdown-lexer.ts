@@ -276,7 +276,10 @@ class NotificationPostTokenizer extends PostTokenizer {
   private notificationDefinition(source: string): Tokens.Def | undefined {
     // Let Marked merge a definition-shaped continuation into the list's text.
     if (this.insideQuote || this.continuesListText()) return;
-    const legacy = notificationDefinitionRule.exec(source);
+    const rule = this.lexer.state.top
+      ? notificationDefinitionRule
+      : notificationBlockRules.def;
+    const legacy = rule.exec(source);
     // The pinned one-line definition keeps unmatched URL punctuation and
     // leaves a quoted title on the following line in visible prose.
     if (legacy) {
@@ -297,8 +300,19 @@ class NotificationPostTokenizer extends PostTokenizer {
 
   private notificationHtml(source: string) {
     const legacy = notificationBlockRules.html.exec(source)?.[0];
-    if (legacy) return legacy;
     const published = this.rules.block.html.exec(source)?.[0];
+    if (legacy) {
+      // A blank line can end the displayed HTML before the legacy closing tag.
+      if (
+        published &&
+        published.length < legacy.length &&
+        lexPostMarkdown(legacy.slice(published.length)).some(
+          (token) => token.type === "code",
+        )
+      )
+        return published;
+      return legacy;
+    }
     const openingLine = published?.indexOf("\n") ?? -1;
     if (!published || openingLine < 0) return;
     // The pinned lexer treats standalone definitions after a tag as Markdown.
