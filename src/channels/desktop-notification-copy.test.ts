@@ -119,6 +119,26 @@ test.each<{
     body: "@author posted a message",
   },
   {
+    caseName: "leading-pipe delimiter without a matching header",
+    message: "One | Two\n| --- | --- |\n| left | right |\nafter",
+    body: "@author: One | Two | --- | --- | | left | right | after",
+  },
+  {
+    caseName: "leading-pipe header with an unprefixed delimiter",
+    message: "| One | Two |\n--- | ---\nleft | right",
+    body: "@author posted a message",
+  },
+  {
+    caseName: "table syntax in an existing paragraph",
+    message: `Deployment status:\n${table}`,
+    body: "@author: Deployment status: One | Two --- | --- left | right",
+  },
+  {
+    caseName: "separate table after a paragraph",
+    message: `Deployment status:\n\n${table}`,
+    body: "@author: Deployment status:",
+  },
+  {
     caseName: "prose immediately after a table",
     message: `${table}\nnext steps`,
     body: "@author: next steps",

@@ -343,6 +343,38 @@ test("keeps authored headings when the delimiter row is shorter, and accepts an 
   });
 });
 
+test("table boundaries leave the surrounding paragraph and GFM blocks intact", () => {
+  const table = "| One | Two |\n| --- | --- |\n| left | right |";
+  const source = [
+    "Deployment status:",
+    table,
+    "- [x] Reviewed",
+    "",
+    "> Short quotation",
+    "",
+    "```text",
+    "release status",
+    "```",
+    "",
+    "https://example.test/release",
+  ].join("\n");
+  expect(doc(source)).toMatchObject([
+    { kind: "paragraph" },
+    { kind: "list", items: [{ taskMarker: "[x]" }] },
+    { kind: "quote" },
+    { kind: "codeBlock", text: "release status" },
+    paragraph({
+      kind: "linkLabel",
+      target: { kind: "web", href: "https://example.test/release" },
+    }),
+  ]);
+  expect(doc(`Deployment status:\n\n${table}\nafter`)).toMatchObject([
+    paragraph(text("Deployment status:")),
+    { kind: "table", rows: [[[text("left")], [text("right")]]] },
+    paragraph(text("after")),
+  ]);
+});
+
 test("distinguishes escaped and structural pipes in a long row without changing following prose", () => {
   const long = "x".repeat(15_000);
   const source = [

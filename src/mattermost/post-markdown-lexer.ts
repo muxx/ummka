@@ -30,10 +30,14 @@ function alignment(delimiter: string): Tokens.TableCell["align"] {
   return delimiter.endsWith(":") ? "right" : null;
 }
 
+const leadingPipe = /^ *\|/u;
+
 class PostTokenizer extends Tokenizer {
   override table(source: string): Tokens.Table | undefined {
     const header = this.rules.other.tableHeader.exec(source);
     if (!header || !this.rules.other.tableDelimiter.test(header[2])) return;
+    const leading = leadingPipe.test(header[2]);
+    if (leading && !leadingPipe.test(header[1])) return;
     const align = cells(header[2]).map(alignment);
     const tokenizeRow = (line: string, header: boolean) =>
       cells(line).map((text, index) => ({
@@ -44,7 +48,7 @@ class PostTokenizer extends Tokenizer {
       }));
     // Both WebApps keep matching lines in the active table, even when a line
     // starts with another Markdown block marker.
-    const rowPattern = /^ *\|/u.test(header[2]) ? /^ *\|/u : /\|/u;
+    const rowPattern = leading ? leadingPipe : /\|/u;
     const rows: Tokens.TableCell[][] = [];
     let end = header[0].length;
     while (end < source.length) {
@@ -67,5 +71,15 @@ class PostTokenizer extends Tokenizer {
 }
 
 export function lexPostMarkdown(message: string) {
-  return Lexer.lex(message, { gfm: true, tokenizer: new PostTokenizer() });
+  const tokenizer = new PostTokenizer();
+  const lexer = new Lexer({ gfm: true, tokenizer });
+  // Mattermost does not start a table inside an already open paragraph.
+  tokenizer.rules = {
+    ...tokenizer.rules,
+    block: {
+      ...tokenizer.rules.block,
+      paragraph: Lexer.rules.block.normal.paragraph,
+    },
+  };
+  return lexer.lex(message);
 }
