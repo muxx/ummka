@@ -1,7 +1,12 @@
 export PATH := $(CURDIR)/.check-tools:$(PATH)
 
-.PHONY: check check-macos check-macos-fullscreen-pointer package-macos check-android check-android-package check-android-http check-contract generate-bindings check-mattermost check-mattermost-10.10.1 check-mattermost-12.1.0
-check: check-macos check-android check-contract check-mattermost
+.PHONY: check check-js check-macos check-macos-fullscreen-pointer package-macos check-android check-android-package check-android-http check-contract generate-bindings check-mattermost check-mattermost-10.10.1 check-mattermost-12.1.0
+check: check-js check-macos check-android check-contract check-mattermost
+
+check-js:
+	npm run lint
+	npm run unused
+	npm test
 
 check-mattermost: check-mattermost-10.10.1 check-mattermost-12.1.0
 
@@ -24,9 +29,6 @@ check-macos-fullscreen-pointer:
 check-macos: .check-tools/installed check-macos-fullscreen-pointer
 	.check-tools/actionlint -shellcheck .check-tools/shellcheck
 	.check-tools/shellcheck scripts/*.sh
-	npm run lint
-	npm run unused
-	npm test
 	TAURI_ENV_PLATFORM=darwin npm exec -- vitest run --environment jsdom src/App.routing.test.tsx src/channels/search-result-navigation.test.tsx
 	npm run tauri -- build --bundles app -- --locked
 	codesign --verify --deep --strict src-tauri/target/release/bundle/macos/Ummka.app
