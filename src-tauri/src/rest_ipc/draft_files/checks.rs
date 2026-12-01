@@ -97,7 +97,7 @@ impl Fixture<'_> {
 #[cfg(target_os = "android")]
 async fn provider(name: &str) -> Result<Arc<SelectedDocument>, DocumentUnavailable> {
     SelectedDocument::from_picker_uri(format!(
-        "content://io.github.muxx.ummka.dev.httpcheck.sourcecheck/draft-{name}"
+        "content://muxx.ummka.httpcheck.sourcecheck/draft-{name}"
     ))
     .await
 }

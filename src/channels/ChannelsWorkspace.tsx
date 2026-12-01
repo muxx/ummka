@@ -1815,18 +1815,37 @@ export function ChannelsWorkspace({
     )
       policy.retry();
   }
-  const error = (kind: string) =>
-    kind === "forbidden"
-      ? text.forbidden
-      : kind === "storage"
-        ? text.storage
-        : kind === "network"
-          ? text.network
-          : null;
-  const directoryIssue = error(status);
-  const policyIssue =
-    error(policy.server.status) ||
-    (policy.userReadFailed ? text.storage : null);
+  const errorKind = (kind: string) =>
+    kind === "unconfirmed"
+      ? "network"
+      : kind === "forbidden" || kind === "storage" || kind === "network"
+        ? kind
+        : null;
+  const error = (kind: string) => {
+    const reason = errorKind(kind);
+    return reason ? text[reason] : null;
+  };
+  const directoryProblem = errorKind(status);
+  const directoryIssue = directoryProblem && text[directoryProblem];
+  const policyStatus = policy.server.status;
+  const policyProblem =
+    policyStatus === "forbidden"
+      ? "forbidden"
+      : policy.userReadFailed
+        ? "storage"
+        : errorKind(policyStatus);
+  const policyIssue = policyProblem && text[policyProblem];
+  const retryBoth =
+    directoryProblem !== null && directoryProblem === policyProblem;
+  function retryDirectory() {
+    directory.retry();
+    if (retryBoth) policy.retry();
+  }
+  const missingPolicy =
+    policyStatus === "ready" || policyStatus === "offline"
+      ? text.noPolicy
+      : text.policy;
+  const policyFeedback = policyIssue ?? (!settings ? missingPolicy : null);
   function hiddenPreference(room: typeof channel | undefined) {
     if (!settings || !room) return false;
     if (room.kind === "G") return !settings.groupShown[room.id];
@@ -2143,13 +2162,7 @@ export function ChannelsWorkspace({
       unavailable:
         directoryIssue ||
         policyIssue ||
-        (!snapshot
-          ? online
-            ? text.loading
-            : text.noCache
-          : online
-            ? text.policy
-            : text.noPolicy),
+        (snapshot ? missingPolicy : online ? text.loading : text.noCache),
     },
     chooseKnownConversation,
     (id, signal, origin) => {
@@ -2251,17 +2264,18 @@ export function ChannelsWorkspace({
           <span className="panel-navigation__label">{directoryTitle}</span>
         </button>
       </div>
-      {directoryIssue && notice(directoryIssue, directory.retry, true)}
+      {directoryIssue && notice(directoryIssue, retryDirectory, true)}
       {status === "offline" && notice(snapshot ? text.offline : text.noCache)}
       {!snapshot &&
         (status === "loading" || status === "refreshing") &&
         notice(text.loading)}
       {snapshot && !snapshot.data.channels.length && notice(text.empty)}
-      {snapshot &&
+      {!retryBoth &&
+        snapshot &&
         snapshot.data.channels.length > 0 &&
-        !settings &&
+        policyFeedback &&
         notice(
-          policyIssue ?? (online ? text.policy : text.noPolicy),
+          policyFeedback,
           policyIssue ? policy.retry : undefined,
           !!policyIssue,
         )}

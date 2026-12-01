@@ -483,7 +483,7 @@ async fn signed_xpc_card_raster() -> Check<()> {
 }
 
 #[cfg(target_os = "android")]
-#[jni::jni_mangle("io.github.muxx.ummka.dev.HttpCheckInstrumentation")]
+#[jni::jni_mangle("muxx.ummka.HttpCheckInstrumentation")]
 pub fn run_card_raster<'local>(
     mut env: jni::EnvUnowned<'local>,
     _: jni::objects::JObject<'local>,

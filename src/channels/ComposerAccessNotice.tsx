@@ -3,11 +3,15 @@ import type { channelComposerAccess } from "./composer-access.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import type { WorkspaceRead } from "./workspace-data.ts";
 
-type Status = WorkspaceRead<unknown>["status"];
+type Status = WorkspaceRead<unknown>["status"] | "unconfirmed";
 function unknownReason(online: boolean, statuses: Status[]) {
   if (statuses.includes("storage")) return "failed";
   if (!online) return "offline";
-  if (statuses.some((s) => s === "forbidden" || s === "network"))
+  if (
+    statuses.some(
+      (s) => s === "forbidden" || s === "network" || s === "unconfirmed",
+    )
+  )
     return "failed";
   if (
     statuses.some(

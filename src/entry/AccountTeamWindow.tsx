@@ -96,6 +96,7 @@ export type TeamWorkspace = {
 type Props = {
   serverUrl: string;
   userId: string;
+  claimPreparedConnection?: () => Promise<Connection>;
   threadReads: ThreadReadCoordination;
   siteName?: string;
   deviceServers?: {
@@ -120,6 +121,9 @@ export function AccountTeamWindow(props: Props) {
     <AccountWindow
       key={JSON.stringify([props.serverUrl, props.userId, attempt])}
       {...props}
+      claimPreparedConnection={
+        attempt === 0 ? props.claimPreparedConnection : undefined
+      }
       retry={() => setAttempt((value) => value + 1)}
     />
   );
@@ -145,6 +149,7 @@ function issueOf(notice: Notice) {
 function AccountWindow({
   serverUrl,
   userId,
+  claimPreparedConnection,
   threadReads,
   siteName,
   deviceServers,
@@ -329,7 +334,9 @@ function AccountWindow({
     };
     async function load() {
       try {
-        acquired = await openAccountRestConnection(serverUrl, userId);
+        acquired = await (claimPreparedConnection
+          ? claimPreparedConnection()
+          : openAccountRestConnection(serverUrl, userId));
         if (signal.aborted) {
           await acquired.close();
           return;
@@ -455,7 +462,14 @@ function AccountWindow({
       connection.current = null;
       if (acquired) void acquired.close().catch(() => {});
     };
-  }, [serverUrl, userId, read, threadReads, bookmarkWrites]);
+  }, [
+    serverUrl,
+    userId,
+    claimPreparedConnection,
+    read,
+    threadReads,
+    bookmarkWrites,
+  ]);
 
   async function runExit(
     mode: "server" | "device",

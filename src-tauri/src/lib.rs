@@ -42,7 +42,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
     let builder = builder.plugin(
         tauri::plugin::Builder::<R>::new("clipboard-policy")
             .setup(|_, api| {
-                api.register_android_plugin("io.github.muxx.ummka.dev", "ClipboardPolicyPlugin")?;
+                api.register_android_plugin("muxx.ummka", "ClipboardPolicyPlugin")?;
                 Ok(())
             })
             .build(),
