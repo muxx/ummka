@@ -394,8 +394,8 @@ export async function launchWebview(
   const idleBudget = 65_000;
   const viewerRun = expected === "viewer-started";
   const tracksProgress = viewerRun || expected === "browser-checked";
-  // Account requests and the Browser/viewer use one PID but have independent
-  // budgets. The recipient check is the last signed check before Browser.
+  // The channel scenarios, remaining signed account checks and Browser/viewer
+  // share a PID. Each phase gets its own absolute deadline.
   const phaseBudget = viewerRun ? 180_000 : 240_000;
   let phaseDeadline = launched + phaseBudget;
   let deadline = launched + idleBudget;
@@ -462,6 +462,16 @@ export async function launchWebview(
       )
         continue;
       seenStages.add(latest);
+      if (
+        viewerRun &&
+        !browserStarted &&
+        latest === "completed open-channel-events-typing"
+      ) {
+        phaseDeadline = now + phaseBudget;
+        console.log(
+          `Android WebView process ${pid}: channel events completed, remaining signed checks begin after ${now - launched} ms.`,
+        );
+      }
       if (viewerRun && latest === "completed recipient-window") {
         browserStarted = true;
         phaseDeadline = now + phaseBudget;
