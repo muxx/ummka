@@ -115,6 +115,7 @@ fn cached_point_observations_share_page_order_and_respect_owner_and_removal()
         ai_attribution: Some(AiAttribution::None),
         cards: None,
         acknowledgements: None,
+        reminder_target: None,
     };
     let source = || AiAttribution::Source {
         user_id: BOB.into(),
