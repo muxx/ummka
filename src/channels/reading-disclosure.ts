@@ -1,7 +1,9 @@
 import {
+  createContext,
   type KeyboardEvent,
   type MouseEvent,
   type RefObject,
+  useContext,
   useLayoutEffect,
   useRef,
 } from "react";
@@ -10,6 +12,26 @@ import "./reading-disclosure.css";
 export const disclosureControls =
   "a[href], button, input, select, textarea, [tabindex]";
 
+export type DisclosurePosition = {
+  pane: HTMLElement;
+  anchor: HTMLElement;
+  top: number;
+};
+
+export function restoreDisclosurePosition(place: DisclosurePosition) {
+  if (place.pane.contains(place.anchor))
+    place.pane.scrollTop +=
+      place.anchor.getBoundingClientRect().top - place.top;
+}
+
+export type TimelineLayoutScroll = {
+  disclosure(place: DisclosurePosition): void;
+};
+
+export const TimelineLayoutScrollOwner = createContext<
+  TimelineLayoutScroll | undefined
+>(undefined);
+
 export function useDisclosureTransition(
   expanded: boolean,
   viewport: RefObject<HTMLElement | null>,
@@ -17,22 +39,20 @@ export function useDisclosureTransition(
   clipped: string,
   setExpanded: (expanded: boolean) => void,
 ) {
+  const restore =
+    useContext(TimelineLayoutScrollOwner)?.disclosure ??
+    restoreDisclosurePosition;
   const next = useRef<HTMLElement | undefined>(undefined);
-  const position = useRef<{
-    pane: HTMLElement;
-    anchor: HTMLElement;
-    top: number;
-    expanded: boolean;
-  } | null>(null);
+  const position = useRef<(DisclosurePosition & { expanded: boolean }) | null>(
+    null,
+  );
 
   useLayoutEffect(() => {
     const place = position.current;
     if (place?.expanded !== expanded) return;
     position.current = null;
-    if (place.pane.contains(place.anchor))
-      place.pane.scrollTop +=
-        place.anchor.getBoundingClientRect().top - place.top;
-  }, [expanded]);
+    restore(place);
+  }, [expanded, restore]);
 
   return {
     onClick(event: MouseEvent<HTMLButtonElement>) {

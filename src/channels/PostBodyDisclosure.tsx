@@ -1,5 +1,6 @@
 import {
   type ReactNode,
+  useContext,
   useEffectEvent,
   useId,
   useLayoutEffect,
@@ -9,7 +10,10 @@ import {
 import { isAndroid } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
+  type DisclosurePosition,
   disclosureControls,
+  restoreDisclosurePosition,
+  TimelineLayoutScrollOwner,
   useDisclosureTransition,
 } from "./reading-disclosure.ts";
 import { measureTimeline } from "./timeline-viewport.ts";
@@ -54,18 +58,41 @@ function focusDisclosureAction(button: HTMLButtonElement | null | undefined) {
     button.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-export function restorePostBodyFocus(control: HTMLElement) {
-  if (control.closest(`[${clippedControl}], [data-card-disclosure-clipped]`)) {
-    focusDisclosureAction(
-      control
+// A native dialog may scroll the timeline back to its original opener while
+// closing. Capture the visible return control before the browser restores focus.
+export function capturePostBodyFocus(control: HTMLElement) {
+  const clipped = control.closest(
+    `[${clippedControl}], [data-card-disclosure-clipped]`,
+  );
+  const target = clipped
+    ? control
         .closest("[data-published-disclosure]")
-        ?.querySelector<HTMLButtonElement>(
-          "[data-published-disclosure-action]",
-        ),
-    );
-  } else if (!control.closest("[inert], [hidden]")) {
-    control.focus({ preventScroll: true });
-  }
+        ?.querySelector<HTMLButtonElement>("[data-published-disclosure-action]")
+    : control;
+  const pane = target?.closest<HTMLElement>(".timeline-scroll");
+  const rect = target?.getBoundingClientRect();
+  const bounds = pane?.getBoundingClientRect();
+  const place =
+    target &&
+    pane &&
+    rect &&
+    bounds &&
+    rect.height > 0 &&
+    rect.top >= Math.max(0, bounds.top) &&
+    rect.bottom <= Math.min(window.innerHeight, bounds.bottom)
+      ? { pane, anchor: target, top: rect.top }
+      : undefined;
+  return () => {
+    if (!target?.isConnected || target.closest("[inert], [hidden]")) return;
+    if (place) {
+      target.focus({ preventScroll: true });
+      restoreDisclosurePosition(place);
+    } else if (clipped && target instanceof HTMLButtonElement) {
+      focusDisclosureAction(target);
+    } else {
+      target.focus({ preventScroll: true });
+    }
+  };
 }
 
 function keepAuthoredInert(changes: MutationRecord[]) {
@@ -120,16 +147,14 @@ export function PostBodyDisclosure({
   const body = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const contentChanges = useRef<MutationObserver | null>(null);
-  const position = useRef<{
-    pane: HTMLElement;
-    anchor: HTMLElement;
-    top: number;
-  } | null>(null);
+  const position = useRef<DisclosurePosition | null>(null);
+  const owner = useContext(TimelineLayoutScrollOwner);
   const [expanded, setExpanded] = useState(false);
   const [measured, setMeasured] = useState(() => ({
     limit: heightLimit(),
     overflow: false,
   }));
+  const lastMeasurement = useRef(measured);
   const folded = measured.overflow && !expanded;
   const clippingHeight = folded ? measured.limit : null;
 
@@ -150,12 +175,22 @@ export function PostBodyDisclosure({
     if (!width) return;
     const limit = heightLimit();
     const overflow = height > limit;
-    if (measured.overflow === overflow && measured.limit === limit) {
+    const previous = lastMeasurement.current;
+    if (previous.overflow === overflow && previous.limit === limit) {
       reconcileClippedControls();
       return;
     }
-    if (viewport.current) position.current ??= readingAnchor(viewport.current);
-    setMeasured({ overflow, limit });
+    if (measured.overflow === overflow && measured.limit === limit) {
+      // The pending disclosure change and its scroll correction were superseded.
+      position.current = null;
+      reconcileClippedControls();
+    } else if (!owner && viewport.current) {
+      position.current ??= readingAnchor(viewport.current);
+    }
+    // A second observation can arrive before React commits the first one.
+    const next = { overflow, limit };
+    lastMeasurement.current = next;
+    setMeasured(next);
   });
 
   useLayoutEffect(() => {
@@ -212,11 +247,7 @@ export function PostBodyDisclosure({
   useLayoutEffect(() => {
     const place = position.current;
     position.current = null;
-    if (place?.pane.contains(place.anchor)) {
-      // Opening preserves the visible text. Closing keeps the action in view.
-      place.pane.scrollTop +=
-        place.anchor.getBoundingClientRect().top - place.top;
-    }
+    if (place) restoreDisclosurePosition(place);
   });
   const transition = useDisclosureTransition(
     expanded,

@@ -1270,6 +1270,9 @@ test.each([
         observe(target: Element) {
           fits.set(target, this.fit);
         }
+        unobserve(target: Element) {
+          fits.delete(target);
+        }
         disconnect() {}
       },
     );

@@ -25,6 +25,11 @@ import {
 } from "./LiveUnread.tsx";
 import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
 import { showPostArrival } from "./post-arrival.ts";
+import {
+  restoreDisclosurePosition,
+  type TimelineLayoutScroll,
+  TimelineLayoutScrollOwner,
+} from "./reading-disclosure.ts";
 import { TimelineDays } from "./TimelineDays.tsx";
 import {
   type TimelineAuthor,
@@ -129,8 +134,15 @@ type ScrollProps = {
   unread?: LiveUnread;
   jump?: ReactNode;
 };
-type ScrollSnapshot = {
+type ReadingFragment = {
+  row: HTMLElement;
+  parts: { node: HTMLElement; offset: number }[];
+};
+type ReadingSnapshot = {
   place: TimelinePlace | null;
+  fragment?: ReadingFragment;
+};
+type ScrollSnapshot = ReadingSnapshot & {
   edge?: TimelineDirection;
 };
 
@@ -139,6 +151,7 @@ class TimelineScroller extends Component<ScrollProps> {
   private readonly postTouch = createTimelinePostTouch();
   private readonly frame = createRef<HTMLDivElement>();
   private resize?: ResizeObserver;
+  private observedContent = new Set<Element>();
   private clearArrival?: () => void;
   cancelArrival() {
     this.clearArrival?.();
@@ -171,9 +184,11 @@ class TimelineScroller extends Component<ScrollProps> {
     return true;
   }
   private restoredRequest?: number;
-  private hiddenPlace: TimelinePlace | null | undefined = null;
+  private hiddenPlace: ReadingSnapshot | undefined = { place: null };
   private lastCorrection?: TimelineScrollCorrection;
   private followedEndAt?: number;
+  private fittedViewport?: { width: number; height: number };
+  private readingPlace?: ReadingSnapshot & { top: number };
 
   componentDidMount() {
     const pane = this.pane.current;
@@ -183,29 +198,211 @@ class TimelineScroller extends Component<ScrollProps> {
     const size = frame.getBoundingClientRect();
     this.fitPane(pane, size);
     if (this.restoredRequest === undefined) pane.scrollTop = pane.scrollHeight;
+    this.rememberReading(pane);
     this.observeUnread();
-    this.resize = new ResizeObserver(([entry]) => {
-      if (!this.pane.current || !entry) return;
-      this.fitPane(pane, entry.contentRect);
+    this.resize = new ResizeObserver((entries) => {
+      if (!this.pane.current) return;
+      const view = entries.find((entry) => entry.target === frame);
+      if (view) this.fitPane(pane, view.contentRect);
+      else if (
+        entries.some((entry) => entry.target === document.documentElement)
+      )
+        this.fitPane(pane, frame.getBoundingClientRect());
+      if (entries.some((entry) => this.observedContent.has(entry.target)))
+        this.restoreContentLayout(pane);
+      this.rememberReading(pane);
       this.observeUnread();
     });
     this.resize.observe(frame);
+    this.resize.observe(document.documentElement);
+    this.watchContent(pane);
   }
 
-  // Keep the old line wrapping until the reading position has been measured.
-  // The outer frame gets its bounds from layout; only its observer sizes the scroller.
+  private watchContent(pane: HTMLElement) {
+    const resize = this.resize;
+    if (!resize) return;
+    // Two cards can change height while the entire row retains its size.
+    const content = new Set<Element>([
+      ...pane.children,
+      ...pane.querySelectorAll(
+        ":scope > .timeline-day-group > article, :scope > .timeline-day-group > article [data-published-card]",
+      ),
+    ]);
+    for (const old of this.observedContent)
+      if (!content.has(old)) resize.unobserve(old);
+    for (const item of content)
+      if (!this.observedContent.has(item)) resize.observe(item);
+    this.observedContent = content;
+  }
+
+  private viewportChanged() {
+    return (
+      this.fittedViewport?.width !== window.innerWidth ||
+      this.fittedViewport.height !== window.innerHeight
+    );
+  }
+
+  private restoreContentLayout(pane: HTMLElement) {
+    const reading = this.readingPlace;
+    const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
+    if (
+      !reading ||
+      !pane.clientHeight ||
+      pane.scrollTop !== Math.min(reading.top, end)
+    )
+      return;
+    // Measure after restoring the last rendered position. A card or message
+    // can change height in a commit after the viewport already reached its size.
+    if (
+      reading.place?.anchors.length ||
+      (!reading.place &&
+        end - pane.scrollTop > 2 &&
+        this.props.page?.newer.kind === "end" &&
+        !this.props.historical &&
+        !edgeLoading(this.props.edgeReads))
+    )
+      this.restore(pane, reading.place, reading.fragment);
+  }
+
+  private readonly layoutScroll: TimelineLayoutScroll = {
+    disclosure: (place) => {
+      const pane = this.pane.current;
+      if (place.pane !== pane) return;
+      restoreDisclosurePosition(place);
+      this.lastCorrection = undefined;
+      this.followedEndAt = undefined;
+      // The requested message becomes the reading position even when scrollTop stays put.
+      this.readingPlace = this.measureReading(pane);
+    },
+  };
+
+  private readingFragment(pane: HTMLElement, place: TimelinePlace | null) {
+    const first = place?.anchors[0];
+    if (!first?.published || first.offset > 0) return;
+    const row = pane.querySelector<HTMLElement>(
+      `[data-post-id="${CSS.escape(first.id)}"]`,
+    );
+    if (!row) return;
+    const cards = row.querySelector(
+      ":scope > .timeline-post-body > .published-post-cards",
+    );
+    const firstCard = cards?.querySelector("[data-published-card]");
+    const { top, bottom } = pane.getBoundingClientRect();
+    // Before the first card, keep the post's own reading position.
+    if (!cards || !firstCard || firstCard.getBoundingClientRect().top > top)
+      return;
+    const parts: ReadingFragment["parts"] = [];
+    const includeVisible = (node: Element) => {
+      if (!(node instanceof HTMLElement)) return;
+      const bounds = node.getBoundingClientRect();
+      if (
+        bounds.height &&
+        bounds.bottom > top &&
+        bounds.top < bottom &&
+        getComputedStyle(node).visibility === "visible"
+      )
+        parts.push({ node, offset: bounds.top - top });
+    };
+    for (const child of cards.querySelectorAll(
+      ":scope > [data-published-card-origin] > *",
+    )) {
+      if (child.hasAttribute("data-published-card")) {
+        const bounds = child.getBoundingClientRect();
+        if (bounds.bottom <= top || bounds.top >= bottom) continue;
+        const start = parts.length;
+        for (const part of child.querySelectorAll(
+          "[data-published-card-part], [data-published-disclosure-action]",
+        ))
+          includeVisible(part);
+        // A floating thumbnail spans several lines. At the reading line,
+        // restore the adjacent text before falling back to the image.
+        const thumbnail = parts.findIndex(
+          ({ node, offset }, i) =>
+            i >= start &&
+            node.dataset.publishedCardPart === "thumbnail" &&
+            offset <= 0,
+        );
+        if (thumbnail >= 0) {
+          const adjacent = parts.findIndex(
+            ({ offset }, i) => i > thumbnail && offset <= 0,
+          );
+          if (adjacent > thumbnail)
+            parts.splice(adjacent, 0, ...parts.splice(thumbnail, 1));
+        }
+      } else includeVisible(child);
+    }
+    // Attachments, reactions and any other sections following the cards
+    // participate in the same row's reading position.
+    for (
+      let next = cards.nextElementSibling;
+      next;
+      next = next.nextElementSibling
+    )
+      includeVisible(next);
+    if (parts.length) return { row, parts };
+  }
+
+  private measureReading(
+    pane: HTMLElement,
+    historical = this.props.historical || edgeLoading(this.props.edgeReads),
+  ) {
+    const place = this.place(pane, historical);
+    return {
+      top: pane.scrollTop,
+      place,
+      fragment: this.readingFragment(pane, place),
+    };
+  }
+
+  private rememberReading(pane: HTMLElement) {
+    if (!pane.clientHeight || this.viewportChanged()) return;
+    if (
+      this.lastCorrection?.clamped &&
+      this.lastCorrection.top === pane.scrollTop &&
+      this.readingPlace?.place
+    ) {
+      this.readingPlace.top = pane.scrollTop;
+      return;
+    }
+    this.readingPlace = this.measureReading(pane);
+  }
+
+  private beforeLayout(pane: HTMLElement, historical: boolean) {
+    const saved = this.readingPlace;
+    // Responsive rows can already have reflowed at the old pane width.
+    if (saved && (this.viewportChanged() || this.lastCorrection?.clamped)) {
+      const limit = Math.max(0, pane.scrollHeight - pane.clientHeight);
+      if (
+        (!historical || saved.place) &&
+        (pane.scrollTop === saved.top ||
+          pane.scrollTop === Math.min(saved.top, limit))
+      )
+        return saved;
+    }
+    return this.measureReading(pane, historical);
+  }
+
   private fitPane(pane: HTMLElement, { width, height }: DOMRectReadOnly) {
     if (!width || !height) return;
     const inline = `${width}px`;
     const block = `${height}px`;
-    if (pane.style.width === inline && pane.style.height === block) return;
-    const place = this.place(
+    if (
+      pane.style.width === inline &&
+      pane.style.height === block &&
+      !this.viewportChanged()
+    )
+      return;
+    const reading = this.beforeLayout(
       pane,
       this.props.historical || edgeLoading(this.props.edgeReads),
     );
     pane.style.width = inline;
     pane.style.height = block;
-    this.restore(pane, place);
+    this.fittedViewport = {
+      width: window.innerWidth,
+      height: window.innerHeight,
+    };
+    this.restore(pane, reading.place, reading.fragment);
   }
 
   componentWillUnmount() {
@@ -214,7 +411,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (this.props.viewport) this.props.viewport.current = null;
   }
 
-  // Measure the previous DOM immediately before React replaces it. Scrolling itself needs no listener.
+  // Measure the previous DOM immediately before React replaces it.
   getSnapshotBeforeUpdate(previous: ScrollProps): ScrollSnapshot | "hidden" {
     const pane = this.pane.current;
     if (!pane || previous.channelId !== this.props.channelId)
@@ -226,7 +423,7 @@ class TimelineScroller extends Component<ScrollProps> {
         ? focused.dataset.channelEdge
         : undefined;
     return {
-      place: this.place(
+      ...this.beforeLayout(
         pane,
         previous.historical ||
           edgeLoading(previous.edgeReads) ||
@@ -259,21 +456,29 @@ class TimelineScroller extends Component<ScrollProps> {
     snapshot: ScrollSnapshot | "hidden",
   ) {
     const pane = this.pane.current;
+    if (previous.channelId !== this.props.channelId)
+      this.readingPlace = undefined;
     if (previous.viewport !== this.props.viewport) {
       if (previous.viewport) previous.viewport.current = null;
       if (this.props.viewport) this.props.viewport.current = pane;
     }
     if (!pane) return;
+    this.watchContent(pane);
     if (!pane.clientHeight) {
       // The compact frame hides the channel while its thread or navigation is visible.
-      if (snapshot !== "hidden") this.hiddenPlace = snapshot.place;
+      if (snapshot !== "hidden") this.hiddenPlace = snapshot;
       return;
     }
-    const place = snapshot === "hidden" ? this.hiddenPlace : snapshot.place;
+    const reading = snapshot === "hidden" ? this.hiddenPlace : snapshot;
     this.hiddenPlace = undefined;
-    if (place !== undefined) this.restore(pane, place);
+    if (reading) {
+      this.restore(pane, reading.place, reading.fragment);
+      if (this.viewportChanged())
+        this.readingPlace = { ...reading, top: pane.scrollTop };
+    }
     if (snapshot !== "hidden" && snapshot.edge)
       this.restoreEdgeFocus(pane, snapshot.edge, previous);
+    this.rememberReading(pane);
     this.observeUnread();
   }
 
@@ -324,12 +529,17 @@ class TimelineScroller extends Component<ScrollProps> {
     (row || pane).focus({ preventScroll: true });
   }
 
-  private restore(pane: HTMLElement, place: TimelinePlace | null) {
+  private restore(
+    pane: HTMLElement,
+    place: TimelinePlace | null,
+    fragment?: ReadingFragment,
+  ) {
     const restored = this.props.restoredPosition;
     const returning = restored && restored.requestId !== this.restoredRequest;
     if (returning) {
       this.restoredRequest = restored.requestId;
       place = restored.place;
+      fragment = undefined;
     }
     const correction = this.lastCorrection;
     this.lastCorrection = undefined;
@@ -340,21 +550,36 @@ class TimelineScroller extends Component<ScrollProps> {
       return;
     }
     this.followedEndAt = undefined;
+    let reading: ReadingFragment["parts"][number] | undefined;
+    let originalRow: ReadingFragment["parts"][number] | undefined;
     for (const anchor of place.anchors) {
       const row = pane.querySelector<HTMLElement>(
         `[data-post-id="${CSS.escape(anchor.id)}"],[data-local-id="${CSS.escape(anchor.id)}"]`,
       );
-      if (row) {
-        this.lastCorrection = restoreTimelineAnchor(
-          pane,
-          row,
-          { top: place.top, offset: anchor.offset },
-          correction,
-        );
-        return;
+      if (!row) continue;
+      if (fragment?.row !== row) {
+        reading = { node: row, offset: anchor.offset };
+        break;
       }
+      reading = fragment.parts.find(
+        ({ node, offset }) =>
+          row.contains(node) &&
+          node.getBoundingClientRect().height > Math.max(0, -offset) &&
+          getComputedStyle(node).visibility === "visible",
+      );
+      if (reading) break;
+      // When the visible fragment is gone, preserve the next visible post.
+      originalRow = { node: row, offset: anchor.offset };
     }
-    pane.scrollTop = place.top;
+    reading ??= originalRow;
+    if (reading) {
+      this.lastCorrection = restoreTimelineAnchor(
+        pane,
+        reading.node,
+        { top: place.top, offset: reading.offset },
+        correction,
+      );
+    } else pane.scrollTop = place.top;
   }
 
   render() {
@@ -372,10 +597,26 @@ class TimelineScroller extends Component<ScrollProps> {
           // biome-ignore lint/a11y/noNoninteractiveTabindex: This scrollable region is a keyboard target for Page and arrow keys.
           tabIndex={0}
           ref={this.pane}
-          onScroll={this.observeUnread}
+          onScroll={() => {
+            const pane = this.pane.current;
+            if (!pane) return;
+            const top = pane.scrollTop;
+            const previous = this.readingPlace?.top;
+            // WebKit can deliver the scroll from a shrinking range before its resize notification.
+            if (
+              previous !== undefined &&
+              top < previous &&
+              top === Math.max(0, pane.scrollHeight - pane.clientHeight)
+            )
+              return;
+            if (previous !== top) this.rememberReading(pane);
+            this.observeUnread();
+          }}
           aria-label={this.props.label}
         >
-          {this.props.children}
+          <TimelineLayoutScrollOwner value={this.layoutScroll}>
+            {this.props.children}
+          </TimelineLayoutScrollOwner>
         </section>
         {this.props.jump}
       </div>

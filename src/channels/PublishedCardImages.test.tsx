@@ -4,14 +4,18 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
+import type { LocalPost } from "../mattermost/local-history.ts";
+import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { CardImageConnection } from "./PublishedCardImages.tsx";
 import { PublishedPostCards } from "./PublishedPostBody.tsx";
 
 const observers = new Set<(visible: boolean) => void>();
+const layoutObservers = new Map<Element, ResizeObserverCallback>();
 const painted = vi.fn();
 const channelId = "c".repeat(26);
 const id = "p".repeat(26);
@@ -34,7 +38,13 @@ beforeEach(() => {
   vi.stubGlobal(
     "ResizeObserver",
     class {
-      observe() {}
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(element: Element) {
+        layoutObservers.set(element, this.callback);
+      }
+      unobserve(element: Element) {
+        layoutObservers.delete(element);
+      }
       disconnect() {}
     },
   );
@@ -69,6 +79,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   observers.clear();
+  layoutObservers.clear();
   painted.mockReset();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -78,6 +89,14 @@ function show(visible: boolean) {
   act(() => {
     for (const observe of observers) observe(visible);
   });
+}
+
+function cardReflow(card: Element) {
+  const layout = layoutObservers.get(card);
+  if (!layout) throw Error("Missing observer for the published card");
+  act(() =>
+    layout([{ target: card }] as ResizeObserverEntry[], {} as ResizeObserver),
+  );
 }
 
 type Connection = NonNullable<
@@ -96,6 +115,313 @@ function view(connection: Connection, cards: IntegrationCard[]) {
     </CardImageConnection>
   );
 }
+
+function timeline(
+  connection: Connection,
+  cards: IntegrationCard[],
+  {
+    showNextPost,
+    attachments,
+  }: {
+    showNextPost?: boolean;
+    attachments?: LocalPost["attachments"];
+  } = {},
+) {
+  const integrationPost = {
+    ...post,
+    userId: "author",
+    createAt: 400,
+    editAt: 0,
+    type: "",
+    rootId: null,
+    message: "Earlier integration",
+    messageSource: null,
+    hashtags: "",
+    isPinned: false,
+    cards,
+    attachments,
+  };
+  const followingPost = {
+    ...integrationPost,
+    id: "f".repeat(26),
+    createAt: 401,
+    updateAt: 401,
+    message: "Following message",
+    cards: [],
+  };
+  return (
+    <CardImageConnection value={{ connection, modal() {} }}>
+      <ChannelTimeline
+        channelId={channelId}
+        page={{
+          posts: showNextPost
+            ? [followingPost, integrationPost]
+            : [integrationPost],
+          older: { kind: "end" },
+          newer: { kind: "end" },
+          firstInaccessiblePostTime: 0,
+        }}
+        locale="en"
+        timeZone="UTC"
+        offline={false}
+        author={() => ({ name: "Build" })}
+      />
+    </CardImageConnection>
+  );
+}
+
+test("removing an image above the live viewport does not pull the reader off the end", async () => {
+  let remove!: (value: null) => void;
+  const delayed = new Promise<null>((resolve) => {
+    remove = resolve;
+  });
+  const readFrame = vi.fn().mockReturnValue(delayed);
+  const connection = {
+    openCardImageView: vi.fn().mockResolvedValue({ readFrame, close: vi.fn() }),
+  };
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.matches(".published-card-image"))
+        return new DOMRect(0, -340, 640, 320);
+      if (this.matches("article")) return new DOMRect(0, -400, 640, 450);
+      return new DOMRect(0, 0, 680, 400);
+    },
+  );
+  const { container } = render(
+    timeline(connection, [{ ...picture("Report"), footer: "Visible footer" }]),
+  );
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  const placeholder = () => container.querySelector(".published-card-image");
+  const height = () => (placeholder() ? 1500 : 1172);
+  let scroll = 1100;
+  Object.defineProperties(pane, {
+    clientHeight: { value: 400 },
+    scrollHeight: { get: height },
+    scrollTop: {
+      get: () => (scroll = Math.min(scroll, height() - 400)),
+      set: (value: number) => {
+        scroll = Math.max(0, Math.min(value, height() - 400));
+      },
+    },
+  });
+  fireEvent.scroll(pane);
+  show(true);
+  await waitFor(() => expect(readFrame).toHaveBeenCalledTimes(1));
+  expect(pane.scrollTop).toBe(1100);
+  await act(async () => remove(null));
+  expect(placeholder()).toBeNull();
+  expect(pane.scrollTop).toBe(772);
+});
+
+test.each([
+  {
+    scene: "one image above reading and one below",
+    firstTop: -340,
+    delta: 328,
+    precedingDelta: 0,
+  },
+  {
+    scene: "both images above reading",
+    firstTop: -740,
+    delta: 656,
+    precedingDelta: 0,
+  },
+  {
+    scene: "the reading line between the cards",
+    firstTop: -405,
+    delta: 328,
+    precedingDelta: 0,
+    gap: true,
+  },
+  {
+    scene: "the reading line above both cards",
+    firstTop: 5,
+    delta: 0,
+    precedingDelta: 0,
+    gap: true,
+  },
+  {
+    scene: "the lower image still visible at the reading line",
+    firstTop: -450,
+    delta: 328,
+    precedingDelta: 0,
+    keepLower: true,
+  },
+  {
+    scene: "the image at the reading line disappears",
+    firstTop: -450,
+    delta: 656,
+    precedingDelta: 0,
+  },
+  {
+    scene: "the lower thumbnail stays at the reading line",
+    firstTop: -450,
+    delta: 328,
+    precedingDelta: 0,
+    thumbnail: true,
+  },
+  {
+    scene: "all visible parts disappear before the next visible post",
+    firstTop: -510,
+    delta: 656,
+    precedingDelta: 0,
+    nextPost: true,
+  },
+  {
+    scene: "an earlier post also shrinks",
+    firstTop: -340,
+    delta: 388,
+    precedingDelta: 60,
+  },
+  {
+    scene: "the browser reports its clamp before resize",
+    firstTop: -340,
+    delta: 328,
+    precedingDelta: 0,
+    clamped: true,
+  },
+  {
+    scene: "the reader moves during the commit",
+    firstTop: -340,
+    delta: -70,
+    precedingDelta: 0,
+    manualMove: true,
+  },
+])(
+  "preserves reading across image removals with $scene",
+  async ({
+    firstTop,
+    delta,
+    precedingDelta,
+    clamped,
+    manualMove,
+    gap,
+    keepLower,
+    thumbnail,
+    nextPost,
+  }) => {
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    const replies: ((value: null) => void)[] = [];
+    const readFrame = vi.fn(
+      () => new Promise<null>((resolve) => replies.push(resolve)),
+    );
+    const connection = {
+      openCardImageView: vi
+        .fn()
+        .mockResolvedValue({ readFrame, close: vi.fn() }),
+    };
+    let container: HTMLElement | undefined;
+    const initialImageCount = thumbnail ? 1 : 2;
+    const numberOfImages = () =>
+      container?.querySelectorAll(".published-card-image").length ??
+      initialImageCount;
+    const removed = (card: Element) =>
+      !card.querySelector(".published-card-image,.published-card-thumbnail");
+    const shrinkage = () => (initialImageCount - numberOfImages()) * 328;
+    const start = 1100;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (this.matches(".timeline-scroll"))
+          return new DOMRect(0, 0, 680, 400);
+        const topNow = container?.querySelector(".timeline-scroll")?.scrollTop;
+        const scrolled = (topNow ?? start) - start;
+        const earlier = numberOfImages() === 0 ? precedingDelta : 0;
+        if (this.tagName === "ARTICLE") {
+          if (this.dataset.postId !== id)
+            return new DOMRect(0, 245 - scrolled - shrinkage(), 640, 50);
+          return new DOMRect(
+            0,
+            -760 - scrolled - earlier,
+            640,
+            (nextPost ? 1000 : 1260) - shrinkage(),
+          );
+        }
+        const card = this.closest("[data-published-card]");
+        const previous = container?.querySelector('[data-published-card="0"]');
+        const second = card?.getAttribute("data-published-card") === "1";
+        const top =
+          firstTop -
+          scrolled -
+          earlier +
+          (second
+            ? 400 + (gap ? 10 : 0) - (previous && removed(previous) ? 328 : 0)
+            : 0);
+        if (card && this === card)
+          return new DOMRect(0, top, 640, removed(card) ? 72 : 400);
+        if (card && this.matches('[data-published-card-part="title"]'))
+          return new DOMRect(0, top + (gap ? 4 : -21), 640, 20);
+        if (
+          nextPost &&
+          card &&
+          this.matches('[data-published-card-part="body"]')
+        )
+          return new DOMRect(0, top - 24, 640, 24);
+        if (this.matches(".published-card-image"))
+          return new DOMRect(0, top, 640, 320);
+        if (this.matches(".published-card-thumbnail"))
+          return new DOMRect(0, top, 72, 72);
+        if (card && this.matches(".published-card-footer"))
+          return new DOMRect(0, top + (removed(card) ? 0 : 328), 640, 18);
+        return new DOMRect(0, 0, 680, 400);
+      },
+    );
+    const upper = {
+      ...picture("Upper"),
+      footer: nextPost ? undefined : "Upper footer",
+    };
+    const lower = thumbnail
+      ? { fields: [], thumbnail: { url: "https://example.invalid/thumb.png" } }
+      : { ...picture("Lower"), footer: nextPost ? undefined : "Lower footer" };
+    container = render(
+      timeline(connection, [upper, lower], { showNextPost: nextPost }),
+    ).container;
+    const pane = within(container).getByRole("region", {
+      name: "Channel messages",
+    });
+    const height = () => (clamped ? 2141 : 2700) - shrinkage();
+    let scroll = start;
+    Object.defineProperties(pane, {
+      clientHeight: { value: 400 },
+      scrollHeight: { get: height },
+      scrollTop: {
+        get: () => (scroll = Math.min(scroll, height() - 400)),
+        set: (value: number) => {
+          scroll = Math.min(value, height() - 400);
+        },
+      },
+    });
+    fireEvent.scroll(pane);
+    show(true);
+    await waitFor(() => expect(readFrame).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      for (const answer of keepLower || thumbnail
+        ? replies.slice(0, 1)
+        : replies.reverse())
+        answer(null);
+    });
+    expect(numberOfImages()).toBe(keepLower ? 1 : 0);
+    if (keepLower)
+      expect(
+        container.querySelector(
+          '[data-published-card="1"] .published-card-image',
+        ),
+      ).not.toBeNull();
+    if (clamped) {
+      expect(pane.scrollTop).toBeLessThan(start);
+      fireEvent.scroll(pane);
+    }
+    if (manualMove) {
+      pane.scrollTop = start + 70;
+      fireEvent.scroll(pane);
+    }
+    const first = container.querySelector("[data-published-card]");
+    if (!first) throw Error("Missing integration card");
+    cardReflow(first);
+    expect(pane.scrollTop).toBe(start - delta);
+    cardReflow(first);
+    expect(pane.scrollTop).toBe(start - delta);
+  },
+);
 
 test("only visible cards open a view, and a reordered snapshot rejects old pixels at the same post version", async () => {
   let deliver!: (frame: ReturnType<typeof sample>) => void;
@@ -206,3 +532,224 @@ test("returning to a visible post starts a fresh observation after a successful 
   expect(reopened).toHaveBeenCalledTimes(1);
   expect(painted.mock.calls.map(([image]) => image.data[0])).toEqual([38, 60]);
 });
+
+test.each(["pretext", "attachment"] as const)(
+  "keeps the visible %s when an image above it decodes",
+  async (part) => {
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    let decode!: (frame: ReturnType<typeof sample>) => void;
+    const readFrame = vi.fn(
+      () =>
+        new Promise<ReturnType<typeof sample>>((resolve) => (decode = resolve)),
+    );
+    const connection = {
+      openCardImageView: vi
+        .fn()
+        .mockResolvedValue({ readFrame, close: vi.fn() }),
+    };
+    const target =
+      part === "pretext" ? ".published-card-pretext" : ".attachment-hidden";
+    const cards = [picture("Upper")];
+    if (part === "pretext")
+      cards.push({ fields: [], pretext: "Next introduction" });
+    const initial = 600;
+    const collapse = 272;
+    let scroll = initial;
+    let container: HTMLElement | undefined;
+    const shrinkage = () =>
+      container?.querySelector('[data-state="ready"]') ? collapse : 0;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const moved = scroll - initial;
+        if (this.matches(".timeline-scroll,.timeline-frame"))
+          return new DOMRect(0, 0, 680, 400);
+        if (this.matches(target))
+          return new DOMRect(0, -4 - moved - shrinkage(), 640, 45);
+        if (this.matches("[data-published-card]"))
+          return new DOMRect(0, -370 - moved, 640, 350 - shrinkage());
+        if (this.matches(".published-card-image"))
+          return new DOMRect(0, -350 - moved, 640, 320 - shrinkage());
+        if (this.matches("article"))
+          return new DOMRect(0, -500 - moved, 640, 580 - shrinkage());
+        return new DOMRect();
+      },
+    );
+    container = render(
+      timeline(connection, cards, {
+        attachments:
+          part === "attachment"
+            ? { fileIds: [], redactedFileCount: 2 }
+            : undefined,
+      }),
+    ).container;
+    const pane = within(container).getByRole("region", {
+      name: "Channel messages",
+    });
+    Object.defineProperties(pane, {
+      clientHeight: { value: 400 },
+      scrollHeight: { get: () => 2700 - shrinkage() },
+      scrollTop: {
+        get: () => scroll,
+        set: (value: number) => {
+          scroll = value;
+        },
+      },
+    });
+    fireEvent.scroll(pane);
+    show(true);
+    await waitFor(() => expect(readFrame).toHaveBeenCalledOnce());
+    const card = container.querySelector("[data-published-card]");
+    const anchor = container.querySelector(target);
+    if (!card || !anchor)
+      throw Error("Missing the visible integration or attachment");
+    const before = anchor.getBoundingClientRect().top;
+    await act(async () => decode(sample(123)));
+    expect(shrinkage()).toBe(collapse);
+    cardReflow(card);
+    expect(anchor.getBoundingClientRect().top).toBe(before);
+    cardReflow(card);
+    expect(pane.scrollTop).toBe(initial - collapse);
+  },
+);
+
+test.each([false, true])(
+  "anchors visible card text beside a thumbnail (decoded: %s)",
+  async (decoded) => {
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    const readFrame = vi.fn(() =>
+      decoded ? Promise.resolve(sample(123)) : new Promise<never>(() => {}),
+    );
+    const connection = {
+      openCardImageView: vi
+        .fn()
+        .mockResolvedValue({ readFrame, close: vi.fn() }),
+    };
+    const initial = 600;
+    let scroll = initial;
+    let wrapping = 0;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const shift = scroll - initial;
+        if (this.matches(".timeline-scroll,.timeline-frame"))
+          return new DOMRect(0, 0, 680, 400);
+        if (this.matches('[data-published-card-part="title"]'))
+          return new DOMRect(0, -44 - shift, 560, 40 + wrapping);
+        if (this.matches('[data-published-card-part="body"]'))
+          return new DOMRect(0, -2 - shift + wrapping, 560, 80);
+        if (this.matches(".published-card-thumbnail"))
+          return new DOMRect(570, -44 - shift, 56, 56);
+        if (this.matches("[data-published-card]"))
+          return new DOMRect(0, -55 - shift, 650, 200 + wrapping);
+        if (this.matches("article"))
+          return new DOMRect(0, -300 - shift, 650, 500 + wrapping);
+        return new DOMRect();
+      },
+    );
+    const { container } = render(
+      timeline(connection, [
+        {
+          title: "A wrapping integration title",
+          text: "Visible body after the title",
+          thumbnail: { url: "https://example.invalid/pending.png" },
+          fields: [],
+        },
+      ]),
+    );
+    const pane = within(container).getByRole("region", {
+      name: "Channel messages",
+    });
+    const card = container.querySelector("[data-published-card]");
+    const body = card?.querySelector('[data-published-card-part="body"]');
+    const thumbnail = card?.querySelector<HTMLElement>(
+      ".published-card-thumbnail",
+    );
+    if (!card || !body || !thumbnail) throw Error("Missing integration parts");
+    if (!decoded) thumbnail.style.visibility = "hidden";
+    Object.defineProperties(pane, {
+      clientHeight: { value: 400 },
+      scrollHeight: { get: () => 2700 + wrapping },
+      scrollTop: {
+        get: () => scroll,
+        set: (value: number) => {
+          scroll = value;
+        },
+      },
+    });
+    show(true);
+    await waitFor(() => expect(readFrame).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(thumbnail.hasAttribute("data-ready")).toBe(decoded),
+    );
+    fireEvent.scroll(pane);
+    const before = body.getBoundingClientRect().top;
+    wrapping = 44;
+    cardReflow(card);
+    expect(body.getBoundingClientRect().top).toBe(before);
+    expect(pane.scrollTop).toBe(initial + wrapping);
+  },
+);
+
+test.each([false, true])(
+  "fullscreen clamps the range without losing reading intent (reader moved: %s)",
+  (move) => {
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    let height = 400;
+    let scroll = 520;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (this.matches(".timeline-scroll,.timeline-frame"))
+          return new DOMRect(0, 0, 640, height);
+        if (this.matches("article"))
+          return new DOMRect(0, 500 - scroll, 640, 500);
+        return new DOMRect();
+      },
+    );
+    const { container } = render(timeline({ openCardImageView: vi.fn() }, []));
+    const pane = within(container).getByRole("region", {
+      name: "Channel messages",
+    });
+    const frame = pane.parentElement;
+    if (!frame) throw Error("Timeline frame missing");
+    Object.defineProperties(pane, {
+      scrollTop: {
+        get: () => scroll,
+        set: (value: number) => {
+          scroll = Math.min(Math.max(0, value), 1000 - height);
+        },
+      },
+      clientHeight: { get: () => height },
+      scrollHeight: { get: () => 1000 },
+    });
+    fireEvent.scroll(pane);
+    const resize = (next: number) => {
+      height = next;
+      vi.stubGlobal("innerHeight", next);
+      pane.scrollTop = scroll;
+      fireEvent.scroll(pane);
+      const observer = layoutObservers.get(frame);
+      if (!observer) throw Error("Missing frame observer");
+      act(() =>
+        observer(
+          [
+            {
+              target: frame,
+              borderBoxSize: [],
+              contentBoxSize: [],
+              devicePixelContentBoxSize: [],
+              contentRect: frame.getBoundingClientRect(),
+            },
+          ],
+          {} as ResizeObserver,
+        ),
+      );
+    };
+    resize(600);
+    expect(scroll).toBe(400);
+    if (move) {
+      pane.scrollTop = 350;
+      fireEvent.scroll(pane);
+    }
+    resize(400);
+    expect(scroll).toBe(move ? 350 : 520);
+  },
+);

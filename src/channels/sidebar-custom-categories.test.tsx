@@ -66,6 +66,7 @@ function start({
         });
         this.callback();
       }
+      unobserve() {}
       disconnect() {}
     },
   );

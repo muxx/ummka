@@ -4,16 +4,23 @@ import { json, text } from "node:stream/consumers";
 import { respondToAccount } from "./account.ts";
 import { respondToWorkspace } from "./workspace.ts";
 
+function signal() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 function membershipGate() {
-  let arrive!: () => void;
-  let release!: () => void;
-  const arrived = new Promise<void>((done) => {
-    arrive = done;
-  });
-  const released = new Promise<void>((done) => {
-    release = done;
-  });
-  return { arrive, arrived, release, released };
+  const arrived = signal();
+  const released = signal();
+  return {
+    arrive: arrived.resolve,
+    arrived: arrived.promise,
+    release: released.resolve,
+    released: released.promise,
+  };
 }
 
 export function threadInboxWindowFixture(
@@ -64,7 +71,7 @@ export function threadInboxWindowFixture(
   );
   const visits: string[] = [];
   const creationRequests: string[] = [];
-  const initialDirectory = membershipGate();
+  const creationReads = signal();
   const editRequests: string[] = [];
   const archiveRequests: string[] = [];
   const archiveGates = { archive: membershipGate(), restore: membershipGate() };
@@ -193,9 +200,9 @@ export function threadInboxWindowFixture(
       } else if (query.step === "directory-create-release") {
         assert.ok(!published);
         assert.ok(creationRequests.includes("created"));
-        await initialDirectory.arrived;
-        assert.ok(creationRequests.includes("before-publication-channels"));
-        assert.ok(creationRequests.includes("before-publication-members"));
+        // The form can report that the channel is absent while its parallel
+        // membership request is still in flight. Publish only after both reads.
+        await creationReads.promise;
         published = true;
       } else {
         assert.equal(query.step, "directory-create-verify");
@@ -562,11 +569,10 @@ export function threadInboxWindowFixture(
       ) {
         creationRequests.push(`${membershipState}-${path.split("/").at(-1)}`);
         if (
-          !published &&
           creationRequests.includes("before-publication-channels") &&
           creationRequests.includes("before-publication-members")
         )
-          initialDirectory.arrive();
+          creationReads.resolve();
         if (editRequests.includes("patch"))
           editRequests.push(channelMembers ? "members" : "channels");
         if (activeArchive)

@@ -8,6 +8,7 @@ import {
 } from "react";
 import smallMark from "../../src-tauri/icons/symbols/ummka-small.svg?no-inline";
 import { isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import compactLockup from "../entry/brand/lockup-small.svg?no-inline";
 import type { EntryLanguage } from "../entry/language.ts";
 import { PanelState } from "./PanelState.tsx";
 import {
@@ -19,6 +20,7 @@ import {
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { type TeamIconSource, TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
+import { useDesktopWindowChrome } from "./use-desktop-window-chrome.ts";
 import {
   type OwnPresence,
   type OwnPresenceSource,
@@ -204,6 +206,7 @@ export function ChannelsFrame({
   const threadId = useId();
   const threadContextId = thread?.subtitle ? `${threadId}-context` : undefined;
   const overlay = usesMacOSOverlay;
+  const chrome = useDesktopWindowChrome();
   const channelId = channel?.id;
   const openThread = thread?.id;
   const replyRef = thread?.replyRef;
@@ -419,6 +422,15 @@ export function ChannelsFrame({
         data-surface="topbar"
         data-tauri-drag-region={overlay || undefined}
       >
+        {chrome === "fullscreen" && (
+          <img
+            className="channels-fullscreen-brand"
+            src={compactLockup}
+            alt=""
+            width="74"
+            height="22"
+          />
+        )}
         <div
           className="channels-bar-brand"
           data-tauri-drag-region={overlay || undefined}

@@ -2,7 +2,11 @@ import "../../src/appearance/window.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { configure } from "@testing-library/dom";
 import { openExternalPostLink } from "../../src/mattermost/external-post-link.ts";
-import { openNativeRestConnection } from "../../src/mattermost/native-rest.ts";
+import {
+  forgetLocalAccount,
+  getCurrentAccountId,
+  openNativeRestConnection,
+} from "../../src/mattermost/native-rest.ts";
 import { findStandardEmoji } from "../../src/mattermost/standard-emoji.ts";
 import { resumeAndroidOriginalViewer } from "./android-original-viewer.ts";
 import { checkAppearance } from "./appearance.ts";
@@ -143,6 +147,37 @@ async function checkResources() {
     location.replace("/ipc-result.html?thread-inbox");
     return;
   }
+  if (
+    import.meta.env.UMMKA_PHYSICAL_FULLSCREEN &&
+    scenario === "fullscreen-chrome"
+  ) {
+    const base = `https://127.0.0.1:${ports[0]}/team/chat/secondary`;
+    const control = await openNativeRestConnection(
+      `https://127.0.0.1:${ports[1]}`,
+    );
+    try {
+      await checkOpenChannelEvents(
+        base,
+        async (step) => {
+          const response = await control.fetchApi(
+            `${control.basePath}/api/v4/system/ping?step=${step}`,
+          );
+          if (response.status !== 204)
+            throw Error(`Fullscreen fixture could not complete ${step}`);
+        },
+        "fullscreen",
+      );
+    } finally {
+      await Promise.all([
+        control.close(),
+        forgetLocalAccount(base, "b".repeat(26)),
+      ]);
+    }
+    if ((await getCurrentAccountId(base)) !== null)
+      throw Error("The fullscreen fixture retained its disposable account");
+    location.replace("/ipc-result.html?fullscreen-chrome");
+    return;
+  }
   if (scenario === "desktop-background") {
     await fixtureStep("desktop-background", async () => {
       const control = await openNativeRestConnection(
@@ -152,7 +187,7 @@ async function checkResources() {
         await checkOpenChannelEvents(
           `https://127.0.0.1:${ports[0]}/team/chat/background`,
           controlObservation(control),
-          true,
+          "background",
         );
       } finally {
         await control.close();

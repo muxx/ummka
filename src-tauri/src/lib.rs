@@ -30,6 +30,8 @@ pub use rest_ipc::draft_files;
 mod system_presentation;
 #[cfg(any(feature = "webview-check", test))]
 mod webview_check_output;
+#[cfg(target_os = "macos")]
+mod window_chrome;
 
 use tauri::{App, Builder, Context, Runtime};
 
@@ -47,6 +49,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             })
             .build(),
     );
+    #[cfg(target_os = "macos")]
+    let builder = builder.manage(window_chrome::WindowChrome::default());
     let sessions = sessions::AccountSessions::for_application(context.config().identifier.clone());
     builder
         .plugin(
@@ -57,6 +61,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
         .manage(sessions)
         .manage(channels_links::ChannelsLinks::default())
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "macos")]
+            window_chrome::read_desktop_window_chrome,
             external_post_link::open_external_post_link,
             channels_links::pending_channels_link,
             channels_links::acknowledge_channels_link,
@@ -332,9 +338,10 @@ pub fn run() {
             main.url = tauri::WebviewUrl::App("picker-check.html".into());
             main.visible = true;
         }
-        let visible = std::env::var_os("UMMKA_CHECK_SYSTEM_POST_WINDOW").is_some()
-            || std::env::var_os("UMMKA_CHECK_KEY_INPUT").is_some();
         let scenario = std::env::var("UMMKA_CHECK_SCENARIO").ok();
+        let visible = std::env::var_os("UMMKA_CHECK_SYSTEM_POST_WINDOW").is_some()
+            || std::env::var_os("UMMKA_CHECK_KEY_INPUT").is_some()
+            || scenario.as_deref() == Some("fullscreen-chrome");
         if visible || scenario.is_some() {
             let main = config
                 .config_mut()
@@ -355,6 +362,7 @@ pub fn run() {
                             | "formatting-preferences"
                             | "formatting-preferences-cold"
                             | "workspace-back"
+                            | "fullscreen-chrome"
                             | "thread-inbox"
                             | "desktop-background"
                             | "external-handoff"
@@ -372,7 +380,10 @@ pub fn run() {
         config
     };
     #[cfg(all(feature = "webview-check", target_os = "macos"))]
-    if std::env::var("UMMKA_CHECK_SEED_ACCOUNTS").as_deref() == Ok("1") {
+    if matches!(
+        std::env::var("UMMKA_CHECK_SEED_ACCOUNTS").as_deref(),
+        Ok("1" | "secondary")
+    ) {
         let port = config.config().plugins.0["ummkaFixture"]["dataPort"]
             .as_u64()
             .and_then(|value| u16::try_from(value).ok())
@@ -396,6 +407,10 @@ pub fn run() {
     build(Builder::default(), config)
         .expect("could not start ummka")
         .run(move |app, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(event, tauri::RunEvent::Ready) {
+                window_chrome::install(app).expect("observe the main AppKit window");
+            }
             #[cfg(all(feature = "webview-check", target_os = "macos"))]
             if check_picker
                 && let tauri::RunEvent::ExitRequested {

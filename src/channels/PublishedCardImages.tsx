@@ -16,7 +16,8 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { DraftFileIcon } from "./DraftAttachmentList.tsx";
-import { restorePostBodyFocus } from "./PostBodyDisclosure.tsx";
+import { capturePostBodyFocus } from "./PostBodyDisclosure.tsx";
+import { TimelineLayoutScrollOwner } from "./reading-disclosure.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./published-card-images.css";
 
@@ -225,6 +226,7 @@ function CardImageViewer({
       const owned =
         view.contains(document.activeElement) ||
         document.activeElement === document.body;
+      const restoreFocus = capturePostBodyFocus(origin);
       view.close();
       report?.(null);
       if (owned)
@@ -234,7 +236,7 @@ function CardImageViewer({
             (document.activeElement === document.body ||
               document.activeElement === previous)
           )
-            restorePostBodyFocus(origin);
+            restoreFocus();
         });
     };
   }, [source, origin, report]);
@@ -297,7 +299,11 @@ export function PublishedCardImage({
   const large = role === "image";
   const canvas = useRef<HTMLCanvasElement>(null);
   const box = useRef<HTMLDivElement>(null);
-  const scroll = useRef<{ pane: HTMLElement; height: number } | null>(null);
+  const scroll = useRef<{
+    pane: HTMLElement;
+    before: number;
+  } | null>(null);
+  const owner = useContext(TimelineLayoutScrollOwner);
   const [state, setState] = useState<ImageState>({ kind: "loading" });
   const [retry, setRetry] = useState(0);
   const retried = useRef(0);
@@ -316,11 +322,15 @@ export function PublishedCardImage({
     const deliberate = retry !== retried.current;
     retried.current = retry;
     const commit = (status: ImageState) => {
-      if (large && box.current) {
-        const pane = box.current.closest<HTMLElement>(".timeline-scroll");
-        const old = box.current.getBoundingClientRect();
-        if (pane && old.bottom <= pane.getBoundingClientRect().top)
-          scroll.current = { pane, height: old.height };
+      const image = box.current;
+      if (!owner && large && image) {
+        const pane = image.closest<HTMLElement>(".timeline-scroll");
+        if (pane) {
+          const viewportTop = pane.getBoundingClientRect().top;
+          const old = image.getBoundingClientRect();
+          if (old.bottom <= viewportTop)
+            scroll.current = { pane, before: old.height };
+        }
       }
       setState(status);
     };
@@ -347,14 +357,15 @@ export function PublishedCardImage({
       element.width = 0;
       element.height = 0;
     };
-  }, [read, retry, role, card, large, canLoad]);
+  }, [read, retry, role, card, large, canLoad, owner]);
 
   useLayoutEffect(() => {
     const anchor = scroll.current;
     scroll.current = null;
-    if (anchor?.pane.isConnected)
-      anchor.pane.scrollTop +=
-        (box.current?.getBoundingClientRect().height ?? 0) - anchor.height;
+    if (!anchor?.pane.isConnected) return;
+    const after = box.current?.getBoundingClientRect().height ?? 0;
+    const delta = after - anchor.before;
+    if (delta) anchor.pane.scrollTop += delta;
   });
 
   if (state.kind === "absent") return null;
@@ -363,6 +374,7 @@ export function PublishedCardImage({
       <span
         className={`published-card-decoration published-card-${role}`}
         data-card-role={role}
+        data-published-card-part={role === "thumbnail" ? role : undefined}
         data-ready={ready || undefined}
         aria-hidden="true"
       >

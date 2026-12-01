@@ -89,6 +89,7 @@ function start(width = 1180, last = false) {
         });
         this.callback();
       }
+      unobserve() {}
       disconnect() {}
     },
   );

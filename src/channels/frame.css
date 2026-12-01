@@ -18,6 +18,7 @@
 }
 .channels-bar {
   --bar-inset: max(16px, env(safe-area-inset-left));
+  position: relative;
   display: flex;
   align-items: center;
   flex: 0 0 46px;
@@ -48,6 +49,15 @@
   align-self: stretch;
   align-items: center;
   flex: 1;
+}
+.channels-fullscreen-brand {
+  position: absolute;
+  inset-inline-start: 15px;
+  inset-block-start: calc(50% - 5px);
+  transform: translateY(-50%);
+  inline-size: 74px;
+  block-size: 22px;
+  pointer-events: none;
 }
 .channels-brand-mark {
   display: block;
@@ -437,6 +447,9 @@
   }
 }
 @container (width <= 740px) {
+  .channels-fullscreen-brand {
+    display: none;
+  }
   .channels-bar {
     --bar-inset: max(11px, env(safe-area-inset-left));
     flex-basis: 44px;

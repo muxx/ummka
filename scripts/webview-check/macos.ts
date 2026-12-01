@@ -8,6 +8,10 @@ import { promisify } from "node:util";
 import { postLinks } from "./link-examples.ts";
 import { checkMacFileExport, seedCachedExport } from "./macos-file-export.ts";
 import {
+  checkMacFullscreen,
+  type FullscreenPointer,
+} from "./macos-fullscreen.ts";
+import {
   checkMacSystemLinks,
   macWebviewBundle,
   macWebviewExecutable,
@@ -26,6 +30,7 @@ export type KeyDriver = (
 ) => () => void;
 type InteractiveFixture = {
   registerKey: KeyDriver;
+  registerFullscreenPointer: (pointer: FullscreenPointer) => () => void;
   progress: () => string;
 };
 const windowStepTimeout = 10_000;
@@ -261,10 +266,10 @@ export async function checkMacWebview(
   security("create-keychain", "-p", password, keychain);
   try {
     security("unlock-keychain", "-p", password, keychain);
-    const seed = (port?: string) =>
+    const seed = (port?: string, scope: "1" | "secondary" = "1") =>
       launch("credentials-seeded", {
         ...env,
-        UMMKA_CHECK_SEED_ACCOUNTS: "1",
+        UMMKA_CHECK_SEED_ACCOUNTS: scope,
         UMMKA_CHECK_CACHE_EXPORT_PORT: port,
       });
     const checkDesktopBackground = () =>
@@ -306,6 +311,11 @@ export async function checkMacWebview(
           fixture,
         );
       await launch("PASS", { ...env, UMMKA_CHECK_KEY_INPUT: "1" }, fixture);
+      if (isGitHubHostedMac(process.platform, env)) {
+        // PASS asserts zero initial sockets and deliberately removes this login.
+        await seed(undefined, "secondary");
+        await checkMacFullscreen(dir, env, fixture.registerFullscreenPointer);
+      }
       await checkDesktopBackground();
     }
     if (!workspaceBackOnly) {

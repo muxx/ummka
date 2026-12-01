@@ -333,6 +333,38 @@ test("returns to the pressed code when the browser restores another previous foc
   vi.restoreAllMocks();
 });
 
+test("keeps a visible folded action in place when native dialog close scrolls to the old opener", async () => {
+  const { container } = render(
+    <div className="timeline-scroll">
+      <Workspace message={first} />
+    </div>,
+  );
+  const pane = container.firstElementChild as HTMLElement;
+  const trigger = screen.getByRole("button", { name: /Open code/ });
+  const action = document.createElement("button");
+  action.setAttribute("data-published-disclosure-action", "");
+  trigger.closest("[data-published-disclosure]")?.append(action);
+  fireEvent.click(trigger);
+  trigger.setAttribute("data-post-disclosure-clipped", "");
+  pane.scrollTop = 500;
+  vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 320, 420),
+  );
+  vi.spyOn(action, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 850 - pane.scrollTop, 125, 44),
+  );
+  vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementationOnce(
+    function (this: HTMLDialogElement) {
+      (document.activeElement as HTMLElement)?.blur();
+      this.open = false;
+      pane.scrollTop += 220;
+    },
+  );
+  fireEvent(code(), new Event("cancel", { cancelable: true }));
+  await waitFor(() => expect(document.activeElement).toBe(action));
+  expect(pane.scrollTop).toBe(500);
+});
+
 test.each([
   { kind: "Code", message: first },
   { kind: "Table", message: "| Key | Value |\n| --- | --- |\n| one | two |" },

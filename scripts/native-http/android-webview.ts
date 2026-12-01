@@ -5,7 +5,7 @@ import {
   postLinks,
   warmLink,
 } from "../webview-check/link-examples.ts";
-import { checkSystemLinkReceipt } from "../webview-check/system-link-receipt.ts";
+import { checkWebviewFailure } from "../webview-check/webview-receipt.ts";
 import { checkDocumentPicker } from "./android-document-picker.ts";
 import { checkAndroidViewerGrant } from "./android-original-viewer.ts";
 
@@ -590,7 +590,7 @@ async function openSystemLink(
       "RustStdoutStderr:I",
       "AndroidRuntime:E",
     );
-    checkSystemLinkReceipt(output);
+    checkWebviewFailure(output);
     assert.doesNotMatch(output, /FATAL EXCEPTION/u);
     if (
       (!requireShown ||

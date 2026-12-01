@@ -367,6 +367,7 @@ export async function startFixture(
       webviewPorts: ports.slice(native.length),
       onAndroidInputReady: webview.onAndroidInputReady,
       onMacInputReady: webview.onMacInputReady,
+      onMacFullscreenPointerReady: webview.onMacFullscreenPointerReady,
       webviewProgress: webview.progress,
       ca: certs.ca,
       close,

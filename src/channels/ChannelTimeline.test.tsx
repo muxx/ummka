@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -482,6 +483,7 @@ test("reads the published body with native headings, labeled tasks, lists and co
     "ResizeObserver",
     class {
       observe() {}
+      unobserve() {}
       disconnect() {}
     },
   );
@@ -678,5 +680,309 @@ test.each(["older", "newer"] as const)(
     expect(document.activeElement?.getAttribute("data-post-id")).toBe(
       adjacent.id,
     );
+  },
+);
+
+test.each(["viewport only", "card reflow at the same scroll offset"] as const)(
+  "preserves the visible article across the compact window breakpoint (%s)",
+  (change) => {
+    vi.stubGlobal("innerWidth", 680);
+    vi.stubGlobal("CSS", { escape: (id: string) => id });
+    const observers = new Map<Element, ResizeObserverCallback>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+        observe(element: Element) {
+          observers.set(element, this.callback);
+        }
+        unobserve(element: Element) {
+          observers.delete(element);
+        }
+        disconnect() {}
+      },
+    );
+    const size = new DOMRect(0, 0, 800, 200);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      size,
+    );
+    const earlier = post("earlier", 100);
+    const reading = post("reading", 200);
+    render(<ChannelTimeline {...base} page={page(reading, earlier)} />);
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    const taller = () => window.innerWidth > 740;
+    const cardReflow = change !== "viewport only";
+    let placeholder = cardReflow ? 180 : 0;
+    Object.defineProperties(pane, {
+      clientHeight: { value: 200 },
+      scrollHeight: { get: () => (taller() ? 1200 : 1000) },
+    });
+    const bounds = (height: number, top: number) =>
+      new DOMRect(0, top - pane.scrollTop, 800, height);
+    const rows = within(pane).getAllByRole("article");
+    Object.defineProperty(rows[0], "getBoundingClientRect", {
+      value: () => bounds((taller() ? 340 : 140) + placeholder, 50),
+    });
+    Object.defineProperty(rows[1], "getBoundingClientRect", {
+      value: () => bounds(240, (taller() ? 400 : 200) + placeholder),
+    });
+    pane.scrollTop = cardReflow ? 316 : 203;
+    fireEvent.scroll(pane);
+
+    const resize = (target: Element) =>
+      observers.get(target)?.(
+        [
+          {
+            target,
+            contentRect: size,
+            borderBoxSize: [],
+            contentBoxSize: [],
+            devicePixelContentBoxSize: [],
+          },
+        ],
+        {} as ResizeObserver,
+      );
+    if (cardReflow) {
+      placeholder = 0;
+      resize(rows[0]);
+      expect(pane.scrollTop).toBe(316);
+    }
+    const offset = rows[1].getBoundingClientRect().top;
+    vi.stubGlobal("innerWidth", 1496);
+    resize(document.documentElement);
+    expect(rows[1].getBoundingClientRect().top).toBe(offset);
+
+    vi.stubGlobal("innerWidth", 680);
+    resize(document.documentElement);
+    expect(rows[1].getBoundingClientRect().top).toBe(offset);
+  },
+);
+
+test("keeps the title of the second card in place while the first card reflows", () => {
+  vi.stubGlobal("innerWidth", 680);
+  vi.stubGlobal("CSS", { escape: (id: string) => id });
+  let resize!: ResizeObserverCallback;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(element: Element) {
+        if (element === document.documentElement) resize = this.callback;
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const size = new DOMRect(0, 0, 680, 200);
+  let scroll = 0;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.tagName === "ARTICLE")
+        return new DOMRect(0, 100 - scroll, 680, 600);
+      const card = this.closest("[data-published-card]");
+      if (!card) return size;
+      const upperHeight = window.innerWidth > 740 ? 300 : 360;
+      if (card.getAttribute("data-published-card") === "0")
+        return new DOMRect(0, 110 - scroll, 680, upperHeight);
+      const top = 470 + upperHeight - 360 - scroll;
+      return this === card
+        ? new DOMRect(0, top, 680, 180)
+        : new DOMRect(0, top + 4, 680, 20);
+    },
+  );
+  const view = render(
+    <ChannelTimeline
+      {...base}
+      page={page({
+        ...post("reading", 100),
+        cards: [
+          { title: "First card", text: "A wrapping report", fields: [] },
+          { title: "Second card", text: "Summary", fields: [] },
+        ],
+      })}
+    />,
+  );
+  const pane = within(view.container).getByRole("region", {
+    name: "Channel messages",
+  });
+  const title = within(pane).getByRole("heading", { name: "Second card" });
+  scroll = 477;
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 1000 },
+    scrollTop: {
+      get: () => scroll,
+      set: (value: number) => {
+        scroll = value;
+      },
+    },
+  });
+  fireEvent.scroll(pane);
+  for (const width of [1496, 680]) {
+    vi.stubGlobal("innerWidth", width);
+    resize(
+      [
+        {
+          target: document.documentElement,
+          contentRect: size,
+          borderBoxSize: [],
+          contentBoxSize: [],
+          devicePixelContentBoxSize: [],
+        },
+      ],
+      {} as ResizeObserver,
+    );
+    expect(title.getBoundingClientRect().top).toBe(-3);
+  }
+  expect(pane.scrollTop).toBe(477);
+});
+
+test.each([
+  "following",
+  "reading below an integration card",
+  "scrolled away",
+  "expanded the last post",
+] as const)(
+  "late row layout preserves the reader's position when %s",
+  (reader) => {
+    vi.stubGlobal("innerWidth", 680);
+    const observers = new Map<Element, ResizeObserverCallback>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+        observe(element: Element) {
+          observers.set(element, this.callback);
+        }
+        unobserve(element: Element) {
+          observers.delete(element);
+        }
+        disconnect() {}
+      },
+    );
+    const size = new DOMRect(0, 0, 800, 200);
+    const readingCard = reader === "reading below an integration card";
+    let refold = false;
+    let scroll = 800;
+    if (readingCard) {
+      const createRange = document.createRange.bind(document);
+      vi.spyOn(document, "createRange").mockImplementation(() => {
+        const range = createRange();
+        range.getClientRects = () =>
+          [new DOMRect(0, 330, 100, 20)] as unknown as DOMRectList;
+        return range;
+      });
+    }
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const row = this.closest<HTMLElement>("article[data-post-id]");
+        if (this.matches(".published-card-body"))
+          return new DOMRect(0, 0, 680, refold ? 410 : 340);
+        if (this.matches(".post-body-disclosure-content"))
+          return new DOMRect(
+            0,
+            0,
+            680,
+            row?.dataset.postId === "last" || (!readingCard && refold)
+              ? 900
+              : 600,
+          );
+        if (this === row)
+          return row.dataset.postId === "earlier"
+            ? new DOMRect(0, -900, 680, 720)
+            : new DOMRect(
+                0,
+                800 +
+                  (document.querySelector(
+                    '[data-post-id="earlier"] [data-folded]',
+                  )
+                    ? 10
+                    : 0) -
+                  scroll,
+                680,
+                900,
+              );
+        return size;
+      },
+    );
+    render(
+      <ChannelTimeline
+        {...base}
+        page={page(post("last", 100), {
+          ...post("earlier", 50),
+          ...(readingCard && {
+            cards: [{ title: "Integration", text: "Content", fields: [] }],
+          }),
+        })}
+      />,
+    );
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    const [earlier, last] = within(pane).getAllByRole("article");
+    let contentHeight = 1000;
+    let scrollWrites = 0;
+    Object.defineProperties(pane, {
+      clientHeight: { value: 200 },
+      scrollHeight: { get: () => contentHeight },
+      scrollTop: {
+        get: () => scroll,
+        set: (value: number) => {
+          scrollWrites++;
+          scroll = Math.min(value, contentHeight - 200);
+        },
+      },
+    });
+    fireEvent.scroll(pane);
+    const resize = (target: Element) =>
+      observers.get(target)?.(
+        [{ target, contentRect: size }] as ResizeObserverEntry[],
+        {} as ResizeObserver,
+      );
+
+    vi.stubGlobal("innerWidth", 1496);
+    contentHeight = 800;
+    scroll = 600;
+    resize(document.documentElement);
+    expect(pane.scrollTop).toBe(600);
+
+    vi.stubGlobal("innerWidth", 680);
+    contentHeight = 980;
+    resize(document.documentElement);
+    expect(pane.scrollTop).toBe(780);
+
+    // The resize has already fitted the pane. A body can change its folded state
+    // in the following commit, before the row ResizeObserver notification.
+    if (reader === "scrolled away" || readingCard) scroll = 700;
+    if (readingCard) fireEvent.scroll(pane);
+    contentHeight = 1000;
+    if (reader === "expanded the last post") {
+      const action = within(last).getByRole("button", {
+        name: "Show full message",
+      });
+      fireEvent.click(action);
+      expect(action.getAttribute("aria-expanded")).toBe("true");
+      expect(document.activeElement).toBe(action);
+    } else {
+      const body = earlier.querySelector(
+        readingCard ? ".published-card-body" : ".post-body-disclosure-content",
+      );
+      if (!body) throw Error("The earlier message body is missing");
+      refold = true;
+      act(() => resize(body));
+      expect(body.parentElement?.hasAttribute("data-folded")).toBe(true);
+      if (reader === "following") fireEvent.scroll(pane);
+    }
+    resize(last);
+    expect(pane.scrollTop).toBe(
+      reader === "following"
+        ? 800
+        : readingCard
+          ? 710
+          : reader === "scrolled away"
+            ? 700
+            : 780,
+    );
+    const afterLayout = scrollWrites;
+    resize(last);
+    expect(scrollWrites).toBe(afterLayout);
   },
 );

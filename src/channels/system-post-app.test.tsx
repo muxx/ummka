@@ -105,7 +105,7 @@ const unsupported = `${base}/winter/threads/${"s".repeat(26)}`;
 type QueueItem = { id: string; href: string };
 let queue: QueueItem[],
   acks: { id: string; row: string | undefined; thread: boolean }[],
-  wake: () => void,
+  wake: (() => void) | undefined,
   visible: boolean,
   selected: string,
   saved: string[],
@@ -181,6 +181,7 @@ function namedPost(options?: Parameters<typeof boot>[0]) {
 beforeEach(() => {
   queue = [];
   acks = [];
+  wake = undefined;
   visible = true;
   selected = base;
   saved = [base, nested];
@@ -192,10 +193,16 @@ beforeEach(() => {
     async (url) => sessions.get(url) ?? null,
   );
   vi.mocked(listen).mockImplementation(async (event, handler) => {
-    wake = () => handler({ event, id: 1, payload: undefined as never });
-    return () => {};
+    if (event !== "channels-link-available") return () => {};
+    const notify = () => handler({ event, id: 1, payload: undefined });
+    wake = notify;
+    return () => {
+      if (wake === notify) wake = undefined;
+    };
   });
   vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === "read_desktop_window_chrome")
+      return { mode: "windowed", revision: 1 };
     if (cmd === "list_installations") return [...saved];
     if (cmd === "read_installation_selection")
       return { selected, installations: [...saved] };
@@ -6127,6 +6134,7 @@ test("adding a favorite after a cross-team system reply link preserves the ancho
         });
         this.callback();
       }
+      unobserve() {}
       disconnect() {}
     },
   );
