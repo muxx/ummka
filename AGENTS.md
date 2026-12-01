@@ -23,6 +23,11 @@ Follow the [design system](docs/design.md) when designing, building, or reviewin
 - Use one branch and one pull request per architectural epic. Commit the reviewed implementation of each RFC separately on the epic branch. Push the commits together and open the PR when the epic passes its local acceptance checks. Run the full CI suite on the combined changes before merging. While CI runs, work on the next epic whose dependencies are understood.
 - After the epic PR passes CI, merge it into the default branch, update the local checkout and delete the merged branch.
 
+## Pull request review
+
+- Review the submitted revision independently of CI. Trace the changed behavior through its callers, inspect the tests, and run the relevant checks available in your environment. Base findings and the review verdict on that evidence. Leave CI status and logs to the author for integration acceptance.
+- If a native SDK, emulator, or target device is unavailable, name the specific scenario you could not run. Complete the review with the available evidence and publish the findings and verdict. A missing local toolchain alone is neither a defect nor a reason to withhold the review.
+
 ## Engineering principles
 
 - Choose the simplest design that meets the requirements. Use maintained libraries, fix root causes, and suggest refactoring where it helps. Apply SOLID, DRY, and domain-driven design where they simplify the code.
