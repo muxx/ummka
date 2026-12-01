@@ -7,10 +7,18 @@
 .thread-feed .published-post-cards {
   font-size: 0.89rem;
 }
-.published-post.published-post-cards > .published-card-pretext {
+.published-post-cards > [data-published-card-origin] {
+  display: contents;
+}
+.published-post-cards > [data-published-card-origin] > .published-card-pretext {
   margin-block: 4px;
 }
-.published-post.published-post-cards > .published-integration-card {
+.published-card-pretext > :not(:first-child) {
+  margin-block-start: 0.48em;
+}
+.published-post-cards
+  > [data-published-card-origin]
+  > .published-integration-card {
   border-inline-start: 3px solid var(--strong-divider);
   box-sizing: border-box;
   container-type: inline-size;
@@ -18,9 +26,10 @@
   padding-block: 4px;
   padding-inline-start: 11px;
 }
-.published-post.published-post-cards
-  > .published-integration-card
-  + .published-integration-card {
+.published-post-cards
+  > [data-published-card-framed]
+  + [data-published-card-origin]
+  > .published-integration-card:first-child {
   margin-block-start: 8px;
 }
 .published-card-author,
