@@ -25,6 +25,11 @@ import {
 } from "./LiveUnread.tsx";
 import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
 import { showPostArrival } from "./post-arrival.ts";
+import {
+  type DisclosureScroll,
+  DisclosureScrollOwner,
+  restoreDisclosurePosition,
+} from "./reading-disclosure.ts";
 import { TimelineDays } from "./TimelineDays.tsx";
 import {
   type TimelineAuthor,
@@ -195,15 +200,9 @@ class TimelineScroller extends Component<ScrollProps> {
         entries.some((entry) => entry.target === document.documentElement)
       )
         this.fitPane(pane, frame.getBoundingClientRect());
-      const reading = this.readingPlace;
       if (
-        reading?.place === null &&
-        pane.clientHeight &&
-        pane.scrollTop === reading.top &&
+        this.holdsLiveEnd(pane) &&
         pane.scrollHeight - pane.clientHeight - pane.scrollTop > 2 &&
-        this.props.page?.newer.kind === "end" &&
-        !this.props.historical &&
-        !edgeLoading(this.props.edgeReads) &&
         entries.some((entry) => this.observedContent.has(entry.target))
       ) {
         // The last row can grow after the viewport fit, for example when it gains a disclosure.
@@ -239,15 +238,48 @@ class TimelineScroller extends Component<ScrollProps> {
     );
   }
 
-  private rememberReading(pane: HTMLElement) {
-    if (!pane.clientHeight || this.viewportChanged()) return;
-    this.readingPlace = {
+  private holdsLiveEnd(pane: HTMLElement) {
+    const reading = this.readingPlace;
+    return (
+      reading?.place === null &&
+      pane.clientHeight > 0 &&
+      this.props.page?.newer.kind === "end" &&
+      !this.props.historical &&
+      !edgeLoading(this.props.edgeReads) &&
+      pane.scrollTop ===
+        Math.min(
+          reading.top,
+          Math.max(0, pane.scrollHeight - pane.clientHeight),
+        )
+    );
+  }
+
+  private scrollDisclosure: DisclosureScroll = (place, source) => {
+    const pane = this.pane.current;
+    if (place.pane !== pane) return;
+    if (source === "measurement" && this.holdsLiveEnd(pane)) return;
+    restoreDisclosurePosition(place);
+    if (source === "action") {
+      this.lastCorrection = undefined;
+      this.followedEndAt = undefined;
+      // The requested message becomes the reading position, even if opening it did not move scrollTop.
+      this.readingPlace = this.measureReading(pane);
+    }
+  };
+
+  private measureReading(pane: HTMLElement) {
+    return {
       top: pane.scrollTop,
       place: this.place(
         pane,
         this.props.historical || edgeLoading(this.props.edgeReads),
       ),
     };
+  }
+
+  private rememberReading(pane: HTMLElement) {
+    if (!pane.clientHeight || this.viewportChanged()) return;
+    this.readingPlace = this.measureReading(pane);
   }
 
   private beforeLayout(pane: HTMLElement, historical: boolean) {
@@ -468,7 +500,9 @@ class TimelineScroller extends Component<ScrollProps> {
           }}
           aria-label={this.props.label}
         >
-          {this.props.children}
+          <DisclosureScrollOwner value={this.scrollDisclosure}>
+            {this.props.children}
+          </DisclosureScrollOwner>
         </section>
         {this.props.jump}
       </div>

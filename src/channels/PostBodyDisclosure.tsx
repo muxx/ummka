@@ -1,5 +1,6 @@
 import {
   type ReactNode,
+  useContext,
   useEffectEvent,
   useId,
   useLayoutEffect,
@@ -9,6 +10,8 @@ import {
 import { isAndroid } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
+  type DisclosurePosition,
+  DisclosureScrollOwner,
   disclosureControls,
   useDisclosureTransition,
 } from "./reading-disclosure.ts";
@@ -120,11 +123,8 @@ export function PostBodyDisclosure({
   const body = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const contentChanges = useRef<MutationObserver | null>(null);
-  const position = useRef<{
-    pane: HTMLElement;
-    anchor: HTMLElement;
-    top: number;
-  } | null>(null);
+  const position = useRef<DisclosurePosition | null>(null);
+  const restore = useContext(DisclosureScrollOwner);
   const [expanded, setExpanded] = useState(false);
   const [measured, setMeasured] = useState(() => ({
     limit: heightLimit(),
@@ -223,11 +223,7 @@ export function PostBodyDisclosure({
   useLayoutEffect(() => {
     const place = position.current;
     position.current = null;
-    if (place?.pane.contains(place.anchor)) {
-      // Opening preserves the visible text. Closing keeps the action in view.
-      place.pane.scrollTop +=
-        place.anchor.getBoundingClientRect().top - place.top;
-    }
+    if (place) restore(place, "measurement");
   });
   const transition = useDisclosureTransition(
     expanded,
