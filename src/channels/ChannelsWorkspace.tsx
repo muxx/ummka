@@ -109,6 +109,7 @@ import { applyOpenChannelEvents } from "./open-channel-events.ts";
 import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
 import { CollectionMark, PostCollectionPane } from "./PostCollectionPane.tsx";
 import { ProfileAvatars } from "./ProfileAvatar.tsx";
+import { ProfileCardSettings } from "./ProfileCard.tsx";
 import {
   AttachmentWindow,
   useAttachmentWindow,
@@ -5549,9 +5550,13 @@ export function ChannelsWorkspace({
                       <CardImageConnection value={cardImages}>
                         <PostActionScope value={actions}>
                           <ProfileAvatars account={connection} online={online}>
-                            <PublishedMentionProfiles value={mentionProfiles}>
-                              {content}
-                            </PublishedMentionProfiles>
+                            <ProfileCardSettings
+                              value={{ workspace, readerZone: own?.timeZone }}
+                            >
+                              <PublishedMentionProfiles value={mentionProfiles}>
+                                {content}
+                              </PublishedMentionProfiles>
+                            </ProfileCardSettings>
                           </ProfileAvatars>
                         </PostActionScope>
                       </CardImageConnection>

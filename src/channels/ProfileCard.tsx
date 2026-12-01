@@ -1,37 +1,172 @@
+import {
+  createContext,
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
+import type { EntryLanguage } from "../entry/language.ts";
+import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
+import { useAccountHourCycle } from "./display-preferences.ts";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
-import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { firstGrapheme } from "./profile-initials.ts";
+import { profileLocalClock, profileTimeCopy } from "./profile-local-time.ts";
+import type { OwnPresence } from "./use-own-presence.ts";
+import { workspaceCopy } from "./workspace-copy.ts";
 import "./profile-card.css";
 
-export function ProfileCardIdentity({
+export const ProfileCardSettings = createContext<{
+  readerZone?: string;
+  workspace?: TeamWorkspace;
+}>({});
+
+const labels = {
+  en: { bot: "Bot", guest: "Guest" },
+  ru: { bot: "Бот", guest: "Гость" },
+};
+
+export function ProfileCard({
   name,
   profile,
   title,
   username,
   note,
+  language,
+  presence,
+  description,
+  timeZone,
+  readerZone,
+  className,
+  body,
+  children,
 }: {
   name?: string;
-  profile?: ProfileAvatarIdentity;
+  profile?: ChannelProfile;
   title: string;
   username?: string;
   note?: string;
+  language: EntryLanguage;
+  presence?: OwnPresence;
+  description?: string | null;
+  timeZone?: string;
+  readerZone?: string;
+  className?: string;
+  body?: Ref<HTMLDivElement>;
+  children: ReactNode;
 }) {
+  const text = labels[language];
   return (
-    <div className="profile-card-identity">
-      <span
-        className="timeline-avatar profile-card-avatar"
-        aria-hidden="true"
-        data-empty={!name || undefined}
-      >
-        <ProfileAvatar profile={name ? profile : undefined}>
-          {name && firstGrapheme(name)}
-        </ProfileAvatar>
-      </span>
-      <div>
-        <h3>{title}</h3>
-        {username && <p>@{username}</p>}
-        {note && <p role="status">{note}</p>}
+    <div
+      className={
+        className ? `profile-card-body ${className}` : "profile-card-body"
+      }
+      ref={body}
+    >
+      <div className="profile-card-identity">
+        <span
+          className="timeline-avatar profile-card-avatar"
+          aria-hidden="true"
+          data-empty={!name || undefined}
+        >
+          <ProfileAvatar profile={name ? profile : undefined}>
+            {name && firstGrapheme(name)}
+          </ProfileAvatar>
+        </span>
+        <div>
+          <h3>
+            {title}
+            {name && profile?.isBot && (
+              <>
+                {" "}
+                <span className="profile-card-badge">{text.bot}</span>
+              </>
+            )}
+            {name && profile?.isGuest && (
+              <>
+                {" "}
+                <span className="profile-card-badge">{text.guest}</span>
+              </>
+            )}
+          </h3>
+          {username && (
+            <p>
+              <bdi>@{username}</bdi>
+            </p>
+          )}
+          {presence && <p>{workspaceCopy[language].presence[presence]}</p>}
+          {note && <p role="status">{note}</p>}
+        </div>
       </div>
+      {description?.trim() && (
+        <p className="profile-card-description">{description}</p>
+      )}
+      {timeZone && (
+        <ProfileLocalTime
+          language={language}
+          timeZone={timeZone}
+          readerZone={readerZone}
+        />
+      )}
+      {children}
     </div>
+  );
+}
+
+function ProfileLocalTime({
+  language,
+  timeZone,
+  readerZone,
+}: {
+  language: EntryLanguage;
+  timeZone: string;
+  readerZone?: string;
+}) {
+  const hourCycle = useAccountHourCycle();
+  const format = useMemo(
+    () => profileLocalClock(language, timeZone, readerZone, hourCycle),
+    [language, timeZone, readerZone, hourCycle],
+  );
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      const time = Date.now();
+      setNow(time);
+      timer = setTimeout(tick, 60_000 - (time % 60_000));
+    };
+    tick();
+    return () => clearTimeout(timer);
+  }, []);
+  const { clock, difference } = format(now);
+  const text = profileTimeCopy[language];
+  return (
+    <p className="profile-card-local-time">
+      <svg
+        aria-hidden="true"
+        width="14"
+        height="14"
+        viewBox="0 0 20 20"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      >
+        <circle cx="10" cy="10" r="7.25" />
+        <path d="M10 6v4l2.75 1.75" />
+      </svg>
+      <span>
+        {text.title} <time dateTime={new Date(now).toISOString()}>{clock}</time>
+      </span>
+      {difference && (
+        <span>
+          <bdi aria-hidden="true">({difference})</bdi>
+          <span className="profile-card-clock-description">
+            {text.difference} {difference}
+          </span>
+        </span>
+      )}
+    </p>
   );
 }

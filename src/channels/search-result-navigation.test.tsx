@@ -13,6 +13,7 @@ import {
 } from "../../vendor/mattermost/index.js";
 import { isAndroid } from "../build-platform.ts";
 import { accountPostCollections } from "../mattermost/account-post-collections.ts";
+import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import { accountSearch } from "../mattermost/account-search.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import {
@@ -3696,6 +3697,129 @@ test("members open from details, restore the opening row and cancel a pending re
   expect(signal?.aborted).toBe(true);
   expect(screen.queryByRole("complementary", { name: "Members" })).toBeNull();
 });
+
+test("Escape restores the same member row after its profile access is revoked", async () => {
+  const { account } = fixture();
+  const profile = channelProfile({
+    id: user,
+    username: "ada",
+    firstName: "Ada",
+    updateAt: 100,
+  });
+  const refreshVisiblePerson = vi.fn(async () => profile);
+  Object.assign(account, { refreshVisiblePerson });
+  account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
+    posts: channelId === design ? [root] : [],
+    newer: { kind: "end" },
+    older: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  }));
+  account.readSavedProfiles.mockResolvedValue({
+    profiles: { [user]: profile },
+    usernames: { ada: user },
+  });
+  account.readChannelMemberDirectory.mockResolvedValueOnce({
+    members: [{ profile, roles: "", schemeAdmin: false, schemeGuest: false }],
+    nextPage: null,
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+  await screen.findByText(root.message);
+  fireEvent.click(screen.getByRole("button", { name: "Channel info" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Members/ }));
+  const roster = within(
+    await screen.findByRole("complementary", { name: "Members" }),
+  );
+  const trigger = await roster.findByRole("button", { name: /ada.*@ada/u });
+  const row = trigger.closest("li");
+  if (!row) throw Error("Missing member row");
+  fireEvent.click(trigger);
+  const dialog = () => within(screen.getByRole("dialog", { name: "Profile" }));
+  await dialog().findByRole("heading", { name: "ada" });
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(document.activeElement).toBe(trigger);
+  fireEvent.click(trigger);
+  await dialog().findByRole("heading", { name: "ada" });
+  const denied = accountProfilesFor(account.lifetime).begin([profile.id]);
+  act(() => denied.publish([profile.id], () => undefined, "exact"));
+  denied.stop();
+  await dialog().findByRole("heading", { name: "Profile unavailable" });
+  expect(trigger.isConnected).toBe(false);
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+  expect(document.activeElement).toBe(row);
+  expect(roster.getByText("@ada").closest("li")).toBe(row);
+  expect(refreshVisiblePerson).toHaveBeenCalledTimes(2);
+});
+
+test.each(["before render", "after render"] as const)(
+  "an exact refusal from another profile source prevents reopening a retained member %s",
+  async (click) => {
+    const { account } = fixture();
+    const profile = channelProfile({
+      id: "n".repeat(26),
+      username: "ada",
+      firstName: "Ada",
+      updateAt: 100,
+    });
+    const refreshVisiblePerson = vi.fn(async () => profile);
+    Object.assign(account, { refreshVisiblePerson });
+    account.readChannelMemberDirectory.mockResolvedValueOnce({
+      members: [{ profile, roles: "", schemeAdmin: false, schemeGuest: false }],
+      nextPage: null,
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Channel info" }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Members/ }));
+    const roster = within(
+      await screen.findByRole("complementary", { name: "Members" }),
+    );
+    const trigger = await roster.findByRole("button", { name: /ada.*@ada/u });
+    const row = trigger.closest("li");
+    const authors = accountProfilesFor(account.lifetime);
+    const denial = authors.begin([profile.id]);
+    act(() => {
+      denial.publish([profile.id], () => undefined, "exact");
+      if (click === "before render") fireEvent.click(trigger);
+    });
+    denial.stop();
+    expect(roster.queryByRole("button", { name: /ada.*@ada/u })).toBeNull();
+    expect(roster.getByText("@ada").closest("li")).toBe(row);
+    expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
+    expect(refreshVisiblePerson).not.toHaveBeenCalled();
+    if (click === "after render") {
+      const ids = Array.from(
+        { length: 385 },
+        (_, index) => `m${index.toString(36).padStart(25, "0")}`,
+      );
+      const unrelated = authors.begin(ids);
+      act(() => unrelated.publish(ids, (id) => ({ ...profile, id }), "saved"));
+      unrelated.stop();
+      expect(roster.queryByRole("button", { name: /ada.*@ada/u })).toBeNull();
+    }
+    const fresh = authors.begin([profile.id]);
+    act(() =>
+      fresh.publish(
+        [profile.id],
+        () => ({ ...profile, updateAt: 200 }),
+        "exact",
+      ),
+    );
+    fresh.stop();
+    const restored = await roster.findByRole("button", { name: /ada.*@ada/u });
+    expect(restored.closest("li")).toBe(row);
+    expect(account.readChannelMemberDirectory).toHaveBeenCalledOnce();
+    expect(refreshVisiblePerson).not.toHaveBeenCalled();
+    fireEvent.click(restored);
+    await within(
+      await screen.findByRole("dialog", { name: "Profile" }),
+    ).findByRole("heading", { name: "ada" });
+    expect(refreshVisiblePerson).toHaveBeenCalledExactlyOnceWith(
+      profile.id,
+      expect.any(AbortSignal),
+    );
+  },
+);
 
 test("members in the channel menu are loaded only by selecting the item and Back returns to the title", async () => {
   const { account } = fixture();

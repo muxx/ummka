@@ -1,6 +1,7 @@
 import {
   type Configuration,
   type PatchUserRequest,
+  type User,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
 import { channelProfile } from "./channel-profiles.ts";
@@ -12,6 +13,16 @@ const writable = {
   nickname: true,
   position: true,
 } satisfies Record<keyof PatchUserRequest, true>;
+
+export function observedOwnProfileFields(user: User) {
+  const text = (value: unknown) => (typeof value === "string" ? value : null);
+  return {
+    firstName: text(user.firstName),
+    lastName: text(user.lastName),
+    nickname: text(user.nickname),
+    position: text(user.position),
+  };
+}
 
 export async function patchOwnProfileFields(
   config: Configuration,
@@ -47,10 +58,16 @@ export async function patchOwnProfileFields(
       void response.raw.body?.cancel().catch(() => {});
       throw TypeError("Incomplete Mattermost own profile response.");
     }
-    const profile = channelProfile(await response.value());
+    const user = await response.value();
+    const profile = channelProfile(user);
     if (profile.id !== userId)
       throw TypeError("Unexpected Mattermost own profile identity.");
-    return profile;
+    return {
+      id: profile.id,
+      username: profile.username,
+      updateAt: profile.updateAt ?? undefined,
+      values: observedOwnProfileFields(user),
+    };
   } finally {
     signal?.throwIfAborted();
   }

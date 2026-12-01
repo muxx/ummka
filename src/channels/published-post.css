@@ -159,11 +159,17 @@
   cursor: pointer;
   user-select: text;
   text-underline-offset: 0.14em;
+  /* Keep the pressed state on the post when the profile sheet covers it. */
+  -webkit-tap-highlight-color: transparent;
 }
 .published-post .published-mention[data-self] {
   font-weight: 600;
 }
 .published-post button.published-mention:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+.published-post button.published-mention:is(:active, [data-touch-pressed]) {
+  background: color-mix(in srgb, var(--accent) 22%, var(--canvas));
   text-decoration: underline;
 }
 @media (forced-colors: active) {

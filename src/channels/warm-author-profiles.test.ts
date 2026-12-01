@@ -1,4 +1,8 @@
 import { expect, test } from "vitest";
+import {
+  accountProfilesFor,
+  beginOwnProfileEdit,
+} from "../mattermost/account-profile-observations.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { createWarmAuthorProfiles } from "./warm-author-profiles.ts";
 
@@ -155,3 +159,276 @@ test("uses the device's profile observation order across crossed reads at the sa
     timeZone: "UTC",
   });
 });
+
+test("a later signed read supersedes an in-flight own-profile patch", () => {
+  const { signal } = new AbortController();
+  const store = accountProfilesFor(signal);
+  const patch = beginOwnProfileEdit(signal, a.id);
+  const read = store.begin([a.id]);
+  const newer = {
+    ...a,
+    firstName: "Later read",
+    updateAt: 12,
+    nameObservation: "2",
+  };
+  read.publish([a.id], () => newer, "exact");
+  read.stop();
+  expect(
+    patch.confirm({
+      updateAt: 13,
+      values: {
+        firstName: "Earlier edit",
+        lastName: null,
+        nickname: null,
+        position: null,
+      },
+    }),
+  ).toBe(false);
+  expect(store.confirmed(a.id)).toBe(newer);
+});
+
+test("crossed profile PATCH receipts preserve the last edit to each field", () => {
+  const { signal } = new AbortController();
+  const store = accountProfilesFor(signal);
+  const read = store.begin([a.id]);
+  read.publish(
+    [a.id],
+    () => ({ ...a, updateAt: 10, nameObservation: "1" }),
+    "exact",
+  );
+  read.stop();
+  const earlier = beginOwnProfileEdit(signal, a.id);
+  const later = beginOwnProfileEdit(signal, a.id);
+  later.confirm({
+    updateAt: 12,
+    values: {
+      firstName: "Later",
+      lastName: null,
+      position: null,
+      nickname: null,
+    },
+  });
+  earlier.confirm({
+    updateAt: 11,
+    values: {
+      firstName: "Earlier",
+      lastName: "Smith",
+      position: null,
+      nickname: null,
+    },
+  });
+  expect(store.confirmed(a.id)).toMatchObject({
+    firstName: "Later",
+    lastName: "Smith",
+    updateAt: 12,
+  });
+});
+
+test("a confirmed own edit preserves unrelated fields and orders crossed profile reads", () => {
+  const { signal } = new AbortController();
+  const store = accountProfilesFor(signal);
+  const known = {
+    ...a,
+    updateAt: 100,
+    nameObservation: "1",
+    firstName: "Morgan",
+    lastName: "Reed",
+    nickname: "Previous nickname",
+    position: "Engineer",
+    lastPictureUpdate: 17,
+    timeZone: "Asia/Tokyo",
+  };
+  const initial = store.begin([a.id]);
+  initial.publish([a.id], () => known, "exact");
+  initial.stop();
+  const pending = store.begin([a.id]);
+  const saved = store.begin([a.id]);
+  const values = {
+    firstName: "Taylor",
+    lastName: null,
+    nickname: "",
+    position: null,
+  };
+  beginOwnProfileEdit(signal, a.id).confirm({ updateAt: 200, values });
+  const current = store.select([a.id]);
+  expect(current().get(a.id)).toEqual({
+    ...known,
+    updateAt: 200,
+    firstName: "Taylor",
+    nickname: "",
+  });
+  const received = {
+    ...known,
+    updateAt: 120,
+    nameObservation: "2",
+    lastName: "Brown",
+    lastPictureUpdate: 18,
+  };
+  pending.publish([a.id], () => received, "exact");
+  pending.stop();
+  expect(current().get(a.id)).toMatchObject({
+    firstName: "Taylor",
+    nickname: "",
+    lastName: "Brown",
+    lastPictureUpdate: 18,
+    updateAt: 200,
+  });
+  const partial = store.begin([a.id]);
+  partial.publish(
+    [a.id],
+    () => ({ ...known, updateAt: null, firstName: "Stale partial" }),
+    "server",
+  );
+  partial.stop();
+  expect(current().get(a.id)?.firstName).toBe("Taylor");
+
+  const newer = {
+    ...received,
+    updateAt: 150,
+    nameObservation: "3",
+    firstName: "Casey",
+  };
+  const fresh = store.begin([a.id]);
+  const receipt = {};
+  fresh.publish([a.id], () => newer, "exact", receipt);
+  fresh.stop();
+  expect(current().get(a.id)).toBe(newer);
+  saved.publish([a.id], () => received, "saved");
+  saved.stop();
+  const sameObservation = store.begin([a.id]);
+  sameObservation.publish(
+    [a.id],
+    () => ({ ...newer, updateAt: 200, firstName: "Taylor" }),
+    "saved",
+    receipt,
+  );
+  sameObservation.stop();
+  expect(store.verified(a.id, receipt)).toBe(true);
+  expect(current().get(a.id)).toBe(newer);
+
+  // A later successful PATCH may be served by a host with an earlier revision.
+  beginOwnProfileEdit(signal, a.id).confirm({ updateAt: 125, values });
+  beginOwnProfileEdit(signal, a.id).confirm({
+    values: { ...values, firstName: "No confirmed revision" },
+  });
+  expect(current().get(a.id)).toMatchObject({
+    ...newer,
+    updateAt: 125,
+    firstName: "Taylor",
+    nickname: "",
+  });
+});
+
+test("a complete signed read clears only edits that preceded that read", () => {
+  const { signal } = new AbortController();
+  const store = accountProfilesFor(signal);
+  const initial = store.begin([a.id]);
+  initial.publish([a.id], () => ({ ...a, updateAt: 100 }), "exact");
+  initial.stop();
+  beginOwnProfileEdit(signal, a.id).confirm({
+    updateAt: 200,
+    values: {
+      firstName: "Earlier edit",
+      lastName: null,
+      nickname: null,
+      position: null,
+    },
+  });
+  const between = store.begin([a.id]);
+  beginOwnProfileEdit(signal, a.id).confirm({
+    updateAt: 180,
+    values: {
+      firstName: null,
+      lastName: null,
+      nickname: "Later edit",
+      position: null,
+    },
+  });
+  between.publish(
+    [a.id],
+    () => ({ ...a, updateAt: 300, firstName: "Server replacement" }),
+    "exact",
+  );
+  between.stop();
+  expect(store.confirmed(a.id)).toMatchObject({
+    updateAt: 180,
+    firstName: "Server replacement",
+    nickname: "Later edit",
+  });
+});
+
+test("a confirmed own edit cannot restore a denied or retired profile", () => {
+  const first = new AbortController();
+  const second = new AbortController();
+  const retired = accountProfilesFor(first.signal);
+  const denied = retired.begin([a.id]);
+  denied.publish([a.id], () => undefined, "exact");
+  denied.stop();
+  const edit = {
+    updateAt: 200,
+    values: {
+      firstName: "Taylor",
+      lastName: null,
+      nickname: null,
+      position: null,
+    },
+  };
+  beginOwnProfileEdit(first.signal, a.id).confirm(edit);
+  expect(retired.select([a.id])().get(a.id)).toBeNull();
+  first.abort();
+  const active = accountProfilesFor(second.signal);
+  const newVisit = active.begin([a.id]);
+  newVisit.publish([a.id], () => a, "exact");
+  newVisit.stop();
+  beginOwnProfileEdit(first.signal, a.id).confirm(edit);
+  expect(retired.select([a.id])().get(a.id)).toBeNull();
+  expect(active.select([a.id])().get(a.id)).toBe(a);
+});
+
+test.each(["partial", "refused", "superseded", "stopped", "closed"])(
+  "a cold own edit only bridges an active complete signed read (%s)",
+  (outcome) => {
+    const scope = new AbortController();
+    const store = accountProfilesFor(scope.signal);
+    const pending = store.begin([a.id]);
+    const values = {
+      firstName: "Edited",
+      lastName: null,
+      nickname: null,
+      position: null,
+    };
+    const full = {
+      ...a,
+      firstName: "Server",
+      updateAt: 10,
+      nameObservation: "3",
+    };
+    if (outcome === "partial")
+      pending.publish([a.id], () => ({ ...a, firstName: "Partial" }), "server");
+
+    beginOwnProfileEdit(scope.signal, a.id).confirm({ updateAt: 20, values });
+    expect(store.confirmed(a.id)).toBeNull();
+
+    if (outcome === "refused") {
+      pending.observeVisibility({
+        [a.id]: { deniedThrough: "2", grantedThrough: "3" },
+      });
+    } else if (outcome === "superseded") {
+      const later = store.begin([a.id]);
+      later.publish([a.id], () => ({ ...full, nameObservation: "2" }), "exact");
+      later.stop();
+    } else if (outcome === "stopped") {
+      pending.stop();
+      const later = store.begin([a.id]);
+      later.publish([a.id], () => full, "exact");
+      later.stop();
+    } else if (outcome === "closed") {
+      scope.abort();
+    }
+    pending.publish([a.id], () => full, "exact");
+    pending.stop();
+    expect(store.confirmed(a.id)?.firstName ?? null).toBe(
+      outcome === "partial" ? "Edited" : outcome === "closed" ? null : "Server",
+    );
+  },
+);

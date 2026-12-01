@@ -1,15 +1,15 @@
 .channel-timeline .timeline-post {
   --post-avatar-width: 34px;
+  --timeline-message-gutter: clamp(12px, min(2.1vw, 5%), 34px);
   grid-template-columns: var(--post-avatar-width) minmax(0, 1fr);
-  padding-inline: clamp(12px, min(2.1vw, 5%), 34px);
+  padding-inline: var(--timeline-message-gutter);
 }
 .channel-timeline .timeline-post > .timeline-avatar {
-  width: 34px;
-  height: 34px;
+  width: var(--post-avatar-width);
+  height: var(--post-avatar-width);
   border-radius: 10px;
 }
 .thread-feed {
-  --post-avatar-width: 29px;
   --post-clock-width: 1.875rem;
   --post-clock-glyphs: 4.75ch;
 }
@@ -18,8 +18,10 @@
   --post-clock-glyphs: 8.25ch;
 }
 .thread-feed .timeline-post {
+  --post-avatar-width: 29px;
+  --timeline-message-gutter: 15px;
   column-gap: 8px;
-  padding-inline: 15px;
+  padding-inline: var(--timeline-message-gutter);
 }
 :is(.channel-timeline [data-hour12], .thread-feed) .timeline-post {
   grid-template-columns:
@@ -45,13 +47,14 @@
   grid-area: 1 / 2;
 }
 .thread-feed .timeline-post > .timeline-avatar {
-  width: 29px;
-  height: 29px;
+  width: var(--post-avatar-width);
+  height: var(--post-avatar-width);
   border-radius: 8px;
 }
 @media (width > 740px) {
   :is(.channel-timeline, .thread-feed) .timeline-post:not([data-continuation]) {
-    padding-block: 7px;
+    --timeline-message-block-padding: 7px;
+    padding-block: var(--timeline-message-block-padding);
   }
   :is(.channel-timeline, .thread-feed)
     .timeline-post:not([data-continuation], [data-outgoing])
@@ -254,12 +257,11 @@
 @media (max-width: 740px) {
   .channel-timeline .timeline-post {
     --post-avatar-width: 30px;
+    --timeline-message-gutter: 12px;
     column-gap: 8px;
-    padding-inline: 12px;
+    padding-inline: var(--timeline-message-gutter);
   }
   .channel-timeline .timeline-post > .timeline-avatar {
-    width: 30px;
-    height: 30px;
     border-radius: 9px;
   }
 }

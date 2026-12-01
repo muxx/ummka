@@ -41,10 +41,10 @@ export type PublishedBlock =
       items: { taskMarker: string | null; blocks: PublishedBlock[] }[];
     };
 
-// Recognize the 12.1 remote handle syntax as a whole. Its local prefix is
-// never enough to resolve a person. Only authored Markdown text is examined.
+// Keep the full 12.1 remote handle until its visible boundary is checked.
+const authoredMention = /@([A-Za-z0-9._-]+(?::[A-Za-z0-9._-]+)?)/u;
 const authoredPattern = new RegExp(
-  `${emojiShortcodePattern.source}|${String.raw`@([A-Za-z0-9._-]+(?::[A-Za-z0-9._-]+)?)(?![\p{L}\p{N}]|:[A-Za-z0-9._-])`}`,
+  `${emojiShortcodePattern.source}|${authoredMention.source}`,
   "gu",
 );
 
