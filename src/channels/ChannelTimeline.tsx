@@ -23,7 +23,7 @@ import {
   LiveUnreadStatus,
   useLiveUnread,
 } from "./LiveUnread.tsx";
-import type { LiveUnread } from "./live-unread.ts";
+import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
 import { showPostArrival } from "./post-arrival.ts";
 import { TimelineDays } from "./TimelineDays.tsx";
 import {
@@ -182,9 +182,11 @@ class TimelineScroller extends Component<ScrollProps> {
     const size = frame.getBoundingClientRect();
     this.fitPane(pane, size);
     if (this.restoredRequest === undefined) pane.scrollTop = pane.scrollHeight;
+    this.observeUnread();
     this.resize = new ResizeObserver(([entry]) => {
       if (!this.pane.current || !entry) return;
       this.fitPane(pane, entry.contentRect);
+      this.observeUnread();
     });
     this.resize.observe(frame);
   }
@@ -270,7 +272,21 @@ class TimelineScroller extends Component<ScrollProps> {
     if (place !== undefined) this.restore(pane, place);
     if (snapshot !== "hidden" && snapshot.edge)
       this.restoreEdgeFocus(pane, snapshot.edge, previous);
+    this.observeUnread();
   }
+
+  private observeUnread = () => {
+    const pane = this.pane.current;
+    const { page, unread } = this.props;
+    if (!page || !unread) return;
+    const position = unreadViewportPosition(pane, "channel");
+    if (position !== "inactive")
+      unread.observeView(
+        page.posts,
+        page.newer.kind === "end",
+        position === "following",
+      );
+  };
 
   private restoreEdgeFocus(
     pane: HTMLElement,
@@ -347,21 +363,14 @@ class TimelineScroller extends Component<ScrollProps> {
           data-channel-id={this.props.channelId}
           data-hour12={this.props.hour12 || undefined}
           {...this.postTouch}
+          data-reading-end={this.props.page?.newer.kind === "end" || undefined}
           data-latest={
             (!this.props.historical && this.props.hasRows) || undefined
           }
           // biome-ignore lint/a11y/noNoninteractiveTabindex: This scrollable region is a keyboard target for Page and arrow keys.
           tabIndex={0}
           ref={this.pane}
-          onScroll={() => {
-            const pane = this.pane.current;
-            if (
-              pane?.clientHeight &&
-              !this.props.historical &&
-              measureTimeline(pane, true).atBottom
-            )
-              this.props.unread?.readEnd();
-          }}
+          onScroll={this.observeUnread}
           aria-label={this.props.label}
         >
           {this.props.children}

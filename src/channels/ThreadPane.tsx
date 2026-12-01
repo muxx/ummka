@@ -29,7 +29,7 @@ import {
   LiveUnreadStatus,
   useLiveUnread,
 } from "./LiveUnread.tsx";
-import type { LiveUnread } from "./live-unread.ts";
+import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
 import { OwnPostDeleteUpdates } from "./OwnPublishedPost.tsx";
 import { showPostArrival } from "./post-arrival.ts";
 import { ThreadFollowButton } from "./ThreadFollowButton.tsx";
@@ -1018,7 +1018,9 @@ class ThreadFeed extends Component<FeedProps> {
       };
       fit(frame.getBoundingClientRect());
       this.resize = new ResizeObserver(([entry]) => {
-        if (entry) fit(entry.contentRect);
+        if (!entry) return;
+        fit(entry.contentRect);
+        this.observeUnread();
       });
       this.resize.observe(frame);
     }
@@ -1030,7 +1032,21 @@ class ThreadFeed extends Component<FeedProps> {
       this.placeOpeningEnd();
       this.placeUnread();
     }
+    this.observeUnread();
   }
+
+  private observeUnread = () => {
+    const pane = this.pane.current;
+    const { state, liveUnread } = this.props;
+    if (!liveUnread) return;
+    const position = unreadViewportPosition(pane, "thread");
+    if (position !== "inactive")
+      liveUnread.observeView(
+        state.replies,
+        state.down.status === "end",
+        position === "following",
+      );
+  };
 
   showAcceptedReply(postId: string, pendingId?: string) {
     this.acceptedReply = { postId, pendingId };
@@ -1227,6 +1243,7 @@ class ThreadFeed extends Component<FeedProps> {
       )
         this.positionOpeningReply = false;
     }
+    this.observeUnread();
     const { edge } = place;
     if (
       !edge ||
@@ -1265,15 +1282,8 @@ class ThreadFeed extends Component<FeedProps> {
           onPointerDown={this.markUserScroll}
           onWheel={this.markUserScroll}
           onKeyDown={this.markUserScroll}
-          onScroll={() => {
-            const pane = this.pane.current;
-            if (
-              pane?.clientHeight &&
-              this.props.state.down.status === "end" &&
-              pane.scrollHeight - pane.clientHeight - pane.scrollTop < 8
-            )
-              this.props.liveUnread?.readEnd();
-          }}
+          onScroll={this.observeUnread}
+          data-reading-end={this.props.state.down.status === "end" || undefined}
           // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users can page through this independently scrollable thread.
           tabIndex={0}
           className="timeline-scroll thread-feed"

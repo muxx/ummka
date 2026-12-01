@@ -87,8 +87,9 @@ test("jump keeps the divider until the reader reaches the end and a new episode 
     ]),
     fresh: new Map([["b", { createAt: 20, rootId: null }]]),
   });
-  unread.readEnd();
+  unread.observeView([post("a"), post("b")], true, true);
   add("c", false);
+  unread.observeView([post("a"), post("b"), post("c")], true, true);
   add("c");
   expect(unread.getSnapshot()).toEqual({
     boundary: new Map([
@@ -214,6 +215,7 @@ test.each(["following", "inactive"] as const)(
       position,
       true,
     );
+    if (position === "following") unread.observeView([old, peer], true, true);
     unread.record([event(peer.id)], [peer], [old], "me", "away", false);
     expect([...unread.getSnapshot().fresh.keys()]).toEqual(
       position === "following" ? [] : [peer.id],
@@ -227,7 +229,7 @@ test("reaching the end retires rows still waiting for their signed address", () 
   const later = post("later", 21);
   const tail = [first, later];
   unread.record([event("first")], tail, [], "me", "away", true);
-  unread.readEnd();
+  unread.observeView(tail, true, true);
   unread.record([event("later")], tail, tail, "me", "away", true);
   expect([...unread.getSnapshot().boundary.keys()]).toEqual(["first"]);
   expect(unread.getSnapshot().fresh.size).toBe(0);
@@ -241,7 +243,7 @@ test("an address cannot restore a read candidate after an older page drops its r
   const tail = [old, own, candidate];
   unread.record([event(own.id)], tail, [old], "me", "away", true);
   expect(unread.getSnapshot().fresh.size).toBe(0);
-  unread.readEnd();
+  unread.observeView(tail, true, true);
   unread.record(
     [event(candidate.id)],
     tail,
@@ -338,7 +340,7 @@ test.each(["deleted", "cutoff", "unavailable", "read", "wrongRoot"] as const)(
     if (reason === "cutoff") unread.restrict({ kind: "cutoff", time: 101 });
     if (reason === "unavailable")
       unread.restrict({ kind: "unavailable", postId: pending.rootId });
-    if (reason === "read") unread.readEnd();
+    if (reason === "read") unread.observeView(previous, true, true);
     unread.record(
       [
         {
@@ -395,7 +397,7 @@ test.each([null, "thread"])(
       first.id,
       later.id,
     ]);
-    unread.readEnd();
+    unread.observeView(latest, true, true);
     unread.record(
       [address(first.id), address(later.id)],
       latest,
@@ -415,7 +417,7 @@ test.each([null, "thread"])(
       "away",
       true,
     );
-    openedToEnd.readEnd();
+    openedToEnd.observeView(latest, true, true);
     openedToEnd.record(
       [address(first.id), address(later.id)],
       latest,
@@ -494,6 +496,7 @@ test.each([
   {
     name: "old end and following the committed tail",
     readBefore: true,
+    readAfter: true,
     position: "following",
     pending: [],
   },
@@ -540,7 +543,7 @@ test.each([
     const peer = { ...post("peer", 20), rootId: "root" };
     const survivor = post("survivor", 20);
     const initial = [...previous, peer, survivor];
-    if ("readBefore" in scenario) unread.readEnd();
+    if ("readBefore" in scenario) unread.observeView(previous, true, true);
     unread.record(
       { kind: "signed-page" },
       initial,
@@ -550,16 +553,8 @@ test.each([
       true,
     );
     expect(unread.getSnapshot().fresh.size).toBe(0);
-    if ("readAfter" in scenario) unread.readEnd();
-    if ("followNext" in scenario)
-      unread.record(
-        { kind: "signed-page" },
-        initial,
-        initial,
-        "me",
-        "following",
-        true,
-      );
+    if ("readAfter" in scenario) unread.observeView(initial, true, true);
+    if ("followNext" in scenario) unread.observeView(initial, true, true);
     if (scenario.drop)
       unread.record(
         { kind: "signed-page", removed: [scenario.drop] },
@@ -588,7 +583,7 @@ test("an older signed address cannot reappear after newer tails while a same-tim
   const pending = post("still awaiting its first notice", 100);
   const own = post("own", 101, "me");
   const latest = post("latest", 200);
-  unread.rememberLatest([seen, old]);
+  unread.observeView([seen, old], true, false);
   unread.record(
     { kind: "signed-page" },
     [old, seen, pending, own],
@@ -607,7 +602,7 @@ test("an older signed address cannot reappear after newer tails while a same-tim
     false,
   );
   expect([...unread.getSnapshot().fresh.keys()]).toEqual([pending.id]);
-  unread.readEnd();
+  unread.observeView([latest], true, true);
   // Even an exact matching row returned later cannot make the read post new.
   unread.record(
     [event(seen.id), event(pending.id)],
@@ -619,7 +614,56 @@ test("an older signed address cannot reappear after newer tails while a same-tim
   );
   expect(unread.getSnapshot().fresh.size).toBe(0);
   const nextVisit = createLiveUnread();
-  nextVisit.rememberLatest([latest]);
+  nextVisit.observeView([latest], true, false);
   nextVisit.record([event(pending.id)], [pending], [], "me", "away", true);
   expect(nextVisit.getSnapshot().fresh.size).toBe(0);
+});
+
+test("the old mounted end settles only rows it covers during successive signed deliveries", () => {
+  const unread = createLiveUnread();
+  const shown = post("shown", 20);
+  const equalTime = post("same time", 20);
+  const later = post("later", 21);
+  unread.observeView([shown], true, true);
+  unread.record(
+    { kind: "signed-page" },
+    [shown, equalTime],
+    [shown],
+    "me",
+    "following",
+    true,
+  );
+  unread.record(
+    [event(equalTime.id)],
+    [shown, equalTime],
+    [shown],
+    "me",
+    "following",
+    true,
+  );
+  unread.record(
+    { kind: "signed-page" },
+    [shown, equalTime, later],
+    [shown, equalTime],
+    "me",
+    "following",
+    true,
+  );
+  unread.record(
+    [event(later.id)],
+    [shown, equalTime, later],
+    [shown, equalTime],
+    "me",
+    "following",
+    true,
+  );
+  unread.observeView([shown], true, true);
+  expect(unread.getSnapshot().fresh.size).toBe(0);
+  unread.observeView([shown], true, false);
+  expect([...unread.getSnapshot().fresh.keys()]).toEqual([
+    equalTime.id,
+    later.id,
+  ]);
+  unread.observeView([shown, equalTime, later], true, true);
+  expect(unread.getSnapshot().fresh.size).toBe(0);
 });

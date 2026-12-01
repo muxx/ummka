@@ -4174,9 +4174,11 @@ function liveWorkspace(collapsed = true, second = false, viewer?: string) {
 async function unreadWorkspace({
   focusedTail,
   gap = 0,
+  burst = false,
 }: {
   focusedTail?: "complete" | "omitted" | "removed";
   gap?: number;
+  burst?: boolean;
 } = {}) {
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   const live = liveWorkspace();
@@ -4196,6 +4198,13 @@ async function unreadWorkspace({
     createAt: 300,
     updateAt: 300,
     message: "Peer live message",
+  };
+  const later = {
+    ...peer,
+    id: "j".repeat(26),
+    createAt: 301,
+    updateAt: 301,
+    message: "Second peer live message",
   };
   const past = {
     ...initial,
@@ -4223,7 +4232,7 @@ async function unreadWorkspace({
     older: { kind: "end" as const },
     newer: { kind: "more" as const, postId: initial.id },
   };
-  const tail = [peer, own, ...between, initial];
+  const tail = [...(burst ? [later] : []), peer, own, ...between, initial];
   await waitFor(() =>
     expect(account.readChannelWindow).toHaveBeenCalledTimes(2),
   );
@@ -4300,7 +4309,7 @@ async function unreadWorkspace({
       older: 60,
     });
   };
-  return { ...live, pane, own, peer, past, finishAndPageBack };
+  return { ...live, pane, own, peer, later, past, finishAndPageBack };
 }
 
 test("the open channel reserves reconciled posts until their own signed addresses arrive", async () => {
@@ -4652,6 +4661,47 @@ test("a reconnect started during the initial channel read observes a later commi
   expect(screen.getByRole("button", { name: "New messages" })).toBeTruthy();
 });
 
+test.each(["before", "after"] as const)(
+  "a peer address delivered %s the local projection stays unread if the reader leaves the old bottom",
+  async (posted) => {
+    const { account, target, deliver, pane, peer, later } =
+      await unreadWorkspace({ burst: true });
+    const read = account.readChannelWindow.getMockImplementation();
+    if (!read) throw Error("Missing local history fixture");
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    account.readChannelWindow.mockImplementation(async (query) => {
+      entered.resolve();
+      await release.promise;
+      return read(query);
+    });
+    pane.scrollTop = pane.scrollHeight - pane.clientHeight;
+    fireEvent.scroll(pane);
+    const owner = target();
+    await act(async () => owner.apply({ kind: "reconcile" }, owner.signal));
+    await entered.promise;
+    const post = (id: string) => deliver({ ...liveRoot, postId: id });
+    if (posted === "before") await post(peer.id);
+    await post(later.id);
+    expect(screen.queryByText(peer.message)).toBeNull();
+    expect(screen.queryByText(later.message)).toBeNull();
+    expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
+    pane.scrollTop = 42;
+    fireEvent.scroll(pane);
+    await act(async () => release.resolve());
+    const first = (await screen.findByText(peer.message)).closest("article");
+    await screen.findByText(later.message);
+    if (posted === "after") await post(peer.id);
+    const divider = screen.getByRole("separator", { name: "Unread messages" });
+    expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(
+      first,
+    );
+    expect(screen.getByRole("button", { name: "New messages" })).toBeTruthy();
+    expect(screen.getByText("New messages below.")).toBeTruthy();
+    expect(pane.scrollTop).toBe(42);
+  },
+);
+
 test("a delayed posted event stays read after using the ordinary earlier page control", async () => {
   const { account, deliver, peer, own, past, finishAndPageBack } =
     await unreadWorkspace();
@@ -4942,6 +4992,81 @@ test("the old reply bottom does not mark new rows read when reconciliation leave
   await deliver(liveReply);
   const divider = thread.getByRole("separator", { name: "Unread replies" });
   expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(row);
+});
+
+test("an additional reply stays eligible across two signed reconciliations with forward cursors", async () => {
+  const { account, openThread, deliver, target } = liveWorkspace();
+  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  const replies = Array.from({ length: 63 }, (_, index) => ({
+    ...reply,
+    id: `g${index.toString(36).padStart(25, "x")}`,
+    userId: foreign,
+    createAt: 300 + index,
+    updateAt: 300 + index,
+    message: `Forward range reply ${index + 1}`,
+  }));
+  const cursor = ({ id, createAt }: Pick<LocalPost, "id" | "createAt">) => ({
+    id,
+    createAt,
+  });
+  const first = replies[0];
+  account.readThreadPage.mockResolvedValueOnce({ ...page, replies: [first] });
+  const thread = within(await openThread());
+  await thread.findByText(first.message);
+  const pane = thread.getByRole("region", { name: "Replies" });
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 800 },
+  });
+  vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 390, 200),
+  );
+  pane.scrollTop = 600;
+  fireEvent.scroll(pane);
+  account.readThreadPage.mockResolvedValueOnce({
+    ...page,
+    replies: replies.slice(0, 60),
+    next: cursor(replies[59]),
+  });
+  const current = target();
+  const reconcile = () =>
+    act(async () => current.apply({ kind: "reconcile" }, current.signal));
+  await reconcile();
+  await thread.findByText(replies[59].message);
+  expect(pane.querySelector('[data-thread-edge="down"]')).toBeTruthy();
+  pane.scrollTop = 42;
+  for (const row of pane.querySelectorAll("article"))
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(
+        0,
+        row.dataset.postId === replies[2].id ? 100 : -100,
+        390,
+        40,
+      ),
+    );
+  fireEvent.scroll(pane);
+  account.readThreadPage.mockResolvedValueOnce({
+    ...page,
+    replies: replies.slice(2, 62),
+    next: cursor(replies[61]),
+  });
+  await reconcile();
+  const peer = replies[61];
+  const targetRow = (await thread.findByText(peer.message)).closest("article");
+  expect(account.readThreadPage.mock.calls.at(-1)?.[0]).toMatchObject({
+    direction: "down",
+    cursor: cursor(replies[1]),
+  });
+  expect(pane.querySelector('[data-thread-edge="down"]')).toBeTruthy();
+  expect(
+    thread.queryByRole("separator", { name: "Unread replies" }),
+  ).toBeNull();
+  await deliver({ ...liveReply, postId: peer.id });
+  expect(account.readThreadPage).toHaveBeenCalledTimes(3);
+  const divider = thread.getByRole("separator", { name: "Unread replies" });
+  expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(
+    targetRow,
+  );
 });
 
 test("a reconciled reply omitted from the next covered range cannot announce itself later", async () => {

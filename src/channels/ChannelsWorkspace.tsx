@@ -94,7 +94,11 @@ import { draftCopy } from "./draft-copy.ts";
 import { EditTeamChannelDialog } from "./EditTeamChannelDialog.tsx";
 import { ComposerEmojiModal } from "./EmojiPaletteDialog.tsx";
 import { editTeamChannelCopy } from "./edit-team-channel-copy.ts";
-import { adoptPostOrder, createLiveUnread } from "./live-unread.ts";
+import {
+  adoptPostOrder,
+  createLiveUnread,
+  unreadViewportPosition,
+} from "./live-unread.ts";
 import { MentionMark, MentionsPane, mentionCopy } from "./MentionsPane.tsx";
 import { OwnPostDeleteUpdates, OwnPostDialogs } from "./OwnPublishedPost.tsx";
 import { applyOpenChannelEvents } from "./open-channel-events.ts";
@@ -2725,13 +2729,6 @@ export function ChannelsWorkspace({
     eventChannel,
     inbox.visible,
   ]);
-  useLayoutEffect(() => {
-    if (
-      timeline.page?.newer.kind === "end" &&
-      timeline.viewport.current?.clientHeight
-    )
-      channelUnread.rememberLatest(timeline.page.posts);
-  }, [channelUnread, timeline.page, timeline.viewport]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Unread replies belong to this open thread visit.
   const threadUnread = useMemo(createLiveUnread, [
     connection,
@@ -2813,21 +2810,7 @@ export function ChannelsWorkspace({
           (row.rootId === activeReader.rootId ||
             (row.kind === "deleted" && row.postId === activeReader.rootId)),
       );
-      function channelReading() {
-        const viewport = timeline.viewport.current;
-        if (!viewport?.clientHeight) return "inactive";
-        const latest = timeline.getSnapshot().page?.newer.kind === "end";
-        const distance =
-          viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-        return latest && distance <= 2 ? "following" : "away";
-      }
       const threadAtEnd = threadBefore?.down.status === "end";
-      function threadReading(latest: boolean) {
-        if (!replies?.clientHeight) return "inactive";
-        const distance =
-          replies.scrollHeight - replies.clientHeight - replies.scrollTop;
-        return latest && distance < 8 ? "following" : "away";
-      }
       const committed = new Map<
         string,
         Extract<ChannelPostChange, { kind: "save" }>
@@ -2868,7 +2851,7 @@ export function ChannelsWorkspace({
                 tail,
                 channelBaseline.posts,
                 userId,
-                channelReading(),
+                unreadViewportPosition(timeline.viewport.current, "channel"),
                 tailOrder !== undefined,
               );
             },
@@ -2886,15 +2869,15 @@ export function ChannelsWorkspace({
             firstVisibleReply,
             thread: activeReader,
             threadOnly: inbox.visible,
-            onThreadPage(before, received, tail, removed) {
+            onThreadPage(before, received, extendsKnownTail, removed) {
               threadPageCommitted = true;
               threadUnread.record(
                 reconcile ? { kind: "signed-page", removed } : threadChanges,
                 received,
                 before,
                 userId,
-                threadReading(tail.canFollow),
-                tail.extendsKnownTail,
+                unreadViewportPosition(replies, "thread"),
+                extendsKnownTail,
               );
             },
             onThreadDeleted(rootId) {
@@ -2973,7 +2956,7 @@ export function ChannelsWorkspace({
           ),
           channelBaseline.posts,
           userId,
-          channelReading(),
+          unreadViewportPosition(timeline.viewport.current, "channel"),
           committed.size > 0,
         );
       if (
@@ -2988,7 +2971,7 @@ export function ChannelsWorkspace({
           activeReader.getSnapshot().replies,
           threadBefore.replies,
           userId,
-          threadReading(threadAtEnd),
+          unreadViewportPosition(replies, "thread"),
           threadAtEnd && threadBefore.savedAuthorsPrepared === true,
         );
       if (outcome === "forbidden") {

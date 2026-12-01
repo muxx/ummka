@@ -39,7 +39,7 @@ type ThreadPage = Awaited<ReturnType<Account["readThreadPage"]>>;
 export type ReplyPageObserver = (
   before: readonly LocalPost[],
   received: readonly LocalPost[],
-  tail: { extendsKnownTail: boolean; canFollow: boolean },
+  extendsKnownTail: boolean,
   removed: readonly string[],
 ) => void;
 type Scope = Pick<
@@ -555,8 +555,6 @@ export function openThreadReplyWindow(
       return;
     const signal = AbortSignal.any([attempt, lifetime.signal]);
     const prior = state.replies;
-    const wasLatest =
-      state.down.status === "end" && state.savedAuthorsPrepared === true;
     const first = prior.findIndex((row) => row.id === firstVisible);
     const cursor = reconcile
       ? first > 0
@@ -658,16 +656,9 @@ export function openThreadReplyWindow(
     if (extendsEnd)
       cursors.down = reconcile ? (page.next ?? undefined) : undefined;
     if (!reconcile && !prior.length) cursors.up = page.next ?? undefined;
-    const extendsKnownTail = wasLatest && extendsEnd;
-    onPage?.(
-      prior,
-      received,
-      {
-        extendsKnownTail,
-        canFollow: extendsKnownTail && (!reconcile || !page.next),
-      },
-      removed,
-    );
+    // Every signed forward extension can supply pending posted addresses,
+    // including the next partial page while a newer cursor is still open.
+    onPage?.(prior, received, extendsEnd, removed);
     publish({
       ...state,
       savedAuthorsPrepared: true,

@@ -16,6 +16,18 @@ export type LiveUnread = ReturnType<typeof createLiveUnread>;
 type ReadingPosition = "away" | "following" | "inactive";
 type SignedPage = { kind: "signed-page"; removed?: readonly string[] };
 
+export function unreadViewportPosition(
+  pane: HTMLElement | null | undefined,
+  surface: "channel" | "thread",
+): ReadingPosition {
+  if (!pane?.clientHeight) return "inactive";
+  const distance = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+  const atBottom = surface === "channel" ? distance <= 2 : distance < 8;
+  return pane.hasAttribute("data-reading-end") && atBottom
+    ? "following"
+    : "away";
+}
+
 /** Update tie order only for IDs whose relative order this page confirms. */
 export function adoptPostOrder<T extends { createAt: number }>(
   posts: Map<string, T>,
@@ -56,6 +68,11 @@ export function createLiveUnread() {
   const observed = new Map<string, number>();
   // Keep the confirmed page order, including posts still awaiting an address.
   const episodePosts = new Map<string, PostStamp>();
+  // A posted address can arrive while the reader still follows the old DOM.
+  const addressed = new Set<string>();
+  let view:
+    | { rows: readonly TimedId[]; latest: boolean; following: boolean }
+    | undefined;
   const unavailable = new Set<string>();
   let cutoff = 0;
   const listeners = new Set<() => void>();
@@ -86,13 +103,49 @@ export function createLiveUnread() {
     }
     for (const { id, createAt } of rows) remember(id, createAt);
   }
-  function finishReading() {
-    atEnd = true;
-    if (!episodePosts.size) return;
-    rememberLatest(
-      Array.from(episodePosts, ([id, { createAt }]) => ({ id, createAt })),
-    );
-    episodePosts.clear();
+  function removeCandidate(id: string) {
+    addressed.delete(id);
+    episodePosts.delete(id);
+  }
+  function updateEpisode(
+    readingAway: boolean,
+    wasRemoved?: (id: string, post: PostStamp) => boolean,
+  ) {
+    const boundary = new Map(state.boundary);
+    const fresh = new Map(state.fresh);
+    let changed = false;
+    if (wasRemoved)
+      for (const [id, post] of boundary) {
+        if (!wasRemoved(id, post)) continue;
+        boundary.delete(id);
+        fresh.delete(id);
+        changed = true;
+      }
+    if (readingAway && addressed.size) {
+      if (atEnd) boundary.clear();
+      for (const [id, stamp] of episodePosts) {
+        if (!addressed.has(id)) continue;
+        boundary.set(id, stamp);
+        fresh.set(id, stamp);
+      }
+      addressed.clear();
+      atEnd = false;
+      changed = true;
+    }
+    if (atEnd || boundary.size < 2) {
+      if (changed) publish({ boundary, fresh });
+      return;
+    }
+    const ordered = [
+      ...[...boundary].filter(([id]) => !episodePosts.has(id)),
+      ...[...episodePosts].filter(([id]) => boundary.has(id)),
+    ].sort(([, first], [, second]) => first.createAt - second.createAt);
+    const previous = state.boundary.keys();
+    if (changed || ordered.some(([id]) => previous.next().value !== id))
+      publish({
+        boundary: new Map(ordered),
+        fresh: new Map(ordered.filter(([id]) => fresh.has(id))),
+      });
   }
   function readable(id: string, { createAt, rootId }: PostStamp) {
     return (
@@ -104,7 +157,40 @@ export function createLiveUnread() {
 
   return {
     getSnapshot: () => state,
-    rememberLatest,
+    observeView(rows: readonly TimedId[], latest: boolean, following: boolean) {
+      if (
+        view?.rows === rows &&
+        view.latest === latest &&
+        view.following === following
+      )
+        return;
+      view = { rows, latest, following };
+      if (latest) rememberLatest(rows);
+      if (!latest || !following) {
+        if (addressed.size) updateEpisode(true);
+        return;
+      }
+      if (!episodePosts.size) {
+        atEnd = true;
+        return;
+      }
+      if (!rows.length) return;
+      // Only the mounted end can settle a candidate. At the same timestamp,
+      // the exact ID must already be in this projection.
+      const end = rows.reduce((time, row) => Math.max(time, row.createAt), 0);
+      const ids = new Set(
+        rows.filter((row) => row.createAt === end).map((row) => row.id),
+      );
+      const read = new Map<string, PostStamp>();
+      for (const [id, post] of episodePosts) {
+        if (post.createAt > end || (post.createAt === end && !ids.has(id)))
+          continue;
+        read.set(id, post);
+        removeCandidate(id);
+      }
+      if (!episodePosts.size) atEnd = true;
+      dismissJump(read);
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -113,7 +199,7 @@ export function createLiveUnread() {
       if (access.kind === "cutoff") cutoff = Math.max(cutoff, access.time);
       else unavailable.add(access.postId);
       for (const [id, post] of episodePosts)
-        if (!readable(id, post)) episodePosts.delete(id);
+        if (!readable(id, post)) removeCandidate(id);
       const boundary = new Map(
         [...state.boundary].filter(([id, post]) => readable(id, post)),
       );
@@ -154,22 +240,17 @@ export function createLiveUnread() {
       );
       if (latest) rememberLatest(before);
       else for (const { id, createAt } of before) remember(id, createAt);
-      if (signed && latest && position === "following") {
-        rememberLatest(received);
-        finishReading();
-        dismissJump();
-      }
       if (removed.size)
         for (const [id, post] of episodePosts) {
           if (!wasRemoved(id, post)) continue;
-          episodePosts.delete(id);
+          removeCandidate(id);
           remember(id, post.createAt);
         }
       const awaitingAddress = (id: string) =>
-        episodePosts.has(id) && !state.boundary.has(id);
+        episodePosts.has(id) && !addressed.has(id) && !state.boundary.has(id);
       type Received = (typeof received)[number];
       const eligible = (row: Received) =>
-        readingAway &&
+        position !== "inactive" &&
         !wasRemoved(row.id, row) &&
         readable(row.id, row) &&
         (awaitingAddress(row.id) ||
@@ -178,7 +259,6 @@ export function createLiveUnread() {
         (row) => created.has(row.id) && eligible(row),
       );
       const hasLatestTail = latest && (signed || created.size > 0);
-      const incoming = new Map<string, PostStamp>();
       const pageIds = new Set(received.map(({ id }) => id));
       for (const [id, stamp] of episodePosts) {
         if (!awaitingAddress(id) || !created.has(id) || pageIds.has(id))
@@ -187,12 +267,12 @@ export function createLiveUnread() {
         // A signed address can arrive after its already committed row leaves
         // the latest page. The saved stamp supplies its author check and order.
         if (
-          readingAway &&
+          position !== "inactive" &&
           stamp.rootId === created.get(id) &&
           readable(id, stamp)
         )
-          incoming.set(id, stamp);
-        else episodePosts.delete(id);
+          addressed.add(id);
+        else removeCandidate(id);
       }
       for (const [index, row] of received.entries()) {
         const foreign = row.userId !== userId && eligible(row);
@@ -202,8 +282,8 @@ export function createLiveUnread() {
           if (foreign) {
             const stamp = { rootId, createAt };
             episodePosts.set(id, stamp);
-            incoming.set(id, stamp);
-          } else if (awaitingAddress(id)) episodePosts.delete(id);
+            addressed.add(id);
+          } else if (awaitingAddress(id)) removeCandidate(id);
         } else if (
           foreign &&
           ((firstAddress >= 0 && index > firstAddress) ||
@@ -215,48 +295,13 @@ export function createLiveUnread() {
         }
       }
       adoptPostOrder(episodePosts, received);
-      // A signed tail has now either reserved, followed, or skipped each row.
-      // Older IDs no longer need membership once their timestamps precede it.
-      if (signed && latest && readingAway) rememberLatest(received);
-      const boundary = new Map(state.boundary);
-      const fresh = new Map(state.fresh);
-      let changed = false;
-      if (removed.size)
-        for (const [id, post] of boundary) {
-          if (!wasRemoved(id, post)) continue;
-          boundary.delete(id);
-          fresh.delete(id);
-          changed = true;
-        }
-      if (incoming.size) {
-        if (atEnd) boundary.clear();
-        for (const [id, post] of incoming) {
-          boundary.set(id, post);
-          fresh.set(id, post);
-        }
-        atEnd = false;
-        changed = true;
-      }
-      if (atEnd || boundary.size < 2) {
-        if (changed) publish({ boundary, fresh });
-        return;
-      }
-      const ordered = [...episodePosts]
-        .filter(([id]) => boundary.has(id))
-        .sort(([, first], [, second]) => first.createAt - second.createAt);
-      const previous = state.boundary.keys();
-      if (changed || ordered.some(([id]) => previous.next().value !== id))
-        publish({
-          boundary: new Map(ordered),
-          fresh: new Map(ordered.filter(([id]) => fresh.has(id))),
-        });
-    },
-    readEnd() {
-      finishReading();
-      dismissJump();
+      if (signed && latest && position !== "inactive") rememberLatest(received);
+      updateEpisode(readingAway, removed.size ? wasRemoved : undefined);
     },
     denyAccess() {
-      finishReading();
+      addressed.clear();
+      episodePosts.clear();
+      atEnd = true;
       publish(empty);
     },
     dismissJump,
