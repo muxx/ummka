@@ -1,0 +1,316 @@
+import { expect, test } from "vitest";
+import {
+  type IntegrationCard,
+  receivedIntegrationCards,
+} from "../mattermost/integration-cards.ts";
+import { desktopNotificationCopy } from "./desktop-notification-copy.ts";
+import { publishedPostSummary } from "./published-post-summary.ts";
+
+type Input = Parameters<typeof desktopNotificationCopy>[0];
+const author: NonNullable<Input["author"]> = {
+  id: "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+  username: "author",
+  firstName: "Ada",
+  lastName: "Lovelace",
+  nickname: "Builder",
+  remoteUsername: "",
+};
+const base: Input = {
+  locale: "en",
+  channel: { kind: "O", displayName: "News" },
+  nameFormat: "username",
+  collapsedThreads: false,
+  allowUsernameOverride: false,
+  author,
+  post: { message: "body", rootId: null },
+};
+
+test.each<{
+  route: string;
+  fields: Partial<Input>;
+  title: string;
+}>([
+  { route: "public", fields: {}, title: "News" },
+  {
+    route: "private with missing local name",
+    fields: {
+      channel: { kind: "P", displayName: "" },
+      event: { channelDisplayName: "Event channel" },
+    },
+    title: "Event channel",
+  },
+  {
+    route: "direct",
+    fields: { channel: { kind: "D", displayName: "john__me" } },
+    title: "Direct Message",
+  },
+  {
+    route: "direct without directory",
+    fields: {
+      channel: undefined,
+      event: { channelKind: "D", channelDisplayName: "sender" },
+      collapsedThreads: true,
+      post: { message: "body", rootId: "root" },
+    },
+    title: "Reply in Direct Message",
+  },
+  {
+    route: "group",
+    fields: { channel: { kind: "G", displayName: "Alice, Bob" } },
+    title: "Alice, Bob",
+  },
+  {
+    route: "collapsed reply",
+    fields: {
+      channel: { kind: "P", displayName: "Review" },
+      collapsedThreads: true,
+      post: { message: "body", rootId: "root" },
+    },
+    title: "Reply in Review",
+  },
+  {
+    route: "reply as a flat post",
+    fields: { post: { message: "body", rootId: "root" } },
+    title: "News",
+  },
+  {
+    route: "new root with collapsed threads enabled",
+    fields: { collapsedThreads: true },
+    title: "News",
+  },
+])("formats the $route title", ({ fields, title }) => {
+  expect(desktopNotificationCopy({ ...base, ...fields }).title).toBe(title);
+});
+
+const table = "One | Two\n--- | ---\nleft | right";
+const image = { url: "https://example.test/card.png" };
+const threeFields = {
+  fallback: "**Summary**",
+  pretext: "prefix",
+  text: "card",
+  image,
+};
+
+test.each<{
+  caseName: string;
+  message: string;
+  cards?: Input["post"]["cards"];
+  event?: Input["event"];
+  body: string;
+}>([
+  {
+    caseName: "Markdown with own link label",
+    message: "**bold** and [label](https://example.test/hidden)",
+    body: "@author: bold and label",
+  },
+  {
+    caseName: "reference link",
+    message: "[named link][ref]\n\n[ref]: https://example.test/hidden",
+    body: "@author: named link",
+  },
+  {
+    caseName: "Markdown image alternative",
+    message: "![caption](https://example.test/image)",
+    body: "@author: caption",
+  },
+  {
+    caseName: "only a table",
+    message: table,
+    body: "@author posted a message",
+  },
+  {
+    caseName: "table inside a quoted post",
+    message: `Before\n\n${table.replace(/^/gmu, "> ")}\n\nAfter`,
+    body: "@author: Before After",
+  },
+  {
+    caseName: "post message precedes the card",
+    message: "body",
+    cards: [threeFields],
+    event: { image: true },
+    body: "@author: body",
+  },
+  {
+    caseName: "card fallback precedes pretext and text",
+    message: "",
+    cards: [threeFields],
+    body: "@author: Summary",
+  },
+  {
+    caseName: "first nonempty card supplies its pretext",
+    message: "",
+    cards: [{}, { pretext: "prefix", text: "text" }, threeFields],
+    body: "@author: prefix",
+  },
+  {
+    caseName: "first card with text wins even when Markdown is empty",
+    message: "",
+    cards: [{ fallback: "---", pretext: "hidden" }, threeFields],
+    body: "@author posted an image",
+  },
+  {
+    caseName: "authored spaces do not substitute card text",
+    message: "  ",
+    cards: [threeFields],
+    body: "@author posted an image",
+  },
+  {
+    caseName: "card text precedes card image",
+    message: "",
+    cards: [{ text: "status", image }],
+    body: "@author: status",
+  },
+  {
+    caseName: "uploaded image precedes uploaded file and card image",
+    message: "![](https://example.test/hidden)",
+    cards: [{ image }],
+    event: { image: true, otherFile: true },
+    body: "@author uploaded an image",
+  },
+  {
+    caseName: "other file precedes card image",
+    message: "",
+    cards: [{ image }],
+    event: { otherFile: true },
+    body: "@author uploaded a file",
+  },
+  {
+    caseName: "only the image of a card",
+    message: "",
+    cards: [{ image }],
+    body: "@author posted an image",
+  },
+  { caseName: "empty", message: "", body: "@author posted a message" },
+])("formats $caseName", ({ message, cards, event, body }) => {
+  expect(
+    desktopNotificationCopy({
+      ...base,
+      post: { rootId: null, message, cards },
+      event,
+    }).body,
+  ).toBe(body);
+});
+
+test("uses only the permitted integration author and otherwise follows the account's name setting", () => {
+  const post = { ...base.post, overrideUsername: "integration" };
+  expect(
+    desktopNotificationCopy({
+      ...base,
+      post,
+      allowUsernameOverride: true,
+      nameFormat: "full_name",
+    }).body,
+  ).toBe("@integration: body");
+  expect(
+    desktopNotificationCopy({ ...base, post, nameFormat: "full_name" }).body,
+  ).toBe("@Ada Lovelace: body");
+  expect(
+    desktopNotificationCopy({ ...base, post, nameFormat: "nickname_full_name" })
+      .body,
+  ).toBe("@Builder: body");
+  expect(
+    desktopNotificationCopy({
+      ...base,
+      post,
+      author: { ...author, remoteUsername: "remote.author" },
+    }).body,
+  ).toBe("@remote.author: body");
+  expect(
+    desktopNotificationCopy({
+      ...base,
+      post,
+      author: undefined,
+      event: { senderName: "sender" },
+    }).body,
+  ).toBe("@sender: body");
+  expect(
+    desktopNotificationCopy({ ...base, post, author: undefined }).body,
+  ).toBe("@Someone: body");
+});
+
+test.each([
+  { locale: "en" as const, message: "plan", uploaded: "uploaded a file" },
+  { locale: "ru" as const, message: "план", uploaded: "загрузил файл" },
+])("formats a signed sender name with a single @ in $locale", (sample) => {
+  for (const senderName of ["builder", "@builder"]) {
+    const input = {
+      ...base,
+      locale: sample.locale,
+      author: undefined,
+      post: { rootId: null, message: sample.message },
+      event: { senderName, otherFile: true },
+    };
+    expect(desktopNotificationCopy(input).body).toBe(
+      `@builder: ${sample.message}`,
+    );
+    expect(
+      desktopNotificationCopy({
+        ...input,
+        post: { ...input.post, message: "" },
+      }).body,
+    ).toBe(`@builder ${sample.uploaded}`);
+  }
+});
+
+test("formats the prepared card model without changing published excerpts", () => {
+  const headingOnly: IntegrationCard = { title: "Build status", fields: [] };
+  expect(publishedPostSummary({ message: table })).toBe("One Two left right");
+  expect(publishedPostSummary({ cards: [headingOnly] })).toBe("Build status");
+  expect(
+    desktopNotificationCopy({
+      ...base,
+      post: { message: "", rootId: null, cards: [headingOnly] },
+    }).body,
+  ).toBe("@author posted a message");
+  const projected = receivedIntegrationCards(
+    {
+      props: {
+        attachments: [{ fallback: "[Build](https://example.test/hidden)" }],
+      },
+      metadata: { embeds: [{ type: "message_attachment" }] },
+    },
+    "complete",
+  );
+  expect(
+    desktopNotificationCopy({
+      ...base,
+      post: { message: "", rootId: null, cards: projected },
+    }).body,
+  ).toBe("@author: Build");
+});
+
+test("uses Russian titles, text, file and unknown sender strings", () => {
+  const russian: Input = {
+    ...base,
+    locale: "ru",
+    channel: { kind: "P", displayName: "Релизы" },
+    collapsedThreads: true,
+    post: { message: "[план](https://example.test/hidden)", rootId: "root" },
+  };
+  expect(desktopNotificationCopy(russian)).toEqual({
+    title: "Ответ в Релизы",
+    body: "@author: план",
+  });
+  const empty: Input = {
+    ...russian,
+    channel: { kind: "D", displayName: "личная беседа" },
+    post: { message: "", rootId: null },
+    author: undefined,
+  };
+  expect(desktopNotificationCopy(empty)).toEqual({
+    title: "Личное сообщение",
+    body: "@Кто-то опубликовал сообщение",
+  });
+  expect(
+    desktopNotificationCopy({ ...empty, event: { image: true } }).body,
+  ).toBe("@Кто-то загрузил изображение");
+  expect(
+    desktopNotificationCopy({ ...empty, event: { otherFile: true } }).body,
+  ).toBe("@Кто-то загрузил файл");
+  expect(
+    desktopNotificationCopy({
+      ...empty,
+      post: { ...empty.post, cards: [{ image }] },
+    }).body,
+  ).toBe("@Кто-то опубликовал изображение");
+});
