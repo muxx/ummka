@@ -2661,7 +2661,7 @@ const {
   TeamMemberFromJSON,
   TeamMemberToJSON,
 } = await import(pathToFileURL(resolve(work, "compiled/index.js")).href);
-test("generated GetGroups sends membership filtering alongside pagination and reference permission", async () => {
+test("generated GetGroups sends membership filtering with an explicit zero page size", async () => {
   const memberId = "r".repeat(26);
   const rows = [
     {
@@ -2695,14 +2695,19 @@ test("generated GetGroups sends membership filtering alongside pagination and re
     }),
   );
   const options = { page: 2, perPage: 7, filterAllowReference: true };
-  const own = await api.getGroups({ ...options, filterHasMember: memberId });
+  const own = await api.getGroups({
+    ...options,
+    filterHasMember: memberId,
+    page: 0,
+    perPage: 0,
+  });
   const directory = await api.getGroups(options);
   assert.deepEqual(queries, [
     [
       ["filter_allow_reference", "true"],
       ["filter_has_member", memberId],
-      ["page", "2"],
-      ["per_page", "7"],
+      ["page", "0"],
+      ["per_page", "0"],
     ],
     [
       ["filter_allow_reference", "true"],

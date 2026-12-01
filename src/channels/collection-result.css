@@ -1,0 +1,17 @@
+.collection-result {
+  --focus-offset: -2px;
+}
+
+@media (hover: hover) {
+  .collection-result:not([aria-current="true"], [aria-disabled="true"]):hover {
+    background-color: var(--row-hover);
+  }
+}
+
+.collection-result[aria-current="true"] {
+  background-color: var(--row-selected);
+}
+
+.collection-result[aria-current="true"] .collection-result__heading {
+  font-weight: 710;
+}

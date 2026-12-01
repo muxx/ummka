@@ -18,11 +18,41 @@ import { checkAndroidPdfService } from "./android-pdf.ts";
 import {
   checkWebviewProcesses,
   type OnAndroidInputReady,
+  type TimedAdb,
 } from "./android-webview.ts";
 
 const exec = promisify(execFile);
 const app = "io.github.muxx.ummka.dev";
 const deviceProfile = "pixel_6";
+
+export function createAdb(executable: string, device: string): TimedAdb {
+  const run = async (
+    args: string[],
+    timeout: number,
+    killSignal: NodeJS.Signals = "SIGTERM",
+  ) =>
+    (
+      await exec(executable, ["-s", device, ...args], {
+        timeout,
+        maxBuffer: 2 << 20,
+        killSignal,
+      })
+    ).stdout;
+  return Object.assign(
+    (...args: string[]) =>
+      run(
+        args,
+        args[0] === "wait-for-device" ||
+          args.at(-1) === viewerAutomationComponent
+          ? 180_000
+          : 90_000,
+      ),
+    {
+      within: (timeout: number, ...args: string[]) =>
+        run(args, timeout, "SIGKILL"),
+    },
+  );
+}
 
 export async function waitForAndroidBoot(
   adb: (...args: string[]) => Promise<string>,
@@ -263,21 +293,10 @@ export async function checkAndroid(
     let reported = "";
     for await (const part of socket) reported += part;
     assert.match(reported, /^\d{4,5}$/);
-    const adb = async (...args: string[]) =>
-      (
-        await exec(
-          join(sdk, "platform-tools/adb"),
-          ["-s", `emulator-${reported}`, ...args],
-          {
-            timeout:
-              args[0] === "wait-for-device" ||
-              args.at(-1) === viewerAutomationComponent
-                ? 180_000
-                : 90_000,
-            maxBuffer: 2 << 20,
-          },
-        )
-      ).stdout;
+    const adb = createAdb(
+      join(sdk, "platform-tools/adb"),
+      `emulator-${reported}`,
+    );
     await waitForAndroidBoot(adb, emulator, () => readFile(policyLog, "utf8"));
     console.log(
       "Android HTTP check build fingerprint:",

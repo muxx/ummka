@@ -150,7 +150,10 @@ import type {
   LocalChannelWindow,
   LocalPost,
 } from "./local-history.ts";
-import { accountMentionGroups } from "./mention-group-reads.ts";
+import {
+  accountMentionGroups,
+  readOwnMentionGroups,
+} from "./mention-group-reads.ts";
 import { readMentionPeople } from "./mention-people.ts";
 import {
   type PostAnchor,
@@ -1163,6 +1166,12 @@ export async function openAccountRestConnection(
       );
     },
     ...accountMentionGroups(config, readWhileOpen),
+    readOwnMentionGroups(signal?: AbortSignal) {
+      return withAccountLifetime(
+        (active) => readOwnMentionGroups(config, userId, active),
+        signal,
+      );
+    },
     readMentionPeople(
       teamId: string,
       channelId: string,

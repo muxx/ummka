@@ -9,7 +9,14 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import {
   Configuration,
   FetchError,
@@ -45,6 +52,7 @@ import { emptyNavigationDrafts } from "./navigation-drafts.test-utils.ts";
 import { createScheduledPostList } from "./scheduled-post-list.ts";
 import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
 import * as threadReplies from "./thread-reply-window.ts";
+import * as threadSelectionMotion from "./thread-selection-motion.ts";
 import {
   ChannelEventTargetContext,
   type OpenEventTarget,
@@ -343,6 +351,7 @@ function mount(
     readTeamSidebar: vi
       .fn()
       .mockResolvedValue({ selectedChannel: general, data }),
+    readChannelMemberCount: vi.fn().mockResolvedValue(7),
     readManagedChannelCategories: vi.fn(async (teamId: string) => ({
       kind: "unavailable" as const,
       teamId,
@@ -2689,6 +2698,152 @@ function unreadInbox(account: ReturnType<typeof mount>, direct = false) {
   return source;
 }
 
+test("thread selection motion belongs to the confirmed new window, with a static retained return", async () => {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1180);
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(prefers-reduced-motion: no-preference)",
+  }));
+  const animations = new Map<HTMLElement, ReturnType<typeof deferred<void>>>();
+  Object.defineProperty(HTMLElement.prototype, "getAnimations", {
+    configurable: true,
+    value(this: HTMLElement) {
+      const completion = deferred<void>();
+      animations.set(this, completion);
+      return [
+        {
+          animationName: this.hasAttribute("data-selection-slide")
+            ? "thread-row-glide"
+            : "thread-replies-enter",
+          finished: completion.promise,
+        },
+      ];
+    },
+  });
+  onTestFinished(() => {
+    Reflect.deleteProperty(HTMLElement.prototype, "getAnimations");
+  });
+  const account = mount(true);
+  const first = inboxRow(account);
+  const second = {
+    ...first,
+    id: "k".repeat(26),
+    message: "Another inbox window",
+  };
+  const listed = await account.readFollowedThreads({
+    teamId: team.id,
+    unread: false,
+  });
+  const row = listed.items[0];
+  if (!row) throw Error("Missing followed-thread fixture");
+  account.readFollowedThreads.mockResolvedValue({
+    items: [
+      { ...row, unreadReplies: 0 },
+      {
+        ...row,
+        id: second.id,
+        post: second,
+        lastReplyAt: 201,
+        unreadReplies: 0,
+      },
+    ],
+    nextBefore: null,
+  });
+  account.readPostDestination.mockImplementation(async (id) => ({
+    postId: id,
+    channel: { id: design, displayName: "Design", kind: "P", joined: true },
+    team: {
+      id: team.id,
+      displayName: team.displayName,
+      kind: "O",
+      joined: true,
+    },
+  }));
+  const pending = deferred<void>();
+  account.readPostAnchor.mockImplementation(async (id) => ({
+    postId: id,
+    channelId: design,
+    rootId: null,
+    post: id === first.id ? first : second,
+  }));
+  account.readThreadPage.mockImplementation(async ({ rootId }) => {
+    if (rootId === second.id) await pending.promise;
+    const source = rootId === first.id ? first : second;
+    return {
+      kind: "page",
+      root: { ...source, rootId: "", messageSource: undefined },
+      replies: [
+        {
+          ...reply,
+          channelId: design,
+          rootId,
+          message: `Reply to ${source.id}`,
+        },
+      ],
+      next: null,
+    };
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  const a = await screen.findByRole("button", { name: /Review this build/ });
+  const b = await screen.findByRole("button", { name: /Another inbox window/ });
+  vi.spyOn(a, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 100, 400, 60),
+  );
+  vi.spyOn(b, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 160, 400, 60),
+  );
+  const feed = () =>
+    within(screen.getByRole("complementary", { name: "Thread" })).getByRole(
+      "region",
+      { name: "Replies" },
+    );
+  fireEvent.click(a);
+  await waitFor(() => expect(feed().dataset.selectionMotion).toBe("neutral"));
+  await act(async () => animations.get(feed())?.resolve());
+  expect(feed().dataset.selectionMotion).toBeUndefined();
+  fireEvent.keyDown(a, { key: "ArrowDown" });
+  await waitFor(() => expect(b.getAttribute("aria-current")).toBe("true"));
+  expect(
+    b.closest("li")?.style.getPropertyValue("--inbox-selection-offset"),
+  ).toBe("-60px");
+  const slidingRow = b.closest("li");
+  if (!slidingRow) throw Error("Missing animated inbox row");
+  await act(async () =>
+    animations.get(slidingRow)?.reject(new DOMException("", "AbortError")),
+  );
+  expect(slidingRow.hasAttribute("data-selection-slide")).toBe(false);
+  expect(slidingRow.style.getPropertyValue("--inbox-selection-offset")).toBe(
+    "",
+  );
+  expect(feed().dataset.selectionMotion).toBeUndefined();
+  await waitFor(() =>
+    expect(
+      account.readThreadPage.mock.calls.some(
+        ([request]) => request.rootId === second.id,
+      ),
+    ).toBe(true),
+  );
+  fireEvent.keyDown(b, { key: "ArrowUp" });
+  await waitFor(() => expect(a.getAttribute("aria-current")).toBe("true"));
+  await act(async () => pending.resolve());
+  await within(feed()).findByText(`Reply to ${first.id}`);
+  expect(feed().dataset.selectionMotion).toBeUndefined();
+  expect(document.activeElement).toBe(a);
+
+  fireEvent.keyDown(a, { key: "ArrowDown" });
+  await waitFor(() => expect(feed().dataset.selectionMotion).toBe("down"));
+  expect(document.activeElement).toBe(b);
+  const secondFeed = feed();
+  fireEvent.click(b);
+  expect(feed()).toBe(secondFeed);
+  fireEvent.keyDown(b, { key: "ArrowUp" });
+  await waitFor(() => expect(a.getAttribute("aria-current")).toBe("true"));
+  expect(
+    a.closest("li")?.style.getPropertyValue("--inbox-selection-offset"),
+  ).toBe("60px");
+  await within(feed()).findByText(`Reply to ${first.id}`);
+  expect(feed().dataset.selectionMotion).toBeUndefined();
+});
+
 test("an unconfirmed view can be checked explicitly without another write", async () => {
   const account = mount(true);
   const source = unreadInbox(account, true);
@@ -3572,6 +3727,121 @@ test("a late anchor cannot reopen an editor after another tab has revoked its ro
   expect(account.readThreadPage).not.toHaveBeenCalled();
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
 });
+
+test.each([
+  {
+    page: "later on the same day",
+    empty: false,
+    otherDay: false,
+    together: false,
+  },
+  {
+    page: "later on the next day",
+    empty: false,
+    otherDay: true,
+    together: false,
+  },
+  { page: "first nonempty", empty: true, otherDay: false, together: false },
+  {
+    page: "both accepted before paint",
+    empty: false,
+    otherDay: true,
+    together: true,
+  },
+])(
+  "an unread thread animates only the first visible replies ($page page)",
+  async ({ empty, otherDay, together }) => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1180);
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(prefers-reduced-motion: no-preference)",
+    }));
+    const finished = deferred<void>();
+    Object.defineProperty(HTMLElement.prototype, "getAnimations", {
+      configurable: true,
+      value: () => [
+        { animationName: "thread-replies-enter", finished: finished.promise },
+      ],
+    });
+    onTestFinished(() => {
+      Reflect.deleteProperty(HTMLElement.prototype, "getAnimations");
+    });
+    const connection = mount(true);
+    const source = inboxRow(connection);
+    const older = {
+      ...reply,
+      channelId: design,
+      rootId: source.id,
+      createAt: 199,
+      updateAt: 199,
+      message: "First confirmed page",
+    };
+    const newer = {
+      ...older,
+      id: "y".repeat(26),
+      createAt: otherDay ? 86_400_202 : 202,
+      updateAt: otherDay ? 86_400_202 : 202,
+      message: "Second confirmed page",
+    };
+    const second = deferred<void>();
+    connection.readThreadPage.mockImplementation(async ({ direction }) => {
+      if (together || direction === "down") await second.promise;
+      return {
+        kind: "page",
+        root: { ...source, rootId: "", messageSource: undefined },
+        replies: direction === "up" ? (empty ? [] : [older]) : [newer],
+        next: null,
+      };
+    });
+    const seen: string[] = [];
+    const play = threadSelectionMotion.playThreadSelectionMotion;
+    vi.spyOn(
+      threadSelectionMotion,
+      "playThreadSelectionMotion",
+    ).mockImplementation((node, motion) => {
+      if (motion.kind === "replies") seen.push(node.textContent ?? "");
+      return play(node, motion);
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /Threads/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Review this build/ }),
+    );
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    let first: HTMLElement | null = null;
+    if (empty || together) {
+      await waitFor(() =>
+        expect(connection.readThreadPage).toHaveBeenCalledTimes(2),
+      );
+      expect(seen).toEqual([]);
+    } else {
+      first = (await pane.findByText(older.message)).closest(".thread-reply");
+      expect(first?.hasAttribute("data-selection-enter")).toBe(true);
+      expect(pane.queryByText(newer.message)).toBeNull();
+      expect(seen).toEqual([expect.stringContaining(older.message)]);
+    }
+    await act(async () => second.resolve());
+    const late = (await pane.findByText(newer.message)).closest(
+      ".thread-reply",
+    );
+    if (together)
+      first = (await pane.findByText(older.message)).closest(".thread-reply");
+    expect(late?.hasAttribute("data-selection-enter")).toBe(empty);
+    if (first) {
+      expect(first.hasAttribute("data-selection-enter")).toBe(true);
+      expect(
+        late?.closest(".timeline-day-group") ===
+          first.closest(".timeline-day-group"),
+      ).toBe(!otherDay);
+    }
+    expect(seen).toEqual([
+      expect.stringContaining(empty ? newer.message : older.message),
+    ]);
+    if (together) expect(seen[0]).toContain(newer.message);
+    await act(async () => finished.resolve());
+    expect((first ?? late)?.hasAttribute("data-selection-enter")).toBe(false);
+  },
+);
 
 test("a followed thread loaded behind the search dialog stays unread until the reader returns", async () => {
   const connection = mount(true);

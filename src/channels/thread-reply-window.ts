@@ -68,6 +68,7 @@ interface ReplyWindow {
     | "limited";
   firstInaccessiblePostTime?: number;
   newReply?: { id: string; source: "reopened" | "event" };
+  firstReplyPageIds?: readonly string[];
   root: LocalPost | null;
   replies: readonly LocalPost[];
   up: Edge;
@@ -469,6 +470,11 @@ export function openThreadReplyWindow(
       finish(direction, {
         ...state,
         savedAuthorsPrepared: true,
+        ...(!retained &&
+          !state.firstReplyPageIds &&
+          received.length > 0 && {
+            firstReplyPageIds: received.map(({ id }) => id),
+          }),
         ...(newReply && { newReply: { id: newReply.id, source: "reopened" } }),
         isFollowing: observedFollowing(visible.page.root.isFollowing, stamp),
         root: merge(state.root, root, "refresh", stamp),
