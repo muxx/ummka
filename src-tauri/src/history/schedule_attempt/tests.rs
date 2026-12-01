@@ -65,6 +65,7 @@ fn source<'a>(revision: Option<&'a str>) -> ScheduleSource<'a> {
         root: Some(THREAD),
         revision,
         scheduled_at: TIME,
+        manual_selected_at: None,
         replace_missing_id: None,
         selected: &[],
         files: &[],
@@ -202,7 +203,10 @@ fn exact_receipt_keeps_a_later_draft_and_clears_only_the_reserved_source() {
         history
             .confirm_schedule_attempt(&receipt(&attempt), |_| true, || Ok(()))
             .unwrap(),
-        ScheduleConfirmation::Confirmed { draft: None }
+        ScheduleConfirmation::Confirmed {
+            draft: None,
+            recent_manual_choice: None,
+        }
     );
     assert_eq!(
         second
@@ -226,6 +230,7 @@ fn exact_receipt_keeps_a_later_draft_and_clears_only_the_reserved_source() {
     );
     let ScheduleConfirmation::Confirmed {
         draft: Some(cleared),
+        recent_manual_choice: None,
     } = history
         .confirm_schedule_attempt(&receipt(&next), |_| true, || Ok(()))
         .unwrap()
@@ -311,7 +316,10 @@ fn exact_receipt_keeps_a_revised_file_selection_and_publishes_the_original_compl
                 || Ok(())
             )
             .unwrap(),
-        ScheduleConfirmation::Confirmed { draft: None }
+        ScheduleConfirmation::Confirmed {
+            draft: None,
+            recent_manual_choice: None,
+        }
     );
     assert_eq!(history.read_draft(CHANNEL, Some(THREAD)).unwrap(), draft);
 }
@@ -378,7 +386,7 @@ mod processes {
         let first = mark_empty(&mut parent, live_check);
         assert!(!first.checked_missing);
         assert_eq!(first.id, id);
-        for time in [TIME + 60_000, TIME + 120_000] {
+        for time in [TIME, TIME + 60_000] {
             assert!(matches!(
                 parent.reserve_schedule_attempt(replace(time), || Ok(())).unwrap(),
                 ScheduleReservation::Existing { attempt } if attempt.id == id
@@ -392,21 +400,17 @@ mod processes {
         let fresh = begin(&mut parent);
         assert!(fresh.may_record_missing);
         assert!(mark_empty(&mut parent, fresh).checked_missing);
-        assert!(matches!(
-            parent.reserve_schedule_attempt(replace(TIME), || Ok(())).unwrap(),
-            ScheduleReservation::Existing { attempt } if attempt.id == id
-        ));
         let barrier = Barrier::new(2);
         let (left, right) = std::thread::scope(|scope| {
-            let enter = |time| {
+            let enter = || {
                 let mut history = open(directory.path());
                 barrier.wait();
                 history
-                    .reserve_schedule_attempt(replace(time), || Ok(()))
+                    .reserve_schedule_attempt(replace(TIME), || Ok(()))
                     .unwrap()
             };
-            let sibling = scope.spawn(move || enter(TIME + 120_000));
-            (enter(TIME + 60_000), sibling.join().unwrap())
+            let sibling = scope.spawn(enter);
+            (enter(), sibling.join().unwrap())
         });
         let next = match (left, right) {
             (
@@ -423,6 +427,7 @@ mod processes {
             reservations => panic!("only one explicit replacement may reserve: {reservations:?}"),
         };
         assert_ne!(next.id, id);
+        assert_eq!(next.scheduled_at, first.scheduled_at);
         assert!(!next.checked_missing);
         let mut third = open(directory.path());
         assert!(matches!(
@@ -556,6 +561,281 @@ fn old_database_migrates_without_writing_a_new_attempt_and_stale_claims_do_not_r
             .unwrap(),
         None
     );
+}
+
+#[test]
+fn a_checked_missing_attempt_with_an_expired_deadline_keeps_its_id_and_draft() {
+    let directory = tempdir().unwrap();
+    let mut history = open(directory.path());
+    seed(&mut history);
+    let draft = save(&mut history, CHANNEL, Some(THREAD), None, "Still here");
+    let expired = || ScheduleSource {
+        scheduled_at: 1,
+        ..source(draft.revision.as_deref())
+    };
+    let attempt = ready(
+        history
+            .reserve_schedule_attempt(expired(), || Ok(()))
+            .unwrap(),
+    );
+    let verification = history
+        .begin_schedule_verification(TEAM, CHANNEL, Some(THREAD), &attempt.id)
+        .unwrap()
+        .unwrap();
+    let checked = history
+        .record_schedule_attempt_missing(
+            TEAM,
+            CHANNEL,
+            Some(THREAD),
+            &attempt.id,
+            verification.may_record_missing,
+            || Ok(()),
+        )
+        .unwrap()
+        .unwrap();
+    assert!(checked.checked_missing);
+    assert!(matches!(
+        history
+            .reserve_schedule_attempt(
+                ScheduleSource {
+                    replace_missing_id: Some(&checked.id),
+                    ..expired()
+                },
+                || Ok(())
+            )
+            .unwrap(),
+        ScheduleReservation::Changed
+    ));
+    assert_eq!(
+        history
+            .read_schedule_attempt(TEAM, CHANNEL, Some(THREAD))
+            .unwrap(),
+        Some(checked)
+    );
+    assert_eq!(history.read_draft(CHANNEL, Some(THREAD)).unwrap(), draft);
+}
+
+#[test]
+fn a_late_exact_receipt_cannot_restore_an_earlier_manual_choice_after_deletion() {
+    let dir = tempdir().unwrap();
+    let mut earlier = open(dir.path());
+    let mut later = open(dir.path());
+    seed(&mut earlier);
+    let draft = save(
+        &mut earlier,
+        CHANNEL,
+        Some(THREAD),
+        None,
+        "Waiting for confirmation",
+    );
+    let selected_at = TIME - 12_345;
+    let attempt = ready(
+        earlier
+            .reserve_schedule_attempt(
+                ScheduleSource {
+                    manual_selected_at: Some(selected_at),
+                    ..source(draft.revision.as_deref())
+                },
+                || Ok(()),
+            )
+            .unwrap(),
+    );
+    for observed in [
+        Some(RecentSchedule::new(TIME + 60_000, selected_at + 1)),
+        None,
+    ] {
+        let load = later.begin_composer_preferences_read().unwrap();
+        let preferences = serde_json::from_value(serde_json::json!({
+            "formattingBarHidden": {"post": false, "comment": false, "edit": false},
+            "emojiTone": "default",
+            "recentSchedule": observed,
+        }))
+        .unwrap();
+        later
+            .store_composer_preferences_read(load, &preferences)
+            .unwrap();
+    }
+    drop(later);
+    drop(earlier);
+
+    let mut reopened = open(dir.path());
+    assert!(matches!(
+        reopened.confirm_schedule_attempt(&receipt(&attempt), |_| true, || Ok(())),
+        Ok(ScheduleConfirmation::Confirmed { .. })
+    ));
+    assert!(
+        reopened
+            .read_draft(CHANNEL, Some(THREAD))
+            .unwrap()
+            .message
+            .is_empty()
+    );
+    let saved = serde_json::to_value(reopened.read_composer_preferences().unwrap()).unwrap();
+    assert!(saved.get("recentSchedule").is_none());
+}
+
+#[test]
+fn manual_selection_survives_reopen_and_only_its_exact_confirmation_returns_it() {
+    let directory = tempdir().unwrap();
+    let mut history = open(directory.path());
+    seed(&mut history);
+    let chosen = TIME - 12_345;
+    for manual_selected_at in [Some(chosen), None] {
+        let prior = history.read_draft(CHANNEL, Some(THREAD)).unwrap();
+        let draft = save(
+            &mut history,
+            CHANNEL,
+            Some(THREAD),
+            prior.revision.as_deref(),
+            "Saved until receipt",
+        );
+        let entry = ready(
+            history
+                .reserve_schedule_attempt(
+                    ScheduleSource {
+                        manual_selected_at,
+                        ..source(draft.revision.as_deref())
+                    },
+                    || Ok(()),
+                )
+                .unwrap(),
+        );
+        drop(history);
+        history = open(directory.path());
+        let verification = history
+            .begin_schedule_verification(TEAM, CHANNEL, Some(THREAD), &entry.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(verification.attempt, entry);
+        assert_eq!(verification.attempt.manual_selected_at, manual_selected_at);
+        if manual_selected_at.is_some() {
+            history.write(|tx| {
+                tx.execute_batch(
+                    "CREATE TEMP TRIGGER reject_recent_schedule BEFORE INSERT ON pending_recent_schedule
+                     BEGIN SELECT RAISE(ABORT, 'fixture refuses preference write'); END;",
+                )
+            }).unwrap();
+            assert!(matches!(
+                history.confirm_schedule_attempt(&receipt(&entry), |_| true, || Ok(())),
+                Err(HistoryError::Storage)
+            ));
+            assert_eq!(history.read_draft(CHANNEL, Some(THREAD)).unwrap(), draft);
+            assert_eq!(
+                history
+                    .read_schedule_attempt(TEAM, CHANNEL, Some(THREAD))
+                    .unwrap()
+                    .as_ref(),
+                Some(&entry)
+            );
+            history
+                .write(|tx| tx.execute_batch("DROP TRIGGER reject_recent_schedule"))
+                .unwrap();
+        }
+        let result = history
+            .confirm_schedule_attempt(&receipt(&entry), |_| true, || Ok(()))
+            .unwrap();
+        let ScheduleConfirmation::Confirmed {
+            draft: Some(cleared),
+            recent_manual_choice,
+        } = result
+        else {
+            panic!("expected confirmation and a cleared draft");
+        };
+        assert!(cleared.message.is_empty());
+        assert_eq!(
+            recent_manual_choice,
+            manual_selected_at.map(|updated_at| RecentSchedule::new(TIME, updated_at))
+        );
+        assert_eq!(
+            history
+                .read_schedule_attempt(TEAM, CHANNEL, Some(THREAD))
+                .unwrap(),
+            None
+        );
+        drop(history);
+        history = open(directory.path());
+        assert_eq!(
+            serde_json::to_value(history.read_composer_preferences().unwrap()).unwrap()["recentSchedule"],
+            serde_json::json!(RecentSchedule::new(TIME, chosen))
+        );
+        assert_eq!(
+            history
+                .confirm_schedule_attempt(&receipt(&entry), |_| true, || Ok(()))
+                .unwrap(),
+            ScheduleConfirmation::Changed
+        );
+    }
+}
+
+#[test]
+fn upgrades_populated_attempts_without_inventing_a_manual_selection() {
+    use crate::history::{
+        filename,
+        schema::{self, Migration},
+    };
+    let revision = "f".repeat(32);
+    let id = "g".repeat(26);
+    for version in [53, 56] {
+        let directory = tempdir().unwrap();
+        let prior = &MIGRATIONS[..version];
+        let mut database = HistoryDatabase::open_with(directory.path(), SITE, prior).unwrap();
+        let owner = database.restore(&account()).unwrap();
+        database.write(&owner, |tx| {
+            tx.execute("INSERT INTO composer_draft(channel_id,root_id,message,revision) VALUES (?1,?2,'Original',?3)", params![CHANNEL, THREAD, revision])?;
+            tx.execute("INSERT INTO schedule_attempt(channel_id,root_id,id,team_id,direct,scheduled_at,draft_revision,selected,file_ids,checked_missing)
+             VALUES (?1,?2,?3,?4,0,?5,?6,'[]','[]',1)", params![CHANNEL, THREAD, id, TEAM, TIME, revision])?;
+            Ok(())
+        }).unwrap();
+        drop(database);
+
+        let mut failing = MIGRATIONS[..56]
+            .iter()
+            .map(|entry| Migration {
+                statements: entry.statements,
+                objects: entry.objects,
+            })
+            .collect::<Vec<_>>();
+        failing.push(Migration {
+            statements: &[
+                "ALTER TABLE schedule_attempt ADD COLUMN manual_selected_at INTEGER",
+                "SELECT missing_migration_target FROM schedule_attempt",
+            ],
+            objects: MIGRATIONS[56].objects,
+        });
+        assert!(matches!(
+            HistoryDatabase::open_with(directory.path(), SITE, &failing),
+            Err(HistoryError::Storage)
+        ));
+        let raw = rusqlite::Connection::open(directory.path().join("history").join(filename(SITE)))
+            .unwrap();
+        assert_eq!(schema::version(&raw).unwrap(), version as i64);
+        assert!(!raw.query_row("SELECT EXISTS (SELECT 1 FROM pragma_table_info('schedule_attempt') WHERE name='manual_selected_at')", [], |row| row.get::<_, bool>(0)).unwrap());
+
+        let mut current = open(directory.path());
+        seed(&mut current);
+        let attempt = current
+            .read_schedule_attempt(TEAM, CHANNEL, Some(THREAD))
+            .unwrap()
+            .unwrap();
+        assert_eq!(attempt.id, id);
+        assert!(attempt.checked_missing);
+        assert_eq!(attempt.scheduled_at, TIME);
+        assert_eq!(attempt.manual_selected_at, None);
+        assert!(matches!(
+            HistoryDatabase::open_with(directory.path(), SITE, prior),
+            Err(HistoryError::UnsupportedSchema)
+        ));
+        assert_eq!(schema::version(&raw).unwrap(), MIGRATIONS.len() as i64);
+        assert!(matches!(
+            current
+                .confirm_schedule_attempt(&receipt(&attempt), |_| true, || Ok(()))
+                .unwrap(),
+            ScheduleConfirmation::Confirmed {
+                draft: Some(_),
+                recent_manual_choice: None
+            }
+        ));
+    }
 }
 
 #[test]

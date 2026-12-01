@@ -21,8 +21,8 @@ mod command_catalog;
 pub(crate) use command_catalog::{CommandCatalogLoad, CommandCatalogRow};
 mod composer_preferences;
 pub(crate) use composer_preferences::{
-    ComposerPreferenceChange, ComposerPreferencesLoad, ObservedComposerPreferences,
-    SavedComposerPreferences,
+    ComposerPreferenceChange, ComposerPreferencesLoad, ObservedComposerPreferences, RecentSchedule,
+    RecentScheduleAction, SavedComposerPreferences,
 };
 mod file_reservation;
 pub use attempts::{PostRefusal, RefusalScope, RetryPost};

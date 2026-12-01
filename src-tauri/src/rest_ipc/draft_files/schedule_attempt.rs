@@ -23,6 +23,7 @@ pub(crate) struct ScheduleRequest {
     address: ReadAddress,
     expected_revision: Option<String>,
     scheduled_at: i64,
+    manual_selected_at: Option<i64>,
     replace_missing_id: Option<String>,
     selected: Vec<Uuid>,
 }
@@ -117,6 +118,7 @@ async fn reserve(
                             root: draft.root_id.as_deref(),
                             revision: request.expected_revision.as_deref(),
                             scheduled_at: request.scheduled_at,
+                            manual_selected_at: request.manual_selected_at,
                             replace_missing_id: request.replace_missing_id.as_deref(),
                             selected: &request.selected,
                             files: &files,
@@ -283,7 +285,7 @@ async fn confirm(
                     .map_err(ExchangeError::from)?;
                 if matches!(
                     confirmation,
-                    ScheduleConfirmation::Confirmed { draft: Some(_) }
+                    ScheduleConfirmation::Confirmed { draft: Some(_), .. }
                 ) && let Some(selection) = state.drafts.remove(&draft)
                 {
                     selection.cancel();
