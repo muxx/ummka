@@ -81,7 +81,7 @@ function MentionLabel({
 }) {
   return (
     <bdi
-      data-copy-mention={display !== literal ? literal : undefined}
+      data-mention-literal={literal}
       data-copy-mention-display={display !== literal ? display : undefined}
     >
       {display}
@@ -176,7 +176,6 @@ function MentionButton({
       <button
         type="button"
         className="published-mention"
-        data-mention-literal={literal}
         data-kind="person"
         data-self={profile.id === scope.userId || undefined}
         aria-haspopup="dialog"

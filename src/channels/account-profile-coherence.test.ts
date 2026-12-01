@@ -71,16 +71,19 @@ function nativeBoundary(stampVisibility = false) {
     };
     const existing = accounts.get(rid) ?? [];
     if (command === "read_saved_profiles") {
+      const names = new Map<string, string | undefined>();
+      for (const { id, username } of existing) {
+        if (query.usernames.includes(username))
+          names.set(username, names.has(username) ? undefined : id);
+      }
       const matches = existing.filter(
         ({ id, username }) =>
-          query.ids.includes(id) || query.usernames.includes(username),
+          query.ids.includes(id) || names.get(username) === id,
       );
       return {
         profiles: Object.fromEntries(matches.map((p) => [p.id, p])),
         usernames: Object.fromEntries(
-          matches
-            .filter((p) => query.usernames.includes(p.username))
-            .map((p) => [p.username, p.id]),
+          [...names].filter(([, id]) => id !== undefined),
         ),
       };
     }
@@ -1012,5 +1015,79 @@ test("an omitted shared-DM profile stays visible after the restricted ID batch",
   } finally {
     card.close();
     await account.close();
+  }
+});
+
+test("signed username ownership can select a committed profile by ID from ambiguous history", async () => {
+  const { open, exact } = nativeBoundary(true);
+  const [account, other] = await Promise.all([open("a"), open("b")]);
+  const replacement = { ...bot, id: "n".repeat(26), firstName: "New owner" };
+  const lookup = {
+    ids: [],
+    usernames: [bot.username],
+    mentions: [bot.username],
+  };
+  const read = { ids: [], usernames: lookup.usernames };
+  const signed = vi
+    .spyOn(UsersApi.prototype, "getUsersByUsernamesRaw")
+    .mockResolvedValueOnce(wire([replacement]))
+    .mockResolvedValueOnce(wire([]))
+    .mockResolvedValueOnce(wire([]));
+  const delivered = deferred();
+  const omission = deferred();
+  const saved = account.readSavedProfiles;
+  const calls = vi
+    .spyOn(account, "readSavedProfiles")
+    .mockImplementation(async (query) => {
+      const rows = await saved(query);
+      if (calls.mock.calls.length === 2) delivered.resolve();
+      if (calls.mock.calls.length === 4) omission.resolve();
+      return rows;
+    });
+  const sessionIssue = vi.fn();
+  const mount = (connection: Account) =>
+    renderHook(() =>
+      useWorkspaceProfiles(connection, lookup, true, sessionIssue),
+    );
+  const pane = mount(account);
+  try {
+    await act(() => delivered.promise);
+    expect(await saved(read)).toEqual({ profiles: {}, usernames: {} });
+    expect(
+      (await saved({ ids: [bot.id, replacement.id], usernames: [] })).profiles,
+    ).toMatchObject({
+      [bot.id]: { username: bot.username },
+      [replacement.id]: { username: bot.username, firstName: "New owner" },
+    });
+    expect(pane.result.current.mentionUsernames).toEqual({
+      [bot.username]: replacement.id,
+    });
+    expect(calls.mock.calls.map(([query]) => query)).toEqual([
+      read,
+      { ...read, ids: [replacement.id] },
+    ]);
+    const omitted = mount(account);
+    try {
+      await act(() => omission.promise);
+      expect(calls).toHaveBeenCalledTimes(4);
+      expect(omitted.result.current.mentionUsernames).toEqual({});
+    } finally {
+      omitted.unmount();
+    }
+    const separate = mount(other);
+    try {
+      await vi.waitFor(() =>
+        expect(separate.result.current.mentionUsernames).toEqual({
+          [bot.username]: bot.id,
+        }),
+      );
+      expect(signed).toHaveBeenCalledTimes(3);
+      expect(exact).not.toHaveBeenCalled();
+    } finally {
+      separate.unmount();
+    }
+  } finally {
+    pane.unmount();
+    await Promise.all([account.close(), other.close()]);
   }
 });

@@ -101,6 +101,19 @@ test("encoded email local-part punctuation never becomes a mention target", () =
   );
 });
 
+test("email ellipses stay literal without changing mention suffixes", () => {
+  const post = {
+    message: String.raw`Contact mail&#43;@example.test... or mail\+@example.test... Ask @vera...`,
+  };
+  expect(visibleMentionNames([post])).toEqual({
+    usernames: ["vera", "vera.", "vera..", "vera..."],
+    handles: ["vera..."],
+  });
+  expect(publishedPostExcerpt(publishedPostDocument(post))).toBe(
+    "Contact mail+@example.test... or mail+@example.test... Ask @vera...",
+  );
+});
+
 test("an unresolved exact handle blocks already known shorter people and groups", () => {
   const group = { id: "g".repeat(26), handle: "ops" };
   const profile = channelProfile({ id: "v".repeat(26), username: "vera" });

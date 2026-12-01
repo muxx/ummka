@@ -22,6 +22,7 @@ import {
   usePublishedReaderWindow,
 } from "./PublishedReaderWindow.tsx";
 import { copyPublishedMentions } from "./published-mention-copy.ts";
+import { searchPostRanges } from "./search-post-highlight.ts";
 import "./workspace-dom.test-utils.ts";
 
 vi.mock("../build-platform.ts", () => ({
@@ -257,8 +258,15 @@ test("a published table previews mention names passively and uses the live post 
   const text = "| Owner |\n| --- |\n| **@vera** confirmed |";
   const { rerender } = render(<Workspace message={text} mentions={mentions} />);
   const opener = screen.getByRole("button", { name: /^Open table:/u });
-  const mini = within(screen.getByRole("table"));
+  const table = screen.getByRole("table");
+  const mini = within(table);
   expect(mini.getByText("@Vera North")).toBeTruthy();
+  expect(searchPostRanges(table, /vera/gu).map(String)).toEqual([
+    "@Vera North",
+  ]);
+  expect(searchPostRanges(table, /@vera confirmed/gu).map(String)).toEqual([
+    "@Vera North confirmed",
+  ]);
   expect(mini.queryByRole("button")).toBeNull();
 
   fireEvent.click(opener);

@@ -71,8 +71,9 @@ function adjacentToWord(text: string) {
 }
 
 // A visible dot-atom can span decoded references and Markdown escape tokens.
+// Terminal periods belong to the surrounding prose, including an ellipsis.
 const emailDomain =
-  /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.?$/iu;
+  /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.*$/iu;
 const emailLocalPart =
   /(?:[\p{L}\p{N}\p{M}!#$%&'*+/=?^_`{|}~-]+\.)*[\p{L}\p{N}\p{M}!#$%&'*+/=?^_`{|}~-]+$/u;
 

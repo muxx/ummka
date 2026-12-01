@@ -161,10 +161,25 @@ export function useWorkspaceProfiles(
       };
     }
 
+    function readSavedProfiles(visibleIds: readonly string[]) {
+      const confirmedIds = usernames.flatMap((name) => {
+        const match = seen.observed.get(name);
+        return typeof match === "string" ? [match] : [];
+      });
+      return connection.readSavedProfiles({
+        ids: [...new Set([...visibleIds, ...confirmedIds])],
+        usernames,
+      });
+    }
+
     function publishNames(rows: SavedProfiles) {
-      // Only SQLite's current, unambiguous lookup can resolve a username.
       const aliases = usernames.flatMap((name) => {
-        const profile = rows.profiles[rows.usernames[name]];
+        // A signed match names the current owner even if older SQLite rows
+        // still share the username. An omission needs an unambiguous lookup.
+        const match = seen.observed.get(name);
+        if (match === refusedAlias) return [];
+        const id = typeof match === "string" ? match : rows.usernames[name];
+        const profile = rows.profiles[id];
         return profile?.username === name ? [profile] : [];
       });
       setResult({ ...observation(), aliases });
@@ -173,10 +188,7 @@ export function useWorkspaceProfiles(
     async function load() {
       const savedIds = savedAuthorsPrepared ? [] : ids;
       if (!savedAuthorsPrepared || usernames.length) {
-        const saved = await connection.readSavedProfiles({
-          ids: savedIds,
-          usernames,
-        });
+        const saved = await readSavedProfiles(savedIds);
         if (signal.aborted) return;
         read.publish(savedIds, (id) => saved.profiles[id], "saved");
         publishNames(saved);
@@ -255,7 +267,7 @@ export function useWorkspaceProfiles(
       if (observedAliases || refusedAliases) publishObservations();
       if (!returned && !observedAliases) return;
       stage = "storage";
-      const rows = await connection.readSavedProfiles(keys);
+      const rows = await readSavedProfiles(ids);
       if (signal.aborted) return;
       // The SQLite echo may contain older fields. It can still supply a
       // newer version written by another process and resolve current aliases.

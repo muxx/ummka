@@ -1877,7 +1877,7 @@ test("published mentions batch signed identities before looking up a group and o
   expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
 });
 
-test("a mention reopened in the same live workspace waits for the current username owner", async () => {
+test("a reopened mention uses its signed current owner despite duplicate usernames in history", async () => {
   const first = channelProfile({ id: "v".repeat(26), username: "vera" });
   const second = channelProfile({
     id: "w".repeat(26),
@@ -1887,6 +1887,7 @@ test("a mention reopened in the same live workspace waits for the current userna
   const pending = deferred<ReturnType<typeof channelProfile>[]>();
   const account = mount(true, true, {
     contents: { message: "Ask @vera" },
+    threadRootText: "Ask @vera",
     additionalProfiles: [first],
   });
   account.refreshSavedProfiles.mockImplementation(({ usernames }) => {
@@ -1911,19 +1912,42 @@ test("a mention reopened in the same live workspace waits for the current userna
   );
   expect(screen.queryByRole("button", { name: "@vera" })).toBeNull();
   expect(screen.getByText("Ask @vera")).toBeTruthy();
-  account.readSavedProfiles.mockResolvedValue({
-    profiles: { [second.id]: second },
-    usernames: { vera: second.id },
-  });
+  // Both historic IDs still use vera. SQLite returns the second profile only
+  // when its exact ID is requested, and leaves the ambiguous name map empty.
+  account.readSavedProfiles.mockImplementation(async ({ ids }) => ({
+    profiles: Object.fromEntries(
+      [first, second]
+        .filter(({ id }) => ids.includes(id))
+        .map((profile) => [profile.id, profile]),
+    ),
+    usernames: {},
+  }));
   account.refreshVisiblePerson.mockResolvedValue(second);
   await act(async () => pending.resolve([second]));
-  fireEvent.click(await screen.findByRole("button", { name: "@vera" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const thread = await screen.findByRole("complementary", { name: "Thread" });
+  const replyRow = thread.querySelector(`article[data-post-id="${reply.id}"]`);
+  if (!(replyRow instanceof HTMLElement)) throw Error("Missing thread reply");
+  fireEvent.click(
+    await within(replyRow).findByRole("button", { name: "@vera" }),
+  );
   await waitFor(() =>
     expect(account.refreshVisiblePerson).toHaveBeenCalledExactlyOnceWith(
       second.id,
       expect.any(AbortSignal),
     ),
   );
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(document.activeElement).toBe(
+    within(replyRow).getByRole("button", { name: "@vera" }),
+  );
+  expect(
+    account.refreshSavedProfiles.mock.calls
+      .map(([query]) => query.usernames)
+      .filter((names) => names.length),
+  ).toEqual([["vera"], ["vera"]]);
 });
 
 test("a thread's longer mention does not open the already known shorter owner while checking", async () => {

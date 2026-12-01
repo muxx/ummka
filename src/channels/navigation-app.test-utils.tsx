@@ -553,7 +553,7 @@ export function fixture({
     publishWorkspacePreferences,
   };
 }
-export async function search(allTeams = false) {
+export async function search(allTeams = false, terms = "window") {
   const trigger = await screen.findByRole("button", { name: "Search" });
   fireEvent.click(trigger);
   const form = within(await screen.findByRole("dialog"));
@@ -564,7 +564,7 @@ export async function search(allTeams = false) {
     fireEvent.click(within(list).getByRole("option", { name: "All teams" }));
   }
   fireEvent.change(form.getByRole("searchbox"), {
-    target: { value: "window" },
+    target: { value: terms },
   });
   fireEvent.click(form.getByRole("button", { name: "Search" }));
   return within(

@@ -11,6 +11,7 @@ import {
   PostsApi,
   ResponseError,
 } from "../../vendor/mattermost/index.js";
+import { isAndroid } from "../build-platform.ts";
 import { accountPostCollections } from "../mattermost/account-post-collections.ts";
 import { accountSearch } from "../mattermost/account-search.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
@@ -23,6 +24,7 @@ import { getCurrentAccountId } from "../mattermost/native-rest.ts";
 import { createOriginalObservations } from "../mattermost/observed-original.ts";
 import { watchSystemChannelsLinks } from "../mattermost/system-channels-links.ts";
 import { ForbiddenProfileBatch } from "../mattermost/visible-profiles.ts";
+import { sidebarPreferences } from "../mattermost/workspace-preferences.ts";
 import {
   bookmark,
   design,
@@ -38,6 +40,7 @@ import {
   user,
   winter,
 } from "./navigation-app.test-utils.tsx";
+import { searchHighlightName } from "./search-post-highlight.ts";
 
 vi.mock("../mattermost/device-launch.ts", () => ({
   getDeviceLaunchContext: vi.fn(),
@@ -353,6 +356,81 @@ test("the compact destination keeps a visible way back when its channel disappea
     online.mockRestore();
   }
 });
+test.skipIf(!isAndroid)(
+  "a search for a login highlights the confirmed name in the Android table preview",
+  async () => {
+    const highlights = new Map<string, Set<Range>>();
+    vi.stubGlobal("Highlight", Set);
+    vi.stubGlobal("CSS", { ...globalThis.CSS, highlights });
+    const vera = channelProfile({
+      id: "v".repeat(26),
+      username: "vera",
+      firstName: "Aria",
+      lastName: "North",
+    });
+    const message = "| Owner |\n| --- |\n| **@vera** confirmed |";
+    const post = { ...root, message };
+    const { account, profileReads, view } = fixture({
+      preferences: { ...sidebarPreferences(user, []), nameFormat: "full_name" },
+    });
+    profileReads.mockResolvedValue([vera]);
+    account.readSavedProfiles.mockResolvedValue({
+      profiles: { [vera.id]: vera },
+      usernames: { vera: vera.id },
+    });
+    account.readPostSearchPage.mockResolvedValue({
+      items: [
+        { id: post.id, channelId: design, userId: user, message, cards: [] },
+      ],
+      isEnd: true,
+      firstInaccessiblePostTime: 0,
+      matches: { [post.id]: ["vera"] },
+    });
+    account.readPostAnchor.mockResolvedValue({
+      channelId: design,
+      postId: post.id,
+      rootId: null,
+      post,
+    });
+    account.readChannelWindow.mockImplementation(async ({ kind }) => ({
+      posts: kind === "around" ? [post] : [],
+      newer: { kind: "end" },
+      older: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    }));
+    try {
+      const results = await search(false, "vera");
+      const result = await results.findByRole("button", {
+        name: /@Aria North confirmed/,
+      });
+      expect(result.querySelector("mark")?.textContent).toBe("@Aria North");
+      fireEvent.click(result);
+      const opener = await screen.findByRole("button", {
+        name: /^Open table:/u,
+      });
+      const article = opener.closest("article");
+      if (!article) throw Error("The table is outside the addressed post");
+      await waitFor(() => expect(document.activeElement).toBe(article));
+      expect(article.dataset.postId).toBe(post.id);
+      const table = within(article).getByRole("table");
+      expect(within(table).queryByRole("button")).toBeNull();
+      expect(
+        [...(highlights.get(searchHighlightName) ?? [])].map(String),
+      ).toEqual(["@Aria North"]);
+      fireEvent.click(opener);
+      const reader = within(
+        await screen.findByRole("dialog", { name: "Table" }),
+      );
+      expect(reader.getByRole("button", { name: "@Aria North" })).toBeTruthy();
+      fireEvent.click(reader.getByRole("button", { name: "Back" }));
+      await waitFor(() => expect(document.activeElement).toBe(opener));
+    } finally {
+      view.unmount();
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
 test("restores the second file for one post and keeps bookmarks without a post action", async () => {
   const { account } = fixture();
   const results = await search();

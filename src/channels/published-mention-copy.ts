@@ -1,4 +1,4 @@
-const mention = "bdi[data-copy-mention][data-copy-mention-display]";
+const mention = "bdi[data-mention-literal][data-copy-mention-display]";
 
 /** Recover authored handles in copied selections without changing the live selection. */
 export function copyPublishedMentions(event: ClipboardEvent) {
@@ -25,7 +25,7 @@ export function copyPublishedMentions(event: ClipboardEvent) {
   const projection = document.createElement("template");
   projection.content.append(range.cloneContents());
   if (enclosing) {
-    const literal = enclosing.dataset.copyMention;
+    const literal = enclosing.dataset.mentionLiteral;
     if (
       !literal ||
       projection.content.textContent !== enclosing.dataset.copyMentionDisplay
@@ -37,7 +37,7 @@ export function copyPublishedMentions(event: ClipboardEvent) {
     for (const label of projection.content.querySelectorAll<HTMLElement>(
       mention,
     )) {
-      const literal = label.dataset.copyMention;
+      const literal = label.dataset.mentionLiteral;
       if (!literal || label.textContent !== label.dataset.copyMentionDisplay)
         continue;
       label.replaceWith(literal);

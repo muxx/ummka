@@ -37,8 +37,8 @@ test("highlights a resolved name when the search matches its authored login", ()
     <section aria-label="Published test result">
       <p>
         Check{" "}
-        <button type="button" data-mention-literal="@vera">
-          <bdi>@Вера Ледовая</bdi>
+        <button type="button">
+          <bdi data-mention-literal="@vera">@Вера Ледовая</bdi>
         </button>
         , please.
       </p>
