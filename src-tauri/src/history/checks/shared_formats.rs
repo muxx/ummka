@@ -96,7 +96,11 @@ fn verify_populated(root: &Path, source: usize) {
             usernames: vec!["alice".to_owned()],
         })
         .unwrap();
-    assert_eq!(lookup.usernames["alice"], ALICE);
+    assert_eq!(
+        lookup.usernames.get("alice").map(String::as_str),
+        (source < 58).then_some(ALICE),
+        "an older profile body survives even when the previous alias cannot be proven",
+    );
     assert_eq!(
         lookup.profiles[ALICE].time_zone.as_deref(),
         Some("Europe/Moscow")
