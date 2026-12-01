@@ -5,6 +5,7 @@ import type {
 } from "../mattermost/local-history.ts";
 
 type PostStamp = Pick<LocalPost, "createAt" | "rootId">;
+type TimedId = Pick<LocalPost, "id" | "createAt">;
 type Snapshot = {
   boundary: ReadonlyMap<string, PostStamp>;
   fresh: ReadonlyMap<string, PostStamp>;
@@ -18,8 +19,9 @@ type SignedPage = { kind: "signed-page"; removed?: readonly string[] };
 export function createLiveUnread() {
   let state = empty;
   let atEnd = true;
+  // Older timestamps cannot replay a settled row. Keep identity for ties.
   let knownTail = 0;
-  const observed = new Set<string>();
+  const observed = new Map<string, number>();
   // Keep the confirmed page order, including posts still awaiting an address.
   const episodePosts = new Map<string, PostStamp>();
   const unavailable = new Set<string>();
@@ -38,9 +40,26 @@ export function createLiveUnread() {
     if (remaining.size !== state.fresh.size)
       publish({ ...state, fresh: remaining });
   }
+  function remember(id: string, time: number) {
+    if (time >= knownTail) observed.set(id, time);
+  }
+  function rememberLatest(rows: readonly TimedId[]) {
+    const time = rows.reduce(
+      (max, row) => Math.max(max, row.createAt),
+      knownTail,
+    );
+    if (time > knownTail) {
+      knownTail = time;
+      for (const [id, at] of observed) if (at < knownTail) observed.delete(id);
+    }
+    for (const { id, createAt } of rows) remember(id, createAt);
+  }
   function finishReading() {
     atEnd = true;
-    for (const id of episodePosts.keys()) observed.add(id);
+    if (!episodePosts.size) return;
+    rememberLatest(
+      Array.from(episodePosts, ([id, { createAt }]) => ({ id, createAt })),
+    );
     episodePosts.clear();
   }
   function readable(id: string, { createAt, rootId }: PostStamp) {
@@ -53,6 +72,7 @@ export function createLiveUnread() {
 
   return {
     getSnapshot: () => state,
+    rememberLatest,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -77,7 +97,7 @@ export function createLiveUnread() {
         LocalPost,
         "id" | "userId" | "createAt" | "rootId"
       >[],
-      before: readonly Pick<LocalPost, "id" | "createAt">[],
+      before: readonly TimedId[],
       userId: string,
       position: ReadingPosition,
       latest: boolean,
@@ -88,7 +108,11 @@ export function createLiveUnread() {
       const removed = new Set(signed ? source.removed : undefined);
       for (const row of addresses)
         if (row.kind === "deleted") removed.add(row.postId);
-      for (const id of removed) observed.add(id);
+      for (const id of removed)
+        remember(
+          id,
+          episodePosts.get(id)?.createAt ?? observed.get(id) ?? knownTail,
+        );
       const wasRemoved = (id: string, { rootId }: PostStamp) =>
         removed.has(id) || (rootId !== null && removed.has(rootId));
       const created = new Map(
@@ -96,12 +120,10 @@ export function createLiveUnread() {
           .filter((row) => row.kind === "created")
           .map((row) => [row.postId, row.rootId]),
       );
-      for (const row of before) {
-        observed.add(row.id);
-        if (latest) knownTail = Math.max(knownTail, row.createAt);
-      }
+      if (latest) rememberLatest(before);
+      else for (const { id, createAt } of before) remember(id, createAt);
       if (signed && latest && position === "following") {
-        for (const row of received) observed.add(row.id);
+        rememberLatest(received);
         finishReading();
         dismissJump();
       }
@@ -109,7 +131,7 @@ export function createLiveUnread() {
         for (const [id, post] of episodePosts) {
           if (!wasRemoved(id, post)) continue;
           episodePosts.delete(id);
-          observed.add(id);
+          remember(id, post.createAt);
         }
       const awaitingAddress = (id: string) =>
         episodePosts.has(id) && !state.boundary.has(id);
@@ -129,7 +151,7 @@ export function createLiveUnread() {
       for (const [id, stamp] of episodePosts) {
         if (!awaitingAddress(id) || !created.has(id) || pageIds.has(id))
           continue;
-        observed.add(id);
+        remember(id, stamp.createAt);
         // A signed address can arrive after its already committed row leaves
         // the latest page. The saved stamp supplies its author check and order.
         if (
@@ -144,7 +166,7 @@ export function createLiveUnread() {
         const foreign = row.userId !== userId && eligible(row);
         const { id, rootId, createAt } = row;
         if (created.has(row.id)) {
-          observed.add(id);
+          remember(id, createAt);
           if (foreign) {
             const stamp = { rootId, createAt };
             episodePosts.set(id, stamp);
@@ -160,6 +182,9 @@ export function createLiveUnread() {
           episodePosts.set(id, { rootId, createAt });
         }
       }
+      // A signed tail has now either reserved, followed, or skipped each row.
+      // Older IDs no longer need membership once their timestamps precede it.
+      if (signed && latest && readingAway) rememberLatest(received);
       const boundary = new Map(state.boundary);
       const fresh = new Map(state.fresh);
       let changed = false;

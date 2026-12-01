@@ -2725,6 +2725,13 @@ export function ChannelsWorkspace({
     eventChannel,
     inbox.visible,
   ]);
+  useLayoutEffect(() => {
+    if (
+      timeline.page?.newer.kind === "end" &&
+      timeline.viewport.current?.clientHeight
+    )
+      channelUnread.rememberLatest(timeline.page.posts);
+  }, [channelUnread, timeline.page, timeline.viewport]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Unread replies belong to this open thread visit.
   const threadUnread = useMemo(createLiveUnread, [
     connection,
@@ -2805,19 +2812,12 @@ export function ChannelsWorkspace({
           (row.rootId === activeReader.rootId ||
             (row.kind === "deleted" && row.postId === activeReader.rootId)),
       );
-      const channelAtEnd = channelBefore?.newer.kind === "end";
       function channelReading() {
-        const latest = timeline.getSnapshot().page?.newer.kind === "end";
         if (!pane?.clientHeight || timeline.viewport.current !== pane)
-          return { latest, position: "inactive" as const };
+          return "inactive";
+        const latest = timeline.getSnapshot().page?.newer.kind === "end";
         const distance = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
-        return {
-          latest,
-          position:
-            latest && distance <= 2
-              ? ("following" as const)
-              : ("away" as const),
-        };
+        return latest && distance <= 2 ? "following" : "away";
       }
       const threadAtEnd = threadBefore?.down.status === "end";
       function threadReading(latest: boolean) {
@@ -2856,14 +2856,13 @@ export function ChannelsWorkspace({
               // The tail transaction can reach the reader before the rest of
               // this delivery finishes. Reserve its tail before the reader can
               // reach the end of that page and retire the pending IDs.
-              const reading = channelReading();
               channelUnread.record(
                 { kind: "signed-page", removed },
                 tail,
                 channelBefore.posts,
                 userId,
-                reading.position,
-                (channelAtEnd || reading.latest) && tailOrder !== undefined,
+                channelReading(),
+                tailOrder !== undefined,
               );
             },
           )
@@ -2959,8 +2958,7 @@ export function ChannelsWorkspace({
         unwatch?.();
       }
       signal.throwIfAborted();
-      if (!outcome && channelBefore && channelChanges.length) {
-        const reading = channelReading();
+      if (!outcome && channelBefore && channelChanges.length)
         channelUnread.record(
           channelChanges,
           [...committed.values()].sort(
@@ -2968,10 +2966,9 @@ export function ChannelsWorkspace({
           ),
           channelBefore.posts,
           userId,
-          reading.position,
-          channelAtEnd || reading.latest,
+          channelReading(),
+          committed.size > 0,
         );
-      }
       if (
         !outcome &&
         !threadPageCommitted &&

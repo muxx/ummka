@@ -580,3 +580,46 @@ test.each([
     expect([...unread.getSnapshot().fresh.keys()]).toEqual(scenario.pending);
   },
 );
+
+test("an older signed address cannot reappear after newer tails while a same-time candidate stays unread", () => {
+  const unread = createLiveUnread();
+  const old = post("old", 10);
+  const seen = post("already shown", 100);
+  const pending = post("still awaiting its first notice", 100);
+  const own = post("own", 101, "me");
+  const latest = post("latest", 200);
+  unread.rememberLatest([seen, old]);
+  unread.record(
+    { kind: "signed-page" },
+    [old, seen, pending, own],
+    [old],
+    "me",
+    "away",
+    true,
+  );
+  unread.record({ kind: "signed-page" }, [latest], [old], "me", "away", true);
+  unread.record(
+    [event(old.id), event(seen.id), event(pending.id)],
+    [],
+    [old],
+    "me",
+    "away",
+    false,
+  );
+  expect([...unread.getSnapshot().fresh.keys()]).toEqual([pending.id]);
+  unread.readEnd();
+  // Even an exact matching row returned later cannot make the read post new.
+  unread.record(
+    [event(seen.id), event(pending.id)],
+    [seen, pending],
+    [],
+    "me",
+    "away",
+    true,
+  );
+  expect(unread.getSnapshot().fresh.size).toBe(0);
+  const nextVisit = createLiveUnread();
+  nextVisit.rememberLatest([latest]);
+  nextVisit.record([event(pending.id)], [pending], [], "me", "away", true);
+  expect(nextVisit.getSnapshot().fresh.size).toBe(0);
+});

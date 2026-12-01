@@ -4481,6 +4481,42 @@ test("the bottom of an older window cannot mark a pending signed channel tail as
   expect(screen.getByRole("button", { name: "New messages" })).toBeTruthy();
 });
 
+test("a signed tail seen from an older window can outlive the next signed page", async () => {
+  const { account, target, deliver, pane, peer, past, finishAndPageBack } =
+    await unreadWorkspace({ gap: 23 });
+  await act(async () => account.notifyChannelHistoryChanged(general));
+  await screen.findByRole("button", { name: "Show earlier messages" });
+  await finishAndPageBack();
+  expect(pane.hasAttribute("data-latest")).toBe(false);
+  const owner = target();
+  await act(async () => owner.apply({ kind: "reconcile" }, owner.signal));
+  expect(screen.getByText(past.message)).toBeTruthy();
+  expect(screen.queryByText(peer.message)).toBeNull();
+  expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
+  const newer = Array.from({ length: 60 }, (_, index) => ({
+    ...peer,
+    id: `${index}`.padStart(26, "j"),
+    createAt: 500 - index,
+    updateAt: 500 - index,
+    message: `New latest message ${index}`,
+  }));
+  account.refreshChannelHistory.mockImplementationOnce(
+    async (query, signal) => {
+      expect(query.kind).toBe("latest");
+      account.notifyChannelHistoryChanged(
+        general,
+        signal,
+        newer.map((row) => ({ ...row, kind: "save" as const })),
+        newer.map(({ id }) => id),
+      );
+      return { kind: "applied" };
+    },
+  );
+  await deliver({ ...liveRoot, postId: peer.id });
+  expect(screen.getByText(past.message)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "New messages" })).toBeTruthy();
+});
+
 test("a delayed posted event stays read after using the ordinary earlier page control", async () => {
   const { account, deliver, peer, own, past, finishAndPageBack } =
     await unreadWorkspace();
