@@ -237,7 +237,22 @@ class PostTokenizer extends Tokenizer {
   notificationBlock(
     source: string,
     tokens: Token[],
-  ): Tokens.Table | Tokens.Blockquote | Tokens.Def | undefined {
+  ):
+    | Tokens.Table
+    | Tokens.Blockquote
+    | Tokens.Def
+    | Tokens.Paragraph
+    | undefined {
+    const html = notificationBlockRules.html.exec(source);
+    if (html && !this.rules.block.code.test(source)) {
+      const raw = html[0];
+      return {
+        type: "paragraph",
+        raw,
+        text: raw,
+        tokens: this.lexer.inline(raw),
+      };
+    }
     if (this.inList) return;
     if (!this.lexer.state.inBlockquote && !this.rules.block.code.test(source)) {
       const match = notificationBlockRules.def.exec(source);
@@ -368,6 +383,9 @@ export function lexPostMarkdown(
     ...tokenizer.rules,
     block: {
       ...tokenizer.rules.block,
+      ...(projection === "notification" && {
+        heading: notificationBlockRules.heading,
+      }),
       paragraph:
         projection === "notification"
           ? notificationBlockRules.paragraph

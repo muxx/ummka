@@ -212,6 +212,16 @@ test.each<{
     body: "@author: See guide",
   },
   {
+    caseName: "empty ATX markers leave a table-shaped continuation in prose",
+    message: "##\nStatus | Owner\n--- | ---\nBlocked | Ada",
+    body: "@author: ## Status | Owner --- | --- Blocked | Ada",
+  },
+  {
+    caseName: "literal HTML in a notification uses the inline link label",
+    message: "<div>[runbook](https://example.test/hidden)</div>",
+    body: "@author: <div>runbook</div>",
+  },
+  {
     caseName: "a hash interrupts prose before a table",
     message: "Deployment status:\n#Status | Owner\n--- | ---\nBlocked | Ada",
     body: "@author: Deployment status:",
