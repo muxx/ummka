@@ -128,7 +128,7 @@ export function ReactionParticipantProfile({
       const update = () => {
         const next = visit.getSnapshot();
         const focused = document.activeElement;
-        if (profileUnavailable(next)) {
+        if (profileUnavailable(next) || visit.lostAccess()) {
           // Record the denial before a second publication can restore the account's profile.
           stop();
           setUnavailableVisit(visit);

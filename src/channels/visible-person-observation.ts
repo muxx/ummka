@@ -22,6 +22,7 @@ export function observeVisiblePerson(
   if (!isMattermostId(id)) throw TypeError("Invalid Mattermost profile ID.");
   const authors = authorsFor(account);
   const select = authors.select([id]);
+  const denialAtOpen = authors.deniedThrough(id);
   const lifetime = new AbortController();
   const signal = AbortSignal.any([source, account.lifetime, lifetime.signal]);
   const listeners = new Set<() => void>();
@@ -111,6 +112,7 @@ export function observeVisiblePerson(
   }
   return {
     getSnapshot: () => state,
+    lostAccess: () => authors.deniedThrough(id) > denialAtOpen,
     subscribe(listener: () => void) {
       if (!signal.aborted) listeners.add(listener);
       return () => listeners.delete(listener);
