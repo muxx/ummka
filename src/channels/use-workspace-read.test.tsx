@@ -215,6 +215,47 @@ test("old account data and subscriptions are discarded even when the next accoun
   expect(beta.readWorkspaceSettings).toHaveBeenCalledOnce();
 });
 
+test("a reconnect retry can settle only for the same account", async () => {
+  const cached = snapshot("default_off", false);
+  const own = snapshot("disabled", true, true);
+  const alpha = signedAccount(cached);
+  const beta = signedAccount(own);
+  const held = deferred<boolean>();
+  const { result, rerender } = renderHook(
+    ({ account, online }) => useAccountPolicy(account, online),
+    { initialProps: { account: alpha, online: false } },
+  );
+  await waitFor(() => expect(result.current.server.status).toBe("offline"));
+
+  alpha.readWorkspaceSettings.mockRejectedValueOnce(
+    "history_storage_unavailable",
+  );
+  alpha.refreshWorkspaceServerPolicy.mockReturnValueOnce(held.promise);
+  rerender({ account: alpha, online: true });
+  await waitFor(() => expect(result.current.server.status).toBe("storage"));
+  expect(result.current.user).toBe(cached.preferences);
+  expect(alpha.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
+  act(result.current.retry);
+  await waitFor(() =>
+    expect(alpha.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce(),
+  );
+  const retrySignal = alpha.refreshWorkspaceServerPolicy.mock.calls[0][0];
+
+  rerender({ account: beta, online: true });
+  await waitFor(() => expect(result.current.server.status).toBe("ready"));
+  expect(retrySignal.aborted).toBe(true);
+  await act(async () => held.resolve(true));
+  expect(result.current.user).toBe(own.preferences);
+  expect(result.current.server.value).toEqual({
+    ...own.server,
+    syncedDraftsAllowed: true,
+  });
+  expect(alpha.readWorkspaceSettings).toHaveBeenCalledTimes(3);
+  expect(alpha.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+  expect(beta.readWorkspaceSettings).toHaveBeenCalledTimes(2);
+  expect(beta.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+});
+
 test("an offline storage failure has one explicit retry and a failed local refresh retains the confirmed pair", async () => {
   const saved = snapshot("default_on", false);
   const account = signedAccount(saved);

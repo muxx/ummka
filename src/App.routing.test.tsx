@@ -1578,12 +1578,63 @@ test("offline startup still opens cached history when a concurrent preference re
   expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
 });
 
+test("an online policy retry keeps the cached channel open after a reconnect read fails", async () => {
+  const { connection } = offlineWorkspace();
+  render(<App language="en" />);
+  const message = await screen.findByText("Saved in General");
+  expect(connection.readWorkspaceSettings).toHaveBeenCalledOnce();
+
+  connection.readWorkspaceSettings.mockRejectedValueOnce(
+    "history_storage_unavailable",
+  );
+  let confirm!: (stored: boolean) => void;
+  connection.refreshWorkspaceServerPolicy.mockReturnValueOnce(
+    new Promise<boolean>((resolve) => {
+      confirm = resolve;
+    }),
+  );
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  fireEvent(window, new Event("online"));
+  await waitFor(() =>
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(2),
+  );
+  expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
+  expect(screen.getByText("Saved in General")).toBe(message);
+
+  const retry = await screen.findByRole("button", {
+    name: "Try again",
+  });
+  fireEvent.click(retry);
+  await waitFor(() =>
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce(),
+  );
+  expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(3);
+  expect(screen.getByText("Saved in General")).toBe(message);
+
+  await act(async () => confirm(true));
+  await waitFor(() =>
+    expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(4),
+  );
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.getByText("Saved in General")).toBe(message);
+  expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+});
+
 test.each([
-  { reconnect: false, state: "offline" },
-  { reconnect: true, state: "during reconnect" },
+  { reconnect: false, state: "offline", refusal: "session_unavailable" },
+  {
+    reconnect: true,
+    state: "during reconnect",
+    refusal: "session_unavailable",
+  },
+  {
+    reconnect: true,
+    state: "during reconnect with an unknown connection",
+    refusal: "unknown_connection",
+  },
 ])(
   "an already open account returns to sign-in when a preference reread loses its session $state",
-  async ({ reconnect }) => {
+  async ({ reconnect, refusal }) => {
     const { connection } = offlineWorkspace();
     render(<App language="en" />);
     await screen.findByText("Saved in General");
@@ -1607,9 +1658,7 @@ test.each([
       installations: [origin],
     });
     inspect.mockResolvedValue(profile);
-    connection.readWorkspaceSettings.mockRejectedValueOnce(
-      "session_unavailable",
-    );
+    connection.readWorkspaceSettings.mockRejectedValueOnce(refusal);
     await act(async () => {
       const changed =
         connection.subscribeToWorkspacePreferences.mock.calls.at(-1)?.[0];
