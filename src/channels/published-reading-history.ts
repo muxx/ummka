@@ -64,6 +64,7 @@ type CardLinkOrigin = {
 };
 
 const renderedCards = new WeakMap<HTMLElement, IntegrationCard>();
+const cardOriginSelector = "[data-published-card-origin]";
 
 export function registerPublishedCard(
   node: HTMLElement,
@@ -88,7 +89,7 @@ function cardDetail(card: IntegrationCard) {
 }
 
 function cardNodes(row: HTMLElement) {
-  return Array.from(row.querySelectorAll<HTMLElement>("[data-published-card]"));
+  return Array.from(row.querySelectorAll<HTMLElement>(cardOriginSelector));
 }
 
 function cardSignatures(nodes: readonly HTMLElement[]) {
@@ -149,9 +150,7 @@ function cardLinkMatches(
 function postLinkMatches(row: HTMLElement, href: string) {
   return Array.from(
     row.querySelectorAll<HTMLAnchorElement>("a[data-published-link]"),
-  ).filter(
-    (link) => link.href === href && !link.closest("[data-published-card]"),
-  );
+  ).filter((link) => link.href === href && !link.closest(cardOriginSelector));
 }
 
 export type PublishedLinkLanding = "edited" | "unmatchedLink";
@@ -210,7 +209,7 @@ export function capturePublishedReadingOrigin(
   if (reading.anchors.length !== 1 || !reading.anchors[0].published)
     return null;
   const href = anchor.href;
-  const cardNode = anchor.closest<HTMLElement>("[data-published-card]");
+  const cardNode = anchor.closest<HTMLElement>(cardOriginSelector);
   const data = cardNode && renderedCards.get(cardNode);
   const part = anchor.closest<HTMLElement>("[data-published-card-part]")
     ?.dataset.publishedCardPart;

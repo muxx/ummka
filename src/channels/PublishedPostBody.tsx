@@ -457,7 +457,9 @@ function PublishedIntegrationCard({
   locale: Locale;
   images: ReturnType<typeof useVisibleCardImages>;
 }) {
-  const pretext = card.pretext?.trim();
+  const pretext = card.pretext
+    ? publishedPostDocument({ message: card.pretext })
+    : [];
   const author = card.authorName?.trim();
   const title = integrationCardTitle(card);
   const body = integrationCardBody(card);
@@ -489,24 +491,37 @@ function PublishedIntegrationCard({
   const footerIcon = slot("footerIcon");
   const thumbnail = slot("thumbnail");
   const image = slot("image");
+  const framed = Boolean(
+    author ||
+      title ||
+      body.visible ||
+      fields.length ||
+      footer ||
+      authorIcon ||
+      thumbnail ||
+      image ||
+      footerIcon,
+  );
+  if (!pretext.length && !framed) return null;
   return (
-    <>
-      {pretext && <p className="published-card-pretext">{pretext}</p>}
-      {(author ||
-        title ||
-        body.visible ||
-        fields.length > 0 ||
-        footer ||
-        authorIcon ||
-        thumbnail ||
-        image ||
-        footerIcon) && (
+    <div
+      data-published-card-origin=""
+      ref={(node) => {
+        if (node) registerPublishedCard(node, card);
+      }}
+    >
+      {pretext.length > 0 && (
+        <div
+          className="published-card-pretext"
+          data-published-card-part="pretext"
+        >
+          {blocks(pretext, locale)}
+        </div>
+      )}
+      {framed && (
         <div
           className="published-integration-card"
           data-published-card={index}
-          ref={(node) => {
-            if (node) registerPublishedCard(node, card);
-          }}
           data-published-disclosure=""
           style={color ? { borderInlineStartColor: color } : undefined}
         >
@@ -558,7 +573,7 @@ function PublishedIntegrationCard({
           </IntegrationCardDisclosure>
         </div>
       )}
-    </>
+    </div>
   );
 }
 
