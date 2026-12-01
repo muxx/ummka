@@ -30,9 +30,9 @@ test.each([
   ["bare quote followed by indented code", ">\n    @me", true],
   ["ordinary lazy quote", "> Notes\n    @me", false],
   [
-    "a table after prose followed by code",
+    "table-shaped lines continuing an open paragraph",
     "Notes\nA | B\n--- | ---\n    @me",
-    true,
+    false,
   ],
   [
     "a table after prose with a visible cell",
@@ -105,9 +105,9 @@ test.each([
     false,
   ],
   [
-    "reference syntax displayed in a table nested in a quoted list",
+    "a standalone reference after a table nested in a quoted list",
     "> - Status | Owner\n>   --- | ---\n>   Ready | First\n>   [r]: /jobs/@me",
-    false,
+    "hidden",
   ],
 ])("matches the published boundary in %s", (_name, message, isCode) => {
   const field = { value: message, short: false };
@@ -119,11 +119,11 @@ test.each([
     <PublishedPostCards cards={[card]} locale="en" authorName="Example" />,
   );
   for (const { container } of [body, attachment]) {
-    expect(container.textContent).toContain("@me");
+    expect(container.textContent?.includes("@me")).toBe(isCode !== "hidden");
     const code = Array.from(container.querySelectorAll("pre code")).some(
       (block) => block.textContent.includes("@me"),
     );
-    expect(code).toBe(isCode);
+    expect(code).toBe(isCode === true);
   }
   const keys = [{ key: "@me" }];
   expect(
