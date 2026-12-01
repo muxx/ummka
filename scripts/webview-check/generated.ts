@@ -564,6 +564,13 @@ export async function checkGeneratedRequests(ports: string[]) {
       )?.username === "fixture",
       "own recipient ID",
     );
+    const afterExactRead = await accountPrefix.readSavedProfiles(lookup);
+    check(
+      afterExactRead.profiles[userId]?.timeZone === picture.timeZone &&
+        afterExactRead.profiles[userId]?.lastPictureUpdate ===
+          picture.lastPictureUpdate,
+      "exact recipient retains the fixture timezone and picture",
+    );
     const remoteId = "z".repeat(26);
     await invoke("store_channel_profiles", {
       rid: accountPrefix.rid,
