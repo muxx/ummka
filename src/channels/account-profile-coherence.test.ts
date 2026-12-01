@@ -1308,65 +1308,84 @@ test.each([
   },
 );
 
-test("an active saved username does not reappear after its signed refusal and cache pressure", async () => {
-  const { open, exact } = nativeBoundary();
-  const account = await open("a");
-  const names = vi
-    .spyOn(UsersApi.prototype, "getUsersByUsernamesRaw")
-    .mockResolvedValue(wire([bot]));
-  const rows = new Map(
-    Array.from({ length: 385 }, (_, index) => {
-      const id = `n${index.toString().padStart(25, "0")}`;
-      return [
-        id,
-        { id, username: `neighbor-${index}`, updateAt: index + 10 },
-      ] as const;
-    }),
-  );
-  vi.spyOn(UsersApi.prototype, "getUsersByIdsRaw").mockImplementation(
-    async ({ requestBody }) =>
-      wire(
-        requestBody.map((id) => {
-          const row = rows.get(id);
-          if (!row) throw Error("Unexpected profile ID in fixture batch");
-          return row;
-        }),
-      ),
-  );
-  const query = { ids: [], usernames: [bot.username] };
-  const issues = vi.fn();
-  const pane = renderHook(() =>
-    useWorkspaceProfiles(account, query, true, issues),
-  );
-  try {
-    await vi.waitFor(() => {
-      expect(names).toHaveBeenCalledOnce();
-      expect(pane.result.current.usernames).toEqual({ [bot.username]: bot.id });
-    });
-    exact.mockRejectedValueOnce(
-      new ResponseError(new Response(null, { status: 403 })),
+test.each([false, true])(
+  "a saved username stays refused under cache pressure (first read held: %s)",
+  async (held) => {
+    const { open, exact, holdSavedRead } = nativeBoundary();
+    const account = await open("a");
+    const names = vi
+      .spyOn(UsersApi.prototype, "getUsersByUsernamesRaw")
+      .mockResolvedValue(wire([bot]));
+    const rows = new Map(
+      Array.from({ length: 385 }, (_, index) => {
+        const id = `n${index.toString().padStart(25, "0")}`;
+        return [
+          id,
+          { id, username: `neighbor-${index}`, updateAt: index + 10 },
+        ] as const;
+      }),
     );
-    await act(async () =>
-      expect(await account.refreshVisiblePerson(bot.id)).toBeNull(),
+    vi.spyOn(UsersApi.prototype, "getUsersByIdsRaw").mockImplementation(
+      async ({ requestBody }) =>
+        wire(
+          requestBody.map((id) => {
+            const row = rows.get(id);
+            if (!row) throw Error("Unexpected profile ID in fixture batch");
+            return row;
+          }),
+        ),
     );
-    expect(pane.result.current).toEqual({ profiles: {}, usernames: {} });
-    await act(async () => {
-      const refreshed = await account.refreshSavedProfiles({
-        ids: [...rows.keys()],
-        usernames: [],
+    const query = { ids: [], usernames: [bot.username] };
+    const issues = vi.fn();
+    const started = deferred(),
+      release = deferred();
+    if (held)
+      holdSavedRead(async () => {
+        started.resolve();
+        await release.promise;
       });
-      expect(refreshed).toHaveLength(rows.size);
-    });
-    expect(await account.readSavedProfiles(requested)).toEqual({
-      profiles: {},
-      usernames: {},
-    });
-    expect(pane.result.current).toEqual({ profiles: {}, usernames: {} });
-  } finally {
-    pane.unmount();
-    await account.close();
-  }
-});
+    const pane = renderHook(() =>
+      useWorkspaceProfiles(account, query, !held, issues),
+    );
+    try {
+      if (held) await started.promise;
+      else
+        await vi.waitFor(() => {
+          expect(names).toHaveBeenCalledOnce();
+          expect(pane.result.current.usernames).toEqual({
+            [bot.username]: bot.id,
+          });
+        });
+      exact.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+      await act(async () =>
+        expect(await account.refreshVisiblePerson(bot.id)).toBeNull(),
+      );
+      expect(pane.result.current).toEqual({ profiles: {}, usernames: {} });
+      await act(async () => {
+        const refreshed = await account.refreshSavedProfiles({
+          ids: [...rows.keys()],
+          usernames: [],
+        });
+        expect(refreshed).toHaveLength(rows.size);
+      });
+      if (held) {
+        expect(authorsFor(account).knows(bot.id)).toBe(false);
+        await act(async () => release.resolve());
+      }
+      expect(await account.readSavedProfiles(requested)).toEqual({
+        profiles: {},
+        usernames: {},
+      });
+      expect(pane.result.current).toEqual({ profiles: {}, usernames: {} });
+    } finally {
+      release.resolve();
+      pane.unmount();
+      await account.close();
+    }
+  },
+);
 
 test.each([100, 300])(
   "the latest signed profile replaces the whole open card and avatar at updateAt %s",

@@ -24,6 +24,7 @@ pub struct DeliveredTarget {
 pub struct StoredPostReminder {
     pub(super) reminder_target: PostReminderTarget,
     pub(super) reminder_observation: String,
+    pub(super) reminder_update_at: i64,
 }
 
 fn slug_letter(byte: u8) -> bool {
@@ -109,6 +110,7 @@ pub(super) fn from_row(
     Ok(Some(StoredPostReminder {
         reminder_target,
         reminder_observation: order.to_string(),
+        reminder_update_at: row.get("reminder_update_at")?,
     }))
 }
 
@@ -134,8 +136,8 @@ pub(super) fn store(
             "UPDATE history_post
                 SET reminder_target=?5, reminder_observation=?4, reminder_update_at=?3
               WHERE id=?1 AND channel_id=?2 AND type='reminder' AND update_at<=?3
-                AND COALESCE(reminder_update_at,0) <= ?3
-                AND COALESCE(reminder_observation,0) < ?4",
+                AND (reminder_update_at IS NULL OR reminder_update_at < ?3
+                     OR (reminder_update_at = ?3 AND reminder_observation < ?4))",
         )?
         .execute(params![
             reminder_id,

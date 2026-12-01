@@ -36,6 +36,7 @@ export type PostReminderTarget =
 export type StoredPostReminder = {
   reminderTarget: PostReminderTarget;
   reminderObservation: string;
+  reminderUpdateAt?: number;
 };
 
 /** Project the complete REST dictionary into channel history observations. */
@@ -300,12 +301,30 @@ export type ChannelPostChange =
   | Extract<ReceivedPostChange, { kind: "remove" }>
   | (Extract<ReceivedPostChange, { kind: "save" }> & {
       reminderObservation?: string;
+      reminderUpdateAt?: number;
     });
 
 type ReminderObservation = Partial<StoredPostReminder> & {
   updateAt: number;
   type?: string;
 };
+
+/** Compare the revision that actually supplied the target, independent of the body. */
+export function newerStoredReminder(
+  previous: StoredPostReminderOrder,
+  received: StoredPostReminderOrder,
+) {
+  const priorVersion = previous.reminderUpdateAt ?? 0;
+  const nextVersion = received.reminderUpdateAt ?? 0;
+  return nextVersion !== priorVersion
+    ? nextVersion > priorVersion
+    : BigInt(received.reminderObservation) >
+        BigInt(previous.reminderObservation);
+}
+type StoredPostReminderOrder = Pick<
+  StoredPostReminder,
+  "reminderUpdateAt" | "reminderObservation"
+>;
 
 export function mergePostReminder<T extends ReminderObservation>(
   row: T,
@@ -320,7 +339,10 @@ export function mergePostReminder<T extends ReminderObservation>(
     (receivedOrder === undefined
       ? received.updateAt >= previous.updateAt && previousOrder === undefined
       : previousOrder === undefined ||
-        BigInt(receivedOrder) > BigInt(previousOrder));
+        newerStoredReminder(
+          { ...previous, reminderObservation: previousOrder },
+          { ...received, reminderObservation: receivedOrder },
+        ));
   const reminder =
     row.type === "reminder"
       ? acceptReminder
@@ -329,10 +351,14 @@ export function mergePostReminder<T extends ReminderObservation>(
       : undefined;
   const reminderTarget = reminder?.reminderTarget;
   const reminderObservation = reminder?.reminderObservation;
+  const reminderUpdateAt = reminder?.reminderUpdateAt;
   const sameReminder =
     row.reminderTarget === reminderTarget &&
-    row.reminderObservation === reminderObservation;
-  return sameReminder ? row : { ...row, reminderTarget, reminderObservation };
+    row.reminderObservation === reminderObservation &&
+    row.reminderUpdateAt === reminderUpdateAt;
+  return sameReminder
+    ? row
+    : { ...row, reminderTarget, reminderObservation, reminderUpdateAt };
 }
 
 /** Merge typed observations under the same version rules as the native history writer. */

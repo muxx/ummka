@@ -173,6 +173,12 @@ export function createWarmAuthorProfiles() {
       const receipts = new Map<string, ProfileVisibility>();
       if (!closed) reads.add(pending);
       return {
+        canReadSaved(profile: ChannelProfile) {
+          const denied = pending.deniedThrough.get(profile.id) ?? 0n;
+          const granted = pending.confirmedDuringRead.get(profile.id) ?? 0n;
+          const order = wholeProfileOrder(profile);
+          return (!denied || order > denied) && order >= granted;
+        },
         observeVisibility(
           visibility: Readonly<Record<string, ProfileVisibility>>,
         ) {
@@ -343,7 +349,6 @@ export function createWarmAuthorProfiles() {
             for (const [id, { found, lane }] of applied) {
               if (!found) {
                 earlier.saved.delete(id);
-                earlier.visible.delete(id);
               } else if (earlier.saved.has(id)) earlier.saved.set(id, true);
               // A versionless observation orders other partial projections,
               // but cannot consume an earlier full profile or refusal.

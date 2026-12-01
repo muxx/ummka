@@ -103,13 +103,13 @@ fn reminder_projects_through_thread_point_and_cold_channel_without_overwriting_n
     assert_eq!(
         wire,
         json!([
-            { "reminderTarget": unavailable, "reminderObservation": removed_order },
-            { "reminderTarget": reply_target, "reminderObservation": seeded_order },
+            { "reminderTarget": unavailable, "reminderObservation": removed_order, "reminderUpdateAt": 11 },
+            { "reminderTarget": reply_target, "reminderObservation": seeded_order, "reminderUpdateAt": 10 },
         ])
     );
     channel.apply_channel_page(
         delayed,
-        &[serde_json::from_value(post(ROOT, 12, Some(&root_target))).unwrap()],
+        &[serde_json::from_value(post(ROOT, 11, Some(&root_target))).unwrap()],
     )?;
     assert_eq!(projection(&mut channel, ROOT)?, Some(unavailable.clone()));
     assert_eq!(
@@ -120,6 +120,15 @@ fn reminder_projects_through_thread_point_and_cold_channel_without_overwriting_n
             .as_deref(),
         Some(removed_order)
     );
+
+    // The earlier-started request can observe a strictly newer post at the server.
+    let first = channel.begin_channel_load(CHANNEL)?;
+    put(&mut thread, post(ROOT, 12, Some(&root_target)))?;
+    channel.apply_channel_page(
+        first,
+        &[serde_json::from_value(post(ROOT, 13, Some(&unavailable))).unwrap()],
+    )?;
+    assert_eq!(projection(&mut channel, ROOT)?, Some(unavailable.clone()));
 
     let point = thread.begin_cached_post_observation(ROOT.into())?;
     let observed = thread.observe_cached_post(
