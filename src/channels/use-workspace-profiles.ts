@@ -338,7 +338,7 @@ export function useWorkspaceProfiles(
     for (const alias of aliases) {
       const selectedProfile = selected.get(alias.id);
       const profile = selectedProfile === undefined ? alias : selectedProfile;
-      if (profile?.username !== alias.username) continue;
+      if (profile?.username !== alias.username || profile.deleteAt) continue;
       const mentioned = mentionAliases.has(profile.username);
       if (mentioned) claimedMentions.add(profile.username);
       if (refused?.has(alias.id)) continue;
@@ -349,12 +349,17 @@ export function useWorkspaceProfiles(
     const unmatchedMentions =
       online && mentionNames.size && result?.cycle === cycle
         ? new Set(
-            [...mentionNames].filter(
-              (name) =>
+            [...mentionNames].filter((name) => {
+              const observation = result.observed.get(name);
+              // An omission cannot release a known exact claim after the
+              // selected account profile is denied, renamed, or deleted.
+              return (
                 result.confirmed.has(name) &&
-                result.observed.get(name)?.outcome === "omitted" &&
-                !claimedMentions.has(name),
-            ),
+                observation?.outcome === "omitted" &&
+                observation.id === undefined &&
+                !claimedMentions.has(name)
+              );
+            }),
           )
         : undefined;
     return mentionNames.size

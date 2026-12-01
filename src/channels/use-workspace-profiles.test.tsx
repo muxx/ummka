@@ -1,9 +1,11 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { SavedProfiles } from "../mattermost/native-rest.ts";
 import type { VisibleProfileQuery } from "../mattermost/visible-profiles.ts";
+import { publishedMentionTarget } from "./published-mentions.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
 import { mockedProfileRefresh } from "./workspace-dom.test-utils.ts";
 
@@ -190,6 +192,82 @@ test.each(["renamed", "refused"])(
     expect(view.result.current.mentionUsernames).toEqual({});
     await act(async () => saved.resolve());
     expect(view.result.current.mentionUsernames).toEqual({});
+    expect(connection.profileReads).toHaveBeenCalledTimes(2);
+  },
+);
+
+test.each(["denied", "renamed", "deleted"])(
+  "an older omission cannot resolve the shorter name after the signed exact profile was %s",
+  async (change) => {
+    const connection = account();
+    const exact = {
+      ...channelProfile({
+        id: "v".repeat(26),
+        username: "member-",
+        updateAt: 1,
+      }),
+      nameObservation: "1",
+    };
+    connection.readSavedProfiles.mockResolvedValue({
+      profiles: { [member.id]: member, [exact.id]: exact },
+      usernames: { [member.username]: member.id, [exact.username]: exact.id },
+    });
+    connection.profileReads
+      .mockResolvedValueOnce([member, exact])
+      .mockResolvedValueOnce([member]);
+    const query = { ids: [], usernames: [], mentions: ["member-", "member"] };
+    const view = renderHook(
+      (online) => useWorkspaceProfiles(connection, query, online, sessionIssue),
+      { initialProps: true },
+    );
+    const target = () => {
+      const { profiles, mentionUsernames, unmatchedMentions } =
+        view.result.current;
+      return publishedMentionTarget(
+        { kind: "mention", text: "@member-", handle: "member-" },
+        (name) => profiles[mentionUsernames?.[name] ?? ""],
+        () => undefined,
+        (name) => Boolean(unmatchedMentions?.has(name)),
+      );
+    };
+    await waitFor(() => expect(target()?.handle).toBe(exact.username));
+    view.rerender(false);
+    await act(async () => {});
+    view.rerender(true);
+    await waitFor(() => {
+      expect(connection.profileReads).toHaveBeenCalledTimes(2);
+      expect(target()?.handle).toBe(exact.username);
+    });
+
+    act(() => {
+      // These are the account publications made by an exact signed profile read.
+      const receipt = accountProfilesFor(connection.lifetime).begin([exact.id]);
+      receipt.observeVisibility({
+        [exact.id]: {
+          deniedThrough: change === "denied" ? "2" : "0",
+          grantedThrough: change === "denied" ? "1" : "2",
+        },
+      });
+      receipt.publish(
+        [exact.id],
+        () =>
+          change === "denied"
+            ? undefined
+            : {
+                ...exact,
+                nameObservation: "2",
+                ...(change === "renamed"
+                  ? { username: "different" }
+                  : { deleteAt: 2 }),
+              },
+        "exact",
+      );
+      receipt.stop();
+    });
+    expect(view.result.current.mentionUsernames?.[member.username]).toBe(
+      member.id,
+    );
+    expect(target()).toBeUndefined();
     expect(connection.profileReads).toHaveBeenCalledTimes(2);
   },
 );
