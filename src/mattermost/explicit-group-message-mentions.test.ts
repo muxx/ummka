@@ -419,6 +419,31 @@ test.each([
   ["marked quoted code is excluded", "> > ```text\n> > @me", false],
   ["indented code after a bare quote", "> >\nUpdate\n>\n    @me", false],
   [
+    "reference-like text in a reparsed quoted list continuation",
+    "> - Review notes\n> [r]: /tasks/@me\ncontinued",
+    true,
+  ],
+  [
+    "a standalone quoted reference remains invisible",
+    "> Notes\n>\n> [r]: /tasks/@me\n> [Read][r]",
+    false,
+  ],
+  [
+    "indented code after a table separated from prose by an empty quote",
+    "Notes\n>\nStatus | Owner\n--- | ---\n    @me",
+    false,
+  ],
+  [
+    "two empty quoted lines still separate prose from a table and later code",
+    "Notes\n>\n>\nStatus | Owner\n--- | ---\nQueue | Reader\n    @me",
+    false,
+  ],
+  [
+    "a visible table row still notifies after an empty quote",
+    "Notes\n>\nStatus | Owner\n--- | ---\nQueue | @me",
+    true,
+  ],
+  [
     "reference-like text in a list continuation",
     "- Update\n  [r]:\n  >\n[r]: jobs/@me",
     true,

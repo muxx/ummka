@@ -51,6 +51,14 @@ function lastBlock(tokens: Token[]): Token | undefined {
   return token;
 }
 
+function isEmptyBlock(token: Token): boolean {
+  return (
+    token.type === "space" ||
+    (token.type === "blockquote" &&
+      (token as Tokens.Blockquote).tokens.every(isEmptyBlock))
+  );
+}
+
 class PostTokenizer extends Tokenizer {
   protected tableBodyLength(body: string) {
     return body.length;
@@ -92,6 +100,8 @@ class PostTokenizer extends Tokenizer {
 // The notification rule follows both pinned WebApps for these block edges.
 // The shared typed lexer still owns inline tokens and real table cells.
 class NotificationPostTokenizer extends PostTokenizer {
+  private insideQuote = false;
+
   override html(): undefined {
     return undefined;
   }
@@ -102,8 +112,7 @@ class NotificationPostTokenizer extends PostTokenizer {
   }
 
   override def(source: string): Tokens.Def | undefined {
-    if (this.lexer.state.inBlockquote || this.continuesListText())
-      return super.def(source);
+    if (this.insideQuote || this.continuesListText()) return super.def(source);
   }
 
   private withParagraph(raw: string): Tokens.Paragraph {
@@ -117,7 +126,7 @@ class NotificationPostTokenizer extends PostTokenizer {
 
   override blockquote(source: string): Tokens.Blockquote | undefined {
     // Inside the quote, keep the same nested blocks and lazy lines as publishing.
-    if (this.lexer.state.inBlockquote) return super.blockquote(source);
+    if (this.insideQuote) return super.blockquote(source);
     const legacy = notificationBlockRules.blockquote.exec(source)?.[0];
     const span = legacy ?? this.rules.block.blockquote.exec(source)?.[0];
     if (!span) return;
@@ -130,26 +139,34 @@ class NotificationPostTokenizer extends PostTokenizer {
         lastBlock((published as Tokens.Blockquote).tokens)?.type === "code")
         ? published.raw
         : legacy;
-    if (raw) return super.blockquote(raw);
+    if (!raw) return;
+    // Marked restores its quote flag before reparsing a lazy list continuation.
+    this.insideQuote = true;
+    try {
+      return super.blockquote(raw);
+    } finally {
+      this.insideQuote = false;
+    }
   }
 
   override paragraph(source: string): Tokens.Paragraph | undefined {
-    if (this.lexer.state.inBlockquote) return super.paragraph(source);
+    if (this.insideQuote) return super.paragraph(source);
     const text = notificationBlockRules.paragraph.exec(source)?.[1];
     if (!text) return;
     const boundary = this.rules.block.paragraph.exec(source)?.[1];
     if (boundary && boundary.length < text.length) {
       // A raw marker can belong to a literal HTML or an already active block.
       // Interrupt only at a block that the published document actually starts.
-      const [paragraph, next, after] = lexPostMarkdown(source);
+      const published = lexPostMarkdown(source);
+      const [paragraph] = published;
+      const next = published.find(
+        (block, index) => index > 0 && !isEmptyBlock(block),
+      );
       if (
         paragraph?.type === "paragraph" &&
         (next?.type === "code" ||
           next?.type === "list" ||
-          next?.type === "table" ||
-          (next?.type === "blockquote" &&
-            !(next as Tokens.Blockquote).tokens.length &&
-            after?.type === "code"))
+          next?.type === "table")
       )
         return this.withParagraph(paragraph.raw.replace(/\n+$/u, ""));
     }
@@ -157,7 +174,7 @@ class NotificationPostTokenizer extends PostTokenizer {
   }
 
   override list(source: string): Tokens.List | undefined {
-    if (this.lexer.state.inBlockquote) return super.list(source);
+    if (this.insideQuote) return super.list(source);
     if (!this.rules.block.list.test(source)) return;
     let raw = notificationBlockRules.listSpan.exec(source)?.[0];
     if (!raw) return;
@@ -197,7 +214,7 @@ class NotificationPostTokenizer extends PostTokenizer {
   }
 
   override tableBodyLength(body: string) {
-    if (this.lexer.state.inBlockquote) return body.length;
+    if (this.insideQuote) return body.length;
     let offset = 0;
     for (const line of body.split("\n")) {
       // In an active table, even an escaped pipe belongs to an authored cell.
@@ -211,7 +228,7 @@ class NotificationPostTokenizer extends PostTokenizer {
 
   private notificationDefinition(source: string): Tokens.Def | undefined {
     // Let Marked merge a definition-shaped continuation into the list's text.
-    if (this.lexer.state.inBlockquote || this.continuesListText()) return;
+    if (this.insideQuote || this.continuesListText()) return;
     const legacy = notificationBlockRules.def.exec(source);
     // The pinned one-line definition keeps unmatched URL punctuation and
     // leaves a quoted title on the following line in visible prose.
@@ -246,7 +263,7 @@ class NotificationPostTokenizer extends PostTokenizer {
 
   notificationBlock(source: string) {
     const code = this.code(source);
-    if (code && this.lexer.state.inBlockquote) return;
+    if (code && this.insideQuote) return;
     // Let the shared lexer merge an indented continuation of a list's text.
     // Keep code ahead of the pinned HTML and definition rules.
     if (code && this.lexer.state.lastToken?.type !== "text") return code;
