@@ -55,7 +55,34 @@
   padding: 0;
 }
 .inbox-rows li {
+  position: relative;
+  z-index: 1;
   border-bottom: 1px solid var(--divider);
+}
+.inbox-rows li:has(> .inbox-entry[aria-current="true"]) {
+  z-index: 0;
+}
+.inbox-rows li:has(> .inbox-entry[aria-current="true"])::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 -1px;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--row-selected);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .inbox-rows:has(> li[data-selection-slide]) {
+    overflow: clip;
+  }
+  .inbox-rows
+    li[data-selection-slide]:has(> .inbox-entry[aria-current="true"])::before {
+    animation: thread-row-glide 280ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+@keyframes thread-row-glide {
+  from {
+    transform: translateY(var(--inbox-selection-offset));
+  }
 }
 .inbox-entry {
   /* Keep the button itself in the tap target while WebKit skips offscreen contents. */
@@ -70,11 +97,8 @@
   padding: 12px 20px 12px 24px;
   text-align: start;
 }
-.inbox-entry:hover {
+.inbox-entry:not([aria-current="true"]):hover {
   background: var(--row-hover);
-}
-.inbox-entry[aria-current="true"] {
-  background: var(--row-selected);
 }
 .inbox-row-heading,
 .inbox-replies {
@@ -88,6 +112,11 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.inbox-entry:where([aria-current="true"]) :where(.inbox-row-heading) strong,
+.inbox-entry:where([aria-current="true"])
+  > .inbox-excerpt:where([data-removed]) {
+  font-weight: 710;
 }
 .inbox-excerpt {
   display: -webkit-box;

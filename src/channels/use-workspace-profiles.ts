@@ -48,7 +48,6 @@ export function useWorkspaceProfiles(
   const authors = authorsFor(connection);
   const [owner] = useState(() => ({}));
   useLayoutEffect(() => () => authors.pin(owner, []), [authors, owner]);
-  useLayoutEffect(() => authors.pin(owner, keys.ids), [authors, owner, keys]);
   const cycle = useMemo(() => ({ connection, online }), [connection, online]);
   const [result, setResult] = useState<{
     cycle: typeof cycle;
@@ -80,9 +79,17 @@ export function useWorkspaceProfiles(
         : [];
     return { aliases, mentionAliases };
   }, [connection, labelNames, result, mentionNames, online, cycle]);
+  const visibleIds = useMemo(
+    () => [...keys.ids, ...aliases.map(({ id }) => id)],
+    [keys, aliases],
+  );
+  useLayoutEffect(
+    () => authors.pin(owner, visibleIds),
+    [authors, owner, visibleIds],
+  );
   const select = useMemo(
-    () => authors.select([...keys.ids, ...aliases.map(({ id }) => id)]),
-    [authors, keys, aliases],
+    () => authors.select(visibleIds),
+    [authors, visibleIds],
   );
   const selected = useSyncExternalStore(authors.subscribe, select);
   const [refusal, setRefusal] = useState<{

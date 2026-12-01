@@ -33,6 +33,7 @@ import {
 import { checkOfflineWindows } from "./local-history.ts";
 import { checkColdOriginalAcquisition } from "./original-acquisition.ts";
 import { checkCachedPdf } from "./pdf.ts";
+import { checkColdReminderReceiptHistory } from "./reminder-receipts.ts";
 import {
   checkRestoredSidebarSelection,
   seedSidebarSelection,
@@ -103,6 +104,7 @@ export async function resumeRegistryCheck(): Promise<boolean> {
     await checkRestoredSidebarSelection(root);
   await checkOfflineWindows(root);
   await verifyHistoryLoadsAfterRestart(root);
+  await checkColdReminderReceiptHistory(root, "Abc01234567890123456789012");
   await checkRefreshedAfterRestart(root);
   const firstId = "Abc01234567890123456789012";
   for (const base of [root, `${root}/team/chat`]) {

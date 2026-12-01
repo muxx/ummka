@@ -395,6 +395,19 @@ function ActionDialog({
       setBookmarkAnnouncement(bookmark.label);
     waitingForBookmark.current = Boolean(bookmark.detail);
   }, [bookmark.detail, bookmark.busy, bookmark.label]);
+  useLayoutEffect(() => {
+    const button = saveAction.current;
+    if (!bookmark.detail || !button) return;
+    const rememberHeight = () => {
+      const height = button.getBoundingClientRect().height;
+      if (height > (Number.parseFloat(button.style.minBlockSize) || 0))
+        button.style.minBlockSize = `${height}px`;
+    };
+    rememberHeight();
+    const size = new ResizeObserver(rememberHeight);
+    size.observe(button);
+    return () => size.disconnect();
+  }, [bookmark.detail]);
   useEffect(
     () => () => {
       if (!anchor.isConnected) close(anchor);

@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, vi } from "vitest";
+import { usesMacOSOverlay } from "../build-platform.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import type {
   ObserveProfileAliases,
   VisibleProfileQuery,
 } from "../mattermost/visible-profiles.ts";
+
+export function workspaceCommandModifier() {
+  return { metaKey: usesMacOSOverlay, ctrlKey: !usesMacOSOverlay };
+}
 
 beforeEach(() => {
   vi.stubGlobal(

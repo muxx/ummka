@@ -24,6 +24,7 @@ import { publishedPostPreview } from "./published-post-summary.ts";
 import { formatReplyCount, type TimelineAuthor } from "./TimelinePost.tsx";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
+import { playThreadSelectionMotion } from "./thread-selection-motion.ts";
 import type {
   ThreadInboxModel,
   ThreadInboxRow,
@@ -202,6 +203,7 @@ export function ThreadInboxPane({
   online = true,
   visible = true,
   selected,
+  selectionOffset,
   threadOpen = false,
   restoring,
   choose,
@@ -216,9 +218,10 @@ export function ThreadInboxPane({
   online?: boolean;
   visible?: boolean;
   selected?: string;
+  selectionOffset?: number;
   threadOpen?: boolean;
   restoring?: boolean;
-  choose: (row: ThreadInboxRow) => void;
+  choose: (row: ThreadInboxRow, selectionOffset?: number) => void;
   place?: ThreadInboxPlace;
   capture?: (place: ThreadInboxPlace) => void;
   locale: EntryLanguage;
@@ -258,6 +261,17 @@ export function ThreadInboxPane({
   const restored = useRef<ThreadInboxPlace | undefined>(undefined);
   const lastSelection = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
+    if (!selected || !selectionOffset) return;
+    const row = scroller.current
+      ?.querySelector(`[data-inbox-id="${CSS.escape(selected)}"]`)
+      ?.closest("li");
+    if (row)
+      return playThreadSelectionMotion(row, {
+        kind: "row",
+        offset: selectionOffset,
+      });
+  }, [selected, selectionOffset]);
+  useLayoutEffect(() => {
     if (place && restored.current !== place) {
       restored.current = place;
       origin.current = place;
@@ -280,7 +294,19 @@ export function ThreadInboxPane({
     }
     lastSelection.current = row.id;
     capture?.(origin.current);
-    choose(row);
+    const list = scroller.current;
+    const previous =
+      selected &&
+      list?.querySelector(`[data-inbox-id="${CSS.escape(selected)}"]`);
+    const target = list?.querySelector(
+      `[data-inbox-id="${CSS.escape(row.id)}"]`,
+    );
+    const offset =
+      previous && target
+        ? previous.getBoundingClientRect().top -
+          target.getBoundingClientRect().top
+        : 0;
+    choose(row, selected === row.id ? undefined : offset);
   }
   useLayoutEffect(() => {
     const place = origin.current;

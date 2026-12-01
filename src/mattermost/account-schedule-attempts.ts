@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ScheduledPost } from "../../vendor/mattermost/index.js";
 import type { PublicationFields } from "./account-delivery.ts";
+import type { RecentSchedulePreference } from "./account-recent-schedule.ts";
 import type { accountScheduledPosts } from "./account-scheduled-posts.ts";
 import type { ComposerDraft, DraftLocation } from "./native-rest.ts";
 
@@ -13,6 +14,7 @@ export type ScheduleAttempt = {
   rootId: string | null;
   includeDirectChannels: boolean;
   scheduledAt: number;
+  manualSelectedAt: number | null;
   checkedMissing: boolean;
 };
 
@@ -28,7 +30,11 @@ type Reservation =
   | { kind: "changed" };
 
 type Confirmation =
-  | { kind: "confirmed"; draft: ComposerDraft | null }
+  | {
+      kind: "confirmed";
+      draft: ComposerDraft | null;
+      recentManualChoice: RecentSchedulePreference | null;
+    }
   | { kind: "changed" };
 
 type Verification = {
@@ -46,6 +52,7 @@ type ScheduleDraftRequest = {
   revision: string | null;
   selected: readonly string[];
   scheduledAt: number;
+  manualSelectedAt?: number;
   weeklyTimeZone?: string;
   replaceMissingId?: string;
 };
@@ -96,6 +103,7 @@ export function accountScheduleAttempts(
             revision,
             selected,
             scheduledAt,
+            manualSelectedAt,
             weeklyTimeZone,
             replaceMissingId,
           }: ScheduleDraftRequest,
@@ -117,6 +125,7 @@ export function accountScheduleAttempts(
                   address: target(location),
                   expectedRevision: revision,
                   scheduledAt,
+                  manualSelectedAt,
                   selected,
                   replaceMissingId,
                 },

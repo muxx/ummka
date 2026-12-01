@@ -35,6 +35,7 @@ import {
 } from "./post-collection.ts";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
+import "./collection-result.css";
 import "./post-collection-pane.css";
 
 type Model = ReturnType<typeof openPostCollection>;
@@ -494,7 +495,7 @@ export function PostCollectionPane({
                 >
                   <button
                     type="button"
-                    className="collection-open"
+                    className="collection-result collection-open"
                     data-collection-post={row.id}
                     aria-current={restore?.id === row.id || undefined}
                     aria-disabled={!canRead}
@@ -524,7 +525,7 @@ export function PostCollectionPane({
                       </ProfileAvatar>
                     </span>
                     <span className="collection-content">
-                      <strong className="collection-author">
+                      <strong className="collection-author collection-result__heading">
                         {name || text.member}
                       </strong>
                       {place && (

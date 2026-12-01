@@ -101,10 +101,11 @@ test("rejects unrelated or repeated server identities and preserves a public res
   ).rejects.toBeInstanceOf(ResponseError);
 });
 
-test("a rename between the two reads retains the newer version of the same identity", async () => {
+test("a later full profile owns a rename while a partial response leaves the earlier full row", async () => {
   for (const [time, expected] of [
     [10, "new-name"],
-    [8, "user-0"],
+    [8, "new-name"],
+    [undefined, "user-0"],
   ] as const) {
     const { config } = fixture((path) =>
       Response.json([

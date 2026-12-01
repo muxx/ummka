@@ -89,11 +89,10 @@ test("uses the current account's known profile immediately and refreshes exactly
 
 test("exact read applies full-name privacy at the same user version", async () => {
   const cached = { ...first, updateAt: 10, nameObservation: "10" };
-  const redacted = channelProfile({
-    id: first.id,
-    username: first.username,
-    updateAt: 10,
-  });
+  const redacted = {
+    ...channelProfile({ id: first.id, username: first.username, updateAt: 10 }),
+    nameObservation: "11",
+  };
   const { account, open } = fixture([cached]);
   account.refreshVisiblePerson.mockResolvedValue(redacted);
   const old = authorsFor(account).begin([first.id]);

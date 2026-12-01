@@ -23,7 +23,7 @@ import {
   LiveUnreadStatus,
   useLiveUnread,
 } from "./LiveUnread.tsx";
-import type { LiveUnread } from "./live-unread.ts";
+import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
 import { showPostArrival } from "./post-arrival.ts";
 import { TimelineDays } from "./TimelineDays.tsx";
 import {
@@ -111,7 +111,7 @@ export type TimelineProps = {
   localNotice?: ReactNode;
   waitingMessage?: string;
   unread?: LiveUnread;
-  onOpenUnread?: (postId: string) => Promise<boolean>;
+  onOpenUnread?: (candidates: readonly string[]) => Promise<boolean>;
 };
 
 type ScrollProps = {
@@ -182,9 +182,11 @@ class TimelineScroller extends Component<ScrollProps> {
     const size = frame.getBoundingClientRect();
     this.fitPane(pane, size);
     if (this.restoredRequest === undefined) pane.scrollTop = pane.scrollHeight;
+    this.observeUnread();
     this.resize = new ResizeObserver(([entry]) => {
       if (!this.pane.current || !entry) return;
       this.fitPane(pane, entry.contentRect);
+      this.observeUnread();
     });
     this.resize.observe(frame);
   }
@@ -270,7 +272,21 @@ class TimelineScroller extends Component<ScrollProps> {
     if (place !== undefined) this.restore(pane, place);
     if (snapshot !== "hidden" && snapshot.edge)
       this.restoreEdgeFocus(pane, snapshot.edge, previous);
+    this.observeUnread();
   }
+
+  private observeUnread = () => {
+    const pane = this.pane.current;
+    const { page, unread } = this.props;
+    if (!page || !unread) return;
+    const position = unreadViewportPosition(pane, "channel");
+    if (position !== "inactive")
+      unread.observeView(
+        page.posts,
+        page.newer.kind === "end",
+        position === "following",
+      );
+  };
 
   private restoreEdgeFocus(
     pane: HTMLElement,
@@ -347,21 +363,14 @@ class TimelineScroller extends Component<ScrollProps> {
           data-channel-id={this.props.channelId}
           data-hour12={this.props.hour12 || undefined}
           {...this.postTouch}
+          data-reading-end={this.props.page?.newer.kind === "end" || undefined}
           data-latest={
             (!this.props.historical && this.props.hasRows) || undefined
           }
           // biome-ignore lint/a11y/noNoninteractiveTabindex: This scrollable region is a keyboard target for Page and arrow keys.
           tabIndex={0}
           ref={this.pane}
-          onScroll={() => {
-            const pane = this.pane.current;
-            if (
-              pane?.clientHeight &&
-              !this.props.historical &&
-              measureTimeline(pane, true).atBottom
-            )
-              this.props.unread?.readEnd();
-          }}
+          onScroll={this.observeUnread}
           aria-label={this.props.label}
         >
           {this.props.children}
@@ -399,19 +408,9 @@ export function ChannelTimeline({
   const scroller = useRef<TimelineScroller>(null);
   const positioned = useRef<number | null>(null);
   const [unreadLanding, setUnreadLanding] = useState<{
-    id: string;
     unread: LiveUnread;
     fresh: ReturnType<LiveUnread["getSnapshot"]>["fresh"];
   }>();
-  useLayoutEffect(() => {
-    if (!unreadLanding) return;
-    if (
-      unreadLanding.unread === unread &&
-      scroller.current?.focusUnread(unreadLanding.id, true)
-    )
-      unread.dismissJump(unreadLanding.fresh);
-    setUnreadLanding(undefined);
-  }, [unread, unreadLanding]);
   useEffect(() => {
     if (!address) {
       positioned.current = null;
@@ -462,7 +461,8 @@ export function ChannelTimeline({
     );
   }
   const own = useContext(OwnPublishedPost);
-  const feed = messages ?? [...(page?.posts ?? [])].reverse();
+  const feed: readonly TimelineMessage[] =
+    messages ?? [...(page?.posts ?? [])].reverse();
   const ordered = own
     ? retainPostRows(feed, own.readings, {
         channelId,
@@ -471,6 +471,20 @@ export function ChannelTimeline({
       })
     : feed;
   const live = useLiveUnread(unread, ordered);
+  useLayoutEffect(() => {
+    if (!unreadLanding) return;
+    const first = ordered.find(
+      (row) => !row.outgoing && unreadLanding.fresh.has(row.id),
+    );
+    if (
+      unreadLanding.unread === unread &&
+      first &&
+      scroller.current?.focusUnread(first.id, true)
+    )
+      unread.dismissJump(unreadLanding.fresh);
+    setUnreadLanding(undefined);
+  }, [ordered, unread, unreadLanding]);
+
   const empty =
     page?.older.kind === "end" && page.newer.kind === "end" && !limited;
   return (
@@ -499,12 +513,30 @@ export function ChannelTimeline({
               <LiveUnreadJump
                 language={locale}
                 jump={async () => {
-                  if (!live.first || !unread) return;
+                  if (!unread) return;
                   const { fresh } = unread.getSnapshot();
-                  if (scroller.current?.focusUnread(live.first)) {
+                  if (!fresh.size) return;
+                  const mounted = ordered.filter(
+                    (row) => !row.outgoing && fresh.has(row.id),
+                  );
+                  const first = mounted[0];
+                  // When every older or same-time candidate is mounted, its DOM
+                  // order already reflects the committed timeline.
+                  const mountedIds = new Set(mounted.map(({ id }) => id));
+                  const missingEarlier =
+                    first &&
+                    [...fresh].some(
+                      ([id, stamp]) =>
+                        stamp.createAt <= first.createAt && !mountedIds.has(id),
+                    );
+                  if (
+                    first &&
+                    !missingEarlier &&
+                    scroller.current?.focusUnread(first.id)
+                  ) {
                     unread.dismissJump(fresh);
-                  } else if (await onOpenUnread?.(live.first)) {
-                    setUnreadLanding({ id: live.first, unread, fresh });
+                  } else if (await onOpenUnread?.([...fresh.keys()])) {
+                    setUnreadLanding({ unread, fresh });
                   }
                 }}
               />

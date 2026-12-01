@@ -39,6 +39,13 @@ pub(crate) enum ChannelWindowQuery {
         newer: u16,
         older: u16,
     },
+    AroundFirst {
+        channel_id: String,
+        collapsed_threads: bool,
+        candidates: Vec<String>,
+        newer: u16,
+        older: u16,
+    },
 }
 
 impl ChannelWindowQuery {
@@ -60,6 +67,20 @@ impl ChannelWindowQuery {
             } if 1 + u32::from(newer) + u32::from(older) <= MAX_POSTS => {
                 history.read_window_around(&channel_id, collapsed_threads, &post_id, newer, older)
             }
+            Self::AroundFirst {
+                channel_id,
+                collapsed_threads,
+                candidates,
+                newer,
+                older,
+            } if 1 + u32::from(newer) + u32::from(older) <= MAX_POSTS => history
+                .read_window_around_first(
+                    &channel_id,
+                    collapsed_threads,
+                    &candidates,
+                    newer,
+                    older,
+                ),
             _ => Err(HistoryError::InvalidPost),
         }
     }
@@ -562,7 +583,7 @@ mod tests {
             .begin_history_load(&sessions, channel.clone())
             .await
             .unwrap();
-        let exchange = session.prepare().unwrap();
+        let exchange = session.prepare(None).unwrap();
         assert_eq!(session.cancel(load), Err(ExchangeError::UnknownExchange));
         assert!(matches!(
             session.take_history_load(exchange),

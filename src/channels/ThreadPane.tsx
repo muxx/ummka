@@ -29,7 +29,7 @@ import {
   LiveUnreadStatus,
   useLiveUnread,
 } from "./LiveUnread.tsx";
-import type { LiveUnread } from "./live-unread.ts";
+import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
 import { OwnPostDeleteUpdates } from "./OwnPublishedPost.tsx";
 import { PublishedMentionProfiles } from "./PublishedMention.tsx";
 import { showPostArrival } from "./post-arrival.ts";
@@ -51,7 +51,12 @@ import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import {
   openThreadReplyWindow,
   type RemovedThreadRoot,
+  type ReplyPageObserver,
 } from "./thread-reply-window.ts";
+import {
+  playThreadSelectionMotion,
+  threadReplyEntranceY,
+} from "./thread-selection-motion.ts";
 import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
 import {
@@ -116,11 +121,13 @@ type Reader = ReturnType<typeof openThreadReplyWindow>;
 type Following = ReturnType<typeof openThreadFollowControl>;
 type WindowState = ReturnType<Reader["getSnapshot"]>;
 type Direction = "up" | "down";
+type SelectionMotion = Direction | "neutral";
 type InboxWindow = {
   confirmedRoot?: LocalPost;
   replyCount?: number;
   opening?: boolean;
   retained?: ParkedThreadWindow;
+  selectionOffset?: number;
   restoreFocus?: boolean;
   park?: (window: ParkedThreadWindow) => void;
   register?: (id: string, capture: () => void) => () => void;
@@ -469,6 +476,22 @@ function ThreadContent({
       onOpened?.();
     }
   });
+  const observeForwardPage = useCallback<ReplyPageObserver>(
+    (before, received, latest) =>
+      liveUnread?.record(
+        { kind: "signed-page" },
+        received,
+        before,
+        userId,
+        feedRef.current?.getUnreadReadingPosition() ?? "inactive",
+        latest,
+      ),
+    [feedRef, liveUnread, userId],
+  );
+  useLayoutEffect(
+    () => reader.watchForwardPages(observeForwardPage),
+    [reader, observeForwardPage],
+  );
   const confirmedRoot = inboxWindow?.confirmedRoot;
   const mayOpen = !inboxWindow || Boolean(confirmedRoot);
   useEffect(() => {
@@ -667,6 +690,35 @@ function ThreadContent({
   const { titleDate } = time;
   const hour12 = time.clock.resolvedOptions().hour12 === true;
   const live = useLiveUnread(liveUnread, outgoing.messages);
+  useLayoutEffect(() => {
+    if (state.unavailable) liveUnread?.denyAccess();
+  }, [liveUnread, state.unavailable]);
+  const playedSelectionMotion = useRef(false);
+  const offset = inboxWindow?.retained
+    ? undefined
+    : inboxWindow?.selectionOffset;
+  const firstReplyPageIds = state.firstReplyPageIds;
+  const checkedBoundaries =
+    state.up.status !== "loading" && state.down.status !== "loading";
+  const freshWindow =
+    online &&
+    reader.hasReadPage() &&
+    root !== null &&
+    (firstReplyPageIds !== undefined || checkedBoundaries);
+  useLayoutEffect(() => {
+    const feed = feedRef.current;
+    if (
+      !feed ||
+      !freshWindow ||
+      offset === undefined ||
+      playedSelectionMotion.current
+    )
+      return;
+    playedSelectionMotion.current = true;
+    if (!firstReplyPageIds) return;
+    const direction = offset < 0 ? "down" : offset > 0 ? "up" : "neutral";
+    return feed.playSelectionMotion(direction, firstReplyPageIds);
+  }, [feedRef, freshWindow, firstReplyPageIds, offset]);
   if (inaccessible && !deletedRoot)
     return (
       <p className="timeline-empty" role="alert">
@@ -1040,6 +1092,16 @@ class ThreadFeed extends Component<FeedProps> {
     this.acceptedReply = undefined;
   };
 
+  playSelectionMotion(direction: SelectionMotion, replyIds: readonly string[]) {
+    const pane = this.pane.current;
+    if (pane)
+      return playThreadSelectionMotion(pane, {
+        kind: "replies",
+        direction,
+        replyIds,
+      });
+  }
+
   componentDidMount() {
     const frame = this.frame.current;
     const pane = this.pane.current;
@@ -1062,7 +1124,9 @@ class ThreadFeed extends Component<FeedProps> {
       };
       fit(frame.getBoundingClientRect());
       this.resize = new ResizeObserver(([entry]) => {
-        if (entry) fit(entry.contentRect);
+        if (!entry) return;
+        fit(entry.contentRect);
+        this.observeUnread();
       });
       this.resize.observe(frame);
     }
@@ -1074,7 +1138,24 @@ class ThreadFeed extends Component<FeedProps> {
       this.placeOpeningEnd();
       this.placeUnread();
     }
+    this.observeUnread();
   }
+
+  getUnreadReadingPosition() {
+    return unreadViewportPosition(this.pane.current, "thread");
+  }
+
+  private observeUnread = () => {
+    const { state, liveUnread } = this.props;
+    if (!liveUnread) return;
+    const position = this.getUnreadReadingPosition();
+    if (position !== "inactive")
+      liveUnread.observeView(
+        state.replies,
+        state.down.status === "end",
+        position === "following",
+      );
+  };
 
   showAcceptedReply(postId: string, pendingId?: string) {
     this.acceptedReply = { postId, pendingId };
@@ -1142,6 +1223,7 @@ class ThreadFeed extends Component<FeedProps> {
       const bounds = row.getBoundingClientRect();
       pane.scrollTop +=
         bounds.top -
+        threadReplyEntranceY(row) -
         pane.getBoundingClientRect().top -
         (pane.clientHeight - bounds.height) / 2;
       if (focus) {
@@ -1184,12 +1266,14 @@ class ThreadFeed extends Component<FeedProps> {
     );
     for (const row of items) {
       const box = row.getBoundingClientRect();
-      if (box.top >= bounds.bottom) break;
-      if (box.bottom > bounds.top) {
+      const shift = threadReplyEntranceY(row);
+      const top = box.top - shift;
+      if (top >= bounds.bottom) break;
+      if (box.bottom - shift > bounds.top) {
         return {
           ...place,
           id: row.dataset.postId,
-          offset: box.top - bounds.top,
+          offset: top - bounds.top,
         };
       }
     }
@@ -1222,7 +1306,10 @@ class ThreadFeed extends Component<FeedProps> {
       this.lastCorrection = restoreTimelineAnchor(
         pane,
         row,
-        { top: place.top, offset: place.offset ?? 0 },
+        {
+          top: place.top,
+          offset: (place.offset ?? 0) + threadReplyEntranceY(row),
+        },
         this.lastCorrection,
       );
     } else {
@@ -1271,6 +1358,7 @@ class ThreadFeed extends Component<FeedProps> {
       )
         this.positionOpeningReply = false;
     }
+    this.observeUnread();
     const { edge } = place;
     if (
       !edge ||
@@ -1309,15 +1397,8 @@ class ThreadFeed extends Component<FeedProps> {
           onPointerDown={this.markUserScroll}
           onWheel={this.markUserScroll}
           onKeyDown={this.markUserScroll}
-          onScroll={() => {
-            const pane = this.pane.current;
-            if (
-              pane?.clientHeight &&
-              this.props.state.down.status === "end" &&
-              pane.scrollHeight - pane.clientHeight - pane.scrollTop < 8
-            )
-              this.props.liveUnread?.readEnd();
-          }}
+          onScroll={this.observeUnread}
+          data-reading-end={this.props.state.down.status === "end" || undefined}
           // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users can page through this independently scrollable thread.
           tabIndex={0}
           className="timeline-scroll thread-feed"

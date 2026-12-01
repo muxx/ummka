@@ -70,11 +70,13 @@ import { checkPostMutations } from "./post-mutations.ts";
 import { checkPostReactions } from "./post-reactions.ts";
 import { checkPostReminder } from "./post-reminder.ts";
 import { omittedProfileSample } from "./profile-batch-sample.ts";
+import { checkOwnReminderReceipts } from "./reminder-receipts.ts";
 import { checkResultTraversal } from "./result-traversal.ts";
 import { checkScheduleAttempt } from "./schedule-attempt.ts";
 import { checkScheduledPosts } from "./scheduled-posts.ts";
 import { checkSidebarDisplaySettings } from "./sidebar-display-settings.ts";
 import { checkStoredPostAcknowledgements } from "./stored-post-acknowledgements.ts";
+import { checkStoredPostReminders } from "./stored-post-reminders.ts";
 import {
   checkRetainedSchedule,
   checkStoredSchedule,
@@ -1275,6 +1277,14 @@ export async function checkGeneratedRequests(ports: string[]) {
         observed,
       ),
     );
+    await fixtureStep("signed-stored-post-reminders", () =>
+      checkStoredPostReminders(
+        accountPrefix,
+        accountRoot,
+        () => openAccountRestConnection(accountPrefix.basePath, userId),
+        () => observed("reminder-history-complete", ""),
+      ),
+    );
     await fixtureStep("signed-post-reminder", () =>
       checkPostReminder(
         accountRoot,
@@ -1316,6 +1326,9 @@ export async function checkGeneratedRequests(ports: string[]) {
       withVisibleTestWindow(() =>
         checkOwnDraftEvents(origin, userId, "b".repeat(26)),
       ),
+    );
+    await fixtureStep("own-reminder-receipts", () =>
+      withVisibleTestWindow(() => checkOwnReminderReceipts(origin, userId)),
     );
     await fixtureStep("stored-synced-drafts", () =>
       checkStoredSyncedDrafts(`${origin}/synced-drafts`, userId, observed),

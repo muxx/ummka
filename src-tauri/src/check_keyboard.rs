@@ -1,3 +1,4 @@
+use crate::webview_check_output::stdout_line;
 use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{
@@ -28,7 +29,7 @@ pub(crate) fn listen(view: PlatformWebview) {
                 "enter" => (36, NSEventType::KeyDown),
                 _ => break,
             };
-            println!("UMMKA_KEY_PHASE {line} queued");
+            let _ = stdout_line(format_args!("UMMKA_KEY_PHASE {line} queued"));
             let (sent, dispatched) = mpsc::channel();
             let target = Arc::clone(&target);
             // Tao drains proxy messages before the run loop waits. Dispatch the
@@ -43,22 +44,22 @@ pub(crate) fn listen(view: PlatformWebview) {
                     let _ = sent.send(());
                     return;
                 }
-                println!("UMMKA_KEY_PHASE keydown-started");
+                let _ = stdout_line(format_args!("UMMKA_KEY_PHASE keydown-started"));
                 // DOM focus can survive a reload without the WKWebView owning native input.
                 assert!(
                     window.makeFirstResponder(Some(webview)),
                     "focus the keyboard fixture WebView"
                 );
-                println!(
+                let _ = stdout_line(format_args!(
                     "UMMKA_KEY_WINDOW visible={} key={} unobscured={}",
                     window.isVisible(),
                     window.isKeyWindow(),
                     window
                         .occlusionState()
                         .contains(NSWindowOcclusionState::Visible),
-                );
+                ));
                 webview.keyDown(&key_event(NSEventType::KeyDown, window_number, key_code));
-                println!("UMMKA_KEY_PHASE keydown-returned");
+                let _ = stdout_line(format_args!("UMMKA_KEY_PHASE keydown-returned"));
 
                 // The browser acknowledges arrow scrolling before asking for the release.
                 if key_code == 124 {
@@ -67,7 +68,7 @@ pub(crate) fn listen(view: PlatformWebview) {
                 }
 
                 // Keep the release in a separate main queue dispatch.
-                println!("UMMKA_KEY_PHASE keyup-scheduled");
+                let _ = stdout_line(format_args!("UMMKA_KEY_PHASE keyup-scheduled"));
                 DispatchQueue::main().exec_async(move || {
                     let main_thread =
                         MainThreadMarker::new().expect("release fixture key on the main thread");
@@ -79,15 +80,17 @@ pub(crate) fn listen(view: PlatformWebview) {
             if dispatched.recv().is_err() {
                 return;
             }
-            println!("UMMKA_KEY_DISPATCHED {line}");
+            if stdout_line(format_args!("UMMKA_KEY_DISPATCHED {line}")).is_err() {
+                std::process::exit(1);
+            }
         }
     });
 }
 
 fn key_up(webview: &NSResponder, window_number: NSInteger, key_code: u16) {
-    println!("UMMKA_KEY_PHASE keyup-started");
+    let _ = stdout_line(format_args!("UMMKA_KEY_PHASE keyup-started"));
     webview.keyUp(&key_event(NSEventType::KeyUp, window_number, key_code));
-    println!("UMMKA_KEY_PHASE keyup-returned");
+    let _ = stdout_line(format_args!("UMMKA_KEY_PHASE keyup-returned"));
 }
 
 fn key_event(kind: NSEventType, window_number: NSInteger, key_code: u16) -> Retained<NSEvent> {

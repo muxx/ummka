@@ -8,7 +8,11 @@ import {
   type IntegrationCard,
   receivedIntegrationCards,
 } from "./integration-cards.ts";
-import { isMattermostId, isMattermostTime } from "./model-fields.ts";
+import {
+  isChannelsTeamName,
+  isMattermostId,
+  isMattermostTime,
+} from "./model-fields.ts";
 import { receivedPostAttachments } from "./post-attachments.ts";
 import { historyPostReactions } from "./post-reaction-rows.ts";
 
@@ -24,6 +28,15 @@ export type PostAcknowledgements =
       kind: "requested";
       participants: readonly { userId: string; acknowledgedAt: number }[];
     };
+
+export type PostReminderTarget =
+  | { kind: "target"; postId: string; teamName: string; username?: string }
+  | { kind: "unavailable" };
+
+export type StoredPostReminder = {
+  reminderTarget: PostReminderTarget;
+  reminderObservation: string;
+};
 
 /** Project the complete REST dictionary into channel history observations. */
 export function channelPostChanges(
@@ -47,6 +60,12 @@ export function channelPostChanges(
       priority: ordered.has(id) ? "full" : "partial",
       reactionCoverage: "complete",
       acknowledgementCoverage: ordered.has(id) ? "complete" : "partial",
+      // Since/latest history can include a parent outside the ordered slice.
+      // The explicit target is usable even when its absence would be ambiguous.
+      reminderCoverage:
+        ordered.has(id) || hasReminderProps(post?.props)
+          ? "complete"
+          : "partial",
     }),
   );
 }
@@ -61,6 +80,7 @@ export function channelPostChange(
     embeds = "complete",
     reactionCoverage = "partial",
     acknowledgementCoverage = "partial",
+    reminderCoverage = "partial",
     cardObservation,
   }: {
     collapsedThreads?: boolean;
@@ -68,6 +88,7 @@ export function channelPostChange(
     embeds?: EmbedCoverage;
     reactionCoverage?: "complete" | "partial";
     acknowledgementCoverage?: "complete" | "partial";
+    reminderCoverage?: "complete" | "partial";
     cardObservation?: { cards?: readonly IntegrationCard[] };
   } = {},
 ) {
@@ -128,8 +149,13 @@ export function channelPostChange(
     acknowledgementCoverage === "complete"
       ? readPostAcknowledgements(post, id, channelId)
       : undefined;
+  const reminderTarget =
+    type === "reminder" && reminderCoverage === "complete"
+      ? readReminderTarget(post.props, id)
+      : undefined;
   return {
     ...(acknowledgements && { acknowledgements }),
+    ...(reminderTarget && { reminderTarget }),
     ...(attachments && { attachments }),
     ...(reactions !== undefined && { reactions }),
     ...(cards !== undefined && { cards }),
@@ -150,6 +176,45 @@ export function channelPostChange(
     messageSource: messageSource ?? null,
     hashtags,
     isPinned,
+  };
+}
+
+function hasReminderProps(props: unknown) {
+  return (
+    props !== null &&
+    typeof props === "object" &&
+    !Array.isArray(props) &&
+    Object.hasOwn(props, "post_id") &&
+    Object.hasOwn(props, "team_name")
+  );
+}
+
+function readReminderTarget(
+  props: unknown,
+  reminderId: string,
+): PostReminderTarget {
+  if (!props || typeof props !== "object" || Array.isArray(props))
+    return { kind: "unavailable" };
+
+  const own = (name: string): unknown =>
+    Object.getOwnPropertyDescriptor(props, name)?.value;
+  const postId = own("post_id");
+  const teamName = own("team_name");
+  if (
+    !isMattermostId(postId) ||
+    postId === reminderId ||
+    (teamName !== "" && !isChannelsTeamName(teamName))
+  )
+    return { kind: "unavailable" };
+
+  const username = own("username");
+  return {
+    kind: "target",
+    postId,
+    teamName,
+    ...(typeof username === "string" &&
+      username.length <= 64 &&
+      /^[a-z0-9.\-_:]+$/u.test(username) && { username }),
   };
 }
 
@@ -230,29 +295,80 @@ function readAiAttribution(props: unknown): AiAttribution | undefined {
   };
 }
 
-export type ChannelPostChange = ReturnType<typeof channelPostChange>;
+type ReceivedPostChange = ReturnType<typeof channelPostChange>;
+export type ChannelPostChange =
+  | Extract<ReceivedPostChange, { kind: "remove" }>
+  | (Extract<ReceivedPostChange, { kind: "save" }> & {
+      reminderObservation?: string;
+    });
+
+type ReminderObservation = Partial<StoredPostReminder> & {
+  updateAt: number;
+  type?: string;
+};
+
+export function mergePostReminder<T extends ReminderObservation>(
+  row: T,
+  previous: ReminderObservation,
+  received: ReminderObservation,
+): T {
+  // The committed reminder snapshot can be fresher than the REST post that carried it.
+  const receivedOrder = received.reminderObservation;
+  const previousOrder = previous.reminderObservation;
+  const acceptReminder =
+    received.reminderTarget !== undefined &&
+    (receivedOrder === undefined
+      ? received.updateAt >= previous.updateAt && previousOrder === undefined
+      : previousOrder === undefined ||
+        BigInt(receivedOrder) > BigInt(previousOrder));
+  const reminder =
+    row.type === "reminder"
+      ? acceptReminder
+        ? received
+        : previous
+      : undefined;
+  const reminderTarget = reminder?.reminderTarget;
+  const reminderObservation = reminder?.reminderObservation;
+  const sameReminder =
+    row.reminderTarget === reminderTarget &&
+    row.reminderObservation === reminderObservation;
+  return sameReminder ? row : { ...row, reminderTarget, reminderObservation };
+}
 
 /** Merge typed observations under the same version rules as the native history writer. */
 export function mergePostObservation<
   T extends {
     updateAt: number;
+    type?: string;
     fromWebhook?: boolean;
     displayPriority?: DisplayPriority;
     aiAttribution?: AiAttribution;
     cards?: readonly IntegrationCard[];
     reactions?: readonly Reaction[];
     acknowledgements?: PostAcknowledgements;
+    reminderTarget?: PostReminderTarget;
+    reminderObservation?: string;
   },
 >(
   previous: T | null | undefined,
   received: T,
   equal: "keep" | "refresh",
-  { allowEqualPriority = false, allowEqualReactions = true } = {},
+  {
+    allowEqualPriority = false,
+    allowEqualReactions = true,
+    retainEarlierReminder = true,
+  } = {},
 ): T {
   if (!previous) return received;
-  if (received.updateAt < previous.updateAt) return previous;
+  const older = received.updateAt < previous.updateAt;
   const newer = received.updateAt > previous.updateAt;
-  const row = newer || equal === "refresh" ? received : previous;
+  const selected =
+    newer || (!older && equal === "refresh") ? received : previous;
+  const row =
+    retainEarlierReminder || (!older && !newer)
+      ? mergePostReminder(selected, previous, received)
+      : selected;
+  if (older) return row;
   const fromWebhook = newer
     ? (received.fromWebhook ?? previous.fromWebhook)
     : (previous.fromWebhook ?? received.fromWebhook);

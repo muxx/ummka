@@ -66,6 +66,7 @@ export function useChannelTimeline(
   return {
     ...state,
     viewport: reader.viewport,
+    getSnapshot: reader.getSnapshot,
     denyAccess: reader.denyAccess,
     restrictHistory: reader.restrictHistory,
     retry: reader.retry,

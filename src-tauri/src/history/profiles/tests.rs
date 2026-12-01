@@ -59,7 +59,7 @@ fn fields(mut profile: ChannelProfile) -> ChannelProfile {
 }
 
 #[test]
-fn updates_are_atomic_and_versions_survive_reopening() {
+fn updates_are_atomic_and_keep_the_latest_started_snapshot_after_reopening() {
     let root = tempdir().unwrap();
     let mut db = open(root.path());
     let mut current = person(10, None);
@@ -88,15 +88,18 @@ fn updates_are_atomic_and_versions_survive_reopening() {
     current.last_picture_update = Some(-85);
     current.delete_at = Some(86);
     current.remote_username = "remote-user".into();
+    let older = db.begin_profile_load().unwrap();
+    let same_millisecond = db.begin_profile_load().unwrap();
     store(&mut other, &[current.clone()]).unwrap();
-    store(&mut db, &[person(10, Some(84))]).unwrap();
+    db.store_profiles(older, vec![person(10, Some(84))])
+        .unwrap();
     assert_eq!(
         fields(db.read_profiles(&query).unwrap().profiles[&current.id].clone()),
         current
     );
-    let mut same_millisecond = current.clone();
-    same_millisecond.position = "Earlier response arriving late".into();
-    store(&mut db, &[same_millisecond]).unwrap();
+    let mut same = current.clone();
+    same.position = "Earlier response arriving late".into();
+    db.store_profiles(same_millisecond, vec![same]).unwrap();
     assert_eq!(
         fields(other.read_profiles(&query).unwrap().profiles[&current.id].clone()),
         current
@@ -179,7 +182,7 @@ fn names_follow_dispatch_order_per_author_across_two_connections_and_restarts() 
     hidden.last_name.clear();
     hidden.time_zone = None;
     hidden.position.clear();
-    hidden.username = "discarded-same-revision-change".into();
+    hidden.username = "current-same-revision-name".into();
     let accepted = b
         .store_profiles(later, vec![hidden])
         .unwrap()
@@ -202,15 +205,17 @@ fn names_follow_dispatch_order_per_author_across_two_connections_and_restarts() 
 
     let mut cold = open(root.path());
     let snapshot = cold
-        .read_profiles(&lookup(&[&neighbor.id, &unknown.id], &[&author.username]))
+        .read_profiles(&lookup(
+            &[&neighbor.id, &unknown.id],
+            &[&author.username, &accepted.username],
+        ))
         .unwrap();
     let saved = &snapshot.profiles[&author.id];
-    assert_eq!(saved.name_observation, accepted.name_observation);
-    assert_eq!(saved.first_name, "");
-    assert_eq!(saved.last_name, "");
-    assert_eq!(saved.time_zone, None);
-    assert_eq!(saved.username, author.username);
-    assert_eq!(saved.position, author.position);
+    assert_eq!(saved, &accepted);
+    assert_eq!(
+        snapshot.usernames,
+        BTreeMap::from([(accepted.username, author.id.clone())])
+    );
     assert_eq!(
         snapshot.profiles[&neighbor.id].first_name,
         "Changed neighbor"
@@ -239,17 +244,17 @@ fn names_follow_dispatch_order_per_author_across_two_connections_and_restarts() 
         .unwrap();
     assert_eq!(
         recent.usernames,
-        BTreeMap::from([(renamed.username.clone(), author.id.clone())])
+        BTreeMap::from([(author.username.clone(), author.id.clone())])
     );
-    assert_eq!(fields(recent.profiles[&author.id].clone()), renamed);
+    assert_eq!(fields(recent.profiles[&author.id].clone()), author);
 }
 
 #[test]
-fn reports_the_accepted_row_when_an_older_revision_arrives_late() {
+fn reports_the_accepted_row_when_an_older_request_arrives_late() {
     let root = tempdir().unwrap();
     let mut first = open(root.path());
     let mut second = open(root.path());
-    let mut old = person(1, Some(100));
+    let mut old = person(1, Some(110));
     old.time_zone = Some("Asia/Tokyo".into());
     let delayed = first.begin_profile_load().unwrap();
     let mut hidden = person(1, Some(101));
@@ -272,10 +277,9 @@ fn reports_the_accepted_row_when_an_older_revision_arrives_late() {
     let returned = returned.profiles;
     assert_eq!(returned[0], accepted);
     assert_eq!(fields(returned[1].clone()), neighbor);
-    assert_eq!(
-        store(&mut first, std::slice::from_ref(&old)).unwrap(),
-        vec![accepted.clone()]
-    );
+    old.update_at = Some(100);
+    let published = store(&mut first, std::slice::from_ref(&old)).unwrap();
+    assert_eq!(fields(published[0].clone()), old);
 
     let earlier_same = first.begin_profile_load().unwrap();
     let mut fresh = hidden.clone();
@@ -291,21 +295,17 @@ fn reports_the_accepted_row_when_an_older_revision_arrives_late() {
         .unwrap()
         .profiles
         .remove(0);
-    assert_eq!(same_result.first_name, "");
-    assert_eq!(same_result.last_name, "");
-    assert_eq!(same_result.time_zone.as_deref(), Some("UTC"));
-    assert_eq!(same_result.position, same.position);
-    assert_eq!(same_result.name_observation, fresh.name_observation);
+    assert_eq!(same_result, fresh);
 
     let undated = person(1, None);
     assert_eq!(
         store(&mut first, std::slice::from_ref(&undated)).unwrap(),
-        vec![undated]
+        vec![fresh.clone()]
     );
     let cold = open(root.path())
         .read_profiles(&lookup(&[&hidden.id, &neighbor.id], &[]))
         .unwrap();
-    assert_eq!(fields(cold.profiles[&hidden.id].clone()), hidden);
+    assert_eq!(cold.profiles[&hidden.id], fresh);
     assert_eq!(fields(cold.profiles[&neighbor.id].clone()), neighbor);
 }
 
@@ -555,9 +555,7 @@ fn bot_description_follows_full_observations_and_survives_reopening() {
         ..bot.clone()
     };
     let published = store(&mut b, &[partial]).unwrap().remove(0);
-    assert_eq!(published.update_at, None);
-    assert_eq!(published.bot_description, confirmed.bot_description);
-    assert!(published.is_bot);
+    assert_eq!(published, confirmed);
     assert_eq!(
         b.read_profiles(&query).unwrap().profiles[&bot.id]
             .bot_description
@@ -588,7 +586,7 @@ fn bot_description_follows_full_observations_and_survives_reopening() {
         ..bot.clone()
     };
     let partial = store(&mut a, &[partial]).unwrap().remove(0);
-    assert_eq!(partial.bot_description, None);
+    assert_eq!(partial, accepted);
     assert_eq!(a.read_profiles(&query).unwrap().profiles[&bot.id], accepted);
     let restored = store(&mut a, std::slice::from_ref(&bot)).unwrap().remove(0);
     drop((a, b));
@@ -715,16 +713,14 @@ fn a_delayed_denial_cannot_erase_a_newer_grant_even_with_an_older_server_revisio
     let mut first = open(root.path());
     let mut second = open(root.path());
     let initial = person(1, Some(200));
-    let accepted = store(&mut first, std::slice::from_ref(&initial))
-        .unwrap()
-        .remove(0);
+    store(&mut first, std::slice::from_ref(&initial)).unwrap();
     let denial = first.begin_profile_load().unwrap();
     let mut newer = initial.clone();
     newer.update_at = Some(100);
-    assert_eq!(
-        store(&mut second, &[newer]).unwrap(),
-        vec![accepted.clone()]
-    );
+    let accepted = store(&mut second, std::slice::from_ref(&newer))
+        .unwrap()
+        .remove(0);
+    assert_eq!(fields(accepted.clone()), newer);
     assert_eq!(
         first.deny_profile(denial, &initial.id).unwrap().profiles,
         vec![accepted.clone()]
@@ -736,6 +732,173 @@ fn a_delayed_denial_cannot_erase_a_newer_grant_even_with_an_older_server_revisio
             .profiles[&initial.id],
         accepted
     );
+}
+
+#[test]
+fn restores_fields_and_aliases_from_the_same_visibility_interval_in_both_commit_orders() {
+    for refusal_first in [true, false] {
+        let root = tempdir().unwrap();
+        let mut first = open(root.path());
+        let mut second = open(root.path());
+        let mut initial = person(1, Some(200));
+        initial.is_bot = true;
+        initial.username = "old-build".into();
+        initial.bot_description = Some("Before the exact refusal".into());
+        store(&mut first, std::slice::from_ref(&initial)).unwrap();
+        let denial = first.begin_profile_load().unwrap();
+        let grant = second.begin_profile_load().unwrap();
+        let current = ChannelProfile {
+            username: "current-build".into(),
+            update_at: Some(100),
+            last_picture_update: Some(0),
+            bot_description: None,
+            ..initial.clone()
+        };
+        if refusal_first {
+            first.deny_profile(denial, &initial.id).unwrap();
+            second.store_profiles(grant, vec![current.clone()]).unwrap();
+        } else {
+            second.store_profiles(grant, vec![current.clone()]).unwrap();
+            first.deny_profile(denial, &initial.id).unwrap();
+        }
+        drop((first, second));
+        let query = lookup(&[&initial.id], &[&initial.username, &current.username]);
+        let reopened = open(root.path()).read_profiles(&query).unwrap();
+        assert_eq!(
+            fields(reopened.profiles[&initial.id].clone()),
+            current,
+            "refusal committed first: {refusal_first}"
+        );
+        assert_eq!(
+            reopened.usernames,
+            BTreeMap::from([(current.username, initial.id)])
+        );
+    }
+}
+
+const COMPLETION_ORDERS: [[usize; 3]; 6] = [
+    [0, 1, 2],
+    [0, 2, 1],
+    [1, 0, 2],
+    [1, 2, 0],
+    [2, 0, 1],
+    [2, 1, 0],
+];
+
+#[test]
+fn the_latest_started_full_profile_is_stored_whole_in_all_commit_orders() {
+    for update_at in [100, 300] {
+        for completion in COMPLETION_ORDERS {
+            let root = tempdir().unwrap();
+            let mut first = open(root.path());
+            let mut second = open(root.path());
+            let mut before = person(1, Some(300));
+            before.is_bot = true;
+            before.bot_description = Some("Hidden after the next full response".into());
+            store(&mut first, std::slice::from_ref(&before)).unwrap();
+            let earliest = first.begin_profile_load().unwrap();
+            let denial = second.begin_profile_load().unwrap();
+            let latest = first.begin_profile_load().unwrap();
+            let order = latest.order;
+            let mut tickets = [Some(earliest), Some(denial), Some(latest)];
+            let earlier = ChannelProfile {
+                username: "stale-alias".into(),
+                update_at: Some(300),
+                ..before.clone()
+            };
+            let expected = ChannelProfile {
+                username: "current-alias".into(),
+                first_name: "Current".into(),
+                nickname: "New nickname".into(),
+                position: "New position".into(),
+                update_at: Some(update_at),
+                last_picture_update: Some(0),
+                is_guest: false,
+                bot_description: None,
+                ..before.clone()
+            };
+            for case in completion {
+                let ticket = tickets[case].take().unwrap();
+                match case {
+                    0 => first.store_profiles(ticket, vec![earlier.clone()]).unwrap(),
+                    1 => second.deny_profile(ticket, &before.id).unwrap(),
+                    _ => first
+                        .store_profiles(ticket, vec![expected.clone()])
+                        .unwrap(),
+                };
+            }
+            let partial = ChannelProfile {
+                update_at: None,
+                username: "partial-alias".into(),
+                ..earlier.clone()
+            };
+            let reported = store(&mut second, std::slice::from_ref(&partial)).unwrap();
+            assert_eq!(reported.len(), 1);
+            assert_eq!(fields(reported[0].clone()), expected, "{completion:?}");
+            drop((first, second));
+            let query = lookup(
+                &[&expected.id],
+                &[
+                    &before.username,
+                    &earlier.username,
+                    &expected.username,
+                    &partial.username,
+                ],
+            );
+            let cold = open(root.path()).read_profiles(&query).unwrap();
+            let mut expected = expected;
+            expected.name_observation = Some(order.to_string());
+            assert_eq!(cold.profiles[&expected.id], expected, "{completion:?}");
+            assert_eq!(
+                cold.usernames,
+                BTreeMap::from([(expected.username, expected.id)])
+            );
+        }
+    }
+}
+
+#[test]
+fn the_latest_started_refusal_stays_in_effect_in_all_commit_orders() {
+    for completion in COMPLETION_ORDERS {
+        let root = tempdir().unwrap();
+        let mut first = open(root.path());
+        let mut second = open(root.path());
+        let saved = person(1, Some(300));
+        store(&mut first, std::slice::from_ref(&saved)).unwrap();
+        let mut tickets = [
+            Some(first.begin_profile_load().unwrap()),
+            Some(second.begin_profile_load().unwrap()),
+            Some(first.begin_profile_load().unwrap()),
+        ];
+        let earlier = ChannelProfile {
+            username: "earlier-alias".into(),
+            update_at: Some(350),
+            ..saved.clone()
+        };
+        let second_grant = ChannelProfile {
+            username: "second-alias".into(),
+            update_at: Some(100),
+            ..saved.clone()
+        };
+        for case in completion {
+            let ticket = tickets[case].take().unwrap();
+            match case {
+                0 => first.store_profiles(ticket, vec![earlier.clone()]).unwrap(),
+                1 => second
+                    .store_profiles(ticket, vec![second_grant.clone()])
+                    .unwrap(),
+                _ => first.deny_profile(ticket, &saved.id).unwrap(),
+            };
+        }
+        drop((first, second));
+        let cold = open(root.path())
+            .read_profiles(&lookup(
+                &[&saved.id],
+                &[&saved.username, &earlier.username, &second_grant.username],
+            ))
+            .unwrap();
+        assert_eq!(cold, ProfileLookup::default(), "{completion:?}");
+    }
 }
 
 #[test]

@@ -6,7 +6,10 @@ import {
 import type { ChannelPostChange } from "../mattermost/account-channel-events.ts";
 import {
   channelPostChange,
+  type ChannelPostChange as HistoryChange,
   mergePostObservation,
+  mergePostReminder,
+  type StoredPostReminder,
 } from "../mattermost/channel-post-records.ts";
 import type {
   CardRevision,
@@ -36,6 +39,12 @@ type Account = Pick<
   "lifetime" | "readThreadPage" | "readSavedProfiles"
 >;
 type ThreadPage = Awaited<ReturnType<Account["readThreadPage"]>>;
+export type ReplyPageObserver = (
+  before: readonly LocalPost[],
+  received: readonly LocalPost[],
+  extendsKnownTail: boolean,
+  removed: readonly string[],
+) => void;
 type Scope = Pick<
   ThreadPageRequest,
   "channelId" | "rootId" | "collapsedThreads"
@@ -45,6 +54,7 @@ export type RemovedThreadRoot = Pick<
   "id" | "channelId" | "createAt"
 > & { rootId: null; deleted: true };
 type Direction = ThreadPageRequest["direction"];
+type ReadKind = "initial" | "retained" | "edge";
 type Cursor = NonNullable<ThreadPageRequest["cursor"]>;
 type Edge =
   | { status: "ready" | "end" | "loading" }
@@ -62,6 +72,7 @@ interface ReplyWindow {
     | "limited";
   firstInaccessiblePostTime?: number;
   newReply?: { id: string; source: "reopened" | "event" };
+  firstReplyPageIds?: readonly string[];
   root: LocalPost | null;
   replies: readonly LocalPost[];
   up: Edge;
@@ -91,6 +102,8 @@ type ThreadPost = Post & {
   cards?: readonly IntegrationCard[];
   cardRevision?: CardRevision;
   acknowledgements?: LocalPost["acknowledgements"];
+  reminderTarget?: LocalPost["reminderTarget"];
+  reminderObservation?: LocalPost["reminderObservation"];
 };
 
 function visibleRow(
@@ -110,6 +123,10 @@ function visibleRow(
     ...(post.reactions !== undefined && { reactions: post.reactions }),
     ...(post.acknowledgements !== undefined && {
       acknowledgements: post.acknowledgements,
+    }),
+    ...(post.reminderTarget !== undefined && {
+      reminderTarget: post.reminderTarget,
+      reminderObservation: post.reminderObservation,
     }),
     cardRevision: post.cardRevision,
     reactionObservation: post.reactionObservation,
@@ -200,10 +217,16 @@ export function openThreadReplyWindow(
   };
   const seen = new Set(state.replies.map(({ id }) => id));
   let observation = 0;
+  let observeForwardPage: ReplyPageObserver | undefined;
   let followingStamp = 0;
   let followingRemembered = false;
   const priorityByPost = new Map<string, number>();
   const reactionsByPost = new Map<string, number>();
+  // A committed edit can arrive while a signed page is still preparing its authors.
+  const reminderEdits = new Map<
+    string,
+    StoredPostReminder & Pick<LocalPost, "createAt" | "updateAt">
+  >();
   const storedReactions = new Map<string, bigint>();
   for (const row of [state.root, ...state.replies])
     if (row?.reactionObservation !== undefined)
@@ -283,6 +306,7 @@ export function openThreadReplyWindow(
     priorityByPost.clear();
     reactionsByPost.clear();
     storedReactions.clear();
+    reminderEdits.clear();
     cardsByPost.clear();
     deleted.clear();
     publish({
@@ -344,6 +368,10 @@ export function openThreadReplyWindow(
     else stop("deleted");
     return observedUnavailable === "deleted";
   }
+  function withReminderEdit(row: LocalPost) {
+    const edit = reminderEdits.get(row.id);
+    return edit ? mergePostReminder(row, row, edit) : row;
+  }
   function merge(
     prior: LocalPost | null | undefined,
     {
@@ -372,10 +400,12 @@ export function openThreadReplyWindow(
         (row.updateAt === prior.updateAt && allowEqualReactions))
     )
       reactionsByPost.set(row.id, stamp);
-    const merged = mergePostObservation<LocalPost>(prior, row, equal, {
-      allowEqualPriority,
-      allowEqualReactions,
-    });
+    const merged = withReminderEdit(
+      mergePostObservation<LocalPost>(prior, row, equal, {
+        allowEqualPriority,
+        allowEqualReactions,
+      }),
+    );
     const priorReactions = storedReactions.get(row.id);
     const nextReactions =
       reactionObservation === undefined
@@ -411,7 +441,8 @@ export function openThreadReplyWindow(
           reactionObservation: acceptedReactionObservation,
         };
   }
-  async function read(direction: Direction, quietly: boolean) {
+  async function read(direction: Direction, kind: ReadKind) {
+    const quietly = kind === "retained";
     try {
       const { signal } = lifetime;
       signal.throwIfAborted();
@@ -457,12 +488,19 @@ export function openThreadReplyWindow(
             ? [...appended, ...state.replies]
             : [...state.replies, ...appended];
       }
+      if (direction === "down" && kind !== "initial")
+        observeForwardPage?.(state.replies, received, true, []);
       for (const row of received) seen.add(row.id);
       readReplies = true;
       cursors[direction] = visible.page.next ?? undefined;
       finish(direction, {
         ...state,
         savedAuthorsPrepared: true,
+        ...(!retained &&
+          !state.firstReplyPageIds &&
+          received.length > 0 && {
+            firstReplyPageIds: received.map(({ id }) => id),
+          }),
         ...(newReply && { newReply: { id: newReply.id, source: "reopened" } }),
         isFollowing: observedFollowing(visible.page.root.isFollowing, stamp),
         root: merge(state.root, root, "refresh", stamp),
@@ -488,21 +526,27 @@ export function openThreadReplyWindow(
       });
     }
   }
-  function load(direction: Direction, status: Edge["status"], quietly = false) {
+  function load(
+    direction: Direction,
+    status: Edge["status"],
+    kind: ReadKind = "edge",
+  ) {
     if (lifetime.signal.aborted) return Promise.resolve();
     if (requests[direction]) return requests[direction];
     if (state[direction].status !== status) return Promise.resolve();
-    const pending = Promise.resolve().then(() => read(direction, quietly));
+    const pending = Promise.resolve().then(() => read(direction, kind));
     requests[direction] = pending;
-    if (!quietly) publish({ ...state, [direction]: { status: "loading" } });
+    if (kind !== "retained")
+      publish({ ...state, [direction]: { status: "loading" } });
     return pending;
   }
   async function refreshEvents(
     reconcile: boolean,
     addresses: readonly ChannelPostChange[],
-    changes: readonly ReturnType<typeof channelPostChange>[],
+    changes: readonly HistoryChange[],
     attempt: AbortSignal,
     firstVisible?: string,
+    onPage?: ReplyPageObserver,
   ) {
     attempt.throwIfAborted();
     if (lifetime.signal.aborted) return;
@@ -513,20 +557,53 @@ export function openThreadReplyWindow(
     );
     if (relevant.some(deleteRoot)) return;
     const changed = new Map(changes.map((row) => [row.id, row]));
-    for (const row of relevant)
-      if (row.kind === "deleted") deleted.add(row.postId);
+    for (const row of relevant) {
+      if (row.kind === "deleted") {
+        deleted.add(row.postId);
+        reminderEdits.delete(row.postId);
+        continue;
+      }
+      const change = changed.get(row.postId);
+      if (
+        change?.kind !== "save" ||
+        change.channelId !== channelId ||
+        change.rootId !== (change.id === rootId ? null : rootId) ||
+        !canShow(change) ||
+        change.reminderTarget === undefined ||
+        change.reminderObservation === undefined
+      )
+        continue;
+      const previous = reminderEdits.get(row.postId);
+      if (
+        !previous ||
+        BigInt(change.reminderObservation) >
+          BigInt(previous.reminderObservation)
+      ) {
+        reminderEdits.set(row.postId, {
+          createAt: change.createAt,
+          updateAt: change.updateAt,
+          reminderTarget: change.reminderTarget,
+          reminderObservation: change.reminderObservation,
+        });
+      }
+    }
     const updated = (row: LocalPost) => {
       const change = changed.get(row.id);
-      return change?.kind === "save" &&
-        change.channelId === channelId &&
-        change.rootId === row.rootId &&
+      if (
+        change?.kind !== "save" ||
+        change.channelId !== channelId ||
+        change.rootId !== row.rootId
+      )
+        return row;
+      const next =
         change.updateAt > row.updateAt
-        ? {
-            ...row,
-            ...change,
-            ...(storedReactions.has(row.id) && { reactions: row.reactions }),
-          }
-        : row;
+          ? {
+              ...row,
+              ...change,
+              ...(storedReactions.has(row.id) && { reactions: row.reactions }),
+            }
+          : row;
+      return mergePostReminder(next, row, change);
     };
     const replies = state.replies
       .filter((row) => !deleted.has(row.id))
@@ -621,6 +698,7 @@ export function openThreadReplyWindow(
       return;
     }
     const merged = new Map(state.replies.map((row) => [row.id, row]));
+    const removed: string[] = [];
     if (reconcile) {
       const returned = new Set(received.map((row) => row.id));
       for (const row of prior) {
@@ -631,6 +709,7 @@ export function openThreadReplyWindow(
         ) {
           merged.delete(row.id);
           seen.delete(row.id);
+          removed.push(row.id);
         }
       }
     }
@@ -647,6 +726,9 @@ export function openThreadReplyWindow(
     if (extendsEnd)
       cursors.down = reconcile ? (page.next ?? undefined) : undefined;
     if (!reconcile && !prior.length) cursors.up = page.next ?? undefined;
+    // Every signed forward extension can supply pending posted addresses,
+    // including the next partial page while a newer cursor is still open.
+    onPage?.(prior, received, extendsEnd, removed);
     publish({
       ...state,
       savedAuthorsPrepared: true,
@@ -703,6 +785,8 @@ export function openThreadReplyWindow(
       if (access.kind === "cutoff") {
         if (access.time <= cutoff) return;
         cutoff = access.time;
+        for (const [id, edit] of reminderEdits)
+          if (edit.createAt <= cutoff) reminderEdits.delete(id);
         inaccessibleRootAt =
           state.root?.createAt ?? inaccessibleRootAt ?? rootCreatedAt;
         if (
@@ -719,6 +803,7 @@ export function openThreadReplyWindow(
           return;
         }
         deleted.add(access.postId);
+        reminderEdits.delete(access.postId);
       }
       if (lifetime.signal.aborted) return;
       const replies = state.replies.filter(canShow);
@@ -751,7 +836,9 @@ export function openThreadReplyWindow(
             reactionObservation: previous?.reactionObservation,
           }
         : root;
-      const projected = mergePostObservation(previous, update, "refresh");
+      const projected = withReminderEdit(
+        mergePostObservation(previous, update, "refresh"),
+      );
       if (projected.reactionObservation !== undefined)
         storedReactions.set(root.id, BigInt(projected.reactionObservation));
       if (projected !== previous) publish({ ...state, root: projected });
@@ -830,19 +917,27 @@ export function openThreadReplyWindow(
       reason: Exclude<ReplyWindow["unavailable"], "deleted" | undefined>,
       time?: number,
     ) => stop(reason, time),
+    watchForwardPages(observer: ReplyPageObserver) {
+      observeForwardPage = observer;
+      return () => {
+        if (observeForwardPage === observer) observeForwardPage = undefined;
+      };
+    },
     open() {
       opened ??= retained
-        ? load("down", state.down.status, true)
+        ? load("down", state.down.status, "retained")
         : opensAtEnd
-          ? load("up", "ready")
-          : Promise.all([load("up", "ready"), load("down", "ready")]).then(
-              () => {},
-            );
+          ? load("up", "ready", "initial")
+          : Promise.all([
+              load("up", "ready", "initial"),
+              load("down", "ready", "initial"),
+            ]).then(() => {});
       return opened;
     },
     more: (direction: Direction) => load(direction, "ready"),
     retry: (direction: Direction) => load(direction, "error"),
     close() {
+      observeForwardPage = undefined;
       listeners.clear();
       observedUnavailable = undefined;
       stop();

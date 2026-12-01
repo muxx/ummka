@@ -19,8 +19,20 @@ import {
   warmLink,
 } from "./link-examples.ts";
 import type { KeyDriver } from "./macos.ts";
+import { checkSystemLinkReceipt } from "./system-link-receipt.ts";
 
 const exec = promisify(execFile);
+
+export function matchMacLinkTrace(
+  output: string,
+  matches: RegExp,
+  occurrence: number,
+) {
+  // LaunchServices appends to a live file. An incomplete PID or failure reason may look valid.
+  const records = output.slice(0, output.lastIndexOf("\n") + 1);
+  checkSystemLinkReceipt(records);
+  return [...records.matchAll(matches)][occurrence - 1];
+}
 
 export const macWebviewBundle =
   "src-tauri/target/release/bundle/macos/ummka-http-check.app";
@@ -126,18 +138,7 @@ export async function checkMacSystemLinks(
     while (Date.now() < deadline) {
       interrupted.signal.throwIfAborted();
       const text = await readFile(output, "utf8");
-      if (text.includes("UMMKA_WEBVIEW_CHECK FAIL")) {
-        const failure = (await readFile(stderr, "utf8")).match(
-          /^WebView check stopped at (fail=.+)$/mu,
-        );
-        const detail = failure && new URLSearchParams(failure[1]).get("fail");
-        throw Error(
-          detail?.startsWith("system-post-flow ")
-            ? detail
-            : "The WebView rejected the system link",
-        );
-      }
-      const match = [...text.matchAll(matches)][occurrence - 1];
+      const match = matchMacLinkTrace(text, matches, occurrence);
       if (match) return match;
       await delay(100);
     }
@@ -165,6 +166,7 @@ export async function checkMacSystemLinks(
     await exec("/usr/bin/open", [
       ...background,
       "-n",
+      "-F",
       "-a",
       bundle,
       "--stdout",

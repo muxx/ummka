@@ -56,9 +56,11 @@ import { respondToPostContext } from "./post-context.ts";
 import { respondToPostMutation } from "./post-mutations.ts";
 import { postReminderFixture, reminderReceiptCase } from "./post-reminder.ts";
 import { recipientWindowFixture } from "./recipient-window.ts";
+import { reminderReceiptsFixture } from "./reminder-receipts.ts";
 import { scheduleAttemptFixture } from "./schedule-attempt.ts";
 import { scheduledPostsFixture } from "./scheduled-posts.ts";
 import { storedPostAcknowledgementsFixture } from "./stored-post-acknowledgements.ts";
+import { storedPostRemindersFixture } from "./stored-post-reminders.ts";
 import { storedScheduleFixture } from "./stored-schedule.ts";
 import { submissionFixture } from "./submit-post.ts";
 import { syncedDraftsFixture } from "./synced-drafts.ts";
@@ -152,6 +154,12 @@ export function webviewServers(
     "schedule-attempt-empty",
     "schedule-attempt-late",
     "schedule-attempt-next",
+    "schedule-attempt-recovery-put",
+    "schedule-attempt-reconcile",
+    "schedule-attempt-held-ack",
+    "schedule-attempt-ack-refresh",
+    "schedule-attempt-overlapping-put",
+    "schedule-attempt-overlapping-catalog",
     "synced-draft-user-abort",
     "synced-draft-owner-close",
     "synced-draft-storage-race",
@@ -412,6 +420,11 @@ export function webviewServers(
     userId,
     "fixture-prefixed-session",
   );
+  const storedReminders = storedPostRemindersFixture(
+    "/team/chat",
+    userId,
+    "fixture-prefixed-session",
+  );
   const storedSchedule = storedScheduleFixture(events, userId);
   const scheduleAttempt = scheduleAttemptFixture(events, userId);
   const openSchedule = openScheduleFixture(userId);
@@ -424,6 +437,7 @@ export function webviewServers(
   });
   const syncedDrafts = syncedDraftsFixture(events, userId);
   const draftEvents = ownDraftEventsFixture(userId, "b".repeat(26));
+  const reminderReceipts = reminderReceiptsFixture(userId);
   const channelMutationId = "teamchannelcontract".padEnd(26, "0");
   let teamChannelArchived = false;
   const remoteRecipient = "z".repeat(26);
@@ -988,14 +1002,24 @@ export function webviewServers(
     if (await formattingPreferences(req, res, url)) return;
     if (await postAcknowledgements.handle(req, res, url)) return;
     if (storedAcknowledgements.handle(req, res, url)) return;
+    if (storedReminders.handle(req, res, url)) return;
     if (await postReminder.handle(req, res, url)) return;
-    if (await scheduleAttempt.handle(req, res, url)) return;
+    if (
+      await scheduleAttempt.handle(
+        req,
+        res,
+        url,
+        (path) => teamReads.get(path)?.body,
+      )
+    )
+      return;
     if (await scheduledPosts.handle(req, res, url)) return;
     if (await storedSchedule.handle(req, res, url)) return;
     if (await openSchedule.handle(req, res, url)) return;
     if (await openWorkingDrafts.handle(req, res, url)) return;
     if (await syncedDrafts.handle(req, res, url)) return;
     if (draftEvents.handle(req, res, url)) return;
+    if (reminderReceipts.handle(req, res, url)) return;
     const desktopExport =
       /^\/team\/chat\/desktop-export\/api\/v4\/files\/([qrzx])\1{25}$/u.exec(
         url.pathname,
@@ -3511,6 +3535,7 @@ export function webviewServers(
   data.on("upgrade", (request, socket) => {
     if (syncedDrafts.upgrade(request, socket)) return;
     if (draftEvents.upgrade(request, socket)) return;
+    if (reminderReceipts.upgrade(request, socket)) return;
     if (openSchedule.upgrade(request, socket)) return;
     if (openWorkingDrafts.upgrade(request, socket)) return;
     if (eventWindow.upgrade(request, socket)) return;
@@ -3553,6 +3578,7 @@ export function webviewServers(
     }
     if (
       (await storedAcknowledgements.control(step)) ||
+      storedReminders.control(step) ||
       (await openSchedule.control(step, url.searchParams.get("case") ?? "")) ||
       (await openWorkingDrafts.control(step)) ||
       (await eventWindow.control(step, url.searchParams.get("case")))
@@ -4281,6 +4307,7 @@ export function webviewServers(
       windowEvents.verify();
       postAcknowledgements.verify();
       storedAcknowledgements.verify();
+      storedReminders.verify();
       postReminder.verify();
       scheduledPosts.verify();
       scheduleAttempt.verify();
@@ -4288,6 +4315,7 @@ export function webviewServers(
       openSchedule.verify();
       syncedDrafts.verify();
       draftEvents.verify();
+      reminderReceipts.verify();
       eventWindow.verify();
       assert.equal(
         offlineHistoryRequests,

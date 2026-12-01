@@ -9,6 +9,8 @@ mod pending_files;
 mod post_acknowledgements;
 #[cfg(test)]
 mod post_observations;
+#[cfg(test)]
+mod post_reminders;
 pub(crate) mod posts;
 #[cfg(test)]
 mod reactions;
@@ -282,3 +284,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod shared_formats;

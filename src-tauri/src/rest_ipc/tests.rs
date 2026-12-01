@@ -143,6 +143,130 @@ fn cached_post_observation_is_consumed_even_when_ipc_payload_is_invalid() {
 }
 
 #[test]
+fn the_signed_exchange_checks_the_recent_preference_lease_again_at_send() {
+    use crate::{
+        history::AccountHistory,
+        sessions::{Account, fixture},
+    };
+    use std::sync::Arc;
+
+    let app = crate::build(mock_builder(), crate::context()).unwrap();
+    let window = WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let view = window.as_ref();
+    let installation = "https://chat.example.test/team/chat";
+    let user = "a".repeat(26);
+    let disk = tempfile::tempdir().unwrap();
+    let account = Account::new(installation, &user).unwrap();
+    let sessions = fixture::using(Arc::new(fixture::TestVault::default()));
+    tauri::async_runtime::block_on(sessions.activate(installation, &user, "fixture-token"))
+        .unwrap();
+    let open = || {
+        let http = tauri::async_runtime::block_on(
+            RestConnection::new(installation)
+                .unwrap()
+                .for_account(&sessions, &user),
+        )
+        .unwrap();
+        let history = Arc::new(tokio::sync::Mutex::new(
+            AccountHistory::open(disk.path(), &account).unwrap(),
+        ));
+        let owner = Session::new(http);
+        assert!(owner.history.set(Arc::downgrade(&history)).is_ok());
+        (view.resources_table().add(owner), history)
+    };
+    let (writer, _writer_history) = open();
+    let (reader, _reader_history) = open();
+    let wanted = json!({"scheduledAt": 1_940_000_000_000_i64, "updatedAt": 1_780_000_000_001_i64});
+    let newer = json!({"scheduledAt": 1_945_000_000_000_i64, "updatedAt": 1_780_000_000_002_i64});
+    let lease: Value = invoke(
+        view,
+        "begin_composer_preference_write",
+        LOCAL,
+        json!({
+            "rid": writer, "change": {"kind": "recentSchedule", "choice": wanted},
+        }),
+    )
+    .unwrap()
+    .deserialize()
+    .unwrap();
+    assert_eq!(lease["action"], "write");
+    let prepare = || {
+        invoke(
+            view,
+            "prepare_rest_request",
+            LOCAL,
+            json!({
+                "connection": writer, "composerPreferenceReservation": lease["reservation"],
+            }),
+        )
+        .unwrap()
+        .deserialize::<ResourceId>()
+        .unwrap()
+    };
+    let send = |exchange, preference| {
+        invoke(
+            view,
+            "send_rest_request",
+            LOCAL,
+            json!({
+                "connection": writer, "exchange": exchange, "method": "PUT",
+                "url": format!("{installation}/api/v4/users/me/preferences"),
+                "headers": [["content-type", "application/json"]], "body": preference,
+            }),
+        )
+        .map(drop)
+    };
+    let body = |choice: &Value| {
+        json!([{
+        "user_id": user, "category": "scheduled_posts", "name": "recently_used_custom_time",
+        "value": json!({ "timestamp": choice["scheduledAt"], "update_at": choice["updatedAt"] }).to_string(),
+    }]).to_string()
+    };
+    assert_eq!(
+        send(prepare(), body(&newer)),
+        Err(json!("operation_denied"))
+    );
+
+    let exchange = prepare();
+    let load: ResourceId = invoke(
+        view,
+        "begin_composer_preferences_read",
+        LOCAL,
+        json!({"rid": reader}),
+    )
+    .unwrap()
+    .deserialize()
+    .unwrap();
+    let published: Value = invoke(
+        view,
+        "store_composer_preferences_read",
+        LOCAL,
+        json!({
+            "rid": reader, "load": load, "preferences": {
+                "formattingBarHidden": {"post": false, "comment": false, "edit": false},
+                "emojiTone": "default", "recentSchedule": newer,
+            },
+        }),
+    )
+    .unwrap()
+    .deserialize()
+    .unwrap();
+    assert_eq!(published["recentSchedule"], newer);
+    assert_eq!(
+        send(exchange, body(&wanted)),
+        Err(json!("superseded_preference"))
+    );
+    assert_eq!(
+        send(exchange, body(&wanted)),
+        Err(json!("unknown_exchange"))
+    );
+    close(view, writer).unwrap();
+    close(view, reader).unwrap();
+}
+
+#[test]
 fn only_the_local_main_webview_can_manage_its_own_connections() {
     let app = crate::build(mock_builder(), crate::context()).unwrap();
     let window = WebviewWindowBuilder::new(&app, "main", Default::default())

@@ -27,6 +27,7 @@ import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
+import "./collection-result.css";
 import "./mentions.css";
 
 type Model = ReturnType<typeof openMentionList>;
@@ -238,7 +239,7 @@ export function MentionsPane({
           return (
             <button
               type="button"
-              className="mention-result"
+              className="collection-result mention-result"
               key={post.id}
               aria-disabled={!online || undefined}
               data-collection-post={post.id}
@@ -262,7 +263,7 @@ export function MentionsPane({
                 </ProfileAvatar>
               </span>
               <span className="mention-result-copy">
-                <strong>
+                <strong className="collection-result__heading">
                   {name} · {channelName(post.channelId) || common.conversation}
                   {post.rootId &&
                     ` · ${common.reply.toLocaleLowerCase(language)}`}

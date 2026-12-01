@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   ResponseError,
@@ -35,6 +35,10 @@ const bot = {
 const known = channelProfile(bot);
 const requested = { ids: [bot.id], usernames: [bot.username] };
 
+function signed(profile: ChannelProfile) {
+  return { ...profile, nameObservation: expect.stringMatching(/^[1-9]\d*$/u) };
+}
+
 function wire<T>(value: T) {
   return { raw: Response.json(value), value: async () => value };
 }
@@ -47,19 +51,24 @@ function deferred() {
   return { promise, resolve };
 }
 
-function nativeBoundary(stampVisibility = false) {
-  const accounts = new Map<number, ChannelProfile[]>();
+function nativeBoundary() {
+  const owners = new Map<number, string>();
+  const accounts = new Map<string, ChannelProfile[]>();
   const reserved = new Map<number, string | undefined>();
   const visibility = new Map<
-    number,
+    string,
     Map<string, { granted: number; denied: number }>
   >();
   let resources = 0;
   let delay: (() => Promise<void>) | undefined;
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "open_rest_connection") {
-      accounts.set(++resources, [known]);
-      visibility.set(resources, new Map());
+      const { userId } = args as { userId: string };
+      owners.set(++resources, userId);
+      if (!accounts.has(userId)) {
+        accounts.set(userId, [known]);
+        visibility.set(userId, new Map());
+      }
       return resources;
     }
     const { rid, exactId, profiles, load, query } = args as {
@@ -69,7 +78,9 @@ function nativeBoundary(stampVisibility = false) {
       load: number;
       query: typeof requested;
     };
-    const existing = accounts.get(rid) ?? [];
+    const owner = owners.get(rid);
+    if (!owner) throw Error("Missing fixture account");
+    const existing = accounts.get(owner) ?? [];
     if (command === "read_saved_profiles") {
       const names = new Map<string, string | undefined>();
       for (const { id, username } of existing) {
@@ -95,7 +106,7 @@ function nativeBoundary(stampVisibility = false) {
       const exact = reserved.get(load);
       reserved.delete(load);
       const byId = new Map(existing.map((row) => [row.id, row]));
-      const bounds = visibility.get(rid);
+      const bounds = visibility.get(owner);
       if (!bounds) throw Error("Missing fixture account");
       const stamps = (id: string) =>
         bounds.get(id) ?? { granted: 0, denied: 0 };
@@ -110,34 +121,22 @@ function nativeBoundary(stampVisibility = false) {
       for (const profile of profiles) {
         const prior = byId.get(profile.id);
         const last = stamps(profile.id);
-        if (
-          load <= last.denied ||
-          (profile.updateAt === null && last.denied > last.granted)
-        ) {
+        const complete = profile.updateAt !== null;
+        const acceptedNow = complete
+          ? load > Math.max(last.granted, last.denied)
+          : !prior && last.denied === 0 && last.granted === 0;
+        if (!acceptedNow) {
           if (prior) accepted.push(prior);
           continue;
         }
-        if (profile.updateAt !== null || !prior) {
-          const observed =
-            stampVisibility && profile.updateAt !== null
-              ? { ...profile, nameObservation: String(load) }
-              : profile;
-          if (profile.updateAt !== null)
-            bounds.set(profile.id, {
-              ...last,
-              granted: Math.max(last.granted, load),
-            });
-          byId.set(profile.id, observed);
-          accepted.push(observed);
-        } else {
-          accepted.push({
-            ...profile,
-            botDescription: prior.botDescription,
-            isBot: prior.isBot,
-          });
-        }
+        const observed = complete
+          ? { ...profile, nameObservation: String(load) }
+          : profile;
+        if (complete) bounds.set(profile.id, { ...last, granted: load });
+        byId.set(profile.id, observed);
+        accepted.push(observed);
       }
-      accounts.set(rid, [...byId.values()]);
+      accounts.set(owner, [...byId.values()]);
       const found = exact ? [exact] : profiles.map(({ id }) => id);
       const result = {
         profiles: accepted,
@@ -197,7 +196,7 @@ test.each([true, false])(
     const changed = vi.fn();
     authorsFor(account).observeConfirmedProfiles({ changed, close: vi.fn() });
     const first = await ready(account);
-    expect(changed).toHaveBeenCalledExactlyOnceWith(bot.id, known);
+    expect(changed).toHaveBeenCalledExactlyOnceWith(bot.id, signed(known));
     changed.mockClear();
     if (closed) first.close();
     exact.mockRejectedValueOnce(
@@ -295,7 +294,7 @@ test("avatar batches keep confirmed profiles and an exact refusal clears only it
     await reconcileVisibleAvatars(first, source, vi.fn());
     await reconcileVisibleAvatars(first, source, vi.fn());
     expect(batch).toHaveBeenCalledTimes(2);
-    expect(firstView.getSnapshot().value).toEqual(known);
+    expect(firstView.getSnapshot().value).toEqual(signed(known));
     expect(left.snapshot(known)).toBe("blob:profile-1");
     exact.mockRejectedValueOnce(
       new ResponseError(new Response(null, { status: 403 })),
@@ -356,9 +355,9 @@ test("a late partial ID response cannot undo a complete batch clear", async () =
     await full;
     expect(card.getSnapshot().value?.botDescription).toBeUndefined();
     deliverPartial.resolve();
-    const [older] = await partial;
-    expect(older?.updateAt).toBeNull();
-    expect(older?.botDescription).toBe(bot.botDescription);
+    const [current] = await partial;
+    expect(current).toBe(card.getSnapshot().value);
+    expect(current).toEqual(signed(channelProfile(cleared)));
     expect(
       (await account.readSavedProfiles(requested)).profiles[bot.id]
         ?.botDescription,
@@ -403,18 +402,18 @@ test.each(["username", "ID"] as const)(
       expect(nameRead).toHaveBeenCalledTimes(kind === "ID" ? 0 : 1);
       expect(
         (await account.readSavedProfiles(requested)).profiles[bot.id],
-      ).toEqual(known);
+      ).toEqual(signed(known));
       card.close();
       const reopened = present(account, false);
       expect(reopened.getSnapshot()).toEqual({
         status: "offline",
-        value: known,
+        value: signed(known),
       });
       reopened.close();
       expect(
         (await peer.readSavedProfiles(requested)).profiles[bot.id],
-      ).toEqual(known);
-      expect(peerCard.getSnapshot().value).toEqual(known);
+      ).toEqual(signed(known));
+      expect(peerCard.getSnapshot().value).toEqual(signed(known));
     } finally {
       card.close();
       peerCard.close();
@@ -590,7 +589,7 @@ test("an accepted batch omission delivered late cannot hide a newer complete con
     );
     expect(changed).toHaveBeenCalledExactlyOnceWith(
       bot.id,
-      channelProfile(latest),
+      signed(channelProfile(latest)),
     );
   } finally {
     deliver.resolve();
@@ -600,7 +599,7 @@ test("an accepted batch omission delivered late cannot hide a newer complete con
 });
 
 test.each(["ids", "usernames"] as const)(
-  "an earlier %s batch can commit a newer profile revision and clear the open description",
+  "an earlier %s batch with a greater revision cannot change the later full profile",
   async (kind) => {
     const { open } = nativeBoundary();
     const account = await open("a");
@@ -623,16 +622,15 @@ test.each(["ids", "usernames"] as const)(
     const earlier = account.refreshSavedProfiles(query);
     try {
       await started.promise;
-      await expect(account.refreshVisiblePerson(bot.id)).resolves.toEqual(
-        known,
-      );
+      const current = await account.refreshVisiblePerson(bot.id);
+      expect(current).toEqual(signed(known));
       expect(card.getSnapshot().value?.botDescription).toBe(bot.botDescription);
       finish.resolve();
-      await earlier;
+      await expect(earlier).resolves.toEqual([current]);
       const saved = (await account.readSavedProfiles(requested)).profiles[
         bot.id
       ];
-      expect(saved).toEqual(channelProfile(cleared));
+      expect(saved).toEqual(current);
       expect(card.getSnapshot()).toEqual({ status: "ready", value: saved });
     } finally {
       finish.resolve();
@@ -742,13 +740,13 @@ test("a delayed higher revision from before a refusal cannot replace the restore
     expect(card.getSnapshot().status).toBe("forbidden");
     exact.mockResolvedValueOnce(wire(after));
     await expect(account.refreshVisiblePerson(bot.id)).resolves.toEqual(
-      channelProfile(after),
+      signed(channelProfile(after)),
     );
     deliver.resolve();
     await earlier;
     expect(card.getSnapshot()).toEqual({
       status: "ready",
-      value: channelProfile(after),
+      value: signed(channelProfile(after)),
     });
   } finally {
     deliver.resolve();
@@ -758,50 +756,124 @@ test("a delayed higher revision from before a refusal cannot replace the restore
   }
 });
 
-test("an exact success delivered late returns the newer signed revision already shown in the card", async () => {
+test("an earlier exact success delivered late returns the complete snapshot already shown in the card", async () => {
   const { open, holdPublication } = nativeBoundary();
   const account = await open("a");
   const card = await ready(account);
-  const batchStarted = deferred();
-  const finishBatch = deferred();
   const exactCommitted = deferred();
   const deliverExact = deferred();
-  const cleared = { ...bot, updateAt: bot.updateAt + 1, botDescription: "" };
-  vi.spyOn(UsersApi.prototype, "getUsersByIdsRaw").mockImplementationOnce(
-    async () => {
-      batchStarted.resolve();
-      await finishBatch.promise;
-      return wire([cleared]);
-    },
+  const cleared = { ...bot, updateAt: bot.updateAt - 1, botDescription: "" };
+  vi.spyOn(UsersApi.prototype, "getUsersByIdsRaw").mockResolvedValueOnce(
+    wire([cleared]),
   );
-  const batch = account.refreshSavedProfiles({ ids: [bot.id], usernames: [] });
-  let exact: Promise<ChannelProfile | null> | undefined;
+  holdPublication(async () => {
+    exactCommitted.resolve();
+    await deliverExact.promise;
+  });
+  const exact = account.refreshVisiblePerson(bot.id);
   try {
-    await batchStarted.promise;
-    holdPublication(async () => {
-      exactCommitted.resolve();
-      await deliverExact.promise;
-    });
-    exact = account.refreshVisiblePerson(bot.id);
     await exactCommitted.promise;
-    finishBatch.resolve();
-    await batch;
+    await account.refreshSavedProfiles({ ids: [bot.id], usernames: [] });
     expect(card.getSnapshot()).toEqual({
       status: "ready",
-      value: channelProfile(cleared),
+      value: signed(channelProfile(cleared)),
     });
     deliverExact.resolve();
-    await expect(exact).resolves.toEqual(channelProfile(cleared));
+    await expect(exact).resolves.toEqual(signed(channelProfile(cleared)));
     expect(card.getSnapshot()).toEqual({
       status: "ready",
-      value: channelProfile(cleared),
+      value: signed(channelProfile(cleared)),
     });
   } finally {
-    finishBatch.resolve();
     deliverExact.resolve();
-    await Promise.allSettled([batch, exact]);
+    await Promise.allSettled([exact]);
     card.close();
     await account.close();
+  }
+});
+
+test("another connection's newer saved snapshot settles an earlier exact reply", async () => {
+  const { open, exact, holdPublication } = nativeBoundary();
+  const account = await open("a");
+  const otherWindow = await open("a");
+  const card = await ready(account);
+  const entered = deferred();
+  const release = deferred();
+  holdPublication(async () => {
+    entered.resolve();
+    await release.promise;
+  });
+  const earlier = account.refreshVisiblePerson(bot.id);
+  const current = {
+    ...bot,
+    username: "current-build",
+    position: "Only from the new response",
+    botDescription: "",
+    lastPictureUpdate: -12,
+    updateAt: bot.updateAt - 1,
+  };
+  try {
+    await entered.promise;
+    exact.mockResolvedValueOnce(wire(current));
+    const stored = await otherWindow.refreshVisiblePerson(bot.id);
+    expect(stored).toEqual(signed(channelProfile(current)));
+    const sessionIssue = vi.fn();
+    const workspace = renderHook(() =>
+      useWorkspaceProfiles(
+        account,
+        { ids: [bot.id], usernames: [bot.username, current.username] },
+        false,
+        sessionIssue,
+      ),
+    );
+    await waitFor(() =>
+      expect(workspace.result.current).toEqual({
+        profiles: { [bot.id]: stored },
+        usernames: { [current.username]: bot.id },
+      }),
+    );
+    expect(card.getSnapshot()).toEqual({ status: "ready", value: stored });
+    release.resolve();
+    await expect(earlier).resolves.toEqual(stored);
+    expect(card.getSnapshot()).toEqual({ status: "ready", value: stored });
+  } finally {
+    release.resolve();
+    await Promise.allSettled([earlier]);
+    card.close();
+    await Promise.all([account.close(), otherWindow.close()]);
+  }
+});
+
+test("a stamped regrant saved by another connection restores a refused warm profile", async () => {
+  const { open, exact } = nativeBoundary();
+  const account = await open("a");
+  const otherWindow = await open("a");
+  const card = await ready(account);
+  try {
+    exact.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+    await expect(account.refreshVisiblePerson(bot.id)).resolves.toBeNull();
+    expect(card.getSnapshot()).toEqual({ status: "forbidden", value: null });
+    const restored = {
+      ...bot,
+      firstName: "Restored",
+      updateAt: bot.updateAt - 1,
+    };
+    exact.mockResolvedValueOnce(wire(restored));
+    const stored = await otherWindow.refreshVisiblePerson(bot.id);
+    expect(stored).toEqual(signed(channelProfile(restored)));
+    const sessionIssue = vi.fn();
+    const workspace = renderHook(() =>
+      useWorkspaceProfiles(account, requested, false, sessionIssue),
+    );
+    await waitFor(() =>
+      expect(workspace.result.current.profiles[bot.id]).toEqual(stored),
+    );
+    expect(card.getSnapshot()).toEqual({ status: "ready", value: stored });
+  } finally {
+    card.close();
+    await Promise.all([account.close(), otherWindow.close()]);
   }
 });
 
@@ -812,7 +884,7 @@ test.each([
 ] as const)(
   "the restored profile rejects a pre-refusal commit with %s",
   async (order) => {
-    const { open, exact, holdPublication } = nativeBoundary(true);
+    const { open, exact, holdPublication } = nativeBoundary();
     const account = await open("a");
     const card = await ready(account);
     const companion = present(account, false);
@@ -972,14 +1044,17 @@ test("a refused ID batch hides only its workspace labels and cannot veto an exac
       expect(pane.result.current.profiles).toEqual({});
       expect(
         (await account.readSavedProfiles(requested)).profiles[bot.id],
-      ).toEqual(known);
+      ).toEqual(signed(known));
       deliver.resolve();
       await expect(opening).resolves.toEqual({
         kind: "channelReady",
         teamId: team.id,
         channelId: "d".repeat(26),
       });
-      expect(card.getSnapshot()).toEqual({ status: "ready", value: known });
+      expect(card.getSnapshot()).toEqual({
+        status: "ready",
+        value: signed(known),
+      });
       expect(directory).toHaveBeenCalledOnce();
       expect(create).toHaveBeenCalledOnce();
     } finally {
@@ -1008,9 +1083,12 @@ test("an omitted shared-DM profile stays visible after the restricted ID batch",
     expect(exact).toHaveBeenCalledOnce();
     expect(
       (await account.readSavedProfiles(requested)).profiles[bot.id],
-    ).toEqual(known);
-    expect(card.getSnapshot()).toEqual({ status: "ready", value: known });
-    expect(await account.refreshVisiblePerson(bot.id)).toEqual(known);
+    ).toEqual(signed(known));
+    expect(card.getSnapshot()).toEqual({
+      status: "ready",
+      value: signed(known),
+    });
+    expect(await account.refreshVisiblePerson(bot.id)).toEqual(signed(known));
     expect(exact).toHaveBeenCalledTimes(2);
   } finally {
     card.close();
@@ -1019,7 +1097,7 @@ test("an omitted shared-DM profile stays visible after the restricted ID batch",
 });
 
 test("signed username ownership can select a committed profile by ID from ambiguous history", async () => {
-  const { open, exact } = nativeBoundary(true);
+  const { open, exact } = nativeBoundary();
   const [account, other] = await Promise.all([open("a"), open("b")]);
   const replacement = { ...bot, id: "n".repeat(26), firstName: "New owner" };
   const lookup = {
@@ -1089,5 +1167,270 @@ test("signed username ownership can select a committed profile by ID from ambigu
   } finally {
     pane.unmount();
     await Promise.all([account.close(), other.close()]);
+  }
+});
+
+test.each([
+  [undefined, true],
+  [-9, true],
+  [0, true],
+  [9, true],
+  [9, false],
+] as const)(
+  "a signed restored profile replaces the prior interval's avatar at revision %s, held reply %s",
+  async (lastPictureUpdate, held) => {
+    const { open, exact, holdPublication } = nativeBoundary();
+    const account = await open("a");
+    const avatar = avatarsFor(account);
+    const card = await ready(account);
+    const release = vi.fn();
+    const images = vi
+      .spyOn(account, "readProfileImage")
+      .mockImplementation(
+        async ({ lastPictureUpdate }) =>
+          new Blob([`Fixture portrait ${lastPictureUpdate}`]),
+      );
+    let created = 0;
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL = () => `blob:authority-${++created}`;
+        static revokeObjectURL = release;
+      },
+    );
+    vi.stubGlobal("Image", function syntheticImage() {
+      const image = document.createElement("img");
+      image.decode = async () => {};
+      return image;
+    });
+    const unwatch = avatar.watch(known, vi.fn());
+    avatar.setOnline(true);
+    const refused = deferred();
+    const deliverRefusal = deferred();
+    let denial: Promise<ChannelProfile | null> | undefined;
+    try {
+      await vi.waitFor(() =>
+        expect(avatar.snapshot(known)).toBe("blob:authority-1"),
+      );
+      if (held)
+        holdPublication(async () => {
+          refused.resolve();
+          await deliverRefusal.promise;
+        });
+      exact.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+      denial = account.refreshVisiblePerson(bot.id);
+      await (held ? refused.promise : denial);
+      exact.mockResolvedValueOnce(
+        wire<User>({
+          ...bot,
+          lastPictureUpdate,
+          updateAt: 100,
+        }),
+      );
+      const restored = await account.refreshVisiblePerson(bot.id);
+      if (!restored) throw Error("The new grant did not restore the card");
+      expect(restored.lastPictureUpdate).toBe(lastPictureUpdate ?? null);
+      expect(card.getSnapshot().value).toBe(restored);
+      deliverRefusal.resolve();
+      await denial;
+      expect(release).toHaveBeenCalledWith("blob:authority-1");
+      expect(avatar.snapshot(restored)).not.toBe("blob:authority-1");
+      avatar.project(known);
+      const stopStaleView = avatar.watch(known, vi.fn());
+      stopStaleView();
+      if (lastPictureUpdate !== undefined && lastPictureUpdate > 0) {
+        await vi.waitFor(() =>
+          expect(images.mock.calls.at(-1)?.[0].lastPictureUpdate).toBe(
+            lastPictureUpdate,
+          ),
+        );
+      } else {
+        expect(images).toHaveBeenCalledOnce();
+        expect(avatar.snapshot(restored)).toBeUndefined();
+      }
+    } finally {
+      deliverRefusal.resolve();
+      await Promise.allSettled([denial]);
+      unwatch();
+      card.close();
+      await account.close();
+    }
+  },
+);
+
+test("an active saved username does not reappear after its signed refusal and cache pressure", async () => {
+  const { open, exact } = nativeBoundary();
+  const account = await open("a");
+  const names = vi
+    .spyOn(UsersApi.prototype, "getUsersByUsernamesRaw")
+    .mockResolvedValue(wire([bot]));
+  const rows = new Map(
+    Array.from({ length: 385 }, (_, index) => {
+      const id = `n${index.toString().padStart(25, "0")}`;
+      return [
+        id,
+        { id, username: `neighbor-${index}`, updateAt: index + 10 },
+      ] as const;
+    }),
+  );
+  vi.spyOn(UsersApi.prototype, "getUsersByIdsRaw").mockImplementation(
+    async ({ requestBody }) =>
+      wire(
+        requestBody.map((id) => {
+          const row = rows.get(id);
+          if (!row) throw Error("Unexpected profile ID in fixture batch");
+          return row;
+        }),
+      ),
+  );
+  const query = { ids: [], usernames: [bot.username] };
+  const issues = vi.fn();
+  const pane = renderHook(() =>
+    useWorkspaceProfiles(account, query, true, issues),
+  );
+  try {
+    await vi.waitFor(() => {
+      expect(names).toHaveBeenCalledOnce();
+      expect(pane.result.current.usernames).toEqual({ [bot.username]: bot.id });
+    });
+    exact.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+    await act(async () =>
+      expect(await account.refreshVisiblePerson(bot.id)).toBeNull(),
+    );
+    expect(pane.result.current).toEqual({ profiles: {}, usernames: {} });
+    await act(async () => {
+      const refreshed = await account.refreshSavedProfiles({
+        ids: [...rows.keys()],
+        usernames: [],
+      });
+      expect(refreshed).toHaveLength(rows.size);
+    });
+    expect(await account.readSavedProfiles(requested)).toEqual({
+      profiles: {},
+      usernames: {},
+    });
+    expect(pane.result.current).toEqual({ profiles: {}, usernames: {} });
+  } finally {
+    pane.unmount();
+    await account.close();
+  }
+});
+
+test.each([100, 300])(
+  "the latest signed profile replaces the whole open card and avatar at updateAt %s",
+  async (updateAt) => {
+    const { open, exact, holdPublication } = nativeBoundary();
+    const account = await open("a");
+    const avatar = avatarsFor(account);
+    const card = await ready(account);
+    const held = deferred();
+    const deliver = deferred();
+    const revoked = vi.fn();
+    const images = vi
+      .spyOn(account, "readProfileImage")
+      .mockResolvedValue(new Blob(["Previous portrait"]));
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL = () => "blob:previous-portrait";
+        static revokeObjectURL = revoked;
+      },
+    );
+    vi.stubGlobal("Image", function syntheticImage() {
+      const image = document.createElement("img");
+      image.decode = async () => {};
+      return image;
+    });
+    const stop = avatar.watch(known, vi.fn());
+    avatar.setOnline(true);
+    let earlier: Promise<ChannelProfile | null> | undefined;
+    try {
+      await vi.waitFor(() =>
+        expect(avatar.snapshot(known)).toBe("blob:previous-portrait"),
+      );
+      holdPublication(async () => {
+        held.resolve();
+        await deliver.promise;
+      });
+      exact.mockResolvedValueOnce(
+        wire<User>({ ...bot, updateAt: 300, username: "stale-alias" }),
+      );
+      earlier = account.refreshVisiblePerson(bot.id);
+      await held.promise;
+      const newRow = {
+        ...bot,
+        username: "current-alias",
+        firstName: "Current",
+        position: "New position",
+        botDescription: undefined,
+        lastPictureUpdate: 0,
+        updateAt,
+      };
+      exact.mockResolvedValueOnce(wire<User>(newRow));
+      const latest = await account.refreshVisiblePerson(bot.id);
+      expect(latest).toEqual({
+        ...channelProfile(newRow),
+        nameObservation: expect.any(String),
+      });
+      deliver.resolve();
+      await expect(earlier).resolves.toEqual(latest);
+      expect(card.getSnapshot().value).toBe(latest);
+      expect(
+        await account.readSavedProfiles({
+          ids: [bot.id],
+          usernames: [bot.username, "stale-alias", "current-alias"],
+        }),
+      ).toEqual({
+        profiles: { [bot.id]: latest },
+        usernames: { "current-alias": bot.id },
+      });
+      expect(revoked).toHaveBeenCalledWith("blob:previous-portrait");
+      avatar.project(known);
+      if (!latest) throw Error("Missing confirmed profile");
+      expect(avatar.snapshot(latest)).toBeUndefined();
+      expect(images).toHaveBeenCalledOnce();
+    } finally {
+      deliver.resolve();
+      await Promise.allSettled([earlier]);
+      stop();
+      card.close();
+      await account.close();
+    }
+  },
+);
+
+test("a partial username response preserves an open saved card without confirming it", async () => {
+  const { open } = nativeBoundary();
+  const account = await open("a");
+  const card = present(account, false);
+  const usernameBatch = vi
+    .spyOn(UsersApi.prototype, "getUsersByUsernamesRaw")
+    .mockResolvedValue(wire([{ id: bot.id, username: bot.username }]));
+  try {
+    await vi.waitFor(() =>
+      expect(card.getSnapshot()).toEqual({ status: "offline", value: known }),
+    );
+    const query = { ids: [], usernames: [bot.username] };
+    await expect(account.refreshSavedProfiles(query)).resolves.toEqual([]);
+    expect(usernameBatch).toHaveBeenCalledOnce();
+    expect(
+      (await account.readSavedProfiles(requested)).profiles[bot.id],
+    ).toEqual(known);
+    expect(card.getSnapshot()).toEqual({ status: "offline", value: known });
+
+    const confirmed = await account.refreshVisiblePerson(bot.id);
+    expect(confirmed).toEqual(signed(known));
+    await expect(account.refreshSavedProfiles(query)).resolves.toEqual([
+      confirmed,
+    ]);
+    expect(usernameBatch).toHaveBeenCalledTimes(2);
+    expect(card.getSnapshot()).toEqual({ status: "offline", value: confirmed });
+  } finally {
+    card.close();
+    await account.close();
   }
 });

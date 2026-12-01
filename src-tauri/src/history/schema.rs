@@ -1132,6 +1132,54 @@ pub(super) const MIGRATIONS: &[Migration] = &[
             SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER, COMPOSER_RECENT_SCHEDULE, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY
         ),
     },
+    Migration {
+        statements: &[PENDING_RECENT_SCHEDULE],
+        objects: &reaction_event_objects!(
+            @profiles CHANNEL_PROFILE_V56; POSTS_V54; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER, COMPOSER_RECENT_SCHEDULE, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE
+        ),
+    },
+    Migration {
+        statements: &[
+            "ALTER TABLE history_post ADD COLUMN reminder_observation INTEGER CHECK (reminder_observation > 0)",
+            "ALTER TABLE history_post ADD COLUMN reminder_update_at INTEGER CHECK (reminder_update_at > 0)",
+            "ALTER TABLE history_post ADD COLUMN reminder_target TEXT CHECK (reminder_target IS NULL OR (reminder_observation IS NOT NULL AND reminder_update_at IS NOT NULL AND json_type(reminder_target) = 'object'))",
+        ],
+        objects: &reaction_event_objects!(
+            @profiles CHANNEL_PROFILE_V56; POSTS_V60; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
+            COMPOSER_RECENT_SCHEDULE, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE
+        ),
+    },
+    Migration {
+        statements: &[
+            "ALTER TABLE composer_recent_schedule ADD COLUMN latest_selection_at INTEGER CHECK (latest_selection_at BETWEEN 1 AND 9007199254740991)",
+        ],
+        objects: &reaction_event_objects!(
+            @profiles CHANNEL_PROFILE_V56; POSTS_V60; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
+            COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE
+        ),
+    },
+    Migration {
+        statements: &["UPDATE composer_recent_schedule SET latest_selection_at=updated_at"],
+        objects: &reaction_event_objects!(
+            @profiles CHANNEL_PROFILE_V56; POSTS_V60; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
+            COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE
+        ),
+    },
+    Migration {
+        statements: &[
+            "DELETE FROM channel_profile WHERE id IN (SELECT id FROM channel_profile_visibility WHERE denied_observation > 0)",
+            "UPDATE channel_profile SET name_observation = NULL WHERE name_observation IS NOT NULL",
+        ],
+        objects: &reaction_event_objects!(
+            @profiles CHANNEL_PROFILE_V56; POSTS_V60; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+            SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
+            COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE
+        ),
+    },
 ];
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();
@@ -1157,6 +1205,7 @@ const PENDING_POST_FILE_V50: &str = include_str!("migrations/0050_pending_post_f
 const TEXT_DRAFT_ORDER_V50: &str = "CREATE INDEX composer_draft_visible_order ON composer_draft(edited_at DESC, channel_id, root_id) WHERE message <> '' OR adopted_content IS NOT NULL";
 
 const POSTS_V54: &str = include_str!("migrations/0054_posts_schema.sql");
+const POSTS_V60: &str = include_str!("migrations/0060_posts_schema.sql");
 const POSTS_V46: &str = include_str!("migrations/0046_posts_schema.sql");
 const ADD_REACTION_EVENT_OBSERVATION: &str = "ALTER TABLE history_post ADD COLUMN reaction_event_observation INTEGER CHECK (reaction_event_observation > 0)";
 const POSTS_V44: &str = include_str!("migrations/0044_posts_schema.sql");
@@ -1166,6 +1215,9 @@ const ADD_REACTION_UPDATE: &str =
 const ADD_REACTION_OBSERVATION: &str = "ALTER TABLE history_post ADD COLUMN reaction_observation INTEGER CHECK (reaction_observation > 0)";
 const COMPOSER_PREFERENCE: &str = include_str!("migrations/0043_composer_preference.sql");
 const COMPOSER_RECENT_SCHEDULE: &str = include_str!("migrations/0052_composer_recent_schedule.sql");
+const COMPOSER_RECENT_SCHEDULE_V61: &str =
+    include_str!("migrations/0061_composer_recent_schedule.sql");
+const PENDING_RECENT_SCHEDULE: &str = include_str!("migrations/0059_pending_recent_schedule.sql");
 const COMPOSER_PREFERENCE_CLOCK: &str =
     include_str!("migrations/0045_composer_preference_clock.sql");
 const RECENT_EMOJI: &str = include_str!("migrations/0042_recent_emoji.sql");

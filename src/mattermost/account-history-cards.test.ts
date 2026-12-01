@@ -130,6 +130,46 @@ test("a point GET reads the committed cards even when its own observation lost",
   });
 });
 
+test("a late thread result publishes the committed reminder instead of broadcasting its raw target", async () => {
+  const account = await reader();
+  const changed = vi.fn();
+  const stop = account.subscribeToChannelHistory(channelId, changed);
+  const accepted = { kind: "unavailable" };
+  vi.mocked(invoke)
+    .mockResolvedValueOnce(21)
+    .mockResolvedValueOnce({
+      kind: "thread",
+      cards: [null],
+      reactions: [null],
+      acknowledgements: [null],
+      reminders: [{ reminderTarget: accepted, reminderObservation: "22" }],
+    });
+  vi.spyOn(PostsApi.prototype, "getPostThread").mockResolvedValueOnce({
+    order: [rootId],
+    hasNext: false,
+    posts: {
+      [rootId]: {
+        ...post(rootId, "stale"),
+        type: "reminder",
+        props: { post_id: replyId, team_name: "winter" },
+      },
+    },
+  });
+  try {
+    const page = await account.readThreadPage({ ...scope, direction: "down" });
+    expect(page).toMatchObject({
+      kind: "page",
+      root: { reminderTarget: accepted, reminderObservation: "22" },
+    });
+    expect(changed).toHaveBeenCalledOnce();
+    const [change] = changed.mock.calls[0][1];
+    expect(change).toMatchObject({ id: rootId, type: "reminder" });
+    expect(change).not.toHaveProperty("reminderTarget");
+  } finally {
+    stop();
+  }
+});
+
 test("a known anchor removed in flight is unavailable and an uncached anchor still uses REST", async () => {
   const account = await reader();
   const native = vi.mocked(invoke);
