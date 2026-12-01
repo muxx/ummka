@@ -14,8 +14,6 @@ pub(crate) async fn read_workspace_settings<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
 ) -> Result<WorkspaceSettings, ExchangeError> {
-    #[cfg(feature = "webview-check")]
-    let _timing = crate::cold_command_timing::measure("policy");
     session(&webview, rid)?
         .with_history(
             &webview.state::<AccountSessions>(),

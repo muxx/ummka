@@ -34,8 +34,6 @@ pub(crate) async fn read_pending_posts<R: Runtime>(
     before: Option<PendingCursor>,
     limit: u8,
 ) -> Result<Vec<PendingPost>, ExchangeError> {
-    #[cfg(feature = "webview-check")]
-    let _timing = crate::cold_command_timing::measure("outbox");
     let account = session(&webview, rid)?;
     if after.is_some() && before.is_some() {
         return Err(ExchangeError::InvalidHistoryRequest);

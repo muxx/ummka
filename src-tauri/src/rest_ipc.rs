@@ -68,8 +68,6 @@ pub(crate) async fn open_rest_connection<R: Runtime>(
     base_path: String,
     user_id: Option<String>,
 ) -> Result<ResourceId, TransportError> {
-    #[cfg(feature = "webview-check")]
-    let _timing = crate::cold_command_timing::measure("connection");
     let transport = open_transport(&base_path)?;
     let Some(id) = user_id else {
         return Ok(webview.resources_table().add(Session::new(transport)));
@@ -91,8 +89,6 @@ pub(crate) async fn get_current_account_id<R: Runtime>(
     webview: Webview<R>,
     server_url: String,
 ) -> Result<Option<String>, TransportError> {
-    #[cfg(feature = "webview-check")]
-    let _timing = crate::cold_command_timing::measure("current");
     webview
         .state::<AccountSessions>()
         .current_account_id(&server_url)
@@ -444,11 +440,6 @@ pub(crate) fn trace_webview_check(step: &str, finished: bool) -> Result<(), &'st
             .all(|byte| byte.is_ascii_lowercase() || byte == b'-')
     {
         return Err("invalid fixture step");
-    }
-    match step {
-        "native-cold-start" => crate::cold_command_timing::begin(),
-        "native-cold-end" => crate::cold_command_timing::finish(),
-        _ => {}
     }
     let phase = if finished { "completed" } else { "started" };
     println!("UMMKA_WEBVIEW_STEP {phase} {step}");

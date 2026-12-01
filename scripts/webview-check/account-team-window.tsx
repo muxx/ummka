@@ -175,7 +175,7 @@ export async function checkSavedTeamWindow(
     await connectInstallation(serverUrl);
     if ((await getCurrentAccountId(serverUrl)) !== userId)
       throw Error("offline account changed");
-    await startOfflineTrace(observer.rid);
+    startOfflineTrace(observer.rid);
     markOfflinePhase("mount");
     flushSync(() => root.render(<App language="ru" />));
     const ui = within(element);

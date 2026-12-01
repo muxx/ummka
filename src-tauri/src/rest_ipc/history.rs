@@ -521,8 +521,6 @@ pub(crate) async fn read_channel_window<R: Runtime>(
     rid: ResourceId,
     query: ChannelWindowQuery,
 ) -> Result<Option<WindowSlice>, ExchangeError> {
-    #[cfg(feature = "webview-check")]
-    let _timing = crate::cold_command_timing::measure("history");
     super::session(&webview, rid)?
         .read_channel_window(&webview.state::<AccountSessions>(), query)
         .await
